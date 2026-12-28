@@ -1,16 +1,12 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  ProviderConsumeResetCreditInput,
-  ServerProviderResetCredits,
-} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProviderResetCredits } from "@t3tools/contracts/providerUsageLimits";
 import {
   UsageProviderKind,
   type UsageModelFilter,
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
-import { claudeScopedWindowId, type LimitAccount } from "@t3tools/shared/usageLimits";
-import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import { claudeScopedWindowId } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type * as Atom from "effect/reactivity/Atom";
@@ -68,62 +64,28 @@ export function toggleUsageProvider(
   return next;
 }
 
-// Older Claude servers sent only these fixed labels to distinguish reset kinds.
-const legacyClaudeResetWindows = new Map([
-  ["5-hour reset", "five_hour"],
-  ["Weekly reset", "seven_day"],
-  ["Fable reset", claudeScopedWindowId("Fable")],
+// Servers that predate `windowIds` tell Claude's resets apart only by these labels.
+const LEGACY_RESET_WINDOWS = new Map<string, readonly string[]>([
+  ["5-hour reset", ["five_hour"]],
+  ["Weekly reset", ["seven_day"]],
+  ["Fable reset", ["five_hour", claudeScopedWindowId("Fable")]],
 ]);
 
-type ResetAccount = Pick<LimitAccount, "driver" | "limits">;
-
-/** A single account shows one heading total only when every bar has the same choices. */
-export function resetCountInHeading(account: ResetAccount): number {
-  return resetCreditsForWindow(account, null)?.availableCount ?? 0;
-}
-
+/** The banked resets that refill one usage window. */
 export function resetCreditsForWindow(
-  { driver, limits }: ResetAccount,
-  windowId: string | null,
+  credits: ServerProviderResetCredits | undefined,
+  windowId: string,
 ): ServerProviderResetCredits | undefined {
-  const credits = limits.resetCredits;
-  if (!credits?.availableCount) return undefined;
-  // A bare Claude total could be entirely Fable credits. Keep it in the account composer.
-  if (!credits.options) return driver === "claudeAgent" ? undefined : credits;
-
-  const options = credits.options.filter(({ displayWindowId, label }) => {
-    const target =
-      displayWindowId ??
-      (driver === "claudeAgent" ? legacyClaudeResetWindows.get(label) : undefined);
-    return target === undefined || target === windowId;
+  if (!credits?.options) return credits;
+  const options = credits.options.filter((option) => {
+    const windowIds = option.windowIds ?? LEGACY_RESET_WINDOWS.get(option.label);
+    return windowIds === undefined || windowIds.includes(windowId);
   });
-  if (options.length === 0) return undefined;
   if (options.length === credits.options.length) return credits;
-  if (windowId === null) return undefined;
   return {
     options,
     availableCount: options.reduce((total, option) => total + option.availableCount, 0),
   };
-}
-
-export interface ResetCreditPanelProps {
-  readonly environmentId: EnvironmentId;
-  readonly input: ProviderConsumeResetCreditInput;
-  readonly credits: ServerProviderResetCredits | undefined;
-  readonly now: number;
-}
-
-export function resetCreditPanel(
-  { credits, input, now }: ResetCreditPanelProps,
-  busyKey: string | null,
-  status: string | null,
-  m: M,
-) {
-  const choices = credits?.availableCount ? resetCreditChoices(credits, input, now, false, m) : [];
-  if (!choices.length && !busyKey && !status) return null;
-  // A refresh can remove the button showing progress before the result arrives.
-  const showProgress = busyKey !== null && !choices.some((choice) => choice.key === busyKey);
-  return { choices, showProgress };
 }
 
 /** The server's reason a reset credit could not be used, or a generic line when it gave none. */

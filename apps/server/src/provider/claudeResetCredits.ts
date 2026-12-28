@@ -109,20 +109,20 @@ const isFutureTimestamp = (value: string, nowMs: number) => {
 // declared type, else what it clears.
 const RESET_KINDS = {
   session: {
-    displayWindowId: "five_hour",
     label: "5-hour reset",
     description: "Refills your 5-hour limit.",
+    windowIds: ["five_hour"],
   },
   weekly: {
-    displayWindowId: "seven_day",
     label: "Weekly reset",
     description: "Refills your weekly limit.",
+    windowIds: ["seven_day"],
   },
   fable: {
-    displayWindowId: claudeScopedWindowId("Fable"),
     label: "Fable reset",
     description:
-      "Refills your Fable allowance and gives back what Fable used on your weekly limit. It doesn't reset your whole week.",
+      "Refills your 5-hour limit and your Fable allowance, and gives back what Fable used on your weekly limit. It doesn't reset your whole week.",
+    windowIds: ["five_hour", claudeScopedWindowId("Fable")],
   },
   full: { label: "Full reset", description: "Refills your 5-hour and weekly limits." },
 } as const;

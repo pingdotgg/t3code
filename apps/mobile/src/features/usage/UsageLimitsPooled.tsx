@@ -3,7 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
-import { resetCountInHeading, resetCreditsForWindow } from "@t3tools/client-runtime/state/usage";
+import { resetCreditsForWindow } from "@t3tools/client-runtime/state/usage";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   collectHttpQuotaSources,
@@ -206,21 +206,6 @@ function AccountSegment({
   );
 }
 
-function CreditCount({ count }: { readonly count: number }) {
-  const gt = useGT();
-  if (!count) return null;
-  return (
-    <View
-      className="flex-row items-center gap-1"
-      accessible
-      accessibilityLabel={gt`${plural({ count }, { one: part`${{ count }} reset credit banked`, other: part`${{ count }} reset credits banked` })}`}
-    >
-      <SymbolView name="ticket" size={13} tintColorClassName="accent-icon" />
-      <Text className="text-sm font-t3-medium tabular-nums text-foreground">{count}</Text>
-    </View>
-  );
-}
-
 function PoolWindowRow({
   pool,
   color,
@@ -266,9 +251,6 @@ function PoolWindowRow({
     : null;
   const reset = refill ?? (single && resetLabels(single.window, now, m)?.full);
   const timeLeft = single ? paceRemainingPercent(single.window, now) : null;
-  const count = single
-    ? (resetCreditsForWindow(single.account, single.window.id)?.availableCount ?? 0)
-    : 0;
   const quotaLabel = showUsed
     ? gt`${{ used: usageLimitDisplayPercent(pool.remainingPercent, true) }}% used`
     : gt`${{ remaining: pool.remainingPercent }}% left`;
@@ -282,7 +264,6 @@ function PoolWindowRow({
             </Text>
           ) : null)}
         <Text className="text-base font-t3-medium tabular-nums text-foreground">{quotaLabel}</Text>
-        {single && !resetCountInHeading(single.account) ? <CreditCount count={count} /> : null}
         {single ? (
           <SymbolView
             name="chevron.right"
@@ -326,9 +307,6 @@ function PoolWindowRow({
         accessibilityRole="button"
         accessibilityLabel={[
           accountLabel,
-          count > 0
-            ? gt`${plural({ count }, { one: part`${{ count }} reset credit banked`, other: part`${{ count }} reset credits banked` })}`
-            : undefined,
           label === null ? null : (label ?? pool.label),
           description,
           quotaLabel,
@@ -363,7 +341,8 @@ function PoolWindowRow({
         const remaining = remainingPercent(window);
         const used = usageLimitDisplayPercent(remaining, true);
         const timeLeft = paceRemainingPercent(window, now);
-        const credits = resetCreditsForWindow(account, window.id)?.availableCount ?? 0;
+        const credits =
+          resetCreditsForWindow(account.limits.resetCredits, window.id)?.availableCount ?? 0;
         const resetsIn = resetLabels(window, now, m)?.compact;
         return (
           <Pressable
@@ -464,7 +443,8 @@ function PoolWindowRow({
         const segmentColor = normalizeProviderAccentColor(account.accentColor) ?? color;
         const remaining = remainingPercent(window);
         const used = usageLimitDisplayPercent(remaining, true);
-        const credits = resetCreditsForWindow(account, window.id)?.availableCount ?? 0;
+        const credits =
+          resetCreditsForWindow(account.limits.resetCredits, window.id)?.availableCount ?? 0;
         const reset = resetLabels(window, now, m);
         const resetsIn = reset?.full;
         return (
@@ -653,7 +633,12 @@ export function UsageLimitsSection({
         const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
         const provider = providerClients.get(pool.driver)?.label ?? pool.driver;
         const account = single && accountName(single, m);
-        const accountLabel = [provider, account === provider ? null : account]
+        const count = single?.limits.resetCredits?.availableCount ?? 0;
+        const credits =
+          count > 0
+            ? gt`${plural({ count }, { one: part`${{ count }} reset credit banked`, other: part`${{ count }} reset credits banked` })}`
+            : undefined;
+        const accountLabel = [provider, account === provider ? null : account, credits]
           .filter(Boolean)
           .join(", ");
         const heading = (
@@ -667,7 +652,12 @@ export function UsageLimitsSection({
                 </Text>
               ) : null}
             </View>
-            {single ? <CreditCount count={resetCountInHeading(single)} /> : null}
+            {count > 0 ? (
+              <View className="flex-row items-center gap-1" accessible accessibilityLabel={credits}>
+                <SymbolView name="ticket" size={13} tintColorClassName="accent-icon" />
+                <Text className="text-sm font-t3-medium tabular-nums text-foreground">{count}</Text>
+              </View>
+            ) : null}
           </View>
         );
         const rows = windows.map((window) => ({
@@ -780,6 +770,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
+  const credits = window && resetCreditsForWindow(account?.limits.resetCredits, window.id);
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
@@ -887,12 +878,12 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 <Text className="text-sm text-foreground-muted">{account.sourceLabel}</Text>
               )}
             </View>
-            {account.redeem ? (
+            {account.redeem && credits ? (
               <ResetCredits
-                key={JSON.stringify([account.key, window.id])}
+                key={account.key}
                 environmentId={account.redeem.environmentId}
                 input={account.redeem.input}
-                credits={resetCreditsForWindow(account, window.id)}
+                credits={credits}
                 now={now}
               />
             ) : null}

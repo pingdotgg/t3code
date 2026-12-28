@@ -60,16 +60,16 @@ describe("claudeResetCreditsToContract", () => {
       NOW,
     );
     expect(
-      credits?.options?.map(({ creditId, label, availableCount, displayWindowId }) => [
+      credits?.options?.map(({ creditId, label, availableCount, windowIds }) => [
         creditId,
         label,
         availableCount,
-        displayWindowId,
+        windowIds,
       ]),
     ).toEqual([
-      ["session_a", "5-hour reset", 1, "five_hour"],
-      ["weekly_a", "Weekly reset", 1, "seven_day"],
-      ["fable_a", "Fable reset", 2, "seven_day_fable"],
+      ["session_a", "5-hour reset", 1, ["five_hour"]],
+      ["weekly_a", "Weekly reset", 1, ["seven_day"]],
+      ["fable_a", "Fable reset", 2, ["five_hour", "seven_day_fable"]],
     ]);
     expect(credits).toMatchObject({ availableCount: 4, nextCreditId: "weekly_a" });
   });

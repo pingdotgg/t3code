@@ -186,9 +186,9 @@ function SegmentPopover({
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
       : account.sourceLabel;
-  const credits = resetCreditsForWindow(account, window.id);
+  const credits = resetCreditsForWindow(account.limits.resetCredits, window.id);
   const choices =
-    redeem && account.redeem && credits
+    redeem && account.redeem && credits?.availableCount
       ? resetCreditChoices(credits, account.redeem.input, now, true, m)
       : [];
   return (
@@ -421,7 +421,8 @@ function SegmentTriggers({
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m);
   const refillIn = formatResetsIn(window, now, m, "refill");
-  const credits = resetCreditsForWindow(account, window.id)?.availableCount ?? 0;
+  const credits =
+    resetCreditsForWindow(account.limits.resetCredits, window.id)?.availableCount ?? 0;
   const gt = useGT();
   const name =
     account.displayName ?? (account.email ? accountInitials(account.email) : account.driver);
@@ -588,7 +589,8 @@ function LegendRow({
   const remaining = remainingPercent(window);
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m, "refill");
-  const credits = resetCreditsForWindow(account, window.id)?.availableCount ?? 0;
+  const credits =
+    resetCreditsForWindow(account.limits.resetCredits, window.id)?.availableCount ?? 0;
   const gt = useGT();
   return (
     <PopoverTrigger

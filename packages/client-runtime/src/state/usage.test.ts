@@ -1,5 +1,4 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   UsageDay,
   USAGE_CONTRACT_VERSION,
@@ -14,42 +13,43 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import {
-  refreshUsage,
-  refreshUsageLimits,
-  resetCountInHeading,
-  resetCreditsForWindow,
-} from "./usage.ts";
+import { refreshUsage, refreshUsageLimits, resetCreditsForWindow } from "./usage.ts";
 
-it("keeps Fable credits off Weekly even when an older Claude server sends only labels or a total", () => {
-  const driver = ProviderDriverKind.make("claudeAgent");
-  const fable = { creditId: "fb", label: "Fable reset", description: "Fable", availableCount: 2 };
-  const weekly = {
-    creditId: "wk",
-    label: "Weekly reset",
-    description: "Weekly",
-    availableCount: 1,
-  };
-  const total = { availableCount: 3, nextCreditId: "fb" };
-  const limits = { checkedAt: "2026-09-05T12:00:00Z", windows: [], resetCredits: total };
-  const account = {
-    driver,
-    limits: { ...limits, resetCredits: { ...total, options: [fable, weekly] } },
-  };
-  expect(resetCountInHeading(account)).toBe(0);
-  expect(resetCreditsForWindow(account, "five_hour")).toBeUndefined();
-  expect(resetCreditsForWindow(account, "seven_day")).toEqual({
-    availableCount: 1,
-    options: [weekly],
+describe("resetCreditsForWindow", () => {
+  const option = (creditId: string, label: string, availableCount: number) => ({
+    creditId,
+    label,
+    description: label,
+    availableCount,
   });
-  expect(resetCreditsForWindow(account, "seven_day_fable")).toEqual({
-    availableCount: 2,
-    options: [fable],
+  const fable = option("fb", "Fable reset", 2);
+  const weekly = option("wk", "Weekly reset", 1);
+  const full = option("fl", "Full reset", 1);
+  const idsFor = (options: Array<typeof fable & { windowIds?: string[] }>, windowId: string) => {
+    const credits = resetCreditsForWindow({ availableCount: 4, options }, windowId);
+    return [credits?.availableCount, credits?.options?.map(({ creditId }) => creditId)];
+  };
+
+  it.each([
+    [
+      "named windows",
+      [
+        { ...fable, windowIds: ["five_hour", "seven_day_fable"] },
+        { ...weekly, windowIds: ["seven_day"] },
+        full,
+      ],
+    ],
+    ["only labels, from an older server", [fable, weekly, full]],
+  ])("offers a reset only on the windows it refills: %s", (_, options) => {
+    expect(idsFor(options, "five_hour")).toEqual([3, ["fb", "fl"]]);
+    expect(idsFor(options, "seven_day")).toEqual([2, ["wk", "fl"]]);
+    expect(idsFor(options, "seven_day_fable")).toEqual([3, ["fb", "fl"]]);
   });
-  expect(resetCountInHeading({ driver, limits })).toBe(0);
-  expect(resetCreditsForWindow({ driver, limits }, "seven_day")).toBeUndefined();
-  const codex = { driver: ProviderDriverKind.make("codex"), limits };
-  expect(resetCreditsForWindow(codex, "seven_day")).toEqual(total);
+
+  it("keeps a bare total, such as Codex's, on every window", () => {
+    const credits = { availableCount: 2 };
+    expect(resetCreditsForWindow(credits, "primary")).toBe(credits);
+  });
 });
 
 const input = {

@@ -1,10 +1,5 @@
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
-import {
-  environmentIdsKey,
-  resetCreditFailureText,
-  resetCreditPanel,
-  type ResetCreditPanelProps,
-} from "@t3tools/client-runtime/state/usage";
+import { environmentIdsKey, resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import * as Dialog from "../../components/ui/Dialog";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -12,6 +7,8 @@ import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   ProviderConsumeResetCreditOutcome,
+  ProviderConsumeResetCreditInput,
+  ServerProviderResetCredits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -23,7 +20,7 @@ import {
   usageLimitDisplayPercent,
   resetCountdown,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, use, useContext, useRef, useState } from "react";
 import * as Atom from "effect/reactivity/Atom";
@@ -259,15 +256,23 @@ const OUTCOME_TEXT: Record<ProviderConsumeResetCreditOutcome, string> = {
   alreadyRedeemed: msg("That credit was already redeemed."),
 };
 
-export function ResetCredits(props: ResetCreditPanelProps & { readonly dense?: boolean }) {
-  const { environmentId, dense = false } = props;
+export function ResetCredits(props: {
+  readonly environmentId: EnvironmentId;
+  readonly input: ProviderConsumeResetCreditInput;
+  readonly credits: ServerProviderResetCredits;
+  readonly now: number;
+  readonly dense?: boolean;
+}) {
+  const { environmentId, input, credits, now, dense = false } = props;
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const consume = useAtomCommand(serverEnvironment.consumeResetCredit, {
     reportFailure: false,
   });
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const gt = useGT();
   const m = useMessages();
+  if (dense && credits.availableCount === 0 && status === null) return null;
 
   const redeem = async (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
@@ -290,13 +295,14 @@ export function ResetCredits(props: ResetCreditPanelProps & { readonly dense?: b
     ]);
   };
 
-  const panel = resetCreditPanel(props, busyKey, status, m);
-  if (!panel) return null;
-  const using = m(msg({ context: "reset credit is being used" })`Using…`);
-  const feedback = panel.showProgress ? using : status;
+  const choices = resetCreditChoices(credits, input, now, false, m);
+  if (choices.length === 0 && busyKey === null && status === null) return null;
+  const using = gt({ context: "reset credit is being used" })`Using…`;
+  // A refresh can remove the last row before its result arrives.
+  const feedback = busyKey !== null && choices.length === 0 ? using : status;
   const content = (
     <View className="gap-1">
-      {panel.choices.map((choice) => (
+      {choices.map((choice) => (
         <View key={choice.key} className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
           <Text className="text-xs tabular-nums text-foreground-tertiary">{choice.summary}</Text>
           {choice.availableCount > 0 ? (

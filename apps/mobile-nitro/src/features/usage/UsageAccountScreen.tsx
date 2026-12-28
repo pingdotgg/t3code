@@ -1,15 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  resetCreditFailureText,
-  resetCreditPanel,
-  type ResetCreditPanelProps,
-  resetCreditsForWindow,
-} from "@t3tools/client-runtime/state/usage";
+import { resetCreditFailureText, resetCreditsForWindow } from "@t3tools/client-runtime/state/usage";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderConsumeResetCreditOutcome } from "@t3tools/contracts/providerUsageLimits";
+import type {
+  ProviderConsumeResetCreditInput,
+  ProviderConsumeResetCreditOutcome,
+  ServerProviderResetCredits,
+} from "@t3tools/contracts/providerUsageLimits";
 import {
   collectLimitAccounts,
   collectLimitPools,
@@ -18,6 +17,7 @@ import {
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
+import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -84,7 +84,13 @@ function PillButton(props: {
 }
 
 /** apps/mobile confirms in an alert; Nitro has none, so the confirmation opens in place. */
-export function ResetCredits(props: ResetCreditPanelProps & { readonly inCard?: boolean }) {
+export function ResetCredits(props: {
+  readonly environmentId: EnvironmentId;
+  readonly input: ProviderConsumeResetCreditInput;
+  readonly credits: ServerProviderResetCredits;
+  readonly now: number;
+  readonly inCard?: boolean;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const canManage = useAtomValue(
@@ -114,13 +120,14 @@ export function ResetCredits(props: ResetCreditPanelProps & { readonly inCard?: 
     );
   };
 
-  const panel = resetCreditPanel(props, busyKey, status, m);
-  if (!panel) return null;
+  const choices = resetCreditChoices(props.credits, props.input, props.now, false, m);
+  if (choices.length === 0 && busyKey === null && status === null) return null;
   const using = m(msg({ context: "reset credit is being used" })`Using…`);
-  const feedback = panel.showProgress ? using : status;
+  // A refresh can remove the last row before its result arrives.
+  const feedback = busyKey !== null && choices.length === 0 ? using : status;
   const content = (
     <View layout={{ gap: 8 }}>
-      {panel.choices.map((choice) => (
+      {choices.map((choice) => (
         <View key={choice.key} layout={{ gap: 8 }}>
           <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
             <Text fontSize={12} color={theme.tertiary} numberOfLines={0} layout={{ flexShrink: 1 }}>
@@ -192,6 +199,7 @@ export function UsageAccountScreen() {
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
+  const credits = window && resetCreditsForWindow(account?.limits.resetCredits, window.id);
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
 
@@ -289,14 +297,14 @@ export function UsageAccountScreen() {
               </Text>
             )}
           </Card>
-          {account.redeem ? (
+          {account.redeem && credits ? (
             <ResetCredits
-              key={JSON.stringify([account.key, window.id])}
+              key={account.key}
+              inCard
               environmentId={account.redeem.environmentId}
               input={account.redeem.input}
-              credits={resetCreditsForWindow(account, window.id)}
+              credits={credits}
               now={now}
-              inCard
             />
           ) : null}
         </>
