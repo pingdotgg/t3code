@@ -293,9 +293,13 @@ describe("fileReadExcerpt", () => {
   });
 });
 
+function debugOutput(item: OrchestrationV2TurnItem) {
+  return turnItemOutputText(item, true);
+}
+
 describe("tool image output parsing", () => {
   it.each(["image-only", "summary", "json"] as const)(
-    "keeps structured fields beside %s content",
+    "keeps structured fields beside %s content in debug mode",
     (shape) => {
       const content = [
         { type: "image", mimeType: "image/png" },
@@ -309,28 +313,29 @@ describe("tool image output parsing", () => {
         { content: [{ type: "text", text: "Sunny" }], temp: 21 },
       ]) {
         const item = toolItem({ structuredContent, content });
-        expect(turnItemOutputText(item)).toBe(JSON.stringify(structuredContent, null, 2));
+        expect(debugOutput(item)).toBe(JSON.stringify(structuredContent, null, 2));
+        expect(turnItemOutputText(item)).toBe(
+          shape === "summary" || "text" in structuredContent || "content" in structuredContent
+            ? "Sunny"
+            : null,
+        );
         expect(turnItemOutputImages(item)).toHaveLength(1);
       }
       for (const structuredContent of [null, {}, [], "", undefined]) {
-        expect(turnItemOutputText(toolItem({ structuredContent, content }))).toBe(
+        expect(debugOutput(toolItem({ structuredContent, content }))).toBe(
           shape === "image-only" ? null : shape === "summary" ? "Sunny" : '{\n  "temp": 21\n}',
         );
         expect(
-          turnItemOutputText(
-            toolItem({ structuredContent, content: [{ type: "text", text: "   " }] }),
-          ),
+          debugOutput(toolItem({ structuredContent, content: [{ type: "text", text: "   " }] })),
         ).toBeNull();
       }
       const unrecognized = {
         structuredContent: null,
         content: [{ type: "audio", data: "abc" }],
       };
-      expect(turnItemOutputText(toolItem(unrecognized))).toBe(
-        JSON.stringify(unrecognized, null, 2),
-      );
+      expect(debugOutput(toolItem(unrecognized))).toBe(JSON.stringify(unrecognized, null, 2));
       expect(
-        turnItemOutputText(
+        debugOutput(
           toolItem({
             content: [{ type: "text", text: "File contents" }],
             structuredContent: { path: "read.ts", ready: true },
@@ -362,6 +367,12 @@ describe("tool text output formatting", () => {
     expect(turnItemOutputText({ ...command, exitCode: 2 })).toBe(stdout);
     expect(turnItemOutputText(command)).toBe(output);
     expect(turnItemOutputText({ ...command, exitCode: 2, nativeItemRef: null })).toBe(output);
+    expect(turnItemOutputText(toolItem({ stdout, stderr: "warning", runId: "hidden" }))).toBe(
+      stdout + "warning",
+    );
+    expect(
+      turnItemOutputText({ ...toolItem({ output: stdout, exitCode: 0 }), toolName: "bash" }),
+    ).toBe(stdout);
     expect(turnItemOutputText({ ...toolItem(output), toolName: "Read", nativeItemRef })).toBe(
       output,
     );
@@ -399,23 +410,49 @@ describe("tool text output formatting", () => {
     const tool = { ...toolItem(JSON.stringify(result)), toolName: "t3-code.tool_search" };
     expect(turnItemHasDetail(tool)).toBe(true);
     expect(turnItemOutputText(tool)).toBe("link_issue\nLink an issue\n\nMore tools matched.");
-    expect(turnItemOutputText({ ...tool, toolName: "other.search" })).toContain("inputSchema");
+    expect(turnItemOutputText({ ...tool, toolName: "other.search" })).toBeNull();
   });
 
-  it("shows a Claude MCP result's JSON text once when the envelope includes metadata", () => {
+  it("only shows MCP transport JSON in debug mode, once even with metadata", () => {
     const payload = { projects: [{ id: "project-1", title: "Example" }], nextCursor: 20 };
     const output = {
       content: JSON.stringify(payload),
       _meta: { "io.modelcontextprotocol/serverInfo": { name: "T3 Code", version: "0.1.14" } },
       structuredContent: payload,
     };
-    expect(turnItemOutputText(toolItem(output))).toBe(JSON.stringify(payload, null, 2));
+    expect(turnItemOutputText(toolItem(output))).toBeNull();
+    expect(debugOutput(toolItem(output))).toBe(JSON.stringify(payload, null, 2));
+    const send = {
+      ...toolItem({ threadId: "destination", messageId: "receipt", runId: "run" }),
+      toolName: "mcp__t3-code__t3_thread_send",
+      input: { message: "private message" },
+    };
+    expect(turnItemHasDetail({ ...send, outputOmitted: true })).toBe(false);
+    expect(turnItemHasDetail(send)).toBe(false);
+    expect(turnItemOutputText(send)).toBeNull();
+    expect(
+      turnItemOutputText({
+        ...send,
+        output: [{ type: "text", text: JSON.stringify(send.output) }],
+      }),
+    ).toBeNull();
+    expect(
+      turnItemOutputText({
+        ...send,
+        status: "failed",
+        output: {
+          content: [
+            { type: "text", text: JSON.stringify({ error: { message: "Thread not found" } }) },
+          ],
+        },
+      }),
+    ).toBe("Thread not found");
   });
 
   it.each(['{"id":1234567890123456789,"name":"x"}'])(
     "keeps %j as returned when parsing would change a number",
     (text) => {
-      expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
+      expect(debugOutput(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
     },
   );
 
@@ -423,7 +460,7 @@ describe("tool text output formatting", () => {
     ['{"a":1}\n\n{"b":2}', '{\n  "a": 1\n}\n\n{\n  "b": 2\n}'],
     ['{"a":1}\nnot json\n{"b":2}', '{"a":1}\nnot json\n{"b":2}'],
   ])("formats %j line by line only when every line is JSON", (text, expected) => {
-    expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(expected);
+    expect(debugOutput(toolItem({ content: [{ type: "text", text }] }))).toBe(expected);
   });
 
   it("shows the lines of a structured file read past the excerpt cap, not its JSON", () => {

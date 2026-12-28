@@ -8,11 +8,11 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  dynamicToolCallLines,
   fileReadExcerpt,
   fileSearchFailureText,
   isJsonToolText,
   toolArgumentLanguage,
-  toolCallLines,
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
   turnItemOutputImages,
@@ -168,7 +168,9 @@ function useFetchedTurnItem(
       pending: item === wireItem && detail.isPending,
       unavailable: item === wireItem && detail.data?.item === null,
       error: item === wireItem ? detail.error : null,
-      empty: fetches && item !== wireItem,
+      empty:
+        (fetches && item !== wireItem) ||
+        (item.type === "dynamic_tool" && item.output != null && !fetches),
     },
   };
 }
@@ -235,9 +237,16 @@ function ToolOutput(props: ToolOutputState) {
   const gt = useGT();
   if (props.output) {
     return (
-      <ToolOutputBlock output={props.output} failed={props.failed}>
-        <StructuredValue value={props.output} highlightJson inline />
-      </ToolOutputBlock>
+      <pre
+        dir="ltr"
+        className={cn(
+          "max-h-80 overflow-auto wrap-anywhere",
+          monoClassName,
+          props.failed ? "text-destructive" : "text-muted-foreground",
+        )}
+      >
+        {props.output}
+      </pre>
     );
   }
   return props.pending ? (
@@ -307,11 +316,11 @@ function ToolCallBody(
     readonly tool: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
   },
 ) {
-  const call = toolCallLines({ args: props.tool.input });
+  const call = dynamicToolCallLines(props.tool.input);
   return (
-    <div className="space-y-2 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words select-text">
+    <div className={cn("space-y-1.5", monoClassName)}>
       <ToolOutputImages {...props} />
-      {call.args ? (
+      {call?.args ? (
         <div className="text-foreground/85">
           {call.args.map((argument) => {
             const { key, text, inlineJson } = argument;
@@ -329,8 +338,12 @@ function ToolCallBody(
           })}
         </div>
       ) : null}
-      {call.argsText ? <StructuredValue value={call.argsText} highlightJson /> : null}
-      <ToolOutput {...props} />
+      {call?.argsText ? <StructuredValue value={call.argsText} highlightJson /> : null}
+      {call && props.output ? (
+        <StructuredValue value={props.output} highlightJson />
+      ) : (
+        <ToolOutput {...props} />
+      )}
     </div>
   );
 }
@@ -403,11 +416,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
               output={outputState.output}
               failed={outputState.failed}
             >
-              {outputState.output ? (
-                <StructuredValue value={outputState.output} highlightJson inline />
-              ) : (
-                <ToolOutput {...outputState} />
-              )}
+              {outputState.output ?? <ToolOutput {...outputState} />}
             </ToolOutputBlock>
             {item.savedOutputPath !== undefined ? (
               <CommandOutputNotice path={item.savedOutputPath} />

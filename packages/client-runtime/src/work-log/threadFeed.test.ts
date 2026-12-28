@@ -111,7 +111,7 @@ it("keeps an MCP app call's tool activity beside its app card", () => {
     entry.type === "activity-group" ? entry.activities : [],
   );
   expect(activities).toHaveLength(1);
-  expect(activities[0]?.getFullDetail()).toContain("@type:view");
+  expect(activities[0]?.getFullDetail()).not.toContain("@type:view");
 });
 
 it("keeps historical plan detail accessible from its paged turn item", () => {
@@ -1072,13 +1072,13 @@ describe("buildThreadFeed", () => {
     });
     expect(workRowDetail(activities[0]!, null, mSource, true).output).toBeNull();
     expect(workRowDetail(activities[1]!, null, mSource).output).toBe(rawOutput);
-    expect(activities[1]?.getFullDetail()).toBe("query: keep input");
+    expect(activities[1]?.getCopyText()).not.toContain("keep input");
     expect(activities[2]?.getFullDetail()).toBe("src/example.ts");
     expect(activities[2]?.detail).toBe("src/example.ts");
     expect(items[0]).toMatchObject({ output: rawOutput });
   });
 
-  it("uses a compact call's summary until its arguments and result arrive", () => {
+  it("hides both compact and fetched arguments while showing the tool result", () => {
     const item = {
       ...base("search", "2026-06-20T00:00:03.000Z", 2),
       type: "dynamic_tool",
@@ -1091,12 +1091,12 @@ describe("buildThreadFeed", () => {
       entry.type === "activity-group" ? entry.activities : [],
     )[0]!;
     expect(workRowDetail(row, null, mSource)).toMatchObject({
-      call: { argsText: "Search files" },
+      call: null,
       output: null,
     });
     const full = { ...item, input: { query: "test" }, output: "no matches", outputOmitted: false };
     expect(workRowDetail(row, full, mSource)).toMatchObject({
-      call: { args: [{ key: "query", text: "test" }] },
+      call: null,
       output: "no matches",
     });
   });

@@ -2,6 +2,7 @@ import {
   commandHighlightLanguage,
   withVisibleControlCharacters,
 } from "@t3tools/client-runtime/work-log/command-label";
+import { toolDebugEnabled } from "@t3tools/client-runtime/work-log/item-detail";
 import { msg, useGT, useMessages } from "gt-react";
 import { Suspense, use, useId, useState, type ReactNode } from "react";
 
@@ -157,7 +158,7 @@ export function ToolOutputBlock({
       ) : null}
     </CodeBlock>
   );
-  return failed && output && !code ? (
+  return failed && output && !code && toolDebugEnabled() ? (
     <ToolStackTrace text={typeof output === "string" ? output : output()} fallback={block}>
       {children}
     </ToolStackTrace>

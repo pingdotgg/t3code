@@ -9,6 +9,7 @@ import { antigravityTerminalOutput, commandItemOutput } from "@t3tools/shared/co
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
+  classifyToolActivity,
   collectToolFilePaths,
   isJavaScriptReplTool,
   truncatedCommandNotificationPrefix,
@@ -25,6 +26,11 @@ import { replaceThreadLinks, threadLinkCandidates } from "@t3tools/shared/thread
 import * as DateTime from "effect/DateTime";
 
 const MAX_TEXT_BLOCK_DEPTH = 4;
+const MAX_TOOL_OUTPUT_DEPTH = 8;
+
+export function toolDebugEnabled(): boolean {
+  return (globalThis as { __T3_DEBUG_TOOL_DATA__?: boolean }).__T3_DEBUG_TOOL_DATA__ === true;
+}
 
 export function threadReadTarget(
   item: OrchestrationV2TurnItem | undefined,
@@ -353,8 +359,8 @@ export function toolCallLines(input: {
   return { command: null, args: null, argsText: formatToolValue(args) };
 }
 
-function toolCallHasLines(lines: ReturnType<typeof toolCallLines>): boolean {
-  return lines.command !== null || lines.args !== null || lines.argsText !== null;
+export function dynamicToolCallLines(input: unknown) {
+  return toolDebugEnabled() ? toolCallLines({ args: input }) : null;
 }
 
 const LIVE_TURN_ITEM_STATUSES: ReadonlySet<OrchestrationV2TurnItem["status"]> = new Set([
@@ -383,7 +389,7 @@ export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean
     case "command_execution":
       return item.outputOmitted === true;
     case "dynamic_tool":
-      return item.outputOmitted === true || isSummarizedValue(item.input);
+      return item.outputOmitted === true || (toolDebugEnabled() && isSummarizedValue(item.input));
     case "notification":
       return (
         item.detailTruncated === true ||
@@ -432,9 +438,68 @@ function antigravityToolOutput(output: unknown): unknown {
   return isRecord(result) && Array.isArray(result.content) && !hasLossyJson(body) ? result : body;
 }
 
-// App calls store the provider result beside the app reference; its images get no preview.
+// A text block can itself contain a serialized MCP response. Never reinterpret the
+// contents of an explicit stdout or stderr field, even if it looks like an envelope.
+export function readableToolOutput(value: unknown, failed = false, depth = 0): string | null {
+  if (depth > MAX_TOOL_OUTPUT_DEPTH) return null;
+  if (typeof value === "string") {
+    const text = value.trim();
+    if (!text) return null;
+    if (!/^[[{"]/.test(text)) return value;
+    const parsed = parseJson(text);
+    if (parsed !== undefined) return readableToolOutput(parsed, failed, depth + 1);
+    if (text.endsWith("… output truncated for transport")) return null;
+    if (!text.includes("\n")) return value;
+    const lines = text.split(/\n\s*/);
+    if (parseJson(lines[0] ?? "") === undefined) return value;
+    return readableToolOutput(lines, failed, depth + 1);
+  }
+  if (Array.isArray(value)) {
+    return (
+      value
+        .map((block) => readableToolOutput(block, failed, depth + 1))
+        .filter(Boolean)
+        .join("\n") || null
+    );
+  }
+  if (!isRecord(value)) return null;
+  const isError =
+    failed ||
+    value.isError === true ||
+    value.is_error === true ||
+    value.type === "error" ||
+    value.error != null ||
+    value._tag === "OrchestratorMcpFailure";
+  const nested = (part: unknown) => readableToolOutput(part, isError, depth + 1);
+  const stdout = typeof value.stdout === "string" ? value.stdout : "";
+  const stderr = typeof value.stderr === "string" ? value.stderr : "";
+  const streams =
+    stdout && stderr && !stdout.endsWith("\n") ? `${stdout}\n${stderr}` : stdout + stderr;
+  const error = nested(value.error) ?? (isError ? nested(value.message) : null);
+  const output =
+    streams ||
+    nested(value.content) ||
+    nested(value.text) ||
+    nested(value.output) ||
+    nested(value.result) ||
+    nested(value.structuredContent);
+  if (error && output && !output.includes(error)) {
+    return output.endsWith("\n") ? output + error : `${output}\n${error}`;
+  }
+  if (output || error) return output ?? error;
+  if (value.type === "resource_link" && typeof value.uri === "string") return value.uri;
+  if (value.type === "resource" && isRecord(value.resource)) {
+    return (
+      nested(value.resource.text) ??
+      (typeof value.resource.uri === "string" ? value.resource.uri : null)
+    );
+  }
+  return null;
+}
+
 function dynamicToolOutputText(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
+  debug: boolean,
 ): string | null {
   const output =
     item.nativeItemRef?.driver === "antigravity" ? antigravityToolOutput(item.output) : item.output;
@@ -442,11 +507,28 @@ function dynamicToolOutputText(
     const results = toolSearchResults(output);
     if (results !== null) return results;
   }
-  // Text output is already readable; only a structured read would print as JSON.
-  if (textFromBlocks(output, 0, []) === null) {
+  const activity = classifyToolActivity({ data: { toolName: item.toolName } });
+  if (activity === "read" || (debug && textFromBlocks(output, 0, []) === null)) {
     const excerpt = fileReadExcerpt(item, MAX_FILE_READ_OUTPUT_LINES);
     if (excerpt) return excerpt.lines.join("\n") || null;
   }
+  if (!debug) {
+    if (
+      activity === "command" &&
+      isRecord(output) &&
+      typeof output.output === "string" &&
+      output.stdout === undefined
+    ) {
+      return readableToolOutput({ ...output, stdout: output.output }, item.status === "failed");
+    }
+    if (activity === "command" || activity === "read") {
+      const blocks = isRecord(output) && "structuredContent" in output ? output.content : output;
+      const text = textFromBlocks(blocks, 0, toolOutputImageBlocks(output));
+      if (text !== null) return text.trim() ? text : null;
+    }
+    return readableToolOutput(output, item.status === "failed");
+  }
+  // App calls store the provider result beside the app reference; its images get no preview.
   if (!isRecord(output) || !(MCP_APP_OUTPUT_KEY in output) || !("result" in output)) {
     return formatToolValue(
       output,
@@ -705,7 +787,10 @@ export function fileSearchFailureText(
     : preview;
 }
 
-export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null {
+export function turnItemOutputText(
+  item: OrchestrationV2TurnItem,
+  debug = toolDebugEnabled(),
+): string | null {
   switch (item.type) {
     case "notification":
       return item.detail?.trim() || null;
@@ -714,7 +799,7 @@ export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null
       return output?.trim() ? output : null;
     }
     case "dynamic_tool":
-      return item.outputOmitted === true ? null : dynamicToolOutputText(item);
+      return item.outputOmitted === true ? null : dynamicToolOutputText(item, debug);
     case "file_search":
       return (
         fileSearchFailureText(item) ??
@@ -777,12 +862,25 @@ export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
       return (item.results?.length ?? 0) > 0 || Boolean(item.pattern?.trim());
     case "web_search":
       return (item.results?.length ?? 0) > 0 || (item.patterns?.length ?? 0) > 0;
-    case "dynamic_tool":
-      return (
-        item.outputOmitted === true ||
-        item.output != null ||
-        toolCallHasLines(toolCallLines({ args: item.input }))
-      );
+    case "dynamic_tool": {
+      // Successful thread actions already link their destination in the row.
+      if (
+        !toolDebugEnabled() &&
+        item.status === "completed" &&
+        THREAD_ACTION_TOOLS.has(resolveT3McpToolId(item.toolName) ?? "") &&
+        isRecord(item.output) &&
+        item.output.threadId &&
+        !item.output.isError &&
+        !item.output.is_error &&
+        item.output.error == null &&
+        (item.outputOmitted || readableToolOutput(item.output) === null)
+      ) {
+        return false;
+      }
+      if (item.outputOmitted || item.output != null) return true;
+      const call = dynamicToolCallLines(item.input);
+      return Boolean(call?.args || call?.argsText);
+    }
     case "approval_request":
       return Boolean(item.prompt?.trim() || item.reason?.trim());
     case "user_input_request":

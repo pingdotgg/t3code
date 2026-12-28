@@ -1396,7 +1396,7 @@ describe("MessagesTimeline messages", () => {
     environmentQuery.data =
       mode === "grouped-end"
         ? {
-            output: { text: `${"output line\n".repeat(10)}TOOL_INPUT_END`, truncated: false },
+            output: { text: `${"output line\n".repeat(10)}TOOL_OUTPUT_END`, truncated: false },
             running: false,
           }
         : null;
@@ -1445,9 +1445,15 @@ describe("MessagesTimeline messages", () => {
               tone: "tool",
               itemType: "dynamic_tool",
               toolLifecycleStatus: "completed",
-              toolData: { input: { query: `${"x".repeat(1200)} TOOL_INPUT_END` } },
+              toolData: { input: { query: "hidden argument" } },
               ...(inline
-                ? {}
+                ? {
+                    projectedItem: v2Item("dynamic_tool", {
+                      toolName: "example",
+                      input: { query: "hidden argument" },
+                      output: `${"x".repeat(1200)} TOOL_OUTPUT_END`,
+                    }),
+                  }
                 : {
                     itemType: "command_execution",
                     projectedItem,
@@ -1582,13 +1588,14 @@ describe("MessagesTimeline messages", () => {
     if (!inline && mode !== "grouped-end") {
       await vi.waitFor(() => expect(screen.text()).toContain("Loading output"));
       environmentQuery.data = {
-        output: { text: `${"output line\n".repeat(20)}TOOL_INPUT_END`, truncated: false },
+        output: { text: `${"output line\n".repeat(20)}TOOL_OUTPUT_END`, truncated: false },
         running: false,
       };
       await screen.rerender(timeline());
     }
     await vi.waitFor(() => {
-      expect(screen.text()).toContain("TOOL_INPUT_END");
+      expect(screen.text()).toContain("TOOL_OUTPUT_END");
+      expect(screen.text()).not.toContain("hidden argument");
       expect(disclosureHeight()).toBeGreaterThan(collapsedHeight);
     });
     expect(Math.abs(viewport.scrollTop - scrollTop)).toBeLessThanOrEqual(1);
@@ -1596,7 +1603,7 @@ describe("MessagesTimeline messages", () => {
 
     await click(header());
     await vi.waitFor(() => {
-      expect(screen.text()).not.toContain("TOOL_INPUT_END");
+      expect(screen.text()).not.toContain("TOOL_OUTPUT_END");
       expect(disclosureHeight()).toBeLessThanOrEqual(collapsedHeight + 1);
     });
     expect(Math.abs(viewport.scrollTop - scrollTop)).toBeLessThanOrEqual(1);

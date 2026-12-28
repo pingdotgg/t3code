@@ -96,6 +96,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   isJsonToolText,
+  toolDebugEnabled,
   threadReadTarget,
   toolArgumentLanguage,
   turnItemOutputImages,
@@ -1797,7 +1798,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   (!call || call.command || call.args || call.argsText) && "mt-1.5",
                 )}
               >
-                {isJsonToolText(fetchedOutput) ? (
+                {toolDebugEnabled() && isJsonToolText(fetchedOutput) ? (
                   <ToolCodeText
                     code={fetchedOutput}
                     language="json"

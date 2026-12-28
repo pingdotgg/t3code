@@ -23,6 +23,7 @@ import {
 import { extractToolActivityPresentation } from "./toolPresentation.ts";
 import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.ts";
 import {
+  dynamicToolCallLines,
   toolCallLines,
   turnItemDetailRevision,
   turnItemHasDetail,
@@ -994,8 +995,10 @@ export function formatItemFullDetail(item: OrchestrationV2TurnItem, resolve: M =
   if (item.type === "system_notice") return systemNoticeLabel(item.message, resolve);
   switch (item.type) {
     case "dynamic_tool": {
-      const call = toolCallLines({ args: item.input });
-      return call.args?.map(({ key, text }) => `${key}: ${text}`).join("\n") ?? call.argsText ?? "";
+      const call = dynamicToolCallLines(item.input);
+      return (
+        call?.args?.map(({ key, text }) => `${key}: ${text}`).join("\n") ?? call?.argsText ?? ""
+      );
     }
     case "file_change": {
       const paths = item.changes?.length
@@ -1035,14 +1038,14 @@ export function workRowDetail(
     item.type === "command_execution"
       ? toolCallLines({ command: item.input })
       : item.type === "dynamic_tool" && !isRead
-        ? toolCallLines({ args: item.input })
+        ? dynamicToolCallLines(item.input)
         : item.type === "file_search"
           ? toolCallLines({ args: { pattern: item.pattern } })
           : item.type === "web_search"
             ? toolCallLines({ args: { query: item.patterns?.join(", ") } })
             : null;
   const fullDetail =
-    call || item.type === "notification"
+    call || item.type === "notification" || (item.type === "dynamic_tool" && !isRead)
       ? null
       : !fetched
         ? row.getFullDetail()

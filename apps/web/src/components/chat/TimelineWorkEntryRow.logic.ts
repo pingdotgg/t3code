@@ -1,4 +1,5 @@
 import { mSource, msg } from "gt-react";
+import { readableToolOutput, toolDebugEnabled } from "@t3tools/client-runtime/work-log/item-detail";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { markdownProseDirection, type TextDirection } from "~/textDirection";
@@ -37,7 +38,11 @@ export function buildToolCallExpandedBody(
     seen.add(text);
     blocks.push(text);
   };
-  if (workEntry.itemType === "dynamic_tool" && workEntry.toolData !== undefined) {
+  if (
+    workEntry.itemType === "dynamic_tool" &&
+    workEntry.toolData !== undefined &&
+    toolDebugEnabled()
+  ) {
     const input =
       workEntry.structuredPayload?.type === "dynamic_tool"
         ? workEntry.structuredPayload.input
@@ -62,7 +67,11 @@ ${{ input: JSON.stringify(input, null, 2) }}`),
   }
   const detail = workEntry.detail?.trim();
   if (detail !== viewedImagePath?.trim()) {
-    addBlock(detail);
+    addBlock(
+      workEntry.itemType === "dynamic_tool" && !toolDebugEnabled()
+        ? readableToolOutput(detail, workEntry.toolLifecycleStatus === "failed")
+        : detail,
+    );
   }
   const viewedImagePaths = new Set(
     viewedImagePath
