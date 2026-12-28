@@ -821,19 +821,22 @@ index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..45b05c36a1fb943c33f4b8358cdd56d8
      tabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..fb2f48b4b0fbce4379b35fe084d112698b02fd35
+index 0000000000000000000000000000000000000000..4152b4b7488cc346eac299e12238f9754a21e8ae
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,437 @@
 +package com.margelo.nitro.navigation
 +
 +import android.content.Context
 +import android.content.res.Configuration
 +import android.graphics.Color
++import android.graphics.Outline
 +import android.os.Handler
 +import android.os.Looper
 +import android.view.View
++import android.view.ViewOutlineProvider
 +import android.content.res.ColorStateList
++import com.google.android.material.bottomsheet.BottomSheetBehavior
 +import com.google.android.material.shape.MaterialShapeDrawable
 +import androidx.core.view.WindowInsetsControllerCompat
 +import androidx.fragment.app.FragmentActivity
@@ -966,6 +969,23 @@ index 0000000000000000000000000000000000000000..fb2f48b4b0fbce4379b35fe084d11269
 +   */
 +  const val SHEET_CONTENT_TAG = "nitro_sheet_content"
 +
++  private const val SHEET_CORNER_DP = 36f
++  private val sheetClosers = WeakHashMap<View, () -> Unit>()
++
++  /** What the X does that a sheet's first screen shows; [content] has the [SHEET_CONTENT_TAG]. */
++  fun setSheetCloser(content: View, close: () -> Unit) {
++    sheetClosers[content] = close
++  }
++
++  internal fun sheetCloser(view: View): (() -> Unit)? {
++    var parent = view.parent
++    while (parent is View) {
++      if (parent.tag == SHEET_CONTENT_TAG) return sheetClosers[parent]
++      parent = parent.parent
++    }
++    return null
++  }
++
 +  /** How far a sheet's header tucks under its drag handle's 48dp touch target. */
 +  const val SHEET_HANDLE_OVERLAP_DP = 16
 +
@@ -994,6 +1014,34 @@ index 0000000000000000000000000000000000000000..fb2f48b4b0fbce4379b35fe084d11269
 +      elevation = 0f
 +    }
 +    sheet.elevation = 0f
++    // Material squares the corners of a sheet that reaches its full height, and draws them behind
++    // the content; the outline cuts both.
++    val radius = SHEET_CORNER_DP * sheet.resources.displayMetrics.density
++    sheet.outlineProvider = object : ViewOutlineProvider() {
++      override fun getOutline(view: View, outline: Outline) {
++        outline.setRoundRect(0, 0, view.width, view.height + radius.toInt(), radius)
++      }
++    }
++    sheet.clipToOutline = true
++  }
++
++  /** One flick down closes a sheet from any height, and a slow drag needs half of a short one. */
++  fun easeSheetDismissal(behavior: BottomSheetBehavior<*>, tall: Boolean) {
++    behavior.isHideable = true
++    behavior.hideFriction = 0.3f
++    // Without it, a sheet open at its larger height stops at the smaller one first. At the smaller
++    // one it would close on the slightest drag.
++    behavior.skipCollapsed = tall && behavior.state == BottomSheetBehavior.STATE_EXPANDED
++    behavior.addBottomSheetCallback(
++      object : BottomSheetBehavior.BottomSheetCallback() {
++        override fun onStateChanged(bottomSheet: View, newState: Int) {
++          if (newState == BottomSheetBehavior.STATE_EXPANDED) behavior.skipCollapsed = tall
++          if (newState == BottomSheetBehavior.STATE_COLLAPSED) behavior.skipCollapsed = false
++        }
++
++        override fun onSlide(bottomSheet: View, slideOffset: Float) = Unit
++      },
++    )
 +  }
 +
 +  fun paletteFor(context: Context): Palette {
@@ -4067,10 +4115,10 @@ index b9f79185701b9cc09c73b2583cc67bf3dceda556..6d238b6bb709ecebf3bf1b477985bf90
      back.isEnabled = screen.onAndroidBackPress != null
    }
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt b/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
-index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0bc11a0b7c 100644
+index effd689d515c635b6acb4899d56199d7b12f768f..c8fd1c38383962b0c8761bfbe33f02a5ea5a6545 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
-@@ -1,39 +1,159 @@
+@@ -1,39 +1,172 @@
  package com.margelo.nitro.navigation
  
  import android.content.Context
@@ -4170,6 +4218,7 @@ index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0b
 +      bottomMargin = dp(7)
 +    }
 +    addView(toolbar, toolbarLp)
++    toolbar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> centerSheetTitle() }
 +
 +    cardHost.addView(
 +      content,
@@ -4190,6 +4239,7 @@ index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0b
 +      object : OnAttachStateChangeListener {
 +        override fun onViewAttachedToWindow(v: View) {
 +          inSheet = AndroidNavigationChrome.isInSheet(this@NavigationStackScreenView)
++          updateNavigationIcon()
 +          updatePadding()
 +          AndroidNavigationChrome.addListener(chromeListener)
 +          applyChromeStyle()
@@ -4204,6 +4254,17 @@ index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0b
 +  }
 +
 +  private var inSheet = false
++
++  /** A sheet's title sits in the middle, as far as the buttons beside it allow. */
++  private fun centerSheetTitle() {
++    if (!inSheet) return
++    val children = (0 until toolbar.childCount).map(toolbar::getChildAt).filter { it.visibility == VISIBLE }
++    val title = children.firstOrNull { it is TextView && it.text == toolbar.title } ?: return
++    val end = children.filter { it !== title && it.left >= title.right }.minOfOrNull { it.left }
++      ?: (toolbar.width - toolbar.paddingRight)
++    val centered = (toolbar.width - title.width) / 2 - title.left
++    title.translationX = centered.coerceIn(0, maxOf(0, end - title.right)).toFloat()
++  }
 +
 +  private fun dp(value: Int): Int = (value * density).roundToInt()
 +
@@ -4236,7 +4297,7 @@ index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0b
    }
  
    fun updateHeader(
-@@ -43,29 +163,178 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
+@@ -43,29 +176,185 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
      canGoBack: Boolean,
      onBack: View.OnClickListener?,
    ): Boolean {
@@ -4304,6 +4365,13 @@ index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0b
 +        }
 +        toolbar.navigationContentDescription = if (sidebarVisible) "Maximize content" else "Show sidebar"
 +        toolbar.setNavigationOnClickListener(sidebarToggleListener)
++      }
++      inSheet && AndroidNavigationChrome.sheetCloser(this) != null -> {
++        val closeId = context.resources.getIdentifier("ic_t3_close", "drawable", context.packageName)
++        if (closeId != 0) toolbar.setNavigationIcon(closeId)
++        toolbar.navigationIcon?.mutate()?.setTint(tint)
++        toolbar.navigationContentDescription = context.getString(android.R.string.cancel)
++        toolbar.setNavigationOnClickListener { AndroidNavigationChrome.sheetCloser(this)?.invoke() }
 +      }
 +      else -> {
 +        toolbar.navigationIcon = null
@@ -4376,8 +4444,8 @@ index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0b
 +          child.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
 +          child.setTextColor(muted)
 +        } else if (child.text == currentTitle) {
-+          child.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (hasSubtitle) 18f else 20f)
-+          child.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
++          child.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (hasSubtitle || inSheet) 18f else 20f)
++          child.typeface = Typeface.create(if (inSheet) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
 +          child.setTextColor(fg)
 +        }
 +      }
@@ -4426,7 +4494,7 @@ index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0b
    private fun headerTitle(title: String, tint: Int?): CharSequence {
      if (tint == null) return title
      val styled = SpannableString(title)
-@@ -74,8 +343,22 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
+@@ -74,8 +363,22 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
    }
  
    private fun updatePadding() {
@@ -4436,7 +4504,7 @@ index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0b
 +      setPadding(0, 0, 0, 0)
 +      return
 +    }
-+    val top = if (inSheet) 0 else maxOf(systemInsets.top, dp(12))
++    val top = if (inSheet) dp(12) else maxOf(systemInsets.top, dp(12))
 +    val left = when (role) {
 +      ScreenColumnRole.SINGLE, ScreenColumnRole.SIDEBAR -> systemInsets.left
 +      ScreenColumnRole.DETAIL -> if (sidebarToggleState == false) systemInsets.left else 0

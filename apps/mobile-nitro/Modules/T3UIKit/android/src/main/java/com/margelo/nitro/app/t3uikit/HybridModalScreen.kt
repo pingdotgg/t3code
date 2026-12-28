@@ -20,7 +20,6 @@ import androidx.fragment.app.FragmentContainerView
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
-import com.google.android.material.bottomsheet.BottomSheetDragHandleView
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.navigation.AndroidNavigationChrome
@@ -171,23 +170,15 @@ class SheetModalFragment : BottomSheetDialogFragment() {
         ViewGroup.LayoutParams.MATCH_PARENT,
       )
     }
-    val handle = BottomSheetDragHandleView(context)
-    root.addView(
-      handle,
-      LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.WRAP_CONTENT,
-        ViewGroup.LayoutParams.WRAP_CONTENT,
-      ).apply {
-        gravity = Gravity.CENTER_HORIZONTAL
-        // The handle keeps its 48dp touch target, but the screen's header sits just under its pill.
-        bottomMargin = -(AndroidNavigationChrome.SHEET_HANDLE_OVERLAP_DP * context.resources.displayMetrics.density).toInt()
-      },
-    )
     contentContainer = FragmentContainerView(context).apply {
       id = View.generateViewId()
       // Screens inside draw as part of the sheet: flat, without a page card or the status bar inset.
       tag = AndroidNavigationChrome.SHEET_CONTENT_TAG
       setBackgroundColor(palette.screenBg)
+    }
+    if (owner?.presentation != "inspectorSheet") {
+      // Asks first when the screen inside has unsaved changes, as a swipe does.
+      AndroidNavigationChrome.setSheetCloser(contentContainer) { dialog?.cancel() }
     }
     root.addView(
       contentContainer,
@@ -220,7 +211,8 @@ class SheetModalFragment : BottomSheetDialogFragment() {
     // under it; measured from the whole window, the sheet's bottom would hang off the screen.
     val decor = requireActivity().window.decorView
     val statusBar = ViewCompat.getRootWindowInsets(decor)?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
-    val screenHeight = decor.height - statusBar
+    val gap = (12 * decor.resources.displayMetrics.density).toInt()
+    val screenHeight = decor.height - statusBar - gap
     val detents = modal.detents
     val maxFraction = detents.maxOrNull()?.coerceIn(0.45, 1.0) ?: 1.0
     val initialFraction = detents.minOrNull()?.coerceIn(0.45, maxFraction) ?: maxFraction
@@ -235,6 +227,7 @@ class SheetModalFragment : BottomSheetDialogFragment() {
     } else {
       BottomSheetBehavior.STATE_EXPANDED
     }
+    AndroidNavigationChrome.easeSheetDismissal(sheetDialog.behavior, tall = maxFraction > 0.6)
   }
 
   override fun onCancel(dialog: DialogInterface) {

@@ -161,50 +161,32 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         )
       }
 
-      val handle = BottomSheetDragHandleView(activity)
-      root.addView(
-        handle,
-        LinearLayout.LayoutParams(
-          ViewGroup.LayoutParams.WRAP_CONTENT,
-          ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply {
-          gravity = Gravity.CENTER_HORIZONTAL
-          // The handle keeps its 48dp touch target, but the title sits just under its pill.
-          bottomMargin = -dp(AndroidNavigationChrome.SHEET_HANDLE_OVERLAP_DP)
-        },
-      )
-
-      val header = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(16), 0, dp(12), dp(8))
-        visibility = if (title.isEmpty()) View.GONE else View.VISIBLE
-      }
-      val titleView = TextView(activity).apply {
-        text = title
-        setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleLarge)
-        setTextColor(palette.headerFg)
-      }
-      header.addView(
-        titleView,
-        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-      )
-      if (onConfirm != null) {
-        header.addView(
-          confirmButton(activity) {
-            onConfirm.callAndForget()
-            dialog.dismiss()
+      if (title.isEmpty()) {
+        // A search field leads these, so the handle marks them as a sheet.
+        root.addView(
+          BottomSheetDragHandleView(activity),
+          LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+          ).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            bottomMargin = -dp(AndroidNavigationChrome.SHEET_HANDLE_OVERLAP_DP)
           },
-          LinearLayout.LayoutParams(dp(40), dp(40)),
+        )
+      } else {
+        root.addView(
+          sheetHeader(activity, title, palette, onClose = { dialog.cancel() }, onConfirm = onConfirm?.let { confirm ->
+            {
+              confirm.callAndForget()
+              dialog.dismiss()
+            }
+          }),
+          LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)).apply {
+            topMargin = dp(12)
+            bottomMargin = dp(7)
+          },
         )
       }
-      root.addView(
-        header,
-        LinearLayout.LayoutParams(
-          ViewGroup.LayoutParams.MATCH_PARENT,
-          ViewGroup.LayoutParams.WRAP_CONTENT,
-        ),
-      )
 
       if (searchPlaceholder.isNotEmpty()) {
         // Material 3's search bar: a filled pill with a leading search icon and no underline.
@@ -291,7 +273,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           sheet.requestLayout()
           dialog.behavior.peekHeight = maxHeight
           dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
-          dialog.behavior.skipCollapsed = true
+          AndroidNavigationChrome.easeSheetDismissal(dialog.behavior, tall = true)
           AndroidNavigationChrome.styleSheetSurface(sheet)
         }
       }
@@ -376,6 +358,49 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   }
 
   // apps/mobile's sheet confirm: a checkmark on a circle in the theme's prominent action color.
+  /** An X, the title in the middle, and the checkmark of a form. */
+  private fun sheetHeader(
+    context: Context,
+    title: String,
+    palette: AndroidNavigationChrome.Palette,
+    onClose: () -> Unit,
+    onConfirm: (() -> Unit)?,
+  ): FrameLayout {
+    val dp = { value: Int -> (value * context.resources.displayMetrics.density).toInt() }
+    return FrameLayout(context).apply {
+      val close = ImageButton(context).apply {
+        val pressed = TypedValue()
+        context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, pressed, true)
+        setBackgroundResource(pressed.resourceId)
+        contentDescription = context.getString(android.R.string.cancel)
+        val icon = context.resources.getIdentifier("ic_t3_close", "drawable", context.packageName)
+        if (icon != 0) setImageDrawable(context.getDrawable(icon)?.mutate()?.apply { setTint(palette.headerFg) })
+        setOnClickListener { onClose() }
+      }
+      val label = TextView(context).apply {
+        text = title
+        gravity = Gravity.CENTER
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        setTextColor(palette.headerFg)
+      }
+      addView(
+        label,
+        FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+          .apply { setMargins(dp(60), 0, dp(60), 0) },
+      )
+      addView(close, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(4) })
+      if (onConfirm != null) {
+        addView(
+          confirmButton(context, onConfirm),
+          FrameLayout.LayoutParams(dp(40), dp(40), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(12) },
+        )
+      }
+    }
+  }
+
   private fun confirmButton(context: Context, onPress: () -> Unit): ImageButton {
     val isDark =
       (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
