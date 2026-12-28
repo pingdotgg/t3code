@@ -1,4 +1,3 @@
-import type { CacheStorage } from "@cloudflare/workers-types";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,10 +29,9 @@ class PageCacheError extends Schema.TaggedError<PageCacheError>()("PageCacheErro
 }
 
 const make = Effect.sync(() => {
-  const cache = (globalThis.caches as unknown as CacheStorage).default as unknown as Cache;
-  const attempt = <A>(operation: PageCacheError["operation"], run: () => Promise<A>) =>
+  const attempt = <A>(operation: PageCacheError["operation"], run: (cache: Cache) => Promise<A>) =>
     Effect.tryPromise({
-      try: run,
+      try: () => caches.open("status").then(run),
       catch: (cause) => new PageCacheError({ operation, cause }),
     }).pipe(
       Effect.tapError((error) => Effect.logWarning(error.message, { cause: error.cause })),
@@ -42,11 +40,11 @@ const make = Effect.sync(() => {
 
   return PageCache.of({
     get: Effect.fn("PageCache.get")(function* (url) {
-      const hit = yield* attempt("read", () => cache.match(url));
+      const hit = yield* attempt("read", (cache) => cache.match(url));
       return hit.pipe(Option.flatMap(Option.fromNullishOr), Option.map(HttpServerResponse.fromWeb));
     }),
     set: Effect.fn("PageCache.set")(function* (url, response) {
-      yield* attempt("write", () => cache.put(url, HttpServerResponse.toWeb(response)));
+      yield* attempt("write", (cache) => cache.put(url, HttpServerResponse.toWeb(response)));
     }),
   });
 });
