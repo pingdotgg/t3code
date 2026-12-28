@@ -1316,7 +1316,6 @@ export const layer: Layer.Layer<
                   cwd: target.scope.cwd,
                   checkpointRef: preRewindRef,
                 });
-                let migratedLegacyRef: CheckpointRef | undefined;
                 if (!kept) {
                   const legacyPreRewindRef = yield* scopeRef(target.scope.id, "pre-rewind").pipe(
                     Effect.provideService(Digest.Digest, crypto),
@@ -1332,23 +1331,14 @@ export const layer: Layer.Layer<
                         checkpointRef: legacyPreRewindRef,
                       })
                       .pipe(Effect.orElseSucceed(() => "none" as const));
-                    if (origin !== "here") {
-                      return yield* Effect.fail(
-                        "A retained pre-rewind checkpoint could not be verified for this folder.",
-                      );
-                    }
-                    const copied = yield* checkpointStore.copyCheckpointRef({
-                      cwd: target.scope.cwd,
-                      fromCheckpointRef: legacyPreRewindRef,
-                      toCheckpointRef: preRewindRef,
-                    });
-                    if (!copied) {
-                      return yield* Effect.fail(
-                        "A retained pre-rewind checkpoint could not be migrated for recovery.",
-                      );
-                    }
-                    kept = true;
-                    migratedLegacyRef = legacyPreRewindRef;
+                    yield* Effect.logWarning(
+                      "Retained pre-rewind checkpoint could not be reused automatically; capturing a fresh safety copy",
+                      {
+                        cwd: target.scope.cwd,
+                        checkpointRef: legacyPreRewindRef,
+                        origin,
+                      },
+                    );
                   }
                 }
                 // Next to a kept snapshot, the index may be what the earlier attempt left behind.
@@ -1388,9 +1378,6 @@ export const layer: Layer.Layer<
                   ...(prepared === undefined ? {} : { prepared }),
                 });
                 if (!restored) return yield* Effect.fail("Checkpoint ref is unavailable.");
-                if (migratedLegacyRef !== undefined) {
-                  preRewindRefs.push({ cwd: folder.cwd, checkpointRef: migratedLegacyRef });
-                }
               }),
             ).pipe(Effect.catch((cause) => Effect.flip(failed(target, cause)))),
           { concurrency: restoreConcurrency, discard: true },
