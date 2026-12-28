@@ -57,9 +57,10 @@ const isFailedCheck = (check: PullRequestCheck) =>
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
 const isRunJob = (check: PullRequestCheck) => /\/actions\/runs\/\d+\/job/.test(check.url ?? "");
 // A fork approval holds a whole run. An environment holds one job, and a run can have several.
-// Older versions saved the bare run URL for both.
+// Older versions saved the bare run URL for both. A status held for a command goes by its name,
+// because a bot can post it again from a later run.
 const approvalKey = (check: PullRequestCheck) => {
-  const run = workflowRunOf(check.url);
+  const run = namesCommand(check) ? null : workflowRunOf(check.url);
   if (run === null) return check.name;
   return isRunJob(check) ? `${run} ${check.name}` : `${run}/`;
 };
@@ -73,8 +74,10 @@ const OPTIONAL_COMMAND =
 // Queued or running CI can name commands too and must stay pending.
 const STILL_WORKING =
   /\b(?:queu\w+|scheduled|triggered|start(?:ed|ing)|running|building|testing|deploying|planning|applying|in progress|runners?|agents?|workers?)\b|\b(?:if|when|on|in case)\b.*\bfail/i;
-const awaitsCommand = (check: PullRequestCheck) => {
-  if (check.status !== "pending" || check.description === null) return false;
+const awaitsCommand = (check: PullRequestCheck) =>
+  check.status === "pending" && namesCommand(check);
+const namesCommand = (check: PullRequestCheck) => {
+  if (check.description === null) return false;
   // Some hosts put a whole summary there, whose later lines can hold usage tips.
   const line = check.description.slice(0, 300).split("\n", 1)[0]!;
   if (STILL_WORKING.test(line)) return false;

@@ -526,22 +526,31 @@ describe("evaluatePullRequestWatch", () => {
       ...check("lint", status),
       required: true,
     });
-    const apply = (description: string): PullRequestCheck => ({
-      ...check("atlantis/apply", "pending"),
-      description,
-    });
+    // A bot can post the status from a new workflow run each time, and links that run.
+    const apply = (
+      id: number,
+      description: string | null,
+      status: PullRequestCheck["status"] = "pending",
+    ): PullRequestCheck => ({ ...check("atlantis/apply", status), description, url: run(id) });
+    const tally = "0/1 projects applied successfully.";
     const held = evaluatePullRequestWatch(
       watch(),
-      detail({ checks: [lint("pending"), apply("0/1 projects applied successfully.")] }),
+      detail({ checks: [lint("pending"), apply(1, tally)] }),
       noRemarks,
     );
-    const applying = evaluatePullRequestWatch(
+    const again = evaluatePullRequestWatch(
       held.next,
-      detail({ checks: [lint("pending"), apply("Apply in progress...")] }),
+      detail({ checks: [lint("pending"), apply(2, tally)] }),
+      noRemarks,
+    );
+    assert.deepEqual(again.changes, []);
+    const applying = evaluatePullRequestWatch(
+      again.next,
+      detail({ checks: [lint("pending"), apply(3, "Apply in progress...")] }),
       noRemarks,
     );
     assert.deepEqual(applying.changes, []);
-    const green = detail({ checks: [lint("success"), apply("Apply in progress...")] });
+    const green = detail({ checks: [lint("success"), apply(3, "Apply in progress...")] });
     const passed = evaluatePullRequestWatch(applying.next, green, noRemarks);
     assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 1, required: true }]);
     assert.isTrue(passed.next.checksPending);
@@ -549,7 +558,7 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(
       evaluatePullRequestWatch(
         applying.next,
-        detail({ checks: [lint("success"), check("atlantis/apply", "pending")] }),
+        detail({ checks: [lint("success"), apply(3, null)] }),
         noRemarks,
       ).changes,
       passed.changes,
@@ -558,7 +567,7 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(
       evaluatePullRequestWatch(
         passed.next,
-        detail({ checks: [lint("success"), check("atlantis/apply", "success")] }),
+        detail({ checks: [lint("success"), apply(3, null, "success")] }),
         noRemarks,
       ).changes,
       [{ kind: "checks-passed", count: 2, required: false }],
