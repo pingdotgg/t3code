@@ -462,6 +462,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     }) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly detachedBackgroundTasks?: ProviderAdapter.ProviderAdapterSessionRuntime["detachedBackgroundTasks"];
+    readonly refreshDetachedBackgroundTasks?: Effect.Effect<void>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
     readonly canResumeAfterRestart?: boolean;
@@ -606,6 +607,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           ...(options.detachedBackgroundTasks === undefined
             ? {}
             : { detachedBackgroundTasks: options.detachedBackgroundTasks }),
+          ...(options.refreshDetachedBackgroundTasks === undefined
+            ? {}
+            : { refreshDetachedBackgroundTasks: options.refreshDetachedBackgroundTasks }),
           ...(options.hasPendingBackgroundWorkForThread === undefined
             ? {}
             : {
@@ -727,6 +731,7 @@ function layerTest(input: {
   };
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly detachedBackgroundTasks?: ProviderAdapter.ProviderAdapterSessionRuntime["detachedBackgroundTasks"];
+  readonly refreshDetachedBackgroundTasks?: Effect.Effect<void>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly backgroundTasksEndWithProcess?: boolean;
   readonly canResumeAfterRestart?: boolean;
@@ -794,6 +799,9 @@ function layerTest(input: {
       ...(input.detachedBackgroundTasks === undefined
         ? {}
         : { detachedBackgroundTasks: input.detachedBackgroundTasks }),
+      ...(input.refreshDetachedBackgroundTasks === undefined
+        ? {}
+        : { refreshDetachedBackgroundTasks: input.refreshDetachedBackgroundTasks }),
       ...(input.hasPendingBackgroundWorkForThread === undefined
         ? {}
         : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
@@ -1428,12 +1436,13 @@ it.effect("an update waits for a busy shared runtime to close before replacing i
   }).pipe(Effect.provide(ProviderInstallationGate.layer)),
 );
 
-it.effect("an idle check stores a session's detached processes on their thread", () =>
+it.effect("a session's detached processes are stored right after a turn, not at idle", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
     const reports = yield* Ref.make<ReadonlyArray<ProviderAdapter.DetachedBackgroundTaskReport>>(
       [],
     );
+    const refreshes = yield* Ref.make(0);
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -1451,65 +1460,67 @@ it.effect("an idle check stores a session's detached processes on their thread",
         kind: "command" as const,
         description: "python.exe (process 41)",
       };
-      const storeRoster = Effect.fnUntraced(function* (
-        pendingBackgroundTasks: OrchestrationV2ProviderThread["pendingBackgroundTasks"],
-      ) {
-        yield* eventSink.write({
-          events: [
-            {
-              id: yield* idAllocator.allocate.event({ threadId }),
-              type: "provider-thread.updated",
-              threadId,
-              occurredAt: now,
-              payload: { ...providerThread, pendingBackgroundTasks },
-            },
-          ],
-        });
-      });
-      const storedTaskIds = projectionStore
+      const storedTasks = projectionStore
         .getThreadRecords(threadId, ["providerThreads"])
         .pipe(
           Effect.map(({ providerThreads }) =>
-            (providerThreads[0]?.pendingBackgroundTasks ?? []).map((task) => task.taskId),
+            (providerThreads[0]?.pendingBackgroundTasks ?? []).map(
+              (task) => task.description ?? task.taskId,
+            ),
           ),
         );
       yield* eventSink.write({
-        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          {
+            id: yield* idAllocator.allocate.event({ threadId }),
+            type: "provider-thread.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...providerThread, pendingBackgroundTasks: [watch] },
+          },
+        ],
       });
-      yield* storeRoster([watch]);
       yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
-      yield* Ref.set(reports, [{ threadId, providerThreadId: providerThread.id, tasks: [worker] }]);
+      // A viewer puts the first idle check many minutes away.
+      yield* (yield* ThreadViewers.ThreadViewers).view(threadId);
+      const adapterEvents = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
+      const endTurn = (runOrdinal: number, tasks: ReadonlyArray<typeof worker>) =>
+        Ref.set(reports, [{ threadId, providerThreadId: providerThread.id, tasks }]).pipe(
+          Effect.andThen(
+            Queue.offer(adapterEvents, {
+              type: "turn.terminal",
+              driver: CODEX_DRIVER,
+              providerThreadId: providerThread.id,
+              providerTurnId: idAllocator.derive.providerTurn({
+                driver: CODEX_DRIVER,
+                nativeTurnId: `detached-worker-turn-${runOrdinal}`,
+              }),
+              runOrdinal,
+              status: "completed",
+              failure: null,
+              threadDisposition: "reusable",
+            }),
+          ),
+          Effect.andThen(TestClock.adjust("1 second")),
+        );
 
-      yield* TestClock.adjust("1 minute");
-      assert.deepEqual(yield* storedTaskIds, [watch.taskId, worker.taskId]);
-
-      // Stop clears the stored list while the process lives on; the next check lists it again.
-      yield* storeRoster([watch]);
-      yield* TestClock.adjust("1 minute");
-      assert.deepEqual(yield* storedTaskIds, [watch.taskId, worker.taskId]);
+      yield* endTurn(1, [worker]);
+      assert.equal(yield* Ref.get(refreshes), 1);
+      assert.deepEqual(yield* storedTasks, [watch.taskId, worker.description]);
 
       // Windows gave the ended worker's PID to another process.
-      const reused = { ...worker, description: "node.exe (process 41)" };
-      yield* Ref.set(reports, [{ threadId, providerThreadId: providerThread.id, tasks: [reused] }]);
-      yield* TestClock.adjust("1 minute");
-      const { providerThreads } = yield* projectionStore.getThreadRecords(threadId, [
-        "providerThreads",
-      ]);
-      assert.deepEqual(
-        providerThreads[0]?.pendingBackgroundTasks?.map((task) => task.description),
-        [undefined, reused.description],
-      );
+      yield* endTurn(2, [{ ...worker, description: "node.exe (process 41)" }]);
+      assert.deepEqual(yield* storedTasks, [watch.taskId, "node.exe (process 41)"]);
 
-      yield* Ref.set(reports, [{ threadId, providerThreadId: providerThread.id, tasks: [] }]);
-      yield* TestClock.adjust("1 minute");
-      assert.deepEqual(yield* storedTaskIds, [watch.taskId]);
+      yield* endTurn(3, []);
+      assert.deepEqual(yield* storedTasks, [watch.taskId]);
     }).pipe(
       Effect.provide(
         layerTest({
           state,
-          idleTimeoutMs: 60_000,
-          hasPendingBackgroundWork: Effect.succeed(true),
-          detachedBackgroundTasks: Ref.get(reports),
+          refreshDetachedBackgroundTasks: Ref.update(refreshes, (count) => count + 1),
+          detachedBackgroundTasks: Ref.getAndSet(reports, []),
         }),
       ),
     );

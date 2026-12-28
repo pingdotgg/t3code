@@ -17,6 +17,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { DETACHED_PROCESS_TASK_ID_PREFIX } from "@t3tools/provider-core/server/ProviderAdapter";
 import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentProjection";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
@@ -152,15 +153,35 @@ const MAX_NOTE_ENTRIES = 10;
 /** Why background work stopped: a T3 server restart, or the provider process exiting under a live server. */
 export type BackgroundWorkLossCause = "server_restart" | "provider_exit";
 
-/** Bounds entries and labels to protect the context budget. */
+/**
+ * Bounds entries and labels to protect the context budget. A detached process was only seen
+ * running some time before the loss and may have finished since, so it gets its own wording.
+ */
 export function restartCancelledBackgroundWorkNote(
   work: ReadonlyArray<Work>,
   cause: BackgroundWorkLossCause = "server_restart",
 ): string {
-  const omitted = work.length - MAX_NOTE_ENTRIES;
+  const shown = work.slice(0, MAX_NOTE_ENTRIES);
+  const omitted = work.length - shown.length;
+  const lastSeen = shown.filter((entry) => entry.id?.startsWith(DETACHED_PROCESS_TASK_ID_PREFIX));
+  const cancelled = shown.filter((entry) => !lastSeen.includes(entry));
+  const event =
+    cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted";
+  const entries = (list: ReadonlyArray<Work>) =>
+    list.map((entry) => `- ${entry.kind}: ${entry.label}`);
   return [
-    `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
-    ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
+    ...(cancelled.length === 0 && lastSeen.length > 0
+      ? []
+      : [
+          `Note: ${event}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
+          ...entries(cancelled),
+        ]),
+    ...(lastSeen.length === 0
+      ? []
+      : [
+          `Note: ${event}. These background processes were running when T3 Code last looked, some time before that. It ended any that were still running, and T3 Code cannot tell whether one had already finished. Check each one's output or results before you start it again:`,
+          ...entries(lastSeen),
+        ]),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
   ].join("\n");
 }

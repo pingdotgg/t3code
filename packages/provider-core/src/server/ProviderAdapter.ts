@@ -945,11 +945,13 @@ export interface ProviderAdapterSessionRuntime {
   ) => Effect.Effect<ProviderAdapterEventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   /**
-   * Processes that outlived the shell that started them, as the last `hasPendingBackgroundWork`
-   * probe found them. Nothing reports them, so the session manager stores them on their thread
-   * for restart recovery. A thread whose last one ended is reported once more with no tasks.
+   * Processes that outlived the shell that started them, for the threads whose list changed
+   * since this was last read. Nothing reports them, so the session manager stores them on their
+   * thread for restart recovery. A thread whose last one ended comes with no tasks.
    */
   readonly detachedBackgroundTasks?: Effect.Effect<ReadonlyArray<DetachedBackgroundTaskReport>>;
+  /** Looks for them again. The manager runs it shortly after a turn ends, off the turn's path. */
+  readonly refreshDetachedBackgroundTasks?: Effect.Effect<void>;
   /**
    * Whether the process holds hooks of a skill, which a resume does not restore. Only the idle
    * release waits for them: they are not work, so a thread can still settle or detach.

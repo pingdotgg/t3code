@@ -109,6 +109,7 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+const DETACHED_TASK_REFRESH_DELAY_MS = 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
 const NO_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
@@ -1460,15 +1461,7 @@ export const layerWithOptions = (
           }
           const providerSessionId = input.entry.runtime.providerSessionId;
           const released = [];
-          const threadIds = releasedThreadIds(input);
-          // An idle thread unloaded from a shared session is no longer attached, but its
-          // detached processes still end with the session.
-          for (const report of input.entry.runtime.detachedBackgroundTasks === undefined
-            ? []
-            : yield* input.entry.runtime.detachedBackgroundTasks) {
-            threadIds.add(report.threadId);
-          }
-          for (const threadId of threadIds) {
+          for (const threadId of releasedThreadIds(input)) {
             const projection = yield* projectionStore.getThreadRecords(threadId, [
               "providerThreads",
             ]);
@@ -1522,33 +1515,30 @@ export const layerWithOptions = (
       >[number];
 
       // A process that outlived its shell reports nothing, so a restart that killed it had no
-      // record to tell the agent about. The stored list is compared each time: Stop and
-      // rollback clear it while the process lives on.
+      // record to tell the agent about.
       const recordDetachedBackgroundTasks = Effect.fn(
         "ProviderSessionManager.recordDetachedBackgroundTasks",
       )(
         function* (runtime: ProviderAdapter.ProviderAdapterSessionRuntime) {
           if (runtime.detachedBackgroundTasks === undefined) return;
-          const isDetached = (task: { readonly taskId: string }) =>
-            task.taskId.startsWith(ProviderAdapter.DETACHED_PROCESS_TASK_ID_PREFIX);
           for (const report of yield* runtime.detachedBackgroundTasks) {
             for (let attempt = 0; attempt < 3; attempt++) {
-              const projection = yield* projectionStore.getThreadRecords(report.threadId, [
-                "providerThreads",
-              ]);
+              // Without the filter this also reads the provider thread of every subagent.
+              const projection = yield* projectionStore.getThreadRecords(
+                report.threadId,
+                ["providerThreads"],
+                { providerThreadIds: [report.providerThreadId] },
+              );
               const providerThread = projection.providerThreads.find(
                 (candidate) => candidate.id === report.providerThreadId,
               );
               // Another session may have taken the thread since the processes were read.
               if (providerThread?.providerSessionId !== runtime.providerSessionId) break;
               const stored = providerThread.pendingBackgroundTasks ?? [];
-              const listed = stored.filter(isDetached);
-              const kept = listed.filter((task) =>
-                report.tasks.some(
-                  (found) => found.taskId === task.taskId && found.description === task.description,
-                ),
+              const others = stored.filter(
+                (task) => !task.taskId.startsWith(ProviderAdapter.DETACHED_PROCESS_TASK_ID_PREFIX),
               );
-              if (kept.length === listed.length && kept.length === report.tasks.length) break;
+              if (others.length === stored.length && report.tasks.length === 0) break;
               const now = yield* DateTime.now;
               const { committed } = yield* eventSink.writeIfProviderThreadUnchanged({
                 expected: providerThread,
@@ -1565,13 +1555,7 @@ export const layerWithOptions = (
                     occurredAt: now,
                     payload: {
                       ...providerThread,
-                      pendingBackgroundTasks: [
-                        ...stored.filter((task) => !isDetached(task)),
-                        ...kept,
-                        ...report.tasks.filter(
-                          (found) => !kept.some((task) => task.taskId === found.taskId),
-                        ),
-                      ],
+                      pendingBackgroundTasks: [...others, ...report.tasks],
                       updatedAt: now,
                     },
                   },
@@ -1591,6 +1575,25 @@ export const layerWithOptions = (
             ),
           ),
       );
+
+      // The idle check can be many minutes away, or never come while other threads of a shared
+      // session keep working. One look shortly after a turn ends is not reset by either.
+      const detachedTaskRefreshPending =
+        new WeakSet<ProviderAdapter.ProviderAdapterSessionRuntime>();
+      const scheduleDetachedTaskRefresh = (entry: LiveSessionEntry) => {
+        const refresh = entry.runtime.refreshDetachedBackgroundTasks;
+        if (refresh === undefined || detachedTaskRefreshPending.has(entry.runtime)) {
+          return Effect.void;
+        }
+        detachedTaskRefreshPending.add(entry.runtime);
+        return Effect.sleep(DETACHED_TASK_REFRESH_DELAY_MS).pipe(
+          Effect.andThen(Effect.sync(() => detachedTaskRefreshPending.delete(entry.runtime))),
+          Effect.andThen(refresh),
+          Effect.andThen(recordDetachedBackgroundTasks(entry.runtime)),
+          Effect.forkIn(entry.scope),
+          Effect.asVoid,
+        );
+      };
 
       // Dead processes cannot report task endings; stale rosters keep threads Waiting.
       const writeReleasedRosterEvents = Effect.fn(
@@ -3999,6 +4002,7 @@ export const layerWithOptions = (
                     yield* publishToSubscribers(entry.eventSubscribers, event);
                   }
                   yield* releaseLiveOutput;
+                  if (event.type === "turn.terminal") yield* scheduleDetachedTaskRefresh(entry);
                   if (nativeEvent.type === "turn_item.updated") {
                     entry.runtime.onTurnItemDelivered?.(nativeEvent.turnItem);
                   }

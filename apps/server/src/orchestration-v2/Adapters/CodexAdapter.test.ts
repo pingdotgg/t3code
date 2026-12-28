@@ -807,8 +807,43 @@ describe("CodexAdapter session lifecycle & initialize", () => {
   it.effect("keeps the shared Windows job alive only while a thread's shell worker remains", () =>
     Effect.gen(function* () {
       const workers = yield* Ref.make<ReadonlyArray<CodexWindowsShellProcess>>([]);
+      const scans = yield* Ref.make(0);
+      let runCommand = false;
+      let session: ProviderAdapter.ProviderAdapterSessionRuntime | undefined;
+      const refresh = () => session!.refreshDetachedBackgroundTasks!;
+      const changedTasks = () =>
+        session!.detachedBackgroundTasks!.pipe(
+          Effect.map((reports) =>
+            reports.map(({ providerThreadId, tasks }) => ({
+              providerThreadId,
+              descriptions: tasks.map((task) => task.description),
+            })),
+          ),
+        );
       const { harness, thread, nativeThreadId, hasPendingBackgroundWork } = yield* openCodexHarness(
-        { windowsShellProcesses: Ref.get(workers) },
+        {
+          windowsShellProcesses: Ref.update(scans, (count) => count + 1).pipe(
+            Effect.andThen(Ref.get(workers)),
+          ),
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                for (const status of runCommand ? (["inProgress", "completed"] as const) : []) {
+                  yield* controller.emitCommand({
+                    threadId,
+                    turnId,
+                    id: "start-worker",
+                    command: "Start-Process python.exe",
+                    status,
+                  });
+                  // A scan during the turn sees its live shell, which is not a detached process.
+                  yield* refresh();
+                  assert.isEmpty(yield* changedTasks());
+                }
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        },
       );
       const worker = (threadId: string, pid: number, parentPid: number) => ({
         threadId,
@@ -816,30 +851,36 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         parentPid,
         commandLine: '"C:\\Python311\\python.exe" -u heartbeat.py --token hunter2',
       });
-      const reportedTasks = harness.session.detachedBackgroundTasks!.pipe(
-        Effect.map((reports) =>
-          reports.map(({ providerThreadId, tasks }) => ({
-            providerThreadId,
-            descriptions: tasks.map((task) => task.description),
-          })),
-        ),
-      );
-      yield* thread.turn("start a worker");
-      const providerThreadId = thread.currentProviderThread().id;
-      yield* Ref.set(workers, [worker("another-runtime", 7, 1)]);
-      assert.isFalse(yield* hasPendingBackgroundWork);
-      assert.isEmpty(yield* reportedTasks);
+      session = harness.session;
       // The shell at PID 30 is gone; the worker's own child is covered by it.
       yield* Ref.set(workers, [worker(nativeThreadId(), 41, 30), worker(nativeThreadId(), 42, 41)]);
+
+      // No shell ran, so nothing can have been left behind and the processes are not read.
+      yield* thread.turn("answer a question");
+      yield* refresh();
+      assert.equal(yield* Ref.get(scans), 0);
+
+      runCommand = true;
+      yield* thread.turn("start a worker");
+      const providerThread = thread.currentProviderThread();
+      const listed = [
+        { providerThreadId: providerThread.id, descriptions: ["python.exe (process 41)"] },
+      ];
+      yield* refresh();
+      assert.equal(yield* Ref.get(scans), 3);
+      assert.deepEqual(yield* changedTasks(), listed);
+      const stillRunning = yield* harness.session.backgroundTaskProbeAfterStop!(providerThread);
+      assert.isTrue(stillRunning(`${ProviderAdapter.DETACHED_PROCESS_TASK_ID_PREFIX}41`));
+
+      // An unchanged list is not reported again.
       assert.isTrue(yield* hasPendingBackgroundWork);
-      assert.deepEqual(yield* reportedTasks, [
-        { providerThreadId, descriptions: ["python.exe (process 41)"] },
+      assert.isEmpty(yield* changedTasks());
+      yield* Ref.set(workers, [worker("another-runtime", 7, 1)]);
+      assert.isFalse(yield* hasPendingBackgroundWork);
+      assert.deepEqual(yield* changedTasks(), [
+        { providerThreadId: providerThread.id, descriptions: [] },
       ]);
-      yield* Ref.set(workers, []);
-      assert.isFalse(yield* hasPendingBackgroundWork);
-      assert.deepEqual(yield* reportedTasks, [{ providerThreadId, descriptions: [] }]);
-      assert.isFalse(yield* hasPendingBackgroundWork);
-      assert.isEmpty(yield* reportedTasks);
+      assert.isEmpty(yield* changedTasks());
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

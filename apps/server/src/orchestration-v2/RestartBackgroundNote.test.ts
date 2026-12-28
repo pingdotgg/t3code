@@ -20,6 +20,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 
 import {
+  cancelledRosterTaskWork,
   cancelledTurnItemWork,
   delegatedDeliveryFailedBeforePrompt,
   delegatedDeliveryStartRetry,
@@ -28,6 +29,7 @@ import {
   pendingStoppedDelegatedTasks,
   pendingStoppedPullRequestWatches,
   previousTurnInterruptedOnFailure,
+  restartCancelledBackgroundWorkNote,
   restartContinuationNote,
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
@@ -508,4 +510,26 @@ it("computes per-task bounded backoff for delegated completion wakes that fail b
     }),
     { retryTaskIds: new Set([taskB, taskC]), delayMs: 30_000 },
   );
+});
+
+it("does not call a process it only saw running earlier cancelled", () => {
+  const worker = cancelledRosterTaskWork({
+    taskId: "detached-process:41",
+    kind: "command",
+    description: "python.exe (process 41)",
+  });
+  const shell = { kind: "shell" as const, label: "vp run dev", id: "turn-item-1" };
+
+  const alone = restartCancelledBackgroundWorkNote([worker]);
+  assert.notInclude(alone, "cancelled before it finished");
+  assert.include(alone, "cannot tell whether one had already finished");
+  assert.include(alone, "- shell: python.exe (process 41)");
+
+  const [cancelled, lastSeen] = restartCancelledBackgroundWorkNote([worker, shell]).split(
+    "\nNote: ",
+  );
+  assert.include(cancelled, "cancelled before it finished");
+  assert.include(cancelled, "- shell: vp run dev");
+  assert.notInclude(cancelled, "python.exe");
+  assert.include(lastSeen, "python.exe (process 41)");
 });
