@@ -179,13 +179,8 @@ function snapshotToPersist(
   projection: OrchestrationV2ThreadProjection,
   history: ThreadHistoryMeta,
   acceptsBoundedSnapshots: boolean,
-  skippedBefore?: ReadonlyArray<string>,
+  skipped: ReadonlyArray<string> | undefined,
 ): SavedThreadSnapshot {
-  // A snapshot this app decoded after dropping a type may be the one saved here.
-  const skipped =
-    skippedBefore === undefined && skippedOrchestrationV2TurnItemTypes.size === 0
-      ? undefined
-      : [...new Set([...(skippedBefore ?? []), ...skippedOrchestrationV2TurnItemTypes])];
   const cursor = {
     snapshotSequence,
     ...(eventLogId === undefined ? {} : { eventLogId }),
@@ -210,6 +205,14 @@ function snapshotToPersist(
     };
   }
   return { ...cursor, projection };
+}
+
+// Decoding cannot say which thread a dropped item was in, so a thread that takes a snapshot
+// or meets an unknown item counts every type dropped so far as possibly its own.
+function withDroppedItemTypes(skipped?: ReadonlyArray<string>): ReadonlyArray<string> | undefined {
+  return skippedOrchestrationV2TurnItemTypes.size === 0
+    ? skipped
+    : [...new Set([...(skipped ?? []), ...skippedOrchestrationV2TurnItemTypes])];
 }
 
 function shouldPersistThread(
@@ -377,6 +380,7 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
       result.snapshot.projection,
       history,
       true,
+      withDroppedItemTypes(),
     ),
     unheld,
   );
@@ -1167,7 +1171,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
     if (item.kind === "snapshot") {
       yield* Ref.set(forceSnapshot, false);
-      skippedItemTypes = undefined;
+      skippedItemTypes = withDroppedItemTypes();
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
         item.historyCursor !== undefined ||
@@ -1207,6 +1211,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         for (const [input, item] of received) {
           if (input !== attempt) continue;
           catchUp.push(item);
+          if (item.kind === "unknown-event" && item.eventType === "turn-item.updated") {
+            skippedItemTypes = withDroppedItemTypes(skippedItemTypes);
+          }
           if (item.kind === "synchronized") {
             completes = true;
             // Set before the held items apply, so a save of them carries the id they came with.
@@ -1478,7 +1485,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 yield* Ref.set(awaitingCompletion, true);
                 yield* SubscriptionRef.set(lastSequence, reloadResult.snapshot.snapshotSequence);
                 eventLogId = reloadResult.snapshot.eventLogId;
-                skippedItemTypes = undefined;
+                skippedItemTypes = withDroppedItemTypes();
                 const history: ThreadHistoryMeta =
                   reloadResult.history !== undefined
                     ? historyMetaFromSnapshot({
@@ -1886,7 +1893,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 Effect.gen(function* () {
                   yield* SubscriptionRef.set(lastSequence, httpResult.snapshot.snapshotSequence);
                   eventLogId = httpResult.snapshot.eventLogId;
-                  skippedItemTypes = undefined;
+                  skippedItemTypes = withDroppedItemTypes();
                   const history: ThreadHistoryMeta =
                     httpResult.history !== undefined
                       ? historyMetaFromSnapshot({ ...httpResult.snapshot, ...httpResult.history })
@@ -1970,6 +1977,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         }),
         onExpectedFailure: Effect.fn("EnvironmentThreadState.onExpectedFailure")(function* (cause) {
           const retryOverHttp = !isAuthorizationFailure(cause) && (yield* failedSocketOnlyOpen);
+          // A deleted thread has no snapshot, and only the replay says it is gone. The copy
+          // keeps its skipped types, so the next open asks for the snapshot again.
+          if (skippedItemTypes?.some(isKnownOrchestrationV2TurnItemType) === true) {
+            yield* Ref.set(forceSnapshot, false);
+          }
           if (!retryOverHttp) yield* setStreamError(threadSyncError(cause));
         }),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
