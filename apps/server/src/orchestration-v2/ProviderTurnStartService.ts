@@ -1183,6 +1183,24 @@ export const layer: Layer.Layer<
         );
       // Editing the message that used a merge-back moves it to this run, so a second edit finds
       // it too. Rewinding past that message, or moving on without it, drops it.
+      const currentMergeBacks = projection.contextHandoffs.filter(
+        (handoff) =>
+          handoff.strategy === "fork_delta_summary" &&
+          handoff.status === "ready" &&
+          handoff.targetRunId === run.id,
+      );
+      const supersededMergeBacks = projection.contextHandoffs.filter((handoff) => {
+        if (
+          handoff.strategy !== "fork_delta_summary" ||
+          handoff.status !== "ready" ||
+          currentMergeBacks.some((current) => current.id === handoff.id)
+        ) {
+          return false;
+        }
+        const source = projection.runs.find((candidate) => candidate.id === handoff.targetRunId);
+        return source?.status === "rolled_back" && currentMergeBacks.length > 0;
+      });
+      const supersededMergeBackIds = new Set(supersededMergeBacks.map((handoff) => handoff.id));
       const movedMergeBacks = projection.contextHandoffs.flatMap((handoff) => {
         const source = projection.runs.find((candidate) => candidate.id === handoff.targetRunId);
         const rewoundAt = source?.status === "rolled_back" ? source.completedAt : null;
@@ -1196,6 +1214,7 @@ export const layer: Layer.Layer<
         return handoff.strategy === "fork_delta_summary" &&
           handoff.status === "ready" &&
           run.freshContext !== true &&
+          !supersededMergeBackIds.has(handoff.id) &&
           !runAlreadyOwnsAnotherMergeBack &&
           source !== undefined &&
           source.status === "rolled_back" &&
@@ -1327,7 +1346,10 @@ export const layer: Layer.Layer<
         projection.thread.lineage.sideChat === true &&
         ContextHandoffService.isSideChatContextHandoff(handoff);
       const handoffs = [
-        ...projection.contextHandoffs.filter((handoff) => !movedMergeBackIds.has(handoff.id)),
+        ...projection.contextHandoffs.filter(
+          (handoff) =>
+            !movedMergeBackIds.has(handoff.id) && !supersededMergeBackIds.has(handoff.id),
+        ),
         ...movedMergeBacks,
       ].filter(
         (handoff) =>
@@ -3561,6 +3583,17 @@ export const layer: Layer.Layer<
       // A merge-back revived after rollback belongs to this run. Store that ownership with the
       // starting-to-running transition so a concurrent rollback cannot leave an unpersisted or
       // duplicate handoff behind.
+      const supersededMergeBackEvents = yield* Effect.forEach(supersededMergeBacks, (handoff) =>
+        Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
+          id,
+          type: "context-handoff.updated" as const,
+          threadId,
+          runId,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: { ...handoff, status: "superseded" as const, updatedAt: now },
+        })),
+      );
       const movedMergeBackEvents = yield* Effect.forEach(movedMergeBacks, (handoff) =>
         Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
           id,
@@ -3572,7 +3605,7 @@ export const layer: Layer.Layer<
           payload: { ...handoff, updatedAt: now },
         })),
       );
-      events.push(...movedMergeBackEvents);
+      events.push(...supersededMergeBackEvents, ...movedMergeBackEvents);
       const runningWrite = yield* eventSink.writeIfRunCurrent({
         threadId: projection.thread.id,
         runId: run.id,

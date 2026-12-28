@@ -470,6 +470,19 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         assert.equal(currentRun.contextHandoffId, mergeBacks[1]!.id);
         assert.notEqual(mergeBacks[0]!.targetRunId, currentRun.id);
       }),
+      Story.advance("1 second"),
+      Story.when(Thread.rollback(parent, 1, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, { threadId: parent }),
+      Story.succeed(Provider.rollbackThread),
+      Story.when(Thread.send(parent, "consume second edit")),
+      Story.turnStarts(parent, /SECOND_RESULT[\s\S]*consume second edit$/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, (p) => {
+        const mergeBacks = p.contextHandoffs.filter(
+          (handoff) => handoff.strategy === "fork_delta_summary",
+        );
+        assert.equal(mergeBacks[0]?.status, "superseded");
+      }),
     );
   });
 
