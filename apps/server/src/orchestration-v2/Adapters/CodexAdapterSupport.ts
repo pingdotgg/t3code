@@ -142,10 +142,20 @@ export interface CodexAppServerClientOpenInput {
   readonly environment: NodeJS.ProcessEnv;
 }
 
+export interface CodexWindowsShellProcess {
+  /** The native thread whose shell started it. */
+  readonly threadId: string;
+  readonly pid: number;
+  /** The shell that started it has exited, so no command item reports it. */
+  readonly detached: boolean;
+  /** Its arguments stay out: the shell already expanded any secret in them. */
+  readonly name: string;
+}
+
 export interface CodexAppServerClientFactoryShape {
   readonly open: (input: CodexAppServerClientOpenInput) => Effect.Effect<
     CodexClient.CodexAppServerClient["Service"] & {
-      readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
+      readonly windowsShellProcesses?: Effect.Effect<ReadonlyArray<CodexWindowsShellProcess>>;
       /** Remembers the running program's file. The inner effect tells whether it is gone since. */
       readonly watchProgram?: Effect.Effect<Effect.Effect<boolean>>;
     },

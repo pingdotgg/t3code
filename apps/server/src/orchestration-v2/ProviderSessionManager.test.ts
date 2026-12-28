@@ -3011,6 +3011,67 @@ it.effect.each([
         assert.equal((yield* Ref.get(state)).interruptCount, 1);
         assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-thread"]);
 
+        // Work a detached thread left in the process still ends, and only its roster may change.
+        const worker = (taskId: string) => ({ kind: "command" as const, taskId });
+        const otherSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: ProviderInstanceId.make("replacement"),
+        });
+        const adapterEvents = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
+        for (const { owner, expected } of [
+          { owner: providerSessionId, expected: ["running"] },
+          { owner: otherSessionId, expected: ["ended", "running"] },
+        ]) {
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId: firstThreadId }),
+                type: "provider-thread.updated",
+                threadId: firstThreadId,
+                driver: CODEX_DRIVER,
+                occurredAt: now,
+                payload: {
+                  ...firstProviderThread,
+                  providerSessionId: owner,
+                  lastRunOrdinal: 2,
+                  pendingBackgroundTasks: [worker("ended"), worker("running")],
+                },
+              },
+            ],
+          });
+          const subscription = yield* secondRuntime.subscribeEvents!();
+          const next = yield* subscription.events.pipe(
+            Stream.take(2),
+            Stream.runCollect,
+            Effect.forkScoped,
+          );
+          const update = {
+            type: "provider_thread.updated",
+            driver: CODEX_DRIVER,
+            providerThread: {
+              ...firstProviderThread,
+              lastRunOrdinal: 1,
+              pendingBackgroundTasks: [worker("running")],
+            },
+            sessionScoped: true,
+            backgroundTasksOnly: true,
+          } as const;
+          const unreadable = ThreadId.make("thread-provider-session-manager-missing");
+          yield* Queue.offerAll(adapterEvents, [
+            // A failed write must not end the shared session, which would kill the work it lists.
+            { ...update, providerThread: { ...update.providerThread, appThreadId: unreadable } },
+            update,
+          ]);
+          assert.lengthOf(yield* Fiber.join(next), 2);
+          const stored = (yield* projectionStore.getThreadRecords(firstThreadId, [
+            "providerThreads",
+          ])).providerThreads.find(({ id }) => id === firstProviderThread.id);
+          assert.equal(stored?.lastRunOrdinal, 2);
+          assert.deepEqual(
+            stored?.pendingBackgroundTasks?.map((task) => task.taskId),
+            expected,
+          );
+        }
+
         yield* manager.detach({ providerSessionId, threadId: secondThreadId });
         yield* TestClock.adjust("2 minutes");
         assert.equal((yield* Ref.get(state)).closeCount, 1);

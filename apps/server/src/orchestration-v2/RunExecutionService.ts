@@ -2171,6 +2171,9 @@ export const layer: Layer.Layer<
           event: ProviderAdapter.ProviderAdapterEvent,
           deliveredEvent: ProviderAdapter.ProviderAdapterEvent,
         ) {
+          if (event.type === "provider_thread.updated" && event.backgroundTasksOnly === true) {
+            return 0;
+          }
           const rootTerminalAlreadySeen = yield* Ref.get(rootTerminalSeen);
           const isRootProviderThreadUpdate =
             event.type === "provider_thread.updated" &&
@@ -2503,7 +2506,16 @@ export const layer: Layer.Layer<
             );
             reservedHeldTurnItemIds.add(event.turnItem.id);
           }
-          if (event.type === "provider_thread.updated") {
+          if (event.type === "provider_thread.updated" && event.backgroundTasksOnly === true) {
+            const { id, pendingBackgroundTasks = [] } = event.providerThread;
+            if (id === input.providerThread.id) {
+              yield* Ref.update(latestProviderThread, (latest) => ({
+                ...latest,
+                pendingBackgroundTasks,
+              }));
+              rootSnapshotPendingWork = pendingBackgroundTasks.length > 0;
+            }
+          } else if (event.type === "provider_thread.updated") {
             if (event.providerThread.id === input.providerThread.id && storedEventCount > 0) {
               yield* Ref.set(latestProviderThread, event.providerThread);
               rootSnapshotPendingWork =

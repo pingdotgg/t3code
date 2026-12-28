@@ -174,6 +174,12 @@ export const ProviderAdapterEvent = Schema.Union([
     pendingBackgroundWork: Schema.optional(Schema.Boolean),
     /** Persist idle background snapshots before a run subscriber exists. */
     sessionScoped: Schema.optional(Schema.Boolean),
+    /**
+     * With sessionScoped, stores only pendingBackgroundTasks, and only while this session owns the
+     * thread. Use it for work that can end after the thread detached or changed. Subscribed runs
+     * receive the event but do not store it.
+     */
+    backgroundTasksOnly: Schema.optional(Schema.Boolean),
     retainedNativeTurnIds: Schema.optional(Schema.Array(Schema.String)),
   }),
   /** The agent changed its model or options itself: a refusal fallback, or leaving plan mode. */
