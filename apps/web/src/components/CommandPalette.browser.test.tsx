@@ -1,4 +1,6 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -16,10 +18,39 @@ const entities = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
   threads: [] as ReadonlyArray<Thread>,
   activeThread: undefined as Thread | undefined,
+  liveThreadShell: null as Thread | null,
+  readThreadShell: vi.fn(),
   handleNewThread: vi.fn(async () => undefined),
   preloadThreadPullRequestsPanel: vi.fn(),
+  confirm: vi.fn(),
+  stopSession: vi.fn(async () => ({ _tag: "Success", value: undefined })),
+  interruptTurn: vi.fn(async () => ({ _tag: "Success", value: undefined })),
+  refreshProviders: vi.fn(async () => ({ _tag: "Success", value: undefined })),
+  noopCommand: vi.fn(async () => ({ _tag: "Success", value: undefined })),
 }));
 vi.mock("./CommandPalette.logic", { spy: true });
+vi.mock("../localApi", () => ({
+  readLocalApi: () => ({
+    dialogs: {
+      confirm: entities.confirm,
+      pickFolder: async () => null,
+    },
+  }),
+}));
+vi.mock("../state/use-atom-command", () => ({
+  useAtomCommand: (command: { readonly label: string }) => {
+    if (command.label.endsWith(":stop-session")) return entities.stopSession;
+    if (command.label.endsWith(":refresh-providers")) return entities.refreshProviders;
+    return entities.noopCommand;
+  },
+}));
+vi.mock("../state/use-orchestration-command", async (original) => ({
+  ...(await original<typeof import("../state/use-orchestration-command")>()),
+  useOrchestrationCommand: (command: { readonly label: string }) => {
+    if (command.label.endsWith(":interrupt-turn")) return entities.interruptTurn;
+    return entities.noopCommand;
+  },
+}));
 vi.mock("./chat/rightPanelSurfacePreload", async (original) => ({
   ...(await original<typeof import("./chat/rightPanelSurfacePreload")>()),
   preloadThreadPullRequestsPanel: entities.preloadThreadPullRequestsPanel,
@@ -54,6 +85,7 @@ vi.mock("../state/entities", async (original) => ({
   useProjects: () => entities.projects,
   usePaletteThreadShells: () => entities.threads,
   readVisibleThreadShells: () => entities.threads,
+  readThreadShell: entities.readThreadShell,
   useServerConfigs: () =>
     new Map([[EnvironmentId.make("local"), { environment: { capabilities: {} } }]]),
 }));
@@ -66,8 +98,26 @@ function setup(state: Partial<typeof entities> = {}) {
   entities.projects = state.projects ?? [];
   entities.threads = state.threads ?? [];
   entities.activeThread = state.activeThread;
+  entities.liveThreadShell = null;
+  entities.readThreadShell.mockImplementation(() => entities.liveThreadShell);
   entities.handleNewThread.mockClear();
   entities.preloadThreadPullRequestsPanel.mockClear();
+  entities.confirm.mockReset();
+  entities.stopSession.mockClear();
+  entities.interruptTurn.mockClear();
+  entities.refreshProviders.mockClear();
+  entities.noopCommand.mockClear();
+}
+
+function makeRuntime(status: ThreadRuntimeSummary["status"], activeRunId: RunId) {
+  return {
+    status,
+    activeRunId,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: null,
+    lastError: null,
+    updatedAt: "2026-12-27T00:00:00.000Z",
+  } satisfies ThreadRuntimeSummary;
 }
 
 function setupThreadWithLinkedPullRequest() {
@@ -304,6 +354,43 @@ describe("CommandPalette open intents", () => {
 
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/alpha-17"));
+  });
+
+  it("stops a turn that starts while restart confirmation is open", async () => {
+    const thread = makeThreadFixture({
+      id: ThreadId.make("restart-thread"),
+      environmentId: EnvironmentId.make("local"),
+    });
+    const initialRuntime = makeRuntime("running", RunId.make("initial-run"));
+    setup({ threads: [thread], activeThread: { ...thread, runtime: null } });
+    entities.liveThreadShell = { ...thread, runtime: initialRuntime };
+
+    let confirmRestart!: (confirmed: boolean) => void;
+    entities.confirm.mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          confirmRestart = resolve;
+        }),
+    );
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({});
+    await page.getByRole("option", { name: "Restart agent session" }).click();
+    await vi.waitFor(() => expect(entities.confirm).toHaveBeenCalledOnce());
+    expect(entities.interruptTurn).not.toHaveBeenCalled();
+    expect(entities.stopSession).not.toHaveBeenCalled();
+
+    entities.liveThreadShell = {
+      ...thread,
+      runtime: makeRuntime("running", RunId.make("new-run")),
+    };
+    confirmRestart(true);
+
+    await vi.waitFor(() => expect(entities.stopSession).toHaveBeenCalledOnce());
+    expect(entities.stopSession).toHaveBeenCalledWith({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id },
+    });
   });
 
   it.each([

@@ -1856,7 +1856,7 @@ function OpenCommandPaletteDialog(props: {
             if (interrupted._tag === "Failure") throw squashAtomCommandFailure(interrupted);
           }
         }
-        if (thread.runtime !== null) {
+        if (readThreadShell(threadRef)?.runtime !== null) {
           const stopped = await stopThreadSession({
             environmentId,
             input: { threadId: thread.id },
