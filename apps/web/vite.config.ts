@@ -18,7 +18,9 @@ import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { testWorkerLimit } from "../../packages/shared/src/testing/workerLimit";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { backgroundImageApiPlugin } from "./vite/backgroundImageApi";
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
+import { kanbanApiPlugin } from "./vite/kanbanApi";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
@@ -438,6 +440,8 @@ export default defineConfig(({ command, mode }) => {
     plugins: [
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
+      backgroundImageApiPlugin(),
+      kanbanApiPlugin(),
       desktopFrontendPlugin(),
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
@@ -479,6 +483,9 @@ export default defineConfig(({ command, mode }) => {
     },
     define: {
       "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),
+      "import.meta.env.VITE_KANBAN_DEV_PORT": JSON.stringify(
+        command === "serve" ? String(port) : "",
+      ),
       // Override .env URLs with empty values in single-origin dev so clients use window.location.origin.
       "import.meta.env.VITE_HTTP_URL": JSON.stringify(configuredHttpUrl ?? ""),
       "import.meta.env.VITE_T3CODE_RELAY_URL": JSON.stringify(configuredRelayUrl),

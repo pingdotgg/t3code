@@ -155,7 +155,62 @@ export function ThreadDetailsUsage({
     ]);
   }
   const collapsed = collapsedGroups(saved);
-  if (!resolved && quotas.length === 0) return null;
+
+  // Also show usage limits for every other configured provider in this environment.
+  const otherProviderSections = providers
+    .filter((entry) => entry.enabled !== false && entry.instanceId !== providerInstanceId)
+    .flatMap((entry) => {
+      const otherResolved = resolveThreadDetailsLimits(
+        entry.instanceId,
+        null,
+        providers,
+        sources,
+        now,
+      );
+      const otherQuotas = resolveThreadHttpQuotas(entry.instanceId, sources);
+      const otherLimits = otherResolved?.kind === "instance" ? otherResolved.limits : undefined;
+      const otherNotice = otherLimits ? limitsNotice(otherLimits, m) : null;
+      const otherWindows =
+        otherResolved?.kind === "pool"
+          ? otherResolved.windows
+          : otherNotice
+            ? []
+            : (otherLimits?.windows ?? []);
+      const otherRows = [
+        ...otherWindows.map((window) => ({
+          key: `${window.kind}:${window.id}`,
+          window,
+          accountLabel: undefined,
+          driver: entry.driver,
+        })),
+        ...otherQuotas.map((quota) => ({ ...quota, driver: entry.driver })),
+      ];
+      if (otherRows.length === 0 && !otherLimits?.needsUsageAccess && !otherNotice) return [];
+      const readings = otherRows.map(({ key, window }) => ({
+        key,
+        reading: limitReading(window, now, showUsed),
+      }));
+      const weeklyReadings = readings.filter(
+        ({ reading }) =>
+          reading.window.kind === "weekly" &&
+          (entry.driver !== "claudeAgent" || reading.window.id === "seven_day"),
+      );
+      const label =
+        entry.displayName?.trim() || (providerClients.get(entry.driver)?.label ?? entry.driver);
+      return [
+        {
+          sectionKey: `other:${entry.instanceId}`,
+          entry,
+          label,
+          readings,
+          weeklyReadings,
+          needsUsageAccess: otherLimits?.needsUsageAccess === true,
+          notice: otherNotice,
+        },
+      ];
+    });
+
+  if (!resolved && quotas.length === 0 && otherProviderSections.length === 0) return null;
 
   return (
     <ThreadDetailsSection
@@ -292,6 +347,111 @@ export function ThreadDetailsUsage({
             </Collapsible>
           );
         })}
+        {otherProviderSections.map(
+          ({ sectionKey, entry, label, readings, weeklyReadings, needsUsageAccess, notice }) => {
+            const [weekly] = weeklyReadings;
+            const summary = weekly
+              ? [weekly]
+              : readings.length > 3
+                ? readings.slice(0, 2)
+                : readings;
+            const overflow = (weekly ? weeklyReadings : readings).length - summary.length;
+            if (needsUsageAccess) {
+              return (
+                <UsageAccessRow
+                  key={sectionKey}
+                  environmentId={environmentId}
+                  instanceId={entry.instanceId}
+                  providers={providers}
+                />
+              );
+            }
+            if (readings.length === 0 && notice) {
+              return (
+                <UsageRow
+                  key={sectionKey}
+                  label={label}
+                  fill={null}
+                  tone={null}
+                  value={gt`Unavailable`}
+                  description={[notice]}
+                  tooltip={<span className="text-foreground">{notice}</span>}
+                  opensUsage
+                />
+              );
+            }
+            return (
+              <Collapsible
+                key={sectionKey}
+                open={!(collapsed[sectionKey] ?? true)}
+                onOpenChange={(open) =>
+                  setCollapsed((current) => ({ ...collapsedGroups(current), [sectionKey]: !open }))
+                }
+                className="col-span-3 min-w-0"
+              >
+                <CollapsibleTrigger render={<ThreadDetailsControl />} className="group/limits">
+                  <ProviderInstanceIcon
+                    driverKind={entry.driver}
+                    displayName={label}
+                    iconClassName="size-4"
+                  />
+                  <span className="flex min-w-0 items-baseline gap-1.5">
+                    <span className="truncate">{label}</span>
+                    {weekly ? (
+                      <span className="truncate text-xs font-normal text-muted-foreground group-aria-expanded/limits:hidden">
+                        {weekly.reading.window.label}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="ms-auto flex shrink-0 items-center gap-2">
+                    <span
+                      className={cn(
+                        "flex items-center text-xs tabular-nums group-aria-expanded/limits:hidden",
+                        weekly ? "gap-1.5" : "gap-3",
+                      )}
+                    >
+                      {summary.map(({ key, reading: { window, displayed, tone } }) => (
+                        <span key={key} className={limitValueColor(tone)}>
+                          {!weekly && <span className="sr-only">{window.label} </span>}
+                          {displayed}%
+                        </span>
+                      ))}
+                      {overflow > 0 ? (
+                        <span className="text-muted-foreground">+{overflow}</span>
+                      ) : null}
+                    </span>
+                    <span className="sr-only group-aria-expanded/limits:hidden">
+                      {showUsed
+                        ? gt({ context: "consumed usage" })`Used`
+                        : gt({ context: "remaining usage" })`Left`}
+                    </span>
+                    <ChevronDownIcon
+                      aria-hidden
+                      className={cn(
+                        THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+                        "-rotate-90 transition-transform group-aria-expanded/limits:rotate-0 motion-reduce:transition-none rtl:group-aria-[expanded=false]/limits:rotate-90",
+                      )}
+                    />
+                  </span>
+                </CollapsibleTrigger>
+                <CollapsiblePanel>
+                  <div className="mx-px flex flex-wrap gap-x-3 gap-y-1 px-2.5 pt-0.5">
+                    {readings.map(({ key, reading }) => (
+                      <LimitRow
+                        key={key}
+                        anchor={limitsRef}
+                        now={now}
+                        showUsed={showUsed}
+                        accountLabel={undefined}
+                        reading={reading}
+                      />
+                    ))}
+                  </div>
+                </CollapsiblePanel>
+              </Collapsible>
+            );
+          },
+        )}
       </div>
     </ThreadDetailsSection>
   );

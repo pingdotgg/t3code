@@ -2,6 +2,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
+  Columns3Icon,
   SettingsIcon,
   GiftIcon,
 } from "lucide-react";
@@ -284,6 +285,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/usage" });
   };
 
+  const handleKanbanClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/kanban" });
+  };
+
   const handleWrappedClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/wrapped" });
@@ -344,6 +350,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
+          <SidebarUtilityItem
+            icon={<Columns3Icon />}
+            label={gt`Kanban`}
+            onClick={handleKanbanClick}
+          />
           <SidebarUtilityItem
             icon={
               <>

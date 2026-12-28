@@ -3007,3 +3007,66 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* Scope custom folder-backed background image to the main content canvas only,
+   keeping the sidebar, top header/breadcrumbs/toggles, and right panel solid. */
+html[data-custom-background="true"] [data-workspace-area="conversation"] {
+  position: relative;
+  isolation: isolate;
+  background-color: var(--background) !important;
+  --muted-foreground: color-mix(in srgb, var(--foreground) 78%, var(--background));
+}
+
+html[data-custom-background="true"] [data-workspace-area="conversation"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--custom-bg-image);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: 0.14;
+  filter: saturate(0.85);
+}
+
+html[data-custom-background="true"] [data-kanban-board-canvas] {
+  background-image:
+    linear-gradient(
+      color-mix(in srgb, var(--background) 88%, transparent),
+      color-mix(in srgb, var(--background) 88%, transparent)
+    ),
+    var(--custom-bg-image);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+html[data-custom-background="true"] [data-chat-canvas] {
+  background-color: transparent !important;
+}
+
+/* Give the composer card a crisp solid backing over the background image. */
+html[data-custom-background="true"] [data-slot="composer-host"]::before,
+html[data-custom-background="true"] [data-slot="composer-shell"]::before {
+  background-color: var(--card);
+}
+
+/* Clean, rounded, high-contrast context strip bar below the chat composer. */
+html[data-custom-background="true"] [data-slot="composer-context-strip"] {
+  background: var(--background) !important;
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 10px color-mix(in srgb, black 18%, transparent);
+  color: var(--foreground);
+  border-radius: 0.75rem;
+  margin-top: 0.375rem;
+  margin-bottom: 0.5rem;
+  padding-inline: 0.75rem;
+  padding-block: 0.375rem;
+}
+
+html[data-custom-background="true"] [data-slot="composer-context-strip"] button,
+html[data-custom-background="true"] [data-slot="composer-context-strip"] span {
+  color: var(--foreground);
+}
