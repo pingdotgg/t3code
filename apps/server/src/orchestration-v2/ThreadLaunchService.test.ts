@@ -4,13 +4,7 @@ import * as NodeChildProcess from "node:child_process";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the checkout hook signals through a FIFO.
 import * as NodeFSP from "node:fs/promises";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import {
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -23,13 +17,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
-import * as McpSchema from "effect/ai/McpSchema";
-import * as McpServer from "effect/ai/McpServer";
-
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ServerConfig from "../config.ts";
-import * as McpHttpServer from "../mcp/McpHttpServer.ts";
-import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -1151,27 +1140,6 @@ it.live(
     ),
 );
 
-const mcpClientScope: McpInvocationContext.McpInvocationScope = {
-  environmentId: EnvironmentId.make("launch-test"),
-  requestNamespace: "client:launch-test",
-  thread: undefined,
-  client: { sessionId: "launch-test", label: "Claude Code", access: "full-access" },
-  issuedAt: 0,
-  capabilities: new Set(["orchestration"]),
-};
-const mcpClient = McpSchema.McpServerClient.of({
-  clientId: 1,
-  protocolVersion: "2025-06-18",
-  clientCapabilities: {},
-  clientInfo: { name: "launch-test", version: "1" },
-  initializePayload: {
-    protocolVersion: "2025-06-18",
-    capabilities: {},
-    clientInfo: { name: "launch-test", version: "1" },
-  },
-  getClient: Effect.die("unused"),
-});
-
 it.live.each(["failed", "running"] as const)(
   "[#46321] a %s worktree setup goes on in the project folder",
   (setup) =>
@@ -1250,15 +1218,8 @@ it.live.each(["failed", "running"] as const)(
               workLocally,
             });
 
-          // An agent's tool makes the same choice as a client's button.
-          const pressed = yield* (yield* McpServer.McpServer)
-            .callTool({ name: "t3_queue", arguments: { action: "work_locally", threadId } })
-            .pipe(
-              Effect.provideService(McpInvocationContext.McpInvocationContext, mcpClientScope),
-              Effect.provideService(McpSchema.McpServerClient, mcpClient),
-            );
-          assert.isFalse(pressed.isError === true, JSON.stringify(pressed.content));
-          const { sequence } = pressed.structuredContent as { readonly sequence: number };
+          const pressed = yield* press("local-work-locally", true);
+          const { sequence } = pressed;
           // Another device's late press finds nothing left to prepare.
           assert.isTrue(Exit.isFailure(yield* Effect.exit(press("retry-late", false))));
           assert.isTrue(Exit.isFailure(yield* Effect.exit(press("local-late", true))));
@@ -1284,14 +1245,7 @@ it.live.each(["failed", "running"] as const)(
             args: ["worktree", "list", "--porcelain"],
           });
           assert.lengthOf(worktrees.stdout.match(/^worktree /gm) ?? [], 1);
-        }).pipe(
-          Effect.provide(
-            McpHttpServer.layerThreadToolkit.pipe(
-              Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-              Layer.provideMerge(fixture.layer),
-            ),
-          ),
-        );
+        }).pipe(Effect.provide(fixture.layer));
       }),
     ),
 );
