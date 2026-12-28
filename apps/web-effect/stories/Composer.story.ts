@@ -698,6 +698,27 @@ it.effect("a message names how it meets a running turn on the wire, as apps/web"
     yield* stale.click(HtmlLocator.role("button", { name: "Compact and send" }));
     yield* expectDraft(stale, "");
 
+    // A fresh session queues behind the running turn instead of steering it.
+    const fresh = yield* HtmlPlay.make(HostedComposer, { ...threadComposerProps, isRunning: true });
+    yield* fresh.mounted(MountPromptEditor, edited("/clear"));
+    yield* fresh.click(HtmlLocator.role("button", { name: "Steer message" }));
+    yield* expectDraft(fresh, "");
+    yield* fresh.mounted(MountPromptEditor, edited("Start over"));
+    yield* fresh.click(HtmlLocator.role("button", { name: "Steer message" }));
+    yield* expectDraft(fresh, "");
+
+    // A fresh session has no old history to compact, so it sends without the /compact first.
+    const freshStale = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      compactBeforeSendTokens: 120_000,
+    });
+    yield* freshStale.mounted(MountPromptEditor, edited("/clear"));
+    yield* freshStale.click(HtmlLocator.role("button", { name: "Compact and send" }));
+    yield* expectDraft(freshStale, "");
+    yield* freshStale.mounted(MountPromptEditor, edited("New plan"));
+    yield* freshStale.click(HtmlLocator.role("button", { name: "Compact and send" }));
+    yield* expectDraft(freshStale, "");
+
     const sent = yield* sentMessages;
     assert.deepStrictEqual(
       sent.map((message) => [message.text, message.deliveryIntent, message.dispatchMode.type]),
@@ -706,8 +727,12 @@ it.effect("a message names how it meets a running turn on the wire, as apps/web"
         ["Also check the lint", "steer", "start_immediately"],
         ["/compact", "auto", "start_immediately"],
         ["Pick up where we left off", undefined, "queue_after_active"],
+        ["Start over", undefined, "queue_after_active"],
+        ["New plan", "auto", "start_immediately"],
       ],
     );
+    assert.isTrue(sent.at(-2)?.freshContext);
+    assert.isTrue(sent.at(-1)?.freshContext);
   }).pipe(Effect.provide(playComposer())),
 );
 

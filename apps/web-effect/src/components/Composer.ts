@@ -8674,13 +8674,21 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
       model: $.props.model,
       modelOptions: [...modelOptions],
       attachments: [...attachments],
-      dispatchMode: side ? ("auto" as const) : dispatchMode,
+      // A fresh session starts a new provider conversation, so it queues instead of steering.
+      dispatchMode: side
+        ? ("auto" as const)
+        : $.model.freshSession && dispatchMode === "steer"
+          ? ("queue" as const)
+          : dispatchMode,
       freshContext: side ? false : $.model.freshSession,
       threadMentions,
       annotations: [...annotations, ...$.reads.reviewComments.map(reviewCommentContextRecord)],
       ...($.model.replyTo === null || side ? {} : { replyTo: $.model.replyTo }),
       compactFirst:
-        side === null && $.props.compactBeforeSendTokens !== undefined && !$.model.keepFullHistory,
+        side === null &&
+        !$.model.freshSession &&
+        $.props.compactBeforeSendTokens !== undefined &&
+        !$.model.keepFullHistory,
     };
     const sent = cleared.run(
       ...clearStored,
