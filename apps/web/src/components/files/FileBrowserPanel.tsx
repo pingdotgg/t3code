@@ -495,11 +495,11 @@ export default function FileBrowserPanel({
       const childItem = model.getItem(treePath(child));
       // The listing reaches the tree after this effect, which notifies again.
       if (!childItem || !("expand" in childItem)) return;
-      openingPathsRef.current.delete(path);
-      if (childItem.isExpanded()) return;
       const childPath = treePath(child);
-      openingPathsRef.current.set(childPath, remaining - 1);
+      openingPathsRef.current.delete(path);
       if (model.isSearchOpen()) manuallyOpenedPathsRef.current.add(childPath.replace(/\/$/, ""));
+      if (childItem.isExpanded()) return;
+      openingPathsRef.current.set(childPath, remaining - 1);
       childItem.expand();
     };
     // Restoring calls item.expand(), which notifies subscribers synchronously.

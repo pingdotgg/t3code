@@ -448,6 +448,53 @@ describe("FileBrowserPanel", () => {
     expect(load.mock.calls.map(([path]) => path)).toEqual(["", "src", "src/nested"]);
   });
 
+  it("loads an only-child directory expanded from a parent during search", async () => {
+    clearStoredExpansion("env-files-only-child:/repo-only-child");
+    using _listing = withDirectoryListing([
+      { path: "parent", kind: "directory" },
+      { path: "parent/child", kind: "directory" },
+    ]);
+    using _searchListing = withPathSearchListing([
+      { path: "parent", kind: "directory" },
+      { path: "parent/sibling.txt", kind: "file" },
+    ]);
+    const load = vi.fn(async (path: string) => {
+      if (path === "parent/child") {
+        directory.entries = [
+          { path: "parent", kind: "directory" },
+          { path: "parent/child", kind: "directory" },
+          { path: "parent/child/output.js", kind: "file" },
+        ];
+      }
+    });
+    directory.load = load;
+    const renderPanel = () => (
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files-only-child")}
+        cwd="/repo-only-child"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />
+    );
+    await using screen = await render(renderPanel());
+    const search = page.getByRole("searchbox", { name: "Search repo files" });
+    await userEvent.fill(search, "parent");
+    await vi.waitFor(() => expect(findTreeRow("parent/")).not.toBeNull());
+    const parent = findTreeRow("parent/")!;
+    parent.click();
+    await vi.waitFor(() => expect(parent.getAttribute("aria-expanded")).toBe("false"));
+    load.mockClear();
+    parent.click();
+    await vi.waitFor(() => expect(parent.getAttribute("aria-expanded")).toBe("true"));
+    await vi.waitFor(() => expect(load).toHaveBeenCalledWith("parent/child"));
+    await screen.rerender(renderPanel());
+    await vi.waitFor(() => expect(findTreeRow("parent/child/output.js")).not.toBeNull());
+    await expect.element(search).toHaveValue("parent");
+  });
+
   it("keeps an open search accurate when a very large folder listing arrives", async () => {
     const renderPanel = () => (
       <FileBrowserPanel
