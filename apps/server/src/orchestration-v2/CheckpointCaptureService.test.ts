@@ -1238,84 +1238,70 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
     ),
   );
 
-  it.effect("lists only the turn's edits when it switches a tracked repository's branch", () =>
-    withTrackedRepositories("capture-switch", (thread) =>
+  // Each turn starts on `feature`, one commit ahead of and one behind `main`, and ends clean.
+  it.effect.each([
+    { name: "leave", turn: ["switch main"], files: [] },
+    { name: "leave-commit", turn: ["switch main", "commit fix.txt"], files: ["fix.txt"] },
+    { name: "leave-undo", turn: ["switch main", "reset --hard HEAD~2"], files: ["shared.txt"] },
+    { name: "rebase-return", turn: ["rebase main", "switch main", "switch feature"], files: [] },
+    // Changes branch without a checkout in the reflog.
+    { name: "rebase-branch", turn: ["switch main", "rebase main feature"], files: [] },
+    // Work the user left uncommitted.
+    {
+      name: "leftover-return",
+      left: "wip.txt",
+      turn: ["commit wip.txt", "switch main", "switch feature"],
+      files: [],
+    },
+    // The turn's commit is in the reflog of another worktree only.
+    {
+      name: "worktree",
+      turn: [
+        "worktree add -b side ../elsewhere main",
+        "-C ../elsewhere commit side.txt",
+        "worktree remove ../elsewhere",
+        "switch side",
+      ],
+      files: ["side.txt"],
+    },
+  ])("lists only the turn's work after a branch switch: $name", ({ name, left, turn, files }) =>
+    withTrackedRepositories(`capture-switch-${name}`, (thread) =>
       Effect.gen(function* () {
         const api = `${thread.root}/api`;
+        const run = (command: string) =>
+          Effect.gen(function* () {
+            const [, folder = ".", file] = /^(?:-C (\S+) )?commit (\S+)$/.exec(command) ?? [];
+            if (file === undefined) return yield* thread.gitLater(api, ...command.split(" "));
+            const cwd = `${api}/${folder}`;
+            yield* thread.write(`${cwd}/${file}`, `${file}\n`);
+            yield* thread.git(cwd, "add", ".");
+            yield* thread.gitLater(cwd, "commit", "-m", file);
+          });
         yield* thread.initRepository(api);
         yield* thread.git(api, "branch", "-M", "main");
-        yield* thread.git(api, "switch", "-c", "feature");
-        yield* thread.write(`${api}/feature.txt`, "already on the branch\n");
-        yield* thread.git(api, "add", ".");
-        yield* thread.git(api, "commit", "-m", "earlier work");
+        yield* TestClock.setTime(
+          DateTime.toEpochMillis(DateTime.makeUnsafe("2020-01-01T00:00:00Z")),
+        );
+        for (const command of [
+          "commit shared.txt",
+          "switch -c feature",
+          "commit feature.txt",
+          "switch main",
+          "commit main.txt",
+          "switch feature",
+        ]) {
+          yield* run(command);
+        }
+        if (left !== undefined) yield* thread.write(`${api}/${left}`, `${left}\n`);
         yield* Ref.set(thread.folders, [{ name: "api", path: api, isGitRepository: true }]);
         yield* TestClock.setTime(
           DateTime.toEpochMillis(DateTime.makeUnsafe("2030-01-01T00:00:00Z")),
         );
-        const listed = (ordinal: number, edits: Effect.Effect<void>) =>
-          thread
-            .turn(ordinal, edits)
-            .pipe(Effect.map((recorded) => recorded.flatMap((entry) => entry.files ?? [])));
-
-        assert.deepEqual(yield* listed(1, thread.gitLater(api, "switch", "main")), []);
-        assert.deepEqual(yield* listed(2, thread.gitLater(api, "switch", "feature")), []);
+        const recorded = yield* thread.turn(1, Effect.forEach(turn, run, { discard: true }));
         assert.deepEqual(
-          yield* listed(
-            3,
-            Effect.gen(function* () {
-              yield* thread.gitLater(api, "switch", "main");
-              yield* thread.write(`${api}/fix.txt`, "the turn's own work\n");
-              yield* thread.git(api, "add", ".");
-              yield* thread.gitLater(api, "commit", "-m", "the turn's commit");
-            }),
-          ),
-          ["fix.txt"],
+          recorded.flatMap((entry) => entry.files ?? []),
+          files,
         );
-        // Leaving the branch and coming back does not make the turn's commit part of its start.
-        assert.deepEqual(
-          yield* listed(
-            4,
-            Effect.gen(function* () {
-              yield* thread.gitLater(api, "switch", "feature");
-              yield* thread.write(`${api}/more.txt`, "more of the turn's own work\n");
-              yield* thread.git(api, "add", ".");
-              yield* thread.gitLater(api, "commit", "-m", "the turn's second commit");
-              yield* thread.gitLater(api, "switch", "main");
-              yield* thread.gitLater(api, "switch", "feature");
-            }),
-          ),
-          ["more.txt"],
-        );
-        assert.deepEqual(yield* listed(5, thread.gitLater(api, "switch", "main")), []);
-        assert.deepEqual(
-          yield* listed(
-            6,
-            thread
-              .gitLater(api, "switch", "feature")
-              .pipe(Effect.andThen(thread.write(`${api}/left.txt`, "left over\n"))),
-          ),
-          ["left.txt"],
-        );
-        // Work left uncommitted before the turn is not the turn's when it commits it.
-        assert.deepEqual(
-          yield* listed(
-            7,
-            Effect.gen(function* () {
-              yield* thread.git(api, "add", ".");
-              yield* thread.gitLater(api, "commit", "-m", "the work left over");
-              yield* thread.gitLater(api, "switch", "main");
-              yield* thread.gitLater(api, "switch", "feature");
-            }),
-          ),
-          [],
-        );
-        // Nor are the commits a rebase copies, or the ones it copies them onto.
-        const revisitRebased = Effect.gen(function* () {
-          yield* thread.gitLater(api, "rebase", "main");
-          yield* thread.gitLater(api, "switch", "main");
-          yield* thread.gitLater(api, "switch", "feature");
-        });
-        assert.deepEqual(yield* listed(8, revisitRebased), []);
       }),
     ),
   );

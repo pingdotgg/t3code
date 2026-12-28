@@ -839,6 +839,12 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
 const HEAD_MOVES_SCAN_LIMIT = 512;
 const HEAD_MARK_TRAILER = "T3-Head-Moved-At";
 const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d+)$`, "m");
+// The previous checkpoint's commit, then `VcsCheckpointRange.branchStart` of the range from it.
+const BRANCH_START_TRAILER = "T3-Branch-Start";
+const BRANCH_START_TRAILER_PATTERN = new RegExp(
+  `^${BRANCH_START_TRAILER}: ([0-9a-f]+) ([0-9a-f]+)$`,
+  "m",
+);
 // Epoch milliseconds. The commit's own date has only seconds, and links made just before and just
 // after a snapshot have to be told apart.
 const CAPTURED_AT_TRAILER = "T3-Captured-At";
@@ -1574,6 +1580,39 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ),
         );
 
+  // HEAD's moves since `previous`, oldest first. Empty when its reflog mark cannot be placed.
+  const listMovesSince = (previous: PreviousCheckpoint, headMoves: ReadonlyArray<HeadMove>) => {
+    const [, markedAt, markedCount] = HEAD_MARK_TRAILER_PATTERN.exec(previous.message) ?? [];
+    const oldestMarked = headMoves.findLastIndex((move) => move.at === markedAt);
+    // -1 when the scan ended inside the marked second, so the count cannot be placed.
+    const since =
+      oldestMarked === HEAD_MOVES_SCAN_LIMIT - 1 ? -1 : oldestMarked - Number(markedCount) + 1;
+    if (headMoves[since]?.to !== previous.head) return [];
+    return headMoves
+      .slice(0, since)
+      .map((move, index) => ({ ...move, from: headMoves[index + 1]!.to }))
+      .toReversed();
+  };
+
+  // Where the branch HEAD ended on stood when the turn first reached it.
+  const findBranchStart = (startHead: string, moves: ReturnType<typeof listMovesSince>) => {
+    const starts = new Map<string, string>();
+    let start = startHead;
+    for (const { from, to, reason } of moves) {
+      const [, left, reached] = /^checkout: moving from (\S+) to (\S+)$/.exec(reason) ?? [];
+      // `git rebase <upstream> <branch>` changes branch without a checkout.
+      const branch = reached ?? / returning to refs\/heads\/(\S+)$/.exec(reason)?.[1];
+      if (branch === undefined) continue;
+      if (starts.size === 0) {
+        if (left === undefined) continue;
+        starts.set(left, startHead);
+      }
+      start = starts.get(branch) ?? (from === to && reached !== undefined ? start : to);
+      starts.set(branch, start);
+    }
+    return start;
+  };
+
   // A checkpoint taken after a branch switch has a second parent: the checkpoint before it with
   // the switch applied, which is where that turn started. Other ranges start at `from` itself.
   const resolveTurnStart = (input: VcsDriver.VcsListAuthoredPathsInput) =>
@@ -2009,156 +2048,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       });
     },
   );
-
-  // Switching branches rewrites files the turn never wrote, and only HEAD's reflog tells a switch
-  // from a reset. The trailer in `previous` marks where that reflog stood when it was taken.
-  const listSwitchesSince = (previous: PreviousCheckpoint, headMoves: ReadonlyArray<HeadMove>) => {
-    const [, markedAt, markedCount] = HEAD_MARK_TRAILER_PATTERN.exec(previous.message) ?? [];
-    const oldestMarked = headMoves.findLastIndex((move) => move.at === markedAt);
-    // -1 when the scan ended inside the marked second, so the count cannot be placed.
-    const since =
-      oldestMarked === HEAD_MOVES_SCAN_LIMIT - 1 ? -1 : oldestMarked - Number(markedCount) + 1;
-    if (headMoves[since]?.to !== previous.head) return [];
-    let switches: ReadonlyArray<{ readonly from: string; readonly to: string }> = [];
-    // The switches before each commit the turn made. Coming back to one restores the start it was
-    // made on; replaying the way back would add the turn's own work to its start.
-    const switchesAtCommit = new Map<string, typeof switches>();
-    // Commits a rebase only copies hold earlier work, and `git rebase <upstream> <branch>` copies
-    // them onto another branch's start. They count only when the turn's own work is among them.
-    let ownCommits = true;
-    for (let index = since - 1; index >= 0; index -= 1) {
-      const { to, reason } = headMoves[index]!;
-      const from = headMoves[index + 1]!.to;
-      const step = /^[^:]*\((start|continue|finish|abort)\): /.exec(reason)?.[1];
-      if (step !== undefined) {
-        ownCommits = step !== "start" || (from !== to && switchesAtCommit.has(from));
-      }
-      if (from === to) continue;
-      if (reason.startsWith("checkout: moving from ")) {
-        ownCommits = true;
-        switches = switchesAtCommit.get(to) ?? [...switches, { from, to }];
-      } else if (ownCommits && !REF_MOVE_REFLOG_SUBJECT.test(reason)) {
-        switchesAtCommit.set(to, switches);
-      }
-    }
-    return switches;
-  };
-
-  // The tree of the previous checkpoint with the turn's branch switches applied. Overwrites the
-  // scratch index `env` names.
-  const replaySwitches = Effect.fnUntraced(function* (input: {
-    readonly cwd: string;
-    readonly previous: PreviousCheckpoint;
-    readonly switches: ReturnType<typeof listSwitchesSince>;
-    readonly env: NodeJS.ProcessEnv;
-  }) {
-    const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
-    const { cwd, env, previous, switches } = input;
-    yield* execute({
-      operation,
-      cwd,
-      args: [...indexConfig, "-c", "index.sparse=false", "read-tree", previous.tree],
-      env,
-    });
-    for (const { from, to } of switches) {
-      const changes = yield* execute({
-        operation,
-        cwd,
-        args: ["-c", "core.quotePath=true", "diff-tree", "-r", "--no-renames", from, to],
-        maxOutputBytes: VcsDriver.CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
-        outputMode: "error",
-      });
-      // A switch succeeds only where the files it replaces were unmodified, so each
-      // changed path takes the destination's version. Mode 000000 drops the path.
-      const entries = changes.stdout
-        .split("\n")
-        // A switch leaves a submodule's own checkout where it was.
-        .filter((line) => line !== "" && !/^:(?:160000 |[0-7]{6} 160000 )/.test(line))
-        .map((line) =>
-          line.replace(/^:[0-7]{6} ([0-7]{6}) [0-9a-f]+ ([0-9a-f]+) [A-Z]\t/, "$1 $2\t"),
-        );
-      if (entries.length === 0) continue;
-      yield* execute({
-        operation,
-        cwd,
-        args: [...indexConfig, "-c", "index.sparse=false", "update-index", "--index-info"],
-        stdin: `${entries.join("\n")}\n`,
-        env,
-      });
-    }
-    return (yield* execute({
-      operation,
-      cwd,
-      args: [...indexConfig, ...durableWrite, "write-tree"],
-      env,
-    })).stdout.trim();
-  });
-
-  // Where a turn that switched branches started. Null when no switch changed a file, or when it
-  // fails.
-  const commitSwitchedTurnStart = Effect.fn("GitVcsDriver.checkpoints.commitSwitchedTurnStart")(
-    function* (input: {
-      readonly cwd: string;
-      readonly checkpointRef: string;
-      readonly previous: PreviousCheckpoint;
-      readonly switches: ReturnType<typeof listSwitchesSince>;
-      readonly startTree: (landedOn: string) => Effect.Effect<string, VcsError>;
-      readonly env: NodeJS.ProcessEnv;
-    }) {
-      const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
-      const { cwd, env, previous } = input;
-      const landedOn = input.switches.at(-1)?.to;
-      if (landedOn === undefined) return null;
-      const tree = yield* input.startTree(landedOn);
-      if (tree === "" || tree === previous.tree) return null;
-      const startCommit = yield* execute({
-        operation,
-        cwd,
-        args: [
-          ...durableWrite,
-          "commit-tree",
-          tree,
-          "-p",
-          landedOn,
-          "-p",
-          previous.commit,
-          "-m",
-          `t3 checkpoint turn start ref=${input.checkpointRef}`,
-        ],
-        // listAuthoredPaths reads commits newer than the start as the turn's own.
-        env: { ...env, GIT_COMMITTER_DATE: `${previous.capturedAt} +0000` },
-      });
-      const commit = startCommit.stdout.trim();
-      return commit === "" ? null : { commit, tree, landedOn };
-    },
-    (effect, input) =>
-      effect.pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("checkpoint branch switch turn start failed", {
-            cwd: input.cwd,
-            checkpointRef: input.checkpointRef,
-            cause: String(cause),
-          }).pipe(Effect.as(null)),
-        ),
-      ),
-  );
-
-  // A scratch index for a capture that stages nothing, named so a crash's leftover is swept.
-  const makeScratchIndex = Effect.fnUntraced(function* (cwd: string) {
-    const { gitCommonDir } = yield* resolveCaptureRepository(cwd);
-    const id = yield* random.uuidV4();
-    const createdAt = yield* Clock.currentTimeMillis;
-    const index = path.join(gitCommonDir, `${CHECKPOINT_INDEX_PREFIX}${createdAt}-${id}`);
-    const files = [index, `${index}.lock`];
-    yield* Effect.acquireRelease(
-      Effect.sync(() => files.forEach((file) => activeScratch.add(file))),
-      () =>
-        Effect.forEach(files, (file) => removeScratch(file, false), { discard: true }).pipe(
-          Effect.ensuring(Effect.sync(() => files.forEach((file) => activeScratch.delete(file)))),
-        ),
-    );
-    return index;
-  });
 
   type CaptureInput = VcsDriver.VcsCaptureCheckpointInput & {
     readonly rebuildIndex?: true;
@@ -3070,20 +2959,105 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
         // Read once: it is both where a branch switch is replayed from and the turn's range.
         const previous = yield* readPreviousCheckpoint(input.cwd, input.previousCheckpointRef);
-        const switches =
-          headMark === undefined || previous === null ? [] : listSwitchesSince(previous, headMoves);
+
+        // Switching branches rewrites files the turn never wrote, and only HEAD's reflog tells a
+        // switch from a reset. The trailer marks where that reflog stood for the next checkpoint.
         const turnStart =
-          previous === null
+          headMark === undefined || previous === null
             ? null
-            : yield* commitSwitchedTurnStart({
-                cwd: input.cwd,
-                checkpointRef: input.checkpointRef,
-                previous,
-                switches,
-                startTree: () =>
-                  replaySwitches({ cwd: input.cwd, previous, switches, env: commitEnv }),
-                env: commitEnv,
-              });
+            : yield* Effect.gen(function* () {
+                const { commit, tree, capturedAt } = previous;
+                const switches = listMovesSince(previous, headMoves).filter(
+                  (move) =>
+                    move.reason.startsWith("checkout: moving from ") && move.from !== move.to,
+                );
+                const landedOn = switches.at(-1)?.to;
+                if (landedOn === undefined) return null;
+
+                yield* execute({
+                  operation,
+                  cwd: input.cwd,
+                  args: [...indexConfig, "-c", "index.sparse=false", "read-tree", tree],
+                  env: commitEnv,
+                });
+                for (const { from, to } of switches) {
+                  const changes = yield* execute({
+                    operation,
+                    cwd: input.cwd,
+                    args: [
+                      "-c",
+                      "core.quotePath=true",
+                      "diff-tree",
+                      "-r",
+                      "--no-renames",
+                      from,
+                      to,
+                    ],
+                    maxOutputBytes: VcsDriver.CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
+                    outputMode: "error",
+                  });
+                  // A switch succeeds only where the files it replaces were unmodified, so each
+                  // changed path takes the destination's version. Mode 000000 drops the path.
+                  const entries = changes.stdout
+                    .split("\n")
+                    // A switch leaves a submodule's own checkout where it was.
+                    .filter((line) => line !== "" && !/^:(?:160000 |[0-7]{6} 160000 )/.test(line))
+                    .map((line) =>
+                      line.replace(
+                        /^:[0-7]{6} ([0-7]{6}) [0-9a-f]+ ([0-9a-f]+) [A-Z]\t/,
+                        "$1 $2\t",
+                      ),
+                    );
+                  if (entries.length === 0) continue;
+                  yield* execute({
+                    operation,
+                    cwd: input.cwd,
+                    args: [
+                      ...indexConfig,
+                      "-c",
+                      "index.sparse=false",
+                      "update-index",
+                      "--index-info",
+                    ],
+                    stdin: `${entries.join("\n")}\n`,
+                    env: commitEnv,
+                  });
+                }
+                const startTree = (yield* execute({
+                  operation,
+                  cwd: input.cwd,
+                  args: [...indexConfig, ...durableWrite, "write-tree"],
+                  env: commitEnv,
+                })).stdout.trim();
+                if (startTree === "" || startTree === tree) return null;
+                const startCommit = yield* execute({
+                  operation,
+                  cwd: input.cwd,
+                  args: [
+                    ...durableWrite,
+                    "commit-tree",
+                    startTree,
+                    "-p",
+                    landedOn,
+                    "-p",
+                    commit,
+                    "-m",
+                    `t3 checkpoint turn start ref=${input.checkpointRef}`,
+                  ],
+                  // listAuthoredPaths reads commits newer than the start as the turn's own.
+                  env: { ...commitEnv, GIT_COMMITTER_DATE: `${capturedAt} +0000` },
+                });
+                const startOid = startCommit.stdout.trim();
+                return startOid === "" ? null : { commit: startOid, tree: startTree, landedOn };
+              }).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("checkpoint branch switch turn start failed", {
+                    cwd: input.cwd,
+                    checkpointRef: input.checkpointRef,
+                    cause: String(cause),
+                  }).pipe(Effect.as(null)),
+                ),
+              );
 
         const message = `t3 checkpoint ref=${input.checkpointRef}\n\n${CAPTURED_AT_TRAILER}: ${treeWrittenAt}${
           headMark === undefined ? "" : `\n${HEAD_MARK_TRAILER}: ${headMark}`
@@ -3473,33 +3447,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           lastMove !== undefined && lastMove.to === input.head
             ? `${lastMove.at} ${headMoves.filter((move) => move.at === lastMove.at).length}`
             : undefined;
-        const switches =
-          headMark === undefined || previous === null ? [] : listSwitchesSince(previous, headMoves);
-        const turnStart =
-          previous === null
-            ? null
-            : yield* commitSwitchedTurnStart({
-                cwd: input.cwd,
-                checkpointRef: input.checkpointRef,
-                previous,
-                switches,
-                startTree: Effect.fnUntraced(function* (landedOn) {
-                  const trees = yield* execute({
-                    operation,
-                    cwd: input.cwd,
-                    args: ["rev-parse", `${previous.head}^{tree}`, `${landedOn}^{tree}`],
-                  });
-                  const [headTree, landedTree = ""] = trees.stdout.trimEnd().split("\n");
-                  // With nothing uncommitted before the turn, the switch left the branch's files.
-                  if (headTree === previous.tree) return landedTree;
-                  const env = {
-                    ...checkpointIdentity,
-                    GIT_INDEX_FILE: yield* makeScratchIndex(input.cwd),
-                  };
-                  return yield* replaySwitches({ cwd: input.cwd, previous, switches, env });
-                }, Effect.scoped),
-                env: checkpointIdentity,
-              });
+        const branchStart =
+          headMark === undefined || previous === null
+            ? undefined
+            : findBranchStart(previous.head, listMovesSince(previous, headMoves));
+        const trailers = [
+          ...(headMark === undefined ? [] : [`${HEAD_MARK_TRAILER}: ${headMark}`]),
+          ...(previous === null || branchStart === undefined || branchStart === previous.head
+            ? []
+            : [`${BRANCH_START_TRAILER}: ${previous.commit} ${branchStart}`]),
+        ];
         const commit = yield* execute({
           operation,
           cwd: input.cwd,
@@ -3509,11 +3466,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             `${input.head}^{tree}`,
             "-p",
             input.head,
-            ...(turnStart === null ? [] : ["-p", turnStart.commit]),
             "-m",
-            `t3 checkpoint ref=${input.checkpointRef}${
-              headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
-            }`,
+            [
+              `t3 checkpoint ref=${input.checkpointRef}`,
+              ...(trailers.length === 0 ? [] : ["", ...trailers]),
+            ].join("\n"),
           ],
           env:
             input.seenAt === undefined
@@ -3529,11 +3486,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         forgetCapturedRefTree(input.cwd, input.checkpointRef);
         if (previous === null) return null;
         return {
-          from: turnStart?.commit ?? previous.commit,
+          from: previous.commit,
           to,
           fromCapturedAt: previous.capturedAt,
-          startHead: turnStart?.landedOn ?? previous.head,
+          startHead: previous.head,
           endHead: input.head,
+          ...(branchStart === undefined ? {} : { branchStart }),
           // Not compared here; the diff of the two finds out.
           unchanged: false,
         } satisfies VcsDriver.VcsCheckpointRange;
@@ -4408,15 +4366,27 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           args: [
             "log",
             "--no-walk=unsorted",
-            "--format=%ct %P",
+            "--format=%H %ct %P%n%B%x00",
             `${turnStart}^{commit}`,
             `${input.toCheckpointRef}^{commit}`,
           ],
         });
-        const [fromLine = "", toLine = ""] = heads.stdout.trimEnd().split("\n");
-        const [capturedAt = "", startHead = ""] = fromLine.split(" ");
-        const [, endHead = ""] = toLine.split(" ");
-        range = { turnStart, to: input.toCheckpointRef, capturedAt, startHead, endHead };
+        const [fromCommit = "", toCommit = ""] = heads.stdout.split("\0").map((c) => c.trim());
+        const [from = "", capturedAt = "", startHead = ""] = fromCommit
+          .split("\n", 1)[0]!
+          .split(" ");
+        const [, , endHead = ""] = toCommit.split("\n", 1)[0]!.split(" ");
+        const [, measuredFrom, recorded] = BRANCH_START_TRAILER_PATTERN.exec(toCommit) ?? [];
+        // A range over several turns starts at a checkpoint the trailer was not measured from.
+        const branchStart = recorded !== undefined && measuredFrom === from ? recorded : startHead;
+        range = {
+          turnStart,
+          to: input.toCheckpointRef,
+          capturedAt,
+          startHead,
+          endHead,
+          branchStart,
+        };
       } else {
         range = {
           turnStart: input.range.from,
@@ -4424,9 +4394,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           capturedAt: input.range.fromCapturedAt,
           startHead: input.range.startHead,
           endHead: input.range.endHead,
+          branchStart: input.range.branchStart ?? input.range.startHead,
         };
       }
-      const { turnStart, to, capturedAt, startHead, endHead } = range;
+      const { turnStart, to, capturedAt, startHead, endHead, branchStart } = range;
       if (startHead === "" || endHead === "" || startHead === endHead) {
         return null;
       }
@@ -4608,7 +4579,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           listLines(["rev-list", `--max-age=${capturedAt}`, `${startHead}..${endHead}`]),
           listPaths(["diff", startHead, `${turnStart}^{commit}`]),
           listPaths(["diff", endHead, `${to}^{commit}`]),
-          listCommitPaths([`${endHead}..${startHead}`]),
+          // Commits the turn undid. Those on a branch it only switched away from are still there.
+          listCommitPaths([`${endHead}..${branchStart}`]),
         ],
         { concurrency: "unbounded" },
       );

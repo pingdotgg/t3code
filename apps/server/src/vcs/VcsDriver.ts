@@ -41,6 +41,8 @@ export interface VcsCheckpointRange {
   /** The HEAD `from` and `to` recorded as first parent; empty for none. */
   readonly startHead: string;
   readonly endHead: string;
+  /** Where the branch `to` is on stood when the turn first reached it; `startHead` if absent. */
+  readonly branchStart?: string;
   /** `to` is known to hold the same files as `from`, so the turn changed nothing. */
   readonly unchanged: boolean;
 }
