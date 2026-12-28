@@ -8,8 +8,16 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderSessionId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -17,11 +25,14 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProviderEventLoggers } from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
@@ -31,12 +42,18 @@ import * as Gateway from "../../mcp/McpGateway.ts";
 import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../../config.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
+import * as Orchestrator from "../Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import {
+  CLAUDE_DEFAULT_INSTANCE_ID,
   ClaudeAgentSdkQueryRunner,
   type ClaudeAgentSdkBindings,
   type ClaudeAgentSdkQueryOpenInput,
   layerQueryRunner,
+  makeClaudeAdapter,
   makeClaudeDescendantPoll,
   makeLayerQueryRunner,
   selectMarkedMacOsDescendants,
@@ -44,6 +61,7 @@ import {
 } from "./ClaudeAdapter.ts";
 
 const FORK_SESSION_ID = "11111111-1111-4111-8111-111111111111";
+const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 
 const sessionEntry = (uuid: string, parentUuid: string | null, message: unknown) => ({
   type: parentUuid === null ? "user" : "assistant",
@@ -963,7 +981,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
   const rootRefusal =
     "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 
-  const startupFailureMessage = (stderr: string, result?: object) =>
+  const startupFailure = (stderr: string, result?: object) =>
     Effect.gen(function* () {
       const output = result === undefined ? "" : `${JSON.stringify(result)}\n`;
       const cli = fakeClaudeCli(`printf '%s\\n' '${stderr}' >&2\nprintf '%s' '${output}'\nexit 1`);
@@ -973,10 +991,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       const session = yield* openFakeCli(cli);
       const exit = yield* Stream.runDrain(session.messages).pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(exit));
-      return Exit.isFailure(exit)
-        ? makeProviderFailure({ cause: exit.cause, class: "transport_error" }).message
-        : "";
+      return makeProviderFailure({
+        cause: Exit.isFailure(exit) ? exit.cause : undefined,
+        class: "transport_error",
+      });
     });
+  const startupFailureMessage = (stderr: string, result?: object) =>
+    startupFailure(stderr, result).pipe(Effect.map((failure) => failure.message));
 
   // Startup stderr can carry paths, tokens, or settings, so only the known
   // refusal reaches the failure the client shows.
@@ -1013,6 +1034,198 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       assert.include(missingConversation, "could not find this conversation");
       assert.notInclude(missingConversation, "sk-private-123");
     }).pipe(Effect.provide(realQueryRunner)),
+  );
+
+  const quotaRefusal =
+    "ccswap run: no account has room under the autoswitch threshold; refusing to launch (--fail-closed).";
+
+  it.effect.each([
+    { label: "an undated quota refusal", stderr: quotaRefusal, limited: true },
+    {
+      label: "the soonest reset still ahead",
+      stderr: `1: 100%, resets 2026-12-26T09:00:00Z\n2: 100%, resets 2026-12-31T09:00:00Z\n3: 99%, resets 2026-12-28T05:30:00+02:00\n${quotaRefusal}`,
+      limited: true,
+      resetAt: "2026-12-28T03:30:00.000Z",
+    },
+    {
+      label: "one spent account beside one that needs a login",
+      stderr: `1: re-login needed\n2: 100%, resets 2026-12-28T03:30:00Z\n${quotaRefusal}`,
+      limited: true,
+      resetAt: "2026-12-28T03:30:00.000Z",
+    },
+    {
+      label: "another launcher's quota wording",
+      stderr: "claude-wrapper: weekly quota exhausted, refusing to start",
+      limited: true,
+    },
+    {
+      label: "accounts that all need a login",
+      stderr: `1: re-login needed\n2: no credentials\n${quotaRefusal}`,
+      limited: false,
+    },
+    {
+      label: "a mapped account that is gone",
+      stderr:
+        "ccswap run: mapped account a@example.com no longer exists; refusing to fall back to the default login (--fail-closed).",
+      limited: false,
+    },
+    {
+      label: "a limit no launcher refused over",
+      stderr: "SessionStart hook: GitHub rate limit exceeded",
+      limited: false,
+    },
+  ])("classifies startup stderr: $label", ({ stderr, limited, resetAt }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-27T12:00:00.000Z"));
+      const failure = yield* startupFailure(stderr);
+      assert.equal(failure.class, limited ? "usage_limit" : "transport_error");
+      assert.equal(failure.resetAt, resetAt);
+      assert.notInclude(failure.message, "ccswap");
+    }).pipe(Effect.provide(realQueryRunner)),
+  );
+
+  const quotaRefusalWithReset = `${quotaRefusal} resets 2026-12-28T03:30:00Z`;
+  const loginRefusal = "ccswap run: no credentials for any account; refusing to launch.";
+
+  // Before the turn attaches, RunExecutionService records the failure; after, the adapter does.
+  it.effect.each([
+    { exits: "before", stderr: quotaRefusalWithReset, expected: "usage_limit" },
+    { exits: "after", stderr: quotaRefusalWithReset, expected: "usage_limit" },
+    { exits: "before", stderr: loginRefusal, expected: "provider_error" },
+    { exits: "after", stderr: loginRefusal, expected: "transport_error" },
+  ] as const)(
+    "records a launch refused $exits the turn attaches as $expected",
+    ({ exits, stderr, expected }) =>
+      Effect.gen(function* () {
+        const cli = fakeClaudeCli(
+          `${exits === "after" ? 'read -r _ < "$(dirname "$0")/attached"\n' : ""}printf '%s\\n' '${stderr}' >&2\nexit 3`,
+        );
+        const dir = NodePath.dirname(cli);
+        const attached = NodePath.join(dir, "attached");
+        NodeChildProcess.execFileSync("mkfifo", [attached]);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+        );
+        const exited = yield* Deferred.make<void>();
+        let opened = false;
+        const adapter = Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const runner = yield* ClaudeAgentSdkQueryRunner;
+          return yield* makeClaudeAdapter({
+            instanceId: CLAUDE_DEFAULT_INSTANCE_ID,
+            settings: { ...DEFAULT_CLAUDE_SETTINGS, binaryPath: cli },
+            environment: { ...process.env, CLAUDE_CONFIG_DIR: dir },
+            attachmentsDir: dir,
+            // The settings read between opening the query and attaching the turn holds the attach.
+            fileSystem: {
+              ...fileSystem,
+              readFileString: (file, encoding) =>
+                (opened && exits === "before" && file.endsWith("settings.json")
+                  ? Deferred.await(exited)
+                  : Effect.void
+                ).pipe(Effect.andThen(fileSystem.readFileString(file, encoding))),
+            },
+            path: yield* Path.Path,
+            random: yield* SecureRandom.SecureRandom,
+            idAllocator: yield* IdAllocator.IdAllocatorV2,
+            queryRunner: {
+              ...runner,
+              open: (input) =>
+                runner.open(input).pipe(
+                  Effect.map((session) => {
+                    opened = true;
+                    return {
+                      ...session,
+                      messages: session.messages.pipe(
+                        Stream.ensuring(Deferred.succeed(exited, undefined)),
+                      ),
+                      offer: (message, onQueued) =>
+                        session
+                          .offer(message, onQueued)
+                          .pipe(
+                            Effect.tap(() =>
+                              exits === "after"
+                                ? Effect.promise(() => NodeFS.promises.writeFile(attached, "\n"))
+                                : Effect.void,
+                            ),
+                          ),
+                    };
+                  }),
+                ),
+            },
+            continuationRequests: { offer: () => Effect.void },
+          });
+        });
+        const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+          { name: `claude-launch-refusal-${exits}` },
+          ProviderAdapterRegistry.layerFromAdaptersEffect(
+            adapter.pipe(Effect.map((claude) => [claude])),
+          ).pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                realQueryRunner,
+                IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
+                NodeServices.layer,
+                NodeCrypto.layer,
+              ),
+            ),
+          ),
+          { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: true },
+        );
+
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const threadId = ThreadId.make("thread:launch-refusal");
+          const modelSelection = {
+            instanceId: CLAUDE_DEFAULT_INSTANCE_ID,
+            model: "claude-sonnet-4-6",
+          };
+          const failed = yield* orchestrator.streamDomainEventsFrom(0).pipe(
+            Stream.filter(
+              (event) => event.type === "run.updated" && event.payload.status === "failed",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create"),
+            threadId,
+            projectId: ProjectId.make("project:launch-refusal"),
+            title: "Launch refusal",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: dir,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("send"),
+            threadId,
+            messageId: MessageId.make("message:launch-refusal"),
+            text: "Fix the bug.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* Fiber.join(failed);
+          const { turnItems } = yield* orchestrator.getThreadProjection(threadId);
+          const failures = turnItems.flatMap((item) =>
+            item.type === "error" ? [item.failure] : [],
+          );
+          assert.lengthOf(failures, 1);
+          assert.equal(failures[0]!.class, expected);
+          assert.equal(
+            failures[0]!.resetAt,
+            expected === "usage_limit" ? "2026-12-28T03:30:00.000Z" : undefined,
+          );
+        }).pipe(Effect.provide(layerOrchestrator));
+      }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
   );
 
   // What Claude Code writes when the session store behind --resume is gone.
