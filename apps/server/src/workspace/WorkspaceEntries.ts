@@ -26,7 +26,7 @@ import type {
 import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isExplicitRelativePath, isNetworkPath, isWindowsAbsolutePath } from "@t3tools/shared/path";
-import { PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
+import { PATH_QUERY_PREFIX_PATTERN, scoreQueryMatch } from "@t3tools/shared/searchRanking";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -204,6 +204,34 @@ export const make = Effect.gen(function* () {
     hostPlatform === "darwin"
       ? [...new Set([query, query.normalize("NFC"), query.normalize("NFD")])]
       : [query];
+  const scoreSearchEntry = (entry: ProjectEntry, query: string) => {
+    const normalizedPath = normalizeComparablePath(entry.path).toLowerCase();
+    const normalizedQuery = normalizeComparablePath(query).trim().toLowerCase();
+    if (normalizedQuery === "") return 0;
+    const basename = normalizedPath.slice(normalizedPath.lastIndexOf("/") + 1);
+    const scoreValue = (value: string, term: string) =>
+      scoreQueryMatch({
+        value,
+        query: term,
+        exactBase: 0,
+        prefixBase: 10,
+        boundaryBase: 20,
+        includesBase: 30,
+        fuzzyBase: 40,
+      });
+    const scoreTerm = (term: string) => {
+      const pathScore = scoreValue(normalizedPath, term);
+      const basenameScore = scoreValue(basename, term);
+      return Math.min(
+        pathScore ?? Number.POSITIVE_INFINITY,
+        basenameScore ?? Number.POSITIVE_INFINITY,
+      );
+    };
+    const terms = normalizedQuery.split(/\s+/u).filter(Boolean);
+    const termScores = terms.map(scoreTerm);
+    if (termScores.some((score) => !Number.isFinite(score))) return Number.POSITIVE_INFINITY;
+    return termScores.reduce((total, score) => total + score, 0);
+  };
   const normalizeProjectEntriesResult = <
     T extends { readonly entries: ReadonlyArray<ProjectEntry> },
   >(
@@ -412,25 +440,50 @@ export const make = Effect.gen(function* () {
       markSearched(indexKey, yield* Clock.currentTimeMillis);
       const result = yield* Effect.gen(function* () {
         const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
+        if (hostPlatform !== "darwin") {
+          return yield* searchIndex.search(
+            normalizedQuery,
+            input.limit,
+            input.kind,
+            input.imageOnly,
+          );
+        }
+        const queryVariants = searchQueryVariants(normalizedQuery);
         const results = yield* Effect.forEach(
-          searchQueryVariants(normalizedQuery),
+          queryVariants,
           (query) => searchIndex.search(query, input.limit, input.kind, input.imageOnly),
           { concurrency: 1 },
         );
-        const entries: Array<ProjectEntry> = [];
-        const seen = new Set<string>();
+        const candidates = new Map<
+          string,
+          { readonly entry: ProjectEntry; readonly score: number; readonly order: number }
+        >();
+        let order = 0;
         for (const searchResult of results) {
           for (const entry of searchResult.entries) {
-            const key = `${entry.kind}:${entry.path}`;
-            if (seen.has(key)) continue;
-            seen.add(key);
-            entries.push(entry);
+            const key = normalizeComparablePath(entry.path);
+            const candidate = {
+              entry,
+              score: Math.min(...queryVariants.map((query) => scoreSearchEntry(entry, query))),
+              order: order++,
+            };
+            const existing = candidates.get(key);
+            if (
+              existing === undefined ||
+              candidate.score < existing.score ||
+              (candidate.score === existing.score && candidate.order < existing.order)
+            ) {
+              candidates.set(key, candidate);
+            }
           }
         }
+        const ranked = [...candidates.values()].toSorted(
+          (left, right) => left.score - right.score || left.order - right.order,
+        );
         return {
-          entries: entries.slice(0, input.limit),
+          entries: ranked.slice(0, input.limit).map((candidate) => candidate.entry),
           truncated:
-            results.some((searchResult) => searchResult.truncated) || entries.length > input.limit,
+            results.some((searchResult) => searchResult.truncated) || ranked.length > input.limit,
         };
       }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
       const normalizedResult = normalizeProjectEntriesResult(result);

@@ -356,6 +356,35 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("ranks exact matches across macOS normalization variants", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-korean-ranking-" });
+        yield* writeTextFile(cwd, "fuzzy/시안-report.md", "fuzzy");
+        yield* writeTextFile(cwd, "exact/시안.md".normalize("NFD"), "exact");
+        const darwinLayer = Layer.effect(
+          WorkspaceEntries.WorkspaceEntries,
+          WorkspaceEntries.make,
+        ).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(WorkspacePaths.layer),
+          Layer.provide(VcsProcess.layer),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
+        );
+
+        for (const query of ["시안.md", "시안.md".normalize("NFD")]) {
+          const result = yield* searchWorkspaceEntries({
+            cwd,
+            query,
+            limit: 1,
+            kind: "file",
+          }).pipe(Effect.provide(darwinLayer));
+
+          expect(result.entries).toEqual([{ path: "exact/시안.md", kind: "file" }]);
+        }
+      }),
+    );
+
     it.effect("applies the file filter before limiting search results", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-file-limit-" });
@@ -599,14 +628,16 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         }).pipe(Effect.provide(darwinLayer));
         expect(listed.entries).toContainEqual({ path: "wt/보고서.md", kind: "file" });
 
-        const result = yield* searchWorkspaceEntries({
-          cwd,
-          query: "wt/보고서.md",
-          limit: 10,
-          kind: "file",
-        }).pipe(Effect.provide(darwinLayer));
+        for (const query of ["wt/보고서.md", "wt/보고서.md".normalize("NFD")]) {
+          const result = yield* searchWorkspaceEntries({
+            cwd,
+            query,
+            limit: 10,
+            kind: "file",
+          }).pipe(Effect.provide(darwinLayer));
 
-        expect(result.entries).toEqual([{ path: "wt/보고서.md", kind: "file" }]);
+          expect(result.entries).toEqual([{ path: "wt/보고서.md", kind: "file" }]);
+        }
       }),
     );
 
