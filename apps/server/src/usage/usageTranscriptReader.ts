@@ -123,6 +123,8 @@ export async function listTranscriptFiles(
       // A waiting directory takes over this slot, so the count only drops when none waits.
       const next = waiting.shift();
       if (next === undefined) reading -= 1;
+      // Cancelled walkers skip I/O, so a direct handoff would drain the whole queue in microtasks.
+      else if (signal?.aborted) setImmediate(next);
       else next();
     }
     signal?.throwIfAborted();
