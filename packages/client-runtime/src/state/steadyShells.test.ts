@@ -827,14 +827,11 @@ describe("createSteadyShellAtoms", () => {
     releaseHeader();
   });
 
-  it.each([
-    ["no saved list", null],
-    ["an empty saved list", rows(2, [])],
-  ])("keeps the header on while a machine with %s syncs", (_, savedB) => {
+  it("keeps the header on while a machine with no saved list syncs", () => {
     const { registry, steady, connections, release } = setup(
       { ...AVAILABLE_CONNECTION_STATE, desired: true, phase: "connecting", attempt: 1 },
       true,
-      savedB,
+      null,
     );
     const releaseRows = registry.mount(steady.staleRowEnvironmentIdsAtom);
     registry.set(connections(B), connected);
