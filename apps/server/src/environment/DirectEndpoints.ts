@@ -233,6 +233,8 @@ export const make = Effect.gen(function* () {
   const resolveBound = Effect.fn("DirectEndpoints.resolveBound")(function* (
     host: string | undefined,
   ) {
+    // The check started with the server, so wait first and read addresses that came up meanwhile.
+    if (config.privateNetworkOnly) yield* onCloudVm;
     const captureSeq = ++boundCaptureSeq;
     const interfaces = networkInterfaces();
     const isolatedBridges =
@@ -293,7 +295,7 @@ export const make = Effect.gen(function* () {
           ),
         ),
       );
-      if (endpoints.some((endpoint) => tailnetOnly || endpoint.kind === "lan")) return;
+      if (tailnetOnly || endpoints.some((endpoint) => endpoint.kind === "lan")) return;
       yield* Effect.sleep(delay);
       delay = Duration.min(Duration.times(delay, 2), MAX_LAN_RETRY_DELAY);
     }
