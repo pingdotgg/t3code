@@ -15,7 +15,7 @@ import {
 } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import {
   groupModelsBySubProvider,
-  modelsNeedingSubProvider,
+  namesSharedBySubProviders,
 } from "@t3tools/client-runtime/providerSubProviders";
 import { useNavigate } from "@tanstack/react-router";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -350,6 +350,9 @@ function WindowKeyDownListener({ onKeyDown }: { onKeyDown: (event: KeyboardEvent
   }, [view]);
   return null;
 }
+
+const instanceModelName = (model: ModelPickerItem) =>
+  `${model.instanceId}:${getDisplayModelName(model)}`;
 
 export const ModelPickerContent = memo(function ModelPickerContent(props: {
   environmentId: EnvironmentId | null;
@@ -795,10 +798,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }),
     };
   })();
-  const ambiguousModels = modelsNeedingSubProvider(
-    flatModels,
-    (model) => `${model.instanceId}:${getDisplayModelName(model)}`,
-  );
+  const ambiguousNames = namesSharedBySubProviders(flatModels, instanceModelName);
   const subProviderSectionByKey = new Map(
     subProviderSections?.sections.map((section) => [section.key, section] as const),
   );
@@ -1252,7 +1252,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     slug={model.slug}
                     name={model.name}
                     subProvider={model.subProvider}
-                    reserveSubProvider={!subProviderSections && ambiguousModels.has(model)}
+                    reserveSubProvider={
+                      !subProviderSections && ambiguousNames.has(instanceModelName(model))
+                    }
                     instanceId={model.instanceId}
                     driverKind={model.driverKind}
                     providerDisplayName={model.instanceDisplayName}

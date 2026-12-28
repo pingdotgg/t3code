@@ -4,6 +4,7 @@ import {
   withStoredModelOptions,
 } from "@t3tools/client-runtime/model-option-memory";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
+import { namesSharedBySubProviders } from "@t3tools/client-runtime/providerSubProviders";
 import {
   isReasoningSelect,
   selectableProviderOptionChoices,
@@ -210,6 +211,8 @@ type MainRowMap = {
     readonly selected: boolean;
     readonly favorite: boolean;
     readonly showProvider: boolean;
+    /** The backend, only when the label alone does not identify the model. */
+    readonly subProvider: string | undefined;
     /** Another listed row has an account badge, so every title starts after one. */
     readonly reserveBadge: boolean;
   };
@@ -390,9 +393,7 @@ function ModelRowView(props: MainRowMap["model"]) {
                 fontSize={16}
                 fontWeight={props.selected ? "semibold" : "medium"}
                 color={theme.foreground}
-                numberOfLines={2}
                 iosRenderer="label"
-                ellipsizeMode="tail"
                 layout={{ flexShrink: 1 }}
               >
                 {props.option.label}
@@ -430,9 +431,9 @@ function ModelRowView(props: MainRowMap["model"]) {
                 </View>
               ) : null}
             </View>
-            {props.option.subProvider ? (
+            {props.subProvider ? (
               <Text fontSize={13} color={theme.muted}>
-                {props.option.subProvider}
+                {props.subProvider}
               </Text>
             ) : null}
             {props.option.notice ? (
@@ -715,6 +716,8 @@ function EmptyView(props: { readonly message: string }) {
   );
 }
 
+const instanceModelLabel = (option: ModelOption) => `${option.providerKey}:${option.label}`;
+
 function ModelPickerContent() {
   const theme = useTheme();
   const m = useMessages();
@@ -909,7 +912,7 @@ function ModelPickerContent() {
             left.data.option.isDefault === right.data.option.isDefault &&
             left.data.option.isLegacy === right.data.option.isLegacy &&
             left.data.option.notice === right.data.option.notice &&
-            left.data.option.subProvider === right.data.option.subProvider &&
+            left.data.subProvider === right.data.subProvider &&
             left.data.selected === right.data.selected &&
             left.data.favorite === right.data.favorite &&
             left.data.showProvider === right.data.showProvider &&
@@ -1031,6 +1034,7 @@ function ModelPickerContent() {
       },
     });
   } else {
+    const ambiguousLabels = namesSharedBySubProviders(options, instanceModelLabel);
     const reserveBadge = visible.some((option) => option.providerBadge?.showBadge);
     for (const option of visible) {
       mainItems.push({
@@ -1041,6 +1045,9 @@ function ModelPickerContent() {
           selected: option.key === current?.key,
           favorite: favoriteKeys.has(option.key),
           showProvider: showProviderOnRow,
+          subProvider: ambiguousLabels.has(instanceModelLabel(option))
+            ? option.subProvider
+            : undefined,
           reserveBadge,
         },
       });

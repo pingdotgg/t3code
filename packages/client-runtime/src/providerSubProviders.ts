@@ -1,5 +1,4 @@
 import type { ServerProviderSubProvider } from "@t3tools/contracts/server";
-import * as Arr from "effect/Array";
 
 export interface SubProviderGroup<Model> {
   readonly subProvider: ServerProviderSubProvider;
@@ -30,17 +29,21 @@ export function groupModelsBySubProvider<Model>(
 }
 
 /**
- * The models a name alone does not identify, because another sub-provider
- * offers one with that name. `nameOf` tells provider instances apart when
+ * The names that do not identify a model, because more than one sub-provider
+ * offers a model with that name. `nameOf` tells provider instances apart when
  * `models` spans several. Pass the whole catalog, so the answer for a model
  * does not change while the user filters the list.
  */
-export function modelsNeedingSubProvider<
+export function namesSharedBySubProviders<
   Model extends { readonly subProvider?: string | undefined },
->(models: ReadonlyArray<Model>, nameOf: (model: Model) => string): ReadonlySet<Model> {
-  return new Set(
-    Object.values(Arr.groupBy(models, nameOf))
-      .filter((sameName) => new Set(sameName.map((model) => model.subProvider)).size > 1)
-      .flat(),
-  );
+>(models: ReadonlyArray<Model>, nameOf: (model: Model) => string): ReadonlySet<string> {
+  const shared = new Set<string>();
+  if (!models.some((model) => model.subProvider)) return shared;
+  const subProviderByName = new Map<string, string | undefined>();
+  for (const model of models) {
+    const name = nameOf(model);
+    if (!subProviderByName.has(name)) subProviderByName.set(name, model.subProvider);
+    else if (subProviderByName.get(name) !== model.subProvider) shared.add(name);
+  }
+  return shared;
 }
