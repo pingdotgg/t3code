@@ -21,7 +21,7 @@ Codex on another device shows a code instead: copy it, then enter it on the page
 
 - **Set up all**: Installs every agent that is not ready at the same time, then opens them one by one. When one is ready, the next one opens.
 - **Older servers**: When the computer cannot install or sign in for you, the step opens a terminal with the command typed in.
-- **Outdated or other agents**: **Update** or selecting the agent opens its page in **Settings → Harnesses**. **Browse** opens the ACP Registry.
+- **Outdated or other agents**: **Update** or selecting the agent opens its page in **Settings → Providers**. **Browse** opens the ACP Registry.
 - **Desktop CLI**: Click **Add to PATH** if the `t3` command isn't yet on your shell `PATH`.
 - **From a chat**: When an agent is not installed or not signed in, its banner offers **Set up**, which opens this page with that agent's setup started.
 

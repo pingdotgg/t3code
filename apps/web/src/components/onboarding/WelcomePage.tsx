@@ -76,6 +76,7 @@ import {
   groupWelcomeAgents,
   isBrokenVersion,
   isFirstClassAgentDriver,
+  welcomeGuidesSignIn,
   welcomeAgentState,
   welcomeOffersPhone,
 } from "../../onboarding/welcomePage.logic";
@@ -449,7 +450,7 @@ function WelcomeHeadline({
       {readyCount > 0 ? null : (
         <p className="mt-2 max-w-prose text-sm text-muted-foreground">
           <T>
-            A harness is the tool that runs an agent, such as Claude Code or Codex. Connect one you
+            A provider is the tool that runs an agent, such as Claude Code or Codex. Connect one you
             already have an account with. You only need one to start.
           </T>
         </p>
@@ -583,7 +584,7 @@ const isImportSource = Schema.is(AgentSessionSource);
 
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 
-/** The headline, with Set up all, and the agents: one first-class agent open at a time. */
+/** The headline, with Set up all, and the agents: one guided agent open at a time. */
 function AgentsSection({
   environmentId,
   label,
@@ -600,6 +601,8 @@ function AgentsSection({
 }) {
   const { serverConfig, checking, readyCount, firstClass, found, available } =
     useWelcomeAgents(environmentId);
+  const guided = [...firstClass, ...found.filter(welcomeGuidesSignIn)];
+  const unguided = found.filter((provider) => !welcomeGuidesSignIn(provider));
   const gt = useGT();
   const m = useMessages();
   const managedPolicy = useManagedPolicy(environmentId);
@@ -638,7 +641,7 @@ function AgentsSection({
       ? "done"
       : step;
   };
-  // Other rows keep their instance's mode; only a first-class row's Set up changes it.
+  // Other rows keep their instance's mode; only a guided row's Set up changes it.
   const terminalStepOf = (provider: ServerProvider) => {
     const step = welcomeSetupStep(provider, settings, true);
     return (step === "terminalInstall" || step === "terminalSignIn") &&
@@ -711,20 +714,20 @@ function AgentsSection({
     setupModeLocked,
     turnOn: (provider) => turnOn(provider, true),
     finished: (instanceId) =>
-      firstClass.some(
+      guided.some(
         (provider) => provider.instanceId === instanceId && stepOf(provider) === "done",
-      ),
+      ) || unguided.some((provider) => provider.instanceId === instanceId),
     onCancel: closeTerminalFor,
   });
   const canSetUp = canManageProviders && serverConfig !== null;
-  const toSetUp = firstClass.filter((provider) => stepOf(provider) !== "done");
+  const toSetUp = guided.filter((provider) => stepOf(provider) !== "done");
   const needsWork = (instanceId: ProviderInstanceId) =>
     toSetUp.some((provider) => provider.instanceId === instanceId);
   const openId = openSetupAgent(setup.queue, needsWork);
 
   // A chat banner's Set up opens this page to set up its agent; that waits for the agent's status.
   const bannerSetupStartedRef = useRef(false);
-  const bannerAgentListed = firstClass.some((provider) => provider.instanceId === setupInstanceId);
+  const bannerAgentListed = guided.some((provider) => provider.instanceId === setupInstanceId);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the Set up a chat banner asked for once the agent's status has loaded
   useEffect(() => {
     if (bannerSetupStartedRef.current || setupInstanceId === undefined) return;
@@ -826,11 +829,12 @@ function AgentsSection({
         }
       />
       <div className="mt-10 border-t border-border/60">
-        <WelcomeSection title={gt`Harnesses`}>
-          {firstClass.map((provider) => (
+        <WelcomeSection title={gt`Agents`}>
+          {guided.map((provider) => (
             <SetupAgentRow
               key={provider.instanceId}
               environmentId={environmentId}
+              environmentLabel={label}
               provider={provider}
               settings={settings}
               phase={stepOf(provider)}
@@ -851,7 +855,7 @@ function AgentsSection({
               settingsLink={(actionLabel) => settingsAction(provider, actionLabel)}
             />
           ))}
-          {found.map((provider) => (
+          {unguided.map((provider) => (
             <AgentRow
               key={provider.instanceId}
               provider={provider}
@@ -2100,8 +2104,9 @@ function ProjectPathText({
 }) {
   const { name, parent } = splitOnboardingProjectPath(path);
   return (
-    <span className={cn("flex min-w-0 items-baseline font-mono", className)}>
-      {parent.length > 0 ? <span className="truncate">{parent}</span> : null}
+    // The parent takes only leftover width, so a wrapping row breaks on the folder name alone.
+    <span className={cn("flex min-w-0 grow items-baseline font-mono", className)}>
+      {parent.length > 0 ? <span className="w-0 max-w-max grow truncate">{parent}</span> : null}
       <span className="max-w-full shrink-0 truncate">{name}</span>
     </span>
   );
@@ -2131,7 +2136,7 @@ function ImportCandidateRow({
     >
       <Checkbox checked={checked} onCheckedChange={(value) => onCheckedChange(value === true)} />
       <SharedTooltipTrigger
-        render={<span className="flex min-w-0 flex-1 items-baseline gap-2 truncate" />}
+        render={<span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 truncate" />}
         label={candidate.path}
         variant="path"
       >

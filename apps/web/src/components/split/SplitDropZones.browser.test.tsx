@@ -18,7 +18,7 @@ import {
 } from "../../splitViewStore";
 import { installSplitCommands } from "../../shortcuts/splitCommands";
 import { AppSidebarLayout } from "../AppSidebarLayout";
-import { CommandPalette } from "../CommandPalette";
+import { CommandPalette } from "../CommandPaletteHost";
 import {
   BRYANT_PUBKEY,
   createSidebarTestRegistry,

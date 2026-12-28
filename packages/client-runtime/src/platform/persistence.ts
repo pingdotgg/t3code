@@ -130,8 +130,8 @@ export class EnvironmentCacheStore extends Context.Service<
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     /**
      * Saves a copy fetched for a thread this client holds no state for. It writes only while
-     * `wanted()` holds and the stored copy is absent or has a lower sequence, both checked at
-     * the write, and never removes a copy. Returns whether it wrote.
+     * `wanted()` holds and the stored copy is absent, has a lower sequence, or has another
+     * `eventLogId`, all checked at the write, and never removes a copy. Returns whether it wrote.
      */
     readonly saveThreadIfNewer: (
       environmentId: EnvironmentId,

@@ -245,5 +245,22 @@ export type DesktopRememberResult = typeof DesktopRememberResult.Type;
  */
 export const TANDEM_MESSAGE_ID_PREFIX = "desktop-pill:";
 
+/** The agent cursor's look. `named` is the default: an arrow with a "Tandem" tag. */
+export const TANDEM_CURSOR_STYLES = ["named", "orb", "reticle", "hybrid"] as const;
+export const TandemCursorStyle = Schema.Literals(TANDEM_CURSOR_STYLES);
+export type TandemCursorStyle = typeof TandemCursorStyle.Type;
+
+/** The colours Settings offers; any other `#rrggbb` is a custom colour. */
+export const TANDEM_CURSOR_PRESETS = [
+  { name: "Indigo", hex: "#6366f1" },
+  { name: "Ocean", hex: "#0ea5e9" },
+  { name: "Emerald", hex: "#10b981" },
+  { name: "Coral", hex: "#f43f5e" },
+  { name: "Amber", hex: "#f59e0b" },
+  { name: "Graphite", hex: "#64748b" },
+] as const;
+export const TANDEM_CURSOR_DEFAULT_COLOR = "#6366f1";
+export const TandemCursorColor = Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/));
+
 /** Ids of unfinished real-time voice drafts; outward forwarding waits until a non-draft final arrives. */
 export const TANDEM_DRAFT_MESSAGE_ID_PREFIX = `${TANDEM_MESSAGE_ID_PREFIX}draft:`;

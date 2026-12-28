@@ -134,14 +134,14 @@ export function getProviderStatusMessage(
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
   if (!status.installed && hasProviderSetup(status)) {
     return resolve(
-      msg`Open harness setup to install ${{ provider: formatProviderDriverKindLabel(status.driver) }} on this environment.`,
+      msg`Open provider setup to install ${{ provider: formatProviderDriverKindLabel(status.driver) }} on this environment.`,
     );
   }
   if (status.auth.status === "unauthenticated") {
     if (hasProviderSetup(status)) {
       return status.driver === "antigravity"
-        ? resolve(msg("Open harness setup to sign in with Google."))
-        : resolve(msg("Open harness setup to sign in."));
+        ? resolve(msg("Open provider setup to sign in with Google."))
+        : resolve(msg("Open provider setup to sign in."));
     }
     return resolve(msg("Sign in via the CLI to authenticate again."));
   }
@@ -287,7 +287,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
             <div className="flex flex-wrap items-center justify-end gap-3">
               {onOpenProviderSetup && hasProviderSetup(status) ? (
                 <InlineButton onClick={() => onOpenProviderSetup(status.instanceId)}>
-                  <T>Open harness setup</T>
+                  <T>Open provider setup</T>
                 </InlineButton>
               ) : null}
               <Button

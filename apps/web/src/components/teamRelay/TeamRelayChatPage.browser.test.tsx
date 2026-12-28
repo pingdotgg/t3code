@@ -303,16 +303,10 @@ describe("TeamRelayChatPage", () => {
     expect(state.run).toHaveBeenCalledWith(post("hi Bob"));
   });
 
-  it("says the org can read a standard DM and hides confidential DMs without confidential mode", async () => {
+  it("shows no retention notice on a standard DM and hides confidential DMs without confidential mode", async () => {
     setup();
     await using _ = await renderAt("g:dm-1");
-    await expect
-      .element(
-        page.getByText(
-          "Your org can read standard DMs. Messages are kept forever and legal holds apply.",
-        ),
-      )
-      .toBeVisible();
+    expect(page.getByText(/Your org can read standard DMs/).elements()).toHaveLength(0);
     expect(page.getByText("Confidential", { exact: true }).elements()).toHaveLength(0);
   });
 

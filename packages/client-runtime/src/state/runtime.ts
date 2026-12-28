@@ -53,7 +53,7 @@ import {
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
 
-const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
+export const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
 
 /**

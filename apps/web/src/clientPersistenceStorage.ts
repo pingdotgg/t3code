@@ -5,6 +5,7 @@ import {
   type ClientSettings,
   migrateClientSettingsDefaults,
 } from "@t3tools/contracts/settings";
+import { SavedClientSettings } from "@t3tools/shared/clientSettingsFile";
 
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 
@@ -22,13 +23,16 @@ export function readBrowserClientSettings(): ClientSettings | null {
   return getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, StoredClientSettings);
 }
 
-/** Settings saved before a change to The Hub's defaults pick up the new defaults as they load. */
+/**
+ * Settings saved before a change to The Hub's defaults pick up the new defaults as they load; a
+ * value this build cannot read uses its default and the rest load.
+ */
 const StoredClientSettings = Schema.Record(Schema.String, Schema.Unknown).pipe(
   Schema.decodeTo(
-    ClientSettingsSchema,
+    SavedClientSettings,
     SchemaTransformation.transform({
       decode: (stored) =>
-        migrateClientSettingsDefaults(stored) as typeof ClientSettingsSchema.Encoded,
+        migrateClientSettingsDefaults(stored) as typeof SavedClientSettings.Encoded,
       encode: (settings): Record<string, unknown> => ({ ...settings }),
     }),
   ),

@@ -183,7 +183,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
     <Toolbar.Root
       className="flex w-11 shrink-0 flex-col overflow-hidden bg-muted/30"
       data-model-picker-sidebar="true"
-      aria-label={m(msg("Harnesses"))}
+      aria-label={m(msg("Providers"))}
       orientation="vertical"
       onKeyDown={(event) => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -263,7 +263,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
                   )}
                   onClick={props.onAddProvider}
                   type="button"
-                  aria-label={m(msg("Add harness"))}
+                  aria-label={m(msg("Add provider"))}
                 >
                   <PlusIcon className="size-5 shrink-0" aria-hidden />
                 </Toolbar.Button>
@@ -274,7 +274,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
               sideOffset={PICKER_TOOLTIP_SIDE_OFFSET}
               align="center"
             >
-              <T>Add harness</T>
+              <T>Add provider</T>
             </TooltipPopup>
           </Tooltip>
         </div>

@@ -372,6 +372,7 @@ final class Pointer {
     show()
     DispatchQueue.main.async {
       parkedCursor.hide()
+      cursorEngine.handBack()
       stopSignal.set("user-input")
     }
   }

@@ -163,10 +163,10 @@ export function TandemModelSettings() {
       <TandemModelRow
         slotKey="desktopControlActorModelSelection"
         searchId="tandem-actor-model"
-        description={gt`A fast vision model that finds things on screen and clicks and types for your agents, so they send it screenshots instead of reading them. Screenshots also go to this model's provider. Pick a model API from Settings → Harnesses. Off keeps agents looking for themselves.`}
+        description={gt`A fast vision model that finds things on screen and clicks and types for your agents, so they send it screenshots instead of reading them. Screenshots also go to this model's provider. Pick a model API from Settings → Providers. Off keeps agents looking for themselves.`}
         ariaLabel={gt`Actor model`}
         savedErrorTitle={gt`Actor model not saved`}
-        emptyText={gt`Add a model API in Settings → Harnesses to choose an actor model.`}
+        emptyText={gt`Add a model API in Settings → Providers to choose an actor model.`}
         entries={actorEntries}
         providers={actorProviders}
         settings={settings}

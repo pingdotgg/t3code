@@ -163,7 +163,7 @@ export const make = Effect.gen(function* () {
       return yield* new TextGenerationError({
         operation,
         detail:
-          "No text generation provider is available. Enable a provider that can generate text in Settings → Harnesses.",
+          "No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
       });
     }
     return yield* installationGate.execute(

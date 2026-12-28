@@ -1,4 +1,3 @@
-import { type Project } from "@t3tools/contracts/project";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -21,6 +20,8 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpThreadListItem } from "@t3tools/contracts/orchestratorMcp";
+import { Project } from "@t3tools/contracts/project";
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { SourceControlCloneRepositoryInput } from "@t3tools/contracts/sourceControl";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -35,6 +36,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as McpSchema from "effect/ai/McpSchema";
+import * as Schema from "effect/Schema";
 import * as McpServer from "effect/ai/McpServer";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -197,13 +199,15 @@ const wrapBoxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
           real
             .listProjectThreads(input)
             .pipe(Effect.flatMap((threads) => Effect.forEach(threads, attachLinkOrigin))),
-        getShellSnapshot: () =>
+        readShellSnapshot: () =>
           real
-            .getShellSnapshot()
+            .readShellSnapshot()
             .pipe(
-              Effect.flatMap((snapshot) =>
-                Effect.forEach(snapshot.threads, attachLinkOrigin).pipe(
-                  Effect.map((threads) => ({ ...snapshot, threads })),
+              Effect.map(
+                Effect.flatMap((snapshot) =>
+                  Effect.forEach(snapshot.threads, attachLinkOrigin).pipe(
+                    Effect.map((threads) => ({ ...snapshot, threads })),
+                  ),
                 ),
               ),
             ),
@@ -722,6 +726,7 @@ const makeLaptop = Effect.gen(function* () {
     links: Context.get(linking, PeerLinks.PeerLinks),
     forwarding: Context.get(here, PeerForwarding.PeerForwarding),
     scopeOf,
+    peers: Context.get(linking, PeerMcpClient.PeerMcpClient),
     call,
     callAsClient,
   };
@@ -939,8 +944,42 @@ it.effect("an agent here works on a linked environment's threads within its own 
       expect(threads.isError).toBe(false);
       expect(threads.structuredContent).toMatchObject({
         projectId: boxProject,
-        threads: [{ threadId: boxThread, runtimeMode: "auto" }],
+        threads: [
+          {
+            threadId: boxThread,
+            runtimeMode: "auto",
+            link: expect.any(String),
+            settledAt: null,
+            snoozedUntil: null,
+          },
+        ],
       });
+      const projects = yield* a.call("thread:laptop-full", "t3_project_list", {
+        environmentId: box.environmentId,
+      });
+      expect(projects.structuredContent).toEqual({
+        projects: [{ id: boxProject, title: "t3code", workspaceRoot: "/box/t3code" }],
+        nextCursor: null,
+      });
+      expect(JSON.stringify(threads.structuredContent)).not.toMatch(
+        /"(latestRunId|settled|snoozed|pinned)"/,
+      );
+
+      // An older version there or here refuses a row without every field, so the link carries them.
+      const overLink = <S extends Schema.Decoder<unknown>>(tool: string, success: S) =>
+        a.peers.call({
+          environmentId: box.environmentId,
+          tool,
+          arguments: tool === "t3_thread_list" ? { projectId: boxProject } : {},
+          limits: { runtimeMode: "auto", interactionMode: "default" },
+          success,
+        });
+      const full = yield* overLink(
+        "t3_thread_list",
+        Schema.Struct({ threads: Schema.Array(OrchestratorMcpThreadListItem) }),
+      );
+      expect(full.threads).toMatchObject([{ threadId: boxThread, snoozed: false, pinned: false }]);
+      yield* overLink("t3_project_list", Schema.Struct({ projects: Schema.Array(Project) }));
 
       // A full-access agent here is held to the link's `auto` there, which
       // the box's `auto` thread is within.
@@ -1241,6 +1280,19 @@ it.effect("runs any tool that takes a linked environment there", () =>
         { beforePosition: Number.MAX_SAFE_INTEGER, limit: 10, view: "messages" },
         { beforePosition: Number.MAX_SAFE_INTEGER, limit: 10, view: "messages" },
       ]);
+      // The link carries the full result, which an older version needs; the agent here gets it short.
+      const item = {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        itemId: "turn-item:box",
+      };
+      const itemRead = yield* a.call("thread:laptop-full", "t3_thread_read", item);
+      expect(itemRead.structuredContent).toMatchObject({
+        thread: { threadId: boxThread, title: expect.any(String), link: expect.any(String) },
+      });
+      expect(JSON.stringify(itemRead.structuredContent)).not.toContain('"runtimeMode"');
+      const clientItemRead = yield* a.callAsClient("t3_thread_read", item);
+      expect(clientItemRead.structuredContent).toMatchObject({ thread: { runtimeMode: "auto" } });
 
       // This environment's own id keeps the call here.
       const own = yield* a.call("thread:laptop-full", "t3_thread_configure", {

@@ -29,7 +29,8 @@ later keeps its notice in the file that holds it.
   too: `desktop_step` hands routine steps to it
   ([20_tandem-planner-actor.md](20_tandem-planner-actor.md)).
 - **Helper.** `native/desktop-control/` (`DesktopControl.swift`, `PointerEngine.swift`,
-  `CaptureEngine.swift`, `CursorEngine.swift`, `InkEngine.swift`, `BlossomView.swift`,
+  `CaptureEngine.swift`, `CursorEngine.swift` (with `CursorStyle.swift`, `CursorSprites.swift`,
+  `NamedPointerSprite.swift`), `InkEngine.swift`, `BlossomView.swift`,
   `ConfirmPill.swift`, `Launcher.swift`), built like the Apple Speech helper and shipped only in
   the macOS desktop app. The server starts it on first use and keeps it running, because the
   overlay, persistent `SCStream` capture buffer, and per-turn borrowed pointer outlive a single
@@ -71,8 +72,8 @@ the default soft shadow blend into text behind them; `outline` is the option for
 
 Each Tandem thread used to start from zero and relearn this Mac through failed attempts (which
 browser is installed, which app name `open` needs, which shortcut is fastest). Tandem memory is
-one short note per server that every thread using the desktop reads and adds to. It is off until
-the owner turns on `tandemMemoryEnabled` (Settings > Labs > Tandem).
+one short note per server that every thread using the desktop reads and adds to. It is on by
+default; the owner can turn off `tandemMemoryEnabled` (Settings > Labs > Tandem).
 
 - **Where it lives.** The `tandemMemory` server setting: plain Markdown in the server's
   `settings.json`. A server runs on one Mac for one owner, so per server is per user and per
@@ -114,6 +115,22 @@ the owner turns on `tandemMemoryEnabled` (Settings > Labs > Tandem).
   pointer size, warps only on acquire and restore (glides post pure HID events with delta fields
   4/5 and 170/171 and await session-tap delivery), and hands control back immediately on physical
   user mouse movement > 1 pt or at turn end. Clicked windows come to the front.
+- **The cursor's look is Settings', its motion is the engine's.** `tandemCursorStyle` and
+  `tandemCursorColor` reach the helper through the `cursor` op, sent with `voice` whenever the
+  helper starts or either setting changes, so a restart or an edit applies without restarting
+  the helper (after any running `act` batch, since the helper reads one line at a time). `CursorEngine`
+  keeps the glide physics, Blossom crossing and ripples; each style is a sprite whose root layer's
+  `anchorPoint` sits on the click point, so press, tilt and squash never move where it clicks.
+  Every shade comes from one colour: `CursorStyle.swift` and `client-runtime`'s
+  `tandemCursorPalette.ts` are twins pinned to the same vectors, so change both. The helper picks
+  the light or dark variant from the Mac's appearance, not the pixels underneath, so each variant
+  keeps a contrast ring that reads on both. Idle effects are Core Animation loops (no display-link
+  ticks at rest), stopped while hidden and under Reduce Motion; the named pointer's gas is a
+  `CAEmitterLayer` in screen space so it stays behind as the arrow moves, kept under 10% opacity
+  because the owner found a stronger one distracting. The orb lens has no accessibility hit-test:
+  it treats "arrived and slow" as being over a target. A physical takeover plays the style's
+  hand-back exit where the cursor is (`CursorEngine.handBack`); a normal turn end still flies it
+  home into the Blossom.
 - **Background cursor APIs are optional private symbols**, resolved with `dlsym` (`SetsCursorInBackground`,
   `CGCursorIsVisible`, `CoreCursorSetAndReturnSeed` + `_coreCursorType` for pill hover cursors,
   `IgnoreForScreencaptureWindowSelection`). Missing symbols degrade gracefully. A one-second lease

@@ -4,6 +4,7 @@ import {
   ChartNoAxesColumnIcon,
   MousePointerClickIcon,
   SettingsIcon,
+  GiftIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
@@ -36,6 +37,7 @@ import { splitDragSourceProps } from "../split/useSplitDrag";
 import type { PaneTarget } from "../split/paneTargets";
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
+import { useWrappedUnopened } from "../../state/wrappedNotice";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import {
@@ -255,7 +257,8 @@ function SidebarUtilityItem({
 }: {
   icon: ReactNode;
   label: string;
-  splitTarget: PaneTarget;
+  /** Pages that cannot open in a split pane, such as Wrapped, leave it out. */
+  splitTarget?: PaneTarget;
   onClick: () => void;
 }) {
   return (
@@ -263,26 +266,32 @@ function SidebarUtilityItem({
     <SidebarMenuItem className="min-w-0 *:max-w-full">
       <SharedTooltipTrigger
         render={
-          <SidebarMenuButton
-            aria-label={label}
-            {...splitDragSourceProps({ kind: "target", target: splitTarget, title: label })}
-            onClick={(event) => {
-              if (handleSplitAltClick(event, splitTarget, label)) return;
-              onClick();
-            }}
-            onAuxClick={(event) => {
-              handleSplitAuxClick(event, splitTarget, label);
-            }}
-            onKeyDown={(event) => {
-              handleSplitKeyDown(event, splitTarget, label);
-            }}
-            onContextMenu={(event) => {
-              void showSplitContextMenu(event, splitTarget, label);
-            }}
-            size="icon"
-          >
-            {icon}
-          </SidebarMenuButton>
+          splitTarget === undefined ? (
+            <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
+              {icon}
+            </SidebarMenuButton>
+          ) : (
+            <SidebarMenuButton
+              aria-label={label}
+              {...splitDragSourceProps({ kind: "target", target: splitTarget, title: label })}
+              onClick={(event) => {
+                if (handleSplitAltClick(event, splitTarget, label)) return;
+                onClick();
+              }}
+              onAuxClick={(event) => {
+                handleSplitAuxClick(event, splitTarget, label);
+              }}
+              onKeyDown={(event) => {
+                handleSplitKeyDown(event, splitTarget, label);
+              }}
+              onContextMenu={(event) => {
+                void showSplitContextMenu(event, splitTarget, label);
+              }}
+              size="icon"
+            >
+              {icon}
+            </SidebarMenuButton>
+          )
         }
         label={label}
       />
@@ -299,6 +308,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
+  const isWrappedUnopened = useWrappedUnopened();
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
@@ -329,6 +339,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       setOpenMobile(false);
     }
     void navigate({ to: "/usage" });
+  };
+
+  const handleWrappedClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/wrapped" });
   };
 
   const handleBackClick = () => {
@@ -409,6 +424,21 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
+          <SidebarUtilityItem
+            icon={
+              <>
+                <GiftIcon />
+                {isWrappedUnopened ? (
+                  <span
+                    aria-hidden
+                    className="absolute right-1 top-1 size-2 rounded-full bg-primary ring-2 ring-sidebar"
+                  />
+                ) : null}
+              </>
+            }
+            label={gt`Wrapped 2026`}
+            onClick={handleWrappedClick}
+          />
         </>
       )}
       <SidebarThreadUndoNotice />

@@ -30,15 +30,15 @@ function SettingsProvidersRoute() {
     return (
       <p className="p-8 text-sm text-muted-foreground">
         {scope.kind === "environment"
-          ? gt`Reconnect ${{ label: scope.label }} to set up its harnesses.`
-          : gt`Connect an environment to set up its harnesses.`}
+          ? gt`Reconnect ${{ label: scope.label }} to set up its providers.`
+          : gt`Connect an environment to set up its providers.`}
       </p>
     );
   }
   return (
     <ProviderSettingsPanel
       environmentId={environment.environmentId}
-      {...(target.instanceId ? { instanceId: target.instanceId } : {})}
+      instanceId={target.instanceId}
       projectIds={
         scope.kind === "project" || scope.kind === "checkout"
           ? scope.members
@@ -46,7 +46,6 @@ function SettingsProvidersRoute() {
               .map((member) => member.id)
           : []
       }
-      scoped
     />
   );
 }

@@ -24,6 +24,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { TandemCursorSections } from "./TandemCursorSections.tsx";
 
 interface LabsEnvironment {
   readonly environmentId: EnvironmentId;
@@ -43,7 +44,7 @@ type MachineBetaSetting =
   | "tandemAnswerOnScreen";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
-  void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+  runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
     environmentId,
     input: { patch },
   });
@@ -71,6 +72,10 @@ export function LabsScreen() {
   const noticeDismissed = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
   const groupTint = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
+  const foldBackgroundUpdates = useAtomValue(
+    preferencesAtom,
+    (prefs) => prefs.foldBackgroundUpdates,
+  );
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
     (entry) => entry.config.environment.capabilities.threadGroups,
@@ -108,6 +113,21 @@ export function LabsScreen() {
           onChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
         />
       </GroupedSection>
+      <GroupedSection
+        key="chat"
+        title={m(msg("Chat"))}
+        footer={m(
+          msg(
+            "Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.",
+          ),
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Fold background updates"))}
+          value={foldBackgroundUpdates}
+          onChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
+        />
+      </GroupedSection>
       {threadGroups.length === 0 ? null : (
         <GroupedSection
           key="groups"
@@ -137,7 +157,7 @@ export function LabsScreen() {
           title={m(msg`Beta: ${{ feature: m(msg("Fast worktree checkout")) }}`)}
           footer={m(
             msg(
-              "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+              "On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On a Mac, clones new worktrees from a cached checkout, which is deleted when you turn this off.",
             ),
           )}
         >
@@ -205,10 +225,19 @@ export function LabsScreen() {
           ))}
         </GroupedSection>
       )}
+      {tandemOn.map((entry) => (
+        <TandemCursorSections
+          key={`tandem-cursor-${entry.environmentId}`}
+          environmentId={entry.environmentId}
+          label={entry.label}
+          config={entry.config}
+          onUpdate={updateSettings}
+        />
+      ))}
       {desktopControl.length === 0 ? null : (
         <GroupedSection
           key="tandem-answer-on-screen"
-          title={m(msg`Beta: ${{ feature: m(msg("Tandem answers on screen")) }}`)}
+          title={m(msg("Tandem answers on screen"))}
           footer={m(
             msg(
               "When you ask the pill about something on your screen, the answer is written on a glass card right beside it, and the pill shows a short title. Short answers to general questions stay under the pill.",
@@ -227,7 +256,7 @@ export function LabsScreen() {
       {desktopControl.length === 0 ? null : (
         <GroupedSection
           key="tandem-memory"
-          title={m(msg`Beta: ${{ feature: m(msg("Tandem memory")) }}`)}
+          title={m(msg("Tandem memory"))}
           footer={m(
             msg(
               "Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut. Read and edit the note in Settings on web or desktop.",
@@ -317,6 +346,7 @@ function LabsNotice() {
       </View>
       <Pressable
         onPress={() => void savePreferences({ labsWarningAccepted: true })}
+        accessibilityTitle={m(msg("Dismiss"))}
         layout={{
           width: 40,
           height: 40,

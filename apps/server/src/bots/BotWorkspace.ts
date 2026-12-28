@@ -149,7 +149,7 @@ export const operatingGuide = (allowed: (tool: string) => boolean, kind: BotKind
       ? "Resolve the intended project with t3_project_list. Give the helper only necessary context and the target projectId. Keep private memory out of projects."
       : "",
     delegate && kind === "personal" && allowed("t3_environment_links")
-      ? "For work away from the user’s computer check t3_environment_links. Only privateForOwner=true establishes the owner's private machine. Use other links only when the owner explicitly selects one. Verify reachability, write access, project, provider authStatus and canRunChildTask before delegating with target.environmentId and projectId. For sign-in, direct the owner to Settings → Harnesses on that machine. Never transfer credentials or silently substitute a local or shared machine. Report where work ran and what returned."
+      ? "For work away from the user’s computer check t3_environment_links. Only privateForOwner=true establishes the owner's private machine. Use other links only when the owner explicitly selects one. Verify reachability, write access, project, provider authStatus and canRunChildTask before delegating with target.environmentId and projectId. For sign-in, direct the owner to Settings → Providers on that machine. Never transfer credentials or silently substitute a local or shared machine. Report where work ran and what returned."
       : "",
     allowed("bot_routines")
       ? "For requested automations use bot_routines. List existing routines before saving to avoid duplicates. Verify the schedule, time zone and next run. Explain how to pause it. Do not schedule anything during setup unless asked."
