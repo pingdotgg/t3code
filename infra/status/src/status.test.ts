@@ -64,7 +64,15 @@ it.effect(
 
       const report = { service: "connect", level: "problems", title: "", body: "" };
       expect((yield* AdminSite.handle(submit("/report", report), AUTHOR)).status).toBe(303);
-      expect((yield* AdminSite.handle(submit("/report", report), AUTHOR)).status).toBe(409);
+      const second = yield* AdminSite.handle(
+        submit("/report", { ...report, body: "Reported twice." }),
+        AUTHOR,
+      );
+      expect(second.status).toBe(409);
+      // The text moves to the open incident's update form, not to a report about something else.
+      expect(yield* Effect.promise(() => second.text())).toMatch(
+        /action="\/post"[\s\S]*>Reported twice\.<\/textarea[\s\S]*action="\/resolve"/,
+      );
       expect(yield* status).toMatchObject({
         connect: { state: "problems" },
         incidents: [{ title: "T3 Connect is having problems" }],

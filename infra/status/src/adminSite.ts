@@ -194,7 +194,8 @@ const levels = (selected: typeof Incidents.Level.Type) =>
     </div>
   </fieldset>`;
 
-const incidentPanel = (incident: Incidents.Incident, now: number) =>
+/** `message` is an update someone already typed; it opens the form with it filled in. */
+const incidentPanel = (incident: Incidents.Incident, now: number, message: string | undefined) =>
   html` <section class="incident">
     <h1 class="now">${mark(incident.level)}<span>${incident.title}</span></h1>
     <p class="quiet">Started ${moment(incident.startedAt, now)} UTC</p>
@@ -207,13 +208,13 @@ const incidentPanel = (incident: Incidents.Incident, now: number) =>
           </div>`,
       )}
     </dl>
-    <details class="panel main">
+    <details class="panel main" ${message !== undefined && html` open`}>
       <summary>Post an update</summary>
       <form method="post" action="/post">
         <input type="hidden" name="incidentId" value="${incident.id}" />
         ${levels(incident.level)}
         <label class="field"
-          >Message<textarea name="body" required maxlength="1000"></textarea>
+          >Message<textarea name="body" required maxlength="1000">${message ?? ""}</textarea>
         </label>
         <button>Publish update</button>
       </form>
@@ -288,6 +289,10 @@ const adminPage = (input: {
   readonly draft?: FormData | undefined;
 }) => {
   const open = input.incidents.filter(({ resolvedAt }) => resolvedAt === null);
+  // Someone else reported T3 Connect first, so what this person typed becomes an update to that.
+  const isUpdate = (incident: Incidents.Incident) =>
+    incident.service === "connect" && input.draft?.get("service") === "connect";
+  const written = String(input.draft?.get("body") ?? "");
   return page({
     title: "T3 Code status admin",
     head: html`<style>
@@ -296,12 +301,16 @@ const adminPage = (input: {
     body: html` ${input.problem !== undefined && html`<p class="error" role="alert">${input.problem}</p>`}
       ${
         open.length > 0
-          ? open.map((incident) => incidentPanel(incident, input.now))
+          ? open.map((incident) =>
+              incidentPanel(incident, input.now, isUpdate(incident) ? written : undefined),
+            )
           : html`<section class="incident">
               <h1 class="now">${mark("clear")}<span>No open incident</span></h1>
             </section>`
       }
-      <section class="report">${reportForm(open, input.draft)}</section>
+      <section class="report">
+        ${reportForm(open, open.some(isUpdate) ? undefined : input.draft)}
+      </section>
       <footer>
         <span>Signed in as ${input.author}</span><span>As of ${clock(input.now)} UTC</span
         ><span>The public page follows within 15 seconds.</span>

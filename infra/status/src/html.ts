@@ -286,9 +286,14 @@ export const clock = (at: number) =>
     minute: "2-digit",
   });
 
-/** `27 December`, in UTC. */
+/** `27 Dec 2026`, in UTC. */
 export const day = (at: number) =>
-  DateTime.formatUtc(DateTime.makeUnsafe(at), { locale: "en-GB", day: "numeric", month: "long" });
+  DateTime.formatUtc(DateTime.makeUnsafe(at), {
+    locale: "en-GB",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
 
 /** The time alone for today, the day and time otherwise. */
 export const moment = (at: number, now: number) =>
