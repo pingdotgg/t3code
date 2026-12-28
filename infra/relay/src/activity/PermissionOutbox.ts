@@ -16,7 +16,7 @@ import {
   relayLiveActivities,
   relayMobileDevices,
 } from "../persistence/schema.ts";
-import { type AccountCopy, rolloutPlace } from "./accountCopy.ts";
+import { type AccountCopy, type ActivityState, rolloutPlace } from "./accountCopy.ts";
 
 export class PermissionOutboxPersistenceError extends Schema.TaggedError<PermissionOutboxPersistenceError>()(
   "PermissionOutboxPersistenceError",
@@ -59,6 +59,8 @@ export class PermissionOutbox extends Context.Service<
     readonly forget: (input: {
       readonly userId: string;
     }) => Effect.Effect<void, PermissionOutboxPersistenceError>;
+    /** Whether any account is copied to an object. */
+    readonly hasCopies: Effect.Effect<boolean, PermissionOutboxPersistenceError>;
     /** Accounts whose object is behind, those that lost a permission first. */
     readonly pendingCopies: (input: {
       readonly limit: number;
@@ -119,7 +121,7 @@ const linksOfAccount = jsonRows<AccountCopy["links"][number]>(sql`
 `);
 
 type DeviceJson = Omit<
-  AccountCopy["devices"][number],
+  ActivityState["devices"][number],
   "preferences_json" | "last_aggregate_json"
 > & { readonly preferences_json: unknown; readonly last_aggregate_json: unknown };
 
@@ -136,7 +138,7 @@ const devicesOfAccount = jsonRows<DeviceJson>(sql`
   where devices.user_id = ${accountId}
 `);
 
-type ThreadJson = Omit<AccountCopy["threads"][number], "state"> & { readonly state: unknown };
+type ThreadJson = Omit<ActivityState["threads"][number], "state"> & { readonly state: unknown };
 
 const threadsOfAccount = jsonRows<ThreadJson>(sql`
   select
@@ -247,6 +249,16 @@ const make = Effect.gen(function* () {
       Effect.mapError(failure("forget")),
     ),
 
+    hasCopies: db
+      .select({ userId: relayActivityAccounts.userId })
+      .from(relayActivityAccounts)
+      .where(ne(relayActivityAccounts.mode, "off"))
+      .limit(1)
+      .pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(failure("read")),
+      ),
+
     pendingCopies: Effect.fn("relay.permission_outbox.pending_copies")(function* ({ limit }) {
       const rows = yield* db
         .select({
@@ -266,17 +278,25 @@ const make = Effect.gen(function* () {
         userId,
         copy: {
           generation,
-          deleted: mode === "deleted",
+          mode: mode === "deleted" ? "deleted" : "shadow",
           links,
-          devices: devices.map((device) => ({
-            ...device,
-            preferences_json: JSON.stringify(device.preferences_json),
-            last_aggregate_json:
-              device.last_aggregate_json === null
-                ? null
-                : JSON.stringify(device.last_aggregate_json),
-          })),
-          threads: threads.map((thread) => ({ ...thread, state: JSON.stringify(thread.state) })),
+          state:
+            mode === "deleted"
+              ? null
+              : {
+                  devices: devices.map((device) => ({
+                    ...device,
+                    preferences_json: JSON.stringify(device.preferences_json),
+                    last_aggregate_json:
+                      device.last_aggregate_json === null
+                        ? null
+                        : JSON.stringify(device.last_aggregate_json),
+                  })),
+                  threads: threads.map((thread) => ({
+                    ...thread,
+                    state: JSON.stringify(thread.state),
+                  })),
+                },
         },
       }));
     }),

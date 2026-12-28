@@ -37,7 +37,8 @@ export const migrate = Effect.gen(function* () {
   yield* sql`
     CREATE TABLE IF NOT EXISTS account (
       id INTEGER PRIMARY KEY CHECK (id = 1),
-      generation INTEGER NOT NULL
+      generation INTEGER NOT NULL,
+      mode TEXT NOT NULL
     )
   `;
   yield* sql`
@@ -84,8 +85,8 @@ export const applyCopy = Effect.fn("ActivityAccountStore.applyCopy")(function* (
   return yield* sql.withTransaction(
     Effect.gen(function* () {
       const newer = yield* sql<{ readonly generation: number }>`
-        INSERT INTO account (id, generation) VALUES (1, ${copy.generation})
-        ON CONFLICT (id) DO UPDATE SET generation = excluded.generation
+        INSERT INTO account (id, generation, mode) VALUES (1, ${copy.generation}, ${copy.mode})
+        ON CONFLICT (id) DO UPDATE SET generation = excluded.generation, mode = excluded.mode
           WHERE excluded.generation > account.generation
         RETURNING generation
       `;
@@ -102,7 +103,7 @@ export const applyCopy = Effect.fn("ActivityAccountStore.applyCopy")(function* (
           })}
         `;
       }
-      if (copy.deleted) {
+      if (copy.state === null) {
         yield* sql`DELETE FROM threads`;
       } else {
         // A machine that left the account takes its content along. The proof ids stay until they
@@ -116,7 +117,7 @@ export const applyCopy = Effect.fn("ActivityAccountStore.applyCopy")(function* (
           )
         `;
       }
-      for (const thread of copy.threads) {
+      for (const thread of copy.state?.threads ?? []) {
         // Only fills gaps: a thread this object already has is at least as new.
         yield* sql`
           INSERT OR IGNORE INTO threads ${sql.insert({
@@ -132,7 +133,7 @@ export const applyCopy = Effect.fn("ActivityAccountStore.applyCopy")(function* (
         `;
       }
       yield* sql`DELETE FROM devices`;
-      for (const device of copy.devices) {
+      for (const device of copy.state?.devices ?? []) {
         yield* sql`
           INSERT INTO devices ${sql.insert({
             device_id: device.device_id,

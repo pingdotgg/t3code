@@ -34,7 +34,6 @@ import * as MobileRegistrations from "./agentActivity/MobileRegistrations.ts";
 import * as CloudMintSigner from "./auth/CloudMintSigner.ts";
 import * as DpopProofs from "./auth/DpopProofs.ts";
 import * as RelayTokens from "./auth/RelayTokens.ts";
-import * as RelayConfiguration from "./Config.ts";
 import * as RelayDb from "./db.ts";
 import * as CloudflareApiPause from "./environments/CloudflareApiPause.ts";
 import * as EnvironmentConnector from "./environments/EnvironmentConnector.ts";
@@ -239,14 +238,7 @@ export const runRelayCronTunnelReaper = ManagedEndpointReaper.ManagedEndpointRea
   ),
 );
 
-export const runRelayCronPermissionFeed = RelayConfiguration.RelayConfiguration.pipe(
-  Effect.flatMap(({ activityShadowPercent = 0 }) =>
-    // Accounts copied before the shadow was turned off still have to hear that they were deleted.
-    activityShadowPercent > 0
-      ? PermissionFeed.deliverForOneMinute
-      : PermissionFeed.deliverLeftovers,
-  ),
-);
+export const runRelayCronPermissionFeed = PermissionFeed.deliverForOneMinute;
 
 export const runRelayCronIdleLiveActivities = AgentActivityPublisher.AgentActivityPublisher.pipe(
   Effect.flatMap((publisher) => publisher.endIdleLiveActivities),

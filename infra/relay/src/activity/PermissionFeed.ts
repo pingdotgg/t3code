@@ -63,19 +63,21 @@ const deliverRoundOrLog = deliverRound.pipe(
   Effect.catchCause((cause) => Effect.logWarning("Activity permission feed failed", { cause })),
 );
 
-/** One round, only if an account is waiting for it. */
-export const deliverLeftovers = PermissionOutbox.PermissionOutbox.pipe(
-  Effect.flatMap((outbox) => outbox.pendingAccounts({ limit: 1 })),
-  Effect.catchCause((cause) =>
-    Effect.logWarning("Could not read the activity permission outbox", { cause }).pipe(
-      Effect.as<ReadonlyArray<string>>([]),
-    ),
+/**
+ * Cron runs at most once a minute, so each run repeats the round until the next one is due. With no
+ * copied account there is nothing to deliver or prove.
+ */
+export const deliverForOneMinute = PermissionOutbox.PermissionOutbox.pipe(
+  Effect.flatMap((outbox) => outbox.hasCopies),
+  Effect.flatMap((hasCopies) =>
+    hasCopies
+      ? deliverRoundOrLog.pipe(
+          Effect.repeat(Schedule.fixed("10 seconds").pipe(Schedule.upTo({ times: 5 }))),
+          Effect.asVoid,
+        )
+      : Effect.void,
   ),
-  Effect.flatMap((waiting) => (waiting.length > 0 ? deliverRoundOrLog : Effect.void)),
-);
-
-/** Cron runs at most once a minute, so each run repeats the round until the next one is due. */
-export const deliverForOneMinute = deliverRoundOrLog.pipe(
-  Effect.repeat(Schedule.fixed("10 seconds").pipe(Schedule.upTo({ times: 5 }))),
-  Effect.asVoid,
+  Effect.catch((error) =>
+    Effect.logWarning("Could not read the activity permission outbox", { error }),
+  ),
 );

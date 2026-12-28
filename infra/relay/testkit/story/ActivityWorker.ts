@@ -70,7 +70,7 @@ export const makeFakeActivityWorker = Effect.gen(function* () {
           const generation = yield* accounts.run(userId, ActivityAccountStore.applyCopy(copy));
           const refused = yield* claimDeviceTokens({
             userId,
-            devices: copy.devices,
+            devices: copy.state?.devices ?? [],
             claim: (digest, claim) => tokenOwners.run(digest, PushTokenOwnerStore.claim(claim)),
           });
           if (refused > 0) refusedTokens.push({ userId, refused });

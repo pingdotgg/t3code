@@ -171,6 +171,7 @@ export const relayActivityAccounts = pgTable(
     index("idx_relay_activity_accounts_pending")
       .on(table.changedAt)
       .where(sql`${table.mode} <> 'off' and ${table.deliveredGeneration} < ${table.generation}`),
+    index("idx_relay_activity_accounts_rollout").on(table.mode, table.rolloutPlace),
   ],
 );
 

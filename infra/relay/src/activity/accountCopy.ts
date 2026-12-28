@@ -30,14 +30,19 @@ export interface ThreadCopy {
   readonly previousProofJtis: ReadonlyArray<string>;
 }
 
+export interface ActivityState {
+  readonly devices: ReadonlyArray<DeviceCopy>;
+  readonly threads: ReadonlyArray<ThreadCopy>;
+}
+
 /** Everything Postgres knows about an account's activity, as of one generation. */
 export interface AccountCopy {
   readonly generation: number;
-  /** The account is gone: keep nothing but the generation. */
-  readonly deleted: boolean;
+  /** `shadow` repeats what Postgres sends. `deleted` keeps nothing but the generation. */
+  readonly mode: "shadow" | "deleted";
   readonly links: ReadonlyArray<LinkCopy>;
-  readonly devices: ReadonlyArray<DeviceCopy>;
-  readonly threads: ReadonlyArray<ThreadCopy>;
+  /** Null for a deleted account. */
+  readonly state: ActivityState | null;
 }
 
 /** At `provenAt`, every account outside `waiting` had all of its permission changes applied. */

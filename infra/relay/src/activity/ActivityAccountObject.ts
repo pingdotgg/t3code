@@ -52,10 +52,10 @@ export const layer = ActivityAccountObject.make(
           const generation = yield* run(ActivityAccountStore.applyCopy(copy));
           yield* claimDeviceTokens({
             userId,
-            devices: copy.devices,
+            devices: copy.state?.devices ?? [],
             claim: (digest, claim) => owners.getByName(digest).claim(claim),
           });
-          if (copy.threads.length > 0) yield* schedulePrune;
+          if (copy.state !== null) yield* schedulePrune;
           return generation;
         }),
         observePublish: Effect.fn("relay.activity_account.observe_publish")(function* (
