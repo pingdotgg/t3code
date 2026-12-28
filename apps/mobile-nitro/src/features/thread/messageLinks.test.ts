@@ -2,7 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
 
-import { bareLinkUrls, messageLinkTarget, threadLinkRef } from "./messageLinks.ts";
+import { BARE_URL, messageLinkTarget, threadLinkRef } from "./messageLinks.ts";
 
 const here = EnvironmentId.make("env-here");
 const there = EnvironmentId.make("env-there");
@@ -99,20 +99,20 @@ describe("threadLinkRef", () => {
   });
 });
 
-// Android links the shorter spelling (HybridT3MarkdownView.kt's bare URL), iOS the longer.
+// What iOS links, then what Android links (HybridT3MarkdownView.kt's bare URL).
 it.each([
-  ["(http://127.0.0.1:8789/)을 열어", ["http://127.0.0.1:8789/"]],
-  ["(http://a.dev/x_(y))를", ["http://a.dev/x_(y)"]],
-  ["http://a.dev/(x and", ["http://a.dev/"]],
+  ["(http://127.0.0.1:8789/)을 열어", "http://127.0.0.1:8789/", "http://127.0.0.1:8789/"],
+  ["(http://a.dev/x_(y))를", "http://a.dev/x_(y)", "http://a.dev/x_(y)"],
+  ["http://a.dev/(x and", "http://a.dev/", "http://a.dev/"],
   [
     "http://localhost:3000(로컬)에서 확인",
-    ["http://localhost:3000(로컬)에서", "http://localhost:3000"],
+    "http://localhost:3000(로컬)에서",
+    "http://localhost:3000",
   ],
-  [
-    "http://127.0.0.1:8789(local)에서",
-    ["http://127.0.0.1:8789(local)에서", "http://127.0.0.1:8789"],
-  ],
-  ["见 https://a.dev/docs(官方文档)", ["https://a.dev/docs(官方文档)", "https://a.dev/docs"]],
-])("finds the bare URLs the renderers link in %s", (markdown, urls) => {
-  expect([...bareLinkUrls(markdown)]).toEqual(urls);
+  ["http://127.0.0.1:8789(local)에서", "http://127.0.0.1:8789(local)에서", "http://127.0.0.1:8789"],
+  ["Open http://localhost:3000(local)", "http://localhost:3000(local)", "http://localhost:3000"],
+  ["http://localhost:3000(dev) 접속", "http://localhost:3000(dev)", "http://localhost:3000"],
+  ["见 https://a.dev/docs(官方文档)", "https://a.dev/docs(官方文档)", "https://a.dev/docs"],
+])("finds the bare URL each renderer links in %s", (markdown, ios, android) => {
+  expect([...markdown.matchAll(BARE_URL)].map((match) => [...match])).toEqual([[ios, android]]);
 });

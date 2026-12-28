@@ -62,3 +62,9 @@ it.each([
 ])("ends a bare URL before an unmatched paren that runs into Korean: %s", (markdown, expected) => {
   expect(markdownWithNativeAutolinks(markdown)).toBe(expected);
 });
+
+it("leaves a bare URL md4c cannot take in brackets as written", () => {
+  for (const url of ["https://a.dev/abc\\x", "https://a.dev/한글\\x"]) {
+    expect(markdownWithNativeAutolinks(url)).toBe(url);
+  }
+});

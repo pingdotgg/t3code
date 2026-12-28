@@ -72,8 +72,9 @@ export const mayShareUnfinishedHtmlTag = {
 
 // A URL md4c can take in `<…>`. Its one pass also captures the first character past the URL's
 // leading ASCII, if any: only then can the URL have run on into a sentence, so an ASCII URL costs
-// no scan for that.
-const BARE_HTTP_URL = /^https?:\/\/(?=[^\s<>\\])[!-;=?-[\]-~]*(?:([^\s<>\\])[^\s<>\\]*)?$/i;
+// no scan for that. The capture takes no character the run before it does, which keeps a URL the
+// pattern rejects, like one with a `\\`, to one pass.
+const BARE_HTTP_URL = /^https?:\/\/(?=[^\s<>\\])[!-;=?-[\]-~]*(?:([^\s<>\\!-~])[^\s<>\\]*)?$/i;
 
 /** The `<url>` edit for a bare `http(s)` URL GFM linked, given the node after it, or null. */
 export function nativeAutolinkEdit(
