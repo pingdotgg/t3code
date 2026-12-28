@@ -264,6 +264,7 @@ export function usePullRequestDiff(
     parsed,
     loadWithheldFile,
     withheldRefetching,
+    pages,
     patch,
     nextCursor,
     canLoadMore,

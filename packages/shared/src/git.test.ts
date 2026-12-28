@@ -43,6 +43,12 @@ describe("normalizeGitRemoteUrl", () => {
     expect(normalizeGitRemoteUrl("ssh://git@code.example.test/owner/repo.git.git")).toBe(
       normalizeGitRemoteUrl("git@code.example.test:owner/repo.git.git"),
     );
+    const hash = normalizeGitRemoteUrl("ssh://git@code.example.test/team/spec#2026.git");
+    expect(hash).toBe("code.example.test/team/spec%232026");
+    expect(normalizeGitRemoteUrl("git@code.example.test:/team/spec#2026.git")).toBe(hash);
+    expect(normalizeGitRemoteUrl("git@code.example.test:/team/spec%232026.git")).toBe(
+      "code.example.test/team/spec%25232026",
+    );
   });
 
   it("keys an Entire repository by its web path, whatever cluster it is cloned from", () => {
@@ -115,6 +121,12 @@ describe("normalizeGitRemoteUrl", () => {
     );
     expect(normalizeGitRemoteUrl("https://git.example.com/repo.git")).toBe(
       "https://git.example.com/repo",
+    );
+    expect(normalizeGitRemoteUrl("https://git.example.com/repo.git.git")).toBe(
+      "https://git.example.com/repo.git",
+    );
+    expect(normalizeGitRemoteUrl("git+ssh://git@git.example.com/srv/app/.git")).toBe(
+      "git+ssh://git.example.com/srv/app",
     );
     expect(normalizeGitRemoteUrl("https://git.example.com/repo@v2.git")).toBe(
       "https://git.example.com/repo@v2",
@@ -331,12 +343,12 @@ describe("sanitizeFeatureBranchName", () => {
   });
 
   // regression: #15615 generated branch namespaces are preserved
-  it.each([["refine toolbar", "feature/refine-toolbar"]])(
-    "keeps the fallback for unprefixed input %s",
-    (input, expected) => {
-      expect(sanitizeFeatureBranchName(input)).toBe(expected);
-    },
-  );
+  it.each([
+    ["refine toolbar", "feature/refine-toolbar"],
+    ["Don't lose the user’s draft", "feature/dont-lose-the-users-draft"],
+  ])("keeps the fallback for unprefixed input %s", (input, expected) => {
+    expect(sanitizeFeatureBranchName(input)).toBe(expected);
+  });
 });
 
 describe("resolveAutoFeatureBranchName", () => {

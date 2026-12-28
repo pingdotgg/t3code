@@ -119,8 +119,8 @@ export class ManagedProjectFolders extends Context.Service<
     readonly settledScratchRoot: Effect.Effect<Option.Option<string>>;
     /**
      * Points the No project and its threads at today's scratch folder when the data folder was
-     * moved or renamed. Settles once per process; a failed move, or one waiting for Scratch to be
-     * available, is tried again by the next caller.
+     * moved or renamed, even if a symlink keeps the old path working. Settles once per process; a
+     * failed move, or one waiting for Scratch to be available, is tried again by the next caller.
      */
     readonly relocateScratchProject: Effect.Effect<void>;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
@@ -345,6 +345,16 @@ const make = Effect.gen(function* () {
       Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound")),
     );
 
+  // A rename can leave a symlink at the old name. A project already at the current folder or its
+  // real path is the one scratchProjectRoot uses, so nothing may move onto it.
+  const isOldNameOf = Effect.fnUntraced(function* (previousRoot: string, root: string) {
+    const target = yield* fileSystem.realPath(root).pipe(Effect.option);
+    const previousTarget = yield* fileSystem.realPath(previousRoot).pipe(Effect.option);
+    if (Option.isNone(target) || !Option.contains(previousTarget, target.value)) return false;
+    const current = yield* projectStore.list({ workspaceRoots: [root, target.value] });
+    return current.length === 0;
+  });
+
   /** False when a needed move did not happen and can be tried again. */
   const relocateIfMoved = Effect.fn("ManagedProjectFolders.relocateIfMoved")(
     function* (project: ProjectStore.ProjectRow, root: string) {
@@ -354,14 +364,15 @@ const make = Effect.gen(function* () {
         scratchProjectCommandId(project.projectId),
       );
       if (!Option.exists(receipt, ({ status }) => status === "accepted")) return true;
-      if (!(yield* isMissing(previousRoot))) return true;
+      const missing = yield* isMissing(previousRoot);
+      if (!missing && !(yield* isOldNameOf(previousRoot, root))) return true;
       if (Result.isFailure(yield* scratchProbe)) return false;
       yield* makeScratchFolder(root);
       yield* projects.update({
         commandId: CommandId.make(`scratch-project-relocate:${yield* random.uuidV4()}`),
         projectId: project.projectId,
         workspaceRoot: root,
-        expectedMissingWorkspaceRoot: previousRoot,
+        ...(missing ? { expectedMissingWorkspaceRoot: previousRoot } : {}),
         moveThreadFolders: true,
       });
       return true;
