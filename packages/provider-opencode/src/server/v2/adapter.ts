@@ -36,6 +36,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRetry,
   type OrchestrationV2ProviderSession,
@@ -80,7 +81,10 @@ import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import {
+  splitsSurrogatePair,
+  userTextOfExpandedCitations,
+} from "@t3tools/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
@@ -305,6 +309,8 @@ interface ThreadState {
   publishedBackgroundWork?: boolean;
   sessionScopedBackground?: boolean;
   readonly scriptJobs: Set<string>;
+  /** Commands that died with the server, on the root thread until the agent is told. */
+  readonly lostShells: Array<OrchestrationV2PendingBackgroundTask>;
   /** Present until a resume inventory succeeds. Reports received meanwhile outrank a stale list. */
   pendingScriptDiscovery?: Set<string>;
   readonly imageJobs: Map<
@@ -806,6 +812,8 @@ const CLEAR_PROMPT_REJECTIONS: ReadonlySet<string> = new Set([
 export const OPENCODE_2_STILL_STOPPING =
   "OpenCode is still stopping the previous turn. Send the message again in a moment.";
 const REQUEST_REPLY_TIMEOUT = "10 seconds";
+const RETRY_WATCH_SLICE_MS = 60_000;
+const HOST_SLEEP_TOLERANCE_MS = 10_000;
 
 const deliver = <E>(answer: Effect.Effect<void, E>) =>
   answer.pipe(
@@ -1140,6 +1148,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       sessionId,
       providerThread,
       scriptJobs: new Set(),
+      lostShells: [],
       imageJobs: new Map(),
       goalRevision: 0,
       goalFresh: false,
@@ -1232,6 +1241,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         /** OpenCode finds a shell only where it started, even after its session moves. */
         directory: string;
         directoryUnconfirmed?: boolean;
+        /** Its server exited. Stays set until a lookup answers, which can take several reconnects. */
+        serverExited?: boolean;
         turn?: ActiveTurn;
         toolId?: string;
         tool?: { name: string; input: Record<string, unknown> };
@@ -1941,6 +1952,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const now = yield* DateTime.now;
       const startedAt = previous?.startedAt ?? now;
       const retryDelayMs = Math.max(0, Math.trunc(delayMs));
+      const nowMs = DateTime.toEpochMillis(now);
+      const afterDelay = nowMs + retryDelayMs + PROVIDER_RETRY_BUDGET_MS;
       turn.retry = {
         retry: {
           // OpenCode counts the first request as attempt 1, so its first retry is attempt 2.
@@ -1956,11 +1969,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }),
         startedAt,
         // A wait the provider announced that alone outlasts the budget, such as a usage limit's
-        // reset, is not a failing provider: the attempt after it gets the budget instead.
+        // reset, is not a failing provider: the attempt after it gets the budget instead. Host
+        // sleep during that wait moves the deadline too, so later retries cap it again.
         deadline:
           retryDelayMs >= PROVIDER_RETRY_BUDGET_MS
-            ? DateTime.toEpochMillis(now) + retryDelayMs + PROVIDER_RETRY_BUDGET_MS
-            : (previous?.deadline ?? DateTime.toEpochMillis(now) + PROVIDER_RETRY_BUDGET_MS),
+            ? afterDelay
+            : Math.min(previous?.deadline ?? nowMs + PROVIDER_RETRY_BUDGET_MS, afterDelay),
       };
       yield* emitRetry(state, turn, "running");
       if (previous === undefined) {
@@ -1968,7 +1982,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
-    // OpenCode 2 keeps retrying a failing provider for about an hour; one sleeping fiber per
+    // OpenCode 2 keeps retrying a failing provider for about an hour; one watcher fiber per
     // retry window ends the turn at the budget, as the Codex and Claude adapters do.
     const watchRetry: (
       state: ThreadState,
@@ -1979,9 +1993,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const current = () =>
         state.active === turn && turn.retry?.startedAt === startedAt ? turn.retry : undefined;
       for (let retry = current(); retry !== undefined; retry = current()) {
-        const remaining = retry.deadline - DateTime.toEpochMillis(yield* DateTime.now);
+        const sliceStartedAt = DateTime.toEpochMillis(yield* DateTime.now);
+        const remaining = retry.deadline - sliceStartedAt;
         if (remaining > 0) {
-          yield* Effect.sleep(remaining);
+          const slice = Math.min(remaining, RETRY_WATCH_SLICE_MS);
+          yield* Effect.sleep(slice);
+          // Host sleep is not retrying. It makes a short slice overrun, whether timers fire late on
+          // wake or pause while the wall clock jumps; such a slice is not counted at all.
+          const elapsed = DateTime.toEpochMillis(yield* DateTime.now) - sliceStartedAt;
+          const latest = current();
+          if (latest !== undefined && elapsed > slice + HOST_SLEEP_TOLERANCE_MS) {
+            turn.retry = { ...latest, deadline: latest.deadline + elapsed };
+          }
           continue;
         }
         yield* lock.withPermit(
@@ -2556,12 +2579,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               Effect.catchTags({ ShellNotFoundError: () => Effect.undefined }),
             );
             if (info === undefined) {
+              const root = rootOf(shell.state);
+              const lost = backgroundTasks(root).find((task) => task.taskId === id);
               shellInfo.delete(id);
               shell.running = false;
               yield* emitShell(id, "interrupted");
               shells.delete(id);
+              if (shell.serverExited === true && lost !== undefined) root.lostShells.push(lost);
               return;
             }
+            shell.serverExited = false;
             shell.startedAt = DateTime.makeUnsafe(info.time.started);
             const fromStart = shell.cursor === 0;
             const delta = yield* readShellDelta(id, info.status !== "running");
@@ -4742,6 +4769,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     // Terminal events are volatile; reconnects lose events and restarted servers cannot end lost executions.
     let streamFailure: string | undefined;
     let reconnected = yield* Deferred.make<void>();
+    const emitLost = Effect.fnUntraced(function* (
+      state: ThreadState,
+      tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+    ) {
+      const lost = [...tasks, ...state.lostShells.splice(0)];
+      if (lost.length === 0) return;
+      yield* emit({
+        type: "background_work.lost",
+        driver,
+        threadId: state.providerThread.appThreadId ?? input.threadId,
+        providerThreadId: state.providerThread.id,
+        tasks: lost,
+      });
+    });
+
     const failAll = Effect.fnUntraced(function* (message: string) {
       streamFailure = message;
       yield* Deferred.succeed(reconnected, undefined);
@@ -4760,6 +4802,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         for (const wake of state.wakes.splice(0)) wake.dropped = true;
         state.reports.clear();
         yield* syncRosterAncestors(state);
+        yield* emitLost(state, []);
       }
       yield* setSessionStatus("error", message);
       yield* Queue.end(events);
@@ -4987,7 +5030,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         .filter(([, state]) => state.active !== undefined)
         .toSorted(([left], [right]) => callsAbove(right).length - callsAbove(left).length);
       const background = [...threads.values()].filter(
-        (state) => state.subagent === undefined && hasBackground(state),
+        (state) =>
+          state.subagent === undefined && (hasBackground(state) || state.lostShells.length > 0),
       );
       const marked = [...threads.values()].some((state) => state.unsettled);
       if (
@@ -5036,22 +5080,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         for (const session of sessions.toReversed()) yield* syncRoster(session);
         return roster.filter((task) => lost.has(task.taskId));
       });
-      const reportLost = Effect.fnUntraced(function* (
+      // A server that only dropped its stream still reports a finished subagent to the agent.
+      const reportLost = (
         state: ThreadState,
-        tasks: ReadonlyArray<
-          import("@t3tools/contracts/orchestrationV2").OrchestrationV2PendingBackgroundTask
-        >,
-      ) {
-        // A server that only dropped its stream still reports a finished subagent to the agent.
-        if (!serverExited || tasks.length === 0) return;
-        yield* emit({
-          type: "background_work.lost",
-          driver,
-          threadId: state.providerThread.appThreadId ?? input.threadId,
-          providerThreadId: state.providerThread.id,
-          tasks,
-        });
-      });
+        tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+      ) => emitLost(state, serverExited ? tasks : []);
       for (const [sessionId, state] of running) {
         const turn = state.active;
         if (turn === undefined) continue;
@@ -5195,6 +5228,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           { concurrency: 4, discard: true },
         ).pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.ignore({ log: true }));
       }
+      if (serverExited) for (const shell of shells.values()) shell.serverExited = true;
       for (const state of threads.values()) {
         yield* recoverShells(state).pipe(Effect.ignore({ log: true }));
       }
@@ -6354,7 +6388,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       location: { readonly directory: string },
       text: string,
     ) {
-      const mentions = skillMentions(text);
+      const mentions = skillMentions(userTextOfExpandedCitations(text));
       if (mentions.length === 0) return [];
       const known = yield* listSkills(location);
       if (mentions.some((name) => !known.has(name))) {
@@ -6574,13 +6608,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       events: Stream.fromQueue(events),
       // Idle release must wait for background children and held wakes after parent settlement.
       hasPendingBackgroundWork: Effect.sync(() =>
-        [...threads.values()].some((state) => owesWork(state) || state.leftovers.size > 0),
+        [...threads.values()].some(
+          (state) => owesWork(state) || state.leftovers.size > 0 || state.lostShells.length > 0,
+        ),
       ),
       hasPendingBackgroundWorkForThread: (providerThread) =>
         Effect.sync(() => {
           const nativeId = providerThread.nativeThreadRef?.nativeId;
           const state = nativeId == null ? undefined : threads.get(nativeId);
-          return state !== undefined && (hasBackground(state) || state.leftovers.size > 0);
+          return (
+            state !== undefined &&
+            (hasBackground(state) || state.leftovers.size > 0 || state.lostShells.length > 0)
+          );
         }),
       backgroundTaskProbeAfterStop: (providerThread) =>
         Effect.sync(() => {
@@ -7319,7 +7358,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           nativeId == null ||
           state === undefined ||
           state.active !== undefined ||
-          hasBackground(state)
+          hasBackground(state) ||
+          state.lostShells.length > 0
         ) {
           return;
         }
