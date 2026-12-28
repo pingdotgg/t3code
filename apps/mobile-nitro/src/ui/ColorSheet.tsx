@@ -1,79 +1,55 @@
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   canBecomeHexColor,
   COLOR_SWATCH_ROWS,
   typedHexColor,
 } from "@t3tools/client-runtime/color-picker";
-import { T3UIKit } from "app-t3uikit";
-import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { renderRoot, View, ViewController } from "nitro-ui-renderer";
+import { View } from "nitro-ui-renderer";
 import { useState } from "react";
 
 import { FieldRow } from "../features/settings/controls.tsx";
 import { useMessages } from "../i18n/messages.ts";
-import { appAtomRegistry } from "../state/registry.ts";
+import { SingleScreenStack } from "../navigation/createSheetSplitNavigator.tsx";
+import { PresentedGroup } from "../navigation/createSheetStackNavigator.tsx";
 import { GroupedRow, GroupedSection } from "./Grouped.tsx";
 import { MenuOverlay } from "./MenuButton.tsx";
 import { ScrollPage } from "./ScrollPage.tsx";
 import { useTheme } from "./theme.ts";
 
-interface ColorRequest {
+/** The color picker for Android, which has none of its own. */
+export function ColorSheet(props: {
+  readonly title: string;
   readonly color: string | undefined;
   /** Offers to go back to no color. */
   readonly canClear: boolean;
   readonly onChange: (color: string | undefined) => void;
-}
-
-const requestAtom = Atom.make<ColorRequest | null>(null).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("nitro:color-sheet"),
-);
-let sheet: ViewController | undefined;
-let native: T3UIKit | undefined;
-const uikit = () => (native ??= new T3UIKit());
-
-/** The color picker for Android, which has none of its own. `onClose` follows the last `onChange`. */
-export function openColorSheet(title: string, request: ColorRequest, onClose: () => void): void {
-  appAtomRegistry.set(requestAtom, request);
-  if (sheet === undefined) {
-    sheet = new ViewController();
-    renderRoot(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <ColorSheetHost />
-      </RegistryContext.Provider>,
-      sheet,
-    );
-  }
-  uikit().presentSheet(
-    sheet,
-    title,
-    "",
-    () => {},
-    () => {
-      if (appAtomRegistry.get(requestAtom) === request) appAtomRegistry.set(requestAtom, null);
-      onClose();
-    },
+  /** Follows the last `onChange`. */
+  readonly onClose: () => void;
+}) {
+  return (
+    // The lower height, the smallest a sheet can have, just fits the content.
+    <PresentedGroup presentation="formSheet" detents={[0.45, 0.9]} onDismiss={props.onClose}>
+      <SingleScreenStack title={props.title} headerShown>
+        <ColorSheetContent {...props} />
+      </SingleScreenStack>
+    </PresentedGroup>
   );
 }
 
-function ColorSheetHost() {
-  const request = useAtomValue(requestAtom);
-  return request === null ? null : <ColorSheet request={request} />;
-}
-
-function ColorSheet({ request }: { readonly request: ColorRequest }) {
+function ColorSheetContent(props: Parameters<typeof ColorSheet>[0]) {
   const m = useMessages();
   const theme = useTheme();
-  const [text, setText] = useState(request.color ?? "");
+  // The color it opened with: `color` follows each change.
+  const [initial] = useState(props.color);
+  const [text, setText] = useState(initial ?? "");
   const selected = typedHexColor(text);
   const pick = (color: string | undefined) => {
-    request.onChange(color);
-    uikit().dismissSheet();
+    props.onChange(color);
+    props.onClose();
   };
   return (
+    // Not `lazy`: the sheet itself moves above the keyboard, and a List would scroll away from it too.
     <ScrollPage
-      lazy
       gap={24}
       paddingTop={8}
       paddingBottom={24}
@@ -136,14 +112,14 @@ function ColorSheet({ request }: { readonly request: ColorRequest }) {
         <FieldRow
           label={m(msg("Hex color"))}
           placeholder="#2563eb"
-          defaultValue={request.color ?? ""}
+          defaultValue={initial ?? ""}
           verbatim
           onChange={(next) => {
             setText(next);
-            request.onChange(typedHexColor(next) ?? request.color);
+            props.onChange(typedHexColor(next) ?? initial);
           }}
         />
-        {request.canClear && request.color !== undefined ? (
+        {props.canClear && initial !== undefined ? (
           <GroupedRow
             icon="arrow.uturn.backward"
             title={m(msg("Use default"))}
