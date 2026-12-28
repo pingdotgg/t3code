@@ -66,7 +66,7 @@ import { installMovedThreadDrafts } from "./state/threadRun.ts";
 import { onAppStateChange } from "./platform/deviceSignals.ts";
 import { flushComposerDrafts } from "./state/composerDrafts.ts";
 import { useAppearanceTypography } from "./ui/fonts.ts";
-import { PageBar } from "./ui/NavigationBar.tsx";
+import { withPageBar } from "./ui/NavigationBar.tsx";
 import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
 import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } from "./ui/uikit.ts";
 
@@ -139,14 +139,7 @@ function IssuesTab() {
   );
 }
 
-function UsageTabAccountScreen() {
-  return (
-    <>
-      <PageBar />
-      <UsageAccountScreen />
-    </>
-  );
-}
+const UsageTabAccountScreen = withPageBar(UsageAccountScreen);
 
 function UsageTab() {
   const m = useMessages();

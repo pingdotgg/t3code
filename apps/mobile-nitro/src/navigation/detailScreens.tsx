@@ -58,10 +58,18 @@ import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx
 import { WrappedScreen } from "../features/wrapped/WrappedScreen.tsx";
 import type { MessageResolver } from "../i18n/messages.ts";
 import type { DetailRoutes } from "../routes.ts";
+import { withPageBar } from "../ui/NavigationBar.tsx";
 import { sideSafe } from "../ui/sideSafe.tsx";
 
 const SideSafePullRequestDiff = sideSafe(PullRequestDiffScreen);
 const SideSafeThreadReview = sideSafe(ThreadReviewScreen);
+// Sheets keep the standard style's centered title.
+const StandardNativeChildWorkSheet = withPageBar(NativeChildWorkSheet, "standard");
+const StandardThreadGroupEditSheet = withPageBar(ThreadGroupEditSheet, "standard");
+const StandardThreadGuestShareScreen = withPageBar(ThreadGuestShareScreen, "standard");
+const StandardThreadHandoffSheet = withPageBar(ThreadHandoffSheet, "standard");
+const StandardThreadWorkspaceSheet = withPageBar(ThreadWorkspaceSheet, "standard");
+const StandardWorkflowStepScreen = withPageBar(WorkflowStepScreen, "standard");
 function StandaloneWorkflowsScreen() {
   return <WorkflowsScreen standalone />;
 }
@@ -297,7 +305,7 @@ export function detailScreens(m: MessageResolver) {
       />
       <DetailStack.Screen
         name="WorkflowStep"
-        component={WorkflowStepScreen}
+        component={StandardWorkflowStepScreen}
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
@@ -307,17 +315,17 @@ export function detailScreens(m: MessageResolver) {
       />
       <DetailStack.Screen
         name="ThreadGuestShare"
-        component={ThreadGuestShareScreen}
+        component={StandardThreadGuestShareScreen}
         options={{ title: m(msg("Share with guest")) }}
       />
       <DetailStack.Screen
         name="ThreadHandoff"
-        component={ThreadHandoffSheet}
+        component={StandardThreadHandoffSheet}
         options={{ title: m(msg("Continue on another machine")) }}
       />
       <DetailStack.Screen
         name="ThreadWorkspace"
-        component={ThreadWorkspaceSheet}
+        component={StandardThreadWorkspaceSheet}
         options={({ route }) => ({
           title:
             route.params.mode === "scratch"
@@ -337,12 +345,12 @@ export function detailScreens(m: MessageResolver) {
       />
       <DetailStack.Screen
         name="NativeChildWork"
-        component={NativeChildWorkSheet}
+        component={StandardNativeChildWorkSheet}
         options={{ title: m(msg("Subagent work")) }}
       />
       <DetailStack.Screen
         name="ThreadGroupEdit"
-        component={ThreadGroupEditSheet}
+        component={StandardThreadGroupEditSheet}
         options={{ title: m(msg("Edit group")) }}
       />
       <DetailStack.Screen

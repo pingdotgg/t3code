@@ -1,7 +1,6 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg } from "gt-i18n";
 import type { ComponentType } from "react";
-import { Platform } from "nitro-ui-core";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { createSheetSplitNavigator } from "../../navigation/createSheetSplitNavigator.tsx";
@@ -9,7 +8,7 @@ import { detailScreens } from "../../navigation/detailScreens.tsx";
 import { routePresentation } from "../../navigation/routePresentations.ts";
 import { SplitEmptyDetail } from "../../navigation/SplitEmptyDetail.tsx";
 import type { DetailRoutes, SettingsRoutes, UsageRoutes } from "../../routes.ts";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { withPageBar } from "../../ui/NavigationBar.tsx";
 import { HomeScreen } from "../home/HomeScreen.tsx";
 import { IssuesScreen } from "../issues/IssuesScreen.tsx";
 import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
@@ -87,14 +86,7 @@ const SettingsStack = createSheetSplitNavigator<
 
 /** Matches apps/mobile's pageRoute({ itemStyle: "standard" }) on iOS Settings pages without their own NavigationBar. */
 function standardSettings<P extends object>(Component: ComponentType<P>): ComponentType<P> {
-  return function StandardSettingsScreen(props: P) {
-    return (
-      <>
-        {Platform.OS === "ios" ? <NavigationBar itemStyle="standard" /> : null}
-        <Component {...props} />
-      </>
-    );
-  };
+  return withPageBar(Component, "standard");
 }
 
 const StandardEnvironmentScreen = standardSettings(EnvironmentScreen);

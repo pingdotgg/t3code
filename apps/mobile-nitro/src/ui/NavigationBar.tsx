@@ -5,7 +5,14 @@ import {
   type NavigationMenuItem,
 } from "app-t3uikit";
 import { msg } from "gt-i18n";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ComponentType,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
@@ -457,9 +464,23 @@ export function NavigationBar(props: {
   );
 }
 
-/** For a pushed page with no bar of its own: iOS starts its list under the title until a bar claims it. */
-export function PageBar() {
-  return Platform.OS === "ios" ? <NavigationBar /> : null;
+/** For a page or sheet with no bar of its own: iOS starts its list under the title until a bar claims it. */
+export function PageBar(props: { readonly itemStyle?: "editor" | "standard" }) {
+  return Platform.OS === "ios" ? <NavigationBar {...props} /> : null;
+}
+
+export function withPageBar<P extends object>(
+  Component: ComponentType<P>,
+  itemStyle: "editor" | "standard" = "editor",
+): ComponentType<P> {
+  return function PageWithBar(props: P) {
+    return (
+      <>
+        <PageBar itemStyle={itemStyle} />
+        <Component {...props} />
+      </>
+    );
+  };
 }
 
 export interface SearchField {
