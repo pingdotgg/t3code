@@ -9,6 +9,7 @@ import {
   updateFeedFileName,
   type CliReleaseChannel,
 } from "@t3tools/shared/cliRelease";
+import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -18,6 +19,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Argument from "effect/cli/Argument";
+import * as CliError from "effect/cli/CliError";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
@@ -56,7 +58,7 @@ import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpda
 import * as ProcessRunner from "../processRunner.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
-import { hostShellWord } from "./invocation.ts";
+import { followLauncherSymlinks, hostShellWord } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
 import * as CliService from "./service.ts";
 
@@ -148,7 +150,13 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
       }),
       Effect.timeoutOrElse({
         duration: RELEASE_INDEX_TIMEOUT,
-        orElse: () => Effect.fail(new CliUpdateError({ reason: "Timed out listing t3 releases." })),
+        orElse: () =>
+          Effect.fail(
+            new CliUpdateError({
+              reason: "Timed out listing t3 releases.",
+              cause: new Cause.TimeoutError(),
+            }),
+          ),
       }),
     );
     const releases = yield* decodeReleaseIndex(body).pipe(
@@ -273,8 +281,12 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
     return Option.fromNullishOr(repointed[0]);
   }
 
-  // argv0 names the runtime, not the script that ran it, so repoint every one that runs it.
-  const launchers = yield* findPosixLaunchers({ launchedAs: input.launchedAs, versionsDir });
+  // Keep outer aliases intact. A legacy launcher is the link that points into runtime/versions.
+  const legacy = yield* followLauncherSymlinks(input.launchedAs);
+  const launchers = yield* findPosixLaunchers({
+    launchedAs: legacy?.launcher ?? input.launchedAs,
+    versionsDir,
+  });
   for (const launcher of launchers) {
     yield* remember(launcher);
     yield* writePosixLauncher({
@@ -402,6 +414,12 @@ export const updateCommand = Command.make("update", {
       }).pipe(
         Effect.provide(
           Layer.mergeAll(CliService.layer(config), ProcessRunner.layer, ManagedPolicy.layer),
+        ),
+        // Without a cause, the message is the whole story: print it, not a stack.
+        Effect.catchIf(
+          (error) => error._tag === "CliUpdateError" && error.cause === undefined,
+          (error) =>
+            Effect.fail(new CliError.UserError({ cause: error, userMessage: error.message })),
         ),
       );
     }),
@@ -714,6 +732,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         (error) =>
           new CliUpdateError({
             reason: `t3@${targetVersion} is installed but the background service could not be ${restartService ? "updated" : "pointed at it"}: ${error.message}`,
+            cause: error,
           }),
       ),
     );
