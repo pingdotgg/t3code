@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { drawableImageUrl } from "@t3tools/shared/mediaPreview";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -11,7 +12,7 @@ import { T, useGT } from "gt-react-native";
 import { createContext, useContext, useId, useState, type ReactElement } from "react";
 import { fetch } from "expo/fetch";
 import { parse, SvgAst, type JsxAST, type Middleware } from "react-native-svg";
-import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
+import { Platform, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useFilePreviewGallery } from "../../components/ui/FilePreviewGallery";
@@ -271,11 +272,14 @@ function ThreadMarkdownImageRequest(props: {
   readonly onError: () => void;
 }) {
   const [loaded, setLoaded] = useState(false);
+  const uri = drawableImageUrl(props.uri, Platform.OS);
+  // A converted picture must not meet the original file's bytes in the disk cache.
+  const cacheKey = uri === props.uri || !props.cacheKey ? props.cacheKey : `${props.cacheKey}:png`;
 
   return (
     <>
       <Image
-        source={{ uri: props.uri, cacheKey: props.cacheKey }}
+        source={{ uri, cacheKey }}
         contentFit="contain"
         cachePolicy="memory-disk"
         accessible={false}

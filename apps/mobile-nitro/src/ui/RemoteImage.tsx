@@ -1,4 +1,6 @@
 import { memo } from "react";
+import { drawableImageUrl } from "@t3tools/shared/mediaPreview";
+import { Platform } from "nitro-ui-core";
 import { Image } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
@@ -41,7 +43,7 @@ function imageStyle(radius: number) {
 }
 
 export async function downloadImage(url: string): Promise<ArrayBuffer> {
-  const response = await fetch(url);
+  const response = await fetch(drawableImageUrl(url, Platform.OS));
   if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
   return response.arrayBuffer();
 }

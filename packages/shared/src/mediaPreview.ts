@@ -141,3 +141,16 @@ export function isWorkspaceAudioPreviewPath(path: string): boolean {
   const extensionIndex = path.lastIndexOf(".");
   return extensionIndex >= 0 && audioMimeTypeFromExtension(path.slice(extensionIndex)) !== null;
 }
+
+/** Asks an asset URL for a PNG of a TIFF file. */
+export const TIFF_AS_PNG_PARAM = "t3-tiff-as-png";
+
+/**
+ * The URL to draw a picture from. Android has no TIFF decoder, so its server converts the file; a
+ * server without that sends the TIFF as before. Saving and sharing keep the file's own URL.
+ */
+export function drawableImageUrl(url: string, platform: string): string {
+  if (platform !== "android") return url;
+  const asset = /^(https?:\/\/[^/?#]+\/(?:[^?#]*\/)?api\/assets\/[^?#]+\.tiff?)(#.*)?$/i.exec(url);
+  return asset ? `${asset[1]}?${TIFF_AS_PNG_PARAM}=1${asset[2] ?? ""}` : url;
+}

@@ -242,6 +242,8 @@ export function ChatMarkdownImage(props: {
   readonly src: string | null;
   /** The file's type, when `src` does not end in its name. */
   readonly mimeType?: string | undefined;
+  /** Equal revisions are the same bytes, whatever their URLs. */
+  readonly fileRevision?: string | undefined;
   readonly sourceFailed?: boolean | undefined;
   readonly unavailableDetail?: string | undefined;
   readonly alt: string;
@@ -261,6 +263,7 @@ export function ChatMarkdownImage(props: {
   const gt = useGT();
   const m = useMessages();
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [loadedRevision, setLoadedRevision] = useState<string>();
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const src = props.src ?? loadedSrc;
   const failed = props.sourceFailed === true || (src !== null && failedSrc === src);
@@ -283,6 +286,7 @@ export function ChatMarkdownImage(props: {
   const imageEvents = (loadingSrc: string) => ({
     onLoad: () => {
       setLoadedSrc(loadingSrc);
+      setLoadedRevision(props.fileRevision);
       setFailedSrc(null);
     },
     onError: () => {
@@ -318,8 +322,10 @@ export function ChatMarkdownImage(props: {
 
   if (src !== null && !failed && decoded) {
     // Keyed by URL: a decoded picture lives as long as its element, so the last one stays on
-    // screen while a re-signed URL decodes.
-    const sources = loadedSrc !== null && loadedSrc !== src ? [loadedSrc, src] : [src];
+    // screen while an edited file decodes, and for good when only the URL was signed again.
+    const unchanged = loadedRevision !== undefined && loadedRevision === props.fileRevision;
+    const sources =
+      loadedSrc === null || loadedSrc === src ? [src] : unchanged ? [loadedSrc] : [loadedSrc, src];
     return (
       <>
         {sources.map((imageSrc) => (
@@ -631,6 +637,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     <ChatMarkdownImage
       key={JSON.stringify([props.environmentId, props.resource, props.srcFragment])}
       src={src}
+      fileRevision={assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined}
       sourceFailed={unavailable}
       unavailableDetail={unavailableDetail}
       alt={props.alt}

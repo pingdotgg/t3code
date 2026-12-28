@@ -1,3 +1,4 @@
+import { drawableImageUrl } from "@t3tools/shared/mediaPreview";
 import { T, useGT } from "gt-react-native";
 
 import { Button } from "./Button";
@@ -208,7 +209,9 @@ function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
 // Images still resolving show the viewer's loading page, and remount by key once their URL arrives.
 function imageViewingProps(source: FilePreviewImages) {
   return {
-    images: source.images.map(({ uri }) => (uri ? { uri: nativeSvgPreviewUri(uri) } : {})),
+    images: source.images.map(({ uri }) =>
+      uri ? { uri: drawableImageUrl(nativeSvgPreviewUri(uri), "android") } : {},
+    ),
     keyExtractor: (_: unknown, index: number) => source.images[index]?.uri ?? `pending:${index}`,
     // Stays fixed: react-native-image-viewing remounts the Modal and replays its fade when it changes.
     imageIndex: source.selectedIndex,

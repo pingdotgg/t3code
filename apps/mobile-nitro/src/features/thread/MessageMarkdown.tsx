@@ -50,6 +50,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { drawableImageUrl } from "@t3tools/shared/mediaPreview";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
@@ -812,7 +813,8 @@ function InlineImageAssetResolver(props: {
   readonly onResolved: (href: string, signedUrl: string | null) => void;
 }) {
   const state = useImageAssetUrlState(props.environmentId, props.resource);
-  const signedUrl = state._tag === "Success" ? state.url + props.srcFragment : null;
+  const signedUrl =
+    state._tag === "Success" ? drawableImageUrl(state.url + props.srcFragment, Platform.OS) : null;
   const { href, onResolved } = props;
   useEffect(() => {
     onResolved(href, signedUrl);

@@ -20,6 +20,7 @@ import {
   HTML_RENDER_SELECTION_SCRIPT,
 } from "@t3tools/shared/htmlRender";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
+import { TIFF_AS_PNG_PARAM } from "@t3tools/shared/mediaPreview";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import {
   DESKTOP_READINESS_CHALLENGE_MAX_LENGTH,
@@ -60,9 +61,20 @@ import * as OtlpTracer from "effect/observability/OtlpTracer";
 import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 
 import * as ServerConfig from "./config.ts";
-import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
+import {
+  ASSET_ROUTE_PREFIX,
+  readMcpAppHtml,
+  resolveAsset,
+  type ResolvedAsset,
+} from "./assets/AssetAccess.ts";
+import { TIFF_MAX_BYTES, tiffToPng } from "./assets/TiffPng.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
-import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
+import {
+  readOpenMediaFile,
+  statMediaFile,
+  streamMediaFile,
+  type OpenMediaFile,
+} from "./assets/MediaFile.ts";
 import {
   ATTACHMENT_UPLOAD_ROUTE_PREFIX,
   storeAttachmentUpload,
@@ -851,6 +863,30 @@ export const withRootRequestSpans = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
     ),
   );
 
+type LocalAsset = Exclude<ResolvedAsset, { readonly kind: "source-control-media" }>;
+
+const isTiffAsset = (asset: ResolvedAsset): asset is LocalAsset =>
+  asset.kind === "bytes"
+    ? asset.mimeType === "image/tiff"
+    : asset.kind === "file" && !asset.download && /\.tiff?$/i.test(asset.path);
+
+const readLocalAsset = Effect.fn("readLocalAsset")(function* (asset: LocalAsset) {
+  if (asset.kind === "bytes") return asset.bytes;
+  if (asset.file) return yield* readOpenMediaFile(asset.path, asset.file, TIFF_MAX_BYTES);
+  return yield* readBoundedFile(asset.path, TIFF_MAX_BYTES);
+});
+
+const tiffAsPngResponse = Effect.fn("tiffAsPngResponse")(function* (
+  asset: LocalAsset,
+  method: "GET" | "HEAD",
+) {
+  const png = yield* tiffToPng(readLocalAsset(asset)).pipe(Effect.orElseSucceed(() => null));
+  const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
+  return png === null
+    ? HttpServerResponse.empty({ status: 415, headers })
+    : bytesOrHeadResponse(png, headers, method, "image/png");
+});
+
 export const layerAssetRoute = HttpRouter.add(
   "GET",
   `${ASSET_ROUTE_PREFIX}/*`,
@@ -873,6 +909,9 @@ export const layerAssetRoute = HttpRouter.add(
     );
     if (!asset) {
       return HttpServerResponse.text("Not Found", { status: 404 });
+    }
+    if (url.value.searchParams.has(TIFF_AS_PNG_PARAM) && isTiffAsset(asset)) {
+      return yield* tiffAsPngResponse(asset, request.method === "HEAD" ? "HEAD" : "GET");
     }
     if (asset.kind === "bytes") {
       const digest = yield* Digest.Digest;

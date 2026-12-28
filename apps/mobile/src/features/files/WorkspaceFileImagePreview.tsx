@@ -1,6 +1,7 @@
+import { drawableImageUrl } from "@t3tools/shared/mediaPreview";
 import { useGT } from "gt-react-native";
 import { useId, useState } from "react";
-import { Image, Pressable, View } from "react-native";
+import { Image, Platform, Pressable, View } from "react-native";
 
 import { useBarOverlap, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 import { FilePreviewLoading } from "./FilePreviewFeedback";
@@ -23,7 +24,10 @@ function ResolvedWorkspaceFileImagePreview(props: {
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const sourceIdentifier = useId();
   const mediaActions = useMediaActions(props.actionsSource);
-  const imageSource = { uri: props.uri, cache: "force-cache" as const };
+  const imageSource = {
+    uri: drawableImageUrl(props.uri, Platform.OS),
+    cache: "force-cache" as const,
+  };
 
   return (
     <View

@@ -1,4 +1,6 @@
+import { drawableImageUrl } from "@t3tools/shared/mediaPreview";
 import { ImageGalleryView as NativeImageGalleryView } from "app-t3uikit";
+import { Platform } from "nitro-ui-core";
 import { useLayoutEffect, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
@@ -45,7 +47,7 @@ export function ImageGalleryView(props: ImageGalleryViewProps) {
     <NativeGalleryHost
       layout={props.layout}
       style={props.style}
-      urls={[...props.urls]}
+      urls={props.urls.map((url) => drawableImageUrl(url, Platform.OS))}
       initialIndex={props.initialIndex ?? 0}
       ref={attach}
     />

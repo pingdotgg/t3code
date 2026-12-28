@@ -102,6 +102,19 @@ export const openMediaFile = Effect.fn("openMediaFile")(function* (
   );
 });
 
+/** The whole file, or null when it is larger than `limit`. */
+export const readOpenMediaFile = (filePath: string, file: OpenMediaFile, limit: number) =>
+  Effect.tryPromise({
+    try: async () => {
+      const { size } = await file.handle.stat();
+      if (size > limit) return null;
+      const buffer = new Uint8Array(size);
+      const { bytesRead } = await file.handle.read(buffer, 0, buffer.byteLength, 0);
+      return buffer.subarray(0, bytesRead);
+    },
+    catch: (cause) => new MediaFileReadError({ path: filePath, cause }),
+  });
+
 /** Identity, size and nanosecond times, so it moves whenever the file is edited or replaced. */
 export const mediaFileRevision = (info: NodeFS.BigIntStats) =>
   `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
