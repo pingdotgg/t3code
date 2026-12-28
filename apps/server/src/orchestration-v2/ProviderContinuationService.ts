@@ -23,6 +23,10 @@ import { forkParked } from "../serverActivation.ts";
 
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
 
+const isBufferedProviderWake = (
+  request: ProviderContinuationRequests.ProviderContinuationRequest,
+): boolean => request.delegatedCompletion === undefined && request.delivery !== "message_text";
+
 // The provider already has a buffered wake's text, so the stored copy can be cut to fit a message.
 function bufferedWakeText(text: string): string {
   const expanded = expandAssistantCitationsForProvider(text);
@@ -91,21 +95,37 @@ export const layer = Layer.effectDiscard(
       request: ProviderContinuationRequests.ProviderContinuationRequest,
       messageId: MessageId,
       dispatched: Orchestrator.OrchestratorV2DispatchResult,
+      hasOriginProviderThread: boolean,
     ) {
       const created = dispatched.storedEvents.flatMap(({ event }) =>
         event.type === "run.created" && event.payload.userMessageId === messageId
           ? [event.payload]
           : [],
       )[0];
-      if (created === undefined) return;
       const onRunEndedWithoutStarting = request.onRunEndedWithoutStarting;
+      if (created === undefined) {
+        if (onRunEndedWithoutStarting !== undefined && isBufferedProviderWake(request)) {
+          yield* onRunEndedWithoutStarting();
+        }
+        return;
+      }
+      const isWrongProviderThread = (run: OrchestrationV2Run) =>
+        isBufferedProviderWake(request) &&
+        hasOriginProviderThread &&
+        run.providerThreadId !== null &&
+        run.providerThreadId !== request.providerThreadId;
+      let retireOnEnd = onRunEndedWithoutStarting;
+      if (retireOnEnd !== undefined && isWrongProviderThread(created)) {
+        yield* retireOnEnd();
+        retireOnEnd = undefined;
+      }
       // It queues when the run before it has not closed yet. A held run waits for the user.
       const isOnItsWay = (run: OrchestrationV2Run) =>
         run.status === "queued" && run.queueHeld !== true;
       let latest = created;
       const track = () => (isOnItsWay(latest) ? requests.track?.(request.threadId) : undefined);
       let settle = track();
-      if (settle === undefined && onRunEndedWithoutStarting === undefined) return;
+      if (settle === undefined && retireOnEnd === undefined) return;
       yield* threads
         .streamStoredEventsFrom({
           threadId: request.threadId,
@@ -125,17 +145,18 @@ export const layer = Layer.effectDiscard(
             return latest;
           }),
           Stream.filter((run) =>
-            onRunEndedWithoutStarting === undefined
+            retireOnEnd === undefined
               ? !isOnItsWay(run)
-              : ThreadManagementService.isTerminalRunStatus(run.status),
+              : isWrongProviderThread(run) ||
+                ThreadManagementService.isTerminalRunStatus(run.status),
           ),
           Stream.runHead,
-          // Cancelling or stopping a queued continuation ends it unstarted; only the request can release the adapter's wake latch.
+          // Cancelling a queued wake or starting it on another provider thread leaves the old wake unstarted.
           Effect.flatMap((ended) =>
-            onRunEndedWithoutStarting !== undefined &&
+            retireOnEnd !== undefined &&
             Option.isSome(ended) &&
-            ended.value.startedAt === null
-              ? onRunEndedWithoutStarting()
+            (ended.value.startedAt === null || isWrongProviderThread(ended.value))
+              ? retireOnEnd()
               : Effect.void,
           ),
           Effect.ensuring(Effect.sync(() => settle?.())),
@@ -156,12 +177,18 @@ export const layer = Layer.effectDiscard(
       const completion = request.delegatedCompletion;
       return yield* threads.getThreadRecords(
         request.threadId,
-        ["messages", "runs", "providerTurns"],
+        ["messages", "runs", "providerTurns", "providerThreads"],
         completion === undefined
-          ? { messageIds: [], runIds: [], providerTurnIds: [] }
+          ? {
+              messageIds: [],
+              runIds: [],
+              providerTurnIds: [],
+              providerThreadIds: isBufferedProviderWake(request) ? [request.providerThreadId] : [],
+            }
           : {
               messageIds: [completion.messageId],
               mailboxDelivery: completion,
+              providerThreadIds: [],
             },
       );
     });
@@ -181,6 +208,26 @@ export const layer = Layer.effectDiscard(
           if (request.delegatedCompletion !== undefined) {
             retryAttempts.delete(delegatedCompletionRetryKey(request, request.delegatedCompletion));
           }
+          return yield* clearWake(request);
+        }
+        const originProviderThread = isBufferedProviderWake(request)
+          ? projection.providerThreads.find(
+              (candidate) => candidate.id === request.providerThreadId,
+            )
+          : undefined;
+        if (
+          originProviderThread !== undefined &&
+          ((projection.thread.activeProviderThreadId !== null &&
+            projection.thread.activeProviderThreadId !== request.providerThreadId) ||
+            originProviderThread.providerInstanceId !== projection.thread.modelSelection.instanceId)
+        ) {
+          yield* Effect.logInfo("orchestration-v2.provider-continuation.stale-provider-thread", {
+            threadId: request.threadId,
+            providerThreadId: request.providerThreadId,
+            activeProviderThreadId: projection.thread.activeProviderThreadId,
+            originProviderInstanceId: originProviderThread.providerInstanceId,
+            activeProviderInstanceId: projection.thread.modelSelection.instanceId,
+          });
           return yield* clearWake(request);
         }
         if (request.delegatedCompletion !== undefined) {
@@ -291,7 +338,11 @@ export const layer = Layer.effectDiscard(
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
             creationSource: request.delivery === "message_text" ? "server" : "provider",
           })
-          .pipe(Effect.tap((dispatched) => followRun(request, messageId, dispatched)));
+          .pipe(
+            Effect.tap((dispatched) =>
+              followRun(request, messageId, dispatched, originProviderThread !== undefined),
+            ),
+          );
         yield* (request.dispatchIfCurrent ?? Effect.asSome)(dispatch).pipe(
           // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
           Effect.catchTags({

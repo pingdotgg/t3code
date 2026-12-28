@@ -12880,9 +12880,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ) {
           yield* reportCliGone;
           const current = yield* Ref.get(activeTurn);
+          const replacedOnSameThread =
+            (yield* Ref.get(queryContext))?.nativeThreadId === closedQuery.nativeThreadId;
           // A replacement query can reuse the native thread id; only this query's turn is ours.
           const context = closedQuery.lastTurn;
-          if (context === null) return;
+          if (context === null) {
+            if (!replacedOnSameThread) {
+              const latch = (yield* Ref.get(requestedContinuations)).get(
+                closedQuery.nativeThreadId,
+              );
+              yield* resetBackgroundTaskStateForNativeThreadProcess(closedQuery.nativeThreadId, {
+                exitedUnexpectedly: !closedQuery.stopping,
+                dropWakes: latch === undefined || latch.retired !== null,
+              });
+            }
+            return;
+          }
           const interrupted =
             closedQuery.stopping || (yield* Ref.get(interruptedTurns)).has(context.providerTurnId);
           // Finalization can yield to a replacement process; capture ownership and outcomes first.
@@ -12904,9 +12917,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     }),
                   }),
             });
-          } else {
+          } else if (!replacedOnSameThread) {
+            const latch = (yield* Ref.get(requestedContinuations)).get(closedQuery.nativeThreadId);
             yield* resetBackgroundTaskStateForNativeThreadProcess(closedQuery.nativeThreadId, {
               exitedUnexpectedly: !interrupted,
+              dropWakes: latch === undefined || latch.retired !== null,
             });
           }
           // Preserve buffered outcomes before Stop clears the wake buffer.
@@ -18845,14 +18860,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             return false;
           }
           const nativeThreadId = resolveAdoptedNativeThreadId(requestedNativeThreadId);
-          if (options?.includeSubagents) {
-            const live = yield* Ref.get(queryContext);
-            if (
-              live?.nativeThreadId === nativeThreadId &&
-              !live.stopping &&
-              (yield* liveProcessRunsBackgroundWork(live))
-            )
-              return true;
+          const live = yield* Ref.get(queryContext);
+          if (
+            live === null ||
+            hasClaudeQueryEnded(live) ||
+            live.nativeThreadId !== nativeThreadId
+          ) {
+            return false;
+          }
+          if (
+            options?.includeSubagents &&
+            !live.stopping &&
+            (yield* liveProcessRunsBackgroundWork(live))
+          ) {
+            return true;
           }
           if (heldTurnNotificationsByNativeThread.has(nativeThreadId)) return true;
           return (
@@ -19422,6 +19443,29 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             return Array.from(requested.values()).every(({ retired }) => retired !== null);
           }),
           hasPendingBackgroundWork: Effect.gen(function* () {
+            const hasBufferedWakeFrames = (messages: ReadonlyArray<SDKMessage>) =>
+              messages.some(
+                (message) =>
+                  message.type === "user" ||
+                  message.type === "assistant" ||
+                  message.type === "result",
+              );
+            const live = yield* Ref.get(queryContext);
+            if (live === null || hasClaudeQueryEnded(live)) {
+              const buffers = yield* Ref.get(wakeBuffers);
+              const requested = yield* Ref.get(requestedContinuations);
+              for (const [nativeThreadId, entry] of buffers) {
+                const latch = requested.get(nativeThreadId);
+                if (
+                  latch !== undefined &&
+                  latch.retired === null &&
+                  hasBufferedWakeFrames(entry.messages)
+                ) {
+                  return true;
+                }
+              }
+              return false;
+            }
             // A wakeup can be up to an hour out, past the idle timeout, and dies with the process.
             if (
               scheduledWakeupsByNativeThread.size > 0 ||
@@ -19443,14 +19487,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             const buffers = yield* Ref.get(wakeBuffers);
             for (const entry of buffers.values()) {
-              if (
-                entry.messages.some(
-                  (message) =>
-                    message.type === "user" ||
-                    message.type === "assistant" ||
-                    message.type === "result",
-                )
-              ) {
+              if (hasBufferedWakeFrames(entry.messages)) {
                 return true;
               }
             }
