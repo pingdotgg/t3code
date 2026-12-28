@@ -7742,6 +7742,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     Effect.catch((error) => Effect.logDebug("Review index copy unavailable", error)),
   );
 
+  // Windows has no user id and root reads any file, so neither is asked about a mode.
+  const reviewReaderId = process.getuid?.() || undefined;
+  const reviewReaderGroups =
+    reviewReaderId === undefined
+      ? undefined
+      : new Set([
+          ...(process.getgroups?.() ?? []),
+          ...(process.getegid ? [process.getegid()] : []),
+        ]);
+  const reviewFileModeAllowsRead = (info: FileSystem.File.Info) => {
+    if (reviewReaderId === undefined || reviewReaderGroups === undefined) return true;
+    const readBit =
+      Option.getOrUndefined(info.uid) === reviewReaderId
+        ? 0o400
+        : reviewReaderGroups.has(Option.getOrElse(info.gid, () => -1))
+          ? 0o040
+          : 0o004;
+    return (info.mode & readBit) !== 0;
+  };
+
   const prepareReviewIndex = Effect.fn("prepareReviewIndex")(function* (
     cwd: string,
     untrackedPaths: ReadonlyArray<string>,
@@ -7801,10 +7821,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       candidates,
       (relativePath) =>
         fileSystem.lstat(path.resolve(cwd, relativePath)).pipe(
-          Effect.map((info) => ({
-            relativePath,
-            size: info.type === "File" ? Number(info.size) : 0,
-          })),
+          Effect.flatMap((info) => {
+            const entry = { relativePath, size: info.type === "File" ? Number(info.size) : 0 };
+            // Git adds a file it cannot open and then fails the whole diff on it. The mode bits
+            // already read tell which files to ask about; an ACL can still grant what they deny.
+            return info.type === "File" && !reviewFileModeAllowsRead(info)
+              ? fileSystem
+                  .access(path.resolve(cwd, relativePath), { readable: true })
+                  .pipe(
+                    Effect.as(entry),
+                    Effect.catchTags({ PlatformError: () => Effect.succeed(null) }),
+                  )
+              : Effect.succeed(entry);
+          }),
           // A path deleted since ls-files listed it would fail the whole intent-to-add.
           Effect.catchTags({
             PlatformError: (error) =>

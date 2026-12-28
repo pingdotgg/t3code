@@ -7354,6 +7354,59 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    // Root and Windows ignore the file mode, so neither can make a file unreadable this way.
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+      "keeps the other files beside an unreadable new file",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* git(cwd, ["branch", "-M", "main"]);
+          yield* git(cwd, ["checkout", "-b", "feature/unreadable"]);
+          // Longer than the patch limit, so a list replaced by the bounded patch would lose files.
+          yield* writeTextFile(cwd, "README.md", "changed line\n".repeat(20_000));
+          yield* writeTextFile(cwd, "new.ts", "new\n");
+          yield* writeTextFile(cwd, "server.key", "secret\n");
+          NodeFS.chmodSync(NodePath.join(cwd, "server.key"), 0);
+
+          const preview = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+          });
+          assert.deepEqual(
+            preview.sources[0]?.files?.map((file) => [file.path, file.additions]),
+            [
+              ["README.md", 20_000],
+              ["new.ts", 1],
+            ],
+          );
+          const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+          assert.deepStrictEqual(status.branchChanges, {
+            baseRef: "main",
+            insertions: 20_001,
+            deletions: 1,
+          });
+
+          // Without a commit, the files are compared with the empty tree instead.
+          const unborn = yield* makeTmpDir();
+          yield* driver.initRepo({ cwd: unborn });
+          yield* writeTextFile(unborn, "new.ts", "new\n");
+          yield* writeTextFile(unborn, "server.key", "secret\n");
+          NodeFS.chmodSync(NodePath.join(unborn, "server.key"), 0);
+          const unbornPreview = yield* driver.getReviewDiffPreview({
+            cwd: unborn,
+            sourceKind: "working-tree",
+          });
+          assert.deepEqual(
+            unbornPreview.sources[0]?.files?.map((file) => file.path),
+            ["new.ts"],
+          );
+          assert.include(unbornPreview.sources[0]?.diff, "b/new.ts");
+        }),
+    );
+
     it.effect("commits renamed and non-ASCII paths with the original message", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
