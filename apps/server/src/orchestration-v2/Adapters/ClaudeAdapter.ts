@@ -5188,31 +5188,36 @@ const decodeClaudeWriteInput = Schema.decodeUnknownOption(
 const countOf = (count: number, unit: string) =>
   `${count.toLocaleString("en-US")} ${unit}${count === 1 ? "" : "s"}`;
 
-// A shortened preview says so on its first line and keeps both ends, so a long deletion can't
-// hide the lines added after it. The cut falls on line breaks when there are any near it.
+// A preview over the cap keeps its start and end, so lines added after a long deletion stay
+// visible. Both cuts move to line breaks when each has one within half / 2 characters. `summary` is
+// passed only for an Edit, whose text is a diff with + and - prefixes; a Write's is file content.
 function boundProposedFileChange(text: string, summary = ""): string {
   if (text.length <= MAX_PROPOSED_FILE_CHANGE_LENGTH) return text;
   const notice = `Preview shortened.${summary}\n`;
   const frame = (hidden: string) => `####\n${hidden} not shown\n####\n`;
-  // Room for the frame at the largest count it can show.
+  // Room for the frame at the largest count it can show, a line break and a sign.
   const half = Math.floor(
     (MAX_PROPOSED_FILE_CHANGE_LENGTH -
       notice.length -
       frame(`${countOf(text.length, "character")} are`).length -
-      1) /
+      2) /
       2,
   );
   const headBreak = text.lastIndexOf("\n", half - 1);
   const tailBreak = text.indexOf("\n", text.length - half);
   const onLines = headBreak > half / 2 && tailBreak >= 0 && tailBreak < text.length - half / 2;
   const head = withoutTrailingHighSurrogate(text.slice(0, onLines ? headBreak + 1 : half));
-  let tail = text.slice(onLines ? tailBreak + 1 : text.length - half);
+  const tailStart = onLines ? tailBreak + 1 : text.length - half;
+  // A cut inside a diff line drops its + or -, so the rest of the line repeats it.
+  const lineStart = text.lastIndexOf("\n", tailStart - 1) + 1;
+  const sign = summary !== "" && lineStart < tailStart ? text.charAt(lineStart) : "";
+  let tail = text.slice(tailStart);
   // A code-unit slice can split a surrogate pair; drop the lone low half it leaves.
   if (/^[\uDC00-\uDFFF]/.test(tail)) tail = tail.slice(1);
   const hidden = text.slice(head.length, text.length - tail.length);
   const n = onLines ? hidden.split("\n").length - 1 : hidden.length;
   const count = `${countOf(n, onLines ? "line" : "character")} ${n === 1 ? "is" : "are"}`;
-  return `${notice}${head}${onLines ? "" : "\n"}${frame(count)}${tail}`;
+  return `${notice}${head}${onLines ? "" : "\n"}${frame(count)}${sign}${tail}`;
 }
 
 // Every line of a Write's body is added, so the patch needs no diff. Storage cuts an oversized

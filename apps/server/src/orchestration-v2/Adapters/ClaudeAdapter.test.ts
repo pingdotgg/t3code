@@ -1928,7 +1928,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       },
       expected: [
         "Preview shortened. Whole change: 1 line removed, 1 added.\n--- /workspace/AGENTS.md\n",
-        "characters are not shown\n####\nAAAA",
+        "characters are not shown\n####\n-AAAA",
         "AAAA)\n+![diagram](docs/diagram.png)\n",
       ],
       diffStr: `--- /workspace/AGENTS.md\n+++ /workspace/AGENTS.md\n@@ -1,1 +1,1 @@\n-![diagram](data:image/png;base64,${"A".repeat(34_000)})\n+![diagram](docs/diagram.png)\n`,
