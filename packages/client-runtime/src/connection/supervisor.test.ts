@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
+import { makeFakeHost } from "../../testkit/FakeHost.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
@@ -47,85 +48,135 @@ const LEARNED_THEN_RELAY_ENTRY: ConnectionCatalogEntry = {
   enabled: true,
 };
 
-it.effect("a resume does not adopt a route withdrawn while its replacement connected", () =>
-  Effect.gen(function* () {
-    const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
-    const probed = yield* Deferred.make<void>();
-    const replacementDialing = yield* Deferred.make<void>();
-    const finishReplacement = yield* Deferred.make<void>();
-    let dials = 0;
+it.effect.each(["dial", "handover"] as const)(
+  "a resume keeps the live relay when discovery withdraws the fallback during %s",
+  (during) =>
+    Effect.gen(function* () {
+      const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
+      const probed = yield* Deferred.make<void>();
+      const replacementDialing = yield* Deferred.make<void>();
+      const finishReplacement = yield* Deferred.make<void>();
+      const redialing = yield* Deferred.make<void>();
+      const allowRedial = yield* Deferred.make<void>();
+      const checking = yield* Deferred.make<void>();
+      const originalClosed = yield* Deferred.make<void>();
+      const fallbackClosed = yield* Deferred.make<void>();
+      const host = yield* makeFakeHost({
+        environmentId,
+        httpBaseUrl: "https://host.example.test",
+      });
+      let withdraw = Effect.void;
+      let checks = 0;
+      let dials = 0;
 
-    const dependencies = Layer.mergeAll(
-      Layer.succeed(
-        Connectivity.Connectivity,
-        Connectivity.Connectivity.of({ status: Effect.succeed("online"), changes: Stream.never }),
-      ),
-      Layer.succeed(
-        ConnectionWakeups.ConnectionWakeups,
-        ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.fromQueue(wakeups) }),
-      ),
-      Layer.succeed(
-        ConnectionDriver.ConnectionDriver,
-        ConnectionDriver.ConnectionDriver.of({
-          connect: () =>
-            Effect.gen(function* () {
-              dials += 1;
-              const dial = dials;
-              // The relay stops answering, so the resume's replacement falls back to the other route.
-              const target = dial === 2 ? LEARNED : RELAY;
-              if (dial === 2) {
-                yield* Deferred.succeed(replacementDialing, undefined);
-                yield* Deferred.await(finishReplacement);
-              }
-              return {
-                prepared: {
-                  environmentId,
-                  label: "Host",
-                  httpBaseUrl: "https://host.example.test",
-                  socketUrl: "wss://host.example.test/ws",
-                  httpAuthorization: null,
-                  target,
-                },
-                session: {
-                  client: {} as WsRpcProtocolClient,
-                  initialConfig: Effect.never,
-                  subscribeServerConfig: () => Stream.never,
-                  ready: Effect.void,
-                  probe: Deferred.succeed(probed, undefined).pipe(Effect.andThen(Effect.never)),
-                  inboundFrames: Effect.succeed(0),
-                  awaitingReply: Effect.succeed(false),
-                  closed: Effect.never,
-                },
-                refusedRouteIds: [],
-              };
-            }),
-          preflight: () => Effect.succeed("silent"),
-          checkHost: () => Effect.succeed("unchecked"),
-        }),
-      ),
-    );
-
-    const supervisor = yield* EnvironmentSupervisor.make(LEARNED_THEN_RELAY_ENTRY, {
-      initiallyDesired: true,
-      initialPreferredRouteId: Option.some(connectionRouteId(RELAY)),
-    }).pipe(Effect.provide(dependencies));
-    const connected = (generation: number) =>
-      SubscriptionRef.changes(supervisor.state).pipe(
-        Stream.filter((state) => state.phase === "connected" && state.generation === generation),
-        Stream.runHead,
+      const dependencies = Layer.mergeAll(
+        Layer.succeed(
+          Connectivity.Connectivity,
+          Connectivity.Connectivity.of({
+            status: Effect.succeed("online"),
+            changes: Stream.never,
+          }),
+        ),
+        Layer.succeed(
+          ConnectionWakeups.ConnectionWakeups,
+          ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.fromQueue(wakeups) }),
+        ),
+        Layer.succeed(
+          ConnectionDriver.ConnectionDriver,
+          ConnectionDriver.ConnectionDriver.of({
+            connect: () =>
+              Effect.gen(function* () {
+                dials += 1;
+                const dial = dials;
+                if (dial <= 2) {
+                  yield* Effect.addFinalizer(() =>
+                    Deferred.succeed(dial === 1 ? originalClosed : fallbackClosed, undefined),
+                  );
+                }
+                if (dial === 3) {
+                  yield* Deferred.succeed(redialing, undefined);
+                  yield* Deferred.await(allowRedial);
+                }
+                // The relay stops answering, so the resume's replacement falls back to the other route.
+                const target = dial === 2 ? LEARNED : RELAY;
+                if (dial === 2) {
+                  yield* Deferred.succeed(replacementDialing, undefined);
+                  yield* Deferred.await(finishReplacement);
+                }
+                return {
+                  prepared: {
+                    environmentId,
+                    label: "Host",
+                    httpBaseUrl: "https://host.example.test",
+                    socketUrl: "wss://host.example.test/ws",
+                    httpAuthorization: null,
+                    target,
+                  },
+                  session: {
+                    client: {} as WsRpcProtocolClient,
+                    initialConfig: Effect.succeed(host.serverConfig),
+                    subscribeServerConfig: () => Stream.never,
+                    ready: Effect.void,
+                    probe: Deferred.succeed(probed, undefined).pipe(Effect.andThen(Effect.never)),
+                    inboundFrames: Effect.succeed(0),
+                    awaitingReply: Effect.succeed(false),
+                    closed: Effect.never,
+                  },
+                  refusedRouteIds: [],
+                };
+              }),
+            preflight: () => Effect.succeed("silent"),
+            checkHost: () =>
+              Effect.suspend(() => {
+                // The resume dial checks first. Withdraw during cancellation of the
+                // live socket's in-flight host check, after the fallback is ready.
+                if (during !== "handover" || ++checks !== 2)
+                  return Effect.succeed("unchecked" as const);
+                return Deferred.succeed(checking, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() => withdraw),
+                );
+              }),
+          }),
+        ),
       );
 
-    yield* connected(1);
-    yield* Queue.offer(wakeups, "application-active-probe");
-    yield* Deferred.await(probed);
-    yield* TestClock.adjust("150 millis");
-    yield* Deferred.await(replacementDialing);
+      const supervisor = yield* EnvironmentSupervisor.make(LEARNED_THEN_RELAY_ENTRY, {
+        initiallyDesired: true,
+        initialPreferredRouteId: Option.some(connectionRouteId(RELAY)),
+      }).pipe(Effect.provide(dependencies));
+      const connected = (generation: number) =>
+        SubscriptionRef.changes(supervisor.state).pipe(
+          Stream.filter((state) => state.phase === "connected" && state.generation === generation),
+          Stream.runHead,
+        );
 
-    yield* supervisor.updateEntry!(RELAY_ENTRY);
-    yield* Deferred.succeed(finishReplacement, undefined);
-    yield* connected(2);
+      yield* connected(1);
+      const original = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+      yield* Queue.offer(wakeups, "application-active-probe");
+      yield* Deferred.await(probed);
+      yield* TestClock.adjust("150 millis");
+      yield* Deferred.await(replacementDialing);
 
-    const active = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared));
-    expect(connectionRouteId(active.target)).toBe(connectionRouteId(RELAY));
-  }),
+      withdraw = supervisor.updateEntry!(RELAY_ENTRY);
+      if (during === "dial") {
+        yield* withdraw;
+      } else {
+        yield* TestClock.adjust("350 millis");
+        yield* Deferred.await(checking);
+      }
+      yield* Deferred.succeed(finishReplacement, undefined);
+      yield* Deferred.await(redialing);
+      yield* Deferred.await(fallbackClosed);
+      expect(yield* Deferred.isDone(originalClosed)).toBe(false);
+      expect(Option.getOrUndefined(yield* SubscriptionRef.get(supervisor.session))).toBe(original);
+      expect((yield* SubscriptionRef.get(supervisor.state)).phase).toBe("connected");
+      yield* Deferred.succeed(allowRedial, undefined);
+      yield* connected(2);
+      yield* Deferred.await(originalClosed);
+      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session))).not.toBe(original);
+
+      const active = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared));
+      expect(connectionRouteId(active.target)).toBe(connectionRouteId(RELAY));
+    }),
 );

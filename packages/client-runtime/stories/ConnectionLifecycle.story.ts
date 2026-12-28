@@ -1,8 +1,13 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
 import type * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { setBackgroundUse } from "../src/connection/backgroundUse.ts";
+import { connectionRoutes } from "../src/connection/routes.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection } = Story;
@@ -166,6 +171,26 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         aliasOrigins: [tailnet],
       });
 
+      const awaitTailnet = (present: boolean) =>
+        Story.do(`wait for tailnet route to be ${present ? "learned" : "withdrawn"}`, (state) =>
+          SubscriptionRef.changes(state.registry().entries).pipe(
+            Stream.filter((entries) => {
+              const entry = entries.get(box.environmentId);
+              if (!entry) return false;
+              return (
+                connectionRoutes(entry).some(
+                  ({ profile }) =>
+                    Option.isSome(profile) &&
+                    profile.value._tag === "BearerConnectionProfile" &&
+                    profile.value.learned &&
+                    new URL(profile.value.httpBaseUrl).origin === tailnet,
+                ) === present
+              );
+            }),
+            Stream.runHead,
+            Effect.asVoid,
+          ),
+        );
       return Story.make({ name: "foreground-wakeups-and-mobile-resume-swap", hosts: [box] })(
         Story.Client.registerBearer(box),
         Story.Client.awaitConnected(box, { minGeneration: 1 }),
@@ -195,17 +220,17 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Connection.pushDiscovery(box, {
           directEndpoints: [{ kind: "tailnet", httpBaseUrl: tailnet }],
         }),
-        Story.settle(8),
-        Connection.expectEntry(box, { hasLearnedBearerRoute: true }),
+        awaitTailnet(true),
         Story.Host.setProbeBehavior(box, { mode: "ok", delay: "450 millis" }),
         Connection.setEndpoint(box, { origin: lan, failSocketOpen: true }),
         Connection.setEndpoint(box, { origin: tailnet, socketOpenDelay: "140 millis" }),
         Story.Network.wakeup("application-active-probe"),
-        Story.settle(4),
         Story.advance("260 millis"),
+        Story.do("wait for the fallback socket to start opening", (state) =>
+          state.host(box).awaitSocket(3).pipe(Effect.asVoid),
+        ),
         Connection.pushDiscovery(box, { directEndpoints: [] }),
-        Story.settle(8),
-        Connection.expectEntry(box, { hasLearnedBearerRoute: false }),
+        awaitTailnet(false),
         Story.advance("500 millis"),
         Story.Client.expectConnected(box, { generation: 2 }),
         Connection.setEndpoint(box, { origin: lan, failSocketOpen: false }),
