@@ -7,6 +7,9 @@ nobody sees. Don't reword a line once it is published: it would show up as new a
 - Finished steps in a chat show only their small shape, without the faint grid around it
 - Choose squares or icons for finished steps in Settings → Chat → Finished step marks
 - Keep Needs you and Working above project folders in Settings → Sidebar
+- DM Sans is the new default font. SF Pro and Geist Mono are in Settings → Appearance
+- Memory and disk show a percentage beside longer bars. Hover them for the amounts
+- Compact appears in place of the context percentage when you point at it
 - Choose rounded or edge-to-edge pages in Settings → Appearance → Layout
 - Put the page links left of the sidebar or at its bottom
 - Read usage charts with the keyboard or by touch

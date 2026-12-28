@@ -5,6 +5,7 @@ import ReactDOM from "react-dom/client";
 
 import "@fontsource-variable/geist-mono";
 import "@fontsource-variable/inter";
+import "./assets/dm-sans/dm-sans.css";
 import "./index.css";
 
 import { trackKeyboardLayout } from "@t3tools/shared/keyboardLayout";

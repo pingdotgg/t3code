@@ -176,6 +176,9 @@ export function ThreadDetailsMachineLoad({
   if (!connected || sample === null || sample === staleSample) return null;
   const snapshot = sample;
   const usedMemory = snapshot.totalMemoryBytes - snapshot.availableMemoryBytes;
+  const memoryPercent =
+    snapshot.totalMemoryBytes > 0 ? percentOf(usedMemory / snapshot.totalMemoryBytes) : null;
+  const memoryAmounts = `${formatBytes(usedMemory)} / ${formatBytes(snapshot.totalMemoryBytes)}`;
   const storage = summarizeHostStorage(snapshot);
   const cpuTone = toneOf(pressure?.cpu);
   const ioTone = toneOf(pressure?.io);
@@ -219,17 +222,19 @@ export function ThreadDetailsMachineLoad({
         <UsageRow
           icon={MemoryStickIcon}
           label={gt({ context: "machine load row label" })`Memory`}
-          fill={
-            snapshot.totalMemoryBytes > 0 ? percentOf(usedMemory / snapshot.totalMemoryBytes) : null
-          }
+          fill={memoryPercent}
           tone={toneOf(pressure?.memory)}
-          value={`${formatBytes(usedMemory)} / ${formatBytes(snapshot.totalMemoryBytes)}`}
+          value={memoryPercent === null ? gt`Unavailable` : `${memoryPercent}%`}
+          ariaValue={memoryAmounts}
           tooltip={
-            <span className="text-foreground">
-              {pressure?.memory === undefined || pressure.memory === "none"
-                ? gt`${{ available: formatBytes(snapshot.availableMemoryBytes) }} available`
-                : gt`Agents keep waiting while the system frees up memory.`}
-            </span>
+            <>
+              <span className="text-foreground tabular-nums">{memoryAmounts}</span>
+              <span className="text-muted-foreground">
+                {pressure?.memory === undefined || pressure.memory === "none"
+                  ? gt`${{ available: formatBytes(snapshot.availableMemoryBytes) }} available`
+                  : gt`Agents keep waiting while the system frees up memory.`}
+              </span>
+            </>
           }
         />
         {storage !== null ? (
@@ -238,7 +243,7 @@ export function ThreadDetailsMachineLoad({
             label={gt({ context: "machine load row label" })`Disk`}
             fill={storage.primary.usedPercent}
             tone={toneOf(pressure?.disk)}
-            value={`${formatBytes(storage.primary.usedBytes)} / ${formatBytes(storage.primary.totalBytes)}`}
+            value={`${storage.primary.usedPercent}%`}
             ariaValue={gt`${{ used: formatBytes(storage.primary.usedBytes) }} of ${{ total: formatBytes(storage.primary.totalBytes) }} used, ${{ free: formatBytes(storage.primary.freeBytes) }} free`}
             tooltip={
               <DiskTooltip

@@ -4,6 +4,7 @@ import { T } from "gt-react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/geist-mono";
 import "@fontsource-variable/inter";
+import "./assets/dm-sans/dm-sans.css";
 import "./index.css";
 import { OfficeFilePreview } from "./components/files/OfficeFilePreview";
 import { SharedTooltipProvider } from "./components/ui/shared-tooltip";

@@ -7,6 +7,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   displayFontFamily,
   isMonospaceFamily,
+  OFFERED_FONTS,
+  OFFERED_MONO_FONTS,
   queryInstalledFontFamilies,
 } from "../../appearanceFonts";
 import {
@@ -120,7 +122,11 @@ export function FontFamilyPicker({
   const scrollRef = useLegendListRef(listRef, handleMetricsChange);
   const enumeration = useFontEnumeration();
 
-  const families = enumeration.status === "granted" ? enumeration.families : [];
+  const installed = enumeration.status === "granted" ? enumeration.families : [];
+  const offered = (requireMonospace ? OFFERED_MONO_FONTS : OFFERED_FONTS).filter(
+    (family) => family !== defaultFamily && !installed.includes(family),
+  );
+  const families = [...offered, ...installed];
 
   const defaultLabel = gt({ context: "marks the default font" })`default`;
   const items = (() => {

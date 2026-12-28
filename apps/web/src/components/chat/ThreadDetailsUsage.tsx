@@ -655,7 +655,7 @@ export function UsageRow({
   /** Tooltip details a screen reader reads after the value, as part of the row's name. */
   readonly description?: readonly string[];
   readonly tooltip: ReactNode;
-  /** A small button at the row's end. */
+  /** A small button that takes the value's place while the row is pointed at or focused. */
   readonly action?: ReactNode;
   readonly opensUsage?: boolean;
 }) {
@@ -664,7 +664,7 @@ export function UsageRow({
   const rowProps = {
     "aria-label": [gt`${{ label }}: ${{ value: ariaValue }}`, ...description].join(". "),
     className: cn(
-      "col-span-4 grid h-7 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
+      "group/reading col-span-4 grid h-7 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
       opensUsage ? "cursor-pointer" : "cursor-default",
     ),
   };
@@ -685,7 +685,8 @@ export function UsageRow({
         <span
           className={cn(
             "flex min-w-0 items-center gap-1.5 font-medium text-foreground/80",
-            fill === null && "col-span-2",
+            // Room for the longest usual label and for two digits, so the bars of every section line up.
+            fill === null ? "col-span-2" : "min-w-[4em]",
           )}
         >
           <span className="truncate">{label}</span>
@@ -696,12 +697,28 @@ export function UsageRow({
             <UsageMeter fill={fill} mark={tick} track />
           </span>
         )}
-        <span className="flex items-center justify-end gap-1 whitespace-nowrap tabular-nums">
-          <span className={cn("flex items-center gap-1 font-medium", limitValueColor(tone))}>
+        <span
+          className={cn(
+            "relative flex items-center justify-end gap-1 whitespace-nowrap tabular-nums",
+            fill !== null && "min-w-[2.1em]",
+          )}
+        >
+          <span
+            className={cn(
+              "flex items-center gap-1 font-medium",
+              limitValueColor(tone),
+              action &&
+                "transition-opacity duration-100 motion-reduce:transition-none pointer-fine:group-focus-within/reading:opacity-0 pointer-fine:group-hover/reading:opacity-0",
+            )}
+          >
             {valueIcon}
             {value}
           </span>
-          {action ? <span className="-me-1.5 ms-0.5 flex">{action}</span> : null}
+          {action ? (
+            <span className="-me-1.25 flex transition-opacity duration-100 motion-reduce:transition-none pointer-fine:absolute pointer-fine:end-0 pointer-fine:opacity-0 pointer-fine:group-focus-within/reading:opacity-100 pointer-fine:group-hover/reading:opacity-100">
+              {action}
+            </span>
+          ) : null}
         </span>
       </TooltipTrigger>
       {/* Rows sit 8px inside the card; clear its edge instead of overlapping it. */}
