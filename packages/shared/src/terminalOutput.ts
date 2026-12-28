@@ -48,7 +48,7 @@ const LINE_TOKEN = new RegExp(
   "gu",
 );
 const UNFINISHED_ESCAPE = new RegExp(`(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_]${ESC}?))?$`, "u");
-/** How far past a line's end a cursor escape can move. */
+/** How far past a line's end a cursor escape can move, and the most characters one can erase. */
 const MAX_COLUMN = 256;
 const TAB_WIDTH = 8;
 /** Pending on a redrawn line whose cursor is at its end. Erasing there changes nothing, but keeps
@@ -96,8 +96,9 @@ function foldLine(raw: string, linePen: Pen) {
         characters.length = Number(param) === 0 ? Math.min(characters.length, column) : 0;
       }
     } else if (final === "X") {
-      characters.fill(" ", column, column + count);
-      styles.fill(PLAIN_SGR, column, column + count);
+      const end = column + Math.min(count, MAX_COLUMN);
+      characters.fill(" ", column, end);
+      styles.fill(PLAIN_SGR, column, end);
     } else if (token === "\r") column = 0;
     else if (token === "\b") column = Math.max(0, column - 1);
     else if (token === "\t") {
