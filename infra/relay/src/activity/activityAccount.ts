@@ -35,7 +35,7 @@ export interface AppliedCopy {
   /** The generation held afterwards. */
   readonly generation: number;
   /** Set once an account that is returning has nothing left to send. */
-  readonly handedBack: ActivityState | null;
+  readonly handedBack?: ActivityState | null;
 }
 
 export interface AccountPublish {

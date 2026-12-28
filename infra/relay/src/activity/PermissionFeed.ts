@@ -35,12 +35,13 @@ export const deliverRound = Effect.gen(function* () {
       ({ userId, copy }) =>
         objects.applyCopy({ userId, copy }).pipe(
           Effect.timeout("3 seconds"),
+          // For some minutes after a deploy, an object can still run code that hands nothing back.
           Effect.flatMap(({ generation, handedBack }) =>
             outbox
               .markDelivered({ userId, generation })
               .pipe(
                 Effect.andThen(
-                  handedBack === null
+                  handedBack === undefined || handedBack === null
                     ? Effect.void
                     : outbox.takeBack({ userId, state: handedBack }),
                 ),
