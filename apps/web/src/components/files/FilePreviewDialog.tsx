@@ -73,22 +73,38 @@ function refocusOpener({ element, focusVisible }: Opener): false {
 }
 
 /** Focus starts on the header, and only a key press opens the code's search, so pass it on. */
-function passFindToCode(
+export function passFindToCode(
   { target, currentTarget, nativeEvent }: ReactKeyboardEvent<HTMLElement>,
   keybindings: ResolvedKeybindingsConfig,
 ) {
   const viewer = currentTarget.querySelector("diffs-container");
-  const code = viewer?.shadowRoot?.querySelector("[data-content]");
-  if (!code || !isElementOfAnyWindow(target) || !currentTarget.contains(target)) return;
-  if (viewer?.contains(target) || nativeEvent.defaultPrevented) return;
+  const surface = viewer?.closest<HTMLElement>(".diff-render-surface") ?? null;
+  const code = viewer?.shadowRoot?.querySelector("[data-content]") ?? surface;
+  const host = surface ?? viewer;
+  if (!code || !host || !isElementOfAnyWindow(target) || !currentTarget.contains(target)) return;
+  if (host.contains(target) || nativeEvent.defaultPrevented) return;
   const context = { previewFocus: true };
   if (resolveShortcutCommand(nativeEvent, keybindings, { context }) !== "preview.find") return;
   // The code answers only its own Find key. The marker keeps app shortcuts on that key from it.
   const mod = isMacPlatform(navigator.platform) ? "metaKey" : "ctrlKey";
   const find = { key: "f", [mod]: true, cancelable: true, composed: true };
-  viewer?.setAttribute("data-keybinding-capture", "");
+  host.setAttribute("data-keybinding-capture", "");
   if (!code.dispatchEvent(new KeyboardEvent("keydown", find))) nativeEvent.preventDefault();
-  viewer?.removeAttribute("data-keybinding-capture");
+  host.removeAttribute("data-keybinding-capture");
+}
+
+/** An Escape handled by Pierre's search box closed that search, so it must not close the dialog. */
+export function isCodeSearchEscape(eventDetails: {
+  readonly reason: string;
+  readonly event: Event;
+}): boolean {
+  const [source = null] = eventDetails.event.composedPath();
+  return (
+    eventDetails.reason === "escape-key" &&
+    eventDetails.event.defaultPrevented &&
+    isElementOfAnyWindow(source) &&
+    source.closest("[data-search-panel]") !== null
+  );
 }
 
 /** Opens a file link where the user chose: in a dialog over the chat, or in the side panel. */
@@ -200,10 +216,7 @@ export function FilePreviewDialogHost(props: {
         if (nextOpen) return;
         // An Escape used in the code's search box closed the search. The code text marks every
         // Escape as used, even with nothing to close, so that alone must not keep the file open.
-        const [source = null] = eventDetails.event.composedPath();
-        const inSearch = isElementOfAnyWindow(source) && source.closest("[data-search-panel]");
-        if (eventDetails.reason === "escape-key" && eventDetails.event.defaultPrevented && inSearch)
-          return eventDetails.cancel();
+        if (isCodeSearchEscape(eventDetails)) return eventDetails.cancel();
         // A link clicked in the dialog may still be looking up its file; it must not reopen this.
         useRightPanelStore.getState().markUserAction(threadRef);
         closeThreadOverlay(filePreviewDialogAtom);
