@@ -1505,6 +1505,32 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "gives a tool call id that repeats in a later turn its own item",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const id = "functions.bash:0";
+      const itemIds: Array<string> = [];
+      for (const prompt of ["first", "second"]) {
+        const before = afterEvents(harness);
+        const turn = yield* beginTurn(thread, fake, prompt);
+        yield* fake.emitAll(
+          pi.toolStart(id, "bash", { command: prompt }),
+          pi.toolUpdate(id, "bash", textResult(prompt)),
+          pi.toolEnd(id, "bash", textResult(prompt)),
+          pi.settled(),
+        );
+        yield* turn.awaitTerminal();
+        const { node, item } = yield* awaitToolEvents(harness, id, before);
+        const delta = yield* harness.awaitEventOf("command_output.delta", before);
+        assert.equal(delta.itemId, item.id);
+        assert.equal(item.nodeId, node.id);
+        itemIds.push(item.id, node.id);
+      }
+      assert.lengthOf(new Set(itemIds), 4);
+    }),
+  );
+
+  piTest(
     "routes late tool_execution_end to its originating turn during a buffered wake or newer turn",
     Effect.gen(function* () {
       const { fake, harness, thread, offers } = yield* openPi({ withOffers: true });
