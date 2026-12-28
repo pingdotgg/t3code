@@ -7226,7 +7226,8 @@ function claudeTaskListFromSteps(
   return tasks.size === 0 ? undefined : tasks;
 }
 
-// Runs with Claude's process closed. Internal and unreadable files are left alone.
+// Runs with Claude's process closed. Everything is read before anything is written, so a failed
+// read changes nothing. A file T3 cannot read as an ordinary task keeps its path and its bytes.
 const restoreClaudeTaskFiles = Effect.fnUntraced(
   function* (input: {
     readonly environment: NodeJS.ProcessEnv;
@@ -7237,31 +7238,32 @@ const restoreClaudeTaskFiles = Effect.fnUntraced(
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* claudeTaskListDirectory(input.environment, input.cwd, input.threadId);
-    const names = yield* fileSystem
-      .readDirectory(directory)
-      .pipe(Effect.orElseSucceed((): Array<string> => []));
+    const names = (yield* fileSystem.exists(directory))
+      ? yield* fileSystem.readDirectory(directory)
+      : [];
     const missing = new Map(input.tasks);
+    const removals: Array<string> = [];
+    const rewrites: Array<readonly [file: string, contents: string]> = [];
     for (const name of names) {
       if (!/^\d+\.json$/.test(name)) continue;
+      missing.delete(name.slice(0, -".json".length));
       const file = path.join(directory, name);
-      const contents = yield* fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
+      const contents = yield* fileSystem.readFileString(file);
       const task = Option.getOrUndefined(decodeClaudeTaskFile(contents));
-      if (task === undefined || task.metadata?._internal) continue;
-      const kept = input.tasks.get(task.id);
+      const fields = Option.getOrUndefined(decodeClaudeTaskFileFields(contents));
+      if (task === undefined || fields === undefined || task.metadata?._internal) continue;
       missing.delete(task.id);
+      const kept = input.tasks.get(task.id);
       if (kept === undefined) {
-        yield* fileSystem.remove(file);
+        removals.push(file);
         continue;
       }
       const status = kept.status === "running" ? "in_progress" : kept.status;
       if (task.status === status && task.subject === kept.text) continue;
-      const fields = Option.getOrUndefined(decodeClaudeTaskFileFields(contents));
-      if (fields === undefined) continue;
-      yield* fileSystem.writeFileString(
-        file,
-        encodeClaudeJson({ ...fields, subject: kept.text, status }),
-      );
+      rewrites.push([file, encodeClaudeJson({ ...fields, subject: kept.text, status })]);
     }
+    for (const file of removals) yield* fileSystem.remove(file);
+    for (const [file, contents] of rewrites) yield* fileSystem.writeFileString(file, contents);
     if (missing.size === 0) return;
     yield* fileSystem.makeDirectory(directory, { recursive: true });
     for (const [id, task] of missing) {
@@ -7275,6 +7277,8 @@ const restoreClaudeTaskFiles = Effect.fnUntraced(
           blocks: [],
           blockedBy: [],
         }),
+        // Never over a file that appeared or could not be listed.
+        { flag: "wx" },
       );
     }
   },
@@ -20201,15 +20205,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   Effect.provideService(FileSystem.FileSystem, fileSystem),
                   Effect.provideService(Path.Path, path),
                 );
-                // Kept warm, so the next task tool needs no read of the files. After a failed
-                // write the files are the only truth, so that tool reads them again.
-                yield* Ref.update(taskListsByNativeThread, (current) => {
-                  const updated = new Map(current);
-                  const key = resolveAdoptedNativeThreadId(nativeThreadId);
-                  if (written) updated.set(key, restoredTasks);
-                  else updated.delete(key);
-                  return updated;
-                });
+                // Kept warm, so the next task tool needs no read of the files. A failed restore
+                // leaves the cached list as it was, like the files it could not change.
+                if (written) {
+                  yield* Ref.update(taskListsByNativeThread, (current) =>
+                    new Map(current).set(
+                      resolveAdoptedNativeThreadId(nativeThreadId),
+                      restoredTasks,
+                    ),
+                  );
+                }
               }
               // A turn rollback without a cursor has nothing native to remove.
               if (rollbackInput.target.type === "thread_start" || resumeSessionAt !== null) {

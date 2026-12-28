@@ -8670,12 +8670,13 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
   );
 
   it.effect.each([
-    { store: "thread", refused: false, restored: true },
-    { store: "shared", refused: false, restored: false },
-    { store: "thread", refused: true, restored: false },
+    { store: "thread", refused: false, unreadable: false, restored: true },
+    { store: "shared", refused: false, unreadable: false, restored: false },
+    { store: "thread", refused: true, unreadable: false, restored: false },
+    { store: "thread", refused: false, unreadable: true, restored: false },
   ] as const)(
-    "a rewind puts the restored task list back in Claude's $store task store (refused: $refused)",
-    ({ store, refused, restored }) =>
+    "a rewind puts the restored task list back in Claude's $store task store (refused: $refused, unreadable: $unreadable)",
+    ({ store, refused, unreadable, restored }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -8700,8 +8701,22 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
             encodeJsonString({ blocks: [], blockedBy: [], ...task }),
           );
         }
+        // Claude's own bookkeeping under a number the restored list also uses.
+        const occupied = encodeJsonString({
+          id: "6",
+          subject: "Hidden",
+          status: "pending",
+          description: "Keep me",
+          blockedBy: ["1"],
+          metadata: { _internal: true },
+        });
+        yield* fs.writeFileString(`${tasksDir}/6.json`, occupied);
+        // One task that cannot be read stops the restore before it writes anything.
+        if (unreadable) yield* fs.makeDirectory(`${tasksDir}/8.json`);
         const stored = Effect.gen(function* () {
-          const names = (yield* fs.readDirectory(tasksDir)).toSorted();
+          const names = (yield* fs.readDirectory(tasksDir))
+            .filter((name) => name !== "8.json")
+            .toSorted();
           return yield* Effect.forEach(names, (name) =>
             fs.readFileString(`${tasksDir}/${name}`).pipe(
               Effect.map((contents) => {
@@ -8741,6 +8756,8 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
               steps: [
                 { id: "task-1", text: "Inspect", status: "running" },
                 { id: "task-2", text: "Implement", status: "pending" },
+                { id: "task-6", text: "Occupied", status: "pending" },
+                { id: "task-7", text: "Deleted since", status: "pending" },
               ],
             },
           }),
@@ -8749,9 +8766,22 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         assert.deepEqual(
           yield* stored,
           restored
-            ? ["1:in_progress:Look around", "2:pending:", "4:pending:"]
-            : ["1:completed:Look around", "2:in_progress:", "3:pending:", "4:pending:"],
+            ? [
+                "1:in_progress:Look around",
+                "2:pending:",
+                "4:pending:",
+                "6:pending:Keep me",
+                "7:pending:",
+              ]
+            : [
+                "1:completed:Look around",
+                "2:in_progress:",
+                "3:pending:",
+                "4:pending:",
+                "6:pending:Keep me",
+              ],
         );
+        assert.equal(yield* fs.readFileString(`${tasksDir}/6.json`), occupied);
         if (!restored) return;
 
         yield* h.startTurn("Add a task.", { nativeThreadHasTurns: true });
@@ -8771,6 +8801,8 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         assert.deepEqual(lists.at(-1), [
           { id: "task-1", text: "Inspect", status: "running" },
           { id: "task-2", text: "Implement", status: "pending" },
+          { id: "task-6", text: "Occupied", status: "pending" },
+          { id: "task-7", text: "Deleted since", status: "pending" },
           { id: "task-3", text: "Review", status: "pending" },
         ]);
       }).pipe(Effect.provide(layerAdapterTest)),
