@@ -32,6 +32,7 @@ const GENERATED_FILES = new Set([
   "deno.lock",
   "flake.lock",
   "gemfile.lock",
+  "gems.locked",
   "generated-uniwind-default-theme-variables.json",
   "generated-uniwind-theme-names.json",
   "generated-uniwind-themes.css",
