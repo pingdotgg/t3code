@@ -41,8 +41,7 @@ export function PullRequestReviewScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const route = useRoute();
-  const params = route.params as DetailRoutes["PullRequestReview"];
+  const params = useRoute().params as DetailRoutes["PullRequestReview"];
   const target = pullRequestTarget(params);
   const detailResult = useAtomValue(pullRequests.detail(target));
   const pr = AsyncResult.getOrElse(detailResult, () => null);

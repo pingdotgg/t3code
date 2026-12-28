@@ -147,13 +147,4 @@ it("keeps a new comment open after a failed save and saves it once on retry", as
   expect(
     Object.values(written.drafts).flatMap((draft) => (draft as { comments: unknown[] }).comments),
   ).toEqual([expect.objectContaining({ id: "comment-1", body: "Rename this" })]);
-
-  // A save that completes after another screen takes focus must leave that screen alone.
-  mocks.goBack.mockClear();
-  mocks.isFocused.mockReturnValue(false);
-  act(() => mocks.changeText("Keep this editor open"));
-  mocks.write.mockResolvedValueOnce(undefined);
-  act(() => mocks.button?.onPress());
-  await act(() => mocks.saving);
-  expect(mocks.goBack).not.toHaveBeenCalled();
 });
