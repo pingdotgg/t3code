@@ -127,6 +127,24 @@ export const hideCodexCliNotice = (
   [noticeKey(environmentId, instanceId)]: now + NOTICE_HIDE_MS,
 });
 
+/** Whether `provider` is signed in through a ChatGPT connection that can move to the Codex CLI now. */
+export function canSwitchToCodexCli(
+  provider: ServerProvider,
+  config: {
+    readonly settings: Pick<ServerSettings, "providerInstances">;
+    readonly managedPolicy?: ManagedPolicySummary | undefined;
+  },
+): boolean {
+  const { instanceId } = provider;
+  const instance = config.settings.providerInstances[instanceId];
+  return (
+    instance !== undefined &&
+    usesChatGptSharing(provider) &&
+    codexCliSwitch({ instanceId, instance, provider, policy: config.managedPolicy })?.kind ===
+      "ready"
+  );
+}
+
 /** Whether a thread on `provider` should point out that its connection can be switched. */
 export function showsCodexCliNotice({
   environmentId,
@@ -137,23 +155,13 @@ export function showsCodexCliNotice({
 }: {
   readonly environmentId: EnvironmentId;
   readonly provider: ServerProvider | null | undefined;
-  readonly config:
-    | {
-        readonly settings: Pick<ServerSettings, "providerInstances">;
-        readonly managedPolicy?: ManagedPolicySummary | undefined;
-      }
-    | null
-    | undefined;
+  readonly config: Parameters<typeof canSwitchToCodexCli>[1] | null | undefined;
   readonly dismissals: CodexCliNoticeDismissals;
   readonly now: number;
 }): boolean {
-  if (!provider || !config || !usesChatGptSharing(provider)) return false;
-  const { instanceId } = provider;
-  const instance = config.settings.providerInstances[instanceId];
+  if (!provider || !config) return false;
   return (
-    instance !== undefined &&
-    now >= (dismissals[noticeKey(environmentId, instanceId)] ?? 0) &&
-    codexCliSwitch({ instanceId, instance, provider, policy: config.managedPolicy })?.kind ===
-      "ready"
+    now >= (dismissals[noticeKey(environmentId, provider.instanceId)] ?? 0) &&
+    canSwitchToCodexCli(provider, config)
   );
 }

@@ -5,6 +5,7 @@ import { useGT, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
 import { startBackgroundThreadAnnouncements } from "./components/BackgroundThreadAnnouncer";
+import { startCodexCliSwitchToast } from "./components/CodexCliSwitchToast";
 import { startHostFreezeToasts } from "./components/HostFreezeToastCoordinator";
 import { startLegacyThreadMigrationToast } from "./components/LegacyThreadMigrationToast";
 import { startPermissionUpdateNotices } from "./components/PermissionUpdateNotice";
@@ -34,6 +35,7 @@ function AppNotifications({ router }: { readonly router: AppRouter }) {
       startHostFreezeToasts(m),
       startLegacyThreadMigrationToast(m),
       startPermissionUpdateNotices(router, m),
+      startCodexCliSwitchToast(router, m),
       startGuideRunNotifications(appAtomRegistry, router, m),
     ];
     if (isElectron) stop.push(startDesktopUpdateLaunchNotice(m));
