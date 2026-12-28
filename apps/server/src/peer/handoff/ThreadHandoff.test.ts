@@ -18,6 +18,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { Project } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -717,6 +718,62 @@ it.live.each([
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread moves with the review comments sent in its messages", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+      const a = yield* makeLaptop(laptopRepo, laptopTurns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      const context = {
+        version: 1 as const,
+        records: [
+          {
+            version: 1 as const,
+            contextId: ComposerContextId.make("comment"),
+            kind: "review-comment" as const,
+            label: "app.ts L1",
+            sectionId: "section",
+            sectionTitle: "Changes",
+            filePath: "app.ts",
+            startIndex: 0,
+            endIndex: 0,
+            rangeLabel: "L1",
+            text: "Please rename this to grandTotal73",
+            diff: "+export const version = 2;",
+          },
+        ],
+      };
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:comment"),
+        threadId,
+        messageId: MessageId.make("message:comment"),
+        text: "[app.ts L1](t3-context://v1/review-comment/comment) Answer only Noted.",
+        attachments: [],
+        context,
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* idle(a.orchestrator, threadId);
+      expect((yield* Ref.get(laptopTurns))[0]?.text).toContain("grandTotal73");
+
+      const handoff = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      if (handoff.state !== "departed") return yield* Effect.die("the thread did not move");
+      const there = yield* idle(b.orchestrator, handoff.threadId);
+      const [firstTurn] = yield* Ref.get(boxTurns);
+      expect.soft(firstTurn?.text).toContain("grandTotal73");
+      const moved = there.messages.find((message) => message.text.includes("Answer only Noted."));
+      expect(moved?.context).toEqual(context);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a thread moves with the conversation it shows, across forks and rewinds", () =>
