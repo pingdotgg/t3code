@@ -584,14 +584,20 @@ function latestTurnChangingLinkedFile(
     : target.kind === "file" && isAbsolutePath(target.path)
       ? paths?.fullPath
       : (paths?.relativePath ?? paths?.fullPath);
-  const folder =
-    folders.find((thread) => thread?.workingDirectory !== undefined) ??
-    folders.find((thread) => thread?.worktreePath !== null && thread?.worktreePath !== undefined) ??
-    (() => {
-      const root = threadWorkspaceRoot(threadRef);
-      return root === null ? undefined : { worktreePath: root };
-    })();
-  return path == null ? null : findLatestTurnChangingFile(checkpoints, path, folder);
+  if (path == null) return null;
+  const candidates = folders.flatMap((thread) => [
+    ...(thread?.workingDirectory === undefined ? [] : [thread]),
+    ...(thread?.worktreePath === null || thread?.worktreePath === undefined
+      ? []
+      : [{ worktreePath: thread.worktreePath }]),
+  ]);
+  const root = threadWorkspaceRoot(threadRef);
+  if (root !== null) candidates.push({ worktreePath: root });
+  for (const folder of candidates) {
+    const found = findLatestTurnChangingFile(checkpoints, path, folder);
+    if (found !== null) return found;
+  }
+  return null;
 }
 
 /**

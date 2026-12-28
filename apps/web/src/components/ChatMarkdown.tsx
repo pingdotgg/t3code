@@ -1251,11 +1251,22 @@ function useChatMarkdownState(
         : isAbsolutePath(fileLinkMeta.sourcePath)
           ? fileLinkMeta.filePath
           : (fileLinkMeta.workspaceRelativePath ?? fileLinkMeta.filePath);
-    const found = findLatestTurnChangingFile(
-      readThreadCheckpointSummaries(threadRef),
-      writtenPath,
-      folder,
-    );
+    const folders = [
+      ...(shell?.workingDirectory === undefined ? [] : [shell]),
+      ...(shell?.worktreePath === null || shell?.worktreePath === undefined
+        ? []
+        : [{ worktreePath: shell.worktreePath }]),
+      ...(folder === undefined ? [] : [folder]),
+    ];
+    let found = null;
+    for (const candidate of folders) {
+      found = findLatestTurnChangingFile(
+        readThreadCheckpointSummaries(threadRef),
+        writtenPath,
+        candidate,
+      );
+      if (found !== null) break;
+    }
     if (found === null) return null;
     return () => {
       useDiffPanelStore.getState().selectTurn(threadRef, found.summary.runId, found.path);
