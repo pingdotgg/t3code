@@ -597,14 +597,11 @@ export function decodePolicyChecksJson(
     const met = people && (check.status === "success" || check.status === "skipped");
     (met ? metPolicies : checks).push(check);
   }
-  // A watch tells failures apart by name, so two policies of one type need distinct names.
-  const nameCounts = Map.groupBy(peopleChecks, ({ check }) => check.name);
+  // A watch holds on a check by name, so a policy keeps one name whatever else is configured.
   const named = (list: PullRequestCheck[]) =>
     list.map((check) => {
-      const entry = peopleChecks.find((candidate) => candidate.check === check);
-      return entry?.id != null && (nameCounts.get(check.name)?.length ?? 0) > 1
-        ? { ...check, name: `${check.name} #${entry.id}` }
-        : check;
+      const id = peopleChecks.find((candidate) => candidate.check === check)?.id;
+      return id == null ? check : { ...check, name: `${check.name} #${id}` };
     });
   return Result.succeed({
     checks: named(checks),

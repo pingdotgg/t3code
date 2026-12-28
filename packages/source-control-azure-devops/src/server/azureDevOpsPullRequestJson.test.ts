@@ -358,7 +358,7 @@ describe("decodePolicyChecksJson", () => {
     ).toEqual(["PR validation", "Comment requirements"]);
   });
 
-  it("tells two policies of one type apart by their configuration id", () => {
+  it("names a reviewer policy by its configuration id, so the name survives a sibling policy", () => {
     const reviewers = (id: number, status: string) =>
       evaluation(
         status,
@@ -378,7 +378,7 @@ describe("decodePolicyChecksJson", () => {
       "Required reviewers #7",
       "Required reviewers #9",
     ]);
-    expect(decodeOne(reviewers(7, "rejected"))?.name).toBe("Required reviewers");
+    expect(decodeOne(reviewers(7, "rejected"))?.name).toBe("Required reviewers #7");
   });
 
   it("links a build to its results page, in the project the policy belongs to", () => {
