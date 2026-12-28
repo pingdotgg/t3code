@@ -153,6 +153,8 @@ import {
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
+  isQuietFollowup,
+  parentJoinedFollowup,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -619,8 +621,8 @@ const selectsModel = (selection: ModelSelection, provider: ServerProvider, model
     (advertisedModel(provider, model)?.slug ?? model);
 
 /**
- * The options the user saved with their default or fallback model, when a delegated task runs that
- * model. An agent's own mode is left out: a saved one must not widen what the task may do.
+ * The options the user saved with their default or fallback model, when an agent starts work on that
+ * model. An agent's own mode is left out: a saved one must not widen what that work may do.
  */
 export function savedModelOptions(
   settings: Pick<ServerSettingsValues, "defaultModelSelection" | "fallbackModelSelection">,
@@ -768,6 +770,18 @@ function delegatedTaskWork(
   return { childRun, progress, followupRuns, taskResultRun };
 }
 
+/** A peer's follow-up wakes the parent only once the parent or the user wrote into its runs. */
+function followupWakesParent(
+  child: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  task: OrchestrationV2Subagent,
+): boolean {
+  const runIds = new Set(delegatedTaskRuns(child, task.id).map((run) => run.id));
+  return parentJoinedFollowup(
+    child.messages.filter((message) => message.runId !== null && runIds.has(message.runId)),
+    task.threadId,
+  );
+}
+
 function hasPendingChildRuns(
   childProjection: Pick<OrchestrationV2ThreadProjection, "runs">,
   delegatedRun: OrchestrationV2Run | undefined,
@@ -913,23 +927,14 @@ function taskResultTransfer(
 }
 
 function pageIncludesTerminalTaskResult(input: {
-  readonly parentThreadId: ThreadId;
   readonly items: ReadonlyArray<OrchestratorMcpThreadTimelineItem>;
-  readonly task: OrchestrationV2Subagent;
+  readonly run: OrchestrationV2Run;
   readonly target: Pick<
     OrchestrationV2ThreadProjection,
-    "thread" | "runs" | "contextTransfers" | "messages" | "turnItems" | "providerTurns"
+    "thread" | "runs" | "messages" | "turnItems" | "providerTurns"
   >;
 }): boolean {
-  const transfer = taskResultTransfer(input.parentThreadId, input.target, input.task);
-  if (transfer === undefined) return false;
-  const run =
-    transfer.sourcePoint.runId === undefined
-      ? delegatedTaskRun(input.target, input.task)
-      : input.target.runs.find((run) => run.id === transfer.sourcePoint.runId);
-  if (run === undefined || !isTerminalTaskStatus(taskStatusForRun(run))) return false;
-
-  const result = subagentResultForRun(input.target, run);
+  const result = subagentResultForRun(input.target, input.run);
   if (result.messageId === null && result.turnItemId === null) return false;
 
   const onPage = (matches: (item: OrchestratorMcpThreadTimelineItem) => boolean) =>
@@ -941,7 +946,7 @@ function pageIncludesTerminalTaskResult(input: {
         !item.textTruncated,
     );
   // The result ends with the stop reason, so the page shows it only when it has both.
-  const notice = subagentStopNotice(input.target, run);
+  const notice = subagentStopNotice(input.target, input.run);
   return (
     onPage(
       (item) =>
@@ -2067,12 +2072,11 @@ const make = Effect.gen(function* () {
       shell.lineage.relationshipToParent === "subagent"
     ) {
       const target = yield* threadManagement
-        .getProjectThreadRecords(input, [
-          "runs",
-          "providerTurns",
-          "runtimeRequests",
-          "contextTransfers",
-        ])
+        .getProjectThreadRecords(
+          input,
+          ["runs", "providerTurns", "runtimeRequests", "contextTransfers"],
+          { runtimeRequestStatuses: ["pending"] },
+        )
         .pipe(Effect.mapError(threadManagementFailure));
       return { parent, target, shell, runCount: target.runs.length } as const;
     }
@@ -2215,6 +2219,8 @@ const make = Effect.gen(function* () {
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
+    /** The model can leave the catalog after its command was accepted. Only for a retry that starts no run. */
+    readonly skipAdvertisedModelCheck?: boolean;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -2313,7 +2319,11 @@ const make = Effect.gen(function* () {
       requestedModel === undefined
         ? undefined
         : modelCatalogSwitchedByOptions(provider, model, input.target?.options);
-    if (requestedModel !== undefined && optionCatalogModel === undefined) {
+    if (
+      requestedModel !== undefined &&
+      optionCatalogModel === undefined &&
+      input.skipAdvertisedModelCheck !== true
+    ) {
       yield* requireAdvertisedModel(provider, model);
     }
     const advertised = advertisedModel(provider, model);
@@ -2451,7 +2461,12 @@ const make = Effect.gen(function* () {
           "nodes",
         ],
         // Progress reads only active or undelivered tasks under the child.
-        { messageRoles: ["user"], omitSettledLeafNodes: true, omitSettledSubagents: true },
+        {
+          messageRoles: ["user"],
+          omitSettledLeafNodes: true,
+          omitSettledSubagents: true,
+          providerThreadsWithPendingBackgroundTasksOnly: true,
+        },
       )
       .pipe(Effect.mapError(threadManagementFailure));
     const { childRun, progress, followupRuns, taskResultRun } = delegatedTaskWork(
@@ -2615,7 +2630,9 @@ const make = Effect.gen(function* () {
       waitTimedOut,
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
-      endsTaskWait(result) || task.completionDelivery?.state === "disposed"
+      endsTaskWait(result) ||
+      task.completionDelivery?.state === "disposed" ||
+      (isQuietFollowup(task, childControls.thread) && !followupWakesParent(childControls, task))
         ? result
         : { ...result, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
     if (
@@ -3622,6 +3639,7 @@ const make = Effect.gen(function* () {
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
+        skipAdvertisedModelCheck: isRetryOfAcceptedDelegation,
       });
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
@@ -4052,26 +4070,16 @@ const make = Effect.gen(function* () {
                 requestKey: key,
                 index,
               });
-              const isRetryOfAcceptedCreation = yield* threadManagement.hasReceipt(commandId);
-              const committedThread = isRetryOfAcceptedCreation
-                ? yield* threadManagement
-                    .getThreadShell(threadId)
-                    .pipe(Effect.mapError(threadManagementFailure))
-                : null;
-              const target = yield* resolveTargetRechecking({
-                parent,
-                target:
-                  committedThread === null
-                    ? request.target
-                    : {
-                        ...request.target,
-                        providerInstanceId: committedThread.modelSelection.instanceId,
-                      },
-                providers,
-                cwd,
-                skipProjectEnablementFilter: isRetryOfAcceptedCreation,
-                skipAgentModeRefusal: isRetryOfAcceptedCreation,
-              });
+              const isRetryOfAcceptedCreation =
+                yield* threadManagement.hasAcceptedReceipt(commandId);
+              const target = isRetryOfAcceptedCreation
+                ? undefined
+                : yield* resolveTargetRechecking({
+                    parent,
+                    target: request.target,
+                    providers,
+                    cwd,
+                  });
               const runtimeMode = yield* resolveRuntimeMode(
                 parent.thread.runtimeMode,
                 request.runtimeMode,
@@ -4081,7 +4089,12 @@ const make = Effect.gen(function* () {
                 parent.thread.interactionMode,
                 request.interactionMode,
               );
-              yield* assertTargetEnabledForProject(parent, commandId, target);
+              if (target !== undefined) {
+                yield* assertTargetEnabledForProject(parent, commandId, target);
+              }
+              const modelSelection =
+                target?.modelSelection ??
+                (yield* loadThreadRecords(threadId, [])).thread.modelSelection;
               const title = threadTitle({
                 parentTitle: parent.thread.title,
                 prompt: request.prompt,
@@ -4111,7 +4124,7 @@ const make = Effect.gen(function* () {
                   projectId: parent.thread.projectId,
                   title,
                   ...(request.title?.trim() ? { titleRenamed: true } : {}),
-                  modelSelection: target.modelSelection,
+                  modelSelection,
                   runtimeMode,
                   interactionMode,
                   branch: parent.thread.branch,
@@ -4133,15 +4146,39 @@ const make = Effect.gen(function* () {
                     ),
                   ),
                 );
-              // A receipt can appear after target resolution; use the committed thread's selection.
-              const resolvedModelSelection = (yield* threadManagement
-                .getThreadRecords(threadId, [])
-                .pipe(Effect.mapError(threadManagementFailure))).thread.modelSelection;
               // A replayed creation that carried no prompt has no run yet.
               if (
                 initialMessage !== undefined &&
                 !created.storedEvents.some(({ event }) => event.type === "run.created")
               ) {
+                const dispatchCommandId = stableCommandId({
+                  scope,
+                  requestKey: key,
+                  operation: "dispatch-thread",
+                  index,
+                });
+                // A receipt can appear after target resolution. Start only the committed selection.
+                const resolvedModelSelection = (yield* loadThreadRecords(threadId, [])).thread
+                  .modelSelection;
+                if (!(yield* threadManagement.hasAcceptedReceipt(dispatchCommandId))) {
+                  const dispatchTarget = yield* resolveTargetRechecking({
+                    parent,
+                    // Naming the saved model would refuse an inherited one the catalog no longer lists.
+                    target: {
+                      ...request.target,
+                      providerInstanceId: resolvedModelSelection.instanceId,
+                    },
+                    providers,
+                    cwd,
+                    skipProjectEnablementFilter: true,
+                    skipAgentModeRefusal: true,
+                  });
+                  yield* resolveRuntimeMode(
+                    parent.thread.runtimeMode,
+                    request.runtimeMode,
+                    dispatchTarget,
+                  );
+                }
                 const currentParent = (yield* loadThreadRecords(scope.thread.threadId, [])).thread;
                 const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
                 yield* threadManagement
@@ -4150,12 +4187,7 @@ const make = Effect.gen(function* () {
                     type: "message.dispatch",
                     createdBy: "agent",
                     creationSource: "mcp",
-                    commandId: stableCommandId({
-                      scope,
-                      requestKey: key,
-                      operation: "dispatch-thread",
-                      index,
-                    }),
+                    commandId: dispatchCommandId,
                     threadId,
                     modelSelection: resolvedModelSelection,
                     dispatchMode: { type: "start_immediately" },
@@ -4235,8 +4267,8 @@ const make = Effect.gen(function* () {
                 title: projection.thread.title,
                 createdBy: projection.thread.createdBy,
                 creationSource: projection.thread.creationSource,
-                providerInstanceId: resolvedModelSelection.instanceId,
-                model: resolvedModelSelection.model,
+                providerInstanceId: projection.thread.modelSelection.instanceId,
+                model: projection.thread.modelSelection.model,
               } satisfies OrchestratorMcpCreatedThread;
             }),
           { concurrency: 1 },
@@ -4284,8 +4316,8 @@ const make = Effect.gen(function* () {
         [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status));
       const cursor = input.cursor ?? 0;
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
-      const unfiltered =
-        !archived &&
+      const excludeLocalSubagents = input.excludeLocalSubagents === true;
+      const canPageFromIndex =
         threadId === undefined &&
         input.includeSubagents !== false &&
         input.titleContains === undefined &&
@@ -4310,11 +4342,13 @@ const make = Effect.gen(function* () {
                 ),
               );
       const readPage = Effect.gen(function* () {
-        if (unfiltered) {
+        if (canPageFromIndex) {
           const listing = yield* threadManagement.listActiveThreadPage({
             projectId,
+            archived,
             cursor,
             limit,
+            excludeLocalSubagents,
           });
           return {
             total: listing.total,
@@ -4327,6 +4361,7 @@ const make = Effect.gen(function* () {
           threadId,
           projectId: projectId ?? undefined,
           includeSubagents: input.includeSubagents !== false,
+          excludeLocalSubagents,
           archived,
           // The index can rule out inactive threads. Shells still determine the exact status.
           liveCandidatesOnly,
@@ -4558,21 +4593,24 @@ const make = Effect.gen(function* () {
       if (parent !== undefined && scope.thread !== undefined && tasks.length > 0 && !readPastEnd) {
         for (const task of tasks) {
           const transfer = taskResultTransfer(parent.thread.id, target, task);
-          const resultRunId = transfer?.sourcePoint.runId ?? delegatedTaskRun(target, task)?.id;
-          const resultRunIds = resultRunId === undefined ? [] : [resultRunId];
+          if (transfer === undefined) continue;
+          const run =
+            transfer.sourcePoint.runId === undefined
+              ? delegatedTaskRun(target, task)
+              : target.runs.find((run) => run.id === transfer.sourcePoint.runId);
+          if (run === undefined || !isTerminalTaskStatus(taskStatusForRun(run))) continue;
           const resultRecords = yield* threadManagement
             .getThreadRecords(target.thread.id, ["messages", "turnItems"], {
               messageRoles: ["assistant"],
-              messageRunIds: resultRunIds,
-              turnItemRunIds: resultRunIds,
+              messageRunIds: [run.id],
+              turnItemRunIds: [run.id],
               turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
             })
             .pipe(Effect.mapError(threadManagementFailure));
           if (
             pageIncludesTerminalTaskResult({
-              parentThreadId: parent.thread.id,
               items,
-              task,
+              run,
               target: { ...target, ...resultRecords },
             })
           ) {
@@ -4712,7 +4750,7 @@ const make = Effect.gen(function* () {
       const taskId =
         result.run?.delegatedTaskId ??
         (target.thread.forkedFrom?.type === "node" ? target.thread.forkedFrom.nodeId : undefined);
-      const ownedTask =
+      const timedOutTask =
         result.timedOut && status !== "waiting" && parent !== undefined && taskId !== undefined
           ? (yield* loadTasks(parent.thread.id, [taskId])).find(
               (task) =>
@@ -4724,6 +4762,17 @@ const make = Effect.gen(function* () {
                 (result.run?.delegatedTaskId !== undefined || task.result === null),
             )
           : undefined;
+      const ownedTask =
+        timedOutTask !== undefined &&
+        isQuietFollowup(timedOutTask, target.thread) &&
+        !followupWakesParent(
+          yield* threadManagement
+            .getThreadRecords(input.threadId, ["runs", "messages"], { messageRoles: ["user"] })
+            .pipe(Effect.mapError(threadManagementFailure)),
+          timedOutTask,
+        )
+          ? undefined
+          : timedOutTask;
       // A child waiting on a question or approval needs an answer, not a wake.
       const childRequests = ownedTask
         ? (yield* threadManagement
@@ -4750,7 +4799,11 @@ const make = Effect.gen(function* () {
           .getThreadRecords(
             input.threadId,
             ["runs", "messages", "contextTransfers", "subagents", "providerThreads"],
-            { messageRoles: ["user"], omitSettledSubagents: true },
+            {
+              messageRoles: ["user"],
+              omitSettledSubagents: true,
+              providerThreadsWithPendingBackgroundTasksOnly: true,
+            },
           )
           .pipe(Effect.mapError(threadManagementFailure));
         const { taskResultRun } = delegatedTaskWork(child, ownedTask);

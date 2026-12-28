@@ -1,5 +1,5 @@
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..9a92caa0934343b8e33d7f1aa680e02d0dae88c8 100644
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..1aa45cf4caf821b7d50acda7b7b79e7e03bd283e 100644
 --- a/react-native.js
 +++ b/react-native.js
 @@ -1344,7 +1344,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -35,7 +35,41 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..9a92caa0934343b8e33d7f1aa680e02d
      const size = knownSize !== void 0 ? knownSize : getItemSize(ctx, id, i, data[i], useAverageSize, preferCachedSize, notifyTotalSizeWhileCachingSizes);
      if (IS_DEV && needsIndexByKey) {
        if (indexByKeyForChecking.has(id)) {
-@@ -7486,6 +7492,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -5940,15 +5946,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
+ }) {
+   const ctx = useStateContext();
+   const [containerLayoutEpoch] = useArr$(["containerLayoutEpoch"]);
++  const layoutPasses = React2__namespace.useRef(0);
+   React2__namespace.useLayoutEffect(() => {
+     if (Platform.OS === "web") {
+       sortContainerElements(ctx);
+     }
+     if (IsNewArchitecture) {
+-      const targetContainerIds = getContainerLayoutEffectScope(ctx);
+-      if (targetContainerIds !== void 0) {
+-        measureContainersInLayoutEffect(ctx, targetContainerIds);
+-      }
++      const measure = () => {
++        const targetContainerIds = getContainerLayoutEffectScope(ctx);
++        if (targetContainerIds !== void 0) {
++          measureContainersInLayoutEffect(ctx, targetContainerIds);
++        }
++      };
++      if (layoutPasses.current === 0) {
++        setTimeout(() => {
++          layoutPasses.current = 0;
++        }, 0);
++      }
++      const pass = ++layoutPasses.current;
++      // Rows far shorter than their estimate mount one per pass. A microtask restarts React's
++      // nested update count before paint; the timer keeps a layout that never settles from hanging.
++      if (pass % 8 !== 0) measure();
++      else if (pass < 256) ctx.state.scheduledWork.microtask(measure, "containerLayout");
++      else ctx.state.scheduledWork.timeout(measure, 0, "containerLayout");
+     }
+   }, [ctx, containerLayoutEpoch]);
+   return children;
+@@ -7486,6 +7506,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -46,7 +80,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..9a92caa0934343b8e33d7f1aa680e02d
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -8288,7 +8298,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8288,7 +8312,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -59,7 +93,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..9a92caa0934343b8e33d7f1aa680e02d
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..e6a9186185d96b6b619622b76cbe12ad40bd9c41 100644
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..0a818dc8bcf75a3aed18e63dbec8fed1834d2a82 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
 @@ -1323,7 +1323,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -95,7 +129,41 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e6a9186185d96b6b619622b76cbe12ad
      const size = knownSize !== void 0 ? knownSize : getItemSize(ctx, id, i, data[i], useAverageSize, preferCachedSize, notifyTotalSizeWhileCachingSizes);
      if (IS_DEV && needsIndexByKey) {
        if (indexByKeyForChecking.has(id)) {
-@@ -7465,6 +7471,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -5919,15 +5925,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
+ }) {
+   const ctx = useStateContext();
+   const [containerLayoutEpoch] = useArr$(["containerLayoutEpoch"]);
++  const layoutPasses = React2.useRef(0);
+   React2.useLayoutEffect(() => {
+     if (Platform.OS === "web") {
+       sortContainerElements(ctx);
+     }
+     if (IsNewArchitecture) {
+-      const targetContainerIds = getContainerLayoutEffectScope(ctx);
+-      if (targetContainerIds !== void 0) {
+-        measureContainersInLayoutEffect(ctx, targetContainerIds);
+-      }
++      const measure = () => {
++        const targetContainerIds = getContainerLayoutEffectScope(ctx);
++        if (targetContainerIds !== void 0) {
++          measureContainersInLayoutEffect(ctx, targetContainerIds);
++        }
++      };
++      if (layoutPasses.current === 0) {
++        setTimeout(() => {
++          layoutPasses.current = 0;
++        }, 0);
++      }
++      const pass = ++layoutPasses.current;
++      // Rows far shorter than their estimate mount one per pass. A microtask restarts React's
++      // nested update count before paint; the timer keeps a layout that never settles from hanging.
++      if (pass % 8 !== 0) measure();
++      else if (pass < 256) ctx.state.scheduledWork.microtask(measure, "containerLayout");
++      else ctx.state.scheduledWork.timeout(measure, 0, "containerLayout");
+     }
+   }, [ctx, containerLayoutEpoch]);
+   return children;
+@@ -7465,6 +7485,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -106,7 +174,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e6a9186185d96b6b619622b76cbe12ad
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -8267,7 +8277,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8267,7 +8291,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -151,10 +219,102 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..590710611f4ceb3b77d84883d2ac196a
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react.js b/react.js
-index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee5981322d28 100644
+index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..8ebbfd34bfad0e527e2cf8c930728141d3bbedc2 100644
 --- a/react.js
 +++ b/react.js
-@@ -6415,7 +6415,8 @@ function useOnLayoutSync({
+@@ -3623,6 +3623,15 @@ function getContainerLayoutBaseline(element) {
+ function setContainerLayoutBaseline(element, size) {
+   containerLayoutBaselines.set(element, size);
+ }
++// T3 patch: a read between two observer deliveries can see a size the browser never reports.
++// Re-observe when it moves the baseline, so a return to the last reported size still arrives.
++function recordContainerLayoutRead(element, size) {
++  const previous = getContainerLayoutBaseline(element);
++  setContainerLayoutBaseline(element, size);
++  if (previous !== void 0 && (Math.abs(previous.width - size.width) > 0.1 || Math.abs(previous.height - size.height) > 0.1)) {
++    reobserveSize(element);
++  }
++}
+ function measureContainerLayoutSize(element) {
+   const rect = element.getBoundingClientRect();
+   if (Math.abs(rect.width - element.offsetWidth) >= 1 || Math.abs(rect.height - element.offsetHeight) >= 1) {
+@@ -5870,7 +5879,7 @@ function measureContainersInLayoutEffect(ctx, targetContainerIds = null) {
+     if (itemKey !== void 0 && element && isContainerItemCurrent(ctx, containerId, itemKey)) {
+       const generation = (_b = ctx.state.containerItemGenerations[containerId]) != null ? _b : 0;
+       const size = measureContainerLayoutSize(element);
+-      setContainerLayoutBaseline(element, size);
++      recordContainerLayoutRead(element, size);
+       measurements.push({
+         containerId,
+         generation,
+@@ -5975,6 +5984,9 @@ function sortDOMElements(container, indexByElement) {
+       stableElements.add(elements[focusedIndex]);
+     }
+   }
++  // Moving a row that holds an end of the text selection moves that end out of the row.
++  const selection = container.ownerDocument.getSelection();
++  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection != null ? selection : {};
+   for (let targetPos = 0; targetPos < items.length; targetPos++) {
+     const element = items[targetPos][0];
+     if (!stableElements.has(element)) {
+@@ -5998,6 +6010,9 @@ function sortDOMElements(container, indexByElement) {
+   if (focused && focused !== focusRoot.activeElement && focused.isConnected) {
+     focused.focus({ preventScroll: true });
+   }
++  if (anchorNode && focusNode && selection.rangeCount === 1 && (selection.anchorNode !== anchorNode || selection.anchorOffset !== anchorOffset || selection.focusNode !== focusNode || selection.focusOffset !== focusOffset)) {
++    selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
++  }
+ }
+ function findLIS(arr) {
+   const n = arr.length;
+@@ -6041,15 +6056,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
+ }) {
+   const ctx = useStateContext();
+   const [containerLayoutEpoch] = useArr$(["containerLayoutEpoch"]);
++  const layoutPasses = React3__namespace.useRef(0);
+   React3__namespace.useLayoutEffect(() => {
+     {
+       sortContainerElements(ctx);
+     }
+     {
+-      const targetContainerIds = getContainerLayoutEffectScope(ctx);
+-      if (targetContainerIds !== void 0) {
+-        measureContainersInLayoutEffect(ctx, targetContainerIds);
+-      }
++      const measure = () => {
++        const targetContainerIds = getContainerLayoutEffectScope(ctx);
++        if (targetContainerIds !== void 0) {
++          measureContainersInLayoutEffect(ctx, targetContainerIds);
++        }
++      };
++      if (layoutPasses.current === 0) {
++        setTimeout(() => {
++          layoutPasses.current = 0;
++        }, 0);
++      }
++      const pass = ++layoutPasses.current;
++      // Rows far shorter than their estimate mount one per pass. A microtask restarts React's
++      // nested update count before paint; the timer keeps a layout that never settles from hanging.
++      if (pass % 8 !== 0) measure();
++      else if (pass < 256) ctx.state.scheduledWork.microtask(measure, "containerLayout");
++      else ctx.state.scheduledWork.timeout(measure, 0, "containerLayout");
+     }
+   }, [ctx, containerLayoutEpoch]);
+   return children;
+@@ -6402,6 +6431,12 @@ function createResizeObserver(element, callback) {
+     }
+   };
+ }
++function reobserveSize(element) {
++  if (typeof ResizeObserver === "undefined" || !callbackMap.has(element)) return;
++  const observer = getGlobalResizeObserver();
++  observer.unobserve(element);
++  observer.observe(element, { box: "border-box" });
++}
+ function useLatestRef(value) {
+   const ref = React3__namespace.useRef(value);
+   ref.current = value;
+@@ -6415,7 +6450,8 @@ function useOnLayoutSync({
    onLayoutProp,
    onLayoutChange,
    webLayoutResync,
@@ -164,7 +324,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
  }, deps) {
    const callbacks = useLatestRef({ onLayoutChange, onLayoutProp, webLayoutResync });
    const onExternalLayout = React3.useCallback(
-@@ -6448,7 +6449,7 @@ function useOnLayoutSync({
+@@ -6448,7 +6484,7 @@ function useOnLayoutSync({
        emit(toLayout(rect), true);
        prevRect = rect;
      }
@@ -173,7 +333,19 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
        var _a4, _b2, _c;
        const target = entry.target instanceof HTMLElement ? entry.target : void 0;
        const borderBoxSize = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
-@@ -6466,7 +6467,30 @@ function useOnLayoutSync({
+@@ -6458,7 +6494,10 @@ function useOnLayoutSync({
+         top: entry.contentRect.top,
+         width: borderBoxSize.inlineSize
+       } : (_a4 = target == null ? void 0 : target.getBoundingClientRect()) != null ? _a4 : entry.contentRect;
+-      const previousRect = prevRect != null ? prevRect : getContainerLayoutBaseline(element);
++      // T3 patch: layout reads move a container's baseline without going through this callback.
++      const baseline = getContainerLayoutBaseline(element);
++      const previousRect = baseline != null ? baseline : prevRect;
++      if (baseline) setContainerLayoutBaseline(element, rectObserved);
+       const didSizeChange = previousRect === void 0 || rectObserved.width !== previousRect.width || rectObserved.height !== previousRect.height;
+       prevRect = rectObserved;
+       const shouldResyncLayout = !!((_c = (_b2 = callbacks.current).webLayoutResync) == null ? void 0 : _c.call(_b2));
+@@ -6466,7 +6505,26 @@ function useOnLayoutSync({
          emit(toLayout(rectObserved), false);
        }
      });
@@ -190,11 +362,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
 +      emit(toLayout(rect), true);
 +      // The browser only reports sizes that differ from its last delivery. Re-observe so a
 +      // return to that size is still reported against the baseline this read just moved.
-+      if (typeof ResizeObserver !== "undefined" && callbackMap.has(element)) {
-+        const observer = getGlobalResizeObserver();
-+        observer.unobserve(element);
-+        observer.observe(element, { box: "border-box" });
-+      }
++      reobserveSize(element);
 +    };
 +    measureNowRef.current = measureNow;
 +    return () => {
@@ -205,7 +373,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    return webExternalScroll ? { onLayout: onExternalLayout } : {};
  }
  function toLayout(rect) {
-@@ -7842,10 +7866,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+@@ -7842,10 +7900,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
      [mapPropsRef, renderComponentRef]
    );
  }
@@ -218,7 +386,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    return /* @__PURE__ */ React3__namespace.createElement("div", { ...rest, ref }, children);
  };
  var subscribeScreenReader = () => () => {
-@@ -7922,6 +7946,16 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7922,6 +7980,16 @@ var ListComponent = typedMemo(function ListComponent2({
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
@@ -235,7 +403,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    const updateFooterSize = React3.useCallback(
      (size, afterSizeUpdate) => {
        var _a4;
-@@ -7976,7 +8010,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7976,7 +8044,7 @@ var ListComponent = typedMemo(function ListComponent2({
      },
      [horizontal, onLayoutFooter, updateFooterSize]
    );
@@ -244,7 +412,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    const renderRows = canRender && !ListEmptyComponent;
    const extentFooter = void 0;
    return /* @__PURE__ */ React3__namespace.createElement(
-@@ -8000,7 +8034,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -8000,7 +8068,7 @@ var ListComponent = typedMemo(function ListComponent2({
        style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
      },
      Platform.OS !== "web",
@@ -253,7 +421,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
      ListEmptyComponent && getComponent(ListEmptyComponent),
      shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3__namespace.createElement(AlignItemsAtEndSpacer, { horizontal }),
      (renderRows || extentFooter) && /* @__PURE__ */ React3__namespace.createElement(
-@@ -8909,7 +8943,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8909,7 +8977,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          runScrollRequest(
            pendingScroll.token,
            state.pendingScrollResolve,
@@ -267,7 +435,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
            () => isScrollToIndexReady(state.props.data.length - 1, true)
          );
        }
-@@ -9024,7 +9063,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9024,7 +9097,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -280,10 +448,102 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react.mjs b/react.mjs
-index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc533c597599 100644
+index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..c4811b17546da32f18426a7ca8927666d3413732 100644
 --- a/react.mjs
 +++ b/react.mjs
-@@ -6394,7 +6394,8 @@ function useOnLayoutSync({
+@@ -3602,6 +3602,15 @@ function getContainerLayoutBaseline(element) {
+ function setContainerLayoutBaseline(element, size) {
+   containerLayoutBaselines.set(element, size);
+ }
++// T3 patch: a read between two observer deliveries can see a size the browser never reports.
++// Re-observe when it moves the baseline, so a return to the last reported size still arrives.
++function recordContainerLayoutRead(element, size) {
++  const previous = getContainerLayoutBaseline(element);
++  setContainerLayoutBaseline(element, size);
++  if (previous !== void 0 && (Math.abs(previous.width - size.width) > 0.1 || Math.abs(previous.height - size.height) > 0.1)) {
++    reobserveSize(element);
++  }
++}
+ function measureContainerLayoutSize(element) {
+   const rect = element.getBoundingClientRect();
+   if (Math.abs(rect.width - element.offsetWidth) >= 1 || Math.abs(rect.height - element.offsetHeight) >= 1) {
+@@ -5849,7 +5858,7 @@ function measureContainersInLayoutEffect(ctx, targetContainerIds = null) {
+     if (itemKey !== void 0 && element && isContainerItemCurrent(ctx, containerId, itemKey)) {
+       const generation = (_b = ctx.state.containerItemGenerations[containerId]) != null ? _b : 0;
+       const size = measureContainerLayoutSize(element);
+-      setContainerLayoutBaseline(element, size);
++      recordContainerLayoutRead(element, size);
+       measurements.push({
+         containerId,
+         generation,
+@@ -5954,6 +5963,9 @@ function sortDOMElements(container, indexByElement) {
+       stableElements.add(elements[focusedIndex]);
+     }
+   }
++  // Moving a row that holds an end of the text selection moves that end out of the row.
++  const selection = container.ownerDocument.getSelection();
++  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection != null ? selection : {};
+   for (let targetPos = 0; targetPos < items.length; targetPos++) {
+     const element = items[targetPos][0];
+     if (!stableElements.has(element)) {
+@@ -5977,6 +5989,9 @@ function sortDOMElements(container, indexByElement) {
+   if (focused && focused !== focusRoot.activeElement && focused.isConnected) {
+     focused.focus({ preventScroll: true });
+   }
++  if (anchorNode && focusNode && selection.rangeCount === 1 && (selection.anchorNode !== anchorNode || selection.anchorOffset !== anchorOffset || selection.focusNode !== focusNode || selection.focusOffset !== focusOffset)) {
++    selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
++  }
+ }
+ function findLIS(arr) {
+   const n = arr.length;
+@@ -6020,15 +6035,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
+ }) {
+   const ctx = useStateContext();
+   const [containerLayoutEpoch] = useArr$(["containerLayoutEpoch"]);
++  const layoutPasses = React3.useRef(0);
+   React3.useLayoutEffect(() => {
+     {
+       sortContainerElements(ctx);
+     }
+     {
+-      const targetContainerIds = getContainerLayoutEffectScope(ctx);
+-      if (targetContainerIds !== void 0) {
+-        measureContainersInLayoutEffect(ctx, targetContainerIds);
+-      }
++      const measure = () => {
++        const targetContainerIds = getContainerLayoutEffectScope(ctx);
++        if (targetContainerIds !== void 0) {
++          measureContainersInLayoutEffect(ctx, targetContainerIds);
++        }
++      };
++      if (layoutPasses.current === 0) {
++        setTimeout(() => {
++          layoutPasses.current = 0;
++        }, 0);
++      }
++      const pass = ++layoutPasses.current;
++      // Rows far shorter than their estimate mount one per pass. A microtask restarts React's
++      // nested update count before paint; the timer keeps a layout that never settles from hanging.
++      if (pass % 8 !== 0) measure();
++      else if (pass < 256) ctx.state.scheduledWork.microtask(measure, "containerLayout");
++      else ctx.state.scheduledWork.timeout(measure, 0, "containerLayout");
+     }
+   }, [ctx, containerLayoutEpoch]);
+   return children;
+@@ -6381,6 +6410,12 @@ function createResizeObserver(element, callback) {
+     }
+   };
+ }
++function reobserveSize(element) {
++  if (typeof ResizeObserver === "undefined" || !callbackMap.has(element)) return;
++  const observer = getGlobalResizeObserver();
++  observer.unobserve(element);
++  observer.observe(element, { box: "border-box" });
++}
+ function useLatestRef(value) {
+   const ref = React3.useRef(value);
+   ref.current = value;
+@@ -6394,7 +6429,8 @@ function useOnLayoutSync({
    onLayoutProp,
    onLayoutChange,
    webLayoutResync,
@@ -293,7 +553,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
  }, deps) {
    const callbacks = useLatestRef({ onLayoutChange, onLayoutProp, webLayoutResync });
    const onExternalLayout = useCallback(
-@@ -6427,7 +6428,7 @@ function useOnLayoutSync({
+@@ -6427,7 +6463,7 @@ function useOnLayoutSync({
        emit(toLayout(rect), true);
        prevRect = rect;
      }
@@ -302,7 +562,19 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
        var _a4, _b2, _c;
        const target = entry.target instanceof HTMLElement ? entry.target : void 0;
        const borderBoxSize = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
-@@ -6445,7 +6446,30 @@ function useOnLayoutSync({
+@@ -6437,7 +6473,10 @@ function useOnLayoutSync({
+         top: entry.contentRect.top,
+         width: borderBoxSize.inlineSize
+       } : (_a4 = target == null ? void 0 : target.getBoundingClientRect()) != null ? _a4 : entry.contentRect;
+-      const previousRect = prevRect != null ? prevRect : getContainerLayoutBaseline(element);
++      // T3 patch: layout reads move a container's baseline without going through this callback.
++      const baseline = getContainerLayoutBaseline(element);
++      const previousRect = baseline != null ? baseline : prevRect;
++      if (baseline) setContainerLayoutBaseline(element, rectObserved);
+       const didSizeChange = previousRect === void 0 || rectObserved.width !== previousRect.width || rectObserved.height !== previousRect.height;
+       prevRect = rectObserved;
+       const shouldResyncLayout = !!((_c = (_b2 = callbacks.current).webLayoutResync) == null ? void 0 : _c.call(_b2));
+@@ -6445,7 +6484,26 @@ function useOnLayoutSync({
          emit(toLayout(rectObserved), false);
        }
      });
@@ -319,11 +591,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
 +      emit(toLayout(rect), true);
 +      // The browser only reports sizes that differ from its last delivery. Re-observe so a
 +      // return to that size is still reported against the baseline this read just moved.
-+      if (typeof ResizeObserver !== "undefined" && callbackMap.has(element)) {
-+        const observer = getGlobalResizeObserver();
-+        observer.unobserve(element);
-+        observer.observe(element, { box: "border-box" });
-+      }
++      reobserveSize(element);
 +    };
 +    measureNowRef.current = measureNow;
 +    return () => {
@@ -334,7 +602,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    return webExternalScroll ? { onLayout: onExternalLayout } : {};
  }
  function toLayout(rect) {
-@@ -7821,10 +7845,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+@@ -7821,10 +7879,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
      [mapPropsRef, renderComponentRef]
    );
  }
@@ -347,7 +615,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    return /* @__PURE__ */ React3.createElement("div", { ...rest, ref }, children);
  };
  var subscribeScreenReader = () => () => {
-@@ -7901,6 +7925,16 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7901,6 +7959,16 @@ var ListComponent = typedMemo(function ListComponent2({
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
@@ -364,7 +632,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    const updateFooterSize = useCallback(
      (size, afterSizeUpdate) => {
        var _a4;
-@@ -7955,7 +7989,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7955,7 +8023,7 @@ var ListComponent = typedMemo(function ListComponent2({
      },
      [horizontal, onLayoutFooter, updateFooterSize]
    );
@@ -373,7 +641,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    const renderRows = canRender && !ListEmptyComponent;
    const extentFooter = void 0;
    return /* @__PURE__ */ React3.createElement(
-@@ -7979,7 +8013,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7979,7 +8047,7 @@ var ListComponent = typedMemo(function ListComponent2({
        style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
      },
      Platform.OS !== "web",
@@ -382,7 +650,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
      ListEmptyComponent && getComponent(ListEmptyComponent),
      shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3.createElement(AlignItemsAtEndSpacer, { horizontal }),
      (renderRows || extentFooter) && /* @__PURE__ */ React3.createElement(
-@@ -8888,7 +8922,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8888,7 +8956,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          runScrollRequest(
            pendingScroll.token,
            state.pendingScrollResolve,
@@ -396,7 +664,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
            () => isScrollToIndexReady(state.props.data.length - 1, true)
          );
        }
-@@ -9003,7 +9042,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9003,7 +9076,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,

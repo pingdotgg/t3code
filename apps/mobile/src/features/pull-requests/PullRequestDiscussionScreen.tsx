@@ -59,8 +59,9 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
   const gt = useGT();
   const messages = useMessages();
   const insets = useSafeAreaInsets();
-  const keyboardVisible = useKeyboardState((state) => state.isVisible);
-  const bottomInset = keyboardVisible ? 8 : Math.max(insets.bottom, 12);
+  // Android reports a floating or hardware keyboard as visible at height 0, covering nothing.
+  const keyboardCoversBottom = useKeyboardState((state) => state.height > 0);
+  const bottomInset = keyboardCoversBottom ? 8 : Math.max(insets.bottom, 12);
   const activity = useEnvironmentQuery(composerPullRequests.activity(target));
   const detail = useEnvironmentQuery(composerPullRequests.detail(target));
   const permissions = usePullRequestPermissions(params, detail.data);

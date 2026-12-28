@@ -105,4 +105,13 @@ describe("settleComposerSearch", () => {
     expect(trigger).toMatchObject({ query: "Foreign can", searchQuery: "Foreign" });
     expect(items).toEqual([]);
   });
+
+  it.each([
+    ["@don\u2019t me", "Don't merge yet"],
+    ["@ada's mac", "Ada\u2019s MacBook Pro"],
+  ])("keeps %s on a name with the other kind of apostrophe", (typed, label) => {
+    const trigger = typeSequence(typed.split(" ")[0]!, typed).at(-1)!;
+    const results = [{ label }];
+    expect(settleComposerSearch({ trigger, results, isPending: false }).items).toEqual(results);
+  });
 });
