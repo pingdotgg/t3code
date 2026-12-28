@@ -1133,7 +1133,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   props.serverConfig?.environment.capabilities.fileAttachments !== undefined
                 }
                 onPickMedia={(source) =>
-                  props.onPickDraftMedia(source, nativePasteSubmit.beginImages(1))
+                  props.onPickDraftMedia(source, nativePasteSubmit.beginPick())
                 }
                 onPickFiles={props.onPickDraftFiles}
                 {...(canAddSecret

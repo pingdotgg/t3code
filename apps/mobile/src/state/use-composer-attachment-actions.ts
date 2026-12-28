@@ -54,19 +54,18 @@ export function useComposerAttachmentActions(props: {
     const retained = getComposerDraftAfterSelection(key, insertion);
     return retained.attachments.length + keptQueuedEditAttachments(edit, retained.context).length;
   };
-  const append = async (
+  const append = (
     key: string,
     operation: ComposerDraftOperationHandle,
     attachments: ReadonlyArray<DraftComposerAttachment>,
     insertion: ComposerDraftInsertion,
   ) => {
     if (operation.signal.aborted) {
-      await Promise.all(
+      return Promise.all(
         attachments.flatMap((item) =>
           item.fileUri ? [removePersistedComposerAttachmentFile(item.fileUri)] : [],
         ),
-      );
-      return 0;
+      ).then(() => 0);
     }
     const target = operation.draftKey();
     const moved = target !== key;
@@ -132,10 +131,10 @@ export function useComposerAttachmentActions(props: {
         onSettled?.(false);
         throw error;
       });
-      // The draft updates before append first awaits, so settling here swaps both in one render.
-      const appended = append(key, operation, result.attachments, insertion);
-      onSettled?.(result.error === null);
-      report(m(msg("Could not attach photo or video")), result.error, await appended);
+      const rejected = append(key, operation, result.attachments, insertion);
+      // Before any await, so the attachments replace the spinner in one render.
+      onSettled?.(result.error === null && rejected === 0);
+      report(m(msg("Could not attach photo or video")), result.error, await rejected);
     });
   };
   const onPickDraftFiles = async () => {

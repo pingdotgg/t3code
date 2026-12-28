@@ -86,6 +86,14 @@ function createPasteQueue() {
       held = null;
       return true;
     },
+    beginPick: () => {
+      pendingImages++;
+      begin(1);
+      return (success: boolean) => {
+        pendingImages--;
+        finish(1, success);
+      };
+    },
     beginImages: (count: number) => {
       pendingImages += count;
       begin(1);
