@@ -36,6 +36,16 @@ describe("userFacingLaunchErrorMessage", () => {
   const folder = "/home/private-user/.t3/scratch/note";
   const busy = Object.assign(new Error("private-query-data"), { errcode: 5 });
 
+  it("does not hide an unrelated message when a short caller id is only a substring", () => {
+    assert.equal(
+      userFacingLaunchErrorMessage({
+        cause: "The provider refused to start this thread.",
+        commandId: "a",
+      }),
+      "The provider refused to start this thread.",
+    );
+  });
+
   it.each([
     ["a launch's own short reason", "Project not found.", /^Project not found\.$/],
     [

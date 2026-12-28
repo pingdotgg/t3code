@@ -172,6 +172,26 @@ export function userFacingDispatchErrorMessage(cause: unknown): string | undefin
 
 // A uuid, an id with a prefix such as `thread:`, a drive letter, or a folder between slashes.
 const ID_OR_PATH = /[0-9a-f]{8}-[0-9a-f]{4}-|\w:[\w\\]|[/\\][\w.-]+[/\\]/i;
+const ID_TOKEN_CHARACTER = /[\p{L}\p{N}\p{M}_]/u;
+
+function containsIdToken(message: string, id: string): boolean {
+  if (id.length === 0) return false;
+
+  let offset = 0;
+  while ((offset = message.indexOf(id, offset)) !== -1) {
+    const before = message[offset - 1];
+    const after = message[offset + id.length];
+    if (
+      (before === undefined || !ID_TOKEN_CHARACTER.test(before)) &&
+      (after === undefined || !ID_TOKEN_CHARACTER.test(after))
+    ) {
+      return true;
+    }
+    offset += id.length;
+  }
+
+  return false;
+}
 
 /**
  * The deepest reason a launch failed that names no id and no server path. It checks the text, not
@@ -194,6 +214,7 @@ export function userFacingLaunchErrorMessage(error: {
   const ids = [error.commandId, error.projectId, error.threadId];
   return dispatchErrorMessages(reason).findLast(
     (message) =>
-      !ID_OR_PATH.test(message) && !ids.some((id) => id !== undefined && message.includes(id)),
+      !ID_OR_PATH.test(message) &&
+      !ids.some((id) => id !== undefined && containsIdToken(message, id)),
   );
 }
