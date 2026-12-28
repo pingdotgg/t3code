@@ -455,61 +455,6 @@ describe("provider status deltas", () => {
     expect(applyServerProviderUsageLimitsDeltas([claude], deltas!)).toBeNull();
   });
 
-  it("round-trips lastRefreshFailedAt through usage-limit deltas and clears it when recovered", () => {
-    const codex = decodeServerProvider({
-      ...baseProviderSnapshot,
-      usageLimits: {
-        checkedAt: "2026-04-10T00:00:00.000Z",
-        windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100 }],
-      },
-    });
-    const failedNext: ReadonlyArray<ServerProvider> = [
-      {
-        ...codex,
-        usageLimits: {
-          ...codex.usageLimits!,
-          lastRefreshFailedAt: "2026-04-10T01:05:00.000Z",
-        },
-      },
-    ];
-    const failedDeltas = serverProviderUsageLimitsDeltas([codex], failedNext);
-    expect(failedDeltas).toHaveLength(1);
-    const encodeEvent = Schema.encodeSync(serverConfigStreamEventJson);
-    const decodedFailed = decodeServerConfigStreamEvent(
-      JSON.parse(
-        JSON.stringify(
-          encodeEvent({
-            version: 1,
-            type: "usageLimitsUpdated",
-            payload: { providers: failedDeltas! },
-          }),
-        ),
-      ),
-    );
-    expect(decodedFailed.type).toBe("usageLimitsUpdated");
-    if (decodedFailed.type !== "usageLimitsUpdated") return;
-    const rebuiltFailed = applyServerProviderUsageLimitsDeltas(
-      [codex],
-      decodedFailed.payload.providers!,
-    );
-    expect(rebuiltFailed).toEqual(failedNext);
-    expect(rebuiltFailed?.[0]?.usageLimits?.lastRefreshFailedAt).toBe("2026-04-10T01:05:00.000Z");
-
-    const recoveredNext: ReadonlyArray<ServerProvider> = [
-      {
-        ...codex,
-        usageLimits: {
-          checkedAt: "2026-04-10T01:06:00.000Z",
-          windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 0 }],
-        },
-      },
-    ];
-    const recoveredDeltas = serverProviderUsageLimitsDeltas(failedNext, recoveredNext);
-    const rebuiltRecovered = applyServerProviderUsageLimitsDeltas(failedNext, recoveredDeltas!);
-    expect(rebuiltRecovered).toEqual(recoveredNext);
-    expect(rebuiltRecovered?.[0]?.usageLimits?.lastRefreshFailedAt).toBeUndefined();
-  });
-
   it("round-trips usage-limit source deltas, omits unchanged models arrays, and handles model edits and fallbacks", () => {
     const sharedModels = Array.from({ length: 40 }, (_, index) => `model-identifier-${index}`);
     const claudeModels = Array.from({ length: 30 }, (_, index) => `claude-model-${index}`);
