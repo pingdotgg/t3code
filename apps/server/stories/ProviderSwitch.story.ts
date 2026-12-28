@@ -185,6 +185,25 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         }),
         Story.succeed(Provider.interruptTurn),
         Story.emit(Provider.turnInterrupted(t)),
+        Story.when(Thread.setModel(t, claudeModel)),
+        Story.when(Thread.resumeQueue(t)),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, /run with Claude/, { provider: claude, model: claudeModel.model }),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.turnStarts(t, /Delete these\?\nYes$/, { provider: codex, model: codexModel.model }),
+        Story.projection(t, ({ thread }) => {
+          assert.deepEqual(thread.modelSelection, claudeModel);
+        }),
+        Story.emit(Provider.assistantMessage(t, "Deleted the branches.")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "FOLLOW-UP")),
+        Story.turnStarts(t, /Deleted the branches\.[\s\S]*FOLLOW-UP$/, {
+          provider: claude,
+          model: claudeModel.model,
+        }),
       );
     },
   );

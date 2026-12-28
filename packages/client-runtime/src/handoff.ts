@@ -37,7 +37,7 @@ export function resolvePendingHandoff(
   // A fresh session starts without the earlier conversation, so nothing is handed off to it,
   // from `/clear` until its run starts. A fresh run cancelled before starting no longer counts,
   // and a scheduled task's fresh run is a side conversation that leaves the thread's in place.
-  const latest = projection.runs.findLast((run) => run.status !== "rolled_back");
+  const latest = latestRunByOrdinal(projection.runs);
   if (
     latest?.freshContext === true &&
     latest.startedAt === null &&
@@ -53,15 +53,28 @@ export function resolvePendingHandoff(
   }
   // The handoff row is committed before the provider starts. Use its destination
   // during startup so the footer does not duplicate the committed handoff.
-  const from = projection.runs.findLast(
-    (run) =>
-      run.status !== "rolled_back" &&
-      (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
+  const from = latestRunByOrdinal(
+    projection.runs.filter(
+      (run) =>
+        run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null),
+    ),
   )?.modelSelection;
   if (from === undefined || selection == null) return null;
   return canContinueConversation(from.instanceId, selection.instanceId, providers)
     ? null
     : { from: [from], to: selection };
+}
+
+function latestRunByOrdinal<Run extends Pick<OrchestrationV2Run, "ordinal" | "status">>(
+  runs: ReadonlyArray<Run>,
+): Run | undefined {
+  return runs.reduce<Run | undefined>(
+    (latest, run) =>
+      run.status === "rolled_back" || (latest !== undefined && run.ordinal <= latest.ordinal)
+        ? latest
+        : run,
+    undefined,
+  );
 }
 
 /** Whether `to` resumes a conversation held by `from`, instead of starting its own. */

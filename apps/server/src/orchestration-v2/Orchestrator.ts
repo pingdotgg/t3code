@@ -1411,6 +1411,21 @@ function queuedRunModelSelection(
     : run.modelSelection;
 }
 
+function scheduledAnswerKeepsThreadSelection(
+  projection: Pick<OrchestrationV2ThreadProjection, "providerThreads" | "runs" | "turnItems">,
+  message: Pick<OrchestrationV2ConversationMessage, "askingProviderThreadId">,
+  run: Pick<OrchestrationV2Run, "modelSelection" | "providerThreadId">,
+): boolean {
+  const askingSession = askingScheduledSession(projection, message.askingProviderThreadId);
+  if (askingSession === undefined || run.providerThreadId !== askingSession.id) return false;
+  const askingRun = latestStartedRun(
+    projection.runs.filter((candidate) => candidate.providerThreadId === askingSession.id),
+  );
+  return (
+    askingRun !== undefined && modelSelectionsEqual(run.modelSelection, askingRun.modelSelection)
+  );
+}
+
 /** The selection the thread will be on once every queued run has started. */
 function queueTailModelSelection(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
@@ -3596,10 +3611,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         rewindStarts.set(threadId, start);
         return;
       }
-      const selectionChanged = !modelSelectionsEqual(
-        projection.thread.modelSelection,
-        queuedRun.modelSelection,
-      );
+      const selectionChanged =
+        !scheduledAnswerKeepsThreadSelection(projection, queuedMessage, queuedRun) &&
+        !modelSelectionsEqual(projection.thread.modelSelection, queuedRun.modelSelection);
       const activeProviderDiffers =
         activeProviderThread !== undefined &&
         activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId;
@@ -9201,8 +9215,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? undefined
         : projection.thread.modelSelection.instanceId === askingSession.providerInstanceId
           ? projection.thread.modelSelection
-          : projection.runs.findLast((run) => run.providerThreadId === askingSession.id)
-              ?.modelSelection;
+          : latestStartedRun(
+              projection.runs.filter((run) => run.providerThreadId === askingSession.id),
+            )?.modelSelection;
     const askingModelSelection =
       askingSelection !== undefined &&
       (yield* providerAdapters.list()).includes(askingSelection.instanceId)

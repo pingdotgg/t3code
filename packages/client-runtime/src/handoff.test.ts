@@ -1,4 +1,4 @@
-import { RunId } from "@t3tools/contracts/baseSchemas";
+import { ContextHandoffId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -91,6 +91,27 @@ describe("pending context handoff", () => {
     expect(resolvePendingHandoff(started, { instanceId: from, model: "source" }, [])?.from).toEqual(
       [{ instanceId: to, model: "first" }],
     );
+  });
+
+  it("uses the latest started run when queued runs arrive later in the array", () => {
+    const started = {
+      ...run("started", 2, to, "first"),
+      status: "starting",
+      contextHandoffId: ContextHandoffId.make("handoff"),
+      startedAt: "2026-10-11T00:01:00Z",
+    };
+    const held = {
+      ...run("held", 3, from, "source"),
+      status: "queued",
+      contextHandoffId: null,
+      startedAt: null,
+    };
+    const outOfOrder = {
+      ...projection,
+      runs: [...projection.runs, started, held],
+    } as unknown as typeof projection;
+
+    expect(resolvePendingHandoff(outOfOrder, { instanceId: to, model: "first" }, [])).toBeNull();
   });
 });
 
