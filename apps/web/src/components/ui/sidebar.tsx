@@ -274,6 +274,7 @@ function SidebarProvider({
       <SidebarMobileContext value={mobileContextValue}>
         <div
           className={cn("group/sidebar-wrapper flex min-h-svh w-full", className)}
+          data-sidebar-mobile={isMobile ? "" : undefined}
           data-sidebar-state={state}
           data-slot="sidebar-wrapper"
           style={
