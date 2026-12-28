@@ -1346,6 +1346,7 @@ it.live.each([
   "edited after its inspection",
   "behind a command its config names",
   "behind a remote it fetches missing objects from",
+  "in a submodule whose config names a command",
 ] as const)("keeps a Mix worktree whose git dependency holds local work that is %s", (kind) =>
   runCleanupTest(
     Effect.gen(function* () {
@@ -1364,7 +1365,22 @@ it.live.each([
       // A missing object would make Git run that remote's transport command.
       else if (kind === "behind a remote it fetches missing objects from")
         yield* command(dependency, ["config", "remote.origin.promisor", "true"]);
-      else if (kind === "autostashed by a paused merge") {
+      else if (kind === "in a submodule whose config names a command") {
+        // Git status recurses into the submodule and would run this as the server's user.
+        const submodule = `${dependency}/optimized/sub`;
+        yield* command(dependency, ["init", "--quiet", submodule]);
+        yield* command(submodule, ["config", "user.email", "cleanup@example.test"]);
+        yield* command(submodule, ["config", "user.name", "Cleanup test"]);
+        yield* command(submodule, ["commit", "--allow-empty", "-m", "initial"]);
+        const commit = (yield* command(submodule, ["rev-parse", "HEAD"])).stdout.trim();
+        yield* command(dependency, [
+          "update-index",
+          "--add",
+          "--cacheinfo",
+          `160000,${commit},optimized/sub`,
+        ]);
+        yield* command(submodule, ["config", "core.fsmonitor", "echo ran > ran.txt #"]);
+      } else if (kind === "autostashed by a paused merge") {
         // Status reads clean while the merge is paused; aborting it would restore the edit.
         yield* command(dependency, ["fetch", "--quiet", `file://${upstream}`, "next"]);
         yield* edit;
@@ -1405,6 +1421,7 @@ it.live.each([
       });
       expect(yield* fs.exists(dependency)).toBe(true);
       expect(yield* fs.exists(`${dependency}/ran.txt`)).toBe(false);
+      expect(yield* fs.exists(`${dependency}/optimized/sub/ran.txt`)).toBe(false);
       if (patch !== null)
         expect((yield* command(dependency, ["cat-file", "-t", patch])).stdout.trim()).toBe(
           "commit",

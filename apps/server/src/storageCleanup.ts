@@ -1387,6 +1387,24 @@ const make = Effect.gen(function* () {
         /^(?:local|worktree|command)\t/m.test(commands.stdout)
       )
         return false;
+      // Status recurses into a submodule and would run the commands its config names, which the
+      // check above does not read. Listing the index does not recurse.
+      let gitlink = false;
+      yield* git.execute({
+        operation: "StorageCleanup.fetchedClone",
+        cwd: clone,
+        args: ["ls-files", "-s"],
+        maxOutputBytes: 64 * 1024,
+        appendTruncationMarker: true,
+        keepLineCallbacksAfterTruncation: true,
+        progress: {
+          onStdoutLine: (line) =>
+            Effect.sync(() => {
+              if (line.startsWith("160000 ")) gitlink = true;
+            }),
+        },
+      });
+      if (gitlink) return false;
       if ((yield* localChangesReason(clone, rules, undefined, undefined, true)) !== null)
         return false;
       const shallow = new Set(
