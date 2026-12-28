@@ -1472,10 +1472,6 @@ const make = Effect.gen(function* () {
       readonly afterSequence: number;
     }>(1);
     let watchedSteerRunId: RunId | undefined;
-    // A restart cuts a run and continues it as a new run. Follow that chain,
-    // so a cut run is not the answer while its continuation is pending.
-    // Runs per matching event and is already covered by the waitForThread span.
-    let targetRunId = selectedRun.id;
     // Set once the wait depends on the answer to a cut run's question.
     let followsAnswers = false;
     // Work counts from the run that answers, so sends queued after it are left out.
@@ -1544,8 +1540,11 @@ const make = Effect.gen(function* () {
       const owners = yield* readRunsById(ownerIds);
       return owners.toSorted((a, b) => b.ordinal - a.ordinal)[0] ?? source;
     });
+    // A restart cuts a run and continues it as a new run. Follow that chain,
+    // so a cut run is not the answer while its continuation is pending.
+    // Runs per matching event and is already covered by the waitForThread span.
     const outcome = Effect.fnUntraced(function* (runs: ReadonlyArray<OrchestrationV2Run>) {
-      const requestedId = input.runId ?? targetRunId;
+      const requestedId = input.runId ?? anchorRun.id;
       const found = runs.find((candidate) => candidate.id === requestedId);
       if (found === undefined) {
         return yield* new ThreadManagementRunNotFoundError({
@@ -1555,19 +1554,19 @@ const make = Effect.gen(function* () {
       }
       let current = found;
       let chain = runs;
-      if (input.runId === undefined && found.status === "cancelled") {
-        current = latestUnheldRun(runs.filter((run) => run.ordinal <= found.ordinal)) ?? found;
-      } else if (found.status === "cancelled") {
-        // Send now cancels the queued run. Its message can move again if the turn
-        // declines it or ends without reading it, so follow the message on each read.
+      if (found.status === "cancelled") {
+        // Send now and a combined wake cancel the queued run. Its message can move again if the
+        // turn declines it or ends without reading it, so follow the message on each read.
         const movedTo = yield* messageRunId(found.userMessageId);
         if (movedTo != null && movedTo !== found.id) {
           chain = yield* readRunsWith([movedTo]);
           current = chain.find((run) => run.id === movedTo) ?? found;
+        } else if (input.runId === undefined) {
+          current = latestUnheldRun(runs.filter((run) => run.ordinal <= found.ordinal)) ?? found;
         }
-        anchorRun = current;
       }
-      targetRunId = current.id;
+      // Read again each time, as a queued run can move behind others when they start.
+      anchorRun = current;
       // A named wait follows only the continuations that carry on that run's own work.
       const followed = new Set([current.id]);
       const follows = (source: OrchestrationV2Run) =>
@@ -1964,7 +1963,7 @@ const make = Effect.gen(function* () {
           (stored) =>
             untilDelegatedWorkSettled ||
             stored.event.type !== "run.updated" ||
-            stored.event.payload.id === targetRunId ||
+            stored.event.payload.id === anchorRun.id ||
             (followsAnswers && stored.event.payload.userMessageId.startsWith("async-answer:")) ||
             (input.runId !== undefined &&
               stored.event.payload.userMessageId === selectedRun.userMessageId) ||
@@ -1984,7 +1983,7 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(
       Stream.merge(steerDeliverySettled),
-      Stream.mapEffect(() => readRuns(targetRunId).pipe(Effect.flatMap(evaluate))),
+      Stream.mapEffect(() => readRuns(anchorRun.id).pipe(Effect.flatMap(evaluate))),
       Stream.filter((current) => current.settled),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(Math.max(1, input.timeoutMs))),
@@ -1994,7 +1993,7 @@ const make = Effect.gen(function* () {
     // The run may have reached a terminal status while the timeout was
     // winning the race; the final projection read decides what actually
     // happened, so only a still-active run counts as timed out.
-    return settledResult(yield* readRuns(targetRunId).pipe(Effect.flatMap(evaluate)));
+    return settledResult(yield* readRuns(anchorRun.id).pipe(Effect.flatMap(evaluate)));
   });
 
   const closeAfterRun: ThreadManagementServiceShape["closeAfterRun"] = Effect.fn(
