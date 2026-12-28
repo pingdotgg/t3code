@@ -294,8 +294,37 @@ describe("resolveInitialServerAuthGateState", () => {
     await expect(
       Promise.all([resolveInitialServerAuthGateState(), resolveInitialServerAuthGateState()]),
     ).resolves.toEqual([{ status: "authenticated" }, { status: "authenticated" }]);
+    expect(testApi.calls.session).toBe(2);
     expect(testApi.calls.browserSession).toEqual([{ credential: "link-token" }]);
     expect(testWindow.location.hash).toBe("");
+  });
+
+  it("keeps the session error instead of retrying a consumed pairing link", async () => {
+    const verifying = createSignal();
+    const testApi = await installAuthApi({
+      session: () => {
+        if (testApi.calls.browserSession.length > 0) verifying.resolve();
+        return unauthenticatedSession(LOOPBACK_AUTH);
+      },
+      browserSession: () => Effect.succeed(browserSession(["orchestration:read"])),
+    });
+    const testWindow = installTestBrowser("http://localhost/pair#token=link-token");
+    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    const firstLoad = resolveInitialServerAuthGateState();
+    await verifying.promise;
+    expect(testWindow.location.hash).toBe("");
+    const secondLoad = resolveInitialServerAuthGateState();
+    await vi.runAllTimersAsync();
+    const failure = {
+      status: "requires-auth",
+      auth: LOOPBACK_AUTH,
+      errorMessage: "Timed out waiting for authenticated session after bootstrap.",
+    };
+    await expect(firstLoad).resolves.toEqual(failure);
+    await expect(secondLoad).resolves.toEqual(failure);
+    expect(testApi.calls.browserSession).toEqual([{ credential: "link-token" }]);
   });
 
   it.each([false])("keeps rejected replacement pairing open when cached=%s", async (cached) => {

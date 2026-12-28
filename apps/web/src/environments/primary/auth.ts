@@ -134,7 +134,10 @@ type ServerAuthGateState =
 
 let bootstrapPromise: Promise<ServerAuthGateState> | null = null;
 let resolvedAuthenticatedGateState: ServerAuthGateState | null = null;
-let explicitPairingRequested = false;
+let linkGate: {
+  credential: string | null;
+  readonly result: Promise<ServerAuthGateState>;
+} | null = null;
 const AUTH_SESSION_ESTABLISH_TIMEOUT_MS = 2_000;
 const AUTH_SESSION_ESTABLISH_STEP_MS = 100;
 
@@ -341,13 +344,20 @@ async function bootstrapServerAuth(urlCredential: string | null): Promise<Server
     await waitForAuthenticatedSessionAfterBootstrap();
     return { status: "authenticated" };
   } catch (error) {
-    const m = await getMessages();
-    return {
-      status: "requires-auth",
-      auth: currentSession.auth,
-      errorMessage: thrownErrorMessage(error, m) ?? m(msg("Authentication failed.")),
-    };
+    return authenticationFailure(currentSession.auth, error);
   }
+}
+
+async function authenticationFailure(
+  auth: AuthSessionState["auth"],
+  error: unknown,
+): Promise<ServerAuthGateState> {
+  const m = await getMessages();
+  return {
+    status: "requires-auth",
+    auth,
+    errorMessage: thrownErrorMessage(error, m) ?? m(msg("Authentication failed.")),
+  };
 }
 
 export async function submitServerAuthCredential(credential: string): Promise<void> {
@@ -359,60 +369,52 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
   }
 
   resolvedAuthenticatedGateState = null;
-  await exchangeBootstrapCredential(trimmedCredential);
+  await exchangeBootstrapCredential(trimmedCredential).finally(() => {
+    if (peekPairingTokenFromUrl() === trimmedCredential) stripPairingTokenFromUrl();
+  });
   await waitForAuthenticatedSessionAfterBootstrap();
   resolvedAuthenticatedGateState = { status: "authenticated" };
   bootstrapPromise = null;
-  explicitPairingRequested = false;
-  stripPairingTokenFromUrl();
+  linkGate = null;
 }
 
-async function resolvePairingGate(linkCredential: string | null): Promise<ServerAuthGateState> {
-  const currentSession = await fetchSessionState();
-  // Without a session nothing has connected yet, so a link can sign in before the app mounts
-  // instead of reloading it afterwards. The pairing page retries a failure and explains it.
-  if (linkCredential !== null && !currentSession.authenticated) {
-    const signedIn = await submitServerAuthCredential(linkCredential).then(
-      () => true,
-      () => false,
-    );
-    if (signedIn) return { status: "authenticated" };
+async function resolvePairingGate(credential: string): Promise<ServerAuthGateState> {
+  const { authenticated, auth } = await fetchSessionState();
+  // An existing connection must reload with its replacement cookie through the pairing page.
+  if (authenticated) return { status: "requires-auth", auth };
+
+  try {
+    await submitServerAuthCredential(credential);
+    return { status: "authenticated" };
+  } catch (error) {
+    return authenticationFailure(auth, error);
   }
-  return { status: "requires-auth", auth: currentSession.auth };
 }
 
-let linkGate: {
-  readonly credential: string;
-  readonly result: Promise<ServerAuthGateState>;
-} | null = null;
-
-/**
- * Route loads can overlap and a link's code works once, so they share one attempt. A refused link
- * stays remembered: the load that follows mounting must not race the pairing page's own retry.
- */
-function resolveLinkGate(credential: string): Promise<ServerAuthGateState> {
+async function resolveLinkGate(credential: string): Promise<ServerAuthGateState> {
   if (linkGate?.credential === credential) return linkGate.result;
-  const attempt = { credential, result: resolvePairingGate(credential) };
-  linkGate = attempt;
-  const forget = () => {
-    if (linkGate === attempt) linkGate = null;
-  };
-  void attempt.result.then((state) => {
-    if (state.status === "authenticated") forget();
-  }, forget);
-  return attempt.result;
+  const result = resolvePairingGate(credential);
+  linkGate = { credential, result };
+  try {
+    return await result;
+  } catch (error) {
+    if (linkGate?.result === result) linkGate = null;
+    throw error;
+  }
 }
 
 export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGateState> {
-  // Preserve explicit grant replacement across the auth-gate reload triggered by token removal.
   if (window.location.pathname.replace(/\/+$/, "") !== "/pair") {
-    explicitPairingRequested = false;
-  } else if (peekPairingTokenFromUrl()) {
-    explicitPairingRequested = true;
-  }
-  if (explicitPairingRequested) {
-    const linkCredential = peekPairingTokenFromUrl();
-    return linkCredential ? resolveLinkGate(linkCredential) : resolvePairingGate(null);
+    linkGate = null;
+  } else {
+    const credential = peekPairingTokenFromUrl();
+    if (credential) return resolveLinkGate(credential);
+    // Removing the token synchronously reloads the gate. That load needs the same result,
+    // including a verification error after the server has consumed the code.
+    if (linkGate) {
+      linkGate.credential = null;
+      return linkGate.result;
+    }
   }
 
   const urlCredential = takePairingTokenFromUrl();
@@ -456,5 +458,4 @@ export function __resetServerAuthBootstrapForTests() {
   linkGate = null;
   bootstrapPromise = null;
   resolvedAuthenticatedGateState = null;
-  explicitPairingRequested = false;
 }
