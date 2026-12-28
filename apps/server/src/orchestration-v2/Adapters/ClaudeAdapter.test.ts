@@ -4915,18 +4915,21 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       if (readBy === "started") {
         yield* h.claude.emitAndWait(F.commandLifecycle(steerUuid, "started"));
       }
-      // The first move can race task registration.
-      yield* h.claude.emitAndWait(
-        F.taskStarted({
-          taskId: "task-unread-steer-bash",
-          toolUseId,
-          description: "Slow curl",
-          isBackgrounded: false,
-          taskType: "local_bash",
-        }),
-      );
+      // The first move can race task registration. Listing the task wakes the retry, so the
+      // rows that Stop with a retry still waiting leave it unlisted.
+      if (readBy !== "none") {
+        yield* h.claude.emitAndWait(
+          F.taskStarted({
+            taskId: "task-unread-steer-bash",
+            toolUseId,
+            description: "Slow curl",
+            isBackgrounded: false,
+            taskType: "local_bash",
+          }),
+        );
+      }
       if (readBy === "assistant") {
-        yield* TestClock.adjust("1 second");
+        yield* TestClock.adjust(0);
         assert.deepEqual(moves, [toolUseId, toolUseId]);
         yield* h.claude.emitAndWait(F.assistantText("Noted.", { userMessageUuids: [steerUuid] }));
       }
@@ -8165,6 +8168,51 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.skipIf(process.getuid === undefined)(
+    "streams a running command's output from the temp folder Claude's user settings name",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-tmpdir-" });
+        const tasks = path.join(
+          home,
+          "tmp",
+          `claude-${process.getuid?.()}`,
+          "project",
+          "session-live",
+          "tasks",
+        );
+        yield* fileSystem.makeDirectory(tasks, { recursive: true });
+        yield* fileSystem.writeFileString(path.join(tasks, "task-live.output"), "step 1\n");
+        yield* fileSystem.writeFileString(
+          path.join(home, "settings.json"),
+          encodeJsonString({ env: { TMPDIR: path.join(home, "tmp") } }),
+        );
+        const h = yield* makeClaudeHarness({
+          settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath: home },
+          environment: { TMPDIR: path.join(home, "inherited") },
+        });
+        yield* h.startTurn("Build it.");
+        yield* h.claude.emitAll([
+          F.assistantToolUse({ id: "toolu_live", name: "Bash", input: { command: "make" } }),
+          F.taskStarted({
+            taskId: "task-live",
+            toolUseId: "toolu_live",
+            description: "Build",
+            isBackgrounded: false,
+            taskType: "local_bash",
+            sessionId: "session-live",
+          }),
+        ]);
+        const output = yield* h.harness.awaitEventOf("command_output.delta");
+        assert.equal(output.chunk, "step 1\n");
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provide(layerAdapterTest),
+      ),
+  );
+
   it.effect(
     "runs native compaction and keeps its context watermark separate from billed usage",
     () =>
@@ -8995,6 +9043,70 @@ describe("ClaudeAdapter rollback", () => {
       }
       const { providerThread } = yield* rollback;
       assert.equal(providerThread.nativeConversationHeadRef?.nativeId, prompt);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("rollback and fork to a finished /compact keep the compaction", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        query: { onForkSession: () => Effect.succeed({ sessionId: "forked-at-compact" }) },
+      });
+      const compactOutput = "00000000-0000-4000-8000-000000000649";
+      const echo = (output: string, uuid: string, command?: string) =>
+        F.raw({
+          type: "user",
+          message: {
+            role: "user",
+            content: `<local-command-stdout>${output}</local-command-stdout>`,
+          },
+          parent_tool_use_id: null,
+          isReplay: true,
+          uuid,
+          session_id: NATIVE_SESSION,
+          ...(command === undefined ? {} : { local_command_run: { command, args: "" } }),
+        });
+      yield* h.startTurn("Plan the work.");
+      yield* h.claude.emitAndWait(F.assistantText("Planned."));
+      yield* h.finishTurn("Planned.");
+      const planned = h.lastProviderTurn();
+      const input = yield* h.startTurn("/compact", { providerTurnOrdinal: 2 });
+      yield* h.claude.emitAll([
+        F.compactBoundary({ trigger: "manual", pre_tokens: 1500, post_tokens: 400 }),
+        // A model change during the compaction echoes its own output.
+        echo("Set model to Haiku", "00000000-0000-4000-8000-000000000650"),
+        echo("Compacted ", compactOutput, "compact"),
+        F.result({ result: "", numTurns: 0, localCommand: "compact" }),
+      ]);
+      yield* h.awaitTerminal(2);
+      const compacted = h.lastProviderTurn();
+      const turns = [
+        planned,
+        compacted,
+        { ...compacted, id: ProviderTurnId.make("next"), ordinal: 3 },
+      ];
+      const message = { ...input.message, role: "user" as const };
+
+      const { providerThread } = yield* h.runtime.rollbackThread({
+        providerThread: h.lastProviderThread(),
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("cp-compact"),
+          appRunOrdinal: 2,
+          providerTurn: compacted,
+          message,
+        },
+        providerThreadTurns: turns,
+      });
+      assert.equal(providerThread.nativeConversationHeadRef?.nativeId, compactOutput);
+
+      yield* h.runtime.forkThread({
+        sourceProviderThread: h.lastProviderThread(),
+        sourceProviderTurns: turns,
+        providerTurnId: compacted.id,
+        targetThreadId: ThreadId.make("thread-claude-fork-at-compact"),
+        message,
+      });
+      assert.equal(h.claude.forkCalls()[0]?.options.upToMessageId, compactOutput);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
