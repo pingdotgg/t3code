@@ -13,6 +13,7 @@ import {
   usePreviewPanelInlineSize,
 } from "~/hooks/usePreviewPanelInlineSize";
 import { RESIZABLE_WIDTH_PROPERTY } from "~/hooks/useResizableWidth";
+import { useViewportSize } from "~/hooks/useViewportSize";
 import { canReturnFocusTo, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { cn } from "~/lib/utils";
 
@@ -32,7 +33,8 @@ interface PreviewPanelShellProps {
   restoreFocusOnUnmount?: (origin: HTMLElement | null) => HTMLElement | null;
   /** Use a distinct key per surface to keep remembered widths independent. */
   widthStorageKey?: string;
-  defaultWidth?: number;
+  /** Share of the window the panel takes until a width is saved. */
+  defaultWidthFraction?: number;
   onMouseDown?: MouseEventHandler<HTMLDivElement>;
   onMouseUp?: MouseEventHandler<HTMLDivElement>;
   children: ReactNode;
@@ -47,10 +49,15 @@ export function PreviewPanelShell(props: PreviewPanelShellProps) {
 }
 
 function ResizablePreviewPanelShell(props: PreviewPanelShellProps) {
+  const { width: windowWidth } = useViewportSize();
+  const { defaultWidthFraction } = props;
   const inlineSize = usePreviewPanelInlineSize({
     enabled: props.mode === "inline" && !props.maximized,
     widthStorageKey: props.widthStorageKey,
-    defaultWidth: props.defaultWidth,
+    defaultWidth:
+      defaultWidthFraction === undefined
+        ? undefined
+        : Math.floor(windowWidth * defaultWidthFraction),
   });
   return <PreviewPanelShellFrame {...props} inlineSize={inlineSize} />;
 }

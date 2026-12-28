@@ -912,7 +912,7 @@ export function IssuesPage() {
             keybindings={keybindings}
             getShortcutContext={getShortcutContext}
             widthStorageKey="t3code:issue-panel-width"
-            defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2)}
+            defaultWidthFraction={0.5}
             surfaces={presence.value?.surfaces ?? []}
             environmentId={panelEnvironmentId}
             activeSurfaceId={renderedSurface.id}

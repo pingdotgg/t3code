@@ -59,7 +59,7 @@ describe("PreviewPanelShell resize", () => {
       <div style={{ width: 1000 }}>
         <PreviewPanelShell
           mode="inline"
-          defaultWidth={400}
+          defaultWidthFraction={0.4}
           widthStorageKey={storageKey}
           open={open}
         >
@@ -108,7 +108,7 @@ describe("PreviewPanelShell resize", () => {
     const clientWidthSpy = vi.spyOn(Element.prototype, "clientWidth", "get");
     const panel = (rowWidth: number) => (
       <div style={{ width: rowWidth }}>
-        <PreviewPanelShell mode="inline" defaultWidth={600} widthStorageKey={storageKey} open>
+        <PreviewPanelShell mode="inline" widthStorageKey={storageKey} open>
           <div role="region" aria-label="Clamped panel" />
         </PreviewPanelShell>
       </div>

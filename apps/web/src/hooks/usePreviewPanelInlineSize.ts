@@ -32,9 +32,10 @@ export function usePreviewPanelInlineSize(
     getPreviewPanelMaxWidth(typeof window === "undefined" ? 1280 : window.innerWidth),
   );
   const [comfortableWidth, setComfortableWidth] = useState(Infinity);
-  // A default that follows the window may shrink with it, but not grow.
-  const nextDefaultWidth = options.defaultWidth ?? PREVIEW_PANEL_DEFAULT_WIDTH;
-  const [defaultWidth, setDefaultWidth] = useState(nextDefaultWidth);
+  // A default that follows the window may shrink with it down to the fixed one, but not grow.
+  const windowDefaultWidth = options.defaultWidth ?? PREVIEW_PANEL_DEFAULT_WIDTH;
+  const [defaultWidth, setDefaultWidth] = useState(windowDefaultWidth);
+  const nextDefaultWidth = Math.max(windowDefaultWidth, PREVIEW_PANEL_DEFAULT_WIDTH);
   if (nextDefaultWidth < defaultWidth) setDefaultWidth(nextDefaultWidth);
   const { width, keepWidth, handlers } = useResizableWidth({
     storageKey: options.widthStorageKey ?? PREVIEW_PANEL_WIDTH_STORAGE_KEY,
