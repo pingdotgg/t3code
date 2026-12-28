@@ -295,7 +295,9 @@ const projectFaviconAsset = Effect.fn("AssetAccess.projectFaviconAsset")(functio
     return { kind: "file", path: filePath } satisfies ResolvedAsset;
   }
   const fileSystem = yield* FileSystem.FileSystem;
-  const bytes = yield* WorkspacePaths.projectFileProbe(owner, fileSystem.readFile(filePath)).pipe(
+  const bytes = yield* WorkspacePaths.projectFileProbe(owner, fileSystem.readFile(filePath), {
+    issued: true,
+  }).pipe(
     Effect.tapError((cause) =>
       Effect.logError("Failed to read project icon image.", { filePath, cause }),
     ),
@@ -1081,6 +1083,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
         workspaceRoot: claims.workspaceRoot,
         relativePath: claims.relativePath,
       }),
+      { issued: true },
     ).pipe(Effect.orElseSucceed(() => null));
     return faviconPath ? yield* projectFaviconAsset(faviconPath, claims.workspaceRoot) : null;
   }
@@ -1089,6 +1092,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
     const faviconPath = yield* WorkspacePaths.projectFileProbe(
       claims.filePath,
       resolveCanonicalFile(claims.filePath),
+      { issued: true },
     ).pipe(
       Effect.tapError((cause) =>
         Effect.logError("Failed to resolve canonical asset path.", {

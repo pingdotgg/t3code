@@ -1,6 +1,7 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -124,26 +125,12 @@ export class WorkspacePaths extends Context.Service<
   }
 >()("t3/workspace/WorkspacePaths") {}
 
-// A started file call can't be cancelled: in a folder that stopped answering it holds one of libuv's
-// 4 threads until the OS returns. Icon lookups and folder scans together leave one thread free.
-const FOLDER_CALLS = 3;
-const folderPermits = Semaphore.makeUnsafe(FOLDER_CALLS);
-const folderCalls = new Set<{ readonly startedAt: number }>();
-export const folderCall = Effect.fnUntraced(
-  function* <A, E, R>(call: Effect.Effect<A, E, R>) {
-    const entry = { startedAt: yield* Clock.currentTimeMillis };
-    folderCalls.add(entry);
-    return yield* call.pipe(Effect.ensuring(Effect.sync(() => folderCalls.delete(entry))));
-  },
-  Effect.uninterruptible,
-  folderPermits.withPermit,
-);
-
 const PROJECT_FILE_TIMEOUT_MS = 10_000;
-// A project runs one at a time, failing only its own calls while one is overdue. Two projects at once
-// leave a thread for WorkspaceFolders, because turns wait for its scans. The limit counts from when a
-// call starts.
-const PROJECT_FILE_CALLS = 2;
+// A started file call can't be cancelled: in a folder that stopped answering it holds one of libuv's
+// 4 threads until the OS returns. So a project runs one at a time, failing only its own calls while
+// one is overdue, and all projects together leave a thread free. The limit counts from a call's start.
+// WorkspaceFolders limits its scans apart from this, because turns wait for those.
+const PROJECT_FILE_CALLS = 3;
 const projectFilePermits = Semaphore.makeUnsafe(PROJECT_FILE_CALLS);
 interface ProjectFileLane {
   readonly permit: Semaphore.Semaphore;
@@ -151,12 +138,18 @@ interface ProjectFileLane {
   startedAt: number | undefined;
 }
 const projectFileLanes = new Map<string, ProjectFileLane>();
+const permitHolders = new Set<ProjectFileLane>();
 
-/** `owner` is the project root, or the file itself when it lies outside the project. */
+/**
+ * `owner` is the project root, or the file itself when it lies outside the project. An `issued`
+ * icon URL skips the limit across projects, so stalled ones cannot take down icons already shown.
+ */
 export const projectFileProbe = Effect.fnUntraced(function* <A, E, R>(
   owner: string,
   call: Effect.Effect<A, E, R>,
+  options?: { readonly issued: boolean },
 ) {
+  const limited = options?.issued !== true;
   const timedOut = PlatformError.systemError({
     _tag: "TimedOut",
     module: "FileSystem",
@@ -165,14 +158,8 @@ export const projectFileProbe = Effect.fnUntraced(function* <A, E, R>(
   // A waiting call has no chance once every call ahead of it is overdue.
   const blockedSince = (lane: ProjectFileLane, now: number) => {
     if (lane.startedAt !== undefined) return lane.startedAt;
-    const projects = Array.from(projectFileLanes.values()).flatMap(
-      (other) => other.startedAt ?? [],
-    );
-    const all = Array.from(folderCalls, (other) => other.startedAt);
-    return Math.min(
-      projects.length < PROJECT_FILE_CALLS ? now : Math.max(...projects),
-      all.length < FOLDER_CALLS ? now : Math.max(...all),
-    );
+    if (!limited || permitHolders.size < PROJECT_FILE_CALLS) return now;
+    return Math.max(...Array.from(permitHolders, (holder) => holder.startedAt ?? now));
   };
   const overdue = Effect.fnUntraced(function* (lane: ProjectFileLane) {
     while (true) {
@@ -185,6 +172,7 @@ export const projectFileProbe = Effect.fnUntraced(function* <A, E, R>(
   const held = Effect.fnUntraced(
     function* (lane: ProjectFileLane) {
       lane.startedAt = yield* Clock.currentTimeMillis;
+      if (limited) permitHolders.add(lane);
       return yield* call;
     },
     (effect, lane) =>
@@ -192,11 +180,11 @@ export const projectFileProbe = Effect.fnUntraced(function* <A, E, R>(
         Effect.ensuring(
           Effect.sync(() => {
             lane.startedAt = undefined;
+            permitHolders.delete(lane);
           }),
         ),
         Effect.uninterruptible,
-        folderCall,
-        projectFilePermits.withPermit,
+        limited ? projectFilePermits.withPermit : Function.identity,
         lane.permit.withPermit,
       ),
   );

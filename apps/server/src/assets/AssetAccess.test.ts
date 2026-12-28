@@ -1580,49 +1580,48 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps serving other projects' icons while one project's folder is stalled", () =>
+  it.effect("keeps serving other projects' icons while projects' folders are stalled", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
-      const stalled = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-stalled-" });
       const healthy = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-healthy-" });
       const favicon = path.join(healthy, "favicon.svg");
       yield* fileSystem.writeFileString(favicon, "<svg/>");
-      const canonicalFavicon = yield* fileSystem.realPath(favicon);
+      const served = { kind: "file", path: yield* fileSystem.realPath(favicon) };
       const issue = (cwd: string) => issueAssetUrl({ resource: { _tag: "project-favicon", cwd } });
       const issued = yield* issue(healthy);
       const [token, fileName] = issued.relativeUrl
         .slice(`${ASSET_ROUTE_PREFIX}/`.length)
         .split("/");
 
-      const started = yield* Deferred.make<void>();
       const answered = yield* Deferred.make<void>();
       yield* Effect.addFinalizer(() => Deferred.succeed(answered, undefined));
-      let stalledCalls = 0;
-      yield* Effect.gen(function* () {
-        const clients = yield* Effect.forEach([1, 2, 3, 4], () =>
-          issue(stalled).pipe(Effect.flip, Effect.forkChild),
+      const stalledCalls: Array<string> = [];
+      // Two clients ask for each stalled project's icon until both give up.
+      const stall = Effect.fnUntraced(function* (roots: ReadonlyArray<string>) {
+        const clients = yield* Effect.forEach([...roots, ...roots], (root) =>
+          issue(root).pipe(Effect.flip, Effect.forkChild),
         );
-        yield* Deferred.await(started);
         yield* TestClock.adjust("10 seconds");
         for (const client of clients) {
           expect((yield* Fiber.join(client))._tag).toBe("AssetWorkspaceRootNormalizationError");
         }
-
-        expect(yield* resolveAsset(token!, fileName!)).toEqual({
-          kind: "file",
-          path: canonicalFavicon,
-        });
+      });
+      yield* Effect.gen(function* () {
+        yield* stall(["/stalled/a", "/stalled/b"]);
+        expect(yield* resolveAsset(token!, fileName!)).toEqual(served);
         expect((yield* issue(healthy)).sourcePath).toBe("favicon.svg");
-        expect(stalledCalls).toBe(1);
+
+        yield* stall(["/stalled/c"]);
+        expect(yield* resolveAsset(token!, fileName!)).toEqual(served);
+        expect(stalledCalls).toEqual(["/stalled/a", "/stalled/b", "/stalled/c"]);
       }).pipe(
         Effect.provideService(WorkspacePaths.WorkspacePaths, {
           ...workspacePaths,
           normalizeWorkspaceRoot: (root, options) =>
-            root === stalled
-              ? Effect.sync(() => (stalledCalls += 1)).pipe(
-                  Effect.andThen(Deferred.succeed(started, undefined)),
+            root.startsWith("/stalled/")
+              ? Effect.sync(() => stalledCalls.push(root)).pipe(
                   Effect.andThen(Deferred.await(answered)),
                   Effect.as(root),
                 )
