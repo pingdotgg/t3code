@@ -2158,7 +2158,14 @@ describe("UsageService", () => {
               yield* setClaude({ ...claude, enabled: false, usageAccess: "allowed" });
               yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 17)));
             }).pipe(Effect.orDie);
-          const transcripts = yield* watchTranscripts();
+          const reading = Promise.withResolvers<void>();
+          const resume = Promise.withResolvers<void>();
+          let readingFiles = 0;
+          const transcripts = yield* watchTranscripts(async (name) => {
+            if (!name.startsWith("queued-")) return;
+            if (++readingFiles === 2) reading.resolve();
+            await resume.promise;
+          });
           const inFlightDisabled = yield* service.readSummary(WINDOW);
           assert.deepStrictEqual(transcripts.opened, []);
           assert.strictEqual(totalOutputTokens(inFlightDisabled), 5);
@@ -2202,6 +2209,27 @@ describe("UsageService", () => {
           });
           assert.strictEqual(totalOutputTokens(inFlightRevokedProvisional), 0);
           assert.isFalse(hasClaudeSource(inFlightRevokedProvisional));
+
+          // Revoke after both readers start. No queued transcript may open afterward.
+          yield* setClaude({ ...claude, enabled: true, usageAccess: "allowed" });
+          for (let i = 0; i < 3; i++) {
+            yield* Effect.promise(() =>
+              NodeFSP.writeFile(
+                NodePath.join(NodePath.dirname(transcript), "queued-" + i + ".jsonl"),
+                claudeLine(10 + i, 2),
+              ),
+            );
+          }
+          const pending = yield* Effect.forkChild(restarted.readSummary(WINDOW));
+          yield* Effect.promise(() => reading.promise);
+          const opened = transcripts.opened.length;
+          yield* setClaude({ ...claude, enabled: true, usageAccess: "denied" });
+          resume.resolve();
+          assert.strictEqual(totalOutputTokens(yield* Fiber.join(pending)), 0);
+          assert.strictEqual(transcripts.opened.length, opened);
+          for (const file of transcripts.opened) {
+            if (file.name.startsWith("queued-")) assert.strictEqual(file.reads, 1);
+          }
         }).pipe(Effect.scoped, Effect.provide(Layer.merge(baseLayer, wrappedFs)));
       }),
   );
@@ -2219,8 +2247,14 @@ describe("UsageService", () => {
           await NodeFSP.writeFile(
             NodePath.join(sessionsDir, "r1.jsonl"),
             [
-              encodeUnknownJsonString({ type: "session_meta", payload: { id: "codex-shared" } }),
-              encodeUnknownJsonString({ type: "turn_context", payload: { model: "gpt-6-astra" } }),
+              encodeUnknownJsonString({
+                type: "session_meta",
+                payload: { id: "codex-shared", model_provider: "openai" },
+              }),
+              encodeUnknownJsonString({
+                type: "turn_context",
+                payload: { model: "gpt-6-astra", turn_id: "shared-turn" },
+              }),
               encodeUnknownJsonString({
                 type: "event_msg",
                 timestamp: "2026-08-01T10:00:00Z",
@@ -2304,7 +2338,22 @@ describe("UsageService", () => {
                 },
               }),
             );
-          const service = yield* UsageService.make;
+          let revokeDuringLookup = false;
+          const history = yield* CodexUsageHistory.CodexUsageHistory;
+          const service = yield* UsageService.make.pipe(
+            Effect.provideService(CodexUsageHistory.CodexUsageHistory, {
+              resolve: (requests) =>
+                history
+                  .resolve(requests)
+                  .pipe(
+                    Effect.tap(() =>
+                      revokeDuringLookup
+                        ? setPair(codexA, { ...codexB, usageAccess: "denied" }).pipe(Effect.orDie)
+                        : Effect.void,
+                    ),
+                  ),
+            }),
+          );
           assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 70);
 
           // Revoking B mid-scan drops B's cached and fresh receipts while keeping active A and shared sessions.
@@ -2359,9 +2408,9 @@ describe("UsageService", () => {
           assert.strictEqual(bothWithBadLink.sources[0]?.status, "partial");
           yield* TestClock.adjust("2 minutes");
           const scanAtMs = yield* Clock.currentTimeMillis;
-          onSampleBExists = () =>
-            setPair(codexA, { ...codexB, usageAccess: "denied" }).pipe(Effect.orDie);
+          revokeDuringLookup = true;
           const afterRevokingBadRoot = yield* service.readSummary(WINDOW);
+          revokeDuringLookup = false;
           assert.strictEqual(totalOutputTokens(afterRevokingBadRoot), 30);
           assert.strictEqual(afterRevokingBadRoot.sources.length, 1);
           assert.strictEqual(afterRevokingBadRoot.sources[0]?.status, "ok");

@@ -37,6 +37,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -1686,7 +1687,7 @@ export const make = Effect.gen(function* () {
     format: TranscriptUsageFormat<unknown>,
     scan: {
       readonly reads: Set<Promise<unknown>>;
-      readonly signal: AbortSignal;
+      readonly signalFor: (path: string) => AbortSignal;
       readonly claude: Map<string, UsageRecord>;
     },
   ): Effect.fn.Return<{
@@ -1725,7 +1726,9 @@ export const make = Effect.gen(function* () {
     // Fold content blocks and share copies here, so the records of a finished read stay small
     // while the rest of the directory is read.
     const read = async () => {
-      const reading = readTranscriptRecords(filePath, format, resumeFrom, { signal: scan.signal });
+      const reading = readTranscriptRecords(filePath, format, resumeFrom, {
+        signal: scan.signalFor(filePath),
+      });
       scan.reads.add(reading);
       const result = await reading;
       scan.reads.delete(reading);
@@ -1841,6 +1844,8 @@ export const make = Effect.gen(function* () {
     readonly volumeId: string;
     readonly transcriptDirs?: readonly string[];
     readonly rootOwners?: ReadonlyMap<string, ReadonlySet<ProviderInstanceId>>;
+    readonly unreadPaths?: readonly string[];
+    readonly missingPrimary?: string;
     readonly physicalSourceId?: string;
     readonly hostId?: string;
     readonly status?: UsageSource["status"];
@@ -1919,6 +1924,7 @@ export const make = Effect.gen(function* () {
     }
     yield* scanLock.takeScoped(1);
     // Access may have changed while this directory waited for another scan.
+    const changes = yield* settingsService.subscribeChanges;
     const beforeWalk = yield* readRootAccess(source);
     const rootsToScan = presentRoots
       .filter(({ root }) => beforeWalk.activeRoots.includes(root))
@@ -1933,6 +1939,23 @@ export const make = Effect.gen(function* () {
       Effect.forEach(reads, (read) => Effect.promise(() => read), { discard: true }),
     );
     const signal = yield* Effect.abortSignal;
+    // A shared home can keep scanning other accounts when one owner loses access.
+    const roots = rootsToScan.map((root) => {
+      const controller = new AbortController();
+      return {
+        root,
+        owners: [...(source.rootOwners.get(root) ?? [])],
+        controller,
+        signal: AbortSignal.any([signal, controller.signal]),
+      };
+    });
+    yield* Stream.runForEach(changes, (current) =>
+      Effect.sync(() => {
+        for (const { owners, controller } of roots) {
+          if (!owners.some((id) => isAllowedEnabledInstance(current, id))) controller.abort();
+        }
+      }),
+    ).pipe(Effect.forkScoped);
     const { files, walked, failedFilePaths } = yield* Effect.promise(() =>
       listTranscriptFiles(
         rootsToScan,
@@ -1940,7 +1963,12 @@ export const make = Effect.gen(function* () {
         fileName === undefined ? undefined : { fileName },
       ),
     );
-    const scan = { reads, signal, claude: new Map<string, UsageRecord>() };
+    const scan = {
+      reads,
+      signalFor: (filePath: string) =>
+        roots.find(({ root }) => isWithinDirectory(filePath, root))?.signal ?? AbortSignal.abort(),
+      claude: new Map<string, UsageRecord>(),
+    };
     const results = yield* Effect.forEach(
       files,
       (file) =>
@@ -2032,17 +2060,22 @@ export const make = Effect.gen(function* () {
     }
     const isAllowedFile = (filePath: string) =>
       allowedRoots.some((root) => isWithinDirectory(filePath, root));
-    const unread =
-      failedFilePaths.filter(isAllowedFile).length +
-      results.filter((file) => file.failed && isAllowedFile(file.path)).length;
+    const unreadPaths = failedFilePaths.filter(isActiveFile);
+    for (const file of read) {
+      if (file.failed) unreadPaths.push(file.path);
+    }
     // The first root holds active transcripts; without it, other roots alone are not complete.
     const primaryMissing = rootPresence[0]?.exists === false;
-    if (unread === 0 && !primaryMissing) {
-      if (activeRoots.length === source.transcriptDirs.length) {
+    if (!primaryMissing) {
+      const completeRoots = activeRoots.filter(
+        (root) => !unreadPaths.some((filePath) => isWithinDirectory(filePath, root)),
+      );
+      if (completeRoots.length === transcriptDirs.length) {
         cover(source, windowStartMs);
         recordFullScan(source, windowStartMs, yield* Clock.currentTimeMillis);
       }
-      if (activeRoots.length > 0) recordSourceScan(source, windowStartMs, scannedAtMs, activeRoots);
+      if (completeRoots.length > 0)
+        recordSourceScan(source, windowStartMs, scannedAtMs, completeRoots);
     }
     yield* Effect.annotateCurrentSpan({
       "usage.files": files.length,
@@ -2054,17 +2087,8 @@ export const make = Effect.gen(function* () {
         allowedRoots.length === source.transcriptDirs.length
           ? walked
           : walked.filter(isAllowedFile),
-      ...(unread > 0
-        ? {
-            status: "partial",
-            message: `${unread} transcript path(s) could not be read; usage may be incomplete.`,
-          }
-        : primaryMissing && allowedRoots.includes(source.transcriptDirs[0]!)
-          ? {
-              status: "partial",
-              message: "Active transcript directory is missing; usage may be incomplete.",
-            }
-          : {}),
+      unreadPaths,
+      ...(primaryMissing ? { missingPrimary: transcriptDirs[0]! } : {}),
     });
   }, Effect.scoped);
 
@@ -2853,7 +2877,13 @@ export const make = Effect.gen(function* () {
           continue;
         }
         const isAllowed = withinDirs(allowedRoots);
-        nextDirs.push({ ...scannedDir, transcriptDirs: allowedRoots });
+        nextDirs.push({
+          ...scannedDir,
+          transcriptDirs: allowedRoots,
+          ...(scannedDir.unreadPaths === undefined
+            ? {}
+            : { unreadPaths: scannedDir.unreadPaths.filter(isAllowed) }),
+        });
         nextFilesByDir.push(dirFiles.filter((file) => isAllowed(file.path)));
       }
       publishDirs = nextDirs;
@@ -2955,6 +2985,9 @@ export const make = Effect.gen(function* () {
         files,
         status,
         message,
+        unreadPaths,
+        missingPrimary,
+        transcriptDirs,
         refreshing,
         hostId: sourceHostId,
         scannedAtMs,
@@ -3063,8 +3096,17 @@ export const make = Effect.gen(function* () {
         if (provider === "claude") previousClaude = records;
       }
 
+      const unread = unreadPaths?.length ?? 0;
+      const warning =
+        unread > 0
+          ? `${unread} transcript path(s) could not be read; usage may be incomplete.`
+          : missingPrimary !== undefined && transcriptDirs?.includes(missingPrimary)
+            ? "Active transcript directory is missing; usage may be incomplete."
+            : undefined;
       const sourceMessage =
-        message ?? (files === null ? "No transcript directory on this environment." : null);
+        warning ??
+        message ??
+        (files === null ? "No transcript directory on this environment." : null);
       sources.push({
         ...(scannedAtMs === undefined ? {} : { scannedAtMs }),
         fingerprint: {
@@ -3077,7 +3119,7 @@ export const make = Effect.gen(function* () {
         status:
           files === null && scannedFiles === 0
             ? "missing"
-            : malformedRecords > 0
+            : malformedRecords > 0 || warning !== undefined
               ? status === undefined || status === "ok"
                 ? "partial"
                 : status

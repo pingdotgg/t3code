@@ -366,8 +366,10 @@ async function readZstdFrames(
 async function* readZstdFrame(
   handle: NodeFSP.FileHandle,
   frame: ZstdFrame,
+  signal?: AbortSignal,
 ): AsyncGenerator<Buffer> {
   for (let position = frame.start; position < frame.end;) {
+    signal?.throwIfAborted();
     const buffer = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, frame.end - position));
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
     // The file can shrink between the walk and this read.
@@ -390,7 +392,7 @@ async function decodeZstdChunks(
 ): Promise<void> {
   for (const frame of await readZstdFrames(handle, size, signal)) {
     await NodeStreamPromises.pipeline(
-      readZstdFrame(handle, frame),
+      readZstdFrame(handle, frame, signal),
       NodeZlib.createZstdDecompress(),
       async (chunks: AsyncIterable<Buffer>) => {
         for await (const chunk of chunks) onChunk(chunk);
@@ -400,9 +402,14 @@ async function decodeZstdChunks(
 }
 
 /** Reuses one buffer, so a chunk is only valid until the next one is requested. */
-async function* readChunks(handle: NodeFSP.FileHandle, start: number): AsyncGenerator<Buffer> {
+async function* readChunks(
+  handle: NodeFSP.FileHandle,
+  start: number,
+  signal?: AbortSignal,
+): AsyncGenerator<Buffer> {
   const buffer = Buffer.allocUnsafe(READ_CHUNK_BYTES);
   for (let position = start; ;) {
+    signal?.throwIfAborted();
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
     if (bytesRead === 0) return;
     position += bytesRead;
@@ -522,6 +529,7 @@ export async function readTranscriptRecords<State>(
     const { decodeState, encodeState, mightCarryUsage, selectPath } = formatHelpersFor(format);
     let state = codec === undefined ? (undefined as State) : codec.initial();
     const stats = await handle.stat({ bigint: true });
+    signal?.throwIfAborted();
     const fileId = `${stats.dev}:${stats.ino}`;
     let resumed = false;
     let start = 0;
@@ -620,9 +628,10 @@ export async function readTranscriptRecords<State>(
     if (compressed) {
       await decodeZstdChunks(handle, Number(stats.size), consume, signal);
     } else {
-      for await (const chunk of readChunks(handle, start)) consume(chunk);
+      for await (const chunk of readChunks(handle, start, signal)) consume(chunk);
     }
 
+    signal?.throwIfAborted();
     // Parse unfinished tails against copied state so the next scan can replay from resumeOffset.
     const encodedState = encodeState === undefined ? null : encodeState(state);
     const tailRecords: UsageRecord[] = [];
