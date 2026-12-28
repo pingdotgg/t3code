@@ -14,7 +14,7 @@ export const useSideChatDragStore = create<{
  * its own collision detection never reaches the sidebar. `stop` returns whether it ended there.
  */
 export function trackSideChatDrag(sideChat: ScopedThreadRef): { readonly stop: () => boolean } {
-  const onPointerMove = (event: PointerEvent) => {
+  const onPointer = (event: PointerEvent) => {
     const over =
       document
         .elementFromPoint(event.clientX, event.clientY)
@@ -23,10 +23,13 @@ export function trackSideChatDrag(sideChat: ScopedThreadRef): { readonly stop: (
       useSideChatDragStore.setState({ over: over ? sideChat : null });
     }
   };
-  window.addEventListener("pointermove", onPointerMove, true);
+  window.addEventListener("pointermove", onPointer, true);
+  // Capture on window runs before the sensor ends the drag, so `stop` sees where it was released.
+  window.addEventListener("pointerup", onPointer, true);
   return {
     stop: () => {
-      window.removeEventListener("pointermove", onPointerMove, true);
+      window.removeEventListener("pointermove", onPointer, true);
+      window.removeEventListener("pointerup", onPointer, true);
       const over = useSideChatDragStore.getState().over !== null;
       if (over) useSideChatDragStore.setState({ over: null });
       return over;
