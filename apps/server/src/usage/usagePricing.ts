@@ -1,9 +1,9 @@
+import type { UsageModelPriceOverride } from "@t3tools/contracts/settings";
 import type {
   UsageCategoryCost,
   UsageCostSource,
-  UsageModelPriceOverride,
   UsageTokenTotals,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 
 import type { UsageRecord, UsageSpeed } from "@t3tools/provider-core/server/usage";
 
@@ -198,22 +198,16 @@ export function parseRateTable(document: unknown): RateTable {
       contextTiers: readContextTiers(entry, standard),
     });
   }
-  addBareNames(table);
+  const resellerNames = addBareNames(table);
+  const corrections = correctResellerNames(table, aliasTargets, resellerNames);
+  for (const [name, rate] of corrections) table.set(name, rate);
 
   // Aliases come after priced entries so they cannot void or replace a bare name a priced entry already supplies.
   const aliases = new Map<string, ModelRate>();
-  for (const [key, target] of aliasTargets) {
+  for (const key of aliasTargets.keys()) {
     if (table.has(key)) continue;
-    let next: string | undefined = target;
-    // Bounded so a cyclic alias_of chain cannot loop forever.
-    for (let hops = 0; next !== undefined && hops <= aliasTargets.size; hops++) {
-      const rate = table.get(next);
-      if (rate !== undefined) {
-        aliases.set(key, rate);
-        break;
-      }
-      next = aliasTargets.get(next);
-    }
+    const end = aliasChainEnd(table, aliasTargets, key);
+    if (end !== undefined) aliases.set(key, table.get(end)!);
   }
   for (const [key, rate] of aliases) table.set(key, rate);
   addBareNames(table);
@@ -221,13 +215,85 @@ export function parseRateTable(document: unknown): RateTable {
   return table;
 }
 
-function addBareNames(table: Map<string, ModelRate>) {
+function isFirstParty(key: string): boolean {
+  const slash = key.indexOf("/");
+  return slash !== -1 && FIRST_PARTY_PROVIDERS.has(key.slice(0, slash));
+}
+
+function aliasChainEnd(
+  table: RateTable,
+  aliasTargets: ReadonlyMap<string, string>,
+  key: string,
+): string | undefined {
+  let next = aliasTargets.get(key);
+  // Bounded so a cyclic alias_of chain cannot loop forever.
+  for (let hops = 0; next !== undefined && hops <= aliasTargets.size; hops++) {
+    if (table.has(next)) return next;
+    next = aliasTargets.get(next);
+  }
+  return undefined;
+}
+
+/**
+ * A maker's own alias_of beats the bare name a reseller's price supplied. Names whose corrections
+ * depend on each other in a circle keep the reseller's price, as do names the makers disagree on,
+ * so the result never depends on entry order or on unrelated entries.
+ */
+function correctResellerNames(
+  table: RateTable,
+  aliasTargets: ReadonlyMap<string, string>,
+  resellerNames: ReadonlySet<string>,
+): Map<string, ModelRate> {
+  const makerTargets = new Map<string, Set<string>>();
+  for (const key of aliasTargets.keys()) {
+    const name = bareModelName(key);
+    if (table.has(key) || !isFirstParty(key) || !resellerNames.has(name)) continue;
+    const end = aliasChainEnd(table, aliasTargets, key);
+    if (end === undefined) continue;
+    const held = makerTargets.get(name);
+    if (held === undefined) makerTargets.set(name, new Set([end]));
+    else held.add(end);
+  }
+
+  const reaches = (from: string, to: string, seen: Set<string>): boolean => {
+    for (const target of makerTargets.get(from) ?? []) {
+      if (target === to) return true;
+      if (seen.has(target)) continue;
+      seen.add(target);
+      if (reaches(target, to, seen)) return true;
+    }
+    return false;
+  };
+  const corrections = new Map<string, ModelRate>();
+  for (const name of makerTargets.keys()) {
+    if (reaches(name, name, new Set())) corrections.set(name, table.get(name)!);
+  }
+
+  const correct = (name: string): ModelRate => {
+    const targets = makerTargets.get(name);
+    const settled = targets === undefined ? table.get(name)! : corrections.get(name);
+    if (settled !== undefined) return settled;
+    let merged: ModelRate | null | undefined;
+    for (const target of targets!) {
+      const rate = correct(target);
+      merged = merged === undefined ? rate : merged && mergeAliasRate(merged, rate);
+    }
+    const rate = merged ?? table.get(name)!;
+    corrections.set(name, rate);
+    return rate;
+  };
+  for (const name of makerTargets.keys()) correct(name);
+  return corrections;
+}
+
+/** Returns the bare names it took from a reseller's price rather than a model maker's. */
+function addBareNames(table: Map<string, ModelRate>): Set<string> {
   const aliasCandidates = new Map<string, { rate: ModelRate | null; firstParty: boolean }>();
   for (const [key, rate] of table) {
     const slash = key.indexOf("/");
     const alias = slash === -1 ? bedrockBaseModelName(key) : bareModelName(key);
     if (alias.length === 0 || alias === key || table.has(alias)) continue;
-    const firstParty = slash !== -1 && FIRST_PARTY_PROVIDERS.has(key.slice(0, slash));
+    const firstParty = isFirstParty(key);
     const held = aliasCandidates.get(alias);
     if (held === undefined || (firstParty && !held.firstParty)) {
       aliasCandidates.set(alias, { rate, firstParty });
@@ -235,9 +301,13 @@ function addBareNames(table: Map<string, ModelRate>) {
       aliasCandidates.set(alias, { rate: mergeAliasRate(held.rate, rate), firstParty });
     }
   }
-  for (const [alias, { rate }] of aliasCandidates) {
-    if (rate !== null) table.set(alias, rate);
+  const resellerNames = new Set<string>();
+  for (const [alias, { rate, firstParty }] of aliasCandidates) {
+    if (rate === null) continue;
+    table.set(alias, rate);
+    if (!firstParty) resellerNames.add(alias);
   }
+  return resellerNames;
 }
 
 function sameTokenRates(a: TokenRates | null, b: TokenRates | null): boolean {
@@ -443,14 +513,11 @@ function recordRate(table: RateTable, record: PricedRecord): ModelRate | null {
   return rate ?? lookupRate(table, record.model);
 }
 
-export interface PricedUsage {
+export interface PricedUsageWithSavings {
   readonly costUsd: number;
   readonly costSource: UsageCostSource;
   readonly categoryCostUsd: UsageCategoryCost | null;
   readonly speedPremiumUsd: number;
-}
-
-export interface PricedUsageWithSavings extends PricedUsage {
   readonly cacheSavingsUsd: number | null;
 }
 
@@ -477,7 +544,10 @@ function recordCacheSavingsUsd(record: PricedRecord, rates: TokenRates): number 
     : record.totals.cachedInputTokens * (rates.inputCostPerToken - rates.cacheReadCostPerToken);
 }
 
-/** Single-pass pricing and cache-savings calculation to avoid repeating rate resolution per record. */
+/**
+ * Single-pass pricing and cache-savings calculation to avoid repeating rate resolution per record.
+ * Reasoning tokens are already included in outputTokens; do not charge twice.
+ */
 export function priceUsageWithCacheSavings(
   table: RateTable,
   record: PricedRecord,
@@ -533,31 +603,4 @@ export function priceUsageWithCacheSavings(
     speedPremiumUsd: premiumUsd * scale,
     cacheSavingsUsd: savings,
   };
-}
-
-/** Reasoning tokens are already included in outputTokens; do not charge twice. */
-export function priceUsage(
-  table: RateTable,
-  record: PricedRecord,
-  overrides?: RateTable,
-): PricedUsage {
-  const { cacheSavingsUsd: _savings, ...priced } = priceUsageWithCacheSavings(
-    table,
-    record,
-    overrides,
-  );
-  return priced;
-}
-
-export function cacheSavingsUsd(
-  table: RateTable,
-  record: PricedRecord,
-  overrides?: RateTable,
-): number {
-  const rate = overrides?.get(record.model.trim()) ?? recordRate(table, record);
-  if (rate === null) return 0;
-  return (
-    recordCacheSavingsUsd(record, ratesAt(rate, record.speed, record.totals, record.modelCalls)) ??
-    0
-  );
 }

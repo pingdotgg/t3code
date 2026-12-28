@@ -1,11 +1,10 @@
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
+import { AuthOrchestrationReadScope, AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationReadScope,
-  AuthPreviewOperateScope,
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
   PreviewStreamHostSetup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -13,13 +12,11 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import {
-  HttpPlatform,
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerResponse,
-  Multipart,
-} from "effect/http";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Multipart from "effect/http/Multipart";
 import * as Socket from "effect/socket/Socket";
 
 import { authenticateMediaRequest, failEnvironmentInternal } from "../auth/http.ts";
@@ -180,8 +177,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       const window = makePreviewFrameWindow();
       let streamPaused = paused;
       let pending: Frame | null = null;
-      // Chromium's ack for each unacked frame, or null once it has been released.
-      const held: Array<Effect.Effect<void> | null> = [];
+      // Each unacked frame, with Chromium's ack unless it has been released.
+      const held: Array<{ readonly frame: Frame; readonly ack: Effect.Effect<void> | null }> = [];
       const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
         Effect.andThen(Effect.interrupt),
       );
@@ -209,7 +206,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         // On a fast link Chromium is released at once: waiting for the viewer would cap
         // capture at the frames Chromium leaves unacked per round trip.
         const release = window.fast();
-        held.push(release ? null : frame.ack);
+        held.push({ frame, ack: release ? null : frame.ack });
         // One write, so no other frame can come between the empty message and its image.
         yield* writeAll(probing ? [LATENCY_PROBE, frame.data] : [frame.data]);
         if (release) yield* Effect.forkScoped(frame.ack);
@@ -281,12 +278,13 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             ? viewer.input(message).pipe(Effect.forkScoped, Effect.asVoid)
             : Effect.void;
         const now = yield* Clock.currentTimeMillis;
-        const ack = window.acked(now) === "frame" ? held.shift() : null;
+        const received = window.acked(now) === "frame" ? held.shift() : undefined;
+        received?.frame.onReceived?.();
         const next = !streamPaused && window.canSend(now) ? pending : null;
         if (next !== null) pending = null;
         // Forked: Chromium acks are paced and must not hold up input.
         return yield* Effect.andThen(
-          ack ? Effect.forkScoped(ack) : Effect.void,
+          received?.ack ? Effect.forkScoped(received.ack) : Effect.void,
           next ? sendFrame(next, now) : Effect.void,
         );
       });
@@ -360,7 +358,11 @@ const serveDownload = Effect.fnUntraced(function* (
       download: true,
       fileName: download.value.fileName,
     }),
-  });
+  }).pipe(
+    Effect.catchReason("PlatformError", "NotFound", () =>
+      Effect.succeed(HttpServerResponse.text("Not Found", { status: 404 })),
+    ),
+  );
 });
 
 const UPLOAD_MAX_FILE_BYTES = 100 * 1024 * 1024;

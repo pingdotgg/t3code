@@ -1,6 +1,7 @@
-import type { PreviewViewportSetting, PreviewViewportSize } from "@t3tools/contracts";
+import type { PreviewViewportSetting, PreviewViewportSize } from "@t3tools/contracts/preview";
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -46,10 +47,10 @@ export function useBrowserViewportResize(options: {
   const dragVersionRef = useRef(0);
   const keyboardCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const keyboardViewportRef = useRef<ViewportDrag | null>(null);
+  const pointerDragRef = useRef<ViewportDrag | null>(null);
   const inFlightCommitKeysRef = useRef<readonly string[]>([]);
   const [dragViewport, setDragViewport] = useState<ViewportDrag | null>(null);
   const sourceViewportKey = browserViewportSettingKey(viewport);
-  const isCurrentSource = useStableCallback((key: string) => key === sourceViewportKey);
   const isCurrentDrag = useStableCallback((drag: ViewportDrag) =>
     matchesSource(drag, sourceViewportKey),
   );
@@ -85,15 +86,22 @@ export function useBrowserViewportResize(options: {
     [],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the pending keyboard viewport commit timer once the source viewport changes
-  useEffect(() => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the pending keyboard commit and releases an active pointer drag once the source viewport changes externally
+  useLayoutEffect(() => {
     const pending = keyboardViewportRef.current;
-    if (!pending || matchesSource(pending, sourceViewportKey)) return;
-    if (keyboardCommitTimerRef.current !== null) {
-      clearTimeout(keyboardCommitTimerRef.current);
-      keyboardCommitTimerRef.current = null;
+    if (pending && !matchesSource(pending, sourceViewportKey)) {
+      if (keyboardCommitTimerRef.current !== null) {
+        clearTimeout(keyboardCommitTimerRef.current);
+        keyboardCommitTimerRef.current = null;
+      }
+      keyboardViewportRef.current = null;
     }
-    keyboardViewportRef.current = null;
+    const pointerDrag = pointerDragRef.current;
+    if (pointerDrag && !matchesSource(pointerDrag, sourceViewportKey)) {
+      dragCleanupRef.current?.();
+      dragVersionRef.current += 1;
+      setDragViewport(null);
+    }
   }, [sourceViewportKey]);
 
   const commitViewportChange = (next: PreviewViewportSetting) => {
@@ -197,17 +205,22 @@ export function useBrowserViewportResize(options: {
     const startHeight = effectiveViewport.height;
     const dragZoomFactor = normalizedZoomFactor * layout.viewportScale;
     let latest = { width: startWidth, height: startHeight };
-    setDragViewport({
+    const ackKeys = inFlightCommitKeysRef.current;
+    const initialDrag: ViewportDrag = {
       sourceKey: sourceViewportKey,
+      ackKeys,
       width: startWidth,
       height: startHeight,
       direction,
-    });
+    };
+    pointerDragRef.current = initialDrag;
+    setDragViewport(initialDrag);
     try {
       target.setPointerCapture(pointerId);
     } catch {}
 
-    const sourceChanged = () => !isCurrentSource(sourceViewportKey);
+    const sourceChanged = () =>
+      pointerDragRef.current !== initialDrag || !isCurrentDrag(initialDrag);
     const move = (moveEvent: PointerEvent) => {
       if (!isPressMove({ pointerId, pointerType }, moveEvent)) return;
       if (sourceChanged()) {
@@ -229,13 +242,14 @@ export function useBrowserViewportResize(options: {
         aspectRatio ?? undefined,
       );
       latest = { width, height };
-      setDragViewport({ sourceKey: sourceViewportKey, width, height, direction });
+      setDragViewport({ sourceKey: sourceViewportKey, ackKeys, width, height, direction });
     };
     function cleanup() {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", cancel);
       dragCleanupRef.current = null;
+      pointerDragRef.current = null;
       try {
         target.releasePointerCapture(pointerId);
       } catch {
@@ -244,8 +258,9 @@ export function useBrowserViewportResize(options: {
     }
     function finish(upEvent: PointerEvent) {
       if (upEvent.pointerId !== pointerId) return;
+      const canceled = sourceChanged();
       cleanup();
-      if (sourceChanged() || (latest.width === startWidth && latest.height === startHeight)) {
+      if (canceled || (latest.width === startWidth && latest.height === startHeight)) {
         clearDrag();
         return;
       }
