@@ -4295,6 +4295,26 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             "gone.txt",
           ]);
         }
+
+        // The UTF-16 input exceeds 1 MiB but its UTF-8 patch fits. Omit files for
+        // retry instead of answering with binary patches after the read limit.
+        const added = Array.from({ length: 9 }, (_, i) => ({
+          path: `utf16-${i}.txt`,
+          previousPath: null,
+          sourceKind,
+          changeType: "new" as const,
+        }));
+        const bytes = Buffer.from("\ufeff" + "x".repeat(60 * 1024) + "\n", "utf16le");
+        for (const file of added) {
+          yield* fileSystem.writeFile(NodePath.join(cwd, file.path), bytes);
+        }
+        const batch = yield* driver.getReviewDiffPreview({ ...comparison, files: added });
+        assert.isAbove(batch.sources.length, 0);
+        assert.isBelow(batch.sources.length, added.length);
+        for (const source of batch.sources) {
+          assert.equal(source.files![0]!.additions, 1);
+          assert.include(source.diff, "\n+xxx");
+        }
       }),
     );
 

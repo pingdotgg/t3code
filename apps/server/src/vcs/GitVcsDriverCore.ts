@@ -5250,6 +5250,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       commit?: boolean;
       ignoreWhitespace?: boolean;
       includePatch?: boolean;
+      deferredPaths?: Set<string>;
       confirmedContent?: (file: ReviewDiffFileStat) => Uint8Array | string | undefined;
     },
   ) {
@@ -5277,7 +5278,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [meta.oldMode, meta.newMode].some((mode) => mode !== "000000" && !mode.startsWith("100"))
       )
         continue;
-      if (++candidates > UTF16_REVIEW_CANDIDATE_LIMIT || remaining <= 0) break;
+      const overLimit = ++candidates > UTF16_REVIEW_CANDIDATE_LIMIT;
+      // A grouped answer is final for each file it includes. Leave a candidate out
+      // for retry if we cannot give both sides the same limits as a single read.
+      const sides = file.changeType === "new" || file.changeType === "deleted" ? 1 : 2;
+      if (
+        options.deferredPaths &&
+        (overLimit || remaining < sides * REVIEW_FILE_FINGERPRINT_MAX_BYTES)
+      ) {
+        options.deferredPaths.add(file.path);
+        continue;
+      }
+      if (overLimit || remaining <= 0) break;
       const converted = yield* Effect.gen(function* () {
         let after: string | null = "";
         const confirmed = options.confirmedContent?.(file);
@@ -9585,11 +9597,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       patch: Pick<GitVcsDriver.ExecuteGitResult, "stdout" | "stdoutTruncated">,
     ) {
       if (parsed.binaryPaths.size === 0) return { ...patch, files };
-      const updated = [...files];
+      const candidates = [...files];
+      const deferredPaths = new Set<string>();
       const patches = yield* convertUtf16Files(
         cwd,
-        { ...parsed, files: updated },
+        { ...parsed, files: candidates },
         {
+          ...(group.length > 1 ? { deferredPaths } : {}),
           commit: input.commitSha !== undefined,
           ignoreWhitespace: input.ignoreWhitespace === true,
           includePatch: patch.stdout.length > 0,
@@ -9599,6 +9613,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           },
         },
       );
+      const updated = deferredPaths.size
+        ? candidates.filter((file) => !deferredPaths.has(file.path))
+        : candidates;
       if (!patches.size || !patch.stdout) return { ...patch, files: updated };
       const converted = updated.filter((file) => patches.has(file.path));
       const sections = splitReviewPatch(patch.stdout);
