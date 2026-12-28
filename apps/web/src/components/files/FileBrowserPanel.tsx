@@ -465,6 +465,7 @@ export default function FileBrowserPanel({
   // Folders just opened and not listed yet, with how many only-child folders may open below each.
   // Pierre merges such a chain into one row that takes its open state from the last folder.
   const openingPathsRef = useRef(new Map<string, number>());
+  const manuallyOpenedPathsRef = useRef(new Set<string>());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the Pierre tree model to load directories as they are expanded
   useEffect(() => {
     const currentPaths = new Set(directoryPaths);
@@ -500,10 +501,16 @@ export default function FileBrowserPanel({
     };
     // Restoring calls item.expand(), which notifies subscribers synchronously.
     const loadExpanded = coalesceReentrantCalls(() => {
-      if (model.isSearchOpen()) return;
+      const searchOpen = model.isSearchOpen();
+      if (searchOpen && manuallyOpenedPathsRef.current.size === 0) return;
       let changed = false;
       for (const path of directoryPaths) {
+        if (searchOpen && !manuallyOpenedPathsRef.current.has(path.replace(/\/$/, ""))) continue;
         const item = model.getItem(path);
+        if (searchOpen && (!item || !("isExpanded" in item) || !item.isExpanded())) {
+          manuallyOpenedPathsRef.current.delete(path.replace(/\/$/, ""));
+          continue;
+        }
         const restored = item?.isDirectory() && pendingExpandedPaths.delete(path);
         if (restored && item && "expand" in item) item.expand();
         if (item?.isDirectory() && "isExpanded" in item && item.isExpanded()) {
@@ -514,6 +521,7 @@ export default function FileBrowserPanel({
               openingPathsRef.current.set(path, MAX_FOLDERS_OPENED_WITH_PARENT);
             }
             void load(path.replace(/\/$/, ""));
+            manuallyOpenedPathsRef.current.delete(path.replace(/\/$/, ""));
           }
           openOnlyChild(path);
         } else {
@@ -782,6 +790,19 @@ export default function FileBrowserPanel({
           aria-label={gt`${{ projectName }} files`}
           className="min-h-0 flex-1 overflow-hidden"
           onClickCapture={(event) => {
+            const clickedPath = event.nativeEvent
+              .composedPath()
+              .find((node) => node instanceof HTMLElement && node.hasAttribute("data-item-path"));
+            const directoryPath =
+              clickedPath instanceof HTMLElement
+                ? clickedPath.getAttribute("data-item-path")
+                : null;
+            if (
+              directoryPath &&
+              entryKindsRef.current.get(directoryPath.replace(/\/$/, "")) === "directory"
+            ) {
+              manuallyOpenedPathsRef.current.add(directoryPath.replace(/\/$/, ""));
+            }
             if (
               event.defaultPrevented ||
               event.button !== 0 ||
@@ -806,6 +827,16 @@ export default function FileBrowserPanel({
             if (!clickedSelectedRow) return;
             treeSelectionPathRef.current = path;
             onOpenFile(panelPath(path), event.detail >= 2 ? "kept" : "preview");
+          }}
+          onKeyDownCapture={(event) => {
+            if (event.key !== "Enter" && event.key !== "ArrowRight" && event.key !== " ") return;
+            const row = event.nativeEvent
+              .composedPath()
+              .find((node) => node instanceof HTMLElement && node.hasAttribute("data-item-path"));
+            const path = row instanceof HTMLElement ? row.getAttribute("data-item-path") : null;
+            if (path && entryKindsRef.current.get(path.replace(/\/$/, "")) === "directory") {
+              manuallyOpenedPathsRef.current.add(path.replace(/\/$/, ""));
+            }
           }}
           style={pierreTreeStyle(resolvedTheme)}
           onPointerOver={titleClippedPierreTreeRow}
