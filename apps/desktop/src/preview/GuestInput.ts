@@ -13,11 +13,18 @@ const FOCUS_ROUTED_INPUT = new Set([
   "Input.imeSetComposition",
 ]);
 
+/** The element holding focus in a document, which itself names only the host of a shadow root. */
+const FOCUSED_ELEMENT = `(doc) => {
+  let active = doc.activeElement;
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  return active;
+}`;
+
 /** The document holding focus, from `this` document; null past a frame whose document script cannot read. */
 const FOCUSED_DOCUMENT = `function () {
   let doc = this;
   for (;;) {
-    const active = doc.activeElement;
+    const active = (${FOCUSED_ELEMENT})(doc);
     if (active?.tagName !== "IFRAME" && active?.tagName !== "FRAME") return doc;
     if (!active.contentDocument) return null;
     doc = active.contentDocument;
@@ -28,7 +35,7 @@ const FOCUSED_DOCUMENT = `function () {
 const FOCUSED_UNREADABLE_FRAME = `function () {
   let doc = this;
   for (;;) {
-    const active = doc.activeElement;
+    const active = (${FOCUSED_ELEMENT})(doc);
     if (active?.tagName !== "IFRAME" && active?.tagName !== "FRAME") return null;
     if (!active.contentDocument) return active;
     doc = active.contentDocument;
