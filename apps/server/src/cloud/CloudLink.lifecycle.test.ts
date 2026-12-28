@@ -750,13 +750,8 @@ describe("releaseManagedTunnelOnShutdown", () => {
         );
         return access_token;
       });
-      const renew = (token: string) =>
-        auth.renewAccessToken(
-          token,
-          proofKeyThumbprint,
-          Effect.void,
-          Effect.succeedSome("user-123"),
-        );
+      const renew = (token: string, account = "user-123") =>
+        auth.renewAccessToken(token, proofKeyThumbprint, Effect.void, Effect.succeedSome(account));
 
       const unlinked = yield* connect;
       yield* renew(unlinked);
@@ -779,7 +774,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         cloudMintPublicKey,
         endpointRuntime: null,
       });
-      expect(yield* Effect.flip(renew(relinked))).toMatchObject({
+      expect(yield* Effect.flip(renew(relinked, "user-456"))).toMatchObject({
         credentialFailureReason: "session_revoked",
       });
     }).pipe(run);

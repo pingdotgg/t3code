@@ -49,11 +49,13 @@ const make = Effect.gen(function* () {
     ) {
       return known.keySet;
     }
-    const keySet = yield* httpClient.get(`${issuer}/.well-known/jwks.json`).pipe(
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(Jwks.KeySet)),
-      Effect.timeout(KEY_SET_TIMEOUT),
-    );
+    const keySet = yield* httpClient
+      .get(`${issuer}/.well-known/jwks.json`)
+      .pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(Jwks.KeySet)),
+        Effect.timeout(KEY_SET_TIMEOUT),
+      );
     known = { keySet, fetchedAt: now };
     return keySet;
   });

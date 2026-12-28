@@ -38,6 +38,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import * as Cookies from "effect/http/Cookies";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -653,4 +654,4 @@ export const layer = HttpApiBuilder.group(
         ),
       );
   }),
-).pipe(Layer.provide(AccountSignIn.layer));
+).pipe(Layer.provide(AccountSignIn.layer.pipe(Layer.provide(FetchHttpClient.layer))));

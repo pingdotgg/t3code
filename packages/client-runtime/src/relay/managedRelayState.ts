@@ -156,7 +156,11 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
       );
     }),
     // Not cached: a sign-out elsewhere must show at once.
-    signInProof: Effect.tryPromise(async () => (await readSignInProof?.()) ?? null).pipe(
+    signInProof: Effect.tryPromise({
+      try: async () => (await readSignInProof?.()) ?? null,
+      catch: (cause) =>
+        new ManagedRelaySessionError({ message: "Could not prove the T3 Connect sign-in.", cause }),
+    }).pipe(
       Effect.timeout(CLERK_TOKEN_READ_TIMEOUT_MS),
       Effect.map(Option.fromNullOr),
       Effect.orElseSucceed(Option.none<string>),

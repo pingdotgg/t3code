@@ -148,6 +148,7 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
         Layer.succeed(
           ClientCapabilities.CloudSession,
           ClientCapabilities.CloudSession.of({
+            signInProof: Effect.succeedNone,
             identity: Ref.get(clerkToken).pipe(
               Effect.map((token) =>
                 token === null ? Option.none() : Option.some(sessionIdentity),
