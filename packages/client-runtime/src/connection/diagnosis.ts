@@ -15,7 +15,12 @@ import type {
   SupervisorConnectionState,
 } from "./model.ts";
 import { presentConnectionState } from "./presentation.ts";
-import { connectionRouteAddress, connectionRoutes, isLearned } from "./routes.ts";
+import {
+  connectionRouteAddress,
+  connectionRouteId,
+  connectionRoutes,
+  isLearned,
+} from "./routes.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -438,10 +443,17 @@ function helpSection(
 }
 
 /** Only an address the user paired takes a new code: T3 Connect and SSH sign in on their own. */
-function pairAgainTarget(entry: ConnectionCatalogEntry): PairAgainTarget | null {
-  const paired = connectionRoutes(entry).find(
+function pairAgainTarget(
+  entry: ConnectionCatalogEntry,
+  refusedRouteIds: ReadonlyArray<string>,
+): PairAgainTarget | null {
+  const pairedRoutes = connectionRoutes(entry).filter(
     (route) => route.target._tag === "BearerConnectionTarget" && !isLearned(route),
   );
+  const paired =
+    refusedRouteIds
+      .map((routeId) => pairedRoutes.find((route) => connectionRouteId(route.target) === routeId))
+      .find((route) => route !== undefined) ?? pairedRoutes[0];
   if (paired === undefined) return null;
   const { environmentId, label } = entry.target;
   return { environmentId, label, host: connectionRouteAddress(paired) };
@@ -540,7 +552,7 @@ export function presentConnectionDiagnosis(
         : null,
     pairAgain:
       located.hop === "server" && !relayPath && failure !== null && isHostCredentialRefusal(failure)
-        ? pairAgainTarget(input.entry)
+        ? pairAgainTarget(input.entry, input.state.refusedRouteIds)
         : null,
   };
 }

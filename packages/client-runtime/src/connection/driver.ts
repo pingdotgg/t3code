@@ -16,7 +16,7 @@ import type {
   ConnectionAttemptStage,
   PreparedConnection,
 } from "./model.ts";
-import { ConnectionTransientError } from "./model.ts";
+import { ConnectionBlockedError, ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
@@ -329,7 +329,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     if (connected !== undefined) return connected;
   }
 
-  return yield* (
+  const failure =
     transient ??
     blocked ??
     firstTransient ??
@@ -339,8 +339,12 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       ...translatableDetail(
         msg`${{ host: entry.target.label }} did not answer on any saved route.`,
       ),
-    })
-  );
+    });
+  const refused = [...new Set(refusedRouteIds)];
+  if (refused.length === 0) return yield* failure;
+  return yield* failure._tag === "ConnectionBlockedError"
+    ? new ConnectionBlockedError({ ...failure, refusedRouteIds: refused })
+    : new ConnectionTransientError({ ...failure, refusedRouteIds: refused });
 });
 
 const preflightRoute = (

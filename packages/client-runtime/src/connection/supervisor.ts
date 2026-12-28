@@ -1886,7 +1886,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           generation,
           lastFailure: error,
           retryAt: null,
-          refusedRouteIds: NO_REFUSED_ROUTES,
+          refusedRouteIds: error.refusedRouteIds ?? NO_REFUSED_ROUTES,
         });
         const applicationActivated = yield* waitForSignal;
         if (applicationActivated) {

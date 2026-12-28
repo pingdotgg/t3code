@@ -111,6 +111,8 @@ const ConnectionFailureFields = {
   via: Schema.optionalKey(Schema.Literals(["relay", "direct"])),
   failureCause: Schema.optionalKey(ConnectionFailureCause),
   httpStatus: Schema.optionalKey(Schema.Number),
+  /** Saved routes whose host refused this device's credential during this attempt. */
+  refusedRouteIds: Schema.optionalKey(Schema.Array(Schema.String)),
 };
 
 export class ConnectionTransientError extends Schema.TaggedError<ConnectionTransientError>()(
@@ -201,7 +203,7 @@ export interface SupervisorConnectionState {
   readonly generation: number;
   readonly lastFailure: ConnectionAttemptError | null;
   readonly retryAt: number | null;
-  /** While connected: saved routes whose host refused this device's credential on the way. */
+  /** Saved routes whose host refused this device's credential on the way. */
   readonly refusedRouteIds: ReadonlyArray<string>;
   /**
    * Counts returns of the app from the background after which the live socket answered its

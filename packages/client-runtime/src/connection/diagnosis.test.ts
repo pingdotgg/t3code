@@ -310,6 +310,7 @@ describe("presentConnectionDiagnosis", () => {
 
   it("offers pairing again only where a new code fixes the refusal", () => {
     const found = bearer("found", "http://192.0.2.10:3773/", true);
+    const lan = bearer("lan", "http://192.0.2.11:3773/");
     const paired = bearer("paired", "https://mini.example.test/");
     const target = (
       [first, ...alternateRoutes]: readonly [ConnectionRoute, ...ConnectionRoute[]],
@@ -343,6 +344,14 @@ describe("presentConnectionDiagnosis", () => {
       label: "Mac mini",
       host: "https://mini.example.test/",
     });
+    // If the LAN route never answered but the public route refused the credential, start from
+    // the route that actually rejected the credential instead of the unreachable route.
+    expect(
+      target([lan, paired], {
+        ...refused("session_expired"),
+        refusedRouteIds: ["paired"],
+      })?.host,
+    ).toBe("https://mini.example.test/");
     expect(target([paired], refused("session_revoked"))?.host).toBe("https://mini.example.test/");
 
     // T3 Connect renews its own sign-in, and an offline machine needs no new code.
