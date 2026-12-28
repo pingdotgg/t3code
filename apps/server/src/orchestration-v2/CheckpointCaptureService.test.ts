@@ -1272,9 +1272,25 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           ),
           ["fix.txt"],
         );
+        // Leaving the branch and coming back does not make the turn's commit part of its start.
         assert.deepEqual(
           yield* listed(
             4,
+            Effect.gen(function* () {
+              yield* thread.gitLater(api, "switch", "feature");
+              yield* thread.write(`${api}/more.txt`, "more of the turn's own work\n");
+              yield* thread.git(api, "add", ".");
+              yield* thread.gitLater(api, "commit", "-m", "the turn's second commit");
+              yield* thread.gitLater(api, "switch", "main");
+              yield* thread.gitLater(api, "switch", "feature");
+            }),
+          ),
+          ["more.txt"],
+        );
+        assert.deepEqual(yield* listed(5, thread.gitLater(api, "switch", "main")), []);
+        assert.deepEqual(
+          yield* listed(
+            6,
             thread
               .gitLater(api, "switch", "feature")
               .pipe(Effect.andThen(thread.write(`${api}/left.txt`, "left over\n"))),

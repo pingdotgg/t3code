@@ -2019,11 +2019,21 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     const since =
       oldestMarked === HEAD_MOVES_SCAN_LIMIT - 1 ? -1 : oldestMarked - Number(markedCount) + 1;
     if (headMoves[since]?.to !== previous.head) return [];
-    return headMoves
-      .slice(0, since)
-      .map((move, index) => ({ ...move, from: headMoves[index + 1]!.to }))
-      .filter((move) => move.reason.startsWith("checkout: moving from ") && move.from !== move.to)
-      .toReversed();
+    // The commit each of the turn's own commits was built on, so that coming back to a branch the
+    // turn committed on lands where that branch stood before the turn.
+    const beforeTurn = new Map<string, string>();
+    const switches: Array<{ readonly from: string; readonly to: string }> = [];
+    for (let index = since - 1; index >= 0; index -= 1) {
+      const { to, reason } = headMoves[index]!;
+      const from = headMoves[index + 1]!.to;
+      if (from === to) continue;
+      if (reason.startsWith("checkout: moving from ")) {
+        switches.push({ from, to: beforeTurn.get(to) ?? to });
+      } else if (!REF_MOVE_REFLOG_SUBJECT.test(reason) && !beforeTurn.has(to)) {
+        beforeTurn.set(to, beforeTurn.get(from) ?? from);
+      }
+    }
+    return switches;
   };
 
   // The previous checkpoint with the turn's branch switches applied. Overwrites the scratch index
