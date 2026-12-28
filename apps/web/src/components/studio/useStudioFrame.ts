@@ -3,6 +3,7 @@ import { type RefObject, useEffect, useInsertionEffect, useRef, useState } from 
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { registerStudioConnection } from "./studioConnections";
+import { studioAppStorage } from "./studioAppStorage";
 import { createStudioFrameSession, type StudioFrameForwardedEvents } from "./studioFrameSession";
 import { createStudioFrameNonce, type StudioHostConnection } from "./studioHost";
 import {
@@ -43,6 +44,8 @@ export function useStudioFrame(input: {
       frame,
       view,
       nonce,
+      // The frame is keyed by its URL, so it hosts one app for its life.
+      storage: studioAppStorage(appId),
       events: {
         save: (file) => forwardedRef.current.save?.(file),
         handoff: (file) => forwardedRef.current.handoff?.(file),

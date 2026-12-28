@@ -31,6 +31,12 @@ export interface StudioHostEvents {
   readonly signedIn?: (host: string) => void;
 }
 
+/** Where the app's `localStorage` lives on the Hub side; the relay fetches it after hello. */
+export interface StudioHostStorage {
+  read: () => Record<string, string>;
+  write: (items: unknown) => boolean;
+}
+
 export interface StudioHostConnection {
   open: (name: string, bytes: ArrayBuffer) => void;
   saved: (id: string | number) => void;
@@ -71,6 +77,7 @@ export function connectStudioHost(input: {
   readonly nonce: string;
   /** The window that hears the frame: the panel's own window, which may be a pop-out. */
   readonly view?: Window;
+  readonly storage?: StudioHostStorage;
 }): StudioHostConnection {
   const view = input.view ?? window;
   const pending = new Map<
@@ -95,7 +102,13 @@ export function connectStudioHost(input: {
     const detail = message.detail ?? {};
     switch (message.type) {
       case "studio:hello":
+        // Before the app starts: the page waits for these items, then has them as localStorage.
+        if (input.storage)
+          post({ type: "studio:storage", detail: { items: input.storage.read() } });
         input.events.hello?.();
+        return;
+      case "studio:storage-set":
+        input.storage?.write(detail.items);
         return;
       case "studio:ready":
         // Ask for exports and hand-offs as files rather than downloads; resent on every ready.

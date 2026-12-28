@@ -83,9 +83,17 @@ What that costs, and the traps it sets:
   Hub resets the frame's connection there; a reloaded app can be `ready` before the frame's `load`
   event fires. A page that loads without a `hello` is reset at `load`, so the document and
   sign-in are not sent to it again ([studioFrameSession.ts](../../apps/web/src/components/studio/studioFrameSession.ts)).
-- **No storage.** An opaque origin has no `localStorage` or IndexedDB, so app preferences reset
-  each time an app loads. Don't try to fix this by dropping the sandbox or adding
-  `allow-same-origin`.
+- **Storage goes through the Hub.** An opaque origin has no `localStorage` or IndexedDB. Don't fix
+  that by dropping the sandbox or adding `allow-same-origin`. Instead the relay installs its own
+  `window.localStorage`, holding items the Hub keeps per app in its own storage
+  ([studioAppStorage.ts](../../apps/web/src/components/studio/studioAppStorage.ts)). The Hub sends
+  them in reply to `hello` and saves the page's `storage-set` writes, capped at 256 KB per app.
+  `localStorage` is synchronous, so the rewrite makes Trunk's inline module script await the items
+  before the app starts. If they don't arrive within a few seconds, the relay installs nothing,
+  and the app reports the missing storage itself. Writes made into a memory copy would otherwise
+  be lost silently. Preferences are per Hub browser profile, so they don't follow the user to
+  another device, and two windows of one app overwrite each other's writes. IndexedDB, the Cache
+  API and cookies stay unavailable.
 - **Cross-origin assets.** The sandboxed page's module, wasm and worker fetches are cross-origin
   to the server, so app files carry `Access-Control-Allow-Origin: *`. That is safe only because
   the route serves public builds and nothing tied to a session; keep it that way.

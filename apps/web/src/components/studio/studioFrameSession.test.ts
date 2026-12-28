@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { studioAppStorage, type StudioAppStorage } from "./studioAppStorage";
 import { createStudioFrameSession, type StudioFrameSnapshot } from "./studioFrameSession";
 
 const NONCE = "a1b2c3";
 
-function fakeFrame() {
+function fakeFrame(storage?: StudioAppStorage) {
   const child = { postMessage: vi.fn() };
   const listeners = new Set<(event: MessageEvent) => void>();
   const view = {
@@ -19,6 +20,7 @@ function fakeFrame() {
     frame,
     view,
     nonce: NONCE,
+    ...(storage ? { storage } : {}),
     events: {},
     onChange: (snapshot) => snapshots.push(snapshot),
   });
@@ -36,6 +38,32 @@ afterEach(() => {
 });
 
 describe("createStudioFrameSession", () => {
+  it("answers each page's hello with its app's stored preferences and keeps what the page saves", () => {
+    const backing = new Map<string, string>();
+    const local = {
+      getItem: (key: string) => backing.get(key) ?? null,
+      setItem: (key: string, value: string) => void backing.set(key, value),
+    };
+    const photo = studioAppStorage("photocraft", local);
+    expect(photo.write({ theme: "dark" })).toBe(true);
+    const { child, send } = fakeFrame(photo);
+
+    send("studio:hello");
+    expect(child.postMessage).toHaveBeenCalledWith(
+      { type: "studio:storage", detail: { items: { theme: "dark" } } },
+      "*",
+      [],
+    );
+
+    send("studio:storage-set", { items: { theme: "light", grid: "on" } });
+    expect(photo.read()).toEqual({ theme: "light", grid: "on" });
+    // Another app's items are its own, and malformed or oversized writes are refused.
+    expect(studioAppStorage("vectorcraft", local).read()).toEqual({});
+    send("studio:storage-set", { items: { theme: 1 } });
+    send("studio:storage-set", { items: { big: "x".repeat(256 * 1024) } });
+    expect(photo.read()).toEqual({ theme: "light", grid: "on" });
+  });
+
   it("hears only messages that carry the frame's nonce", () => {
     const { child, send, latest } = fakeFrame();
     send("studio:hello", {}, null);
