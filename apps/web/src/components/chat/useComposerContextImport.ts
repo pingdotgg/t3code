@@ -6,17 +6,22 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type { RefObject } from "react";
 import type { ChatComposerProps } from "./ChatComposer";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   type ChatAttachment,
-  type ComposerContextClipboardFragment,
-  type ComposerContextRecord,
-  type EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -115,7 +120,7 @@ export function useComposerContextImport(input: {
   readonly pendingThreadImportsRef: RefObject<Map<string, number>>;
   readonly addComposerFilesToDraft: (
     files: ComposerFileAttachment[],
-    options?: { readonly allowDuplicates?: boolean },
+    options?: { readonly allowDuplicates?: boolean; readonly addition?: AttachmentAddition },
   ) => {
     readonly committedIds: ReadonlyArray<string>;
   };
@@ -211,6 +216,7 @@ export function useComposerContextImport(input: {
     sourceEnvironmentId: EnvironmentId,
     questionPreparation: ReturnType<typeof holdQuestionAttachmentPreparation> | null,
     fail: (reason: string) => void,
+    addition: AttachmentAddition,
   ) => {
     const copiedFile = copiedComposerAttachmentFile(sourceEnvironmentId, record.attachmentId);
     let file = copiedFile;
@@ -339,7 +345,10 @@ export function useComposerContextImport(input: {
     questionPreparation?.release();
     if (stagedImage) {
       const image = { ...stagedImage, previewUrl: URL.createObjectURL(file) };
-      const accepted = addComposerDraftImages(attachmentDraftTarget, [image], { allowDuplicates });
+      const accepted = addComposerDraftImages(attachmentDraftTarget, [image], {
+        allowDuplicates,
+        addition,
+      });
       if (!accepted.includes(localId)) {
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
         return;
@@ -350,7 +359,7 @@ export function useComposerContextImport(input: {
     } else {
       const { committedIds } = addComposerFilesToDraft(
         [{ type: "file", id: localId, ...metadata, file }],
-        { allowDuplicates: heldDifferentBytes },
+        { allowDuplicates: heldDifferentBytes, addition },
       );
       if (!committedIds.includes(localId))
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
@@ -378,9 +387,19 @@ export function useComposerContextImport(input: {
         description: m(msg`${{ reason }} Remove the chip or attach the file again.`),
       });
     };
-    await runAttachmentImport(record, localId, sourceEnvironmentId, questionPreparation, fail)
+    // Pasted now, downloaded later: what joins the draft meanwhile goes behind it.
+    const addition = beginAttachmentAddition();
+    await runAttachmentImport(
+      record,
+      localId,
+      sourceEnvironmentId,
+      questionPreparation,
+      fail,
+      addition,
+    )
       .catch(() => fail(m(msg("Downloading it from the source failed."))))
       .finally(() => {
+        endAttachmentAddition(addition);
         questionPreparation?.release();
         releaseRequests?.();
         pendingDraftWork.end(importTargetKey);

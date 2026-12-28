@@ -1,12 +1,11 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
-  ModelSelection,
   OrchestrationV2ModelSwitch,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
-  ProviderInstanceId,
-  ServerProvider,
-  ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
   getModelSelectionStringOptionValue,
@@ -60,14 +59,25 @@ export function resolvePendingHandoff(
       (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
   )?.modelSelection;
   if (from === undefined || selection == null) return null;
-  const source = providers.find((provider) => provider.instanceId === from.instanceId);
-  const target = providers.find((provider) => provider.instanceId === selection.instanceId);
-  const needsHandoff =
-    from.instanceId !== selection.instanceId &&
-    (source?.continuation?.groupKey === undefined ||
-      source.driver !== target?.driver ||
-      source.continuation.groupKey !== target.continuation?.groupKey);
-  return needsHandoff ? { from: [from], to: selection } : null;
+  return canContinueConversation(from.instanceId, selection.instanceId, providers)
+    ? null
+    : { from: [from], to: selection };
+}
+
+/** Whether `to` resumes a conversation held by `from`, instead of starting its own. */
+export function canContinueConversation(
+  from: ProviderInstanceId,
+  to: ProviderInstanceId,
+  providers: ReadonlyArray<ServerProvider>,
+): boolean {
+  if (from === to) return true;
+  const source = providers.find((provider) => provider.instanceId === from);
+  const target = providers.find((provider) => provider.instanceId === to);
+  return (
+    source?.continuation?.groupKey !== undefined &&
+    source.driver === target?.driver &&
+    source.continuation.groupKey === target.continuation?.groupKey
+  );
 }
 
 export function resolveHandoffEndpoints(

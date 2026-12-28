@@ -1,13 +1,12 @@
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
-import {
-  AuthProvidersManageScope,
-  type ChatAttachment,
-  type CommandId,
-  type OrchestrationV2Command,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { CommandId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import { extractedTextPath } from "../attachmentPaths.ts";
@@ -157,7 +156,8 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
     yield* AttachmentClaims.validateAttachmentLimits(Object.values(incomingByQuestionId).flat());
     const claimedPaths: string[] = [];
     const prepared = yield* Effect.gen(function* () {
-      const attachmentsByQuestionId: import("@t3tools/contracts").UserInputAttachments = {};
+      const attachmentsByQuestionId: import("@t3tools/contracts/providerPolicy").UserInputAttachments =
+        {};
       for (const [questionId, attachments] of Object.entries(incomingByQuestionId)) {
         const claimed = yield* AttachmentClaims.claimPendingAttachments({
           threadId: command.threadId,
@@ -260,16 +260,32 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       }
     }
   }
-  const claim = yield* AttachmentClaims.claimPendingAttachments({
-    threadId: command.threadId,
-    attachments: command.attachments ?? [],
-  }).pipe(Effect.result);
+  // Register cleanup as the claim completes. A live confirmation may cancel a
+  // retry before dispatch starts, or while it waits for the thread lock.
+  const claim = yield* Effect.acquireRelease(
+    AttachmentClaims.claimPendingAttachments({
+      threadId: command.threadId,
+      attachments: command.attachments ?? [],
+    }),
+    (claimed, exit) => {
+      if (
+        !Exit.hasInterrupts(exit) ||
+        command.type !== "message.dispatch" ||
+        claimed.claimedPaths.length === 0
+      )
+        return Effect.void;
+      return Effect.gen(function* () {
+        if (!(yield* threads.hasAcceptedReceipt(command.commandId))) return;
+        const messages = yield* threads.getMessagesById(command.threadId, [command.messageId]);
+        const stored = messages.get(command.messageId);
+        if (stored) yield* releaseUnusedClaims(claimed.claimedPaths, stored.attachments);
+      }).pipe(Effect.ignore({ log: "Warn" }));
+    },
+    { interruptible: true },
+  ).pipe(Effect.result);
   if (claim._tag === "Failure") {
     // A retry can lose access to the upload after the first send or edit committed its own copy.
-    if (
-      (command.type === "message.dispatch" || command.type === "queued-run.edit") &&
-      (yield* threads.hasReceipt(command.commandId))
-    ) {
+    if (yield* threads.hasReceipt(command.commandId)) {
       return yield* threads.dispatch(command);
     }
     return yield* claim.failure;
@@ -304,7 +320,7 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
           : Effect.void,
       ),
     );
-});
+}, Effect.scoped);
 
 class AttachmentSendConflictError extends Schema.TaggedError<AttachmentSendConflictError>()(
   "AttachmentSendConflictError",

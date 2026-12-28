@@ -1,16 +1,14 @@
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
-import type {
-  CommandId,
-  EnvironmentId,
-  ProjectMutation,
-  ProjectTrackedFolder,
-  ProjectId,
-  ServerConfig,
-  ServerSettings,
-  SourceControlDiscoveryResult,
-  SourceControlRepositoryInfo,
-} from "@t3tools/contracts";
-import { FilesystemBrowseError, SourceControlProviderKind } from "@t3tools/contracts";
+import type { CommandId, EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FilesystemBrowseError } from "@t3tools/contracts/filesystem";
+import type { ProjectMutation, ProjectTrackedFolder } from "@t3tools/contracts/project";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import {
+  type SourceControlDiscoveryResult,
+  type SourceControlRepositoryInfo,
+  SourceControlProviderKind,
+} from "@t3tools/contracts/sourceControl";
 import {
   cloneUrlProtocol,
   cloneUrlRepositoryPath,
@@ -23,6 +21,8 @@ import {
   isHostPath,
   newProjectFolderName,
 } from "@t3tools/shared/path";
+import { parseUrl } from "@t3tools/shared/url";
+import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -39,7 +39,7 @@ import {
   resolveProjectPathForDispatch,
 } from "../state/projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
-import { sourceControlClients } from "../sourceControlClients.ts";
+import { readHostCredentialSettings, sourceControlClients } from "../sourceControlClients.ts";
 import type { SourceControlDefinition } from "../sourceControlClients.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -184,10 +184,50 @@ export function githubIncompleteOwnerRepositoryMessage(
   return resolve(msg("Enter the full owner/repository name."));
 }
 
-export function normalizePastedCloneUrl(input: string): string {
-  const trimmed = input.trim();
+/** What an environment knows about servers whose name does not say which host they run. */
+export interface KnownSourceControlHosts {
+  readonly discovery: SourceControlDiscoveryResult | null;
+  readonly settings: Pick<ServerSettings, "sourceControlHosts"> | null | undefined;
+  readonly projects: ReadonlyArray<Pick<EnvironmentProject, "repositoryIdentity">>;
+}
+
+function knownProviderKind(
+  url: string,
+  { discovery, settings, projects }: KnownSourceControlHosts,
+): SourceControlProviderKind | undefined {
+  const host = parseUrl(url)?.host;
+  if (!host) return undefined;
+  return (
+    discovery?.sourceControlProviders.find(
+      ({ auth }) =>
+        Option.getOrNull(auth.host) === host || auth.accounts?.some((entry) => entry.host === host),
+    )?.kind ??
+    // Discovery does not report a token saved for a self-hosted server.
+    sourceControlClients.definitions.find(
+      ({ kind, credentials }) =>
+        credentials && settings && readHostCredentialSettings(settings, kind).tokens[host],
+    )?.kind ??
+    projects.find(
+      ({ repositoryIdentity: identity }) =>
+        identity?.provider !== undefined &&
+        identity.provider !== "unknown" &&
+        parseGitRemoteHost(identity.locator.remoteUrl)?.host === host,
+    )?.repositoryIdentity?.provider
+  );
+}
+
+export function normalizePastedCloneUrl(input: string, known?: KnownSourceControlHosts): string {
+  // Commands with options, a target folder or a local path stay as typed.
+  const trimmed = input
+    .trim()
+    .replace(/^git\s+clone\s+(?=(?:https?:\/\/|ssh:\/\/|git@)[^\s"'&;|]+$)/, "");
   if (REPOSITORY_SHORTHAND.test(trimmed)) return defaultHostCloneUrl(trimmed) ?? trimmed;
-  return sourceControlClients.repositoryUrlFromPage(trimmed) ?? trimmed;
+  return (
+    sourceControlClients.repositoryUrlFromPage(
+      trimmed,
+      known && knownProviderKind(trimmed, known),
+    ) ?? trimmed
+  );
 }
 
 export function getDefaultCloneUrl(
@@ -265,8 +305,9 @@ export function buildAddProjectRemoteSourceReadiness(
 export function getAddProjectInitialQuery(baseDirectory: string | null | undefined): string {
   const trimmed = baseDirectory?.trim() ?? "";
   if (trimmed.length === 0) return "~/";
-  // A bare relative setting such as `Desktop/dev` means a folder under home. The browser
-  // navigates `~/` but not `~\` home paths.
+  // The browser navigates `~/` but not `~\` home paths.
+  if (trimmed.startsWith("~\\")) return ensureBrowseDirectoryPath(trimmed.replaceAll("\\", "/"));
+  // A bare relative setting such as `Desktop/dev` means a folder under home.
   const isAnchored =
     trimmed === "~" ||
     isAbsolutePath(trimmed) ||
@@ -308,12 +349,16 @@ export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | und
     return "";
   }
 
-  const lastSegment = segments.at(-1)?.trim() ?? "";
-  if (hasHost && segments.length === 2 && /^\d+$/.test(lastSegment)) {
+  // Git names a clone of `app/.git` after the checkout, `app`.
+  const checkout = /(?:^|[/\\:])([^/\\:]+)[/\\]+\.git[/\\]*$/.exec(
+    schemeIndex >= 0 ? pathPart.replace(/^[^/\\]*/, "") : pathPart,
+  )?.[1];
+  const lastSegment = (checkout ?? segments.at(-1) ?? "").trim();
+  if (!checkout && hasHost && segments.length === 2 && /^\d+$/.test(lastSegment)) {
     return "";
   }
   const name = lastSegment.endsWith(".git") ? lastSegment.slice(0, -".git".length) : lastSegment;
-  return name === "." || name === ".." ? "" : name;
+  return name === "." || name === ".." || checkout === "~" ? "" : name;
 }
 
 /** The folder a clone gets below its base: `<repo>`, or `<host>/<owner>/<repo>` like ghq. */

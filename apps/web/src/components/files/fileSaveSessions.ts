@@ -1,9 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import {
-  AuthFilesystemWriteScope,
-  type EnvironmentId,
-  ProjectWriteFileError,
-} from "@t3tools/contracts";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectWriteFileError } from "@t3tools/contracts/project";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -13,7 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
@@ -29,7 +27,7 @@ import {
   confirmProjectFileQueryData,
   getProjectFileQueryAtom,
   getUnsavedProjectFile,
-  isAnyFileChangedOnDisk,
+  hasUnsavedProjectFile,
   updateUnsavedProjectFile,
 } from "./projectFilesQueryState";
 
@@ -187,6 +185,14 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       }
       release();
     },
+    /** Saves every open file's draft now instead of after the debounce. */
+    flushAll(): void {
+      for (const session of sessions.values()) session.coordinator.flush();
+    },
+    /** Whether a running save sends text that the person has changed since. */
+    isWritingOlderDraft(): boolean {
+      return [...sessions.values()].some((session) => session.coordinator.isWritingOlderDraft);
+    },
     /** Forgets the file's unsaved draft and its visible failure. */
     discard(target: FileSaveTarget): void {
       const key = fileSaveKey(target);
@@ -322,10 +328,13 @@ export function dropFileDraft(target: FileSaveTarget): void {
   clearProjectFileQueryData(target.environmentId, target.cwd, target.relativePath);
 }
 
-// A reload drops a draft that waits for the person's choice. Not on desktop, where a prevented
-// unload keeps the window open without a word.
-if (typeof window !== "undefined" && window.desktopBridge === undefined) {
+// A reload drops every draft, so save now and ask while one is not saved. No question on desktop,
+// where a prevented unload keeps the window open without a word.
+if (typeof window !== "undefined") {
   window.addEventListener?.("beforeunload", (event) => {
-    if (isAnyFileChangedOnDisk()) event.preventDefault();
+    fileSaveSessions.flushAll();
+    if (window.desktopBridge !== undefined) return;
+    // An edit taken back counts as saved, but not while its own save can still reach the file.
+    if (hasUnsavedProjectFile() || fileSaveSessions.isWritingOlderDraft()) event.preventDefault();
   });
 }
