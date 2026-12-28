@@ -18,7 +18,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useNavigation } from "@react-navigation/native";
-import { msg, useGT, useMessages, type Msg } from "gt-react-native";
+import { msg, part, plural, useGT, useMessages, type Msg } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -198,7 +198,9 @@ function EnvironmentRuns(props: {
           onPress={() => setShowSkipped(!showSkipped)}
         >
           <Text className="text-xs text-foreground-muted">
-            {showSkipped ? gt`Hide skipped` : gt`Show ${{ count: visible.skipped }} skipped`}
+            {showSkipped
+              ? gt`Hide skipped`
+              : gt`${plural({ count: visible.skipped }, { one: part`Show ${{ count: visible.skipped }} skipped`, other: part`Show ${{ count: visible.skipped }} skipped` })}`}
           </Text>
         </Pressable>
       ) : null}

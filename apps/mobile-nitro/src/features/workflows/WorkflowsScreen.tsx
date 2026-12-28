@@ -15,7 +15,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { WorkflowRunsSnapshot } from "@t3tools/contracts/workflow";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { msg, type Msg } from "gt-i18n";
+import { msg, part, plural, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -255,7 +255,9 @@ function EnvironmentRuns(props: {
           <Text fontSize={12} color={theme.muted}>
             {showSkipped
               ? m(msg("Hide skipped"))
-              : m(msg`Show ${{ count: visible.skipped }} skipped`)}
+              : m(
+                  msg`${plural({ count: visible.skipped }, { one: part`Show ${{ count: visible.skipped }} skipped`, other: part`Show ${{ count: visible.skipped }} skipped` })}`,
+                )}
           </Text>
         </Pressable>
       ) : null}
