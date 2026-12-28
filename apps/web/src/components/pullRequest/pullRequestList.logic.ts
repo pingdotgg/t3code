@@ -707,6 +707,9 @@ export function scorePullRequestMatch(entry: PullRequestListEntry, query: string
   const needle = terms.join(" ");
   if (needle.length === 0) return 0;
   const number = needle.replace(/^#/u, "");
+  if (terms.some((term) => /^#\d+$/u.test(term) && term.slice(1) !== String(entry.number))) {
+    return 10;
+  }
   if (/^#?\d+$/u.test(needle) && String(entry.number) === number) return 100;
 
   const title = foldPullRequestCompletionSearch(entry.title);
@@ -726,7 +729,7 @@ export function scorePullRequestMatch(entry: PullRequestListEntry, query: string
   const matchesNumberTerm = (term: string) =>
     /^#?\d+$/u.test(term) &&
     (term.replace(/^#/u, "") === String(entry.number) ||
-      matchesVisibleTerm(term.replace(/^#/u, "")));
+      (!term.startsWith("#") && matchesVisibleTerm(term)));
   if (
     terms.length > 1 &&
     terms.every((term) =>

@@ -212,6 +212,17 @@ describe("ranking what a search found", () => {
       ),
     ).toBe(35);
   });
+
+  it("does not score a mismatched hash number found in a title", () => {
+    const mismatched = row({
+      number: 43,
+      title: "Fix #42 columns",
+      author: { login: "octocat", name: null, avatarUrl: null },
+    });
+
+    expect(scorePullRequestMatch(mismatched, "#42")).toBe(10);
+    expect(scorePullRequestMatch(mismatched, "#42 octocat")).toBe(10);
+  });
 });
 
 describe("default merge-readiness ranking", () => {
