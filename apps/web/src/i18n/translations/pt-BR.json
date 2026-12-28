@@ -1072,6 +1072,7 @@
   "8dcc303435fdb484": [["count", "plural", { "one": [["count"], " subagente executado"], "other": [["count"], " subagentes executados"] }]],
   "a70213a92747bc79": [["count"], " trabalhando"],
   "5cd31e4a180d5252": [["count"], " concluídos"],
+  "ebd5f7fc72957f13": [["count", "plural", { "one": [["count"], " com falha"], "other": [["count"], " com falha"] }]],
   "6b5f4968cdc321b8": [["count"], " parados"],
   "b0ae5317e8dcfc58": [["count"], " ociosos"],
   "0c09a0edd1762e4d": "Não informado",

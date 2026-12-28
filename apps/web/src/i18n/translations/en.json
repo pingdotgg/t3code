@@ -1039,6 +1039,7 @@
   "8dcc303435fdb484": [["count", "plural", { "one": ["Ran ", ["count"], " subagent"], "other": ["Ran ", ["count"], " subagents"] }]],
   "a70213a92747bc79": [["count"], " working"],
   "5cd31e4a180d5252": [["count"], " done"],
+  "ebd5f7fc72957f13": [["count", "plural", { "one": [["count"], " failed"], "other": [["count"], " failed"] }]],
   "6b5f4968cdc321b8": [["count"], " stopped"],
   "b0ae5317e8dcfc58": [["count"], " idle"],
   "0c09a0edd1762e4d": "Not reported",

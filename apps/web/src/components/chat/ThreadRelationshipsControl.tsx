@@ -222,7 +222,7 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
           </span>
           {failedCount > 0 ? (
             <SectionHeaderStatus>
-              {gt`${plural(
+              {gt({ context: "number of agents that failed" })`${plural(
                 { count: failedCount },
                 {
                   one: part`${{ count: failedCount }} failed`,
