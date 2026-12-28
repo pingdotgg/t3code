@@ -1,4 +1,5 @@
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
+import { modelsNeedingSubProvider } from "@t3tools/client-runtime/providerSubProviders";
 import {
   createProviderInstanceBadgeResolver,
   type ProviderInstanceBadge,
@@ -26,6 +27,8 @@ export type ModelOption = {
   readonly isDefault: boolean;
   readonly isLegacy: boolean;
   readonly notice?: string;
+  /** The backend, only when the label alone does not identify the model. */
+  readonly subProvider?: string;
   readonly supportsAudioInput?: boolean;
   readonly capabilities: ModelCapabilities | null;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
@@ -156,6 +159,7 @@ function computeModelOptions(
     if (order.size > 0) {
       models.sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity));
     }
+    const ambiguousModels = modelsNeedingSubProvider(models, (model) => model.name);
     for (const model of models) {
       const key = `${provider.instanceId}:${model.slug}`;
       options.set(key, {
@@ -174,6 +178,9 @@ function computeModelOptions(
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
         ...(model.notice ? { notice: model.notice } : {}),
+        ...(model.subProvider && ambiguousModels.has(model)
+          ? { subProvider: model.subProvider }
+          : {}),
         supportsAudioInput: model.supportsAudioInput === true,
         capabilities: model.capabilities,
         supportedRuntimeModes: provider.supportedRuntimeModes,

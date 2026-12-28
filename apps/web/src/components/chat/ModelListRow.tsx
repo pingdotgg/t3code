@@ -18,8 +18,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
   slug: string;
   name: string;
   subProvider?: string | undefined;
-  /** Set when the name alone does not say which backend runs the model. */
-  showSubProvider: boolean;
+  /** Keeps the backend readable when the name alone does not identify the model. */
+  reserveSubProvider: boolean;
   instanceId: ProviderInstanceId;
   driverKind: ProviderDriverKind;
   providerDisplayName: string;
@@ -76,25 +76,42 @@ export const ModelListRow = memo(function ModelListRow(props: {
       />
       <div className="min-w-0 flex-1 text-left">
         <div className="flex min-w-0 items-center gap-2">
-          <div className="@container min-w-0 flex-1 overflow-hidden text-sm font-normal leading-snug">
-            <span className="model-picker-name block truncate wrap-anywhere motion-reduce:whitespace-normal pointer-coarse:whitespace-normal">
-              {getDisplayModelName(model)}
-            </span>
-            <span className="sr-only">
-              , {props.providerDisplayName}
-              {props.subProvider &&
-              !props.showSubProvider &&
-              props.subProvider !== props.providerDisplayName
-                ? `, ${props.subProvider}`
-                : null}
-            </span>
+          {/* A label without room beside the name wraps to a second line, which is clipped
+              unless the name wraps too. A reserved label shares the row's full width instead. */}
+          <div
+            className={
+              props.reserveSubProvider
+                ? "contents"
+                : "flex max-h-lh min-w-0 flex-wrap items-center gap-x-2 overflow-clip text-sm leading-snug motion-reduce:max-h-none pointer-coarse:max-h-none"
+            }
+          >
+            <div className="flex min-w-0 max-w-full items-center gap-2">
+              <div className="min-w-0 overflow-hidden text-sm font-normal leading-snug">
+                <span className="model-picker-name block">
+                  <span className="block truncate wrap-anywhere motion-reduce:whitespace-normal pointer-coarse:whitespace-normal">
+                    {getDisplayModelName(model)}
+                  </span>
+                </span>
+                {/* The logo is decorative, so name the provider for screen readers. */}
+                <span className="sr-only">, {props.providerDisplayName}</span>
+              </div>
+              {props.isSelected ? (
+                <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" />
+              ) : null}
+            </div>
+            {props.subProvider ? (
+              <span
+                className={cn(
+                  "truncate text-xs text-muted-foreground/70",
+                  props.reserveSubProvider
+                    ? "max-w-1/2 shrink-0"
+                    : "max-w-max min-w-0 shrink grow basis-24",
+                )}
+              >
+                {props.subProvider}
+              </span>
+            ) : null}
           </div>
-          {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
-          {props.subProvider && props.showSubProvider ? (
-            <span className="max-w-1/2 shrink-0 truncate text-xs text-muted-foreground/70">
-              {props.subProvider}
-            </span>
-          ) : null}
           {props.showNewBadge ? (
             <span
               className="shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground"

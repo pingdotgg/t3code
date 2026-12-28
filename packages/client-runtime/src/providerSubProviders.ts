@@ -30,16 +30,16 @@ export function groupModelsBySubProvider<Model>(
 }
 
 /**
- * The models a name alone does not identify, because another sub-provider of
- * the same instance offers one with that name. Pass the whole catalog, so the
- * answer for a model does not change while the user filters the list.
+ * The models a name alone does not identify, because another sub-provider
+ * offers one with that name. `nameOf` tells provider instances apart when
+ * `models` spans several. Pass the whole catalog, so the answer for a model
+ * does not change while the user filters the list.
  */
 export function modelsNeedingSubProvider<
-  Model extends { readonly instanceId: string; readonly subProvider?: string | undefined },
+  Model extends { readonly subProvider?: string | undefined },
 >(models: ReadonlyArray<Model>, nameOf: (model: Model) => string): ReadonlySet<Model> {
-  const byName = Arr.groupBy(models, (model) => `${model.instanceId}:${nameOf(model)}`);
   return new Set(
-    Object.values(byName)
+    Object.values(Arr.groupBy(models, nameOf))
       .filter((sameName) => new Set(sameName.map((model) => model.subProvider)).size > 1)
       .flat(),
   );

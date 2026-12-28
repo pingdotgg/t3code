@@ -795,7 +795,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }),
     };
   })();
-  const ambiguousModels = modelsNeedingSubProvider(flatModels, getDisplayModelName);
+  const ambiguousModels = modelsNeedingSubProvider(
+    flatModels,
+    (model) => `${model.instanceId}:${getDisplayModelName(model)}`,
+  );
   const subProviderSectionByKey = new Map(
     subProviderSections?.sections.map((section) => [section.key, section] as const),
   );
@@ -1249,7 +1252,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     slug={model.slug}
                     name={model.name}
                     subProvider={model.subProvider}
-                    showSubProvider={!subProviderSections && ambiguousModels.has(model)}
+                    reserveSubProvider={!subProviderSections && ambiguousModels.has(model)}
                     instanceId={model.instanceId}
                     driverKind={model.driverKind}
                     providerDisplayName={model.instanceDisplayName}

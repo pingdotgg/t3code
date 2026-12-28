@@ -430,6 +430,11 @@ function ModelRowView(props: MainRowMap["model"]) {
                 </View>
               ) : null}
             </View>
+            {props.option.subProvider ? (
+              <Text fontSize={13} color={theme.muted}>
+                {props.option.subProvider}
+              </Text>
+            ) : null}
             {props.option.notice ? (
               <Text fontSize={13} color={theme.muted}>
                 {props.option.notice}
@@ -904,6 +909,7 @@ function ModelPickerContent() {
             left.data.option.isDefault === right.data.option.isDefault &&
             left.data.option.isLegacy === right.data.option.isLegacy &&
             left.data.option.notice === right.data.option.notice &&
+            left.data.option.subProvider === right.data.option.subProvider &&
             left.data.selected === right.data.selected &&
             left.data.favorite === right.data.favorite &&
             left.data.showProvider === right.data.showProvider &&
