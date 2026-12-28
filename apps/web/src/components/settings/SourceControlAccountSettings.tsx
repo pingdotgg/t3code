@@ -338,16 +338,13 @@ export function SourceControlAccountSettings({
           choice?.account !== undefined && !group.selectable.includes(choice.account);
         const pinned = choice?.account !== undefined && !stalePin ? choice.account : ACTIVE_ACCOUNT;
         const disabled = saving || !enabled || !writable;
-        const labels =
-          credentials.accountRules === true
-            ? accountRuleLabels(definition.kind, group.host, identities)
-            : undefined;
-        const overrides = accountOverrides(choice, labels);
+        const labels = accountRuleLabels(definition.kind, group.host, identities);
+        const overrides = accountOverrides(labels, choice);
         // Overrides only matter where there is more than one login; saved ones stay visible.
         const showOverrides =
           credentials.accountRules === true &&
           (group.selectable.length > 1 || overrides.length > 0);
-        const candidates = accountRuleCandidates(definition.kind, group.host, identities, choice);
+        const candidates = accountRuleCandidates(labels, choice);
         return (
           <div key={group.host} className="grid gap-2">
             <div className="flex items-center justify-between gap-3">
@@ -588,7 +585,6 @@ export function ProjectSourceControlAccountRow({
   readonly environmentLabel: string | null;
 }) {
   const gt = useGT();
-  const projects = useAtomValue(environmentProjects.projectsAtom);
   const project = useAtomValue(
     environmentProjects.projectAtom(scopeProjectRef(environmentId, projectId)),
   );
@@ -611,16 +607,6 @@ export function ProjectSourceControlAccountRow({
   const writable = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const target =
     ruled === undefined ? null : projectRepositoryOn(ruled.kind, project?.repositoryIdentity);
-  const labels =
-    ruled === undefined || target === null
-      ? undefined
-      : accountRuleLabels(
-          ruled.kind,
-          target.host,
-          projects
-            .filter((project) => project.environmentId === environmentId)
-            .map((project) => project.repositoryIdentity),
-        );
   const auth = discovery.data?.sourceControlProviders.find(
     (provider) => provider.kind === ruled?.kind,
   )?.auth;
@@ -635,18 +621,10 @@ export function ProjectSourceControlAccountRow({
     return null;
   }
   const choice = settings.hosts[target.host];
-  const rule = choice?.repositories?.[target.key];
+  const rule = choice?.repositories?.[target.repository.toLowerCase()];
   if (group.selectable.length < 2 && rule === undefined) return null;
   const stale = rule !== undefined && !group.selectable.includes(rule);
-  const ownerKey = target.owner.toLowerCase();
-  const owner =
-    labels !== undefined && Object.hasOwn(labels.owners, ownerKey)
-      ? (labels.owners[ownerKey] ?? target.owner)
-      : target.owner;
-  const repository =
-    labels !== undefined && Object.hasOwn(labels.repositories, target.key)
-      ? (labels.repositories[target.key] ?? target.repository)
-      : target.repository;
+  const { owner, repository } = target;
   const save = async (account: string | null) => {
     setSaving(true);
     await updateSettings({
@@ -656,7 +634,7 @@ export function ProjectSourceControlAccountRow({
           sourceControlHosts: {
             [ruled.kind]: {
               hosts: nextHostAccountChoices(settings.hosts, target.host, {
-                repositories: nextAccountRules(choice?.repositories, target.key, account),
+                repositories: nextAccountRules(choice?.repositories, repository, account),
               }),
             },
           },
@@ -692,7 +670,7 @@ export function ProjectSourceControlAccountRow({
         accounts={group.selectable}
         defaultLabel={
           <DefaultAccountLabel
-            account={effectiveHostAccount(group, choice, ownerKey)}
+            account={effectiveHostAccount(group, choice, owner)}
             revealed={revealed}
           />
         }

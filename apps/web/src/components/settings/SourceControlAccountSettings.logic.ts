@@ -1,10 +1,5 @@
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import type {
-  SourceControlProviderAuth,
-  SourceControlProviderKind,
-} from "@t3tools/contracts/sourceControl";
+import type { SourceControlProviderAuth } from "@t3tools/contracts/sourceControl";
 import {
-  accountRuleLabels,
   type AccountRuleLabels,
   type HostCredentialSettings,
   hostAccountsFor,
@@ -109,27 +104,23 @@ export function nextAccountRules(
 const sorted = (values: Iterable<string>) =>
   [...values].toSorted((left, right) => left.localeCompare(right));
 
-/** The owners and repositories of the projects on `host` that have no rule yet, sorted. */
+/** The owners and repositories of a host's projects that have no rule yet, sorted. */
 export function accountRuleCandidates(
-  kind: SourceControlProviderKind,
-  host: string,
-  identities: ReadonlyArray<RepositoryIdentity | null | undefined>,
+  labels: AccountRuleLabels,
   choice: HostCredentialSettings["hosts"][string] | undefined,
 ): { readonly owners: ReadonlyArray<string>; readonly repositories: ReadonlyArray<string> } {
-  const labels = accountRuleLabels(kind, host, identities);
-  const owners = Object.entries(labels.owners)
-    .filter(([owner]) => !Object.hasOwn(choice?.owners ?? {}, owner))
-    .map(([, name]) => name);
-  const repositories = Object.entries(labels.repositories)
-    .filter(([repository]) => !Object.hasOwn(choice?.repositories ?? {}, repository))
-    .map(([, name]) => name);
-  return { owners: sorted(owners), repositories: sorted(repositories) };
+  const unruled = (names: ReadonlyMap<string, string>, rules: AccountRules | undefined) =>
+    sorted([...names].filter(([key]) => !Object.hasOwn(rules ?? {}, key)).map(([, name]) => name));
+  return {
+    owners: unruled(labels.owners, choice?.owners),
+    repositories: unruled(labels.repositories, choice?.repositories),
+  };
 }
 
-/** The saved rules on a host, owners first, each list sorted, labelled with display casing. */
+/** The saved rules on a host, owners first, each list sorted. */
 export function accountOverrides(
+  labels: AccountRuleLabels,
   choice: HostCredentialSettings["hosts"][string] | undefined,
-  labels?: AccountRuleLabels,
 ): ReadonlyArray<{
   readonly kind: "owner" | "repository";
   readonly name: string;
@@ -137,17 +128,17 @@ export function accountOverrides(
 }> {
   const entries = (
     kind: "owner" | "repository",
+    names: ReadonlyMap<string, string>,
     rules: AccountRules | undefined,
-    names: Readonly<Record<string, string>> | undefined,
   ) =>
     sorted(Object.keys(rules ?? {})).map((key) => ({
       kind,
-      name: names !== undefined && Object.hasOwn(names, key) ? names[key]! : key,
+      name: names.get(key) ?? key,
       account: rules![key]!,
     }));
   return [
-    ...entries("owner", choice?.owners, labels?.owners),
-    ...entries("repository", choice?.repositories, labels?.repositories),
+    ...entries("owner", labels.owners, choice?.owners),
+    ...entries("repository", labels.repositories, choice?.repositories),
   ];
 }
 

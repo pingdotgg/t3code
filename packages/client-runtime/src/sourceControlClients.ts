@@ -38,40 +38,28 @@ export {
 
 export const sourceControlClients = builtInSourceControlDefinitions;
 
-export interface ProjectRepositoryTarget {
-  readonly host: string;
-  readonly owner: string;
-  readonly name: string;
-  /** The project's `owner/name` with the identity's capitalization. */
-  readonly repository: string;
-  /** The lower-case rule key for the repository. */
-  readonly key: string;
-}
-
 /** A project's `owner/name` on its forge host, for a project on that forge. */
 export function projectRepositoryOn(
   kind: SourceControlProviderKind,
   identity: RepositoryIdentity | null | undefined,
-): ProjectRepositoryTarget | null {
+): { readonly host: string; readonly owner: string; readonly repository: string } | null {
   const owner = identity?.owner?.trim();
   const name = identity?.name?.trim();
   if (!identity || identity.provider !== kind || !owner || !name) return null;
-  const repository = `${owner}/${name}`;
   return {
     host: sourceControlClients.changeRequestHost(identity, kind),
     owner,
-    name,
-    repository,
-    key: repository.toLowerCase(),
+    repository: `${owner}/${name}`,
   };
 }
 
+/** Display spellings by account rule key, which is lower-case. */
 export interface AccountRuleLabels {
-  readonly owners: Readonly<Record<string, string>>;
-  readonly repositories: Readonly<Record<string, string>>;
+  readonly owners: ReadonlyMap<string, string>;
+  readonly repositories: ReadonlyMap<string, string>;
 }
 
-/** Display spellings for the lower-case owner and repository rule keys on `host`. */
+/** How the projects on `host` spell their owners and repositories. */
 export function accountRuleLabels(
   kind: SourceControlProviderKind,
   host: string,
@@ -79,18 +67,19 @@ export function accountRuleLabels(
 ): AccountRuleLabels {
   const owners = new Map<string, string>();
   const repositories = new Map<string, string>();
+  // Remotes can differ only by case; the lowest spelling wins so project order cannot change it.
+  const add = (labels: Map<string, string>, name: string) => {
+    const key = name.toLowerCase();
+    const current = labels.get(key);
+    if (current === undefined || name < current) labels.set(key, name);
+  };
   for (const identity of identities) {
     const project = projectRepositoryOn(kind, identity);
     if (project?.host !== host) continue;
-    const ownerKey = project.owner.toLowerCase();
-    const owner = owners.get(ownerKey);
-    if (owner === undefined || project.owner < owner) owners.set(ownerKey, project.owner);
-    const repository = repositories.get(project.key);
-    if (repository === undefined || project.repository < repository) {
-      repositories.set(project.key, project.repository);
-    }
+    add(owners, project.owner);
+    add(repositories, project.repository);
   }
-  return { owners: Object.fromEntries(owners), repositories: Object.fromEntries(repositories) };
+  return { owners, repositories };
 }
 
 const isPullRequestUnavailable = Schema.is(PullRequestUnavailableError);
