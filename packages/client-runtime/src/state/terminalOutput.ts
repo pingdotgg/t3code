@@ -2,10 +2,10 @@ import {
   retainTerminalSnapshotHistory,
   skipTerminalSnapshotContinuation,
   TERMINAL_SEQUENCE_GROUND,
-  type TerminalSessionSnapshot,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
-} from "@t3tools/contracts";
+  type TerminalSessionSnapshot,
+} from "@t3tools/contracts/terminal";
 
 export interface TerminalOutputChunk {
   readonly startOffset: number;
@@ -61,6 +61,8 @@ export type TerminalOutputUpdate =
 
 const DEFAULT_TERMINAL_CHUNK_BYTES = 16 * 1024;
 const MAX_TERMINAL_OUTPUT_CHUNKS = 1_024;
+// Joining a larger write costs more in string copies than the chunk it saves.
+const MAX_COALESCED_WRITE_BYTES = 1_024;
 const textEncoder = new TextEncoder();
 // A BOM at a retained chunk boundary is terminal data, not an encoding marker.
 const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -180,20 +182,39 @@ function splitOutputChunks(
   };
 }
 
+function joinOutputChunks(
+  previous: TerminalOutputChunk,
+  next: TerminalOutputChunk,
+  maxChunkBytes: number,
+): TerminalOutputChunk | undefined {
+  if (
+    previous.startOffset + previous.data.length !== next.startOffset ||
+    previous.byteLength + next.byteLength > maxChunkBytes
+  ) {
+    return undefined;
+  }
+  // A split surrogate pair is 3 + 3 bytes apart but 4 joined, so its halves stay in separate chunks.
+  // Reading the end of `previous` flattens a string built by appends, so check `next` first.
+  if (
+    (next.data.charCodeAt(0) & 0xfc00) === 0xdc00 &&
+    (previous.data.charCodeAt(previous.data.length - 1) & 0xfc00) === 0xd800
+  ) {
+    return undefined;
+  }
+  return {
+    startOffset: previous.startOffset,
+    data: `${previous.data}${next.data}`,
+    byteLength: previous.byteLength + next.byteLength,
+  };
+}
+
 function compactRetainedChunks(chunks: ReadonlyArray<TerminalOutputChunk>) {
   const compacted: TerminalOutputChunk[] = [];
   for (const chunk of chunks) {
     const previous = compacted.at(-1);
-    if (
-      previous !== undefined &&
-      previous.startOffset + previous.data.length === chunk.startOffset &&
-      previous.byteLength + chunk.byteLength <= DEFAULT_TERMINAL_CHUNK_BYTES
-    ) {
-      compacted[compacted.length - 1] = {
-        startOffset: previous.startOffset,
-        data: `${previous.data}${chunk.data}`,
-        byteLength: previous.byteLength + chunk.byteLength,
-      };
+    const joined = previous && joinOutputChunks(previous, chunk, DEFAULT_TERMINAL_CHUNK_BYTES);
+    if (joined !== undefined) {
+      compacted[compacted.length - 1] = joined;
     } else {
       compacted.push(chunk);
     }
@@ -286,11 +307,8 @@ function appendRetainedOutput(
       textStartOffset: current.textStartOffset,
     };
   }
-  const appended = splitOutputChunks(
-    data,
-    current.nextOffset,
-    Math.min(DEFAULT_TERMINAL_CHUNK_BYTES, Math.max(1, maxBufferBytes)),
-  );
+  const maxChunkBytes = Math.min(DEFAULT_TERMINAL_CHUNK_BYTES, Math.max(1, maxBufferBytes));
+  const appended = splitOutputChunks(data, current.nextOffset, maxChunkBytes);
 
   const currentLen = current.chunks.length;
   const appendedLen = appended.chunks.length;
@@ -334,14 +352,27 @@ function appendRetainedOutput(
     if (replacedFirst !== undefined) retainedChunks[0] = replacedFirst;
   } else {
     const fromCurrent = currentLen - firstRetainedIndex;
-    retainedChunks = new Array<TerminalOutputChunk>(fromCurrent + appendedLen);
+    retainedChunks = new Array<TerminalOutputChunk>(fromCurrent);
     for (let i = 0; i < fromCurrent; i += 1) {
       retainedChunks[i] = current.chunks[firstRetainedIndex + i]!;
     }
     if (replacedFirst !== undefined) retainedChunks[0] = replacedFirst;
-    for (let i = 0; i < appendedLen; i += 1) {
-      retainedChunks[fromCurrent + i] = appended.chunks[i]!;
+    // The newest write stays its own chunk: clients read after every write, and slicing it out of a
+    // joined string would copy that whole string each time.
+    const last = retainedChunks[fromCurrent - 1]!;
+    if (fromCurrent > 1 && last.byteLength <= MAX_COALESCED_WRITE_BYTES) {
+      const previous = retainedChunks[fromCurrent - 2]!;
+      const joined = joinOutputChunks(previous, last, maxChunkBytes);
+      if (joined !== undefined) {
+        retainedChunks.pop();
+        retainedChunks[fromCurrent - 2] = joined;
+      } else {
+        // `previous` is full. A regex makes V8 flatten it, which frees the string node kept for every
+        // joined write; an unused charCodeAt would be optimized away.
+        /^/.test(previous.data);
+      }
     }
+    for (const chunk of appended.chunks) retainedChunks.push(chunk);
   }
   if (retainedChunks.length > MAX_TERMINAL_OUTPUT_CHUNKS) {
     retainedChunks = compactRetainedChunks(retainedChunks);

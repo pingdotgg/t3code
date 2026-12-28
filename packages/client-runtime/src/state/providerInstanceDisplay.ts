@@ -1,9 +1,9 @@
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import {
   defaultInstanceIdForDriver,
-  PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 
 function humanizeSlug(slug: string): string {
@@ -27,16 +27,18 @@ export function resolveProviderInstanceDisplayName(
   return trimmedSnapshotName || kindLabel;
 }
 
+// Stripping punctuation from "#️⃣ Work" leaves marks that cannot supply an initial.
+const hasVisibleGlyph = (text: string) => /[^\p{M}\u200d]/u.test(text);
+
 /** Whole user-perceived characters: a flag, a joined or skin-toned emoji, or a letter with its marks. */
 export function providerInstanceGlyphs(text: string): string[] {
   const characters = Array.from(text);
   const ends = [...characters.keys(), characters.length].filter(
     (end) => end > 0 && (end === characters.length || graphemeCutIndex(characters, end) === end),
   );
-  // Marks left behind by stripped punctuation, as in "#️⃣ Work", have no letter to show.
   return ends
     .map((end, index) => characters.slice(ends[index - 1] ?? 0, end).join(""))
-    .filter((glyph) => !/^[\p{M}\u200d]+$/u.test(glyph));
+    .filter(hasVisibleGlyph);
 }
 
 function providerInstanceWords(label: string): string[] {
@@ -48,7 +50,7 @@ function providerInstanceWords(label: string): string[] {
     text
       .split(/\s+/u)
       .map((word) => word.replace(/^['’]+|['’]+$/gu, ""))
-      .filter(Boolean);
+      .filter(hasVisibleGlyph);
   let words = toWords(label.normalize("NFC").replace(/[^\P{P}'’]+/gu, " "));
   if (words.length === 1) words = toWords(words[0]!.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"));
   return words;
@@ -185,4 +187,51 @@ export function shouldShowInstanceBadge(
     if (isBadgeSibling(entry, candidate) && ++sharedProviderCount > 1) return true;
   }
   return false;
+}
+
+type ProviderReadinessSnapshot = Pick<
+  ServerProvider,
+  "status" | "installed" | "auth" | "models" | "subProviders" | "modelsRetained"
+>;
+
+/**
+ * Whether this is the placeholder a provider reports until its first check finishes, which also
+ * follows a settings change. It reads as not installed, but nothing is known yet. An ACP Registry
+ * agent that is not prepared reports the same fields for good.
+ */
+export function isProviderCheckPending(
+  snapshot: Pick<ServerProvider, "installed" | "status" | "auth">,
+): boolean {
+  return !snapshot.installed && snapshot.status === "warning" && snapshot.auth.status === "unknown";
+}
+
+/** A warning still offers the models of sub-providers that report no problem of their own. */
+export function isProviderSnapshotHealthy(snapshot: ProviderReadinessSnapshot): boolean {
+  if (snapshot.status === "ready") return true;
+  if (snapshot.status !== "warning") return false;
+  const usable = new Set(
+    snapshot.subProviders?.flatMap((subProvider) =>
+      subProvider.unavailableReason === undefined ? [subProvider.name] : [],
+    ),
+  );
+  return snapshot.models.some(
+    (model) => model.subProvider !== undefined && usable.has(model.subProvider),
+  );
+}
+
+/**
+ * Whether pickers offer the models of an enabled, available provider. Also true after a check that
+ * only failed or ran late: an earlier check's models stay offered.
+ */
+export function isProviderSnapshotPickerReady(snapshot: ProviderReadinessSnapshot): boolean {
+  if (isProviderSnapshotHealthy(snapshot)) return true;
+  if (snapshot.subProviders !== undefined) return false;
+  if (snapshot.modelsRetained === true) return true;
+  // The sign-in was confirmed, so the warning is about something else, such as a late catalog.
+  return (
+    snapshot.status === "warning" &&
+    snapshot.installed &&
+    snapshot.auth.status === "authenticated" &&
+    snapshot.models.length > 0
+  );
 }

@@ -375,12 +375,16 @@ internal class ToolbarSearch(
     field.setSelection(field.text.length)
   }
 
-  /** Drops the search at once, for a screen that goes away while it is open. */
+  /**
+   * Drops the search at once, for a screen that goes away while it is open. The text goes with
+   * the field, as it does in `close`: a list left filtered by a search nobody can see has no way out.
+   */
   fun dismissNow() {
     if (!isOpen) return
     isOpen = false
     animator?.cancel()
     hideKeyboard()
+    if (field.text.isNotEmpty()) field.setText("")
     restore()
   }
 
