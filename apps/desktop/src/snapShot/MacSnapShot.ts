@@ -53,15 +53,12 @@ export async function captureMacWindowSnapshot(
   const image = Electron.nativeImage.createFromBuffer(capturedPng);
   if (image.isEmpty()) throw new Error("macOS returned an invalid snapshot.");
   const size = image.getSize();
-  const scaleFactorAt = (bounds: Electron.Rectangle) =>
-    Electron.screen.getDisplayMatching(bounds).scaleFactor;
-  const active = macCapturedWindow(requested, size, scaleFactorAt);
-  const scale = Math.min(
-    1 / scaleFactorAt(active.bounds),
-    maxSize.width / size.width,
-    maxSize.height / size.height,
-    1,
+  const active = macCapturedWindow(
+    requested,
+    size,
+    (bounds) => Electron.screen.getDisplayMatching(bounds).scaleFactor,
   );
+  const scale = Math.min(maxSize.width / size.width, maxSize.height / size.height, 1);
   const png =
     scale < 1
       ? image
