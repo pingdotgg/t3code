@@ -319,7 +319,22 @@ type LiveCloudActionResult =
   | { readonly status: "succeeded" }
   | { readonly status: "failed"; readonly cause: Cause.Cause<unknown> };
 
-const liveServerAuth = EnvironmentAuth.layer.pipe(Layer.provide(SqlitePersistence.layerCliConfig));
+// Layers built while a command runs miss the log level its own layers are built with.
+const layerLogLevel = Layer.unwrap(
+  Effect.map(ServerConfig.ServerConfig, ({ logLevel }) =>
+    Layer.succeed(References.MinimumLogLevel, logLevel),
+  ),
+);
+
+// A desktop update can leave a database this CLI cannot open, so only what needs it opens it.
+const layerDatabase = SqlitePersistence.layerCliConfig.pipe(Layer.provide(layerLogLevel));
+const layerLiveServerAuth = EnvironmentAuth.layer.pipe(
+  Layer.provide(layerDatabase),
+  Layer.provide(layerLogLevel),
+);
+
+/** Fails when this CLI cannot open the database, before a command changes anything. */
+export const requireDatabase = Effect.void.pipe(Effect.provide(layerDatabase));
 
 const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -337,7 +352,7 @@ const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* () {
       Effect.flatMap((client) => client.connect.unlink({ headers: {} })),
       Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
       Effect.scoped,
-      Effect.provide(liveServerAuth),
+      Effect.provide(layerLiveServerAuth),
     ),
   );
   return Exit.isSuccess(result)
@@ -360,7 +375,7 @@ const checkLiveReachability = Effect.fn("cloud.cli.check_live_reachability")(fun
     Effect.flatMap((client) => client.connect.checkReachability({ headers: {} })),
     Effect.timeout(CLOUD_CLI_REACHABILITY_TIMEOUT),
     Effect.scoped,
-    Effect.provide(liveServerAuth),
+    Effect.provide(layerLiveServerAuth),
     Effect.orElseSucceed(() => null),
   );
 });
@@ -581,7 +596,7 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     CliService.layer(config),
     RelayTracing.layerHeadlessRelayClient.pipe(Layer.provideMerge(ManagedPolicy.layer)),
   ).pipe(
-    Layer.provideMerge(ServerConfig.layer(config)),
+    Layer.provideMerge(ServerConfig.layer({ ...config, logLevel: minimumLogLevel })),
     Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
   );
   return yield* run.pipe(Effect.provide(layerRuntime));
