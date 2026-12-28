@@ -96,8 +96,7 @@ const MAX_METADATA_OPERATIONS_PER_SOURCE = MAX_TRANSCRIPTS_PER_SOURCE * 4;
 const MAX_METADATA_RECORDS_PER_SOURCE = 100_000;
 const MAX_METADATA_RECORDS_PER_TRANSCRIPT = 1_000;
 const RECENT_THREAD_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
-const isTooOldToImport = (mtimeMs: number, nowMs: number) =>
-  mtimeMs < nowMs - RECENT_THREAD_WINDOW_MS;
+const isTooOld = (mtimeMs: number, nowMs: number) => mtimeMs < nowMs - RECENT_THREAD_WINDOW_MS;
 // Screenshot-heavy transcripts can reach GiB; select fields while streaming to avoid allocating payloads.
 const MAX_IMPORTED_TRANSCRIPT_BYTES = 4 * 1024 * 1024 * 1024;
 const MAX_IMPORTED_MESSAGES = 200;
@@ -2456,11 +2455,10 @@ export const make = Effect.gen(function* () {
     cachedCandidates = yield* collectCandidates();
     const { candidates: collected, truncated } = cachedCandidates;
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-    // Leave out what is too old to import. Future-dated files still count, so a clock that
-    // runs behind cannot hide a project.
+    // Future-dated files still count, so a clock that runs behind cannot hide a project.
     const raw = collected.flatMap((candidate) => {
       const recent = candidate.transcripts.filter(
-        ({ mtimeMs }) => mtimeMs !== null && !isTooOldToImport(mtimeMs, nowMs),
+        ({ mtimeMs }) => mtimeMs !== null && !isTooOld(mtimeMs, nowMs),
       );
       if (recent.length === 0) return [];
       const threadCount =
@@ -2667,7 +2665,7 @@ export const make = Effect.gen(function* () {
       for (const transcript of candidate.transcripts) {
         if (
           transcript.mtimeMs === null ||
-          isTooOldToImport(transcript.mtimeMs, nowMs) ||
+          isTooOld(transcript.mtimeMs, nowMs) ||
           transcript.mtimeMs > nowMs
         ) {
           continue;
