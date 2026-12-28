@@ -729,11 +729,12 @@ export const layer: Layer.Layer<
             })
             .toSorted((left, right) => right.ordinal - left.ordinal);
           const shown = kept.find(({ plan }) => plan.status !== "superseded");
-          // Kept lists that are all hidden leave the state at the rewind point unknown.
-          if (shown === undefined && kept.length > 0) return;
+          // No list shown does not mean the agent had none: an imported session can bring tasks
+          // that no kept turn reported.
+          if (shown === undefined) return;
           yield* restoreTaskList({
             providerThread: snapshot.providerThread,
-            steps: shown?.plan.steps ?? [],
+            steps: shown.plan.steps,
           });
         }).pipe(
           Effect.catch((cause) =>

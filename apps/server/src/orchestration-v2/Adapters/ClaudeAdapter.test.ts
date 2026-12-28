@@ -8749,16 +8749,20 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         { id: "task-5", text: "Verify", status: "pending" },
       ]);
 
+      // An empty list is no proof that Claude had no tasks.
+      const before = yield* readTasks;
+      yield* h.runtime.restoreTaskList!({ providerThread: h.lastProviderThread(), steps: [] });
+      assert.deepEqual(yield* readTasks, before);
+
       // A list the user named may be shared with other sessions.
       const shared = yield* makeClaudeHarness({
         environment: { CLAUDE_CONFIG_DIR: configDir, CLAUDE_CODE_TASK_LIST_ID: h.threadId },
       });
       yield* shared.startTurn("Hello.");
       yield* shared.finishTurn();
-      const before = yield* readTasks;
       yield* shared.runtime.restoreTaskList!({
         providerThread: shared.lastProviderThread(),
-        steps: [],
+        steps: [{ id: "task-1", text: "Other", status: "pending" }],
       });
       assert.deepEqual(yield* readTasks, before);
     }).pipe(Effect.provide(layerAdapterTest)),

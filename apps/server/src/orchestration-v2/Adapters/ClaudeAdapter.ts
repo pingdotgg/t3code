@@ -7177,28 +7177,20 @@ const decodeClaudeTaskRecord = Schema.decodeUnknownEffect(
 // the directory holds files that a plan's steps do not describe.
 const restoreClaudeTaskFiles = Effect.fn("ClaudeAdapter.restoreClaudeTaskFiles")(function* (input: {
   readonly directory: string;
-  readonly steps: ReadonlyArray<OrchestrationV2PlanStep>;
+  readonly tasks: ClaudeTaskList;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const missing = new Map(
-    input.steps.flatMap((step) => {
-      const id = /^task-(\d+)$/.exec(step.id)?.[1];
-      return id === undefined ? [] : [[id, step] as const];
-    }),
-  );
-  // A TodoWrite list lives in the conversation and says nothing about the task files.
-  if (missing.size !== input.steps.length) return;
-  const kept = new Set(missing.keys());
+  const missing = new Map(input.tasks);
   const write = (id: string, task: Readonly<Record<string, unknown>>) =>
     fileSystem.writeFileString(
       path.join(input.directory, `${id}.json`),
       JSON.stringify(task, null, 2),
     );
-  const nativeStatus = (step: OrchestrationV2PlanStep) =>
+  const nativeStatus = (step: Pick<OrchestrationV2PlanStep, "status">) =>
     step.status === "running" ? "in_progress" : step.status;
   const keptIds = (ids: unknown) =>
-    Array.isArray(ids) ? ids.filter((id) => kept.has(String(id))) : [];
+    Array.isArray(ids) ? ids.filter((id) => input.tasks.has(String(id))) : [];
 
   yield* fileSystem.makeDirectory(input.directory, { recursive: true });
   for (const name of yield* fileSystem.readDirectory(input.directory)) {
@@ -20206,6 +20198,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ) {
                 return;
               }
+              const tasks: ClaudeTaskList = new Map(
+                steps.flatMap(({ id, text, status }) => {
+                  const taskId = /^task-(\d+)$/.exec(id)?.[1];
+                  return taskId === undefined ? [] : [[taskId, { text, status }] as const];
+                }),
+              );
+              // A TodoWrite list lives in the conversation and says nothing about the task files,
+              // and an empty list does not say which kind it is.
+              if (tasks.size === 0 || tasks.size !== steps.length) return;
               const directory = yield* claudeTaskListDirectory(
                 adapterOptions.environment,
                 input.runtimePolicy.cwd,
@@ -20214,13 +20215,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const nativeThreadId = resolveAdoptedNativeThreadId(
                 yield* getNativeThreadId(providerThread),
               );
-              yield* restoreClaudeTaskFiles({ directory, steps });
-              // The next task tool reads the files again.
-              yield* Ref.update(taskListsByNativeThread, (current) => {
-                const updated = new Map(current);
-                updated.delete(nativeThreadId);
-                return updated;
-              });
+              yield* restoreClaudeTaskFiles({ directory, tasks });
+              yield* Ref.update(taskListsByNativeThread, (current) =>
+                new Map(current).set(nativeThreadId, tasks),
+              );
             },
             Effect.provideService(FileSystem.FileSystem, fileSystem),
             Effect.provideService(Path.Path, path),

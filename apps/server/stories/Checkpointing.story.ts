@@ -112,12 +112,16 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
         }),
       ),
     ];
-    const rewindTo = (ordinal: number, agentTasks: string) => [
+    const rewindTo = (ordinal: number, agentTasks?: string) => [
       Story.when(Thread.rollback(t1, ordinal, { restoreFiles: false })),
       Story.call(Provider.rollbackThread, { threadId: t1 }),
       Story.succeed(Provider.rollbackThread),
-      Story.call(Provider.restoreTaskList, { threadId: t1, tasks: agentTasks }),
-      Story.succeed(Provider.restoreTaskList),
+      ...(agentTasks === undefined
+        ? []
+        : [
+            Story.call(Provider.restoreTaskList, { threadId: t1, tasks: agentTasks }),
+            Story.succeed(Provider.restoreTaskList),
+          ]),
     ];
     const shownTaskLists = (
       runs: Parameters<typeof Story.runs>[1],
@@ -165,7 +169,8 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
         ["completed", "completed", "rolled_back", "rolled_back", "rolled_back"],
         [["tasks-2-last", "completed"]],
       ),
-      ...rewindTo(1, ""),
+      // No kept turn reported a list, which does not mean the agent had no tasks.
+      ...rewindTo(1),
       ...shownTaskLists(
         ["completed", "rolled_back", "rolled_back", "rolled_back", "rolled_back"],
         [],
