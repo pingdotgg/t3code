@@ -131,8 +131,16 @@ The displayed code helps the user identify the machine. It grants no access. The
 the approval once, before the normal link operation. If that attempt fails, the user must approve
 a new request. This keeps a past approval from restoring a link after the user removes it.
 
-Postgres caches verified address digests across Worker isolates for listing requests. A removed
-address can briefly show a request, so approve and reject always check Clerk again.
+Once approved, a request belongs to the approving account, even if its address moves to another one:
+only that account can see it or take the approval back.
+
+Every open desktop window polls for requests, so an empty poll avoids Postgres. Cloudflare's cache
+holds verified address digests in front of Postgres and Clerk, and each Worker isolate briefly
+remembers which addresses and approvers have live requests. Until that memory expires, every poll on
+the isolate can miss a request made or approved through another one. Cloudflare's copy only decides
+whether to look further: before a list shows a pending request, the digests are read from Postgres,
+which account deletion clears. A removed address can still briefly show a pending request, so
+approve and reject always check Clerk again before deciding one.
 
 A rejection, cancellation or early expiry must not refund the network’s daily budget. The relay
 uses a recipient-specific HMAC of the IPv4 address or IPv6 /64 so it can count repeat requests

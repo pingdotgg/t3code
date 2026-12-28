@@ -1082,6 +1082,14 @@ it("reopens at the line it was left on in a file past the first batch", async ()
       ? row.getBoundingClientRect().top - scroller().getBoundingClientRect().top - 32
       : null;
   };
+  // The viewer ignores the pointer while it scrolls, and the panel finds its top line by hit test.
+  const lineHit = () =>
+    vi.waitFor(() => {
+      const row = savedLine()!;
+      const { left, width, top } = row.getBoundingClientRect();
+      const hit = (row.getRootNode() as ShadowRoot).elementFromPoint(left + width / 2, top + 1);
+      expect(hit?.closest("[data-line]")).toBe(row);
+    });
   {
     await using _screen = await render(panel());
     await vi.waitFor(() => {
@@ -1090,15 +1098,19 @@ it("reopens at the line it was left on in a file past the first batch", async ()
       else if (offset !== 0) scroller().scrollTop += offset;
       expect(offset).toBe(0);
     });
-    // The viewer ignores the pointer while it scrolls, and the panel finds its top line by hit test.
-    await vi.waitFor(() => {
-      const row = savedLine()!;
-      const { left, width, top } = row.getBoundingClientRect();
-      const hit = (row.getRootNode() as ShadowRoot).elementFromPoint(left + width / 2, top + 1);
-      expect(hit?.closest("[data-line]")).toBe(row);
-    });
+    await lineHit();
   }
   await using _reopened = await render(panel());
+  await vi.waitFor(() => {
+    const offset = lineOffset();
+    expect(offset).not.toBeNull();
+    expect(Math.abs(offset!)).toBeLessThan(20);
+  });
+  await lineHit();
+  // A scope change keeps the panel mounted and replaces only its viewer.
+  await act(() => useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged"));
+  await vi.waitFor(() => expect(savedLine()).toBeNull());
+  await act(() => useDiffPanelStore.getState().selectGitScope(context.threadRef, "branch"));
   await vi.waitFor(() => {
     const offset = lineOffset();
     expect(offset).not.toBeNull();
