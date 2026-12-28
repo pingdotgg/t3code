@@ -788,8 +788,8 @@ export const layer: Layer.Layer<
 
     const captureSummarized = (
       input: Parameters<CheckpointServiceV2Shape["capture"]>[0] & {
-        /** Clean repository captures preserve the pre-existing size-limit behavior. */
-        readonly anySize?: true;
+        /** The commit a clean folder matches, which then needs no staging to snapshot. */
+        readonly cleanHead?: string;
       },
     ) =>
       withCaptureLock(input.scope.cwd, input.capturesBeforeLock, (capturesBeforeLock) =>
@@ -841,49 +841,78 @@ export const layer: Layer.Layer<
           // Threads sharing a folder queue on its lock. One that waited out another's timeout
           // would only time out again while its own queued messages wait behind it.
           const lastCapture = lastCaptures.get(input.scope.cwd);
+          const preparationInFlight = yield* FiberMap.has(preparations, input.scope.cwd);
+          // `range` is undefined when the capture used a clean HEAD without reading the previous
+          // checkpoint itself.
+          type Captured = {
+            readonly status: "ready" | "missing" | "error";
+            readonly range?: CheckpointStore.CheckpointRange | null;
+          };
           const skipRepeatedCapture =
-            (lastCapture !== undefined &&
+            input.cleanHead === undefined &&
+            ((lastCapture !== undefined &&
               lastCapture.timedOut &&
               lastCapture.count > capturesBeforeLock) ||
-            (yield* FiberMap.has(preparations, input.scope.cwd));
-          const captured = skipRepeatedCapture
+              preparationInFlight);
+          const captured: Captured = skipRepeatedCapture
             ? yield* Effect.logWarning(
                 "orchestration V2 checkpoint capture skipped after a capture timed out in its folder",
                 { scopeId: input.scope.id, checkpointRef },
               ).pipe(Effect.as({ status: "error" as const }))
-            : yield* captureWorkspaceCheckpoint({
-                cwd: input.scope.cwd,
-                checkpointRef,
-                ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
-                ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-                ...(input.anySize === true ? { anySize: true as const } : {}),
-              }).pipe(
-                Effect.map((range) => ({ status: "ready" as const, range })),
-                Effect.tapError((error) =>
-                  Effect.gen(function* () {
-                    const attempts = yield* Cache.get(preparationAttempts, input.scope.cwd);
-                    if (
-                      error._tag === "VcsCheckpointSizeLimitError" ||
-                      (error._tag === "VcsProcessTimeoutError" &&
-                        attempts.get(refScope(checkpointRef)) === true)
-                    ) {
-                      oversizedScopes.add(input.scope.id);
-                      sizeLimitHits.set(input.scope.id, checkpointId);
-                    }
-                  }),
-                ),
-                Effect.catchTags({
-                  VcsUnsupportedOperationError: () =>
-                    Effect.succeed({ status: "missing" as const }),
-                }),
-                Effect.catch((cause) =>
-                  Effect.logWarning("orchestration V2 checkpoint capture failed", {
-                    scopeId: input.scope.id,
+            : input.cleanHead !== undefined && preparationInFlight
+              ? yield* checkpointStore
+                  .captureHeadCheckpoint({
+                    cwd: input.scope.cwd,
                     checkpointRef,
-                    cause: String(cause),
-                  }).pipe(Effect.as({ status: "error" as const })),
-                ),
-              );
+                    head: input.cleanHead,
+                  })
+                  .pipe(
+                    Effect.as({ status: "ready" as const }),
+                    Effect.catchTags({
+                      VcsUnsupportedOperationError: () =>
+                        Effect.succeed({ status: "missing" as const }),
+                    }),
+                    Effect.catch((cause) =>
+                      Effect.logWarning("orchestration V2 checkpoint capture failed", {
+                        scopeId: input.scope.id,
+                        checkpointRef,
+                        cause: String(cause),
+                      }).pipe(Effect.as({ status: "error" as const })),
+                    ),
+                  )
+              : yield* captureWorkspaceCheckpoint({
+                  cwd: input.scope.cwd,
+                  checkpointRef,
+                  ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
+                  ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+                  ...(input.cleanHead === undefined ? {} : { anySize: true as const }),
+                }).pipe(
+                  Effect.map((range) => ({ status: "ready" as const, range })),
+                  Effect.tapError((error) =>
+                    Effect.gen(function* () {
+                      const attempts = yield* Cache.get(preparationAttempts, input.scope.cwd);
+                      if (
+                        error._tag === "VcsCheckpointSizeLimitError" ||
+                        (error._tag === "VcsProcessTimeoutError" &&
+                          attempts.get(refScope(checkpointRef)) === true)
+                      ) {
+                        oversizedScopes.add(input.scope.id);
+                        sizeLimitHits.set(input.scope.id, checkpointId);
+                      }
+                    }),
+                  ),
+                  Effect.catchTags({
+                    VcsUnsupportedOperationError: () =>
+                      Effect.succeed({ status: "missing" as const }),
+                  }),
+                  Effect.catch((cause) =>
+                    Effect.logWarning("orchestration V2 checkpoint capture failed", {
+                      scopeId: input.scope.id,
+                      checkpointRef,
+                      cause: String(cause),
+                    }).pipe(Effect.as({ status: "error" as const })),
+                  ),
+                );
 
           const noteRefusedStart = refusedStartRefFor(
             input.scope.id,
@@ -925,16 +954,33 @@ export const layer: Layer.Layer<
           }
 
           const { range } = captured;
+          const previousExists =
+            range !== undefined
+              ? range !== null
+              : yield* checkpointStore
+                  .hasCheckpointRef({
+                    cwd: input.scope.cwd,
+                    checkpointRef: previousCheckpointRef,
+                  })
+                  .pipe(
+                    Effect.catch((cause) =>
+                      Effect.logWarning("orchestration V2 previous checkpoint ref lookup failed", {
+                        scopeId: input.scope.id,
+                        checkpointRef: previousCheckpointRef,
+                        cause: String(cause),
+                      }).pipe(Effect.as(false)),
+                    ),
+                  );
+          if (!previousExists) yield* noteRefusedStart;
           const refs = {
             cwd: input.scope.cwd,
             fromCheckpointRef: previousCheckpointRef,
             toCheckpointRef: checkpointRef,
-            ...(range === null ? {} : { range }),
+            ...(range === undefined || range === null ? {} : { range }),
           };
-          if (range === null) yield* noteRefusedStart;
           // A pull or rebase can change thousands of files the turn did not write.
           const files =
-            range === null || range.unchanged
+            !previousExists || range?.unchanged === true
               ? []
               : yield* Effect.all([
                   checkpointStore.diffCheckpoints({
@@ -1385,7 +1431,7 @@ export const layer: Layer.Layer<
         capturedAt: input.capturedAt,
         capturesBeforeLock,
         ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-        ...(start.cleanHead === null ? {} : { anySize: true as const }),
+        ...(start.cleanHead === null ? {} : { cleanHead: start.cleanHead }),
       });
       if (checkpoint.status !== "ready") {
         repositoryStates.delete(id);
