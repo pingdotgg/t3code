@@ -1026,7 +1026,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           value={onToggleModel ? [...selectedModelKeySet] : activeModelKey}
           onItemHighlighted={(modelKey, eventDetails) => {
             highlightedModelKeyRef.current = typeof modelKey === "string" ? modelKey : null;
-            if (eventDetails.reason === "keyboard" && eventDetails.index >= 0) {
+            // Auto-highlighted search results should still show the start of the name.
+            const keyboardNavigation =
+              eventDetails.reason === "keyboard" && eventDetails.index >= 0;
+            pickerContentRef.current?.toggleAttribute(
+              "data-model-picker-keyboard",
+              keyboardNavigation,
+            );
+            if (keyboardNavigation) {
               void modelListRef.current?.scrollIndexIntoView?.({
                 index: eventDetails.index,
                 animated: false,
