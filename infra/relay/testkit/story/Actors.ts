@@ -356,6 +356,7 @@ export const User = {
     options?: {
       readonly signer?: Runner.HostRef;
       readonly tamperEnvironmentId?: string;
+      readonly hostClockOffsetSeconds?: number;
       readonly challenge?: string;
       readonly jti?: string;
       readonly notificationsEnabled?: boolean;
@@ -380,7 +381,7 @@ export const User = {
             message: "no link challenge available; call User.startLink first",
           });
         }
-        const now = yield* state.nowSeconds;
+        const now = (yield* state.nowSeconds) + (options?.hostClockOffsetSeconds ?? 0);
         let proof = yield* Crypto.signLinkProof({
           host: hostIdentity,
           ...(options?.signer ? { signer: state.ensureHost(options.signer) } : {}),
