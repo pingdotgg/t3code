@@ -12,7 +12,6 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -527,13 +526,13 @@ describe("acpRegistryProbeTtlMs", () => {
       })),
     }) as unknown as ServerProvider;
 
-  it("backs off, then stops, while an agent reports one model", () => {
+  it("backs off while an agent reports one model", () => {
     const one = providerWith(1);
     expect(acpRegistryProbeTtlMs(one, 1)).toBe(30_000);
     expect(acpRegistryProbeTtlMs(one, 2)).toBe(60_000);
     expect(acpRegistryProbeTtlMs(one, 4)).toBe(240_000);
-    expect(acpRegistryProbeTtlMs(one, 5)).toBe(Infinity);
-    expect(acpRegistryProbeTtlMs(providerWith(2), 5)).toBe(Infinity);
+    expect(acpRegistryProbeTtlMs(one, 10)).toBe(300_000);
+    expect(acpRegistryProbeTtlMs(providerWith(2), 5)).toBe(15 * 60_000);
   });
 });
 
@@ -571,7 +570,7 @@ describe("acpRegistryEnrichmentCache", () => {
     });
 
     expect(updated.entry?.provider.models.map((m) => m.slug)).toEqual(["auto", "qmodel", "kmodel"]);
-    expect(updated.entry?.expiresAt).toBe(Infinity);
+    expect((updated.entry?.expiresAt ?? 0) - 5_000).toBe(15 * 60 * 1_000);
     expect(updated.generation).toBe(2);
   });
 });
@@ -668,36 +667,33 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 });
 `;
 
-// Logs each session and offers one model through a model select, or refuses while signed out.
-const oneModelSelectAgentSource = `
-import { appendFileSync, existsSync } from "node:fs";
+// Spends its single-use token at startup and saves the next one only after it has answered.
+const rotatingTokenAgentSource = `
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-const [logPath, signedOutPath] = process.argv.slice(2);
+const [tokenPath, spentPath, answeredPath] = process.argv.slice(2);
+const token = readFileSync(tokenPath, "utf8");
+appendFileSync(spentPath, token + "\\n");
+setTimeout(() => writeFileSync(tokenPath, String(Number(token) + 1)), 1_000);
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method } = JSON.parse(line);
   if (id === undefined) return;
   if (method === "initialize") {
-    send({ id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } });
-  } else if (method === "session/new" && existsSync(signedOutPath)) {
-    send({ id, error: { code: -32000, message: "Authentication required" } });
-  } else if (method === "session/new") {
-    appendFileSync(logPath, "session\\n");
-    const model = { id: "model", name: "Model", category: "model", type: "select" };
     send({
       id,
       result: {
-        sessionId: "probe-session",
-        configOptions: [{ ...model, currentValue: "only", options: [{ value: "only", name: "Only" }] }],
+        protocolVersion: 1,
+        agentCapabilities: {},
+        authMethods: [{ id: "browser", name: "Browser", type: "agent" }],
       },
     });
-    send({
-      method: "session/update",
-      params: {
-        sessionId: "probe-session",
-        update: { sessionUpdate: "available_commands_update", availableCommands: [] },
-      },
-    });
+  } else if (method === "session/new") {
+    if (process.env.NEVER_ANSWER === "1") return void appendFileSync(answeredPath, "asked");
+    const models = ["a", "b"].map((modelId) => ({ modelId, name: modelId }));
+    send({ id, result: { sessionId: "s", models: { currentModelId: "a", availableModels: models } } });
+    const update = { sessionUpdate: "available_commands_update", availableCommands: [] };
+    send({ method: "session/update", params: { sessionId: "s", update } });
   } else {
     send({ id, result: {} });
   }
@@ -894,7 +890,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     }),
   );
 
-  it.effect("probes a settled agent again only when asked, keeping its live model", () =>
+  it.effect("keeps the session's model as default when the probe cache expires", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -972,24 +968,18 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         );
         yield* Fiber.join(live);
 
-        // A later periodic check must not start the agent, so it cannot see the new catalog.
-        yield* fileSystem.writeFileString(
-          modelsPath,
-          JSON.stringify(["probe-default", "project-model", "new-model"]),
-        );
-        offsetMs = 24 * 60 * 60 * 1_000;
-        const checkedAgain = yield* instance.snapshot.streamChanges.pipe(
+        // The probe cache expires and the next refresh probes again.
+        offsetMs = 16 * 60 * 1_000;
+        const probedAgain = yield* instance.snapshot.streamChanges.pipe(
           Stream.filter((snapshot) => snapshot.checkedAt !== undefined),
           Stream.take(2),
           Stream.runCollect,
           Effect.forkScoped({ startImmediately: true }),
         );
         yield* instance.snapshot.refresh;
-        yield* Fiber.join(checkedAgain);
+        yield* Fiber.join(probedAgain);
 
-        const afterCheck = yield* instance.snapshot.getSnapshot;
-        expect(defaultModel(afterCheck)).toBe("project-model");
-        expect(afterCheck.models.map((model) => model.slug)).not.toContain("new-model");
+        expect(defaultModel(yield* instance.snapshot.getSnapshot)).toBe("project-model");
 
         // The session switches back, then an explicit rediscovery must not revive the older model.
         const switched = yield* waitForDefault("probe-default");
@@ -1014,11 +1004,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         yield* instance.snapshot.refresh;
         yield* Fiber.join(rediscovered);
 
-        const afterRediscovery = yield* instance.snapshot.getSnapshot;
-        expect(defaultModel(afterRediscovery)).toBe("probe-default");
-        expect(afterRediscovery.models.map((model) => model.slug)).toContain("new-model");
+        expect(defaultModel(yield* instance.snapshot.getSnapshot)).toBe("probe-default");
 
-        // Remember project-model through another check, then switch and reconfigure a provider.
+        // Remember project-model through another expiry, then switch and reconfigure a provider.
         const liveAgain = yield* waitForDefault("project-model");
         yield* coordinator.publishLiveConfiguration(
           identity.instanceId,
@@ -1031,15 +1019,15 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           }),
         );
         yield* Fiber.join(liveAgain);
-        offsetMs = 48 * 60 * 60 * 1_000;
-        const checkedOnceMore = yield* instance.snapshot.streamChanges.pipe(
+        offsetMs = 32 * 60 * 1_000;
+        const expiredAgain = yield* instance.snapshot.streamChanges.pipe(
           Stream.filter((snapshot) => snapshot.checkedAt !== undefined),
           Stream.take(2),
           Stream.runCollect,
           Effect.forkScoped({ startImmediately: true }),
         );
         yield* instance.snapshot.refresh;
-        yield* Fiber.join(checkedOnceMore);
+        yield* Fiber.join(expiredAgain);
         expect(defaultModel(yield* instance.snapshot.getSnapshot)).toBe("project-model");
 
         const switchedAgain = yield* waitForDefault("probe-default");
@@ -1074,99 +1062,73 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     }),
   );
 
-  it.effect("starts a settled one-model agent again only when something changed", () =>
+  it.effect.each([
+    { name: "answers", interrupted: false },
+    { name: "is interrupted by a starting thread", interrupted: true },
+  ])("lets an agent save its rotated token after its check $name", ({ interrupted }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-" });
-      const agentPath = path.join(directory, "agent.mjs");
-      const logPath = path.join(directory, "sessions.log");
-      const signedOutPath = path.join(directory, "signed-out");
-      yield* fileSystem.writeFileString(agentPath, oneModelSelectAgentSource);
-      yield* fileSystem.writeFileString(logPath, "");
+      const [agentPath, tokenPath, spentPath, askedPath] = [
+        "agent.mjs",
+        "token",
+        "spent",
+        "asked",
+      ].map((name) => path.join(directory, name)) as [string, string, string, string];
+      yield* fileSystem.writeFileString(agentPath, rotatingTokenAgentSource);
+      yield* fileSystem.writeFileString(tokenPath, "1");
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-      const instanceId = ProviderInstanceId.make("acpRegistry_one_model");
-      const realClock = yield* Clock.Clock;
-      let offsetMs = 0;
-      let launchIdentity = "file-1";
-      const clock: Clock.Clock = {
-        currentTimeMillisUnsafe: () => realClock.currentTimeMillisUnsafe() + offsetMs,
-        currentTimeMillis: Effect.sync(() => realClock.currentTimeMillisUnsafe() + offsetMs),
-        currentTimeNanosUnsafe: () => realClock.currentTimeNanosUnsafe(),
-        currentTimeNanos: realClock.currentTimeNanos,
-        monotonicTimeNanosUnsafe: () => realClock.monotonicTimeNanosUnsafe(),
-        monotonicTimeNanos: realClock.monotonicTimeNanos,
-        // Skips the probe's 5-second wait for an agent that may still list more models.
-        sleep: (duration) =>
-          realClock.sleep(Duration.toMillis(duration) === 5_000 ? Duration.millis(50) : duration),
-      };
-
-      yield* Effect.gen(function* () {
-        const instance = yield* AcpRegistryDriver.create({
-          instanceId,
-          displayName: identity.displayName,
-          enabled: true,
-          environment: [],
-          config: decodeSettings({ source: "local", commandPath: "test-agent" }),
-        }).pipe(
-          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
-            ...catalogWithInspection({ status: "unconfigured" }),
-            inspect: () =>
-              Effect.sync(() => ({
-                status: "ready" as const,
-                agentId: "test-agent",
-                version: null,
-                distribution: "local" as const,
-                launchIdentity,
-              })),
-            resolve: () =>
-              Effect.succeed({
-                distribution: "local" as const,
-                spawn: { command: process.execPath, args: [agentPath, logPath, signedOutPath] },
-              }),
+      const agentId = `rotating-${interrupted}`;
+      const instance = yield* AcpRegistryDriver.create({
+        instanceId: ProviderInstanceId.make(`acpRegistry_${agentId}`),
+        displayName: identity.displayName,
+        enabled: true,
+        environment: [],
+        config: decodeSettings({ agentId }),
+      }).pipe(
+        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+          ...catalogWithInspection({
+            status: "ready",
+            agentId,
+            version: "1.0.0",
+            distribution: "npx",
           }),
+          resolve: () =>
+            Effect.succeed({
+              distribution: "npx" as const,
+              spawn: {
+                command: process.execPath,
+                args: [agentPath, tokenPath, spentPath, askedPath],
+                env: { ...process.env, NEVER_ANSWER: interrupted ? "1" : "0" },
+              },
+            }),
+        }),
+      );
+      const waitForFile = (file: string, content: string) =>
+        // The watch starts before the first read, so a write between them is not missed.
+        Stream.merge(fileSystem.watch(directory), Stream.make(undefined)).pipe(
+          Stream.mapEffect(() =>
+            fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => "")),
+          ),
+          Stream.filter((text) => text === content),
+          Stream.runHead,
         );
-        // Each check publishes readiness first, then the kept or newly probed result.
-        const isChecking = (snapshot: ServerProvider) =>
-          snapshot.message?.startsWith("Checking ACP") === true;
-        const check = Effect.gen(function* () {
-          const published = yield* instance.snapshot.streamChanges.pipe(
-            Stream.dropUntil(isChecking),
-            Stream.filter((snapshot) => !isChecking(snapshot)),
-            Stream.runHead,
-            Effect.forkScoped({ startImmediately: true }),
-          );
-          offsetMs += 5 * 60 * 1_000;
-          yield* instance.snapshot.refresh;
-          yield* Fiber.join(published);
-          return yield* instance.snapshot.getSnapshot;
-        });
-        const sessions = fileSystem
-          .readFileString(logPath)
-          .pipe(Effect.map((log) => log.trim().split("\n").length));
 
-        // The provider's own startup check can overlap the first one.
-        yield* check;
-        yield* check;
-        const baseline = yield* sessions;
-        for (let index = 0; index < 5; index++) yield* check;
-        expect(yield* sessions).toBe(baseline);
-
-        launchIdentity = "file-2";
-        yield* check;
-        yield* check;
-        expect(yield* sessions).toBe(baseline + 1);
-
-        yield* fileSystem.writeFileString(signedOutPath, "");
-        yield* coordinator.reportAuthenticationFailure(instanceId);
-        expect((yield* check).auth.status).toBe("unauthenticated");
-
-        yield* fileSystem.remove(signedOutPath);
-        expect((yield* check).auth.status).not.toBe("unauthenticated");
-        const settled = yield* sessions;
-        yield* check;
-        expect(yield* sessions).toBe(settled);
-      }).pipe(Effect.provideService(Clock.Clock, clock));
+      if (interrupted) {
+        yield* waitForFile(askedPath, "asked");
+        yield* coordinator.withForegroundStartup(agentId, Effect.void);
+      } else {
+        const auth = yield* instance.auth!.subscribe("test").pipe(
+          Stream.filter((state) => state.methods !== undefined),
+          Stream.runHead,
+        );
+        // The status check's own process supplied the methods, so the token was spent once.
+        expect(Option.getOrThrow(auth).methods?.map((method) => method.id)).toEqual(["browser"]);
+        expect(yield* fileSystem.readFileString(spentPath)).toBe("1\n");
+      }
+      expect(yield* fileSystem.readFileString(tokenPath)).toBe("1");
+      yield* waitForFile(tokenPath, "2");
     }),
   );
 

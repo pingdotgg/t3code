@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import type * as AcpSchema from "effect-acp/compat";
 import { AcpRequestError } from "effect-acp/errors";
 
@@ -249,6 +250,9 @@ it.effect(
       const h = yield* makeHarness(browserMethod);
       assert.deepEqual(h.authenticated, []);
       assert.deepEqual(h.started, []);
+      // The agent gets time to finish what it began at startup.
+      assert.deepEqual(h.closed, []);
+      yield* TestClock.adjust("10 seconds");
       assert.deepEqual(h.closed, [1]);
       const flow = yield* h.controller.start("owner", Effect.void, "browser");
       const waiting = yield* h.phase("waiting");

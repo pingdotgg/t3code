@@ -23,6 +23,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
@@ -402,6 +403,12 @@ export interface AcpRegistryConfigurationProbeInput {
   readonly cwd: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly modelDiscovery?: AcpRegistryModelDiscovery;
+  /** Runs once the agent has answered, before model discovery, which can take minutes. */
+  readonly onAuthMethods?: (
+    methods: ReadonlyArray<AcpRegistryProbeAuthMethod>,
+  ) => Effect.Effect<void>;
+  /** Owns the agent process, which can outlive the check. Defaults to the check itself. */
+  readonly processScope?: Scope.Scope;
 }
 
 type AcpRegistryManagementInput = AcpRegistryConfigurationProbeInput;
@@ -518,11 +525,15 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
     );
     const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
+    const processScope = input.processScope ?? (yield* Effect.scope);
 
     // Downloads and package installs have their own bounded timeouts inside AcpRegistryCatalog.
     const resolved = yield* catalog
       .resolve(input.settings, input.cwd, input.environment)
-      .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
+      .pipe(
+        Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError),
+        Scope.provide(processScope),
+      );
 
     const launchExitCode = yield* Ref.make<number | undefined>(undefined);
     const openSession = Effect.gen(function* () {
@@ -538,6 +549,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
               cause,
             }),
         ),
+        Scope.provide(processScope),
       );
       const authMethodsRef = yield* Ref.make<ReadonlyArray<AcpRegistryProbeAuthMethod>>([]);
       const authActionRef = yield* Ref.make<AcpRegistryUrlAuthAction | undefined>(undefined);
@@ -572,7 +584,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
             Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
           ),
         ),
-      );
+      ).pipe(Scope.provide(processScope));
       const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(runtimeContext),
       );
@@ -761,6 +773,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       const readResult = Ref.get(session.commandsRef).pipe(
         Effect.map((commands) => ({ ...result, ...commands })),
       );
+      if (input.onAuthMethods !== undefined) yield* input.onAuthMethods(result.probe.authMethods);
       // Runs in the probe session before it is deleted, outside the setup deadline.
       if (input.modelDiscovery !== undefined) {
         yield* discoverAcpRegistryModelOptions(

@@ -1,7 +1,9 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderSetupError, type ProviderAuthMethod } from "@t3tools/contracts/providerSetup";
+import type { AcpRegistryProbeAuthMethod } from "@t3tools/contracts/acpRegistry";
 import type { AcpRegistrySettings } from "../settings.ts";
+import { runAgentCheck } from "./agentCheck.ts";
 import * as NodeUtil from "node:util";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -92,6 +94,8 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   readonly cwd: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly onChanged: (authenticated: boolean) => Effect.Effect<void>;
+  /** What the latest status check read, waiting for the first. None when it could not tell. */
+  readonly checkedMethods?: Effect.Effect<Option.Option<ReadonlyArray<AcpRegistryProbeAuthMethod>>>;
   readonly makeRuntime?: (
     spawn: AcpSessionRuntime.AcpSpawnInput,
   ) => Effect.Effect<Runtime, ProviderSetupError, Scope.Scope>;
@@ -157,7 +161,22 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   let knownMethods:
     | { readonly version: string | null; readonly methods: ReadonlyArray<ProviderAuthMethod> }
     | undefined;
-  const discoverMethods = Effect.scoped(
+  const supportedMethods = (
+    advertised: ReadonlyArray<AcpRegistryProbeAuthMethod>,
+  ): ReadonlyArray<ProviderAuthMethod> =>
+    advertised
+      .filter(
+        (method) => method.id.length <= 128 && (method.type !== "terminal" || Option.isSome(pty)),
+      )
+      .slice(0, 32)
+      .map((method) => ({
+        id: method.id,
+        name: method.name,
+        description: method.description,
+        type: method.type === "env_var" ? ("credentials" as const) : method.type,
+      }));
+  const owner = yield* Effect.scope;
+  const discoverMethods = runAgentCheck(owner, (processScope) =>
     Effect.gen(function* () {
       const inspected = yield* catalog
         .inspect(options.settings, options.environment)
@@ -184,20 +203,10 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         "methods",
         () => import("./probe.ts"),
       );
-      const advertised = normalizeAcpRegistryAuthMethods(initialized.authMethods)
-        .filter(
-          (method) => method.id.length <= 128 && (method.type !== "terminal" || Option.isSome(pty)),
-        )
-        .slice(0, 32)
-        .map((method) => ({
-          id: method.id,
-          name: method.name,
-          description: method.description,
-          type: method.type === "env_var" ? ("credentials" as const) : method.type,
-        }));
+      const advertised = supportedMethods(normalizeAcpRegistryAuthMethods(initialized.authMethods));
       knownMethods = { version: inspected.version, methods: advertised };
       return advertised;
-    }),
+    }).pipe(Scope.provide(processScope)),
   ).pipe(
     Effect.timeoutOrElse({
       duration: "30 seconds",
@@ -206,7 +215,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
     }),
   );
 
-  const methods = Option.isSome(coordinator)
+  const launchForMethods = Option.isSome(coordinator)
     ? coordinator.value
         .runBackgroundProbe(agentKey, discoverMethods)
         .pipe(
@@ -220,6 +229,15 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           ),
         )
     : discoverMethods;
+  // A second process would spend the same single-use token as the status check's.
+  const methods = (options.checkedMethods ?? Effect.succeedNone).pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () => launchForMethods,
+        onSome: (advertised) => Effect.succeed(supportedMethods(advertised)),
+      }),
+    ),
+  );
 
   const runTerminal = Effect.fnUntraced(function* (
     resolved: AcpRegistrySupport.ResolvedAcpRegistryAgent,
