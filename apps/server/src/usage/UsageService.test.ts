@@ -2158,7 +2158,9 @@ describe("UsageService", () => {
               yield* setClaude({ ...claude, enabled: false, usageAccess: "allowed" });
               yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 17)));
             }).pipe(Effect.orDie);
+          const transcripts = yield* watchTranscripts();
           const inFlightDisabled = yield* service.readSummary(WINDOW);
+          assert.deepStrictEqual(transcripts.opened, []);
           assert.strictEqual(totalOutputTokens(inFlightDisabled), 5);
           yield* service.awaitPersisted;
 

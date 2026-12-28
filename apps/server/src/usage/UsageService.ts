@@ -1918,6 +1918,14 @@ export const make = Effect.gen(function* () {
       return finish(activeRoots, allowedRoots, { files: [] });
     }
     yield* scanLock.takeScoped(1);
+    // Access may have changed while this directory waited for another scan.
+    const beforeWalk = yield* readRootAccess(source);
+    const rootsToScan = presentRoots
+      .filter(({ root }) => beforeWalk.activeRoots.includes(root))
+      .map(({ root }) => root);
+    if (rootsToScan.length === 0) {
+      return finish(beforeWalk.activeRoots, beforeWalk.allowedRoots, { files: [] });
+    }
     // Interrupting a fiber leaves its promise running, so an interrupted scan aborts its reads and
     // waits for their files to close before the next scan's turn.
     const reads = new Set<Promise<unknown>>();
@@ -1927,7 +1935,7 @@ export const make = Effect.gen(function* () {
     const signal = yield* Effect.abortSignal;
     const { files, walked, failedFilePaths } = yield* Effect.promise(() =>
       listTranscriptFiles(
-        presentRoots.map(({ root }) => root),
+        rootsToScan,
         windowStartMs,
         fileName === undefined ? undefined : { fileName },
       ),
@@ -2751,14 +2759,73 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    // Revalidate root grants after async pricing/tier resolution so mid-flight revocations cannot publish or cache.
+    const pendingAccessRequests = yield* accessRequests(settings).pipe(
+      Effect.provideContext(readerContext),
+    );
+
+    // Recheck root grants after pricing, tier resolution and access discovery, before aggregating.
+    const liveSettings = yield* settingsService
+      .withSettingsSnapshot((currentSettings) =>
+        Effect.sync(() => {
+          if (settings.usageHistoryRetentionDays === currentSettings.usageHistoryRetentionDays) {
+            let pruned = 0;
+            for (const [filePath, entry] of fileCache) {
+              if (entry.mtimeMs < retentionCutoffMs && deleteFileCache(filePath)) {
+                pruned += 1;
+                scanFileCacheVersion += 1;
+              }
+            }
+            if (pruned > 0) {
+              cacheDirty = true;
+              // Pruned files are no longer saved, so nothing before the cutoff stays covered.
+              for (const [key, since] of coveredSince) {
+                if (since < retentionCutoffMs) coveredSince.set(key, retentionCutoffMs);
+              }
+              for (const [key, entries] of lastFullScans) {
+                lastFullScans.set(
+                  key,
+                  entries.map((entry) =>
+                    entry.windowStartMs < retentionCutoffMs
+                      ? { ...entry, windowStartMs: retentionCutoffMs }
+                      : entry,
+                  ),
+                );
+              }
+              for (const [key, entry] of sourceCache) {
+                if (
+                  entry.scannedWindows === undefined ||
+                  !entry.scannedWindows.some((window) => window.windowStartMs < retentionCutoffMs)
+                ) {
+                  continue;
+                }
+                let clamped: ReadonlyArray<typeof ScannedWindow.Type> = [];
+                for (const window of entry.scannedWindows) {
+                  clamped =
+                    mergeScannedWindows(
+                      clamped,
+                      Math.max(window.windowStartMs, retentionCutoffMs),
+                      window.scannedAtMs,
+                    ) ?? clamped;
+                }
+                sourceCache.set(key, { ...entry, scannedWindows: clamped });
+              }
+            }
+          }
+          return currentSettings;
+        }),
+      )
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to check usage access and retention", { cause }).pipe(
+            Effect.as(undefined),
+          ),
+        ),
+      );
+
     let summaryAccessChanged = accessChanged;
     let publishDirs = scannedDirs;
     let publishFilesByDir = filesByDir;
     if (scannedDirs.some((dir) => dir.rootOwners !== undefined)) {
-      const liveSettings = yield* settingsService
-        .withSettingsSnapshot((current) => Effect.succeed<ServerSettingsValue | undefined>(current))
-        .pipe(Effect.catchCause(() => Effect.succeed<ServerSettingsValue | undefined>(undefined)));
       const nextDirs: ScannedDir[] = [];
       const nextFilesByDir: DirFileEntry[][] = [];
       for (const [dirIndex, scannedDir] of scannedDirs.entries()) {
@@ -3033,61 +3100,6 @@ export const make = Effect.gen(function* () {
       });
     }
 
-    yield* settingsService
-      .withSettingsSnapshot((currentSettings) =>
-        Effect.sync(() => {
-          if (settings.usageHistoryRetentionDays === currentSettings.usageHistoryRetentionDays) {
-            let pruned = 0;
-            for (const [filePath, entry] of fileCache) {
-              if (entry.mtimeMs < retentionCutoffMs && deleteFileCache(filePath)) {
-                pruned += 1;
-                scanFileCacheVersion += 1;
-              }
-            }
-            if (pruned > 0) {
-              cacheDirty = true;
-              // Pruned files are no longer saved, so nothing before the cutoff stays covered.
-              for (const [key, since] of coveredSince) {
-                if (since < retentionCutoffMs) coveredSince.set(key, retentionCutoffMs);
-              }
-              for (const [key, entries] of lastFullScans) {
-                lastFullScans.set(
-                  key,
-                  entries.map((entry) =>
-                    entry.windowStartMs < retentionCutoffMs
-                      ? { ...entry, windowStartMs: retentionCutoffMs }
-                      : entry,
-                  ),
-                );
-              }
-              for (const [key, entry] of sourceCache) {
-                if (
-                  entry.scannedWindows === undefined ||
-                  !entry.scannedWindows.some((window) => window.windowStartMs < retentionCutoffMs)
-                ) {
-                  continue;
-                }
-                let clamped: ReadonlyArray<typeof ScannedWindow.Type> = [];
-                for (const window of entry.scannedWindows) {
-                  clamped =
-                    mergeScannedWindows(
-                      clamped,
-                      Math.max(window.windowStartMs, retentionCutoffMs),
-                      window.scannedAtMs,
-                    ) ?? clamped;
-                }
-                sourceCache.set(key, { ...entry, scannedWindows: clamped });
-              }
-            }
-          }
-        }),
-      )
-      .pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("failed to read settings before pruning the usage cache", { cause }),
-        ),
-      );
-
     const aggregated = aggregator.finish();
     // Clients without per-source timestamps must still rank retained history conservatively.
     const effectiveScannedAtMs = sources.reduce(
@@ -3099,9 +3111,6 @@ export const make = Effect.gen(function* () {
         ? DateTime.makeUnsafe(effectiveScannedAtMs)
         : yield* DateTime.now;
     const finishedAtMs = yield* Clock.currentTimeMillis;
-    const pendingAccessRequests = yield* accessRequests(settings).pipe(
-      Effect.provideContext(readerContext),
-    );
     const revision = computeUsageSummaryRevision(input, aggregated.buckets);
 
     const summary = {
