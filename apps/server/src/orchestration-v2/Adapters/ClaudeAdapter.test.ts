@@ -3625,6 +3625,167 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     assert.isTrue(claudeCompactionCutIsThinkingOnly(cycle, "cut"));
   });
 
+  it("keeps same-reply preserved snapshots without loading rewound siblings", () => {
+    const assistant = (
+      uuid: string,
+      parentUuid: string,
+      id: string,
+      content: ReadonlyArray<object>,
+    ) => ({
+      type: "assistant",
+      uuid,
+      parentUuid,
+      isSidechain: false,
+      message: { id, content, stop_reason: "end_turn" },
+    });
+    const rows = [
+      { type: "user", uuid: "old-user", parentUuid: null, message: { content: "old" } },
+      assistant("old-text", "old-user", "msg-preserved", [{ type: "text", text: "kept" }]),
+      assistant("old-thinking", "old-user", "msg-preserved", [
+        { type: "thinking", thinking: "kept" },
+      ]),
+      {
+        type: "system",
+        subtype: "compact_boundary",
+        uuid: "old-boundary",
+        parentUuid: "old-thinking",
+        compactMetadata: { preservedMessages: { uuids: ["old-thinking"] } },
+      },
+      {
+        type: "user",
+        uuid: "old-summary",
+        parentUuid: "old-boundary",
+        isCompactSummary: true,
+        message: { content: "summary" },
+      },
+      {
+        type: "user",
+        uuid: "current-user",
+        parentUuid: "old-summary",
+        message: { content: "now" },
+      },
+      assistant("current-answer", "current-user", "msg-current", [{ type: "text", text: "done" }]),
+    ];
+    assert.isFalse(
+      claudeCompactionCutIsThinkingOnly(rows, "current-answer"),
+      "a text sibling sharing the preserved reply's parent keeps it eligible",
+    );
+
+    const rewound = rows.map((entry) =>
+      entry.uuid === "old-text" ? { ...entry, parentUuid: "rewound-parent" } : entry,
+    );
+    assert.isTrue(
+      claudeCompactionCutIsThinkingOnly(rewound, "current-answer"),
+      "a same-id snapshot on another parent remains excluded",
+    );
+
+    const source = readClaudeTranscriptText(
+      [
+        {
+          type: "user",
+          uuid: "source-user",
+          parentUuid: null,
+          sessionId: "source",
+          message: { content: "prompt" },
+        },
+        {
+          type: "assistant",
+          uuid: "cut",
+          parentUuid: "source-user",
+          sessionId: "source",
+          message: { content: [{ type: "text", text: "cut" }], stop_reason: "end_turn" },
+        },
+        {
+          type: "assistant",
+          uuid: "source-tail",
+          parentUuid: "cut",
+          sessionId: "source",
+          message: { content: [{ type: "text", text: "tail" }], stop_reason: "end_turn" },
+        },
+      ]
+        .map((entry) => encodeJsonString(entry))
+        .join("\n"),
+    ).entries;
+    const copy = [
+      {
+        type: "user",
+        uuid: "copy-root",
+        parentUuid: null,
+        sessionId: "copy",
+        message: { content: "prompt" },
+      },
+      {
+        type: "assistant",
+        uuid: "copy-text",
+        parentUuid: "copy-root",
+        sessionId: "copy",
+        message: {
+          id: "msg-retained",
+          content: [{ type: "text", text: "retained" }],
+          stop_reason: "end_turn",
+        },
+      },
+      {
+        type: "assistant",
+        uuid: "copy-thinking",
+        parentUuid: "copy-root",
+        sessionId: "copy",
+        message: {
+          id: "msg-retained",
+          content: [{ type: "thinking", thinking: "retained" }],
+          stop_reason: "end_turn",
+        },
+      },
+      {
+        type: "assistant",
+        uuid: "copy-rewound",
+        parentUuid: "other-parent",
+        sessionId: "copy",
+        message: {
+          id: "msg-retained",
+          content: [{ type: "text", text: "rewound" }],
+          stop_reason: "end_turn",
+        },
+      },
+      {
+        type: "assistant",
+        uuid: "copy-cut",
+        parentUuid: "copy-root",
+        sessionId: "copy",
+        forkedFrom: { messageUuid: "cut" },
+        message: { content: [{ type: "text", text: "cut" }], stop_reason: "end_turn" },
+      },
+      {
+        type: "system",
+        subtype: "compact_boundary",
+        uuid: "copy-boundary",
+        parentUuid: "copy-cut",
+        sessionId: "copy",
+        compactMetadata: { preservedMessages: { uuids: ["copy-thinking"] } },
+      },
+      {
+        type: "user",
+        uuid: "copy-summary",
+        parentUuid: "copy-boundary",
+        sessionId: "copy",
+        isCompactSummary: true,
+        message: { content: "summary" },
+      },
+    ];
+    const prepared = claudePreparedCompactionTail({
+      source,
+      copy,
+      sourceSessionId: "source",
+      copySessionId: "copy",
+      cutPoint: "cut",
+    });
+    assert.deepEqual(
+      prepared?.retained?.map((entry) => ("uuid" in entry ? entry.uuid : undefined)),
+      ["copy-text", "copy-thinking", "source-tail"],
+      "prepared retention includes only same-parent snapshots",
+    );
+  });
+
   it.effect.each([
     {
       name: "unknown",

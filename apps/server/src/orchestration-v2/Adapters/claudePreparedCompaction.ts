@@ -494,6 +494,36 @@ const assistantReplyKey = (entry: Entry) => {
   return messageId === undefined ? uuidOf(entry) : `message:${messageId}`;
 };
 
+const assistantReplySnapshotKey = (entry: Entry) => {
+  if (!isRootAssistant(entry)) return undefined;
+  const messageId = messageIdOf(entry);
+  const parentUuid = field(entry, "parentUuid");
+  if (messageId === undefined || (typeof parentUuid !== "string" && parentUuid !== null))
+    return undefined;
+  return `${messageId}\u0000${parentUuid === null ? "<root>" : parentUuid}`;
+};
+
+const retainedEntriesWithReplySiblings = (
+  entries: ReadonlyArray<Entry>,
+  retained: ReadonlySet<string>,
+) => {
+  const retainedEntries = entries.filter((entry) => {
+    const uuid = uuidOf(entry);
+    return uuid !== undefined && retained.has(uuid);
+  });
+  const retainedReplies = new Set(
+    retainedEntries
+      .map(assistantReplySnapshotKey)
+      .filter((key): key is string => key !== undefined),
+  );
+  return entries.filter((entry) => {
+    const uuid = uuidOf(entry);
+    if (uuid === undefined) return false;
+    const reply = assistantReplySnapshotKey(entry);
+    return retained.has(uuid) || (reply !== undefined && retainedReplies.has(reply));
+  });
+};
+
 const isThinkingBlock = (block: unknown) => {
   const type = field(block, "type");
   return type === "thinking" || type === "redacted_thinking";
@@ -581,10 +611,8 @@ const entriesLoadedThroughCut = (
         );
   const selected = throughCut.slice(boundaryIndex + 1);
   const cutEntryIndex = entries.findIndex((entry) => uuidOf(entry) === cutPoint);
-  const retainedEntries = entries.filter((entry) => {
-    const uuid = uuidOf(entry);
-    return uuid !== undefined && retained.has(uuid);
-  });
+  const retainedEntries = retainedEntriesWithReplySiblings(entries, retained);
+  const retainedEntryUuids = new Set(retainedEntries.map((entry) => uuidOf(entry)));
   const selectedForGrouping = [...selected, ...retainedEntries];
   const selectedKeys = new Set(
     selectedForGrouping
@@ -599,7 +627,8 @@ const entriesLoadedThroughCut = (
     return (
       key !== undefined &&
       selectedKeys.has(key) &&
-      ((index >= start && index <= cutEntryIndex) || (uuid !== undefined && retained.has(uuid)))
+      ((index >= start && index <= cutEntryIndex) ||
+        (uuid !== undefined && retainedEntryUuids.has(uuid)))
     );
   });
   return [...new Set([...selected, ...siblings, ...retainedEntries])];
@@ -782,11 +811,12 @@ export function claudePreparedCompactionTail(input: {
   }
   if (preserved.uuids.size > 0) {
     const keep = preserved.uuids;
-    const retained = copyEntries.filter((entry) => {
+    const retainedExact = copyEntries.filter((entry) => {
       const uuid = uuidOf(entry);
       return uuid !== undefined && keep.has(uuid);
     });
-    if (retained.length !== keep.size) return undefined;
+    if (retainedExact.length !== keep.size) return undefined;
+    const retained = retainedEntriesWithReplySiblings(copyEntries, keep);
     return {
       entries: tail,
       size: tail.length,
