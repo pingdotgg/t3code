@@ -108,6 +108,9 @@ function commandArgs(command: ChildProcess.Command): ReadonlyArray<string> {
 
 const ARCHIVE = { archiveVersion: "1.2.3-preview.20260911.4" } as const;
 
+// Test shells set XDG_RUNTIME_DIR to a scratch directory: over the real user bus the scripts
+// could find the background service of whoever runs the tests, and its T3 home.
+
 // The launch's POSIX bootstrap without the account login shell around it, so the
 // test machine's login profile cannot move HOME.
 const launchStateKey = (command: ChildProcess.Command) =>
@@ -1115,7 +1118,7 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
         return realSpawner.spawn(
           ChildProcess.make("setsid", ["-w", ...remoteArgs], {
             ...command.options,
-            env: { PATH: process.env.PATH ?? "", HOME: home },
+            env: { PATH: process.env.PATH ?? "", HOME: home, XDG_RUNTIME_DIR: home },
             extendEnv: false,
           }),
         );
@@ -1436,7 +1439,10 @@ const canBind = (port) =>
       // Effect kills a detached command's process group on nonzero exit. A failed SSH
       // command cannot signal the server on the other machine.
       const child = yield* spawner.spawn(
-        ChildProcess.make("sh", args, { env: { HOME: home }, detached: false }),
+        ChildProcess.make("sh", args, {
+          env: { HOME: home, XDG_RUNTIME_DIR: home },
+          detached: false,
+        }),
       );
       const collect = (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>) =>
         stream.pipe(Stream.decodeText(), Stream.mkString);
@@ -1847,7 +1853,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
         return realSpawner.spawn(
           ChildProcess.make("sh", ["-s"], {
             ...command.options,
-            env: { PATH: process.env.PATH ?? "", HOME: home },
+            env: { PATH: process.env.PATH ?? "", HOME: home, XDG_RUNTIME_DIR: home },
             extendEnv: false,
           }),
         );
