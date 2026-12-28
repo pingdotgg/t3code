@@ -60,23 +60,27 @@ export function PullRequestLabelChip({
 }) {
   const color = pullRequestLabelColor(label.color);
   const name = expandEmoji ? expandGithubEmojiAliases(label.name) : label.name;
+  const tooltip =
+    name === label.name
+      ? label.description
+      : [label.name, label.description].filter(Boolean).join(" · ");
   const badge = (
     <Badge
       size={size}
       variant={color ? "label" : "secondary"}
       className={cn("min-w-0 max-w-40 shrink justify-start", className)}
-      {...(focusable && label.description ? { tabIndex: 0 } : {})}
+      {...(focusable && tooltip ? { tabIndex: 0 } : {})}
       {...(color ? { style: { "--label": color } as CSSProperties } : {})}
     >
       <span className="truncate" dir={textDirection(name)}>
         {name}
       </span>
-      {label.description ? <span className="sr-only">: {label.description}</span> : null}
+      {tooltip ? <span className="sr-only">: {tooltip}</span> : null}
       {children}
     </Badge>
   );
-  if (!label.description) return badge;
-  return <SharedTooltipTrigger render={badge} label={label.description} />;
+  if (!tooltip) return badge;
+  return <SharedTooltipTrigger render={badge} label={tooltip} />;
 }
 
 export function ApprovalNote() {

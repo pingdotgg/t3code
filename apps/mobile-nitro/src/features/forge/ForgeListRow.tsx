@@ -1,4 +1,4 @@
-import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
+import { pullRequestLabelChipTitles } from "@t3tools/client-runtime/pull-request-selection";
 import { pullRequestLabelColor } from "@t3tools/client-runtime/pull-request-list";
 import type { PullRequestActor } from "@t3tools/contracts/pullRequest";
 import { msg } from "gt-i18n";
@@ -166,7 +166,7 @@ export const PullRequestAvatar = memo(function PullRequestAvatar(props: {
 /** apps/mobile's ListRowLabel: a label as list rows show it, small, tinted by its color, truncating. */
 const ListRowLabelSlot = memo(function ListRowLabelSlot(props: {
   readonly label: { readonly name: string; readonly color: string | null } | undefined;
-  readonly expandEmoji?: boolean;
+  readonly labelTitle: ((name: string) => string) | undefined;
   readonly gapBefore?: boolean;
 }) {
   const theme = useTheme();
@@ -193,7 +193,7 @@ const ListRowLabelSlot = memo(function ListRowLabelSlot(props: {
         iosRenderer="core-text"
         layout={visible && styles ? LABEL_TEXT_GAP_LAYOUT : FLEX_SHRINK_ONE_LAYOUT}
       >
-        {label && props.expandEmoji ? expandGithubEmojiAliases(label.name) : (label?.name ?? "")}
+        {label ? (props.labelTitle?.(label.name) ?? label.name) : ""}
       </Text>
     </View>
   );
@@ -229,6 +229,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
   const theme = useTheme();
   const rowStyles = themeRowStyles(theme);
   const { labels } = props;
+  const labelTitle = props.expandLabelEmoji ? pullRequestLabelChipTitles(labels) : undefined;
   const hasFooter =
     props.reserveFooter === true ||
     labels.length > 0 ||
@@ -281,8 +282,8 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
         </Text>
         <View layout={hasFooter ? FOOTER_ROW_LAYOUT : COLLAPSED_FOOTER_LAYOUT}>
           <View layout={LABELS_ROW_LAYOUT}>
-            <ListRowLabelSlot expandEmoji={props.expandLabelEmoji} label={labels[0]} />
-            <ListRowLabelSlot expandEmoji={props.expandLabelEmoji} label={labels[1]} gapBefore />
+            <ListRowLabelSlot labelTitle={labelTitle} label={labels[0]} />
+            <ListRowLabelSlot labelTitle={labelTitle} label={labels[1]} gapBefore />
             <Text
               fontSize={11}
               color={theme.tertiary}

@@ -1,4 +1,4 @@
-import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
+import { pullRequestLabelChipTitles } from "@t3tools/client-runtime/pull-request-selection";
 import {
   isFileDiffCollapsed,
   withFileDiffFold,
@@ -336,6 +336,7 @@ function PullRequestLabels(props: {
     props.pr.capabilities.labels === true &&
     props.pr.viewerPermissions.labels !== false;
   if (!props.pr.labels.length && !editable) return null;
+  const labelTitle = pullRequestLabelChipTitles(props.pr.labels);
   return (
     <Animated.View layout={PR_ROW_LAYOUT} className="flex-row flex-wrap gap-2">
       {props.pr.labels.map((label) => {
@@ -351,7 +352,7 @@ function PullRequestLabels(props: {
               <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
             ) : null}
             <Text textRole="caption" className="shrink text-foreground-muted" numberOfLines={1}>
-              {expandGithubEmojiAliases(label.name)}
+              {labelTitle(label.name)}
             </Text>
           </View>
         );

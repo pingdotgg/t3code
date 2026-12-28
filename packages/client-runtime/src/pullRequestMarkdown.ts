@@ -711,13 +711,13 @@ function githubEmojis() {
   return githubEmojiByAlias;
 }
 
-/** Hosts search raw names. For multiple emoji, search one and match the full title locally. */
+/** Keep the full query first: the host can truncate results for a single emoji before local matching. */
 export function githubEmojiSearchQueries(query: string) {
   const pattern = emojiRegex();
   const emoji = pattern.exec(query)?.[0];
   if (!emoji) return [query];
   const search = pattern.test(query) ? emoji : query;
-  const queries = [search];
+  const queries = search === query ? [query] : [query, search];
   for (const [alias, symbol] of githubEmojis()) {
     if (symbol === emoji) queries.push(search.replace(emoji, `:${alias}:`).slice(0, 100));
   }

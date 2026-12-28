@@ -4,7 +4,7 @@ import {
 } from "@t3tools/contracts/pullRequest";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 
-import { expandGithubEmojiAliases } from "./pullRequestMarkdown.ts";
+import { expandGithubEmojiAliases, githubEmojiAliases } from "./pullRequestMarkdown.ts";
 
 /** Picks that differ from the host, keyed by candidate. Nothing is sent until the picker closes. */
 export type SelectionDraft<T> = ReadonlyMap<
@@ -60,7 +60,7 @@ export function changeBatches<T>(items: ReadonlyArray<T>): ReadonlyArray<Readonl
 }
 
 /** Show the host spelling alongside an emoji only when two distinct choices look alike. */
-export function pullRequestLabelTitles(names: readonly string[]) {
+export function pullRequestLabelTitles(names: readonly string[], compact = false) {
   const titles = new Map<string, string>();
   const seen = new Set<string>();
   const collisions = new Set<string>();
@@ -73,8 +73,24 @@ export function pullRequestLabelTitles(names: readonly string[]) {
   }
   return (name: string) => {
     const title = titles.get(name) ?? name;
-    return title !== name && collisions.has(title) ? `${title} (${name})` : title;
+    if (title === name || !collisions.has(title)) return title;
+    if (!compact) return `${title} (${name})`;
+    const emoji = githubEmojiAliases(name)
+      .map((alias) => alias.emoji)
+      .join("");
+    return `${emoji} ${name}`;
   };
+}
+
+const chipTitle = (name: string) => expandGithubEmojiAliases(name);
+
+/** Narrow chips have room for the original spelling only once. */
+export function pullRequestLabelChipTitles(labels: readonly { readonly name: string }[]) {
+  if (labels.length < 2 || !labels.some((label) => label.name.includes(":"))) return chipTitle;
+  return pullRequestLabelTitles(
+    labels.map((label) => label.name),
+    true,
+  );
 }
 
 /** A label picker's candidates a query matches by name or description, accents ignored, in host order. */
