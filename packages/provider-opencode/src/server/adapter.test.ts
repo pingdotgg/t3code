@@ -1967,6 +1967,19 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         }),
     );
 
+    it.effect("drops a wake of a replaced session without aborting another client's prompt", () =>
+      Effect.gen(function* () {
+        const fx = yield* openWakeFixture();
+        assert.isTrue(yield* fx.session.hasPendingBackgroundWork!);
+        yield* fx.offers[0]!.onSessionReplaced!();
+        assert.isTrue(yield* fx.session.hasPendingBackgroundWork!);
+        yield* fx.pushWakeOutput();
+        yield* fx.push(ev.status("idle"));
+        assert.deepEqual(fx.aborted, []);
+        assert.isFalse(yield* fx.session.hasPendingBackgroundWork!);
+      }),
+    );
+
     it.effect.each(["owned-exit", "closed"] as const)("isolates wake teardown on %s", (mode) =>
       Effect.gen(function* () {
         const fx = yield* openWakeFixture({ ownedExit: mode === "owned-exit" });

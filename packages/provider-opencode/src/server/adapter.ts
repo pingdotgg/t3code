@@ -574,6 +574,8 @@ interface OpenCodeWake {
   // A user message alone can be a late update; only a busy root is work worth a run.
   offered: boolean;
   cancelling: boolean;
+  /** The thread left this session; the held events are dropped at the next idle. */
+  replaced?: true;
   readonly admission: Deferred.Deferred<boolean>;
   settled: Deferred.Deferred<void>;
 }
@@ -3445,6 +3447,15 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 ),
               ),
             clearIfCurrent: () => stopWake(state, wake),
+            // Aborts nothing: the wake may be another client's prompt on a shared server.
+            onSessionReplaced: () =>
+              eventPermit.withPermit(
+                Effect.gen(function* () {
+                  if (state.wake !== wake || wake.cancelling) return;
+                  if (yield* Deferred.isDone(wake.settled)) state.wake = null;
+                  else wake.replaced = true;
+                }),
+              ),
             onRunEndedWithoutStarting: () => stopWake(state, wake),
           });
 
@@ -3501,6 +3512,10 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           }
           if (wake !== null && isRoot && (rootStatus === "idle" || event.type === "session.idle")) {
             yield* Deferred.succeed(wake.settled, undefined);
+            if (wake.replaced) {
+              owner.wake = null;
+              return;
+            }
           }
           // Idle before busy: nothing ran, so the held user message was only an update.
           if (

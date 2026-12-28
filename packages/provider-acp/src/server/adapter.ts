@@ -3659,6 +3659,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }));
         });
         const continuationRequested = yield* Ref.make<false | "worker" | "provider">(false);
+        // The thread left this session: its self-started output is dropped until its next turn.
+        const wakesRetired = yield* Ref.make(false);
         const continuationGeneration = yield* Ref.make(0);
         const continuationPermit = yield* Semaphore.make(1);
         const continuationClosed = yield* Ref.make(false);
@@ -7706,6 +7708,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             Effect.gen(function* () {
               if (yield* Ref.get(continuationClosed)) return Option.none();
               if (yield* Ref.get(stoppedRunQuarantine)) return Option.none();
+              if (yield* Ref.get(wakesRetired)) return Option.none();
               if (yield* Ref.get(continuationRequested)) {
                 // This completion piggybacks on the already-offered wake, so attach its ids to it.
                 const unassigned = yield* Ref.getAndSet(
@@ -7765,6 +7768,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             detail: null,
             ...(notification === null ? {} : { notification }),
             clearIfCurrent,
+            onSessionReplaced: () =>
+              continuationPermit.withPermit(
+                Effect.gen(function* () {
+                  if ((yield* Ref.get(continuationGeneration)) !== generation) return;
+                  yield* Ref.set(wakesRetired, true);
+                  yield* Ref.set(wakeBuffer, []);
+                  yield* Ref.set(wakeReports, noWakeReports);
+                  yield* clearOwner;
+                }),
+              ),
             onRunEndedWithoutStarting: clearIfCurrent,
             dispatchIfCurrent: (effect) =>
               continuationPermit.withPermit(
@@ -7920,11 +7933,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               detachedAwaitedEnded,
             };
           }
-          if (!projectedDetachedUnawaitedTool) {
+          const buffered = !projectedDetachedUnawaitedTool && !(yield* Ref.get(wakesRetired));
+          if (buffered) {
             yield* Ref.update(wakeBuffer, (current) => [...current, notification]);
           }
           return {
-            buffered: !projectedDetachedUnawaitedTool,
+            buffered,
             offerContinuation: acpPostSettleContinuationOfferEvidence(notification, flavor),
             stopProcessing: true,
             detachedAwaitedEnded,
@@ -8347,6 +8361,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 update.sessionUpdate === "user_message_chunk" ||
                 (update.sessionUpdate === "state_update" && update.state === "running"))
             ) {
+              if (yield* Ref.get(wakesRetired)) return;
               yield* Ref.update(wakeBuffer, (current) => [...current, notification]);
               yield* offerContinuationRun(notification.sessionId);
               return;
@@ -12954,6 +12969,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* Ref.set(activeTurn, context);
             yield* Ref.set(lastPromptedTurn, context);
             yield* Ref.set(stoppedRunQuarantine, false);
+            yield* Ref.set(wakesRetired, false);
             yield* Ref.set(interruptedToolCallIds, null);
             const runningTurn = providerTurnPayload(context, "running", null);
             yield* emitProviderEvent({

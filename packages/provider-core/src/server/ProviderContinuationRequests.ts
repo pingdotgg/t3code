@@ -30,6 +30,11 @@ export interface ProviderContinuationRequest {
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<Option.Option<A>, E, R>;
   readonly clearIfCurrent?: () => Effect.Effect<void>;
+  /**
+   * The thread no longer runs on this session, so the wake gets no run. Drops what is held for it
+   * without stopping work the session is doing; set it where clearIfCurrent would stop such work.
+   */
+  readonly onSessionReplaced?: () => Effect.Effect<void>;
   /** Called when the run this request dispatched ends without starting, such as a cancelled queued run. */
   readonly onRunEndedWithoutStarting?: () => Effect.Effect<void>;
 }

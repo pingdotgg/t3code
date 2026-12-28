@@ -2659,12 +2659,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect.each(["report", "stop"] as const)(
+  it.effect.each(["report", "stop", "replaced"] as const)(
     "keeps a background script without a shell alive after its turn until %s",
     (end) =>
       Effect.gen(function* () {
         const jobID = "cm_script";
-        const gate = makeProviderReplayGate(["script-result"]);
+        const gate = makeProviderReplayGate(
+          end === "replaced" ? ["script-result", "wake-end"] : ["script-result"],
+        );
         const offer =
           yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
         const { thread, session } = yield* openResumed(
@@ -2701,7 +2703,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                   execStart(),
                   delivered("msg_script"),
                   textEnded("msg_reply", "All done"),
-                  execOk(),
+                  ev("session.execution.succeeded", { sessionID: SESSION }, "wake-end"),
                 ]),
           ],
           { replayGate: gate },
@@ -2715,7 +2717,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           [jobID],
         );
         if (end === "stop") yield* turn.interrupt({ requestRuntimeRestart: true });
-        else {
+        else if (end === "replaced") {
+          gate.release("script-result");
+          const replaced = yield* Deferred.await(offer);
+          assert.isTrue(yield* Effect.promise(() => gate.waitForReached("wake-end")));
+          yield* replaced.onSessionReplaced!();
+          // Still executing: it may be another client's prompt, so it is left to end by itself.
+          assert.isTrue(yield* session.hasPendingBackgroundWork!);
+          gate.release("wake-end");
+          for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+          assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
+        } else {
           gate.release("script-result");
           const continuation = yield* startContinuation(thread, yield* Deferred.await(offer));
           assert.equal((yield* continuation.awaitTerminal()).status, "completed");

@@ -4989,6 +4989,36 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("drops a self-started reply once its wake is refused for a replaced session", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        continuation: true,
+        flavor: { enablePostSettleContinuation: true },
+      });
+      const pendingWork = acp.harness.session.hasPendingBackgroundWork!;
+      assert.equal((yield* acp.thread.turn("turn 1")).terminal.status, "completed");
+      assert.isFalse(yield* pendingWork);
+      yield* acp.controller().emitSessionUpdate(u.msg("REPLY_AFTER_HANDOFF"));
+      assert.lengthOf(acp.offers, 1);
+      assert.isTrue(yield* pendingWork);
+
+      const refused = yield* acp.offers[0]!.dispatchIfCurrent!(Effect.fail("replaced")).pipe(
+        Effect.exit,
+      );
+      assert.isTrue(Exit.isFailure(refused));
+      yield* acp.offers[0]!.onSessionReplaced!();
+      assert.isFalse(yield* pendingWork);
+
+      yield* acp.controller().emitSessionUpdate(u.msg(" and more"));
+      assert.lengthOf(acp.offers, 1);
+      assert.isFalse(yield* pendingWork);
+
+      assert.equal((yield* acp.thread.turn("back again")).terminal.status, "completed");
+      yield* acp.controller().emitSessionUpdate(u.msg("NEXT_REPLY"));
+      assert.lengthOf(acp.offers, 2);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps a buffered continuation current when a user turn starts before dispatch", () =>
     Effect.gen(function* () {
       const userPromptStarted = yield* Deferred.make<void>();

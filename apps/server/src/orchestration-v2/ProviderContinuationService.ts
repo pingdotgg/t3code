@@ -311,7 +311,11 @@ export const layer = Layer.effectDiscard(
               Effect.logInfo("orchestration-v2.provider-continuation.session-replaced", {
                 threadId: request.threadId,
                 providerThreadId: request.providerThreadId,
-              }).pipe(Effect.andThen(request.clearIfCurrent?.() ?? Effect.void)),
+              }).pipe(
+                Effect.andThen(
+                  request.onSessionReplaced?.() ?? request.clearIfCurrent?.() ?? Effect.void,
+                ),
+              ),
           }),
         );
       },

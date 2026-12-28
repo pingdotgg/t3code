@@ -277,6 +277,8 @@ interface Wake {
   readonly reports: Array<BackgroundWorkReport>;
   readonly detail: string | null;
   dropped: boolean;
+  /** The thread left this session; the wake is discarded once its execution ends. */
+  replaced?: true;
   readonly after: string | undefined;
   readonly first: string | undefined;
   readonly children: Set<string>;
@@ -2920,7 +2922,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ...(notification === null ? {} : { notification }),
         dispatchIfCurrent: (dispatch) =>
           wake.dropped ? Effect.succeedNone : Effect.asSome(dispatch),
+        onSessionReplaced: () =>
+          lock.withPermit(
+            Effect.suspend(() => {
+              wake.replaced = true;
+              return wake.running ? Effect.void : discardReplacedWake(state, wake);
+            }),
+          ),
       });
+    });
+
+    // Interrupts nothing: the execution may be another client's prompt on a shared server.
+    const discardReplacedWake = Effect.fnUntraced(function* (state: ThreadState, wake: Wake) {
+      const index = state.wakes.indexOf(wake);
+      if (index < 0) return;
+      discardWakes(state, state.wakes.splice(index, 1));
+      yield* syncRosterAncestors(state);
     });
 
     // Fork and rollback cut at the first message delivered into the turn, which may not be its prompt.
@@ -4570,6 +4587,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           (event.type === "unreadable.execution.ended" || executionEnd(event.type))
         ) {
           held.running = false;
+          if (held.replaced) yield* discardReplacedWake(holder, held);
         }
         return;
       }
