@@ -46,7 +46,7 @@ import { cn } from "~/lib/utils";
 import { getRestingComposerImagePreviewCounts } from "../composerFooterLayout";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { AttachmentFilePreview } from "../files/AttachmentFilePreview";
-import { isCodeSearchEscape, passFindToCode } from "../files/FilePreviewDialog";
+import { passFindToCode } from "../files/FilePreviewDialog";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { Button } from "../ui/button";
@@ -635,10 +635,8 @@ export function ComposerFilePreviewDialog({
   return (
     <Dialog
       open
-      onOpenChange={(open, eventDetails) => {
-        if (open) return;
-        if (isCodeSearchEscape(eventDetails)) return eventDetails.cancel();
-        onClose();
+      onOpenChange={(open) => {
+        if (!open) onClose();
       }}
     >
       <DialogPopup
