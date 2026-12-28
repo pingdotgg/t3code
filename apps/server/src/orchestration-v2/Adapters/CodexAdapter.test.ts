@@ -7487,6 +7487,39 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
+  it.effect("asks again when Codex is too busy to take a Stop", () =>
+    Effect.gen(function* () {
+      let interrupts = 0;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "overloaded-stop",
+        client: {
+          onTurnStart: () => Effect.void,
+          onRequest: (method, params, ctrl, fallback) => {
+            if (method !== "turn/interrupt") return fallback();
+            interrupts += 1;
+            if (interrupts === 1) {
+              return Effect.fail(codexRpcError(method, -32001, "Server overloaded; retry later."));
+            }
+            const { threadId, turnId } = params as CodexSchema.V2TurnInterruptParams;
+            return ctrl
+              .schedule(ctrl.completeTurn({ threadId, turnId, status: "interrupted" }))
+              .pipe(Effect.as({}));
+          },
+        },
+      });
+      const turn = yield* thread.startTurn("work");
+      yield* turn.awaitStarted();
+      const stopping = yield* turn.interrupt().pipe(Effect.forkScoped);
+      yield* TestClock.adjust("999 millis");
+      assert.equal(interrupts, 1);
+      assert.isEmpty(harness.terminals());
+      yield* TestClock.adjust("1 millis");
+      yield* Fiber.join(stopping);
+      assert.equal(interrupts, 2);
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("CodexAdapter native goals", () => {
