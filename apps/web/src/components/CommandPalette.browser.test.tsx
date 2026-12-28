@@ -120,7 +120,7 @@ function setup(state: Partial<typeof entities> = {}) {
   entities.noopCommand.mockClear();
 }
 
-function makeRuntime(status: ThreadRuntimeSummary["status"], activeRunId: RunId) {
+function makeRuntime(status: ThreadRuntimeSummary["status"], activeRunId: RunId | null) {
   return {
     status,
     activeRunId,
@@ -129,6 +129,17 @@ function makeRuntime(status: ThreadRuntimeSummary["status"], activeRunId: RunId)
     lastError: null,
     updatedAt: "2026-12-27T00:00:00.000Z",
   } satisfies ThreadRuntimeSummary;
+}
+
+function makeLatestRun(runId: RunId, status: "completed" | "waiting") {
+  return {
+    runId,
+    status,
+    requestedAt: null,
+    startedAt: null,
+    completedAt: status === "completed" ? "2026-12-27T00:00:01.000Z" : null,
+    assistantMessageId: null,
+  } as const;
 }
 
 function setupThreadWithLinkedPullRequest() {
@@ -416,6 +427,66 @@ describe("CommandPalette open intents", () => {
     expect(entities.interruptTurn.mock.invocationCallOrder[0]!).toBeLessThan(
       entities.stopSession.mock.invocationCallOrder[0]!,
     );
+  });
+
+  it("stops a waiting session with its latest run identity", async () => {
+    const waitingRunId = RunId.make("waiting-run");
+    const thread = makeThreadFixture({
+      id: ThreadId.make("restart-thread-waiting"),
+      environmentId: EnvironmentId.make("local"),
+      latestRun: makeLatestRun(waitingRunId, "waiting"),
+      runtime: makeRuntime("waiting", null),
+    });
+    setup({ threads: [thread], activeThread: { ...thread, runtime: null } });
+    entities.liveThreadShell = thread;
+
+    let confirmRestart!: (confirmed: boolean) => void;
+    entities.confirm.mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          confirmRestart = resolve;
+        }),
+    );
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({});
+    await page.getByRole("option", { name: "Restart agent session" }).click();
+    await vi.waitFor(() => expect(entities.confirm).toHaveBeenCalledOnce());
+
+    confirmRestart(true);
+    await vi.waitFor(() => expect(entities.stopSession).toHaveBeenCalledOnce());
+    expect(entities.interruptTurn).not.toHaveBeenCalled();
+    expect(entities.stopSession).toHaveBeenCalledWith({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id, expectedRunId: waitingRunId },
+    });
+  });
+
+  it("continues when the confirmed run settled before interruption reached the server", async () => {
+    const runId = RunId.make("settled-run");
+    const thread = makeThreadFixture({
+      id: ThreadId.make("restart-thread-settled"),
+      environmentId: EnvironmentId.make("local"),
+      latestRun: makeLatestRun(runId, "completed"),
+      runtime: makeRuntime("running", runId),
+    });
+    setup({ threads: [thread], activeThread: { ...thread, runtime: null } });
+    entities.liveThreadShell = thread;
+    entities.confirm.mockResolvedValue(true);
+    entities.interruptTurn.mockResolvedValue({
+      _tag: "Failure",
+      cause: new Error("run is not interruptible"),
+    } as never);
+
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({});
+    await page.getByRole("option", { name: "Restart agent session" }).click();
+    await vi.waitFor(() => expect(entities.stopSession).toHaveBeenCalledOnce());
+
+    expect(entities.stopSession).toHaveBeenCalledWith({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id, expectedRunId: runId },
+    });
   });
 
   it("does not stop a new turn that starts while interrupting the confirmed turn", async () => {

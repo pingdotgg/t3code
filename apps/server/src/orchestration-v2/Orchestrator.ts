@@ -7634,22 +7634,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Provider session ${command.providerSessionId} does not belong to thread ${command.threadId}.`,
         });
       }
-      const now = yield* DateTime.now;
-      yield* emit(
-        events,
-        command,
-      )({
-        type: "provider-session.detached",
-        threadId: command.threadId,
-        driver: session.driver,
-        providerInstanceId: session.providerInstanceId,
-        occurredAt: now,
-        payload: {
-          providerSessionId: session.id,
-          detachedAt: now,
-          ...(command.reason === undefined ? {} : { reason: command.reason }),
-        },
-      });
+      if (command.expectedRunId === undefined) {
+        const now = yield* DateTime.now;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "provider-session.detached",
+          threadId: command.threadId,
+          driver: session.driver,
+          providerInstanceId: session.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            providerSessionId: session.id,
+            detachedAt: now,
+            ...(command.reason === undefined ? {} : { reason: command.reason }),
+          },
+        });
+      }
       const pendingEffect = {
         id: `effect:${command.commandId}:provider-session.detach:${command.providerSessionId}`,
         commandId: command.commandId,
@@ -7658,6 +7660,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           type: "provider-session.detach",
           providerSessionId: command.providerSessionId,
           ...(command.expectedRunId === undefined ? {} : { expectedRunId: command.expectedRunId }),
+          ...(command.expectedRunId === undefined ? {} : { sessionToDetach: session }),
           ...(command.reason === undefined ? {} : { detail: command.reason }),
         },
       } satisfies PendingOrchestrationEffectV2;

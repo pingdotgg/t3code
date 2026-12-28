@@ -3,7 +3,9 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  EventId,
   MessageId,
+  ProjectId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -12,7 +14,11 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2ProviderSession,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -26,6 +32,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -36,6 +43,8 @@ import * as CheckpointService from "./CheckpointService.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
@@ -44,6 +53,8 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
 const threadId = ThreadId.make("thread:effect-worker-restart");
 const providerThreadId = ProviderThreadId.make("provider-thread:effect-worker-restart");
@@ -59,15 +70,18 @@ function makeExecutorLayer(input: {
   ) => ThreadManagementService.ThreadManagementService["Service"];
 }) {
   const layerDatabase = SqlitePersistence.layerMemory;
-  const baseRuntime = ProviderReplayHarness.layerWithRegistry(
-    { name: "effect-worker-executor" },
-    ProviderAdapterRegistry.layerFromAdapters([]),
-    {
-      databaseLayer: layerDatabase,
-      runEffectWorker: false,
-      settings:
-        input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
-    },
+  const baseRuntime = Layer.merge(
+    ProviderReplayHarness.layerWithRegistry(
+      { name: "effect-worker-executor" },
+      ProviderAdapterRegistry.layerFromAdapters([]),
+      {
+        databaseLayer: layerDatabase,
+        runEffectWorker: false,
+        settings:
+          input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
+      },
+    ),
+    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
   );
   const decoratedThreads = Layer.effect(
     ThreadManagementService.ThreadManagementService,
@@ -115,7 +129,7 @@ function makeExecutorLayer(input: {
     ),
   );
   return Layer.fresh(EffectWorker.layerExecutor).pipe(
-    Layer.provide(Layer.merge(baseRuntime, overrides)),
+    Layer.provideMerge(Layer.merge(baseRuntime, overrides)),
   );
 }
 
@@ -195,6 +209,109 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+it.effect("leaves a guarded detach binding when a newer run wins the worker guard", () =>
+  Effect.gen(function* () {
+    const timestamp = DateTime.formatIso(yield* DateTime.now);
+    const replacementRunId = RunId.make("run:effect-worker-replacement");
+    const sessionId = ProviderSessionId.make("provider-session:guarded-detach");
+    const session: OrchestrationV2ProviderSession = {
+      id: sessionId,
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      status: "ready",
+      cwd: "/repo",
+      model: "gpt-5.1-codex",
+      capabilities: CodexProviderCapabilities,
+      createdAt: yield* DateTime.now,
+      updatedAt: yield* DateTime.now,
+      lastError: null,
+    };
+    const layer = makeExecutorLayer({ decorateThreads: (threads) => threads });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-guarded-detach"),
+        threadId,
+        projectId: ProjectId.make("project:guarded-detach"),
+        title: "Guarded detach",
+        modelSelection: {
+          instanceId: session.providerInstanceId,
+          model: session.model ?? "gpt-5.1-codex",
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* projections.apply({
+        id: EventId.make("guarded-detach:attached"),
+        type: "provider-session.attached",
+        threadId,
+        occurredAt: yield* DateTime.now,
+        payload: session,
+      });
+      const now = yield* DateTime.now;
+      const replacementRun: OrchestrationV2Run = {
+        id: replacementRunId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId: session.providerInstanceId,
+        modelSelection: { instanceId: session.providerInstanceId, model: session.model! },
+        providerThreadId: null,
+        userMessageId: MessageId.make("message:guarded-detach"),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "running",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      };
+      yield* projections.apply({
+        id: EventId.make("guarded-detach:replacement-run"),
+        type: "run.created",
+        threadId,
+        runId: replacementRunId,
+        occurredAt: now,
+        payload: replacementRun,
+      });
+
+      const effect: EffectOutbox.OrchestrationEffectV2 = {
+        id: "effect:guarded-detach",
+        commandId: CommandId.make("command:guarded-detach"),
+        threadId,
+        request: {
+          type: "provider-session.detach",
+          providerSessionId: sessionId,
+          expectedRunId: runId,
+          sessionToDetach: session,
+        },
+        status: "running",
+        attemptCount: 1,
+        availableAt: timestamp,
+        leaseOwner: "test-worker",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        completedAt: null,
+        lastError: null,
+      };
+      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+      yield* executor.execute(effect, { willRetry: false });
+
+      const restored = yield* projections.getThreadRecords(threadId, ["providerSessions"]);
+      assert.deepEqual(
+        restored.providerSessions.map(({ id }) => id),
+        [sessionId],
+      );
+    }).pipe(Effect.provide(layer));
+  }),
 );
 
 const lockedIndexMessage =

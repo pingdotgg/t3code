@@ -1836,8 +1836,13 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         const { environmentId } = thread;
         const threadRef = scopeThreadRef(environmentId, thread.id);
-        const initialRuntime = readThreadShell(threadRef)?.runtime ?? null;
-        const initialRunId = initialRuntime?.activeRunId ?? null;
+        const initialShell = readThreadShell(threadRef);
+        const initialRuntime = initialShell?.runtime ?? null;
+        // Waiting runs have no interruptible activeRunId, but their latest run still
+        // provides the server-side identity that protects the detach.
+        const initialInterruptRunId = initialRuntime?.activeRunId ?? null;
+        const initialExpectedRunId =
+          initialInterruptRunId ?? initialShell?.latestRun?.runId ?? null;
         const isWorking = () =>
           deriveCanInterruptRunningThread(true, readThreadShell(threadRef)?.runtime ?? null);
         if (deriveCanInterruptRunningThread(true, initialRuntime)) {
@@ -1852,31 +1857,67 @@ function OpenCommandPaletteDialog(props: {
           const confirmedThread = readThreadShell(threadRef);
           if (confirmedThread === null) return;
           // A different turn started while the confirmation was open. Never interrupt it.
+          const confirmedRunId =
+            confirmedThread.runtime?.activeRunId ?? confirmedThread.latestRun?.runId ?? null;
           if (
-            confirmedThread.runtime?.activeRunId !== null &&
-            confirmedThread.runtime?.activeRunId !== initialRunId
+            initialExpectedRunId !== null &&
+            confirmedRunId !== null &&
+            confirmedRunId !== initialExpectedRunId
           )
             return;
+          if (initialExpectedRunId === null && confirmedRunId !== null) return;
           // The turn can end by itself while the question is open.
           if (isWorking()) {
-            if (initialRunId === null) return;
-            const interrupted = await interruptThreadTurn({
-              environmentId,
-              input: { threadId: thread.id, runId: initialRunId },
-            });
-            if (interrupted._tag === "Failure") throw squashAtomCommandFailure(interrupted);
+            if (initialInterruptRunId !== null) {
+              const interrupted = await interruptThreadTurn({
+                environmentId,
+                input: { threadId: thread.id, runId: initialInterruptRunId },
+              });
+              if (interrupted._tag === "Failure") {
+                const afterFailedInterrupt = readThreadShell(threadRef);
+                if (afterFailedInterrupt === null) return;
+                const afterFailedRunId =
+                  afterFailedInterrupt?.runtime?.activeRunId ??
+                  afterFailedInterrupt?.latestRun?.runId ??
+                  null;
+                const latestRun = afterFailedInterrupt.latestRun;
+                const latestRunEnded =
+                  latestRun !== null &&
+                  latestRun.runId === initialExpectedRunId &&
+                  (latestRun.completedAt !== null ||
+                    latestRun.turnEnded === true ||
+                    latestRun.status === "completed" ||
+                    latestRun.status === "interrupted" ||
+                    latestRun.status === "failed" ||
+                    latestRun.status === "cancelled" ||
+                    latestRun.status === "rolled_back");
+                const runEndedWithoutReplacement =
+                  (afterFailedRunId === null || afterFailedRunId === initialExpectedRunId) &&
+                  (afterFailedInterrupt.runtime?.activeRunId !== initialInterruptRunId ||
+                    latestRunEnded);
+                if (!runEndedWithoutReplacement) throw squashAtomCommandFailure(interrupted);
+              }
+            }
             const afterInterrupt = readThreadShell(threadRef);
             if (afterInterrupt === null) return;
-            const activeRunId = afterInterrupt.runtime?.activeRunId ?? null;
-            if (activeRunId !== null && activeRunId !== initialRunId) return;
+            const afterRunId =
+              afterInterrupt.runtime?.activeRunId ?? afterInterrupt.latestRun?.runId ?? null;
+            if (
+              initialExpectedRunId !== null &&
+              afterRunId !== null &&
+              afterRunId !== initialExpectedRunId
+            )
+              return;
+            if (initialExpectedRunId === null && afterRunId !== null) return;
           }
         }
         const liveThread = readThreadShell(threadRef);
         if (liveThread === null) return;
+        const liveRunId = liveThread.runtime?.activeRunId ?? liveThread.latestRun?.runId ?? null;
         if (
-          initialRunId !== null &&
-          liveThread.runtime?.activeRunId !== null &&
-          liveThread.runtime?.activeRunId !== initialRunId
+          initialExpectedRunId !== null &&
+          liveRunId !== null &&
+          liveRunId !== initialExpectedRunId
         )
           return;
         if (liveThread.runtime !== null) {
@@ -1884,7 +1925,7 @@ function OpenCommandPaletteDialog(props: {
             environmentId,
             input: {
               threadId: thread.id,
-              ...(initialRunId === null ? {} : { expectedRunId: initialRunId }),
+              ...(initialExpectedRunId === null ? {} : { expectedRunId: initialExpectedRunId }),
             },
           });
           if (stopped._tag === "Failure") throw squashAtomCommandFailure(stopped);

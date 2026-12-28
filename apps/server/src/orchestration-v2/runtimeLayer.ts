@@ -367,6 +367,8 @@ const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
       layerThreadTitleRegenerationProvided,
       layerThreadManagementProvided,
       layerProjectionMaintenanceProvided,
+      layerEventSink,
+      IdAllocator.layer,
     ),
   ),
 );

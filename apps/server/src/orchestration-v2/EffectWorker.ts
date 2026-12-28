@@ -20,6 +20,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlError from "effect/sql/SqlError";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 
 import {
   increment,
@@ -39,6 +40,7 @@ import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
+import * as EventSink from "./EventSink.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
@@ -114,6 +116,8 @@ export const layerExecutor: Layer.Layer<
   | ThreadManagementService.ThreadManagementService
   | ProjectionStore.ProjectionStoreV2
   | ProjectionMaintenance.ProjectionMaintenanceV2
+  | EventSink.EventSinkV2
+  | IdAllocator.IdAllocatorV2
   | ServerSettings.ServerSettingsService
 > = Layer.effect(
   OrchestrationEffectExecutorV2,
@@ -130,6 +134,8 @@ export const layerExecutor: Layer.Layer<
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const settings = yield* ServerSettings.ServerSettingsService;
     const startRun = (
       effect: EffectOutbox.OrchestrationEffectV2,
@@ -251,9 +257,39 @@ export const layerExecutor: Layer.Layer<
                     runStatuses: ["preparing", "starting", "running", "waiting"],
                   },
                 );
-                if (activeRuns.runs.some((run) => run.id !== request.expectedRunId)) return;
+                if (activeRuns.runs.some((run) => run.id !== request.expectedRunId)) {
+                  // The guarded command leaves its binding intact until the worker confirms the
+                  // run is still current. A stale effect is terminal and must not detach it.
+                  return;
+                }
               }
-              if (handoffRunId === undefined) return yield* detach;
+              if (handoffRunId === undefined) {
+                yield* detach;
+                if (request.sessionToDetach !== undefined) {
+                  const now = yield* DateTime.now;
+                  yield* eventSink.write({
+                    events: [
+                      {
+                        id: yield* idAllocator.allocate.event({
+                          threadId: effect.threadId,
+                          providerSessionId: request.sessionToDetach.id,
+                        }),
+                        type: "provider-session.detached",
+                        threadId: effect.threadId,
+                        driver: request.sessionToDetach.driver,
+                        providerInstanceId: request.sessionToDetach.providerInstanceId,
+                        occurredAt: now,
+                        payload: {
+                          providerSessionId: request.sessionToDetach.id,
+                          detachedAt: now,
+                          ...(request.detail === undefined ? {} : { reason: request.detail }),
+                        },
+                      },
+                    ],
+                  });
+                }
+                return;
+              }
               const run = yield* projectionStore.getRun(effect.threadId, handoffRunId);
               if (run?.status !== "starting") return;
               yield* detach.pipe(
