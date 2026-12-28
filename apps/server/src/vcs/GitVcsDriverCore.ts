@@ -70,6 +70,7 @@ import { indexRefreshCopyPath, removeIndexRefreshCopy } from "./gitIndexRefreshC
 import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
+import { decodeUtf16, utf16ReviewDiff } from "./utf16ReviewDiff.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
@@ -188,6 +189,8 @@ const REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES = 1024 * 1024;
 const REVIEW_FILE_FINGERPRINT_MAX_BYTES = 128 * 1024;
 const REVIEW_FILE_FINGERPRINT_TOTAL_BYTES = 1024 * 1024;
 const REVIEW_FILE_FINGERPRINT_READ_CHUNK_BYTES = 32 * 1024;
+// Each binary candidate can require a Git process even when it is too large to decode.
+const UTF16_REVIEW_CANDIDATE_LIMIT = 32;
 const ZERO_GIT_OID_PATTERN = /^0+$/;
 // Git's ident clean step (convert.c ident_to_git): `$Id:` up to the next `$` on the same line.
 const GIT_IDENT_KEYWORD = /\$Id:[^$\n]*\$/g;
@@ -348,6 +351,7 @@ interface ExecuteGitOptions {
   fallbackErrorDetail?: string | undefined;
   env?: NodeJS.ProcessEnv | undefined;
   maxOutputBytes?: number | undefined;
+  decodeStdout?: (bytes: Uint8Array) => string;
   appendTruncationMarker?: boolean | undefined;
   keepLineCallbacksAfterTruncation?: boolean | undefined;
   stopAtOutputLimit?: boolean | undefined;
@@ -1556,6 +1560,7 @@ const collectOutput = Effect.fnUntraced(function* (
   onLine: ((line: string) => Effect.Effect<void, never>) | undefined,
   keepLineCallbacksAfterTruncation = false,
   onTruncated?: Effect.Effect<void>,
+  decode: (bytes: Uint8Array, truncated: boolean) => string = decodeGitText,
 ): Effect.fn.Return<{ readonly text: string; readonly truncated: boolean }, GitCommandError> {
   const lineDecoder =
     keepLineCallbacksAfterTruncation && onLine
@@ -1642,7 +1647,7 @@ const collectOutput = Effect.fnUntraced(function* (
     yield* emitCompleteLines(true);
   }
   return {
-    text: decodeGitText(Buffer.concat(chunks), truncated),
+    text: decode(Buffer.concat(chunks), truncated),
     truncated,
   };
 });
@@ -2092,6 +2097,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 input.progress?.onStdoutLine,
                 input.keepLineCallbacksAfterTruncation,
                 stopAtLimit,
+                input.decodeStdout,
               ),
             ),
             endGitOnError(
@@ -2265,6 +2271,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       operation,
       cwd,
       args,
+      ...(options.decodeStdout ? { decodeStdout: options.decodeStdout } : {}),
       ...(options.stdin !== undefined ? { stdin: options.stdin } : {}),
       ...(options.env !== undefined ? { env: options.env } : {}),
       allowNonZeroExit: true,
@@ -5183,6 +5190,119 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
+  // Review already has blob IDs. Status only requests numstat, so look up the base of
+  // a UTF-16 candidate without adding raw records to every poll.
+  const utf16Blobs = yield* Cache.makeWith(
+    Effect.fn("GitVcsDriver.utf16Blob")(function* ({
+      cwd,
+      ref,
+      file,
+    }: {
+      cwd: string;
+      ref: string;
+      file?: string;
+    }) {
+      let oid = ref;
+      if (file !== undefined) {
+        const entry = yield* runGitStdout("GitVcsDriver.utf16Base", cwd, [
+          "--literal-pathspecs",
+          "ls-tree",
+          "-z",
+          ref,
+          "--",
+          file,
+        ]);
+        if (!entry) return "";
+        const match = /^100[0-7]{3} blob ([a-f0-9]+)\t/.exec(entry);
+        if (!match) return null;
+        oid = match[1]!;
+      }
+      const result = yield* executeGit("GitVcsDriver.utf16Blob", cwd, ["cat-file", "blob", oid], {
+        maxOutputBytes: REVIEW_FILE_FINGERPRINT_MAX_BYTES,
+        decodeStdout: (bytes) => (bytes.length === 0 ? "" : (decodeUtf16(bytes) ?? "\0")),
+      });
+      return result.stdout === "\0" ? null : result.stdout;
+    }),
+    {
+      capacity: UTF16_REVIEW_CANDIDATE_LIMIT,
+      timeToLive: (exit, key) =>
+        Exit.isSuccess(exit) && key.ref !== "HEAD" ? Duration.seconds(30) : Duration.zero,
+    },
+  );
+
+  const convertUtf16Files = Effect.fn("GitVcsDriver.convertUtf16Files")(function* (
+    cwd: string,
+    parsed: ParsedReviewNumstat,
+    options: {
+      base?: string;
+      commit?: boolean;
+      ignoreWhitespace?: boolean;
+      includePatch?: boolean;
+      confirmedContent?: (file: ReviewDiffFileStat) => Uint8Array | string | undefined;
+    },
+  ) {
+    const patches = new Map<string, string>();
+    let remaining = REVIEW_FILE_FINGERPRINT_TOTAL_BYTES;
+    let candidates = 0;
+    for (const [index, file] of parsed.files.entries()) {
+      if (
+        !parsed.binaryPaths.has(file.path) ||
+        isBinaryFormat(file.path) ||
+        file.changeType === "rename-pure"
+      )
+        continue;
+      const meta = parsed.rawByPath.get(file.path);
+      if (
+        meta &&
+        [meta.oldMode, meta.newMode].some((mode) => mode !== "000000" && !mode.startsWith("100"))
+      )
+        continue;
+      if (++candidates > UTF16_REVIEW_CANDIDATE_LIMIT || remaining <= 0) break;
+      const converted = yield* Effect.gen(function* () {
+        let after: string | null = "";
+        const confirmed = options.confirmedContent?.(file);
+        if (file.changeType !== "deleted") {
+          const oid =
+            typeof confirmed === "string" ? confirmed : options.commit ? meta?.newOid : undefined;
+          if (oid !== undefined) {
+            after = yield* Cache.get(utf16Blobs, { cwd, ref: oid });
+            if (after === null) return null;
+            remaining -= after.length * 2;
+          } else if (meta || (yield* fileSystem.exists(path.resolve(cwd, file.path)))) {
+            const bytes = yield* readWorkingTreeReviewBytes(
+              { cwd, newPath: file.path },
+              cwd,
+              Math.min(remaining, REVIEW_FILE_FINGERPRINT_MAX_BYTES),
+              typeof confirmed === "object" ? confirmed : undefined,
+            );
+            remaining -= bytes.length;
+            after = bytes.length === 0 ? "" : decodeUtf16(bytes);
+            if (after === null) return null;
+          }
+        }
+        let before: string | null = "";
+        if (meta && file.changeType !== "new") {
+          before = yield* Cache.get(utf16Blobs, { cwd, ref: meta.oldOid });
+        } else if (options.base) {
+          before = yield* Cache.get(utf16Blobs, {
+            cwd,
+            ref: options.base,
+            file: file.previousPath ?? file.path,
+          });
+        }
+        if (before === null || (!before && !after)) return null;
+        remaining -= before.length * 2;
+        if (remaining < 0) return null;
+        return utf16ReviewDiff(file, before, after, options);
+      }).pipe(Effect.orElseSucceed(() => null));
+      if (converted === null) continue;
+      const { patch, additions, deletions } = converted;
+      parsed.files[index] = { ...file, additions, deletions };
+      if (patch) patches.set(file.path, patch);
+    }
+    return patches;
+  });
+
   const readStatusDetailsLocal = Effect.fn("readStatusDetailsLocal")(function* (
     cwd: string,
     options?: GitVcsDriver.GitLocalStatusOptions,
@@ -5389,7 +5509,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ),
         Effect.flatMap((result) => {
           if (result.exitCode === 0) {
-            return Effect.succeed(parseReviewNumstatWithMeta(result.stdout).files);
+            return Effect.succeed(parseReviewNumstatWithMeta(result.stdout));
           }
           return Effect.fail(
             new GitCommandError({
@@ -5512,7 +5632,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                       readStatus(env, args),
                       (includeNumstat
                         ? readWorkingTree(pinnedHead ?? "HEAD", env, config.args)
-                        : Effect.succeed([])
+                        : Effect.succeed(parseReviewNumstatWithMeta(""))
                       ).pipe(Effect.result),
                     ],
                     { concurrency: "unbounded" },
@@ -5707,8 +5827,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       pinnedHead !== undefined && pinnedHead !== headOid
         ? yield* withPrivateLfs((env) => readWorkingTree("HEAD", env))
         : yield* Effect.fromResult(numstatResult);
+    if (numstatEntries.binaryPaths.size && repositoryPaths?.worktreeRoot) {
+      yield* convertUtf16Files(
+        repositoryPaths.worktreeRoot,
+        numstatEntries,
+        headOid ? { base: headOid } : {},
+      );
+    }
     const fileStatMap = new Map<string, { insertions: number; deletions: number }>();
-    for (const entry of numstatEntries) {
+    for (const entry of numstatEntries.files) {
       // A skipped index refresh can leave a touched-but-unchanged binary file stat-dirty,
       // making `diff-index --numstat` emit `-\t-` (0/0) for a path `git status` proved clean.
       if (
@@ -8188,7 +8315,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           env: { ...options?.env, ...untracked.env },
         },
       );
-    let result = yield* readNumstat(mergeBase).pipe(
+    let base = mergeBase;
+    let result = yield* readNumstat(base).pipe(
       Effect.tapError((error) =>
         Effect.gen(function* () {
           if (diffKey === null) return;
@@ -8214,7 +8342,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
     branchTotalsDiffFailures.delete(cwd);
     if (result.exitCode !== 0 && mergeBase === "HEAD" && isUnbornHeadStderr(result.stderr)) {
-      result = yield* readNumstat(yield* readEmptyTreeHash(cwd));
+      base = yield* readEmptyTreeHash(cwd);
+      result = yield* readNumstat(base);
     }
     if (result.exitCode !== 0) {
       return yield* new GitCommandError({
@@ -8227,7 +8356,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     let insertions = 0;
     let deletions = 0;
-    for (const file of parseReviewNumstatWithMeta(result.stdout).files) {
+    const parsed = parseReviewNumstatWithMeta(result.stdout);
+    if (parsed.binaryPaths.size) {
+      yield* convertUtf16Files(cwd, parsed, {
+        base: base === "HEAD" ? (options?.headOid ?? "HEAD") : base,
+      });
+    }
+    for (const file of parsed.files) {
       insertions += file.additions;
       deletions += file.deletions;
     }
@@ -9421,6 +9556,55 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return confirmed ? file : unconfirmed(file);
       });
     });
+    // Confirm Git's binary section against the raw blobs before substituting display text.
+    const renderReview = Effect.fnUntraced(function* (
+      parsed: ParsedReviewNumstat,
+      files: ReadonlyArray<ReviewDiffFileStat>,
+      patch: Pick<GitVcsDriver.ExecuteGitResult, "stdout" | "stdoutTruncated">,
+    ) {
+      if (parsed.binaryPaths.size === 0) return { ...patch, files };
+      const updated = [...files];
+      const patches = yield* convertUtf16Files(
+        cwd,
+        { ...parsed, files: updated },
+        {
+          commit: input.commitSha !== undefined,
+          ignoreWhitespace: input.ignoreWhitespace === true,
+          includePatch: patch.stdout.length > 0,
+          confirmedContent: (file) => {
+            const content = fingerprintedContent.get(file)?.newContent;
+            return typeof content === "object" ? content.bytes : content;
+          },
+        },
+      );
+      if (!patches.size || !patch.stdout) return { ...patch, files: updated };
+      const converted = updated.filter((file) => patches.has(file.path));
+      const sections = splitReviewPatch(patch.stdout);
+      let remaining = patchLimit;
+      let stdout = "";
+      for (const section of sections) {
+        const marker = section.indexOf("\nBinary files ");
+        const file =
+          marker === -1
+            ? undefined
+            : converted.find((file) => reviewSectionNamesFile(section, file));
+        const text =
+          file && section.endsWith(" differ\n")
+            ? section.slice(0, marker + 1) + patches.get(file.path)
+            : section;
+        const size = Buffer.byteLength(text);
+        if (size > remaining) {
+          if (group.length > 1 && stdout) return { stdout, stdoutTruncated: false, files: updated };
+          stdout += new TextDecoder().decode(Buffer.from(text).subarray(0, remaining), {
+            stream: true,
+          });
+          return { stdout, stdoutTruncated: true, files: updated };
+        }
+        remaining -= size;
+        stdout += text;
+      }
+      return { ...patch, stdout, files: updated };
+    });
     if (input.commitSha !== undefined || input.file?.sourceKind === "commit") {
       if (!input.commitSha || (input.file && input.file.sourceKind !== "commit")) {
         return yield* reviewCommitError(cwd, "Selected commit request is invalid.");
@@ -9448,11 +9632,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ],
         { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
       ).pipe(
-        Effect.flatMap((stat) =>
-          attachFileFingerprints(parseReviewNumstatWithMeta(stat.stdout), {
-            comparesWorktree: false,
-          }),
-        ),
+        Effect.flatMap((stat) => {
+          const parsed = parseReviewNumstatWithMeta(stat.stdout);
+          return attachFileFingerprints(parsed, { comparesWorktree: false }).pipe(
+            Effect.map((files) => ({ parsed, files })),
+          );
+        }),
       );
       const stats = yield* readCommitStats;
       const patch =
@@ -9467,10 +9652,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // Attributes and config can still change what Git diffs between two fixed commits.
       const files =
         input.file === undefined
-          ? stats
-          : yield* confirmFingerprints(stats, patch.stdout, readCommitStats);
+          ? stats.files
+          : yield* confirmFingerprints(
+              stats.files,
+              patch.stdout,
+              readCommitStats.pipe(Effect.map((next) => next.files)),
+            );
+      const rendered = yield* renderReview(stats.parsed, files, patch);
       const { subject } = yield* Fiber.join(message);
-      const diffHash = yield* hashReviewDiff(cwd, patch.stdout, files);
+      const diffHash = yield* hashReviewDiff(cwd, rendered.stdout, rendered.files);
       return {
         cwd: input.cwd,
         generatedAt: yield* DateTime.now,
@@ -9482,10 +9672,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...(subject.trim() ? { commitSubject: subject.trim() } : {}),
             baseRef: commit.parent,
             headRef: commit.sha,
-            diff: patch.stdout,
-            files,
+            diff: rendered.stdout,
+            files: rendered.files,
             diffHash,
-            truncated: patch.stdoutTruncated,
+            truncated: rendered.stdoutTruncated,
             ...(input.metadataOnly && !input.file ? { patchesDeferred: true } : {}),
           },
         ],
@@ -9525,9 +9715,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
       );
       if (result.exitCode === 0) {
+        const parsed = parseReviewNumstatWithMeta(result.stdout);
         return {
           ref,
-          files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(result.stdout), {
+          parsed,
+          files: yield* attachFileFingerprints(parsed, {
             comparesWorktree: true,
             probeEol,
             env,
@@ -9542,9 +9734,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           [...args, emptyTree, "--", ...pathArgs],
           { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
         );
+        const parsed = parseReviewNumstatWithMeta(stdout);
         return {
           ref: emptyTree,
-          files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(stdout), {
+          parsed,
+          files: yield* attachFileFingerprints(parsed, {
             comparesWorktree: true,
             probeEol,
             env,
@@ -9619,17 +9813,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? indexedStat
           : yield* readStats(ref, env);
       if (mode === "metadata" || stat.files.length === 0) {
-        return { stdout: "", stdoutTruncated: false, files: stat.files };
+        return yield* renderReview(stat.parsed, stat.files, { stdout: "", stdoutTruncated: false });
       }
       const patch = yield* readPatch(stat.ref, env);
-      if (input.file === undefined) return { ...patch, files: stat.files };
+      if (input.file === undefined) return yield* renderReview(stat.parsed, stat.files, patch);
       const files = yield* confirmFingerprints(
         stat.files,
         patch.stdout,
         readStats(stat.ref, env, false).pipe(Effect.map((next) => next.files)),
         env,
       );
-      return { ...patch, files };
+      return yield* renderReview(stat.parsed, files, patch);
     });
     const [dirtyTrackedResult, baseResult, completionUnchanged] = yield* Effect.gen(function* () {
       const index =
@@ -9911,7 +10105,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "GitVcsDriver.getReviewDiffFileContents.revision",
       input.cwd,
       ["show", "--end-of-options", `${revision}:${relativePath}`],
-      { maxOutputBytes: REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES },
+      {
+        maxOutputBytes: REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES,
+        decodeStdout: (bytes) => decodeUtf16(bytes) ?? decodeGitText(bytes),
+      },
     );
     if (result.stdout.includes("\0")) {
       return yield* reviewDiffFileError(input, `Cannot expand binary file '${relativePath}'.`);
@@ -9919,9 +10116,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return result.stdout;
   });
 
-  const readWorkingTreeReviewFile = Effect.fn("readWorkingTreeReviewFile")(function* (
-    input: ReviewDiffFileContentsInput,
+  const readWorkingTreeReviewBytes = Effect.fn("readWorkingTreeReviewBytes")(function* (
+    input: Pick<ReviewDiffFileContentsInput, "cwd" | "newPath">,
     repositoryRoot: string,
+    limit = REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES,
+    confirmed?: Uint8Array,
   ) {
     const fileError = (stage: string, detail: string, cause?: unknown) =>
       new GitCommandError({
@@ -9967,22 +10166,31 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (info.type !== "File") {
       return yield* fileError("fs.stat", `Diff path '${input.newPath}' is not a file.`);
     }
-    if (info.size > BigInt(REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES)) {
-      return yield* fileError(
-        "fs.stat",
-        `Diff file '${input.newPath}' exceeds the 1 MB expansion limit.`,
-      );
-    }
+    const tooLarge = () =>
+      fileError("fs.stat", `Diff file '${input.newPath}' exceeds the 1 MB expansion limit.`);
+    if (info.size > BigInt(limit)) return yield* tooLarge();
+    if (confirmed) return confirmed;
+    const chunks = yield* Stream.runCollect(
+      fileSystem.stream(realTarget, { bytesToRead: limit + 1 }),
+    ).pipe(
+      Effect.mapError((cause) =>
+        fileError("fs.readFile", `Could not read diff file '${input.newPath}'.`, cause),
+      ),
+    );
+    const bytes = Buffer.concat(chunks);
+    if (bytes.length > limit) return yield* tooLarge();
+    return bytes;
+  });
 
-    const bytes = yield* fileSystem
-      .readFile(realTarget)
-      .pipe(
-        Effect.mapError((cause) =>
-          fileError("fs.readFile", `Could not read diff file '${input.newPath}'.`, cause),
-        ),
-      );
+  const readWorkingTreeReviewFile = Effect.fn("readWorkingTreeReviewFile")(function* (
+    input: ReviewDiffFileContentsInput,
+    repositoryRoot: string,
+  ) {
+    const bytes = yield* readWorkingTreeReviewBytes(input, repositoryRoot);
+    const utf16 = decodeUtf16(bytes);
+    if (utf16 !== null) return utf16;
     if (bytes.includes(0)) {
-      return yield* fileError("fs.readFile", `Cannot expand binary file '${input.newPath}'.`);
+      return yield* reviewDiffFileError(input, `Cannot expand binary file '${input.newPath}'.`);
     }
     const contents = decodeGitText(bytes);
     if (!contents.includes("$Id:")) return contents;

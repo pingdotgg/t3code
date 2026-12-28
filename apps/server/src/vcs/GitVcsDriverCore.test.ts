@@ -6142,6 +6142,50 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("reviews UTF-16 without running textconv or converting the staged patch", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fs = yield* FileSystem.FileSystem;
+        const file = "example.txt";
+        const write = (text: string) =>
+          fs.writeFile(NodePath.join(cwd, file), Buffer.from("\ufeff" + text, "utf16le"));
+        yield* writeTextFile(cwd, ".gitattributes", "*.txt diff=utf16\n");
+        yield* git(cwd, ["config", "diff.utf16.textconv", "false"]);
+        yield* write("One\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "add UTF-16 file"]);
+        yield* write("One\nTwo\nThree\n");
+        yield* git(cwd, ["add", file]);
+
+        const preview = yield* driver.getReviewDiffPreview({
+          cwd,
+          sourceKind: "working-tree",
+          metadataOnly: true,
+        });
+        const stat = preview.sources[0]!.files![0]!;
+        assert.deepStrictEqual([stat.additions, stat.deletions], [2, 0]);
+        const read = yield* driver.getReviewDiffPreview({
+          cwd,
+          file: { path: file, previousPath: null, sourceKind: "working-tree" },
+          includeFileFingerprints: true,
+        });
+        assert.include(read.sources[0]!.diff, " One\n+Two\n+Three\n");
+        const contents = yield* driver.getReviewDiffFileContents(
+          makeReviewDiffFileContentsInput(cwd, { oldPath: file, newPath: file }),
+        );
+        assert.deepStrictEqual(contents, {
+          oldContents: "One\n",
+          newContents: "One\nTwo\nThree\n",
+        });
+        const status = yield* driver.statusDetailsLocal(cwd);
+        assert.strictEqual(status.workingTree.insertions, 2);
+        const context = yield* driver.prepareCommitContext(cwd);
+        assert.include(context?.stagedPatch, "Binary files a/example.txt and b/example.txt differ");
+      }),
+    );
+
     it.effect("shows GBK-encoded files as readable text in the review diff and expansion", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
