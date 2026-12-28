@@ -8213,6 +8213,51 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       ),
   );
 
+  it.effect.skipIf(process.getuid === undefined)(
+    "streams the output of a command launched in the background",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmp = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-background-" });
+        const tasks = path.join(
+          tmp,
+          `claude-${process.getuid?.()}`,
+          "project",
+          "session-live",
+          "tasks",
+        );
+        yield* fileSystem.makeDirectory(tasks, { recursive: true });
+        yield* fileSystem.writeFileString(path.join(tasks, "task-live.output"), "step 1\n");
+        const h = yield* makeClaudeHarness({ environment: { TMPDIR: tmp } });
+        yield* h.startTurn("Build it in the background.");
+        yield* h.claude.emitAll([
+          F.assistantToolUse({
+            id: "toolu_live",
+            name: "Bash",
+            input: { command: "make", run_in_background: true },
+          }),
+          F.taskStarted({
+            taskId: "task-live",
+            toolUseId: "toolu_live",
+            description: "Build",
+            isBackgrounded: true,
+            taskType: "local_bash",
+            sessionId: "session-live",
+          }),
+          F.toolResult({
+            toolUseId: "toolu_live",
+            content: "Command running in background with ID: task-live.",
+          }),
+        ]);
+        const output = yield* h.harness.awaitEventOf("command_output.delta");
+        assert.equal(output.chunk, "step 1\n");
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provide(layerAdapterTest),
+      ),
+  );
+
   it.effect(
     "runs native compaction and keeps its context watermark separate from billed usage",
     () =>
