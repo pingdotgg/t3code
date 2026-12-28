@@ -88,6 +88,7 @@ import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ProviderHostPathWatcher from "./ProviderHostPathWatcher.ts";
+import { runUnlessUpdating } from "./providerMaintenanceCommandCoordinator.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { providerHostEnvironment } from "../policy/managedProviders.ts";
 
@@ -622,6 +623,35 @@ it.layer(
   Layer.mergeAll(layerTestNodeServices, ServerSettingsModule.layerTest(), layerTestHttpClient),
 )("ProviderRegistry", (it) => {
   describe("checkCodexProviderStatus", () => {
+    it.effect.each([
+      { reasoningEffort: "low", expected: "low" },
+      { reasoningEffort: "none", expected: "high" },
+    ])(
+      "uses a configured Codex effort of $reasoningEffort only on models that advertise it",
+      ({ reasoningEffort, expected }) =>
+        Effect.gen(function* () {
+          const status = yield* checkCodexProviderStatus(
+            decodeCodexSettings({ customModels: ["private-model"] }),
+            () => Effect.succeed(makeCodexProbeSnapshot({ reasoningEffort })),
+          );
+          const defaults = status.models.map((model) => {
+            const effort = model.capabilities?.optionDescriptors?.find(
+              (descriptor) => descriptor.id === "reasoningEffort",
+            );
+            assert.ok(effort?.type === "select");
+            return [
+              model.slug,
+              effort.currentValue,
+              effort.options.filter((option) => option.isDefault).map((option) => option.id),
+            ];
+          });
+          assert.deepEqual(defaults, [
+            ["gpt-live-codex", expected, [expected]],
+            ["private-model", "high", ["high"]],
+          ]);
+        }),
+    );
+
     it.effect("uses the app-server account and model list for provider status", () =>
       Effect.gen(function* () {
         const status = yield* checkCodexProviderStatus(defaultCodexSettings, () =>
@@ -2050,6 +2080,8 @@ it.layer(
         const updateEvents = yield* Ref.make<ReadonlyArray<string>>([]);
         const hookFails = yield* Ref.make(false);
         const installerRefreshes = yield* Ref.make(0);
+        // The lock is machine-wide, so another run of this test must not share it.
+        const installerLockKey = `shared-installer-${process.pid}`;
         const settings = yield* ServerSettingsModule.ServerSettingsService;
         const makeInstance = (name: string) =>
           Effect.gen(function* () {
@@ -2093,7 +2125,17 @@ it.layer(
                       // Both instances sit on one installation.
                       refreshLatestVersionSource: {
                         key: "shared-installer",
-                        run: Ref.update(installerRefreshes, (count) => count + 1),
+                        lockKey: installerLockKey,
+                        // Counts twice if the refresh does not hold the lock, so an updater could start.
+                        run: Ref.update(installerRefreshes, (count) => count + 1).pipe(
+                          Effect.andThen(
+                            runUnlessUpdating(
+                              installerLockKey,
+                              Ref.update(installerRefreshes, (count) => count + 1),
+                            ),
+                          ),
+                          Effect.asVoid,
+                        ),
                       },
                     }),
                   ),
@@ -2267,6 +2309,16 @@ it.layer(
             refreshed.map((provider) => provider.instanceId),
             first.instance.instanceId,
           );
+
+          // A check during an update leaves the installer alone; the next one refreshes it.
+          yield* ProviderLatestVersions.ProviderLatestVersions.use((versions) =>
+            versions.invalidate("shared-installer"),
+          );
+          const refreshesBefore = yield* Ref.get(installerRefreshes);
+          yield* runUnlessUpdating(installerLockKey, registry.invalidateModelCaches({}));
+          assert.strictEqual(yield* Ref.get(installerRefreshes), refreshesBefore);
+          yield* registry.invalidateModelCaches({});
+          assert.strictEqual(yield* Ref.get(installerRefreshes), refreshesBefore + 1);
         }).pipe(
           Effect.provide(
             ProviderRegistry.layer.pipe(

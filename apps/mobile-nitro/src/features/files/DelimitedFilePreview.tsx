@@ -3,6 +3,7 @@ import { msg } from "gt-i18n";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
 
 /** apps/mobile's DelimitedFilePreview: horizontally and vertically scrollable CSV/TSV table. */
@@ -11,9 +12,10 @@ export function DelimitedFilePreview(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const bottomPadding = useListBottomPadding(28);
   return (
     <ScrollView layout={{ flex: 1 }}>
-      <ScrollViewContent layout={{ paddingBottom: 28 }}>
+      <ScrollViewContent layout={{ paddingBottom: bottomPadding }}>
         {props.table.truncated ? (
           <View
             layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 10, paddingBottom: 10 }}
