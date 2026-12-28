@@ -5,8 +5,8 @@ import { unified } from "unified";
 import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import {
   isBareLink,
-  mayEndAutolinksEarly,
   remarkEndAutolinksAtScriptPunctuation,
+  urlBeforeParenSuffix,
 } from "./markdownScriptPunctuationAutolinks.ts";
 import { remarkKeepWindowsProsePaths } from "./markdownWindowsPaths.ts";
 
@@ -20,8 +20,9 @@ const autolinkParser = unified()
   .use(remarkKeepWindowsProsePaths)
   .use(remarkEndAutolinksAtScriptPunctuation);
 
-/** Ending URLs early rewrites the tree, so such text needs `markdownWithNativeAutolinks`' own parse. */
-export const needsOwnAutolinkParse = mayEndAutolinksEarly;
+/** Ending URLs at CJK punctuation rewrites the tree, so such text needs `markdownWithNativeAutolinks`' own parse. */
+export const needsOwnAutolinkParse = (markdown: string): boolean =>
+  SCRIPT_PUNCTUATION.test(markdown);
 
 // md4c's `$` math rule: a run of one or two `$` opens after a line start, whitespace or punctuation
 // and closes, with the same run length, before a line end, whitespace or punctuation.
@@ -89,6 +90,9 @@ export function nativeAutolinkEdit(
     inUnfinishedHtmlTag(source, start)
   )
     return null;
+  // Written shorter here rather than in the tree, so such a URL costs no parse of its own.
+  const url = urlBeforeParenSuffix(link.url);
+  if (url !== link.url) return { start, end: start + url.length, content: `<${url}>` };
   // Web keeps the `_` and `~` GFM drops from a URL's end (remarkKeepAutolinkSuffixes).
   const suffix = next?.type === "text" ? (/^[_~]+/.exec(next.value)?.[0] ?? "") : "";
   const to = source.startsWith(suffix, end) ? end + suffix.length : end;
@@ -180,7 +184,7 @@ export function createNativeAutolinker(): (markdown: string) => string {
   const documents: Settled[] = [];
   return (markdown) => {
     if (!HTTP_SCHEME.test(markdown)) return markdown;
-    if (UNSETTLED.test(markdown) || SCRIPT_PUNCTUATION.test(markdown))
+    if (UNSETTLED.test(markdown) || needsOwnAutolinkParse(markdown))
       return wholeNativeAutolinks(markdown);
     let index = -1;
     documents.forEach((document, at) => {

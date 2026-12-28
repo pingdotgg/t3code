@@ -513,7 +513,8 @@ export function useThreadLinkPress(
 }
 
 const MAX_SHARED_FILE_BYTES = 25 * 1024 * 1024;
-const BARE_URL = /https?:\/\/[^\s<>()[\]"'`]+/g;
+// Ends URLs where the Android renderer's INLINE_PATTERN does, balanced parentheses included.
+const BARE_URL = /https?:\/\/[^\s<>()[\]"'`]+(?:\([!-'*-;=?-~]*\)[^\s<>()[\]"'`]*)*/g;
 
 const MENU_ICONS: Record<MessageLinkMenuItemId, string> = {
   "open-thread": "bubble.left",

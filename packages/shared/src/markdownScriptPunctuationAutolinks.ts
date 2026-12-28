@@ -2,15 +2,12 @@ import type { Heading, Link, Paragraph, Root, RootContent, TableCell, Text } fro
 import type { Processor, Transformer } from "unified";
 import { SCRIPT_PUNCTUATION, scriptPunctuationAfterAscii } from "./markdownLinks.ts";
 
-// A URL whose `)`, maybe closing emphasis too, has non-ASCII right after it, as in Korean
-// `(http://a.dev/)을`. The lookbehind comes last so only such a `)` looks back for its URL; matching
-// from every URL prefix instead is quadratic on minified JSON.
-const URL_PAREN_THEN_UNICODE =
-  /\)[*_~]*[^\0-\x7f](?<=(?:https?:\/\/|www\.)[!-~]*\)[*_~]*[^\0-\x7f])/i;
-
-/** Whether a bare URL in this text may need to end before GFM ends it. */
-export const mayEndAutolinksEarly = (text: string): boolean =>
-  SCRIPT_PUNCTUATION.test(text) || URL_PAREN_THEN_UNICODE.test(text);
+/** Where the run of these characters that ends the text starts. Scans back, so long runs stay linear. */
+function trailingRunStart(text: string, characters: string): number {
+  let start = text.length;
+  while (start > 0 && characters.includes(text[start - 1]!)) start--;
+  return start;
+}
 
 /** How many `(` are still open at the end. Parens pair in order, so in `a)b(c` one is. */
 function openParens(text: string): number {
@@ -26,7 +23,7 @@ function openParens(text: string): number {
 function textAfterUnmatchedParen(url: string): number {
   const index = url.search(/[^!-~]/u);
   if (index < 1) return -1;
-  const head = url.slice(0, index).replace(/[*_~]+$/, "");
+  const head = url.slice(0, trailingRunStart(url.slice(0, index), "*_~"));
   return head.endsWith(")") && openParens(head.slice(0, -1)) === 0 ? index : -1;
 }
 
@@ -34,7 +31,7 @@ function textAfterUnmatchedParen(url: string): number {
 // `(`, so `a(b_)` ends at `b` as in GFM; remarkKeepAutolinkSuffixes restores `_` and `~`.
 function urlLengthBefore(label: string, at: number): number {
   const text = label.slice(0, at);
-  let length = text.search(/[!"'),*.:;?_~]*$/);
+  let length = trailingRunStart(text, "!\"'),*.:;?_~");
   for (let open = openParens(text.slice(0, length)); open > 0 && text[length] === ")"; open--) {
     length++;
   }
@@ -56,15 +53,16 @@ export function urlBeforeParenSuffix(url: string): string {
 /**
  * GFM runs a bare URL on until whitespace, so Chinese, Japanese, and Arabic punctuation joins it,
  * along with the rest of the sentence and any `**` that should have closed around it. A URL that is
- * ASCII up to such a mark ends there, as does one whose unmatched `)` runs into a Korean particle.
- * Unicode earlier in the URL means the mark may belong to it, so it stays.
+ * ASCII up to such a mark ends there. Unicode earlier in the URL means the mark may belong to it, so it stays.
  */
-function scriptPunctuationIndex(link: Link): number {
+const scriptPunctuationIndex = (link: Link) => bareUrlIndex(link, scriptPunctuationAfterAscii);
+const unmatchedParenIndex = (link: Link) => bareUrlIndex(link, textAfterUnmatchedParen);
+
+function bareUrlIndex(link: Link, find: (url: string) => number): number {
   const label = link.children.length === 1 ? link.children[0] : undefined;
   if (label?.type !== "text" || !/^https?:\/\//i.test(link.url)) return -1;
   if (link.url !== label.value && link.url !== `http://${label.value}`) return -1;
-  const mark = scriptPunctuationAfterAscii(label.value);
-  return mark > 0 ? mark : textAfterUnmatchedParen(label.value);
+  return find(label.value);
 }
 
 /** GFM's text pass links bare URLs without positions; its tokenizer's links span their URL. */
@@ -193,16 +191,16 @@ function reparseAtScriptPunctuation(
 }
 
 /** Ends the bare URLs a reparse could not, and those GFM's text pass linked after emphasis. */
-function splitAtScriptPunctuation(node: RootContent, source: string) {
+function splitBareUrls(node: RootContent, source: string, indexIn = scriptPunctuationIndex) {
   if (!("children" in node) || node.type === "link" || node.type === "linkReference") return;
   const children = node.children as RootContent[];
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!;
     if (child.type !== "link") {
-      splitAtScriptPunctuation(child, source);
+      splitBareUrls(child, source, indexIn);
       continue;
     }
-    const at = isBareLink(child, source) ? scriptPunctuationIndex(child) : -1;
+    const at = isBareLink(child, source) ? indexIn(child) : -1;
     const label = child.children[0];
     if (at < 0 || label?.type !== "text") continue;
     const length = urlLengthBefore(label.value, at);
@@ -229,16 +227,24 @@ export function remarkEndAutolinksAtScriptPunctuation(this: Processor): Transfor
   return (tree, file) => {
     // Positions skip a leading BOM, so the source they index must too.
     const source = String(file).replace(/^\uFEFF/, "");
-    if (!mayEndAutolinksEarly(source)) return;
+    if (!SCRIPT_PUNCTUATION.test(source)) return;
     const visit = (node: RootContent) => {
       if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
         const offsets = scriptPunctuationOffsets(node, source);
         if (offsets.length > 0) reparseAtScriptPunctuation(this, node, source, offsets);
-        splitAtScriptPunctuation(node, source);
+        splitBareUrls(node, source);
       } else if ("children" in node) {
         (node.children as RootContent[]).forEach(visit);
       }
     };
     tree.children.forEach(visit);
+  };
+}
+
+/** Ends bare URLs where `urlBeforeParenSuffix` does. It walks every node, so it is for on-demand parses. */
+export function remarkEndAutolinksAtUnmatchedParen(): Transformer<Root> {
+  return (tree, file) => {
+    const source = String(file).replace(/^\uFEFF/, "");
+    for (const node of tree.children) splitBareUrls(node, source, unmatchedParenIndex);
   };
 }
