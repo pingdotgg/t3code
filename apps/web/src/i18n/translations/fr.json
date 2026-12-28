@@ -9508,7 +9508,6 @@
   "9818db0d6372ba41": "Type d’icône",
   "f81f2c8c3965f135": "Couleur de l’icône",
   "da3bebd127e59f24": "Rechercher des icônes Lucide",
-  "63863985398eafbb": "Rechercher dans toutes les icônes Lucide",
   "226f216d4807b637": "Emoji personnalisé",
   "38961df1c9b91935": "Collez un emoji",
   "19fd1473d84aba97": "Choisir l’icône du projet",
@@ -9517,9 +9516,7 @@
   "094ddd39c2536c8d": "Monogramme",
   "b0cbc9acb4698e63": "Couleur",
   "91547f3c1c36c209": "Aucune icône trouvée.",
-  "236f83dec2ef4eba": "Lettres",
   "cd2acbace965052d": "Une ou deux lettres ou chiffres.",
-  "fc10b8da35c8560e": "Ou collez n’importe quel emoji",
   "4051af9bdf152942": "Enregistrer l’icône",
   "8300bde81b3260b9": ["Projets sur ", ["environment"], "."],
   "1f9673346d564661": ["Ces réglages s’appliquent sur ", ["environment"], ". Ce projet est aussi sur d’autres environnements."],
@@ -13009,7 +13006,6 @@
   "f2e105ed82b1ed6f": "Chargement des éléments ignorés…",
   "6b499328e2821246": "Charger les éléments ignorés",
   "8e13d7c081a05ceb": "Modifier le groupe",
-  "4ee6b4e9f9d6e111": "Modifiez le nom, l’icône et la couleur du groupe.",
   "6e2bc642c17e5d14": "Retirer l’icône",
   "69d1141bccec3edb": "Modifier le groupe",
   "59ca3b2b117d0f54": "Travail",
@@ -13411,5 +13407,7 @@
   "1cf144084d6e7b8d": "Où s'ouvre un fichier sur lequel vous cliquez dans le chat.",
   "a948c2b775f1ab70": ["Utiliser ", ["environment"], " dans une autre app"],
   "7fdd7dc2322ac708": "Utilisé en l’absence de fil actuel et de dernier choix.",
-  "474db3fce8eb73f9": "Mises à jour"
+  "474db3fce8eb73f9": "Mises à jour",
+  "1381f649a54865d2": "Nom",
+  "aa0df4eab06f5182": "Lettres"
 }

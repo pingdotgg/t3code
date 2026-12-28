@@ -10118,7 +10118,6 @@
   "9818db0d6372ba41": "Rodzaj ikony",
   "f81f2c8c3965f135": "Kolor ikony",
   "da3bebd127e59f24": "Szukaj ikon Lucide",
-  "63863985398eafbb": "Szukaj wszystkich ikon Lucide",
   "226f216d4807b637": "Własny emoji",
   "38961df1c9b91935": "Wklej emoji",
   "19fd1473d84aba97": "Wybierz ikonę projektu",
@@ -10127,9 +10126,7 @@
   "094ddd39c2536c8d": "Monogram",
   "b0cbc9acb4698e63": "Kolor",
   "91547f3c1c36c209": "Nie znaleziono ikon.",
-  "236f83dec2ef4eba": "Litery",
   "cd2acbace965052d": "Jedna lub dwie litery albo cyfry.",
-  "fc10b8da35c8560e": "Albo wklej dowolny emoji",
   "4051af9bdf152942": "Zapisz ikonę",
   "8300bde81b3260b9": ["Projekty w ", ["environment"], "."],
   "1f9673346d564661": ["Te ustawienia obowiązują w ", ["environment"], ". Ten projekt jest też w innych środowiskach."],
@@ -13730,7 +13727,6 @@
   "f2e105ed82b1ed6f": "Wczytywanie pominiętych elementów…",
   "6b499328e2821246": "Wczytaj pominięte elementy",
   "8e13d7c081a05ceb": "Edytuj grupę",
-  "4ee6b4e9f9d6e111": "Zmień nazwę, ikonę i kolor grupy.",
   "6e2bc642c17e5d14": "Usuń ikonę",
   "69d1141bccec3edb": "Edytuj grupę",
   "59ca3b2b117d0f54": "Praca",
@@ -14209,5 +14205,7 @@
   "1cf144084d6e7b8d": "Gdzie otwiera się plik kliknięty na czacie.",
   "a948c2b775f1ab70": ["Użyj ", ["environment"], " w innej aplikacji"],
   "7fdd7dc2322ac708": "Używany, gdy nie ma bieżącego wątku ani ostatniego wyboru.",
-  "474db3fce8eb73f9": "Aktualizacje"
+  "474db3fce8eb73f9": "Aktualizacje",
+  "1381f649a54865d2": "Nazwa",
+  "aa0df4eab06f5182": "Litery"
 }

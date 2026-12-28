@@ -14,9 +14,9 @@ import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/th
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
-import { T, useGT, useMessages } from "gt-react";
-import { ListTreeIcon } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
+import { LayersIcon } from "lucide-react";
+import { lazy, Suspense, useState, type FormEvent } from "react";
 import { create } from "zustand";
 
 import { environmentCatalog } from "../connection/catalog";
@@ -32,9 +32,16 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
-  DialogPanel,
   DialogFooter,
 } from "./ui/dialog";
+import {
+  CommandDialog,
+  CommandDialogPopup,
+  CommandFooter,
+  CommandFooterAction,
+} from "./ui/command";
+import { Input } from "./ui/input";
+import { ProjectIconGlyph } from "./ProjectFavicon";
 import { toastManager } from "./ui/toast";
 import { ThreadGroupPicker } from "./ThreadGroupPicker";
 
@@ -304,72 +311,118 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     );
   }
 
-  const title = removing ? gt`Ungroup threads` : gt`Edit group`;
   const submit = () => {
     if (busy) return;
     if (removing) return void apply(null);
     if (groupName === null || icon === null) return;
     void apply({ id: request.group.id, name: groupName, ...(icon ? { icon } : {}) });
   };
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !busy) close();
-      }}
-    >
-      <DialogPopup className={removing ? "sm:max-w-md" : "sm:w-[34rem]"}>
-        <form
-          className="flex min-h-0 flex-col"
-          onSubmit={(event) => {
-            event.preventDefault();
-            submit();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>
-              <span className="flex items-center gap-2">
-                <ListTreeIcon className="size-4" />
-                {title}
-              </span>
-            </DialogTitle>
-            {removing ? (
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    submit();
+  };
+  const onOpenChange = (open: boolean) => {
+    if (!open && !busy) close();
+  };
+
+  if (removing) {
+    return (
+      <Dialog open onOpenChange={onOpenChange}>
+        <DialogPopup size="sm" showCloseButton={false}>
+          <form onSubmit={onSubmit}>
+            <DialogHeader>
+              <DialogTitle>
+                <T>Ungroup threads</T>
+              </DialogTitle>
               <DialogDescription>
                 <T>Threads stay in their current lists.</T>
               </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={busy} onClick={close}>
+                <T>Cancel</T>
+              </Button>
+              <Button type="submit" disabled={busy}>
+                {gt`Ungroup threads`}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogPopup>
+      </Dialog>
+    );
+  }
+
+  return (
+    <CommandDialog open onOpenChange={onOpenChange}>
+      <CommandDialogPopup
+        aria-label={gt`Edit group`}
+        className="max-w-md overflow-hidden"
+        onBackdropPointerDown={() => onOpenChange(false)}
+      >
+        <form className="flex min-h-0 flex-col" onSubmit={onSubmit}>
+          <div className="flex shrink-0 items-center gap-2 px-4 pt-3.5 pb-1 text-xs">
+            <span className="font-medium">
+              <T>Edit group</T>
+            </span>
+            {memberCount > 0 ? (
+              <span className="ms-auto text-muted-foreground">
+                {gt`${plural({ count: memberCount }, { one: part`${{ count: memberCount }} thread`, other: part`${{ count: memberCount }} threads` })}`}
+              </span>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center border-b border-foreground/5 ps-4 pe-1.5 py-1.5">
+            {icon ? (
+              <ProjectIconGlyph icon={icon} className="size-4" />
             ) : (
-              <DialogDescription>
-                <T>Change the group's name, icon, and color.</T>
-              </DialogDescription>
+              <LayersIcon className="size-4 shrink-0 text-secondary-label" />
             )}
-          </DialogHeader>
-          <DialogPanel>
-            {removing ? null : (
-              <Suspense fallback={<div className="h-[34rem]" />}>
-                <GroupIconEditor
-                  name={name}
-                  onNameChange={setName}
-                  fallbackName={request.group.name}
-                  icon={icon}
-                  onIconChange={setIcon}
-                  count={memberCount}
-                />
-              </Suspense>
-            )}
-          </DialogPanel>
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={close}>
-              <T>Cancel</T>
-            </Button>
-            <Button
-              type="submit"
-              disabled={busy || (!removing && (groupName === null || icon === null))}
-            >
-              {removing ? title : gt`Save`}
-            </Button>
-          </DialogFooter>
+            <Input
+              unstyled
+              size="lg"
+              autoFocus
+              aria-label={gt`Name`}
+              placeholder={request.group.name}
+              value={name}
+              maxLength={80}
+              autoComplete="off"
+              aria-invalid={groupName === null}
+              onChange={(event) => setName(event.currentTarget.value)}
+            />
+          </div>
+          <div className="min-h-0 overflow-y-auto px-4 pt-3">
+            <Suspense fallback={<div className="h-68" />}>
+              <GroupIconEditor
+                fallbackName={request.group.name}
+                icon={icon}
+                onIconChange={setIcon}
+              />
+            </Suspense>
+          </div>
+          <CommandFooter>
+            {icon !== undefined ? (
+              <CommandFooterAction
+                type="button"
+                className="-ms-2"
+                onClick={() => setIcon(undefined)}
+              >
+                <T>Remove icon</T>
+              </CommandFooterAction>
+            ) : null}
+            <div className="ms-auto flex items-center gap-2">
+              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={close}>
+                <T>Cancel</T>
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={busy || groupName === null || icon === null}
+              >
+                {gt`Save`}
+              </Button>
+            </div>
+          </CommandFooter>
         </form>
-      </DialogPopup>
-    </Dialog>
+      </CommandDialogPopup>
+    </CommandDialog>
   );
 }

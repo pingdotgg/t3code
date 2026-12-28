@@ -8926,7 +8926,6 @@
   "9818db0d6372ba41": "Icon type",
   "f81f2c8c3965f135": "Icon color",
   "da3bebd127e59f24": "Search Lucide icons",
-  "63863985398eafbb": "Search all Lucide icons",
   "226f216d4807b637": "Custom emoji",
   "38961df1c9b91935": "Paste an emoji",
   "19fd1473d84aba97": "Choose project icon",
@@ -8935,9 +8934,7 @@
   "094ddd39c2536c8d": "Monogram",
   "b0cbc9acb4698e63": "Color",
   "91547f3c1c36c209": "No icons found.",
-  "236f83dec2ef4eba": "Letters",
   "cd2acbace965052d": "One or two letters or numbers.",
-  "fc10b8da35c8560e": "Or paste any emoji",
   "4051af9bdf152942": "Save icon",
   "8300bde81b3260b9": ["Showing projects on ", ["environment"], "."],
   "1f9673346d564661": ["These settings apply on ", ["environment"], ". This project is on other environments too."],
@@ -12422,7 +12419,6 @@
   "f2e105ed82b1ed6f": "Loading skipped items…",
   "6b499328e2821246": "Load skipped items",
   "8e13d7c081a05ceb": "Edit group",
-  "4ee6b4e9f9d6e111": "Change the group's name, icon, and color.",
   "6e2bc642c17e5d14": "Remove icon",
   "69d1141bccec3edb": "Edit group",
   "59ca3b2b117d0f54": "Work",
@@ -12822,5 +12818,7 @@
   "38c40ee9443ff5c8": "Who reads your messages to you.",
   "18f6e636dfb70f56": "1× is the voice's normal pace.",
   "1cf144084d6e7b8d": "Where a click on a file in the chat opens it.",
-  "a948c2b775f1ab70": ["Use ", ["environment"], " in another app"]
+  "a948c2b775f1ab70": ["Use ", ["environment"], " in another app"],
+  "1381f649a54865d2": "Name",
+  "aa0df4eab06f5182": "Letters"
 }

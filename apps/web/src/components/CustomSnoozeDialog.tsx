@@ -9,7 +9,7 @@ import {
   type CustomSnoozeInput,
 } from "@t3tools/client-runtime/state/thread-settled";
 import { Button } from "./ui/button";
-import { CalendarIcon, Settings2Icon } from "lucide-react";
+import { Settings2Icon } from "lucide-react";
 import { Calendar } from "./ui/calendar";
 import { weekStartsOn } from "../timestampFormat";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -18,7 +18,14 @@ import { Popover, PopoverTrigger, PopoverPopup } from "./ui/popover";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
-import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from "./ui/select";
+import {
+  Select,
+  SelectButton,
+  SelectTrigger,
+  SelectValue,
+  SelectPopup,
+  SelectItem,
+} from "./ui/select";
 import {
   NumberField,
   NumberFieldGroup,
@@ -70,7 +77,7 @@ export function CustomSnoozeDialog() {
         if (!open) finishCustomSnooze(null);
       }}
     >
-      <DialogPopup className="sm:max-w-md">
+      <DialogPopup size="md">
         <form
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
@@ -125,22 +132,13 @@ export function CustomSnoozeDialog() {
                         <T context="calendar date">Date</T>
                       </Label>
                       <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
-                        <PopoverTrigger
-                          render={
-                            <Button
-                              id={`${id}-date`}
-                              variant="outline"
-                              className="w-full justify-between"
-                            />
-                          }
-                        >
+                        <PopoverTrigger render={<SelectButton id={`${id}-date`} />}>
                           {date.toLocaleDateString(locale, {
                             calendar: "gregory",
                             month: "short",
                             day: "numeric",
                             year: "numeric",
                           })}
-                          <CalendarIcon className="size-4 text-muted-foreground" />
                         </PopoverTrigger>
                         <PopoverPopup align="start" aria-label={gt`Choose snooze date`}>
                           <Calendar
@@ -159,12 +157,13 @@ export function CustomSnoozeDialog() {
                         </PopoverPopup>
                       </Popover>
                     </div>
-                    <Label className="flex min-w-0 flex-col items-stretch" htmlFor={`${id}-time`}>
-                      <T context="time of day">Time</T>
+                    <div className="flex min-w-0 flex-col gap-2">
+                      <Label htmlFor={`${id}-time`}>
+                        <T context="time of day">Time</T>
+                      </Label>
                       <Input
                         nativeInput
                         id={`${id}-time`}
-                        className="h-9 sm:h-8"
                         type="time"
                         required
                         value={time}
@@ -173,7 +172,7 @@ export function CustomSnoozeDialog() {
                           setError(null);
                         }}
                       />
-                    </Label>
+                    </div>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -205,8 +204,10 @@ export function CustomSnoozeDialog() {
                         <NumberFieldIncrement aria-label={gt`Increase duration`} />
                       </NumberFieldGroup>
                     </NumberField>
-                    <Label className="flex min-w-0 flex-col items-stretch" htmlFor={`${id}-unit`}>
-                      <T context="unit of time">Unit</T>
+                    <div className="flex min-w-0 flex-col gap-2">
+                      <Label htmlFor={`${id}-unit`}>
+                        <T context="unit of time">Unit</T>
+                      </Label>
                       <Select
                         value={unit}
                         items={{ minutes: gt`Minutes`, hours: gt`Hours`, days: gt`Days` }}
@@ -231,7 +232,7 @@ export function CustomSnoozeDialog() {
                           </SelectItem>
                         </SelectPopup>
                       </Select>
-                    </Label>
+                    </div>
                   </div>
                 )}
               </div>
@@ -247,7 +248,7 @@ export function CustomSnoozeDialog() {
               type="button"
               size="multiline"
               variant="ghost-muted"
-              className="sm:mr-auto"
+              className="sm:-ms-2.5 sm:me-auto"
               onClick={() => {
                 finishCustomSnooze(null);
                 void navigate({

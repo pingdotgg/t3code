@@ -9198,7 +9198,6 @@
   "9818db0d6372ba41": "Ikontyp",
   "f81f2c8c3965f135": "Ikonfärg",
   "da3bebd127e59f24": "Sök Lucide-ikoner",
-  "63863985398eafbb": "Sök bland alla Lucide-ikoner",
   "226f216d4807b637": "Anpassad emoji",
   "38961df1c9b91935": "Klistra in en emoji",
   "19fd1473d84aba97": "Välj projektikon",
@@ -9207,9 +9206,7 @@
   "094ddd39c2536c8d": "Monogram",
   "b0cbc9acb4698e63": "Färg",
   "91547f3c1c36c209": "Inga ikoner hittades.",
-  "236f83dec2ef4eba": "Bokstäver",
   "cd2acbace965052d": "En eller två bokstäver eller siffror.",
-  "fc10b8da35c8560e": "Eller klistra in valfri emoji",
   "4051af9bdf152942": "Spara ikon",
   "8300bde81b3260b9": ["Showing projects on ", ["environment"], "."],
   "1f9673346d564661": ["These settings apply on ", ["environment"], ". This project is on other environments too."],
@@ -12696,7 +12693,6 @@
   "f2e105ed82b1ed6f": "Läser in överhoppade objekt…",
   "6b499328e2821246": "Läs in överhoppade objekt",
   "8e13d7c081a05ceb": "Redigera grupp",
-  "4ee6b4e9f9d6e111": "Ändra gruppens namn, ikon och färg.",
   "6e2bc642c17e5d14": "Ta bort ikon",
   "69d1141bccec3edb": "Redigera grupp",
   "59ca3b2b117d0f54": "Arbete",
@@ -13096,5 +13092,7 @@
   "38c40ee9443ff5c8": "Vem som läser upp dina meddelanden.",
   "18f6e636dfb70f56": "1× är röstens normala tempo.",
   "1cf144084d6e7b8d": "Var en fil öppnas när du klickar på den i chatten.",
-  "a948c2b775f1ab70": ["Använd ", ["environment"], " i en annan app"]
+  "a948c2b775f1ab70": ["Använd ", ["environment"], " i en annan app"],
+  "1381f649a54865d2": "Namn",
+  "aa0df4eab06f5182": "Bokstäver"
 }
