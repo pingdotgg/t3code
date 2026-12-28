@@ -417,7 +417,15 @@ function HostPressureAgentRow(props: {
   };
 
   return (
-    <View layout={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+    <View
+      layout={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        justifyContent: "flex-end",
+        columnGap: 10,
+      }}
+    >
       <Pressable
         onPress={() => {
           if (threadId !== null) {
@@ -428,7 +436,7 @@ function HostPressureAgentRow(props: {
             });
           }
         }}
-        layout={{ flex: 1, minWidth: 0, minHeight: 48, justifyContent: "center" }}
+        layout={{ flex: 1, minWidth: 72, minHeight: 48, justifyContent: "center" }}
       >
         <Text fontSize={13} color={theme.foreground} numberOfLines={1} iosRenderer="label">
           {name}
