@@ -528,18 +528,19 @@ t3_pid_alive() {
 }
 # Lists the live owner of lock $1 and the processes it started, except this
 # shell. A stuck child can hold the guard too, through its inherited fd 9.
+# Names only: a download's arguments can hold a mirror's credentials.
 t3_lock_holders() {
   T3_HOLDER="$(cat "$1" 2>/dev/null || cat "$1/pid" 2>/dev/null || true)"
   t3_pid_alive "$T3_HOLDER" || return 0
-  ps -A -o pid= -o ppid= -o etime= -o args= 2>/dev/null | awk -v root="$T3_HOLDER" -v self="$$" '
-    { pid[NR] = $1; parent[NR] = $2; elapsed[NR] = $3; cmd = $0; sub(/^ *[0-9]+ +[0-9]+ +[^ ]+ +/, "", cmd); command[NR] = cmd }
+  ps -A -o pid= -o ppid= -o etime= -o comm= 2>/dev/null | awk -v root="$T3_HOLDER" -v self="$$" '
+    { pid[NR] = $1; parent[NR] = $2; elapsed[NR] = $3; name = $0; sub(/^ *[0-9]+ +[0-9]+ +[^ ]+ +/, "", name); command[NR] = name }
     END {
       held[root] = 1
       for (grew = 1; grew;) {
         grew = 0
         for (i = 1; i <= NR; i++) if (!(pid[i] in held) && pid[i] != self && (parent[i] in held)) { held[pid[i]] = 1; grew = 1 }
       }
-      for (i = 1; i <= NR && shown < 10; i++) if (pid[i] in held) { printf "  PID %s, running %s: %s\\n", pid[i], elapsed[i], substr(command[i], 1, 200); shown++ }
+      for (i = 1; i <= NR && shown < 10; i++) if (pid[i] in held) { printf "  PID %s, running %s: %s\\n", pid[i], elapsed[i], command[i]; shown++ }
     }' || true
 }
 t3_acquire_lock() {
@@ -685,6 +686,27 @@ t3_acquire_lock() {
   exit 1
 }`;
 
+const REMOTE_CRASH_REPORT_SCRIPT = `# Says once per step $1 that exit status $2 was a crash or a forced kill.
+# Returns 1 for any other status. A step run in $(...) is reported by its
+# caller, because a subshell cannot remember what was already reported.
+T3_CRASHED_STEPS=" "
+t3_report_crash() {
+  [ "$2" -gt 128 ] || return 1
+  T3_SIGNAL="$(kill -l "$2" 2>/dev/null || true)"
+  T3_SIGNAL="\${T3_SIGNAL#SIG}"
+  case "$T3_SIGNAL" in
+    SEGV | BUS | ILL | FPE | ABRT | KILL) ;;
+    *) return 1 ;;
+  esac
+  case "$T3_CRASHED_STEPS" in *" $1 "*) return 0 ;; esac
+  T3_CRASHED_STEPS="$T3_CRASHED_STEPS$1 "
+  if [ "$T3_SIGNAL" = KILL ]; then
+    printf 'The T3 %s step on the remote host was killed (SIGKILL). The out-of-memory killer does this when the host runs out of memory; check dmesg or journalctl -k on the remote host.\\n' "$1" >&2
+  else
+    printf 'The T3 %s step on the remote host crashed (SIG%s). Check dmesg or journalctl -k on the remote host for the cause.\\n' "$1" "$T3_SIGNAL" >&2
+  fi
+}`;
+
 const REMOTE_RUNNER_SCRIPT = `#!/bin/sh
 set -eu
 @@T3_NODE_ENV_SCRIPT@@
@@ -723,6 +745,7 @@ mkdir -p "$HOME/.t3/runtime/versions"
 T3_LOCK="$HOME/.t3/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock"
 T3_STAGING=
 ${REMOTE_LOCK_SCRIPT}
+${REMOTE_CRASH_REPORT_SCRIPT}
 t3_cleanup_install() {
   if [ -n "$T3_STAGING" ]; then rm -rf "$T3_STAGING"; fi
   t3_release_lock "$T3_LOCK"
@@ -774,7 +797,10 @@ if ! t3_runtime_ready; then
   rm -f "$T3_STAGING/$T3_ARCHIVE" "$T3_STAGING/SHA256SUMS"
   # Prove the binary runs here (libc, arch) before marking it ready, or every
   # later launch would exec a broken install instead of retrying.
-  if ! "$T3_STAGING/t3" --version >/dev/null 2>&1; then
+  T3_STATUS=0
+  "$T3_STAGING/t3" --version >/dev/null 2>&1 || T3_STATUS=$?
+  if [ "$T3_STATUS" -ne 0 ]; then
+    t3_report_crash startup "$T3_STATUS" || true
     printf 'The t3 %s executable does not run on this host.\\n' "$T3_ARCHIVE_VERSION" >&2; exit 1
   fi
   printf '%s\\n' "$T3_ARCHIVE_VERSION" > "$T3_STAGING/.install-complete"
@@ -859,26 +885,7 @@ trap cleanup_launch EXIT
 # A dropped SSH session signals the launch (PIPE on its next write); exit so
 # the lock is released.
 trap 'exit 1' HUP INT PIPE TERM
-# Says once per step $1 that exit status $2 was a crash or a forced kill.
-# Returns 1 for any other status. A step run in $(...) is reported by its
-# caller, because a subshell cannot remember what was already reported.
-T3_CRASHED_STEPS=" "
-t3_report_crash() {
-  [ "$2" -gt 128 ] || return 1
-  T3_SIGNAL="$(kill -l "$2" 2>/dev/null || true)"
-  T3_SIGNAL="\${T3_SIGNAL#SIG}"
-  case "$T3_SIGNAL" in
-    SEGV | BUS | ILL | FPE | ABRT | KILL) ;;
-    *) return 1 ;;
-  esac
-  case "$T3_CRASHED_STEPS" in *" $1 "*) return 0 ;; esac
-  T3_CRASHED_STEPS="$T3_CRASHED_STEPS$1 "
-  if [ "$T3_SIGNAL" = KILL ]; then
-    printf 'The T3 %s step on the remote host was killed (SIGKILL). The out-of-memory killer does this when the host runs out of memory; check dmesg or journalctl -k on the remote host.\\n' "$1" >&2
-  else
-    printf 'The T3 %s step on the remote host crashed (SIG%s). Check dmesg or journalctl -k on the remote host for the cause.\\n' "$1" "$T3_SIGNAL" >&2
-  fi
-}
+${REMOTE_CRASH_REPORT_SCRIPT}
 t3_helper() {
   T3_HELPER_STATUS=0
   if [ "$1" = --quiet ]; then
