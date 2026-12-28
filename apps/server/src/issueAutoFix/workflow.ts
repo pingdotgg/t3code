@@ -252,11 +252,27 @@ export const makeWorkflow = Effect.gen(function* () {
         })
         .pipe(Effect.orElseSucceed(() => null));
       // A timeout or partial report can hide a successful push to an earlier destination.
-      if (!result || result.stdoutTruncated) return { ref, commitSha, complete: false };
+      if (!result || result.stdoutTruncated)
+        return { ref, commitSha, complete: false, occupied: false, needsCleanup: true };
       const created = result.stdout
         .split("\n")
         .some((line) => line.startsWith("*\t" + refspec + "\t"));
-      return created ? { ref, commitSha, complete: result.exitCode === 0 } : null;
+      const occupied = result.stdout
+        .split("\n")
+        .some(
+          (line) =>
+            line.startsWith("=\t" + refspec + "\t") ||
+            (line.startsWith("!\t" + refspec + "\t") &&
+              (line.includes("(stale info)") ||
+                result.stderr.includes("reference already exists"))),
+        );
+      return {
+        ref,
+        commitSha,
+        complete: created && result.exitCode === 0 && !occupied,
+        occupied,
+        needsCleanup: created,
+      };
     },
     Effect.orElseSucceed(() => null),
   );

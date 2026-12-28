@@ -2,6 +2,7 @@ import { emptyIssueSelection, issueFixSelection } from "@t3tools/client-runtime/
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   autoFixTarget,
+  queuedAutoFixOptions,
   autoFixLaunchOptions,
   type AutoFixLaunchOptions,
   type createIssueAutoFixEnvironmentAtoms,
@@ -69,9 +70,8 @@ export function autoFixBatches<
           environmentId,
           input: {
             projectId,
-            options: { ...options, scope },
+            options: queuedAutoFixOptions(options, scope),
             issueKeys: issues.map((issue) => issue.key),
-            skipDebounce: true,
           },
         },
       });

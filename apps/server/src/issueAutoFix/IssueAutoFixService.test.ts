@@ -850,12 +850,13 @@ it.effect.each(["missing", "shared", "existing", "offline"] as const)(
       const runs = yield* Effect.all([runA, runB], { concurrency: 2 });
       const launches = [...a.launches, ...b.launches];
       expect(launches).toHaveLength(scenario === "shared" ? 1 : 0);
-      expect(runs.map((run) => run.status).sort()).toEqual([
-        "duplicate",
-        scenario === "shared" ? "running" : "duplicate",
-      ]);
+      expect(runs.map((run) => run.status).sort()).toEqual(
+        scenario === "missing"
+          ? ["failed", "failed"]
+          : ["duplicate", scenario === "shared" ? "running" : "duplicate"],
+      );
       for (const run of runs) {
-        if (run.status === "duplicate") {
+        if (run.status === "duplicate" || run.status === "failed") {
           expect(run.threadId).toBeNull();
           expect(run.error).toContain("cross-host ownership");
         }

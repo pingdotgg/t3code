@@ -80,13 +80,13 @@ it("splits large selections by environment, project and tracker scope before sen
     projectId,
     options: {
       scope: "acme/api",
+      debounceSeconds: 5,
       defaultEnvironmentId: null,
       fallbackEnvironmentIds: [],
       modelPolicy: ISSUE_AUTO_FIX_DEFAULTS.modelPolicy,
       workflow: ISSUE_AUTO_FIX_DEFAULTS.workflow,
     },
     issueKeys: ["1"],
-    skipDebounce: true,
   });
   expect(batches[4]?.target.environmentId).toBe("remote");
   expect(

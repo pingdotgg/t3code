@@ -7127,6 +7127,7 @@
   "8b479a8cc85ec5d8": "Search threads",
   "e1bc3a2f8022fcd1": "Desktop name",
   "50bf562c08934f5e": ["Show pane ", ["number"]],
+  "9778bbafb13c3f48": "Перед повторной попыткой проверьте последние запуски. Сервер не подтвердил запрос.",
   "1cb3849f9cd965fd": ["Нет подходящего проекта на доступном устройстве для ", ["projectTitle"], "."],
   "93e050199ef07bca": [["projectTitle"], " · ", ["message"]],
   "5a4e206424dec9f8": ["Auto-Fix · ", ["queued"], " queued · ", ["duplicates"], " duplicates"],

@@ -573,7 +573,7 @@ const make = Effect.gen(function* () {
     const decision = recovering ? "local" : yield* preferred(rule, run.issue);
     const claim = decision === "claim" ? yield* workflow.claimIssue(current, rule) : null;
     if (decision === "blocked" || (decision === "claim" && !claim?.complete)) {
-      if (claim) {
+      if (claim?.needsCleanup) {
         current = yield* releaseOwnedClaim({
           ...current,
           claimRef: claim.ref,
@@ -584,11 +584,13 @@ const make = Effect.gen(function* () {
         {
           ...current,
           threadId: null,
-          status: "duplicate",
+          status: decision === "blocked" || claim?.occupied ? "duplicate" : "failed",
           error:
-            decision === "claim"
-              ? "Could not verify cross-host ownership. The issue claim already exists or could not be created on origin."
-              : "Another device has priority or may already be working on this issue.",
+            decision === "blocked"
+              ? "Another device has priority or may already be working on this issue."
+              : claim?.occupied
+                ? "Another run holds cross-host ownership of this issue on origin."
+                : "Could not verify cross-host ownership. Check access to origin, then retry from Auto-Fix runs.",
         },
         rule,
       );

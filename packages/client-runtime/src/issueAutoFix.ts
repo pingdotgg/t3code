@@ -88,6 +88,11 @@ export function autoFixLaunchOptions({
   return { defaultEnvironmentId, fallbackEnvironmentIds, modelPolicy, workflow };
 }
 
+// A short queue delay acknowledges the saved run before cross-host Git arbitration.
+export function queuedAutoFixOptions(options: AutoFixLaunchOptions, scope: string) {
+  return { ...options, scope, debounceSeconds: 5 };
+}
+
 export function changeAutoFixDefault(
   options: AutoFixLaunchOptions,
   id: string | null,

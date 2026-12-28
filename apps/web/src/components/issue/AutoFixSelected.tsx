@@ -5,6 +5,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   autoFixLaunchOptions,
   autoFixTarget,
+  queuedAutoFixOptions,
   type AutoFixLaunchOptions,
 } from "@t3tools/client-runtime/issueAutoFix";
 import { useProjects } from "~/state/entities";
@@ -59,58 +60,76 @@ export function AutoFixSelected({
     if (pending) return;
     setOpen(false);
     onPending(true);
-    let queued = 0;
-    let duplicates = 0;
-    let failed = 0;
-    const errors: string[] = [];
-    const groups = Map.groupBy(issues, (item) =>
-      JSON.stringify([item.environmentId, item.projectId, item.host, item.tracker, item.scope]),
-    );
-    for (const group of groups.values()) {
-      const { scope, projectTitle } = group[0]!;
-      const destination = autoFixTarget(group[0]!, options, projects, available);
-      if (!destination) {
-        errors.push(gt`No matching project on an available device for ${{ projectTitle }}.`);
-        continue;
-      }
-      const { environmentId, projectId } = destination;
-      for (let offset = 0; offset < group.length; offset += 100) {
-        const result = await enqueue({
-          environmentId,
-          input: {
-            projectId,
-            issueKeys: group.slice(offset, offset + 100).map((issue) => issue.key),
-            skipDebounce: true,
-            options: { scope, ...options },
-          },
-        });
-        if (result._tag === "Failure") {
-          errors.push(
-            gt`${{ projectTitle }} · ${{ message: atomCommandFailureMessage(result, resolve) }}`,
-          );
+    const unconfirmed = gt`Check recent runs before retrying. The server did not confirm the request.`;
+    try {
+      let queued = 0;
+      let duplicates = 0;
+      let failed = 0;
+      const errors: string[] = [];
+      const groups = Map.groupBy(issues, (item) =>
+        JSON.stringify([item.environmentId, item.projectId, item.host, item.tracker, item.scope]),
+      );
+      for (const group of groups.values()) {
+        const { scope, projectTitle } = group[0]!;
+        const destination = autoFixTarget(group[0]!, options, projects, available);
+        if (!destination) {
+          errors.push(gt`No matching project on an available device for ${{ projectTitle }}.`);
           continue;
         }
-        for (const run of result.value.runs) {
-          if (run.status === "duplicate") duplicates++;
-          else if (run.status === "failed" || run.status === "cancelled") failed++;
-          else queued++;
+        const { environmentId, projectId } = destination;
+        for (let offset = 0; offset < group.length; offset += 100) {
+          const signal = AbortSignal.timeout(45_000);
+          const result = await enqueue(
+            {
+              environmentId,
+              input: {
+                projectId,
+                issueKeys: group.slice(offset, offset + 100).map((issue) => issue.key),
+                options: queuedAutoFixOptions(options, scope),
+              },
+            },
+            { signal },
+          );
+          if (result._tag === "Failure") {
+            errors.push(
+              signal.aborted
+                ? unconfirmed
+                : gt`${{ projectTitle }} · ${{ message: atomCommandFailureMessage(result, resolve) }}`,
+            );
+            continue;
+          }
+          for (const run of result.value.runs) {
+            if (run.status === "duplicate") duplicates++;
+            else if (run.status === "failed" || run.status === "cancelled") failed++;
+            else queued++;
+          }
         }
       }
+      const hasErrors = errors.length > 0 || failed > 0;
+      if (hasErrors) onPending(false);
+      else onDone();
+      toastManager.add({
+        type: hasErrors ? "error" : "success",
+        title: gt`Auto-Fix · ${{ queued }} queued · ${{ duplicates }} duplicates`,
+        description: [failed ? gt`${{ failed }} failed or cancelled` : "", ...errors]
+          .filter(Boolean)
+          .join("\n"),
+        actionProps: {
+          children: gt`View runs`,
+          onClick: () => void navigate({ to: "/settings/scheduled-tasks", hash: "issue-autofix" }),
+        },
+      });
+    } catch {
+      onPending(false);
+      toastManager.add({
+        type: "error",
+        title: unconfirmed,
+        actionProps: {
+          children: gt`View runs`,
+          onClick: () => void navigate({ to: "/settings/scheduled-tasks", hash: "issue-autofix" }),
+        },
+      });
     }
-    const hasErrors = errors.length > 0 || failed > 0;
-    if (hasErrors) onPending(false);
-    else onDone();
-    toastManager.add({
-      type: hasErrors ? "error" : "success",
-      title: gt`Auto-Fix · ${{ queued }} queued · ${{ duplicates }} duplicates`,
-      description: [failed ? gt`${{ failed }} failed or cancelled` : "", ...errors]
-        .filter(Boolean)
-        .join("\n"),
-      actionProps: {
-        children: gt`View runs`,
-        onClick: () => void navigate({ to: "/settings/scheduled-tasks", hash: "issue-autofix" }),
-      },
-    });
   };
   const closed = issues.some((issue) => issue.state.category !== "open");
   return (

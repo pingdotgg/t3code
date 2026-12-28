@@ -3241,6 +3241,7 @@
   "8b479a8cc85ec5d8": "Search threads",
   "e1bc3a2f8022fcd1": "Desktop name",
   "50bf562c08934f5e": ["Show pane ", ["number"]],
+  "9778bbafb13c3f48": "Confira as execuções recentes antes de tentar novamente. O servidor não confirmou a solicitação.",
   "1cb3849f9cd965fd": ["Nenhum projeto correspondente em um dispositivo disponível para ", ["projectTitle"], "."],
   "93e050199ef07bca": [["projectTitle"], " · ", ["message"]],
   "5a4e206424dec9f8": ["Auto-Fix · ", ["queued"], " queued · ", ["duplicates"], " duplicates"],

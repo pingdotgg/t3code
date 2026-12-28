@@ -7127,6 +7127,7 @@
   "8b479a8cc85ec5d8": "Search threads",
   "e1bc3a2f8022fcd1": "Desktop name",
   "50bf562c08934f5e": ["Show pane ", ["number"]],
+  "9778bbafb13c3f48": "再試行する前に最近の実行履歴を確認してください。サーバーからリクエストの確認が届きませんでした。",
   "1cb3849f9cd965fd": [["projectTitle"], " に一致するプロジェクトが利用可能なデバイスに見つかりません。"],
   "93e050199ef07bca": [["projectTitle"], " · ", ["message"]],
   "5a4e206424dec9f8": ["Auto-Fix · ", ["queued"], " queued · ", ["duplicates"], " duplicates"],
