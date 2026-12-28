@@ -29,8 +29,8 @@ function useKeepKeysTypedWhileOpening(open: boolean): void {
       "keydown",
       (event) => {
         if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
-        const target = event.target;
-        if (target instanceof Element && target !== document.body && !target.closest("[inert]")) {
+        // Settings keeps its field focused until the palette opens; only the palette's own keys pass.
+        if (event.target instanceof Element && event.target.closest("[data-command-palette]")) {
           return;
         }
         if (event.key === "Backspace") typed = typed.slice(0, -1);

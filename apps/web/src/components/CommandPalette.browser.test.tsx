@@ -119,10 +119,18 @@ function makeSearchableThreads(count: number) {
 describe("CommandPalette open intents", () => {
   it("keeps keys typed before the search field has focus", async () => {
     setup();
-    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    // Settings is a modal outside the palette's inert page, so its field stays focused.
+    await using _screen = await render(
+      <>
+        <CommandPalette>{null}</CommandPalette>
+        <input aria-label="Search settings" />
+      </>,
+    );
+    const settingsField = page.getByLabelText("Search settings").element() as HTMLInputElement;
+    settingsField.focus();
     flushSync(() => openCommandPalette());
     for (const key of ["s", "x", "Backspace", "e"]) {
-      document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      settingsField.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
     }
     await expect.element(page.getByRole("combobox")).toHaveValue("se");
   });
