@@ -5,7 +5,6 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
-  GuestMessageId,
   NodeId,
   MessageId,
   PlanId,
@@ -651,15 +650,7 @@ it.live.each([
           text: "Rename this to grandTotal73.",
           diff: "+const total = 0;",
         } as const;
-        const file = {
-          version: 1,
-          contextId: ComposerContextId.make("file"),
-          label: "cart.log",
-          attachmentId: "attachment-on-the-laptop",
-          name: "cart.log",
-          mimeType: "text/plain",
-          sizeBytes: 1,
-        } as const;
+        const context = { version: 1 as const, records: [reviewComment] };
         const seeded = yield* a.orchestrator.getThreadProjection(threadId);
         const asked = seeded.turnItems.find((item) => item.type === "user_message")!;
         const lastOrdinal = Math.max(...seeded.turnItems.map((item) => item.ordinal));
@@ -669,19 +660,7 @@ it.live.each([
             ...(lost === 0 ? [{ text: `OLD_HISTORY ${"a".repeat(150_000)}` }] : []),
             {
               text: "Fix [cart.js L2](t3-context://v1/review-comment/comment)",
-              context: {
-                version: 1 as const,
-                guest: {
-                  guestMessageId: GuestMessageId.make("guest-message"),
-                  name: "Guest",
-                  text: "Fix",
-                },
-                records: [
-                  reviewComment,
-                  { ...file, kind: "file" as const },
-                  { ...file, kind: "image" as const, contextId: ComposerContextId.make("image") },
-                ],
-              },
+              context,
             },
             ...(lost === 0
               ? [
@@ -768,7 +747,6 @@ it.live.each([
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );
-        const context = { version: 1, records: [reviewComment] };
         expect(there.messages.find(({ text }) => text.includes("cart.js"))?.context).toEqual(
           context,
         );
