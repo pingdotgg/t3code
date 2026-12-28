@@ -1,11 +1,11 @@
-const ALLOWED_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+const ALLOWED_PROTOCOLS = new Set(["http:", "https:"]);
 
 // Whitespace, control and invisible format characters. The WHATWG parser silently drops tabs and
 // newlines inside a scheme, so `java\tscript:` must be refused before it is parsed.
 const FORBIDDEN_CHARACTERS = /[\s\p{Cc}\p{Cf}]/u;
 
 /**
- * The link a model-written button may open, or null. Only http, https and mailto pass, and the
+ * The link a model-written button may open, or null. Only http and https pass, and the
  * result is the parsed `href`, never the model's string.
  */
 export function sanitizeOpenUiUrl(value: unknown): string | null {

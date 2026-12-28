@@ -8,7 +8,6 @@ describe("sanitizeOpenUiUrl", () => {
     ["http://example.com", "http://example.com/"],
     ["  https://example.com/x  ", "https://example.com/x"],
     ["HTTPS://EXAMPLE.com/Path", "https://example.com/Path"],
-    ["MailTo:dev@example.com?subject=Hi", "mailto:dev@example.com?subject=Hi"],
   ])("opens %j", (input, href) => {
     expect(sanitizeOpenUiUrl(input)).toBe(href);
   });
@@ -22,6 +21,8 @@ describe("sanitizeOpenUiUrl", () => {
     "file:///etc/passwd",
     "blob:https://example.com/uuid",
     "ftp://example.com/file",
+    "mailto:dev@example.com?subject=Hi",
+    "MailTo:dev@example.com",
     "tel:+15555550100",
     "sms:+15555550100",
     "ws://example.com",

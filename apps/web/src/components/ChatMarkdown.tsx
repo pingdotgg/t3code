@@ -240,7 +240,7 @@ import {
 } from "@t3tools/shared/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
 import { isOpenUiFenceLanguage } from "@t3tools/openui/blocks";
-import { OpenUiFence } from "./openui/OpenUiFence";
+import { useOpenUiFence } from "./openui/openUiFenceContext";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
 import {
@@ -278,6 +278,11 @@ interface ChatMarkdownProps {
   renderInsights?: boolean;
   speechOffsets?: boolean;
   previewMarkdownFences?: boolean;
+  /**
+   * Draw `openui-lang` fences as cards. Only text the assistant wrote may: anything else (a PR
+   * body, a user message, a relayed message) could pose as native controls.
+   */
+  openUi?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
   text: string;
@@ -769,6 +774,7 @@ function useChatMarkdownState(
     onTaskListChange,
     isStreaming = false,
     previewMarkdownFences = false,
+    openUi = false,
     skills = EMPTY_MARKDOWN_SKILLS,
     onUseArtifactTemplate,
     onRunShellCommand,
@@ -1393,6 +1399,7 @@ function useChatMarkdownState(
     mathEnabled,
     isStreaming,
     previewMarkdownFences,
+    openUi,
     linkTargetPreference,
     markdownFileLinkMetaByHref,
     onTaskListChange,
@@ -2287,6 +2294,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
   },
   pre: function MarkdownPre({ node, children, ...props }) {
     const gt = useGT();
+    const OpenUiFence = useOpenUiFence();
     const {
       resolvedTheme,
       diffThemeName,
@@ -2294,6 +2302,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       isStreaming,
       onRunShellCommand,
       previewMarkdownFences,
+      openUi,
       environmentId,
       threadRef,
       canOperatePreview,
@@ -2377,7 +2386,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
         {highlightedCode}
       </MarkdownCodeBlock>
     );
-    if (!isOpenUiFenceLanguage(language)) return codeBlockElement;
+    if (!openUi || !isOpenUiFenceLanguage(language) || OpenUiFence === null) {
+      return codeBlockElement;
+    }
     return (
       <OpenUiFence
         code={codeBlock.code}

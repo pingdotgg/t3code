@@ -441,7 +441,7 @@ function OpenUiRow() {
       serverScoped
       {...searchableSetting("openui")}
       settingKeys={["openUiEnabled"]}
-      description={gt`Agents answer with cards, tables, steps and forms instead of long text, and chat draws them. Short replies stay plain. Off by default. A reply that needs your input, such as a form or a button, is drafted into the composer for you to review and send.`}
+      description={gt`Agents answer with cards, tables, steps and forms instead of long text, and chat draws them. Short replies stay plain. A reply that needs your input, such as a form or a button, is drafted into the composer for you to review and send.`}
       control={
         <ScopedSwitch
           settingKeys={["openUiEnabled"]}

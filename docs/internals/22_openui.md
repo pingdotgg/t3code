@@ -1,10 +1,19 @@
 # OpenUI answers
 
-Behind the server-scoped Labs setting `openUiEnabled` (off by default), agents answer informational or
+Behind the server-scoped Labs setting `openUiEnabled` (on by default), agents answer informational or
 interactive replies with one fenced `openui-lang` block instead of a wall of text, and chat on web and
 desktop draws the block as cards, tables, steps, charts and forms. [OpenUI](https://github.com/thesysdev/openui)
 (MIT) is a compact language a model writes to describe UI; `@openuidev/lang-core` parses it and
 `@openuidev/react-lang` renders it while it streams.
+
+## Security review
+
+An adversarial review of the renderer (script and HTML injection, data leaks, actions without a click,
+resource exhaustion) found no injection and no action without a click. It found, and the code now
+closes, two denial-of-service paths (shared references and tables that expand into millions of
+nodes, bounded by an expanded-size cap and per-list caps), invisible characters in drafts, fences
+drawing for text the assistant did not write, hidden `@OpenUrl` destinations and a nesting-limit
+bypass. Each has a regression test. Treat a new component or action as a new review.
 
 ## One library, two readers
 
@@ -31,8 +40,8 @@ byte-for-byte what they were.
 
 The rule agents get: informational or interactive answer, then one plain sentence that stands alone and
 one fenced block; short replies, pure code or file answers and any format the user named stay plain. The
-sentence matters because a client that cannot draw the block (mobile today, Slack, Tandem's voice) shows
-the block as code.
+sentence matters because a client that cannot draw the block (Slack, Tandem's voice) shows the block as
+code; mobile rewrites it to plain markdown.
 
 ## Why the block is a markdown fence
 
@@ -41,14 +50,29 @@ working with no new message type, and a client without a renderer degrades to a 
 `pre` renderer in `ChatMarkdown` next to the mermaid branch and falls back to the normal code block when
 the flag is off, the program does not parse, or it is too large.
 
+Only the assistant's own message text may draw: `ChatMarkdown` takes an `openUi` prop (off by default)
+that only the assistant message row passes. A PR body, a user message, a trigger body or a relayed
+message with an `openui-lang` block stays a code block, or it could pose as native controls.
+
 ## Treat the model as hostile
 
+- Source length is not the cost. lang-core expands a shared reference as a tree, so `a1 = [a0, a0, ...]`
+  chains grow exponentially, and the parser itself pays that before anything renders. Every update,
+  streaming included, first measures the program with `openUiExpandedSize`
+  ([expandedSize.ts](../../packages/openui/src/expandedSize.ts)): reference uses, table cells, `@Each`
+  bodies and chart points counted as the renderer would visit them, from the raw statements and before
+  lang-core parses. Over the cap, a reference cycle, or text a plain tokenizer reads differently from
+  the renderer (a line-leading fence, `]]>`) leaves the code block. Renderers also cap rows, columns,
+  list items and tabs, and say how many they left out. Anything that parses model text, the mobile
+  converter included, calls the nesting check and this counter first.
 - Only the registered components render. Text goes through React text nodes. No HTML, images, frames,
   embeds, or CSS from props.
 - No `toolProvider` is passed, so `Query()` and `Mutation()` can never run, and our prompt does not
   teach them.
-- Links and `@OpenUrl` accept `http`, `https` and `mailto` only and open through the normal external
-  link path on a user click.
+- Links and `@OpenUrl` accept `http` and `https` only and open through the normal external
+  link path on a user click, and a link button shows the host it opens. Text drawn from a program, and
+  drafted from it, has format and control characters removed (bidi overrides, zero-width and tag
+  characters), so a label reads as it is.
 - **Actions never send anything.** A button, a form submit or `@ToAssistant` drafts text into the
   composer, with any hidden `context` shown in it, and the user sends it. That is the one reviewable
   path; views with no composer render the controls disabled.
@@ -78,6 +102,10 @@ build once that design settles:
 ## Client status
 
 - Web and desktop: draw blocks (this change).
-- `apps/mobile`, `apps/mobile-nitro`: no renderer yet. Their markdown shows the fence as a code block,
-  and the prompt's lead-in sentence carries the gist. Flag is off by default, so no user sees this until
-  it is turned on. A React Native renderer can reuse `@t3tools/openui` unchanged.
+- `apps/mobile`, `apps/mobile-nitro`, and bot replies to channels like Slack: no renderer. A closed
+  fence is rewritten to ordinary markdown by `openUiFencesToMarkdown` (`@t3tools/openui/toMarkdown`)
+  where the assistant text is prepared for display. A fence it cannot convert with certainty (a parse
+  problem, an unknown component, an unclosed fence while streaming, over the size limits) stays the
+  code block it was. Every string from the model is escaped, an action's url or message is never
+  written out, and bare URLs are broken so no client autolinks them. The flag is on by default, so
+  this is what those clients show. A React Native renderer could reuse `@t3tools/openui` unchanged.

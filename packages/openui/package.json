@@ -7,7 +7,12 @@
     "./library": "./src/library.ts",
     "./blocks": "./src/blocks.ts",
     "./prompt": "./src/prompt.ts",
-    "./check": "./src/check.ts"
+    "./check": "./src/check.ts",
+    "./toMarkdown": "./src/toMarkdown.ts",
+    "./expandedSize": "./src/expandedSize.ts"
+  },
+  "scripts": {
+    "generate": "node --experimental-strip-types scripts/generate-prompt.ts"
   },
   "dependencies": {
     "@openuidev/lang-core": "catalog:",

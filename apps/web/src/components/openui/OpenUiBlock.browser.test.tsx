@@ -23,6 +23,14 @@ env = Field("env", "Environment", "select", ["staging", "prod"], true)
 why = Field("why", "Reason", "textarea")
 notify = Field("notify", "Notify team", "checkbox")`;
 
+const CHAIN = [
+  "a0=[]",
+  ...Array.from({ length: 6 }, (_, index) => {
+    const level = index + 1;
+    return `a${level}=[${Array.from({ length: 10 }, () => `a${level - 1}`).join(",")}]`;
+  }),
+].join("\n");
+
 const links = () =>
   ({
     preference: "system",
@@ -126,11 +134,62 @@ describe("falling back to the code block", () => {
     ["a mutation", 'root = Card([a])\na = Text("ok")\nm = Mutation("drop_users", {})'],
     ["an image", 'root = Card([a])\na = Image("https://evil.test/x.png")'],
     ["a program over the size cap", `root = Card([a])\na = Text("${"x".repeat(21_000)}")`],
+    ["shared references that expand past the cap", `root = Card([Text("" + a6)])\n${CHAIN}`],
+    [
+      "brackets hidden after a hash comment",
+      `# '\nroot = Card([a])\na = Text("x")\n${"[".repeat(50)}`,
+    ],
   ])("shows the code block and a note for %s", async (_label, code) => {
     await using screen = await render(block(code), { router: false });
     await expect.element(screen.getByTestId("plain-code")).toBeVisible();
     await expect.element(screen.getByText("Couldn't draw this block.")).toBeVisible();
     expect(screen.container.querySelector("[data-openui]")).toBeNull();
+  });
+});
+
+describe("size limits", () => {
+  it("keeps the code block, without a note, while a program that expands too far streams", async () => {
+    const code = `root = Card([Text("" + a6)])\n${CHAIN}\n`;
+    await using screen = await render(block(code, { streaming: true }), { router: false });
+    await expect.element(screen.getByTestId("plain-code")).toBeVisible();
+    expect(screen.container.querySelector("[data-openui]")).toBeNull();
+    expect(screen.container.textContent).not.toContain("Couldn't draw");
+  });
+
+  it("shows only the first rows and columns of a big table, and says how many it left out", async () => {
+    const columns = Array.from({ length: 40 }, (_, index) => `"C${index}"`).join(",");
+    const wide = `Table([${columns}], [${Array.from({ length: 20 }, () => "[]").join(",")}])`;
+    const tall = `Table(["C"], [${Array.from({ length: 230 }, () => '["x"]').join(",")}])`;
+    await using screen = await render(block(`root = Card([${wide}, ${tall}])`), {
+      router: false,
+    });
+    await expect.element(screen.getByText("+10 more")).toBeVisible();
+    await expect.element(screen.getByText("+30 more")).toBeVisible();
+    const [first, second] = screen.container.querySelectorAll("table");
+    expect(first?.querySelectorAll("thead th")).toHaveLength(30);
+    expect(second?.querySelectorAll("tbody tr")).toHaveLength(200);
+  });
+
+  it("shows only the first items of long lists, facts, steps and tabs", async () => {
+    const many = (count: number, make: (index: number) => string) =>
+      Array.from({ length: count }, (_, index) => make(index)).join(",");
+    const code = `root = Card([List([${many(230, (i) => `"i${i}"`)}]), Facts([${many(230, (i) => `Fact("l${i}", "v")`)}]), Steps([${many(230, (i) => `Step("s${i}")`)}]), Tabs([${many(25, (i) => `Tab("t${i}", [Text("x")])`)}])])`;
+    await using screen = await render(block(code), { router: false });
+    await expect.element(screen.getByText("+5 more")).toBeVisible();
+    expect(screen.container.querySelectorAll("ul > li")).toHaveLength(200);
+    expect(screen.container.querySelectorAll("dl > dt")).toHaveLength(200);
+    expect(screen.container.querySelectorAll("ol > li")).toHaveLength(200);
+    expect(screen.container.querySelectorAll('[role="tab"]')).toHaveLength(20);
+    expect(screen.container.textContent?.match(/\+30 more/g)).toHaveLength(3);
+    expect(screen.container.textContent?.match(/\+5 more/g)).toHaveLength(1);
+  });
+
+  it("gives every chart tick its own key, even when two ticks land on the same height", async () => {
+    using errors = vi.spyOn(console, "error");
+    const code = `root = Card([Chart("line", ["a", "b"], [Series("s", [-0.000000001, 1000000000000])])])`;
+    await using screen = await render(block(code), { router: false });
+    await expect.element(screen.getByRole("img", { name: /Line chart/ })).toBeVisible();
+    expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key|unique "key"/);
   });
 });
 
@@ -244,11 +303,24 @@ describe("actions", () => {
     const host = links();
     const code = `root = Card([go])\ngo = Button("Docs", @OpenUrl("HTTPS://example.com/docs"))`;
     await using screen = await render(block(code, { links: host }), { router: false });
-    await screen.getByRole("button", { name: "Docs" }).click();
+    await screen.getByRole("button", { name: /^Docs/ }).click();
     await vi.waitFor(() =>
       expect(host.openExternal).toHaveBeenCalledExactlyOnceWith("https://example.com/docs"),
     );
     expect(host.openInPreview).not.toHaveBeenCalled();
+  });
+
+  it("shows where a link button goes, using the host of the cleaned-up address", async () => {
+    const code = `root = Card([a, b])
+a = Button("Docs", @OpenUrl("HTTPS://Example.com:8443/docs"))
+b = Button("Account", @OpenUrl("https://аpple.com/login"))`;
+    await using screen = await render(block(code), { router: false });
+    const docs = screen.getByRole("button", { name: /Docs/ });
+    await expect.element(docs).toHaveTextContent("Docs opens example.com");
+    await expect.element(docs).toHaveAttribute("title", "Opens example.com");
+    const account = screen.getByRole("button", { name: /Account/ });
+    await expect.element(account).toHaveTextContent("Account opens xn--pple-43d.com");
+    await expect.element(account).toHaveAttribute("title", "Opens xn--pple-43d.com");
   });
 
   it("opens a link in the app browser when the user prefers it", async () => {
@@ -260,7 +332,7 @@ describe("actions", () => {
     } satisfies OpenUiLinkHost;
     const code = `root = Card([go])\ngo = Button("Docs", @OpenUrl("https://example.com/docs"))`;
     await using screen = await render(block(code, { links: host }), { router: false });
-    await screen.getByRole("button", { name: "Docs" }).click();
+    await screen.getByRole("button", { name: /^Docs/ }).click();
     await vi.waitFor(() =>
       expect(host.openInPreview).toHaveBeenCalledExactlyOnceWith("https://example.com/docs"),
     );

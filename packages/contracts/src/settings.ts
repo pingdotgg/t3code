@@ -1851,9 +1851,10 @@ export const ServerSettings = Schema.Struct({
   designCatalogEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /**
    * Labs: agents answer informational or interactive replies with OpenUI blocks, and chat draws
-   * them as cards, tables, steps and forms. Off teaches agents nothing and shows blocks as code.
+   * them as cards, tables, steps and forms. On by default; off teaches agents nothing and shows
+   * blocks as code.
    */
-  openUiEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  openUiEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Labs: named bots whose turns run as threads here. Off refuses every bot call and wake; bots are kept. */
   botsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** The mode a new bot's turns start in; owners change it per bot. Bots default to full access. */

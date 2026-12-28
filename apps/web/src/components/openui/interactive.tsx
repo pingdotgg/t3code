@@ -1,4 +1,5 @@
 import { useIsStreaming, type ComponentRenderProps } from "@openuidev/react-lang";
+import { OPENUI_MAX_TABS } from "@t3tools/openui/expandedSize";
 import { useGT } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useId, useState, type FormEvent, type KeyboardEvent } from "react";
@@ -12,7 +13,8 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Textarea } from "../ui/textarea";
 import { reduceOpenUiAction, type OpenUiDraftField } from "./openUiActions";
 import { OPENUI_NO_MODIFIERS } from "./openUiLinks";
-import { asOneOf, asOptionalText, asText, asTexts, elementsOf } from "./openUiProps";
+import { OpenUiMore } from "./content";
+import { asOneOf, asOptionalText, asText, asTexts, capList, elementsOf } from "./openUiProps";
 import { useOpenUiRuntime } from "./OpenUiRuntime";
 
 export function ButtonRenderer({ props }: ComponentRenderProps) {
@@ -21,6 +23,7 @@ export function ButtonRenderer({ props }: ComponentRenderProps) {
   const streaming = useIsStreaming();
   const label = asText(props.label) || gt`Reply`;
   const step = reduceOpenUiAction(props.action, label);
+  const destination = step.type === "open_url" ? new URL(step.url).hostname : undefined;
   const unavailable =
     step.type === "inert"
       ? step.reason === "blocked-link"
@@ -28,14 +31,21 @@ export function ButtonRenderer({ props }: ComponentRenderProps) {
         : gt`This button has no action.`
       : step.type === "draft" && !runtime.canDraft
         ? gt`Replies cannot be drafted here.`
-        : undefined;
+        : step.type === "open_url" && !runtime.canOpenLinks
+          ? gt`Links cannot be opened here.`
+          : undefined;
   const inert = streaming || unavailable !== undefined;
   return (
     <Button
       variant="outline"
       size="sm"
       aria-disabled={inert || undefined}
-      title={streaming ? undefined : unavailable}
+      title={
+        streaming
+          ? undefined
+          : (unavailable ??
+            (destination === undefined ? undefined : gt`Opens ${{ host: destination }}`))
+      }
       className="w-fit"
       dir="auto"
       onClick={(event) => {
@@ -44,13 +54,20 @@ export function ButtonRenderer({ props }: ComponentRenderProps) {
       }}
     >
       {label}
+      {destination === undefined ? null : (
+        <span className="font-normal text-muted-foreground text-xs" dir="ltr">
+          <span className="sr-only"> {gt`opens`} </span>
+          {destination}
+        </span>
+      )}
       {step.type === "open_url" ? <ExternalLinkIcon aria-hidden /> : null}
     </Button>
   );
 }
 
 export function TabsRenderer({ props, renderNode }: ComponentRenderProps) {
-  const tabs = elementsOf(props.items, "Tab");
+  const allTabs = capList(elementsOf(props.items, "Tab"), OPENUI_MAX_TABS);
+  const tabs = allTabs.shown;
   const baseId = useId();
   const [selected, setSelected] = useState(0);
   const active = Math.min(selected, Math.max(tabs.length - 1, 0));
@@ -107,6 +124,7 @@ export function TabsRenderer({ props, renderNode }: ComponentRenderProps) {
           {renderNode(activeTab.props.children)}
         </div>
       ) : null}
+      <OpenUiMore count={allTabs.hidden} />
     </div>
   );
 }

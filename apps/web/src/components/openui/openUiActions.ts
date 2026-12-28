@@ -1,5 +1,5 @@
 import { sanitizeOpenUiUrl } from "./openUiUrl";
-import { isRecord } from "./openUiProps";
+import { isRecord, stripInvisible } from "./openUiProps";
 
 /** What a drafted reply may hold. A reviewer reads all of it, so there is no hidden payload. */
 export const OPENUI_MAX_DRAFT_LENGTH = 4_000;
@@ -73,7 +73,7 @@ const truncate = (text: string, max: number) =>
 
 function renderFieldValue(value: string | boolean): string {
   if (typeof value === "boolean") return value ? "yes" : "no";
-  const text = truncate(value.trim(), MAX_FIELD_VALUE_LENGTH);
+  const text = truncate(stripInvisible(value).trim(), MAX_FIELD_VALUE_LENGTH);
   if (text.length === 0) return "(empty)";
   // Continuation lines stay inside their list item.
   return text.replace(/\r?\n/g, "\n  ");
@@ -82,7 +82,8 @@ function renderFieldValue(value: string | boolean): string {
 function jsonOf(context: unknown): string | null {
   if (context === undefined) return null;
   try {
-    return JSON.stringify(context, null, 2) ?? null;
+    const json = JSON.stringify(context, null, 2);
+    return json === undefined ? null : stripInvisible(json);
   } catch {
     return null;
   }
@@ -99,10 +100,13 @@ function fencedJson(json: string): string {
  * `@ToAssistant` context as a visible JSON block. The user reads and edits it before sending.
  */
 export function formatOpenUiDraft(draft: OpenUiDraft): string {
-  const parts = [draft.message.trim()];
+  const parts = [stripInvisible(draft.message).trim()];
   if (draft.fields !== undefined && draft.fields.length > 0) {
-    const heading = draft.formName === undefined ? "Form" : `Form: ${draft.formName}`;
-    const rows = draft.fields.map((field) => `- ${field.label}: ${renderFieldValue(field.value)}`);
+    const heading =
+      draft.formName === undefined ? "Form" : `Form: ${stripInvisible(draft.formName)}`;
+    const rows = draft.fields.map(
+      (field) => `- ${stripInvisible(field.label)}: ${renderFieldValue(field.value)}`,
+    );
     parts.push([heading, ...rows].join("\n"));
   }
   const json = jsonOf(draft.context);
