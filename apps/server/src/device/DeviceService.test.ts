@@ -21,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -29,6 +30,7 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -40,6 +42,7 @@ import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
 import { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
 
 import * as DeviceService from "./DeviceService.ts";
+import { remoteDeviceScript } from "./sshDeviceScript.ts";
 import { agentDeviceSession, releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
@@ -1474,8 +1477,8 @@ it.effect.each(["exit"] as const)("a failed tool update reports a safe %s failur
   ),
 );
 
-it.effect("retrying an SSH host without Android Emulator names the missing component", () =>
-  Effect.gen(function* () {
+const retryFailedStart = Effect.fnUntraced(
+  function* (stderr: string) {
     const hostId = "build-box";
     const startFailure = (step: string) =>
       new DeviceHost.DeviceHostError({
@@ -1485,8 +1488,7 @@ it.effect("retrying an SSH host without Android Emulator names the missing compo
           message: "SSH command failed.",
           command: ["ssh"],
           exitCode: 1,
-          stderr:
-            "iOS needs macOS with Xcode and working xcrun simctl. Android Emulator is missing from /opt/android-sdk. Install it in Android Studio SDK Manager.\n",
+          stderr,
         }),
       });
     const host: DeviceHost.DeviceHost["Service"] = {
@@ -1514,12 +1516,78 @@ it.effect("retrying an SSH host without Android Emulator names the missing compo
         HttpClient.make(() => Effect.die("A host that cannot start serves no requests")),
       ),
     );
+    return (yield* service.retryHost(hostId)).hostStatuses[hostId];
+  },
+  Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true })),
+);
 
-    const state = yield* service.retryHost(hostId);
-    expect(state.hostStatuses[hostId]?.status).toBe("failed");
-    expect(state.hostStatuses[hostId]?.detail).toContain("Android Emulator is missing");
-    expect(state.hostStatuses[hostId]?.missingRequirement).toBe(true);
-  }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
+it.effect("retrying an SSH host without Android Emulator names the missing component", () =>
+  Effect.gen(function* () {
+    const status = yield* retryFailedStart(
+      "iOS needs macOS with Xcode and working xcrun simctl. Android Emulator is missing from /opt/android-sdk. Install it in Android Studio SDK Manager.\n",
+    );
+    expect(status?.status).toBe("failed");
+    expect(status?.detail).toContain("Android Emulator is missing");
+    expect(status?.missingRequirement).toBe(true);
+    expect(status?.detail).not.toContain("/opt/android-sdk");
+  }),
+);
+
+it.effect("keeps unrecognized SSH start output out of the host status", () =>
+  Effect.gen(function* () {
+    const status = yield* retryFailedStart(
+      "iOS needs macOS with Xcode and working xcrun simctl. Unexpected diagnostic TEST_MARKER\n",
+    );
+    expect(status).toEqual({ status: "failed", detail: "Device support failed during start." });
+  }),
+);
+
+const SDK_TOOLS = [
+  "platform-tools/adb",
+  "emulator/emulator",
+  "cmdline-tools/latest/bin/avdmanager",
+] as const;
+
+// The server recognizes the bootstrap script's wording, so these run the real script.
+it.effect.each([
+  { missing: "Android SDK was not found", tools: null, adbExit: 0 },
+  { missing: "Android SDK Platform-Tools are missing", tools: [], adbExit: 0 },
+  { missing: "Android Emulator is missing", tools: SDK_TOOLS.slice(0, 1), adbExit: 0 },
+  {
+    missing: "Android SDK Command-line Tools (latest) are missing",
+    tools: SDK_TOOLS.slice(0, 2),
+    adbExit: 0,
+  },
+  { missing: "adb failed to run", tools: SDK_TOOLS, adbExit: 1 },
+])("an SSH host's own start failure reads: $missing", ({ missing, tools, adbExit }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped();
+    const sdk = path.join(home, "sdk");
+    for (const tool of tools ?? []) {
+      const file = path.join(sdk, tool);
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+      yield* fs.writeFileString(file, `#!/bin/sh\nexit ${adbExit}\n`, { mode: 0o755 });
+    }
+    const script = path.join(home, "start.cjs");
+    yield* fs.writeFileString(script, remoteDeviceScript("fixture", "start"));
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    // Without a PATH the script finds no xcrun, so a Mac with Xcode fails the same way.
+    const child = yield* spawner.spawn(
+      ChildProcess.make(process.execPath, [script], {
+        env: { HOME: home, PATH: home, ...(tools ? { ANDROID_HOME: sdk } : {}) },
+        extendEnv: false,
+      }),
+    );
+    const stderr = yield* child.stderr.pipe(Stream.decodeText(), Stream.mkString);
+    expect(yield* child.exitCode).toBe(1);
+
+    const status = yield* retryFailedStart(stderr);
+    expect(status?.detail).toContain(missing);
+    expect(status?.detail).not.toContain(home);
+    expect(status?.missingRequirement).toBe(true);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 describe("agent session release on close", () => {

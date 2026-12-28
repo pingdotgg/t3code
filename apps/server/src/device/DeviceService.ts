@@ -39,6 +39,7 @@ import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/s
 import * as Path from "effect/Path";
 import {
   DeviceToolchainInstallError,
+  NPM_NOT_FOUND_MESSAGE,
   ensureAgentDevice,
   ensureDeviceHub,
 } from "./DeviceToolchain.ts";
@@ -105,20 +106,55 @@ const sshProbePrerequisites = new Map([
   ],
 ]);
 
-// Opens the bootstrap script's line for a host where neither platform can run; each part is also a
-// platform reason the probe already shows.
-const SSH_NO_PLATFORM_PREFIX = "iOS needs macOS with Xcode and working xcrun simctl. ";
+// The script prints this before the Android reason when a host can run neither platform.
+const SSH_NO_IOS_REASON = "iOS needs macOS with Xcode and working xcrun simctl. ";
+const sshAndroidMessage = (problem: string) =>
+  `Connected over SSH, but ${problem} iOS simulators need a Mac with Xcode.`;
+// Each reason goes on with the host's own SDK path, which stays in the error's cause.
+const sshAndroidRequirements = [
+  [
+    "Android SDK was not found.",
+    sshAndroidMessage(
+      "Android SDK was not found on this host. Install it with Android Studio or set ANDROID_HOME there.",
+    ),
+  ],
+  [
+    "Android SDK Platform-Tools are missing from ",
+    sshAndroidMessage(
+      "Android SDK Platform-Tools are missing on this host. Install them in Android Studio SDK Manager.",
+    ),
+  ],
+  [
+    "Android Emulator is missing from ",
+    sshAndroidMessage(
+      "Android Emulator is missing on this host. Install it in Android Studio SDK Manager.",
+    ),
+  ],
+  [
+    "Android SDK Command-line Tools (latest) are missing from ",
+    sshAndroidMessage(
+      "Android SDK Command-line Tools (latest) are missing on this host. Install them in Android Studio SDK Manager.",
+    ),
+  ],
+  [
+    "adb in ",
+    sshAndroidMessage(
+      "adb failed to run on this host. Reinstall Android SDK Platform-Tools there.",
+    ),
+  ],
+] as const;
 
 const sshMissingRequirement = (cause: unknown): string | undefined => {
   if (!isSshCommandError(cause) || cause.exitCode !== 1) return undefined;
   return cause.stderr
     .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .map(
-      (line) =>
+    .map((output) => {
+      const line = output.trim();
+      return (
         sshProbePrerequisites.get(line) ??
-        (line.startsWith(SSH_NO_PLATFORM_PREFIX) ? line : undefined),
-    )
+        sshAndroidRequirements.find(([reason]) => line.startsWith(SSH_NO_IOS_REASON + reason))?.[1]
+      );
+    })
     .find((message) => message !== undefined);
 };
 
@@ -149,20 +185,17 @@ const actionableHostFailure = (error: DeviceHost.DeviceHostError): string | unde
   missingHostRequirement(error) ??
   (error.step === "probe" ? sshProbeFailureMessage(error) : undefined);
 
-const isDeviceHostError = Schema.is(DeviceHost.DeviceHostError);
-const isDeviceHostUnavailableError = Schema.is(DeviceHostUnavailableError);
+const missingRequirementMessages = new Set<string>([
+  ...sshProbePrerequisites.values(),
+  ...sshAndroidRequirements.map(([, message]) => message),
+  NPM_NOT_FOUND_MESSAGE,
+]);
 
-const failedHostStatus = (error: Error): DeviceServiceState["hostStatuses"][string] => {
-  const failure = isDeviceHostUnavailableError(error) ? error.cause : error;
-  const known = isDeviceHostError(failure) ? failure : undefined;
-  return {
-    status: "failed",
-    detail: isDeviceHostUnavailableError(error)
-      ? error.reason
-      : ((known && actionableHostFailure(known)) ?? error.message),
-    ...(known && missingHostRequirement(known) !== undefined ? { missingRequirement: true } : {}),
-  };
-};
+const failedHostStatus = (detail: string): DeviceServiceState["hostStatuses"][string] => ({
+  status: "failed",
+  detail,
+  ...(missingRequirementMessages.has(detail) ? { missingRequirement: true } : {}),
+});
 
 export interface DeviceScreenshot {
   readonly device: DeviceSummary;
@@ -598,20 +631,23 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           setHostStatus(host.id, { status, detail }).pipe(Effect.asVoid),
         )
         .pipe(
-          Effect.tapError((error) => setHostStatus(host.id, failedHostStatus(error))),
-          Effect.mapError(
-            (error) =>
-              new DeviceHostUnavailableError({
-                hostId: host.id,
-                hostLabel: host.label,
-                reason:
-                  error._tag === "NodeRuntimeUnavailableError"
-                    ? nodeRuntimeUnavailableMessage("Local device support")
-                    : (actionableHostFailure(error) ??
-                      `Device support failed during ${error.step}.`),
-                cause: error,
-              }),
-          ),
+          Effect.catch((error) => {
+            const known =
+              error._tag === "DeviceHostError" ? actionableHostFailure(error) : undefined;
+            return setHostStatus(host.id, failedHostStatus(known ?? error.message)).pipe(
+              Effect.andThen(
+                new DeviceHostUnavailableError({
+                  hostId: host.id,
+                  hostLabel: host.label,
+                  reason:
+                    error._tag === "NodeRuntimeUnavailableError"
+                      ? nodeRuntimeUnavailableMessage("Local device support")
+                      : (known ?? `Device support failed during ${error.step}.`),
+                  cause: error,
+                }),
+              ),
+            );
+          }),
         );
       if (hosts.get(host.id) !== host)
         return yield* new DeviceHostUnavailableError({
@@ -652,24 +688,27 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           setHostStatus(host.id, { status: phase, detail }).pipe(Effect.asVoid),
         )
         .pipe(
-          Effect.tapError((error) => setHostStatus(host.id, failedHostStatus(error))),
-          Effect.mapError(
-            (error) =>
-              new DeviceHostUnavailableError({
-                hostId: host.id,
-                hostLabel: host.label,
-                reason:
-                  error._tag === "NodeRuntimeUnavailableError"
-                    ? nodeRuntimeUnavailableMessage("Local device support")
-                    : error._tag === "DeviceHostTimeoutError"
-                      ? `Agent tools did not start within ${error.timeoutMs} ms.`
-                      : error._tag === "AgentDeviceStartError"
-                        ? error.message
-                        : (actionableHostFailure(error) ??
-                          `Device support failed during ${error.step}.`),
-                cause: error,
-              }),
-          ),
+          Effect.catch((error) => {
+            const known =
+              error._tag === "DeviceHostError" ? actionableHostFailure(error) : undefined;
+            return setHostStatus(host.id, failedHostStatus(known ?? error.message)).pipe(
+              Effect.andThen(
+                new DeviceHostUnavailableError({
+                  hostId: host.id,
+                  hostLabel: host.label,
+                  reason:
+                    error._tag === "NodeRuntimeUnavailableError"
+                      ? nodeRuntimeUnavailableMessage("Local device support")
+                      : error._tag === "DeviceHostTimeoutError"
+                        ? `Agent tools did not start within ${error.timeoutMs} ms.`
+                        : error._tag === "AgentDeviceStartError"
+                          ? error.message
+                          : (known ?? `Device support failed during ${error.step}.`),
+                  cause: error,
+                }),
+              ),
+            );
+          }),
         );
       const hostSummaries = yield* Effect.forEach(hosts.values(), (candidate) => candidate.summary);
       yield* publish((state) => ({ ...state, hosts: hostSummaries }));
@@ -837,7 +876,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               if (error._tag === "DeviceHostUnavailableError") {
                 yield* recordListingFailure(host, detail, startedAt);
               }
-              return yield* setHostStatus(host.id, failedHostStatus(error));
+              return yield* setHostStatus(host.id, failedHostStatus(detail));
             }),
           ),
         );
@@ -903,7 +942,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             if (!agentFailed && error._tag === "DeviceHostUnavailableError") {
               yield* recordListingFailure(host, detail, startedAt);
             }
-            return yield* setHostStatus(hostId, failedHostStatus(error));
+            return yield* setHostStatus(hostId, failedHostStatus(detail));
           }),
         ),
       );
@@ -2004,12 +2043,9 @@ export const make = Effect.gen(function* () {
                     }),
                 ),
               ),
-            (status, detail, failure) =>
+            (status, detail) =>
               service
-                .setHostStatus(
-                  host.id,
-                  failure ? failedHostStatus(failure) : { status, ...(detail ? { detail } : {}) },
-                )
+                .setHostStatus(host.id, { status, ...(detail ? { detail } : {}) })
                 .pipe(Effect.asVoid),
           ).pipe(Effect.provideService(Scope.Scope, hostScope), Effect.provide(hostContext));
           hosts.set(host.id, instance);

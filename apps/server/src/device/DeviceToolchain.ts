@@ -32,6 +32,9 @@ export interface DeviceToolchainPaths {
   readonly agentDevice: DeviceToolPaths;
 }
 
+export const NPM_NOT_FOUND_MESSAGE =
+  "Device support needs npm, which is not on the T3 server's PATH. Install npm (it comes with Node.js from nodejs.org), restart T3 Code, then retry.";
+
 export class DeviceToolchainInstallError extends Schema.TaggedError<DeviceToolchainInstallError>()(
   "DeviceToolchainInstallError",
   {
@@ -43,8 +46,7 @@ export class DeviceToolchainInstallError extends Schema.TaggedError<DeviceToolch
   },
 ) {
   override get message(): string {
-    if (this.reason === "npm_not_found")
-      return "Device support needs npm, which is not on the T3 server's PATH. Install npm (it comes with Node.js from nodejs.org), restart T3 Code, then retry.";
+    if (this.reason === "npm_not_found") return NPM_NOT_FOUND_MESSAGE;
     const suffix = this.exitCode === undefined ? "" : ` (exit code ${this.exitCode})`;
     return `Installing ${this.tool} failed while ${this.step}${suffix}.`;
   }
