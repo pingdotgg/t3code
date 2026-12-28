@@ -414,7 +414,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       Story.ok(),
       cutOffDuringCreate("dns-old-tunnel", Story.User.completeLink(owner, box)),
       Story.User.link(owner, box),
-      adoptedAfter("dns-old-tunnel", "unknown code: A record with that host already exists."),
+      adoptedAfter("dns-old-tunnel", "BadRequest"),
 
       // Recovery keeps the tunnel, so the leftover record is identical.
       Story.do("lose the DNS record outside the relay", ({ ctx }) => {
@@ -423,7 +423,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       cutOffDuringCreate("dns-same-tunnel", Story.Host.recoverTunnel(box, { dnsMissing: true })),
       Story.Host.recoverTunnel(box, { dnsMissing: true }),
       Story.status(200),
-      adoptedAfter("dns-same-tunnel", "81058: Identical record."),
+      adoptedAfter("dns-same-tunnel", "DnsRecordAlreadyExists"),
     );
   });
 

@@ -436,24 +436,22 @@ function isManagedEndpointNotFound(cause: unknown): boolean {
 }
 
 /**
- * What Cloudflare said when it turned a record down as invalid or conflicting, or null for any other
- * failure. The SDK gives timeouts, rate limits, auth and server errors their own tags, even when
- * they arrive as a 400, and drops codes it doesn't know.
+ * The kind of refusal when Cloudflare turned a record down as invalid or conflicting, or null for any
+ * other failure. The SDK gives timeouts, rate limits, auth and server errors their own tags, even
+ * when they arrive as a 400. Its own span has Cloudflare's message.
  */
 function managedEndpointDnsRefusal(cause: unknown): string | null {
-  if (
-    typeof cause !== "object" ||
-    cause === null ||
-    !("_tag" in cause) ||
-    (cause._tag !== "BadRequest" &&
-      cause._tag !== "Conflict" &&
-      cause._tag !== "DnsRecordAlreadyExists")
-  ) {
+  if (typeof cause !== "object" || cause === null || !("_tag" in cause)) {
     return null;
   }
-  const code = "code" in cause ? cause.code : "unknown code";
-  const message = "message" in cause ? cause.message : cause._tag;
-  return `${String(code)}: ${String(message)}`.slice(0, 200);
+  switch (cause._tag) {
+    case "BadRequest":
+    case "Conflict":
+    case "DnsRecordAlreadyExists":
+      return cause._tag;
+    default:
+      return null;
+  }
 }
 
 export class CloudflareApiPaused extends Schema.TaggedError<CloudflareApiPaused>()(
