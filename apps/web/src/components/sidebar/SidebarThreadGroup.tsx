@@ -61,7 +61,7 @@ import {
   SIDEBAR_GROUP_DRAG_OFFSET,
   SIDEBAR_SORTABLE_DRAG_DISABLED,
   SIDEBAR_SORTABLE_DRAG_ENABLED,
-  SnoozeWakeLabel,
+  SnoozeWake,
   TopStatusIcon,
   dropVerbBadge,
   resolveThreadStatusPresentation,
@@ -224,6 +224,17 @@ export function useSidebarOutlines(input: {
         : [...ids, key].slice(-MAX_COLLAPSED_GROUPS),
     );
   };
+  /** Keeps a group open or closed as it was when it moves to another section. */
+  const setGroupCollapsed = (section: SidebarSection, groupId: string, collapsed: boolean) => {
+    const key = collapseKey(section, groupId);
+    const shouldStore = collapsed !== startsCollapsed(section);
+    setStored((ids) => {
+      if (ids.includes(key) === shouldStore) return ids;
+      return shouldStore
+        ? [...ids, key].slice(-MAX_COLLAPSED_GROUPS)
+        : ids.filter((id) => id !== key);
+    });
+  };
   const outlines = sidebarOutlines(
     input.sections,
     new Set(stored),
@@ -243,6 +254,7 @@ export function useSidebarOutlines(input: {
     /** Stable key of the collapsed group set; changes only when a group expands or collapses. */
     collapsedGroupsKey: JSON.stringify(stored),
     toggleGroup,
+    setGroupCollapsed,
     // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
     orderedThreadKeys: threadKeys.filter(
       (key) => key === routeKey || !outlines.get(key)?.collapsed,
@@ -449,11 +461,8 @@ export function SidebarThreadGroup(props: {
               {dropVerbBadge[props.dropVerb]}
             </span>
           ) : null}
-          {sharedWake ? (
-            <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
-              <ClockIcon className="size-3" />
-              <SnoozeWakeLabel snoozedUntil={sharedWake} />
-            </span>
+          {sharedWake && !props.dropVerb ? (
+            <SnoozeWake snoozedUntil={sharedWake} className="font-normal" />
           ) : null}
           {/* The status slot of a thread row: the ⋯ button takes its place on hover or focus. Always
             as wide as the button's icon, so nothing shifts when they swap. */}

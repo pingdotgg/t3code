@@ -51,6 +51,7 @@ import {
   CloudUploadIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  InfinityIcon,
   PinIcon,
   PinOffIcon,
   SquarePenIcon,
@@ -132,6 +133,7 @@ import {
   useLinkedThreadPullRequestWithSupport,
   ThreadSearchPullRequestNumber,
 } from "../ThreadStatusIndicators";
+import { isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import {
   pickSnoozePreset,
   resolveSnoozePresets,
@@ -211,10 +213,35 @@ export function RelativeTimeLabel(props: { timestamp: string | null }) {
     : formatCompactRelativeTime(props.timestamp, m, Date.parse(`${nowMinute}:00.000Z`));
 }
 
-export function SnoozeWakeLabel(props: { snoozedUntil: string }) {
+function SnoozeWakeLabel(props: { snoozedUntil: string }) {
   const nowMinute = useNowMinute();
   const m = useMessages();
   return snoozeWakeLabel(props.snoozedUntil, { now: `${nowMinute}:00.000Z` }, m);
+}
+
+/** When a snoozed thread or group wakes. The clock tells a wake time from an age at a glance. */
+export function SnoozeWake(props: { snoozedUntil: string; className?: string }) {
+  const gt = useGT();
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 text-xs text-info-foreground tabular-nums",
+        props.className,
+      )}
+    >
+      <AlarmClockIcon aria-hidden className="size-3" />
+      {isIndefiniteSnooze(props.snoozedUntil) ? (
+        <InfinityIcon
+          role="img"
+          aria-label={gt({ context: "snooze until woken by hand" })`Indefinitely`}
+          strokeWidth={1.6}
+          className="size-4"
+        />
+      ) : (
+        <SnoozeWakeLabel snoozedUntil={props.snoozedUntil} />
+      )}
+    </span>
+  );
 }
 
 export function JumpHintBadge(props: { label: string }) {
@@ -694,6 +721,12 @@ export const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
     <>
       <AlarmClockOffIcon aria-hidden className="size-3" />
       <T>Wake</T>
+    </>
+  ),
+  snooze: (
+    <>
+      <AlarmClockIcon aria-hidden className="size-3" />
+      <T>Snooze</T>
     </>
   ),
 };
@@ -2154,11 +2187,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       <PendingSyncLabel />
                     </span>
                   ) : variantAction === "unsnooze" && props.snoozedUntil !== null ? (
-                    <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
-                      {/* The clock tells a wake time from an age at a glance. */}
-                      <AlarmClockIcon aria-hidden className="size-3" />
-                      <SnoozeWakeLabel snoozedUntil={props.snoozedUntil} />
-                    </span>
+                    <SnoozeWake snoozedUntil={props.snoozedUntil} />
                   ) : (inFolder || isWokeStatus) && topStatus ? (
                     <ThreadTopStatusLabel topStatus={topStatus} />
                   ) : outline ? null : (

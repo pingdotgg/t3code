@@ -203,7 +203,8 @@ export function useRetainedValue<T>(key: string | null, value: T | null): T | nu
 export const animateSidebarLayoutChanges: AnimateLayoutChanges = (args) =>
   args.isSorting ? defaultAnimateLayoutChanges(args) : false;
 
-// Snoozed rows cannot accept drops without a wake time. Working rows only drag out as chat context.
+// A drop in Snoozed needs a wake time, so only its groups accept one. Working rows only drag out as
+// chat context.
 
 export type SidebarSection = ThreadListSection;
 
@@ -292,7 +293,7 @@ const hiddenIn = (item: SidebarListItem | undefined, group: string) =>
 /**
  * Where a drag over `overId` puts the dragged row. A thread dropped under a group's heading or
  * between its members joins the group; dropped anywhere else in Pinned or Active, it leaves its
- * group. A heading moves with its members, within Pinned and Active and never into another group.
+ * group. A heading moves with its members, into Pinned or Active and never into another group.
  * In Active, groups list above ungrouped threads, so a drop across that line returns null.
  */
 export function resolveSidebarDropTarget(
@@ -332,10 +333,7 @@ export function resolveSidebarDropTarget(
   const moved = [...rest.slice(0, at), ...block, ...rest.slice(at)];
   const section = sectionAtSidebarSlot(moved, at);
   if (section === "working" || section === "snoozed") return null;
-  if (
-    active.kind === "group" &&
-    (section === "settled" || (active.section !== "pinned" && active.section !== "active"))
-  )
+  if (active.kind === "group" && (section === "settled" || active.section === "settled"))
     return null;
   const pinnedOrder: string[] = [];
   const activeOrder: string[] = [];
@@ -460,6 +458,25 @@ export function resolveSidebarDropTarget(
   };
 }
 
+/** The snoozed group a drag over `overId` would join, or null over anything else. */
+export function resolveSnoozedGroupDrop(
+  items: readonly SidebarListItem[],
+  activeKey: string,
+  overId: string,
+  stacking = false,
+): { readonly section: "snoozed"; readonly group: string } | null {
+  const over = items.find((item) => item.kind === "group" && item.key === overId);
+  if (over?.kind !== "group" || over.section !== "snoozed" || overId === activeKey) return null;
+  const active = items.find((item) => item.kind !== "marker" && item.key === activeKey);
+  if (!active || active.kind === "marker") return null;
+  if (active.kind === "group") {
+    return active.group === over.group ? { section: "snoozed", group: over.group } : null;
+  }
+  return !stacking && active.section === "snoozed" && active.group === over.group
+    ? null
+    : { section: "snoozed", group: over.group };
+}
+
 type SidebarThreadDropPlan =
   | { readonly kind: "none" }
   | {
@@ -483,13 +500,14 @@ type SidebarThreadDropPlan =
     }
   | { readonly kind: "settle" };
 
-export type SidebarDropVerb = "pin" | "unpin" | "settle" | "unsettle" | "wake";
+export type SidebarDropVerb = "pin" | "unpin" | "settle" | "unsettle" | "wake" | "snooze";
 
 export function resolveSidebarDropVerb(
   from: SidebarSection,
   to: SidebarSection | null,
 ): SidebarDropVerb | null {
-  if (to === null || to === from || to === "working" || to === "snoozed") return null;
+  if (to === null || to === from || to === "working") return null;
+  if (to === "snoozed") return "snooze";
   if (to === "pinned") return "pin";
   if (to === "settled") return "settle";
   if (from === "pinned") return "unpin";

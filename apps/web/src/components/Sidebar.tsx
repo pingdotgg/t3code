@@ -236,6 +236,7 @@ import {
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
+  resolveSnoozedGroupDrop,
   resolveSidebarReorderableThreadKeys,
   resolveThreadLastVisitedAt,
   shouldCreateNewThreadInCurrentProject,
@@ -402,6 +403,7 @@ function SidebarSortableContext({
   settledVisibleCount,
   routeThreadKey,
   snoozedThreadCount,
+  threadOrder,
 }: Required<
   Omit<Parameters<typeof createSidebarSortingStrategy>[0], "cardHeight" | "slimHeight">
 > & {
@@ -418,6 +420,7 @@ function SidebarSortableContext({
         settledVisibleCount,
         routeThreadKey,
         snoozedThreadCount,
+        threadOrder,
       })
     : IDLE_SORTING_STRATEGY;
   return (
@@ -450,7 +453,9 @@ type SidebarOptimisticDrop = {
   /** Every thread of a dropped selection. Left out when one thread moves. */
   readonly members?: ReadonlySet<string>;
   readonly sourceSection: SidebarSection;
-  readonly section: "pinned" | "active" | "settled";
+  readonly section: "pinned" | "active" | "settled" | "snoozed";
+  /** The wake time a drop in a snoozed group gives its threads. */
+  readonly snoozedUntil?: string;
   readonly occurredAt: string;
   readonly clearsSnooze: boolean;
   readonly order: readonly string[] | null;
@@ -846,6 +851,17 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
                   }
                 : null;
             }
+            if (optimisticDrop.section === "snoozed") {
+              return {
+                section: "snoozed",
+                thread: {
+                  ...thread,
+                  snoozedAt: optimisticDrop.occurredAt,
+                  snoozedUntil: optimisticDrop.snoozedUntil ?? thread.snoozedUntil,
+                  ...(optimisticDrop.group ? { group: optimisticDrop.group.to } : {}),
+                },
+              };
+            }
             const projected = applySidebarThreadDrop(
               thread,
               optimisticDrop.section,
@@ -923,6 +939,12 @@ function isOptimisticDropReleased(input: {
       const member = canonicalByKey.get(key);
       if (member === undefined || member.archivedAt !== null) return true;
       if (optimisticDrop.section === "settled") return member.settledOverride === "settled";
+      if (optimisticDrop.section === "snoozed")
+        return (
+          member.snoozedUntil === optimisticDrop.snoozedUntil &&
+          (!optimisticDrop.group ||
+            (member.group?.id ?? null) === (optimisticDrop.group.to?.id ?? null))
+        );
       const pinned = optimisticDrop.section === "pinned";
       return (
         member.settledOverride !== "settled" &&
@@ -1273,6 +1295,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     /** The group the dragged thread would join or stay in. */
     readonly targetGroup: string | null;
     readonly contextDrag: boolean;
+    /** The room the list needs so dnd-kit can scroll by the labels that open above the lifted row. */
+    readonly labelRoom: "none" | "one" | "two";
     /** How far drop hints and a row turning into a card can reach past the list end. */
     readonly reach: number;
   } | null>(null);
@@ -1632,6 +1656,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     groupOutlinesByGroup,
     collapsedGroupsKey,
     toggleGroup,
+    setGroupCollapsed,
     orderedThreadKeys,
   } = useSidebarOutlines({
     sections: [
@@ -2569,13 +2594,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       16;
     // With pinned threads the Pinned heading always shows, so a drag adds no label for it.
     const pinnedLabels = pinnedThreads.length > 0 ? 0 : 1;
+    const firstShelf = list?.querySelector(
+      '[data-testid="sidebar-snoozed-header"], [data-testid="sidebar-settled-header"]',
+    );
+    // The room a short list leaves above its bottom shelves. The labels use it up first.
+    const freeSpace = firstShelf ? Number.parseFloat(getComputedStyle(firstShelf).marginTop) : 0;
+    const totalLabelHeight = (1 + pinnedLabels) * labelHeight;
+    const labelsAboveCount = pinnedLabels + (activeSection === "pinned" ? 0 : 1);
+    const fromBottomShelf = activeSection === "snoozed" || activeSection === "settled";
+    const scrollLabelHeight = fromBottomShelf
+      ? Math.max(0, totalLabelHeight - freeSpace)
+      : labelsAboveCount * labelHeight;
+    // Short lists absorb the labels into freeSpace above the shelves, so a row lifted above them
+    // needs extra min-height to scroll by its labels; a bottom shelf row already shifts scrollHeight.
+    const labelRoom: "none" | "one" | "two" = fromBottomShelf
+      ? "none"
+      : activeSection === "pinned" || labelsAboveCount === 1
+        ? "one"
+        : "two";
+    const extraMinHeight =
+      labelRoom === "two" ? 2 * labelHeight : labelRoom === "one" ? labelHeight : 0;
     // dnd-kit compensates for the headers above the lifted row once, on pickup.
     dragScrollRef.current =
       viewport && projectFolders === null && activeSection !== "working"
         ? {
             viewport,
             top: viewport.scrollTop,
-            labelHeight: labelHeight * (pinnedLabels + (activeSection === "pinned" ? 0 : 1)),
+            labelHeight: scrollLabelHeight,
             outside: false,
           }
         : null;
@@ -2589,11 +2634,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     } else {
       dragLabelOffsetRef.current = 0;
     }
-    const firstShelf = list?.querySelector(
-      '[data-testid="sidebar-snoozed-header"], [data-testid="sidebar-settled-header"]',
-    );
-    // The room a short list leaves above its bottom shelves. The labels use it up first.
-    const freeSpace = firstShelf ? Number.parseFloat(getComputedStyle(firstShelf).marginTop) : 0;
     const heading = draggedGroup
       ? list?.querySelector(`[data-sidebar-row="${CSS.escape(activeKey)}"]`)?.closest("li")
       : null;
@@ -2610,8 +2650,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
       carried = {
         height: last.getBoundingClientRect().bottom - heading.getBoundingClientRect().bottom,
-        contentHeight:
-          viewport.scrollHeight + Math.max(0, (1 + pinnedLabels) * labelHeight - freeSpace),
+        contentHeight: Math.max(
+          viewport.clientHeight + extraMinHeight,
+          viewport.scrollHeight + Math.max(0, totalLabelHeight - freeSpace),
+        ),
       };
     }
     dragCarriedRef.current = carried;
@@ -2647,6 +2689,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       targetSection: activeSection,
       targetGroup: outlines.get(activeKey)?.group.id ?? null,
       contextDrag: false,
+      labelRoom,
       // Two labels, the hints, and a slim row turning into a card, less the space above the shelves
       // and the room the list gains for the labels.
       reach:
@@ -2822,24 +2865,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const listMotionAnimate = dragState === null && sidebarListItems.length + draftIds.length > 0;
   // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
   const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
-  const shelfLayoutKey = [
-    workingShelfExpanded,
-    snoozedShelfExpanded,
-    settledShelfExpanded,
-    showEmptyState,
-  ].join(":");
+  const shelfLayoutKey = [workingShelfExpanded, snoozedShelfExpanded, settledShelfExpanded].join(
+    ":",
+  );
   const previousShelfLayoutKeyRef = useRef(shelfLayoutKey);
+  const previousShowEmptyStateRef = useRef(showEmptyState);
   const previousCollapsedGroupsKeyRef = useRef(collapsedGroupsKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
   useLayoutEffect(() => {
     shiftGuardRef.current?.update();
-    // Expanding a shelf or hiding the empty state shifts offsets even for stationary rows.
-    const shelvesUnchanged = previousShelfLayoutKeyRef.current === shelfLayoutKey;
+    // Hiding the empty state shifts offsets even for stationary rows.
+    const emptyStateHeld = previousShowEmptyStateRef.current === showEmptyState;
+    previousShowEmptyStateRef.current = showEmptyState;
+    const shelvesFolded = previousShelfLayoutKeyRef.current !== shelfLayoutKey;
     previousShelfLayoutKeyRef.current = shelfLayoutKey;
     const groupsFolded = previousCollapsedGroupsKeyRef.current !== collapsedGroupsKey;
     previousCollapsedGroupsKeyRef.current = collapsedGroupsKey;
-    listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged, groupsFolded);
-  }, [listMotionPass, shelfLayoutKey, collapsedGroupsKey]);
+    listMotionRef.current?.update(listMotionPass.animate && emptyStateHeld, {
+      groups: groupsFolded,
+      shelves: shelvesFolded,
+    });
+  }, [listMotionPass, shelfLayoutKey, showEmptyState, collapsedGroupsKey]);
   const dragSelection = dragState?.selection;
   // Keep the other selected rows in the measured list, but never use them as order-key bounds.
   const dropItems = dragSelection
@@ -2852,12 +2898,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     : sortableListItems;
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
-      ? resolveSidebarDropTarget(
+      ? (resolveSnoozedGroupDrop(
           dropItems,
           String(event.active.id),
           String(event.over.id),
           dragSelection !== undefined,
-        )
+        ) ??
+        resolveSidebarDropTarget(
+          dropItems,
+          String(event.active.id),
+          String(event.over.id),
+          dragSelection !== undefined,
+        ))
       : null;
     const targetSection = target?.section ?? null;
     // A row that cannot drop here goes back to its place, so it stays in its own group.
@@ -2874,6 +2926,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   // Keep non-drag orders constant to preserve sorting strategy and row identity during streaming.
+  const isDraggingThreadList = dragState !== null;
+  const draggedThreadOrder = isDraggingThreadList
+    ? listedThreads.map(threadShellKey)
+    : NO_DRAGGED_ORDER;
   const draggedSettledOrder =
     dragState === null
       ? NO_DRAGGED_ORDER
@@ -3119,6 +3175,64 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (!target || target.section === "settled" || target.section === outline.section) return null;
     const pinned = target.section === "pinned";
     const keys = outline.members.map(threadShellKey);
+    const half = groupOutlines.get(overId);
+    if (half?.group.id === outline.group.id) {
+      // The group is awake in part. Its snoozed threads list under the ones it has there.
+      const keysById = pinned ? pinnedKeysById : activeKeysById;
+      const last = half.members.findLast((member) => !pinned || member.pinnedAt != null);
+      const current = pinned ? pinnedKeys : activeKeys;
+      const lastKey = last ? threadShellKey(last) : null;
+      const at = lastKey ? current.indexOf(lastKey) + 1 : 0;
+      const lastOrderKey = lastKey ? keysById.get(lastKey) : null;
+      const halfKeys = new Set(half.members.map(threadShellKey));
+      const afterKey =
+        lastOrderKey != null
+          ? (current.slice(at).find((id) => {
+              if (halfKeys.has(id)) return false;
+              const candidate = keysById.get(id);
+              return candidate != null && candidate > lastOrderKey;
+            }) ?? null)
+          : null;
+      const joining = lastKey
+        ? planSidebarGroupMove({
+            members: keys,
+            target: {
+              section: target.section,
+              bounds: { before: lastKey, after: afterKey },
+            },
+            keysById,
+            reorderableKeys,
+          })
+        : null;
+      // Members without a saved place list below older ones, so an older thread that wakes would
+      // land above them. Save their current places only when a waking thread is older.
+      const needsKept =
+        !pinned &&
+        outline.members.some((thread) =>
+          half.members.every((member) => thread.createdAt <= member.createdAt),
+        );
+      const kept = needsKept
+        ? half.members.flatMap((member) => {
+            const id = threadShellKey(member);
+            const orderKey = activeKeysById.get(id);
+            return member.activeOrderKey == null && orderKey && reorderableKeys.has(id)
+              ? [{ id, orderKey }]
+              : [];
+          })
+        : [];
+      return joining
+        ? {
+            section: target.section,
+            members: [...outline.members],
+            order: [...current.slice(0, at), ...keys, ...current.slice(at)],
+            group: outline.group,
+            assignments: [...kept, ...joining],
+            selection: new Set(keys),
+            hidden: [],
+            joins: true,
+          }
+        : null;
+    }
     const assignments = planSidebarGroupMove({
       members: keys,
       target,
@@ -3136,7 +3250,49 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           hidden: pinned
             ? []
             : groupPinTargets(outline).filter((thread) => !keys.includes(threadShellKey(thread))),
+          joins: false,
         }
+      : null;
+  };
+  // Threads dropped on a snoozed group join it and wake with it. A group only joins its own other
+  // half, and one whose threads wake at different times has no time to give.
+  const planSnoozeDrop = (activeKey: string, overId: string) => {
+    const joined = resolveSnoozedGroupDrop(
+      sortableListItems,
+      activeKey,
+      overId,
+      dragSelection !== undefined,
+    );
+    const outline = joined ? groupOutlines.get(overId) : undefined;
+    if (!outline?.sharedWakeAt) return null;
+    const dragged = groupOutlines.get(activeKey);
+    if (dragged && dragged.group.id !== outline.group.id) return null;
+    const keys = dragged
+      ? dragged.members.map(threadShellKey)
+      : dragSelection
+        ? [...dragSelection]
+        : [activeKey];
+    const members = keys.flatMap((key) => {
+      const thread = threadByKey.get(key);
+      const section = sectionByThreadKey.get(key);
+      return thread &&
+        reorderableKeys.has(key) &&
+        threadTriagePermitted(thread.environmentId) &&
+        (section === "pinned" || section === "active" || section === "snoozed") &&
+        canSnooze(thread, { now: snoozeNow }) &&
+        (thread.group?.id === outline.group.id ||
+          readEnvironmentThreadGroupsEnabled(thread.environmentId))
+        ? [thread]
+        : [];
+    });
+    const changesAnything = members.some(
+      (thread) =>
+        thread.group?.id !== outline.group.id ||
+        sectionByThreadKey.get(threadShellKey(thread)) !== "snoozed" ||
+        thread.snoozedUntil !== outline.sharedWakeAt,
+    );
+    return members.length === keys.length && changesAnything
+      ? { group: outline.group, snoozedUntil: outline.sharedWakeAt, members }
       : null;
   };
   const dragPlan = dragSelection
@@ -3150,6 +3306,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           items: sortableListItems,
           stacked: dragSelection,
           activationY: dragActivationY ?? null,
+          joins: (id) => planSnoozeDrop(draggedKey, id) !== null,
         });
   const runDrop = async (
     operation: Promise<AtomCommandResult<unknown, unknown>>,
@@ -3180,7 +3337,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const drop: SidebarOptimisticDrop = {
       key: activeKey,
       members: new Set(batch.members.map(threadShellKey)),
-      sourceSection: sectionByThreadKey.get(activeKey) ?? batch.section,
+      sourceSection:
+        sectionByThreadKey.get(activeKey) ?? groupOutlines.get(activeKey)?.section ?? batch.section,
       section: batch.section,
       occurredAt: new Date().toISOString(),
       clearsSnooze: true,
@@ -3218,6 +3376,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (!thread) return;
         const ref = scopeThreadRef(thread.environmentId, thread.id);
         if (batch.section === "pinned") {
+          // Pinning wakes a thread, but one that kept its pin through a snooze only takes a place.
+          if (
+            thread.pinnedAt != null &&
+            sectionByThreadKey.get(threadShellKey(thread)) === "snoozed" &&
+            !(await runDrop(unsnoozeThread(ref), gt`Failed to wake thread`))
+          )
+            return;
           const ok =
             thread.pinnedAt == null
               ? await runDrop(pinThread(ref, { orderKey }), gt`Failed to pin thread`)
@@ -3267,10 +3432,80 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ]);
     endHold();
   };
+  const dropInSnoozed = async (
+    activeKey: string,
+    { group, snoozedUntil, members }: NonNullable<ReturnType<typeof planSnoozeDrop>>,
+  ) => {
+    const needsGroupChange = members.some((thread) => thread.group?.id !== group.id);
+    if (
+      (needsGroupChange && !checkThreadOperations(members, false, messages)) ||
+      !checkThreadOperations(members, true, messages)
+    )
+      return;
+    const memberKeys = new Set(members.map(threadShellKey));
+    const routeKey = readRouteThreadKey(router);
+    // Snapshot navigation before optimisticDrop moves the open thread onto the Snoozed shelf.
+    const navigateAfterSnooze =
+      routeKey !== null && memberKeys.has(routeKey)
+        ? planForwardNavigation(routeKey, memberKeys)
+        : null;
+    const drop: SidebarOptimisticDrop = {
+      key: activeKey,
+      members: memberKeys,
+      sourceSection:
+        sectionByThreadKey.get(activeKey) ?? groupOutlines.get(activeKey)?.section ?? "active",
+      section: "snoozed",
+      snoozedUntil,
+      occurredAt: new Date().toISOString(),
+      clearsSnooze: false,
+      order: null,
+      keysAtDrop: EMPTY_ORDER_KEYS,
+      assignedKeys: EMPTY_ORDER_KEYS as ReadonlyMap<string, string>,
+      group: { from: null, to: group },
+    };
+    setOptimisticDrop(drop);
+    const joined = await Promise.all(
+      members.map(
+        async (thread) =>
+          thread.group?.id === group.id ||
+          (await runDrop(
+            setThreadGroup({
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id, group, expectedGroup: thread.group ?? null },
+            }),
+            gt`Failed to update the thread group`,
+          )),
+      ),
+    );
+    const toSnooze = members.filter((_, index) => joined[index]);
+    if (toSnooze.length === 0) {
+      setOptimisticDrop((current) => (current === drop ? null : current));
+      return;
+    }
+    const snoozedCount = await snoozeThreads(
+      toSnooze,
+      { snoozedUntil },
+      { navigateThreadKey: routeKey, navigateAfterSnooze },
+    );
+    if (snoozedCount === 0) {
+      setOptimisticDrop((current) => (current === drop ? null : current));
+      return;
+    }
+    setTimeout(
+      () => setOptimisticDrop((current) => (current === drop ? null : current)),
+      STACK_DROP_HOLD_MS,
+    );
+  };
   const handleThreadDragEnd = (event: DragEndEvent) => {
     if (projectFolders !== null) return;
     // dnd-kit publishes `over` in an effect, one commit behind the measured collisions.
     const overId = event.collisions?.[0]?.id ?? event.over?.id;
+    const snoozeDrop =
+      overId === undefined ? null : planSnoozeDrop(String(event.active.id), String(overId));
+    if (snoozeDrop) {
+      void dropInSnoozed(String(event.active.id), snoozeDrop);
+      return;
+    }
     if (dragSelection) {
       const activeKey = String(event.active.id);
       // Dropped in its own place, a stack gathers the selection there.
@@ -3284,6 +3519,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const groupPin =
       overId === undefined ? null : planGroupPin(String(event.active.id), String(overId));
     if (groupPin) {
+      const dragged = groupOutlines.get(String(event.active.id));
+      if (dragged?.section === "snoozed" && !groupPin.joins)
+        setGroupCollapsed(groupPin.section, dragged.group.id, dragged.collapsed);
       void dropSelection(String(event.active.id), groupPin, groupPin.hidden);
       return;
     }
@@ -3427,14 +3665,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const performSnooze = async (
     threadRef: ScopedThreadRef,
     preset: Pick<SnoozePreset, "snoozedUntil">,
-    opts: { coSnoozingKeys?: ReadonlySet<string> } = {},
+    opts: {
+      coSnoozingKeys?: ReadonlySet<string>;
+      navigateAfterSnooze?: (() => void) | null;
+    } = {},
   ) => {
     const threadKey = scopedThreadKey(threadRef);
     if (snoozingThreadKeysRef.current.has(threadKey)) {
       return { status: "skipped" } as const;
     }
     snoozingThreadKeysRef.current.add(threadKey);
-    const navigateAfterSnooze = planForwardNavigation(threadKey, opts.coSnoozingKeys);
+    const navigateAfterSnooze =
+      opts.navigateAfterSnooze !== undefined
+        ? opts.navigateAfterSnooze
+        : planForwardNavigation(threadKey, opts.coSnoozingKeys);
     if (navigateAfterSnooze) departRouteThread(threadKey);
     const result = await snoozeThread(threadRef, preset.snoozedUntil);
     snoozingThreadKeysRef.current.delete(threadKey);
@@ -3486,14 +3730,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const snoozeThreads = async (
     selectedThreads: readonly EnvironmentThreadShell[],
     preset: Pick<SnoozePreset, "snoozedUntil">,
-  ) => {
-    if (!checkThreadOperations(selectedThreads, true, messages)) return;
+    opts?: {
+      readonly navigateThreadKey?: string | null;
+      readonly navigateAfterSnooze?: (() => void) | null;
+    },
+  ): Promise<number> => {
+    if (!checkThreadOperations(selectedThreads, true, messages)) return 0;
     const coSnoozingKeys = new Set(selectedThreads.map(threadShellKey));
     clearSelection();
     const outcomes = await Promise.all(
       selectedThreads.map(async (thread) => {
         const threadRef = scopeThreadRef(thread.environmentId, thread.id);
-        const outcome = await performSnooze(threadRef, preset, { coSnoozingKeys });
+        const threadKey = threadShellKey(thread);
+        const outcome = await performSnooze(threadRef, preset, {
+          coSnoozingKeys,
+          ...(opts?.navigateAfterSnooze !== undefined && threadKey === opts.navigateThreadKey
+            ? { navigateAfterSnooze: opts.navigateAfterSnooze }
+            : {}),
+        });
         return { outcome, threadRef };
       }),
     );
@@ -3523,6 +3777,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }),
       );
     }
+    return snoozedThreadRefs.length;
   };
 
   const handleMultiSelectContextMenu = useStableCallback(
@@ -4307,13 +4562,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ref={sidebarContentRef}
         className={cn(
           "min-h-full",
-          // dnd-kit scrolls by the labels that open above the lifted row; a short list must have that room.
           dragState !== null &&
             !isContextDrag &&
-            !groupOutlines.has(dragState.activeKey) &&
-            (dragState.activeSection === "pinned"
+            (dragState.labelRoom === "one"
               ? "min-h-[calc(100%+1.5rem)]"
-              : "min-h-[calc(100%+3rem)]"),
+              : dragState.labelRoom === "two" && "min-h-[calc(100%+3rem)]"),
         )}
         fixedHeader={
           <SidebarGroup
@@ -4553,6 +4806,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 settledVisibleCount={settledVisibleCount}
                 routeThreadKey={routeRowThreadKey}
                 snoozedThreadCount={snoozedThreads.length}
+                threadOrder={draggedThreadOrder}
               >
                 <ul
                   ref={attachTreeRef}
@@ -4789,14 +5043,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 : null
                             }
                             isDropTarget={
-                              threadMoving &&
                               dragTargetSection === outline.section &&
                               dragState?.targetGroup === outline.group.id &&
+                              outline !== draggedOutline &&
                               outlines.get(dragState.activeKey) !== outline
                             }
                             contextDrag={isContextDrag}
                             draggable={
-                              (item.section === "pinned" || item.section === "active") &&
+                              (item.section === "pinned" ||
+                                item.section === "active" ||
+                                item.section === "snoozed") &&
                               optimisticDrop === null
                             }
                             timestampFormat={timestampFormat}
