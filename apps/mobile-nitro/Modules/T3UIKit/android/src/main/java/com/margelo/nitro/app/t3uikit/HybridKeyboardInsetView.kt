@@ -218,7 +218,8 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       val child = getChildAt(i)
       if (isRiding(child)) {
         child.translationY = translation
-        coveredPx = max(coveredPx, height - child.top + imeBottomPx)
+        // A child floating at the top rides the keyboard too, but covers none of the list's end.
+        if (child.bottom > height / 2) coveredPx = max(coveredPx, height - child.top + imeBottomPx)
       }
     }
     // Content placed part-way down keeps that place in the space the composer and keyboard leave.
