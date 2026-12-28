@@ -1113,14 +1113,14 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   };
   const nestedTablePropertiesHeader = /[\r\n]*\\\*[\r\n]*\\nesttableprops(?![A-Za-z])/y;
   // OpenOffice and StarWriter star the character style of a text run: {\*\cs7 text}.
-  const keptOptionalDestination = /\*[\r\n]*\\(?:(?:shpinst|footnote)(?![A-Za-z])|cs-?\d)/y;
+  const keptOptionalDestination = /\*[\r\n]*\\(?:(?:shpinst|do|footnote)(?![A-Za-z])|cs-?\d)/y;
   // \upr pairs an ANSI group with a {\*\ud} Unicode group; find where the Unicode text starts.
   const rtfToken = /[{}]|\\(?:bin(\d+) ?|[^])/g;
   const unicodeHeader = /[\r\n]*\{[\r\n]*\\\*[\r\n]*\\ud(?![A-Za-z]|-?\d) ?/y;
   // A MACROBUTTON field's text follows this header; (?![ \r\n]) keeps a failed match linear.
   const macroButtonHeader =
     /^ *MACROBUTTON +[^\s\\{}]+ [ \r\n]*(?![ \r\n])(?=(?:[^\\{}]|\\[^])*\}\})/;
-  const formFieldChoice = rtfFormFieldChoices(source);
+  const formFieldChoice = rtfFormFieldChoices(source, characterStyles);
   let shownChoice: ReturnType<typeof formFieldChoice>;
   const unicodeBody = (start: number) => {
     let depth = 0;
@@ -1190,7 +1190,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         continue;
       }
       if (next === "*") {
-        // Shape instructions are an optional destination, but a text box keeps its text there.
+        // Shape instructions, and the drawing objects used before Word 97, are optional
+        // destinations, but a text box keeps its text there.
         keptOptionalDestination.lastIndex = i;
         if (!keptOptionalDestination.test(source)) state.skip = true;
         i++;
@@ -1341,7 +1342,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "intbl" || word === "pard") {
         state.paragraph.inTable = word === "intbl" || state.storyInTable;
         if (word === "pard") state.pageBreakBefore = false;
-      } else if (word === "shptxt") {
+      } else if (word === "shptxt" || word === "dptxbxtext") {
         // nestedRowEnd points into the outer lines, which stay held while the box is open.
         if (heldLines.length > state.lineStart) nestedRowEnd = -1;
         // Paragraph breaks inside the box must leave the outer paragraph pending.
