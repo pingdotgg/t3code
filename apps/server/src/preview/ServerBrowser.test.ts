@@ -648,6 +648,53 @@ it.effect("preview_open fails within a minute when a desktop page stops answerin
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("a user's desktop tab outlives a stalled setup that an agent stops waiting for", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, browser } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const stalled = Promise.withResolvers<void>();
+      const answered = Promise.withResolvers<void>();
+      const cleared = Promise.withResolvers<void>();
+      desktopSetup = () => {
+        stalled.resolve();
+        return answered.promise;
+      };
+      desktopRendersNext = true;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          vi.useRealTimers();
+          answered.resolve();
+        }),
+      );
+
+      const { tabId } = yield* manager.open({
+        threadId: scope.thread.threadId,
+        runtime: "server",
+      });
+      yield* Effect.promise(() => stalled.promise);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(releasedDesktopTabs).toEqual([]);
+      const error = yield* broker
+        .invoke<PreviewAutomationStatus>({ scope, tabId, operation: "open", input: {} })
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "PreviewAutomationTimeoutError", timeoutMs: 15_000 });
+
+      answered.resolve();
+      yield* browser.attachViewer(viewerInput(tabId, true));
+      const { send } = desktopConnections[0]!.context.sessions[0]!;
+      const answer = send.getMockImplementation()!;
+      send.mockImplementation(async (method, params) => {
+        if (method === "Network.clearBrowserCookies") cleared.resolve();
+        return answer(method, params);
+      });
+      yield* manager.adjust({ threadId: scope.thread.threadId, tabId, clear: "cookies" });
+      yield* Effect.promise(() => cleared.promise);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("navigate returns the committed page while its load event is still pending", () =>
   Effect.scoped(
     Effect.gen(function* () {
