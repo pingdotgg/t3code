@@ -10255,7 +10255,7 @@
   "df39fd80b3b9e7e7": "Sökresultat i inställningar",
   "be82bbfef472ab44": "Inga inställningar hittades",
   "6dc60d2bf74253b3": "Visa alla navigeringsposter",
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "b3c6ab2fa61bd270": ["Navigeringsposter: ", ["views"]],
   "951641cc8515a07a": [["enabled"], " av ", ["total"], " på"],
   "e164e8883d084536": "Välj länkarna i sidofältet. Inställningar visas alltid. Sparas på den här enheten.",
   "f9f538bd9cc68303": "Välj vad sidofältets trådkort visar och var.",
