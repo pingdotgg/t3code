@@ -4,6 +4,7 @@ import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { ProviderContinuationRequests } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
@@ -147,6 +148,34 @@ describe("CopilotAdapter", () => {
           assert.equal(terminal.status, "completed");
           assert.equal(terminal.providerThreadId, record.id);
           assert.isNotNull(adopted.currentProviderThread().nativeThreadRef);
+        }),
+      ),
+    );
+
+    it.effect("keeps sign-in guidance when a resumed Auto session rejects the model switch", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, thread } = yield* open({});
+          yield* thread.turn("Hello");
+          const resume = copilot.client.resumeSession;
+          vi.spyOn(copilot.client, "resumeSession").mockImplementation(async (id, options) => ({
+            ...(await resume(id, options)),
+            switchModel: async () => {
+              throw new Error(
+                "Session was not created with authentication info or custom provider",
+              );
+            },
+          }));
+          const reopened = yield* AdapterHarness.open(yield* makeFakeCopilotAdapter(copilot), {
+            cwd: CWD,
+            model: "auto",
+          });
+          const resumed = yield* reopened.ensureThread({
+            existingProviderThread: thread.currentProviderThread(),
+          });
+          const cause = yield* Effect.flip(resumed.startTurn("Continue", { runOrdinal: 2 }));
+          assert.include(makeProviderFailure({ cause }).message, "Sign in from Settings");
+          assert.notInclude(copilot.session.calls, "send:immediate");
         }),
       ),
     );
