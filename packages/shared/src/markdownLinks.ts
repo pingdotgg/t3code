@@ -1376,20 +1376,17 @@ const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;
 // A separator right before a root starts the next path, so `/a.md,/b.md` is two paths.
 const pathFrom = (root: string, nextRoot: string) =>
   `${root}(?:(?!(?:${PATH_SEPARATOR})(?:${nextRoot}))[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`])+`;
-const bareAbsolutePath = (path: string, before = "") =>
-  new RegExp(`(^|[\\s(["'${TYPOGRAPHIC_QUOTES}${before}]|${PATH_SEPARATOR})(${path})`, "gu");
+const bareAbsolutePath = (path: string) =>
+  new RegExp(`(^|[\\s(["'${TYPOGRAPHIC_QUOTES}]|${PATH_SEPARATOR})(${path})`, "gu");
 const DRIVE_ROOT = "[A-Za-z]:[\\\\/]";
 const FILE_URL_PREFIX = "file://";
 const POSIX_ROOT = `(?:${FILE_URL_PREFIX})?\\/`;
 const POSIX_PATH = pathFrom(POSIX_ROOT, POSIX_ROOT);
 const BARE_ABSOLUTE_PATH = bareAbsolutePath(POSIX_PATH);
 // Only a drive path splits before a drive root: POSIX allows `,a:` in a name (`/tmp/notes,a:/x.md`).
-const POSIX_OR_DRIVE_PATH = `${POSIX_PATH}|${pathFrom(DRIVE_ROOT, `${POSIX_ROOT}|${DRIVE_ROOT}`)}`;
-const BARE_ABSOLUTE_OR_DRIVE_PATH = bareAbsolutePath(POSIX_OR_DRIVE_PATH);
-const EMPHASIS_MARKS = "*_~";
-const EMPHASIS_RUN = new RegExp(`[${EMPHASIS_MARKS}]+`, "g");
-const SOURCE_ABSOLUTE_PATH = bareAbsolutePath(POSIX_PATH, EMPHASIS_MARKS);
-const SOURCE_ABSOLUTE_OR_DRIVE_PATH = bareAbsolutePath(POSIX_OR_DRIVE_PATH, EMPHASIS_MARKS);
+const BARE_ABSOLUTE_OR_DRIVE_PATH = bareAbsolutePath(
+  `${POSIX_PATH}|${pathFrom(DRIVE_ROOT, `${POSIX_ROOT}|${DRIVE_ROOT}`)}`,
+);
 
 // Bare prose paths need a filesystem root, a position or `file://`, so `/api/users.json` stays a
 // route, and a file-shaped last segment.
@@ -1488,66 +1485,69 @@ export interface AbsoluteFilePathMatch {
   readonly isDrivePath: boolean;
 }
 
-function absoluteFilePath(
-  candidate: string,
-  windowsDrivePaths: boolean | undefined,
-): Omit<AbsoluteFilePathMatch, "index"> | null {
-  const cut = scriptPunctuationAfterAscii(candidate);
-  const source = cut > 0 ? throughFullWidthGroups(candidate, cut) : candidate;
-  const path =
-    bareFilePathBeforeDash(source) ??
-    (cut > 0 && source.length > cut ? bareFilePathBeforeDash(candidate.slice(0, cut)) : null);
-  if (!path) return null;
-  const isUrl = path.startsWith(FILE_URL_PREFIX);
-  // A URL may encode its drive (`file:///C%3A/x`), so test the path its link opens.
-  const isDrivePath = isWindowsDrivePath(
-    isUrl ? (parseMarkdownFileLink(path)?.path ?? path) : path,
-  );
-  if (isDrivePath && windowsDrivePaths === false) return null;
-  // Only a URL holds escapes: `%20` in a plain path is part of the file's name.
-  return { path, href: isUrl ? path : path.replaceAll("%", "%25"), isDrivePath };
-}
-
-const mayHoldAbsolutePath = (text: string, windowsDrivePaths: boolean | undefined) =>
-  text.includes("/") || (windowsDrivePaths !== false && text.includes("\\"));
-
 /** Bare absolute file paths and `file:///` URLs in prose. Drive paths (`C:\x`) count unless the
  * host cannot open them (`windowsDrivePaths: false`). Callers pass Markdown source text, where `\.` is still a
- * separator and not an escape. A path holding `*` is a glob and left out. */
+ * separator and not an escape. A path holding `*` is a glob and left out, unless `keepWildcards`:
+ * in a whole document's source, the `*` may be emphasis around a file. */
 export function absoluteFilePathMatches(
   text: string,
   windowsDrivePaths?: boolean,
+  keepWildcards = false,
 ): AbsoluteFilePathMatch[] {
-  if (!mayHoldAbsolutePath(text, windowsDrivePaths)) return [];
+  if (!text.includes("/") && (windowsDrivePaths === false || !text.includes("\\"))) {
+    return [];
+  }
   const paths: AbsoluteFilePathMatch[] = [];
   const pattern = windowsDrivePaths === false ? BARE_ABSOLUTE_PATH : BARE_ABSOLUTE_OR_DRIVE_PATH;
   for (const match of text.matchAll(pattern)) {
-    const found = absoluteFilePath(match[2]!, windowsDrivePaths);
+    const candidate = match[2]!;
+    const cut = scriptPunctuationAfterAscii(candidate);
+    const source = cut > 0 ? throughFullWidthGroups(candidate, cut) : candidate;
+    const path =
+      bareFilePathBeforeDash(source) ??
+      (cut > 0 && source.length > cut ? bareFilePathBeforeDash(candidate.slice(0, cut)) : null);
     // Drop a glob only here: cutting `/tmp/a.md—*.log` at its dash would link another file.
-    if (!found || found.path.includes("*")) continue;
-    paths.push({ index: match.index + match[1]!.length, ...found });
+    if (!path || (!keepWildcards && path.includes("*"))) continue;
+    const isUrl = path.startsWith(FILE_URL_PREFIX);
+    // A URL may encode its drive (`file:///C%3A/x`), so test the path its link opens.
+    const isDrivePath = isWindowsDrivePath(
+      isUrl ? (parseMarkdownFileLink(path)?.path ?? path) : path,
+    );
+    if (isDrivePath && windowsDrivePaths === false) continue;
+    paths.push({
+      index: match.index + match[1]!.length,
+      path,
+      // Only a URL holds escapes: `%20` in a plain path is part of the file's name.
+      href: isUrl ? path : path.replaceAll("%", "%25"),
+      isDrivePath,
+    });
   }
   return paths;
 }
 
-/** Whether a whole document's source may hold a path `absoluteFilePathMatches` finds in its parsed
- * text, so a document without one skips the parse. Emphasis marks are still in the source, where
- * they end a path (`_/tmp/a_b.md_`) or belong to its name; a glob may pass. */
+// A closing mark follows text, so a lone `~/a.ts` or `src/**/a.ts` is no pair. An underscore inside
+// a word, or before the rest of a file name (`/tmp/_layout.tsx`), belongs to the name.
+const EMPHASIS_MARKS = [
+  { pair: /\*[^*]*[^*\s]\*/, marks: /\*+/g },
+  { pair: /~[^~]*[^~\s]~/, marks: /~+/g },
+  {
+    pair: /_[^_]*[^_\s]_/,
+    marks: /(?<![\p{L}\p{N}/\\._-])_+|(?<!_)_+(?![\p{L}\p{N}_])/gu,
+  },
+];
+
+/** Whether a document's source may hold a path that `absoluteFilePathMatches` finds in its parsed
+ * text, so one without skips the parse. Emphasis marks around a path (`_/tmp/a_b.md_`) are not
+ * path boundaries in the source, so text with a pair of them is searched again without them. */
 export function mayHoldProseFilePath(markdown: string, windowsDrivePaths?: boolean): boolean {
-  if (!mayHoldAbsolutePath(markdown, windowsDrivePaths)) return false;
-  const pattern =
-    windowsDrivePaths === false ? SOURCE_ABSOLUTE_PATH : SOURCE_ABSOLUTE_OR_DRIVE_PATH;
-  for (const match of markdown.matchAll(pattern)) {
-    const candidate = match[2]!;
-    if (absoluteFilePath(candidate, windowsDrivePaths)) return true;
-    // `/tmp/Makefile**` names a file only without its closing marks. Only the first run of marks
-    // and the last few are tried, so a long candidate stays linear.
-    const runs = [...candidate.matchAll(EMPHASIS_RUN)];
-    const tries = runs.length > 8 ? [runs[0]!, ...runs.slice(-8)] : runs;
-    if (tries.some(({ index }) => absoluteFilePath(candidate.slice(0, index), windowsDrivePaths)))
-      return true;
+  if (absoluteFilePathMatches(markdown, windowsDrivePaths, true).length > 0) return true;
+  if (!markdown.includes("/") && (windowsDrivePaths === false || !markdown.includes("\\")))
+    return false;
+  let text = markdown;
+  for (const { pair, marks } of EMPHASIS_MARKS) {
+    if (pair.test(markdown)) text = text.replace(marks, " ");
   }
-  return false;
+  return text !== markdown && absoluteFilePathMatches(text, windowsDrivePaths).length > 0;
 }
 
 // A drive path that has not reached whitespace yet: `C:`, `C:\Users\me`, `C:/work`.

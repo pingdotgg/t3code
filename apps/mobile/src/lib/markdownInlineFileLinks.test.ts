@@ -43,6 +43,15 @@ describe("absolute paths in prose", () => {
     );
   });
 
+  it("become links after a route or home path that is none", () => {
+    expect(rewrite("See **/api**(/tmp/routes.ts).")).toBe(
+      "See **/api**([/tmp/routes.ts](</tmp/routes.ts>)).",
+    );
+    expect(rewrite("See ~/notes.md(/home/me/notes.md).")).toBe(
+      "See ~/notes.md([/home/me/notes.md](</home/me/notes.md>)).",
+    );
+  });
+
   it("links drive paths as written, except on a host that cannot open them", () => {
     const markdown = String.raw`See C:\me\.t3\a.png and /home/a/b.ts.`;
     const rewriteFor = (windowsDrivePaths: boolean | undefined) =>
