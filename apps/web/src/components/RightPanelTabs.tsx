@@ -993,6 +993,7 @@ const TAB_SENSOR_OPTIONS = {
   distance: 6,
   touchNone: true,
   ignoreLoneMove: true,
+  commitReleasePosition: true,
   onAttach: () => {},
   onFinish: () => {},
 };
