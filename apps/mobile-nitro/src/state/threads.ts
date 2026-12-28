@@ -409,6 +409,36 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
   "running",
   "waiting",
 ]);
+const ACTIVE_THREAD_STATUSES: ReadonlySet<string> = new Set([
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+type ThreadDetails = Atom.Type<ReturnType<typeof environmentThreadDetails.threadAtom>>;
+
+/** Keeps a queued or restarted send behind the active turn until its permission pick can be saved. */
+function waitForThreadIdle(ref: ThreadRef): Promise<ThreadDetails | null> {
+  const atom = environmentThreadDetails.threadAtom(ref);
+  return new Promise((resolve) => {
+    let finished = false;
+    let unsubscribe = () => {};
+    const check = (thread: ThreadDetails | null) => {
+      if (
+        thread !== null &&
+        thread.projection.runs.some((run) => ACTIVE_THREAD_STATUSES.has(run.status))
+      ) {
+        return;
+      }
+      finished = true;
+      unsubscribe();
+      resolve(thread);
+    };
+    unsubscribe = appAtomRegistry.subscribe(atom, check, { immediate: true });
+    if (finished) unsubscribe();
+  });
+}
 
 /** How many messages are on their way into a thread, before the server has taken them. */
 export const threadSendsInFlightAtom = Atom.family((_key: string) =>
@@ -511,20 +541,31 @@ export function sendMessage(
   const threadMode =
     appAtomRegistry.get(environmentThreadShells.threadShellAtom(input))?.runtimeMode ??
     thread.projection.thread.runtimeMode;
-  const delivered =
-    settings.runtimeMode === undefined || settings.runtimeMode === threadMode
-      ? deliver()
-      : runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, {
-          environmentId: input.environmentId,
-          input: {
-            threadId: input.threadId,
-            runtimeMode: settings.runtimeMode,
-            waitForSession: input.onSent !== undefined,
-          },
-        }).then((saved) => (saved._tag === "Success" ? deliver() : saved));
+  const delivered = (async () => {
+    let mode = settings.runtimeMode;
+    let expectedRuntimeMode = threadMode;
+    if (mode !== undefined && mode !== expectedRuntimeMode && running && dispatchMode !== "steer") {
+      const idleThread = await waitForThreadIdle(input);
+      if (idleThread === null) return null;
+      mode = appAtomRegistry.get(composerSettingsAtom(input)).runtimeMode;
+      expectedRuntimeMode =
+        appAtomRegistry.get(environmentThreadShells.threadShellAtom(input))?.runtimeMode ??
+        idleThread.projection.thread.runtimeMode;
+    }
+    if (mode === undefined || mode === expectedRuntimeMode) return deliver();
+    return runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, {
+      environmentId: input.environmentId,
+      input: {
+        threadId: input.threadId,
+        runtimeMode: mode,
+        expectedRuntimeMode,
+        waitForSession: input.onSent !== undefined,
+      },
+    }).then((saved) => (saved._tag === "Success" ? deliver() : saved));
+  })();
   return delivered
     .then((result) => {
-      if (result._tag === "Success" && pick !== undefined) {
+      if (result !== null && result._tag === "Success" && pick !== undefined) {
         updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
           current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
         );

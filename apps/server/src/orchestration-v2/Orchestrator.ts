@@ -79,6 +79,7 @@ import {
   orchestrationV2RunWorkStartedAt,
   RUN_STOPPED_BY_USER_REASON,
   WORKSPACE_MISSING_ERROR_CODE,
+  RUNTIME_MODE_ACTIVE_TURN_REASON,
   RUNTIME_MODE_CHANGED_ELSEWHERE_REASON,
 } from "@t3tools/contracts/orchestrationV2";
 import { orchestratorMcpQuestionBlocksSend } from "@t3tools/contracts/orchestratorMcp";
@@ -6353,7 +6354,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // handoff (compare-and-set or continuation) ends its own caller's turn on purpose.
       const activeTurnBlocks =
         command.type === "thread.runtime-mode.set"
-          ? "change the runtime mode"
+          ? RUNTIME_MODE_ACTIVE_TURN_REASON
           : command.type === "thread.metadata.update" &&
               command.expectedWorktreePath === undefined &&
               command.continuation === undefined

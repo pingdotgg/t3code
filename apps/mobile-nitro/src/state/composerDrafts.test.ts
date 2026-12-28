@@ -47,6 +47,7 @@ vi.mock("../platform/native.ts", () => ({
           },
           "env:stale~queued-edit~run-3": { text: "Recovered over a deleted mention" },
           "env:typing": { text: "Unsent draft" },
+          "env:cleared": { text: "Saved before the clear" },
           "unread:thread": unreadableDraft,
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
@@ -94,6 +95,9 @@ const {
 
 // Picked before the saved drafts are read, which must not cost the text saved with it.
 setComposerDraftRuntimeModePick("env:typing", "approval-required");
+setComposerDraftRuntimeModePick("env:cleared", "approval-required");
+setComposerDraftText("env:cleared", "Typed and cleared");
+setComposerDraftText("env:cleared", "");
 
 it("sends the renamed thread's record for a chip written before the rename", () => {
   const before = threadContextRecord(ref, "Old title");
@@ -136,6 +140,10 @@ it("returns an edit left open at quit to its thread's composer only when that is
   expect(readComposerDraft("env:stale").text).toBe("Recovered over a deleted mention");
   expect(readComposerDraft("env:typing")).toMatchObject({
     text: "Unsent draft",
+    runtimeModePick: "approval-required",
+  });
+  expect(readComposerDraft("env:cleared")).toMatchObject({
+    text: "",
     runtimeModePick: "approval-required",
   });
   expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");

@@ -1135,6 +1135,27 @@ describe("a permission pick on an existing thread", () => {
     expect(h.told).toEqual(["error"]);
   });
 
+  it("drops a wider pick after a non-run failure arrives during a run", async () => {
+    const h = setup("active-save-failed", at("idle", "approval-required"));
+    h.pick("full-access");
+    h.show(at("running", "approval-required"));
+    await h.saves[0]!.reply(false, "The connection dropped.");
+    expect(h.composer.held).toBeNull();
+    expect(h.told).toEqual(["error"]);
+  });
+
+  it("keeps a wider pick after the server refuses an active-run change", async () => {
+    const h = setup("active-save-refused", at("idle", "approval-required"));
+    h.pick("full-access");
+    h.show(at("running", "approval-required"));
+    await h.saves[0]!.reply(
+      false,
+      "Thread active-save-refused has an active turn. Stop the current turn to change the runtime mode.",
+    );
+    expect(h.composer.held).toBe("full-access");
+    expect(h.told).toEqual(["info"]);
+  });
+
   // Until the list is live, the thread can be stricter than its old copy shows.
   it.each(["approval-required", "full-access"] as const)(
     "is compared with the live thread, now %s, when it is resumed",

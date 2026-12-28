@@ -1,5 +1,8 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { RUNTIME_MODE_CHANGED_ELSEWHERE_REASON } from "@t3tools/contracts/orchestrationV2";
+import {
+  RUNTIME_MODE_ACTIVE_TURN_REASON,
+  RUNTIME_MODE_CHANGED_ELSEWHERE_REASON,
+} from "@t3tools/contracts/orchestrationV2";
 import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -18,6 +21,11 @@ import {
 } from "./runtime.ts";
 
 type PickedThread = Pick<EnvironmentThreadShell, "title" | "handoff" | "runtime" | "runtimeMode">;
+
+// The server refuses a mode change while its provider session is active. Other failures need to
+// be reported even when a run started after the save began.
+const isActiveRunRuntimeModeRefusal = (detail: string) =>
+  detail.includes("has an active turn.") && detail.includes(RUNTIME_MODE_ACTIVE_TURN_REASON);
 
 interface ThreadPick {
   /** The thread's last save, this pick's or an earlier one's, until the server answers it. */
@@ -124,8 +132,11 @@ export function applyRuntimeModePick(input: {
       : (thrownErrorMessage(squashAtomCommandFailure(result), m) ?? m(msg("Try again.")));
     // The thread is stricter than the pick by now, which may not show here yet.
     const changedElsewhere = detail === RUNTIME_MODE_CHANGED_ELSEWHERE_REASON;
-    // Otherwise it was refused for a run this client had not seen yet, and waits for its end.
-    if (changedElsewhere || thread === null || runtimeModeCanChange(thread)) {
+    // An explicit active-run refusal keeps the pick for the next message. Other failures are
+    // reported even if a run started after this save began.
+    const activeRunRefusal =
+      thread !== null && !runtimeModeCanChange(thread) && isActiveRunRuntimeModeRefusal(detail);
+    if (changedElsewhere || thread === null || runtimeModeCanChange(thread) || !activeRunRefusal) {
       // A pick wider than the thread is not kept, as the next message would save it.
       const kept =
         !changedElsewhere &&

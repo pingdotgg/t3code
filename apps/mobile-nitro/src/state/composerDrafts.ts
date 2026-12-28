@@ -130,6 +130,8 @@ let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
+/** Content edits made before the saved drafts have been merged into memory. */
+const contentEditedBeforeLoad = new Set<string>();
 
 function mergeNewChatPicks(
   existing: ComposerDraft["newChatPicks"],
@@ -173,7 +175,10 @@ function load() {
         if (edited === undefined) continue;
         // A permission pick alone says nothing about the text.
         const onlyPicked =
-          "runtimeModePick" in edited && edited.text === "" && edited.records.length === 0;
+          !contentEditedBeforeLoad.has(key) &&
+          "runtimeModePick" in edited &&
+          edited.text === "" &&
+          edited.records.length === 0;
         drafts[key] = onlyPicked
           ? { ...draft, ...edited, text: draft.text, records: draft.records }
           : { runtimeModePick: draft.runtimeModePick, ...edited };
@@ -198,6 +203,7 @@ function load() {
         }
       }
       appAtomRegistry.set(state, { drafts, ready: true });
+      contentEditedBeforeLoad.clear();
     });
   return loading;
 }
@@ -319,7 +325,8 @@ export function setComposerDraftRuntimeModePick(key: string, pick: RuntimeMode |
 }
 
 export function setComposerDraftText(key: string, text: string): void {
-  if (readComposerDraft(key).text === text) return;
+  if (readComposerDraft(key).text === text && appAtomRegistry.get(state).ready) return;
+  if (!appAtomRegistry.get(state).ready) contentEditedBeforeLoad.add(key);
   update(key, (draft) => ({ ...draft, text }));
 }
 
@@ -331,6 +338,7 @@ export function addComposerDraftRecord(key: string, record: ComposerContextRecor
   const { records } = readComposerDraft(key);
   const attached = records.some((existing) => existing.contextId === record.contextId);
   if (!attached && records.length >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
+  if (!appAtomRegistry.get(state).ready) contentEditedBeforeLoad.add(key);
   update(key, (draft) => ({
     ...draft,
     records: attached
