@@ -212,7 +212,9 @@ function readingEnd(text: string, index: number, following?: { text: string; ind
   RUBY_TAGS.test(text);
   if (RUBY_TAGS.lastIndex >= text.length && following)
     return readingEnd(following.text, following.index);
-  const next = text[RUBY_TAGS.lastIndex];
+  const remaining = text.slice(RUBY_TAGS.lastIndex);
+  if (/^<\/summary\s*>/i.test(remaining)) return ")";
+  const next = remaining[0];
   if (next === undefined || /\s/.test(next)) return ")";
   return /[*_~]/.test(next) ? ")\u200B" : ") ";
 }
@@ -517,7 +519,7 @@ export function markdownWithHtml(markdown: string): string {
         summaryOpenChild !== child &&
         start !== undefined
       ) {
-        if (!summaryOpenInLink)
+        if (!summaryOpenInLink && !inTableCell)
           summaryEdits.push(
             ...summaryPaddingEdits(
               source.slice(summaryOpenEnd, start + closingSummary.index),

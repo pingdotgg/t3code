@@ -5,6 +5,7 @@ import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import {
   markdownForNativeParsing,
   markdownForNativeRendering,
+  markdownWithHtml,
   markdownWithInlineFileLinks,
 } from "./markdownDocument";
 const render = (markdown: string) =>
@@ -96,4 +97,22 @@ describe("ruby annotations inside emphasis", () => {
   ])("keep the closing delimiter able to close: %s", (markdown, expected) => {
     expect(render(markdown)).toBe(expected);
   });
+});
+
+it("keeps authored summary padding in table cells", () => {
+  expect(markdownWithHtml("| Column |\n| --- |\n| <summary> title </summary> |")).toBe(
+    "| Column |\n| --- |\n| &#10;** title **&#10; |",
+  );
+});
+
+it("does not add a ruby separator before a closing summary", () => {
+  const ruby = "<ruby>茶<rt>ちゃ</rt></ruby>";
+  const summary = markdownWithHtml(`Before <summary>${ruby}</summary> after`);
+  expect(summary).toContain("**茶 (ちゃ)**");
+  expect(summary).not.toContain("**茶 (ちゃ) **");
+
+  const laterInlineContent = markdownWithHtml(
+    `Before <summary>${ruby}<span>after</span></summary> after`,
+  );
+  expect(laterInlineContent).toContain("**茶 (ちゃ) after**");
 });
