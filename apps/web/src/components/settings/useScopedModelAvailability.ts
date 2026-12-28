@@ -35,6 +35,12 @@ export function useScopedModelMixed(key: ScopedModelKey): boolean {
   );
 }
 
+// A mixed switch clears every override. A model can differ even when every switch is on.
+export function modelOverrideSwitch(targets: readonly ScopedSettingsTarget[], key: ScopedModelKey) {
+  const checked = targets.some(({ settings }) => settings[key] !== null);
+  return { checked, mixed: checked && targets.some(({ settings }) => settings[key] === null) };
+}
+
 export function readScopedModelSource(target: ScopedSettingsTarget): ScopedModelSource {
   return {
     projectId: target.projectId,

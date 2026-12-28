@@ -41,8 +41,7 @@ function subscriptionEmail({ auth }: ServerProvider, sameSlot: boolean) {
     auth.status !== "authenticated" ||
     (!auth.subscriptionAccount && !sameSlot) ||
     auth.endpoint ||
-    auth.endpointUnknown ||
-    !auth.workspaceId?.trim()
+    auth.endpointUnknown
   )
     return undefined;
   return auth.email?.trim().toLowerCase() || undefined;
@@ -58,8 +57,10 @@ function sameAccount(a: ServerProvider, b: ServerProvider) {
   const sameSlot = sameId && a.auth.type === b.auth.type;
   const email = subscriptionEmail(a, sameSlot);
   const other = subscriptionEmail(b, sameSlot);
-  if (!email && !other) return sameId;
-  return email === other && a.auth.workspaceId === b.auth.workspaceId;
+  if (email !== other) return false;
+  // A missing workspace can preserve an existing ID but cannot establish a new mapping.
+  if (!email || !a.auth.workspaceId || !b.auth.workspaceId) return sameId;
+  return a.auth.workspaceId === b.auth.workspaceId;
 }
 
 // Settings and provider snapshots can arrive separately when an ID changes drivers.
@@ -132,12 +133,13 @@ export function scopedModelSelectionsAreMixed<T extends ScopedModelTarget>(
   selection: (target: T) => ModelSelection | null,
   textGeneration = false,
 ): boolean {
-  const first = targets[0];
-  if (!first) return false;
-  const value = selection(first);
-  return targets.some(
-    (to) =>
-      to !== first && !sameScopedModelSelection(value, first, selection(to), to, textGeneration),
+  // A missing catalog can only compare IDs. It must not hide a conflict between two loaded ones.
+  return targets.some((from, i) =>
+    targets.some(
+      (to, j) =>
+        j > i &&
+        !sameScopedModelSelection(selection(from), from, selection(to), to, textGeneration),
+    ),
   );
 }
 

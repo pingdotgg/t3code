@@ -237,9 +237,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
 
     // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
     // An externally provided login need not belong to that organization.
+    const externalLogin = Boolean(processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim());
     const readOrganizationId = usageAccess.pipe(
       Effect.flatMap((allowed) =>
-        allowed && !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim()
+        allowed && !externalLogin
           ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath)
           : Effect.undefined,
       ),
@@ -322,7 +323,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               (version) =>
                 usageAccess.pipe(
                   Effect.flatMap((allowed) =>
-                    allowed
+                    allowed && !externalLogin
                       ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
                       : Effect.undefined,
                   ),
@@ -363,7 +364,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         return makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
       }
       const capabilities = probed.success;
-      const usesSavedOAuth = Boolean(capabilities.subscriptionType) && !capabilities.apiKeySource;
+      const usesSavedOAuth =
+        Boolean(capabilities.subscriptionType) && !capabilities.apiKeySource && !externalLogin;
       const workspaceId = usesSavedOAuth ? yield* readOrganizationId : undefined;
       const auth =
         capabilities.email || workspaceId

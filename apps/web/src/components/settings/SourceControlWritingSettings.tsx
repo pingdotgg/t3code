@@ -20,6 +20,7 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 import {
+  modelOverrideSwitch,
   separateModelSeed,
   useScopedModelDisabledReason,
   useScopedModelMixed,
@@ -151,7 +152,7 @@ export function SourceControlWritingSettingsSection() {
     settings,
     projectEffectiveTextGenerationProviders,
   );
-  const usesDedicatedModel = settings.sourceControlWriterModelSelection !== null;
+  const writerSwitch = modelOverrideSwitch(targets, "sourceControlWriterModelSelection");
   const activeSelection = resolveAppModelSelectionState(
     {
       ...settings,
@@ -180,7 +181,7 @@ export function SourceControlWritingSettingsSection() {
   const writerInstanceEntry = writerEntries.find(
     (entry) => entry.instanceId === activeSelection.instanceId,
   );
-  const usesReviewGuideModel = settings.reviewGuideModelSelection !== null;
+  const guideSwitch = modelOverrideSwitch(targets, "reviewGuideModelSelection");
   // Resolve against agents this project can use, so the fallback never lands on one it turned off.
   const projectAgentProviders = reviewGuideProviders.filter((provider) =>
     instanceEntries.some(
@@ -367,7 +368,7 @@ export function SourceControlWritingSettingsSection() {
                 </span>
               ) : (
                 <div className="flex flex-wrap items-center justify-end gap-2">
-                  {(usesReviewGuideModel || mixedReviewGuideModel) && canEnableReviewGuideModel ? (
+                  {guideSwitch.checked && canEnableReviewGuideModel ? (
                     <ProviderModelPicker
                       environmentId={environmentId}
                       activeInstanceId={reviewGuideSelection.instanceId}
@@ -399,7 +400,7 @@ export function SourceControlWritingSettingsSection() {
                       }}
                     />
                   ) : null}
-                  {usesReviewGuideModel &&
+                  {guideSwitch.checked &&
                   canEnableReviewGuideModel &&
                   !mixedReviewGuideModel &&
                   reviewGuideInstanceEntry ? (
@@ -423,9 +424,8 @@ export function SourceControlWritingSettingsSection() {
                     />
                   ) : null}
                   <Switch
-                    mixed={mixedReviewGuideModel}
-                    checked={mixedReviewGuideModel ? false : usesReviewGuideModel}
-                    disabled={!usesReviewGuideModel && !canEnableReviewGuideModel}
+                    {...guideSwitch}
+                    disabled={!guideSwitch.checked && !canEnableReviewGuideModel}
                     onCheckedChange={(checked) => {
                       if (!checked) {
                         updateSettings({ reviewGuideModelSelection: null });
@@ -564,12 +564,12 @@ export function SourceControlWritingSettingsSection() {
               </span>
             ) : (
               <div className="flex flex-wrap items-center justify-end gap-2">
-                {(usesDedicatedModel || mixedWriterModel) && !canEnableDedicatedModel ? (
+                {writerSwitch.checked && !canEnableDedicatedModel ? (
                   <span className="text-sm text-muted-foreground">
                     <T>No text generation providers available.</T>
                   </span>
                 ) : null}
-                {(usesDedicatedModel || mixedWriterModel) && canEnableDedicatedModel ? (
+                {writerSwitch.checked && canEnableDedicatedModel ? (
                   <ProviderModelPicker
                     environmentId={environmentId}
                     activeInstanceId={activeSelection.instanceId}
@@ -611,7 +611,7 @@ export function SourceControlWritingSettingsSection() {
                     }}
                   />
                 ) : null}
-                {usesDedicatedModel &&
+                {writerSwitch.checked &&
                 canEnableDedicatedModel &&
                 !mixedWriterModel &&
                 writerInstanceEntry ? (
@@ -635,9 +635,8 @@ export function SourceControlWritingSettingsSection() {
                   />
                 ) : null}
                 <Switch
-                  mixed={mixedWriterModel}
-                  checked={mixedWriterModel ? false : usesDedicatedModel}
-                  disabled={(mixedWriterModel || !usesDedicatedModel) && !canEnableDedicatedModel}
+                  {...writerSwitch}
+                  disabled={!writerSwitch.checked && !canEnableDedicatedModel}
                   onCheckedChange={(checked) => {
                     if (!checked) {
                       updateSettings({ sourceControlWriterModelSelection: null });

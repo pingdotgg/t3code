@@ -146,6 +146,7 @@ import {
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import {
+  modelOverrideSwitch,
   separateModelSeed,
   useScopedModelDisabledReason,
   useScopedModelMixed,
@@ -602,7 +603,7 @@ function CleanupModelRow() {
   const textGenerationProviders = targets.providers;
   const instanceEntries = targets.entries;
   const hasProvider = instanceEntries.some((entry) => entry.enabled && entry.isAvailable);
-  const dedicated = settings.speechPostProcessingModelSelection !== null;
+  const cleanupSwitch = modelOverrideSwitch(scopeTargets, "speechPostProcessingModelSelection");
   const selection = resolveAppModelSelectionState(
     {
       ...settings,
@@ -625,7 +626,6 @@ function CleanupModelRow() {
     settings,
   );
   const mixedCleanupModel = useScopedModelMixed("speechPostProcessingModelSelection");
-  const showPicker = dedicated || mixedCleanupModel;
   const setModel = (next: ReturnType<typeof createModelSelection>) => {
     const reason = modelDisabledReason(next.instanceId, next.model);
     if (reason) {
@@ -653,12 +653,12 @@ function CleanupModelRow() {
           </span>
         ) : (
           <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:justify-end">
-            {showPicker && (!hasProvider || !instanceEntry) ? (
+            {cleanupSwitch.checked && (!hasProvider || !instanceEntry) ? (
               <span className="text-sm text-muted-foreground">
                 <T>No text generation providers available.</T>
               </span>
             ) : null}
-            {showPicker && hasProvider && instanceEntry ? (
+            {cleanupSwitch.checked && hasProvider && instanceEntry ? (
               <>
                 <ProviderModelPicker
                   environmentId={environment?.environmentId ?? null}
@@ -693,9 +693,8 @@ function CleanupModelRow() {
               </>
             ) : null}
             <Switch
-              mixed={mixedCleanupModel}
-              checked={dedicated && !mixedCleanupModel}
-              disabled={!dedicated && !hasProvider}
+              {...cleanupSwitch}
+              disabled={!cleanupSwitch.checked && !hasProvider}
               onCheckedChange={(checked) =>
                 updateSettings({
                   speechPostProcessingModelSelection: checked

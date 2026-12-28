@@ -1088,6 +1088,9 @@ describe("model selections across environments", () => {
     expect(mixed(laptopChoice, server(onServer))).toBe(false);
     expect(mixed(server(onServer), laptopChoice)).toBe(false);
     expect(mixed(laptopChoice, server(selection))).toBe(true);
+    expect(mixed(modelTarget([], selection), laptopChoice, server(selection))).toBe(true);
+    const noWorkspace = { ...local, auth: { ...local.auth, workspaceId: undefined } };
+    expect(mixed(laptopChoice, modelTarget([noWorkspace], selection))).toBe(false);
     const high = { ...onServer, options: [{ id: "reasoningEffort", value: "high" }] };
     expect(mixed(laptopChoice, server(high))).toBe(true);
   });
