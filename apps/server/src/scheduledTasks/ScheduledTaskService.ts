@@ -1638,13 +1638,16 @@ export const layer = Layer.effect(
           return { task: active, threadId: null, dispatchFailed: false };
         }
         // A used one-time task is due again only to prepare its failed run's workspace once
-        // more. The run already holds the prompt, so this never launches or sends another;
-        // the orchestrator refuses the retry when the thread's own Retry got there first.
+        // more, never to launch or send: the run already holds the prompt. Decided from the
+        // row as read, so losing the claim below (the thread's own Retry won) launches nothing.
+        // A Run now that failed before the task's time left its occurrence unused.
         if (
           trigger === "scheduled" &&
           pendingMessageId !== null &&
           active.schedule.type === "once" &&
-          active.lastRunStatus === "failed"
+          active.lastRunStatus === "failed" &&
+          active.lastRunAt !== null &&
+          Date.parse(active.lastRunAt) >= Date.parse(active.schedule.runAt)
         ) {
           const [retry] = yield* sql<{
             readonly threadId: ThreadId;
@@ -1660,42 +1663,37 @@ export const layer = Layer.effect(
               taskError("Could not start schedule task retry.", { taskId: active.id, cause }),
             ),
           );
-          if (retry !== undefined) {
-            const retried = yield* threadManagement
-              .getThreadRecords(retry.threadId, ["messages"], { messageIds: [pendingMessageId] })
-              .pipe(
-                Effect.flatMap(({ messages }) => {
-                  const runId = messages.find((message) => message.id === pendingMessageId)?.runId;
-                  return runId == null
-                    ? Effect.succeed(false)
-                    : threadLaunch
-                        .retryPreparation({
-                          commandId: CommandId.make(
-                            `scheduled-task-retry:${active.id}:${startedAtIso}`,
-                          ),
-                          threadId: retry.threadId,
-                          runId,
-                        })
-                        .pipe(Effect.as(true));
-                }),
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("Could not retry scheduled task workspace preparation", {
-                    taskId: active.id,
-                    cause,
-                  }).pipe(Effect.as(false)),
-                ),
-              );
-            // A refused retry leaves the failure as it was recorded, with nothing left to
-            // wait for; a started one is followed like the first attempt.
-            if (retried) {
-              yield* watchRunOutcome(
-                active.id,
-                retry.startedAtIso,
-                retry.threadId,
-                pendingMessageId,
-              );
-            } else {
-              yield* sql`
+          if (retry === undefined) return { task: active, threadId: null, dispatchFailed: false };
+          const retried = yield* threadManagement
+            .getThreadRecords(retry.threadId, ["messages"], { messageIds: [pendingMessageId] })
+            .pipe(
+              Effect.flatMap(({ messages }) => {
+                const runId = messages.find((message) => message.id === pendingMessageId)?.runId;
+                return runId == null
+                  ? Effect.succeed(false)
+                  : threadLaunch
+                      .retryPreparation({
+                        commandId: CommandId.make(
+                          `scheduled-task-retry:${active.id}:${startedAtIso}`,
+                        ),
+                        threadId: retry.threadId,
+                        runId,
+                      })
+                      .pipe(Effect.as(true));
+              }),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not retry scheduled task workspace preparation", {
+                  taskId: active.id,
+                  cause,
+                }).pipe(Effect.as(false)),
+              ),
+            );
+          // A refused retry leaves the failure as it was recorded, with nothing left to
+          // wait for; a started one is followed like the first attempt.
+          if (retried) {
+            yield* watchRunOutcome(active.id, retry.startedAtIso, retry.threadId, pendingMessageId);
+          } else {
+            yield* sql`
                 UPDATE scheduled_tasks
                 SET last_run_status = 'failed', last_run_error = ${active.lastRunError},
                     pending_outcome_thread_id = NULL, pending_outcome_message_id = NULL
@@ -1703,14 +1701,13 @@ export const layer = Layer.effect(
                   AND pending_outcome_message_id = ${pendingMessageId}
                   AND last_run_status = 'succeeded' AND next_run_at IS NULL
               `.pipe(
-                Effect.mapError((cause) =>
-                  taskError("Could not record schedule task retry.", { taskId: active.id, cause }),
-                ),
-              );
-            }
-            yield* notifyChanged;
-            return { task: active, threadId: null, dispatchFailed: false };
+              Effect.mapError((cause) =>
+                taskError("Could not record schedule task retry.", { taskId: active.id, cause }),
+              ),
+            );
           }
+          yield* notifyChanged;
+          return { task: active, threadId: null, dispatchFailed: false };
         }
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
