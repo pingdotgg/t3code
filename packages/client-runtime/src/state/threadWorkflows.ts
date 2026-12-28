@@ -325,14 +325,6 @@ export function canForkFromRun(run: Pick<Run, "status">): boolean {
   return FORKABLE_RUN_STATUSES.has(run.status);
 }
 
-export function canRenderForkButton(input: {
-  readonly canOperate: boolean;
-  readonly canFork?: boolean;
-  readonly runId: Run["id"] | null;
-}): boolean {
-  return input.canOperate && input.canFork !== false && input.runId !== null;
-}
-
 export function canForkProjectedAssistantItem(input: {
   readonly projectedItem: Projection["visibleTurnItems"][number];
   readonly capabilities?: OrchestrationV2ProviderCapabilities | undefined;

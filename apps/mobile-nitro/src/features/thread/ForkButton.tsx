@@ -1,11 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveV2ItemSupport } from "@t3tools/client-runtime/state/item-support";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  canForkProjectedAssistantItem,
-  canRenderForkButton,
-} from "@t3tools/client-runtime/state/thread-workflows";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
@@ -17,7 +13,6 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -63,20 +58,8 @@ export const ForkButton = memo(function ForkButton(props: {
   /** Precomputed from the current thread's projection to avoid per-row threadAtom subscriptions. */
   readonly canFork?: boolean | undefined;
 }) {
-  const canOperate = useEnvironmentScope(
-    props.threadRef.environmentId,
-    AuthOrchestrationOperateScope,
-  );
-  if (
-    !canRenderForkButton({
-      canOperate,
-      canFork: props.canFork,
-      runId: props.projectedItem.item.runId,
-    })
-  ) {
-    return null;
-  }
   if (props.canFork !== undefined) {
+    if (!props.canFork || props.projectedItem.item.runId === null) return null;
     return <ForkButtonAction threadRef={props.threadRef} projectedItem={props.projectedItem} />;
   }
   return <SubscribedForkButton threadRef={props.threadRef} projectedItem={props.projectedItem} />;

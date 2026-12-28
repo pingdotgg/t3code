@@ -660,6 +660,7 @@ describe("ThreadFeed previews", () => {
             >[0]["contentInsetEndAdjustment"],
             anchorMessageId: null,
             keyboardOffset: 0,
+            canFork: true,
           }),
         ),
       );

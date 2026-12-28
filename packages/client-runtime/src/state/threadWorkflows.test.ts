@@ -4,7 +4,6 @@ import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchest
 
 import {
   canForkProjectedAssistantItem,
-  canRenderForkButton,
   deriveThreadQueueWorkflowState,
   resolveLatestMergeBackRun,
   queuedRunMoves,
@@ -481,20 +480,6 @@ describe("thread workflows", () => {
         } as never,
       }),
     ).toBe(false);
-  });
-
-  it("hides readable responses when orchestration operation scope is absent", () => {
-    const runId = RunId.make("run-fork");
-
-    expect(canRenderForkButton({ canOperate: false, canFork: true, runId })).toBe(false);
-  });
-
-  it("preserves capability and run-id checks for the fork button", () => {
-    const runId = RunId.make("run-fork");
-
-    expect(canRenderForkButton({ canOperate: true, canFork: true, runId })).toBe(true);
-    expect(canRenderForkButton({ canOperate: true, canFork: false, runId })).toBe(false);
-    expect(canRenderForkButton({ canOperate: true, canFork: true, runId: null })).toBe(false);
   });
 
   it("merges the newest provider-finished run while checkpoint capture is pending", () => {

@@ -741,10 +741,11 @@ function ThreadDetailBody(
   });
   const unsnoozeThread = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
   const unsettleThread = useAtomCommand(threadEnvironment.unsettle, { reportFailure: false });
-  const canTriageThread = !useEnvironmentScopeDenied(
+  const operateDenied = useEnvironmentScopeDenied(
     props.environmentId,
     AuthOrchestrationOperateScope,
   );
+  const canTriageThread = !operateDenied;
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const latestRun = props.selectedThread.latestRun;
   useFocusEffect(useCallback(() => reviewPrompt.threadShown(latestRun), [latestRun]));
@@ -1902,6 +1903,7 @@ function ThreadDetailBody(
     onIsAtEndChange: setIsAtEnd,
     skills: selectedProviderSkills,
     canCiteInThread,
+    canFork: !operateDenied,
     onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : undefined,
     onAttachPreviewFile:
       props.canOperateThread &&
