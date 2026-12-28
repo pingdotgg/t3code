@@ -526,6 +526,10 @@ func handle(_ line: String) async {
       onMain { launcher.acked(id: utteranceId, rev: rev) }
     }
     answer([:])
+  case "cursor":
+    let prefs = CursorPrefs(style: request["style"] as? String, color: request["color"] as? String)
+    onMain { cursorEngine.setLook(prefs) }
+    answer([:])
   default:
     reply(["id": id, "ok": false, "error": "unknown-op"])
   }

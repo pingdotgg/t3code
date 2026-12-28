@@ -758,6 +758,22 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "tandem-cursor-style",
+    title: msg("Cursor style"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [msg("tandem cursor pointer style named orb reticle lens look agent mouse")],
+  },
+  {
+    id: "tandem-cursor-color",
+    title: msg("Cursor color"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [msg("tandem cursor pointer color accent swatch custom")],
+  },
+  {
     id: "desktop-control-realtime-voice",
     title: msg("Real-time voice (experimental)"),
     to: "/settings/labs",

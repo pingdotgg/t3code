@@ -24,6 +24,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { TandemCursorSections } from "./TandemCursorSections.tsx";
 
 interface LabsEnvironment {
   readonly environmentId: EnvironmentId;
@@ -224,6 +225,15 @@ export function LabsScreen() {
           ))}
         </GroupedSection>
       )}
+      {tandemOn.map((entry) => (
+        <TandemCursorSections
+          key={`tandem-cursor-${entry.environmentId}`}
+          environmentId={entry.environmentId}
+          label={entry.label}
+          config={entry.config}
+          onUpdate={updateSettings}
+        />
+      ))}
       {desktopControl.length === 0 ? null : (
         <GroupedSection
           key="tandem-answer-on-screen"

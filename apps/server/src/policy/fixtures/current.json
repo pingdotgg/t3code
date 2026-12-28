@@ -146,6 +146,8 @@
     "studioEnabled": { "value": false, "locked": true },
     "tandemMemory": { "value": "", "locked": true },
     "tandemAnswerOnScreen": { "value": true, "locked": true },
+    "tandemCursorColor": { "value": "#6366f1", "locked": true },
+    "tandemCursorStyle": { "value": "named", "locked": true },
     "tandemMemoryEnabled": { "value": true, "locked": true },
     "teamRelayGoogleClientId": { "value": "", "locked": true },
     "teamRelayTruSphereUrl": { "value": "", "locked": true },

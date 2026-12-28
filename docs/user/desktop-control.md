@@ -28,6 +28,17 @@ The pill stays open until you close it, showing what the agent is doing. Drag it
 
 With a click finder set up, agents can click things by name, such as "the Send button in Slack", instead of guessing where to click from a screenshot. It is faster and more accurate on big or crowded screens. In **Settings → Labs → Tandem**, enter the **Click finder URL** and **Click finder key** your admin gave you. Without them, agents still click by looking at screenshots.
 
+## Choose how the agent's cursor looks
+
+In **Settings → Labs → Tandem**, pick a **Cursor style** and a **Cursor color**. The cards show each style in your chosen color.
+
+- **Named pointer** (the default): an arrow with a small "Tandem" tag, so you can always tell it from your own pointer.
+- **Glass orb**: a small glass marble.
+- **Precision reticle**: a see-through ring, so you can see exactly what it's about to click.
+- **Orb lens**: glides as an orb and clears into a ring when it stops over something or clicks.
+
+Choose one of six colors, or the dashed circle for any color you like. The change shows up on your Mac within moments; if an agent is in the middle of a step, it shows once that step is done. The cursor follows your Mac's light or dark mode, and with **Reduce motion** turned on in System Settings it stays still between moves.
+
 ## Answers on screen
 
 The reply under the pill is small and easy to miss. With **Settings → Labs → Tandem → Answers on screen** on (the default), when you ask about something on your screen, such as "what's this thread doing?", the agent writes the answer on a glass card right beside it, without covering what you're reading, and the pill shows just a short title. Short answers to general questions stay under the pill.

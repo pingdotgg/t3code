@@ -1,5 +1,10 @@
 import { ReadAloudPreference } from "./readAloud.ts";
-import { TANDEM_MEMORY_DEFAULT } from "./desktopControl.ts";
+import {
+  TANDEM_CURSOR_DEFAULT_COLOR,
+  TANDEM_MEMORY_DEFAULT,
+  TandemCursorColor,
+  TandemCursorStyle,
+} from "./desktopControl.ts";
 import { WorkspaceProfile } from "./workspaceProfile.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
@@ -1704,6 +1709,11 @@ export const ServerSettings = Schema.Struct({
   tandemMemoryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Pill answers about something on screen are also drawn beside it. */
   tandemAnswerOnScreen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** How the agent's cursor looks on this Mac; the helper derives every shade from the colour. */
+  tandemCursorStyle: TandemCursorStyle.pipe(Schema.withDecodingDefault(Effect.succeed("named"))),
+  tandemCursorColor: TandemCursorColor.pipe(
+    Schema.withDecodingDefault(Effect.succeed(TANDEM_CURSOR_DEFAULT_COLOR)),
+  ),
   /** Markdown that agents read at their first look each turn; see TANDEM_MEMORY_DEFAULT. */
   tandemMemory: Schema.String.pipe(
     Schema.withDecodingDefault(Effect.succeed(TANDEM_MEMORY_DEFAULT)),
@@ -2583,6 +2593,8 @@ export const ServerSettingsPatch = Schema.Struct({
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
   tandemMemoryEnabled: Schema.optionalKey(Schema.Boolean),
   tandemAnswerOnScreen: Schema.optionalKey(Schema.Boolean),
+  tandemCursorStyle: Schema.optionalKey(TandemCursorStyle),
+  tandemCursorColor: Schema.optionalKey(TandemCursorColor),
   tandemMemory: Schema.optionalKey(Schema.String),
   desktopControlActorModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   desktopControlPlannerModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
