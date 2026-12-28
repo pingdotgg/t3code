@@ -4,8 +4,20 @@ import {
   deriveAuthClientMetadata,
   isDirectRouteRequest,
   isTailscalePeerRequest,
+  loopbackBindAddress,
   resolveSessionCookieName,
 } from "./utils.ts";
+
+it.each([
+  ["127.0.0.2", "127.0.0.2"],
+  ["[::1]", "::1"],
+  ["::ffff:127.0.0.1", "::ffff:127.0.0.1"],
+  ["::ffff:192.168.1.1", undefined],
+  ["127.0.0.1e0", undefined],
+  ["", undefined],
+])("binds %s to loopback only as %s", (host, address) => {
+  expect(loopbackBindAddress(host)).toBe(address);
+});
 
 describe("deriveAuthClientMetadata", () => {
   it("records the forwarded client address of a request proxied by Tailscale Serve", () => {

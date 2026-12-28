@@ -1,11 +1,7 @@
-import * as NodeNet from "node:net";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 
-const isLoopbackHost = (hostname: string): boolean => {
-  const host = hostname.startsWith("[") ? hostname.slice(1, -1) : hostname;
-  if (host === "localhost" || host.endsWith(".localhost")) return true;
-  if (NodeNet.isIPv4(host)) return host.startsWith("127.");
-  return host === "::1";
-};
+const isLoopbackHost = (hostname: string): boolean =>
+  hostname.endsWith(".localhost") || isLocalLoopbackHost(hostname);
 
 /**
  * Where T3 may send an upstream credential: HTTPS anywhere, plain HTTP only to this machine.
