@@ -7113,6 +7113,7 @@ function applyClaudeTaskTool(
   const status = claudeTaskStatus(nativeStatus) ?? task.status;
   const description = claudeTaskRawString(input, "description") ?? task.description;
   const activeForm = claudeTaskRawString(input, "activeForm");
+  const owner = claudeTaskRawString(input, "owner");
   const blocks = [
     ...task.blocks,
     ...claudeTaskStringArray(input, "addBlocks").filter((block) => !task.blocks.includes(block)),
@@ -7141,6 +7142,7 @@ function applyClaudeTaskTool(
     blocks,
     blockedBy,
     ...(activeForm === undefined ? {} : { activeForm }),
+    ...(owner === undefined ? {} : { owner }),
     ...(metadata === undefined ? {} : { metadata }),
   };
   if (NodeUtil.isDeepStrictEqual(task, next)) return undefined;
@@ -7242,6 +7244,7 @@ const adoptClaudeSessionTaskList = Effect.fnUntraced(
 
 function claudeNativeTaskList(
   plan: Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>,
+  existing?: ClaudeTaskList,
 ): ClaudeTaskList {
   const tasks = new Map<string, ClaudeTask>();
   for (const step of plan.steps) {
@@ -7250,12 +7253,15 @@ function claudeNativeTaskList(
     if (!step.id.startsWith("task-")) continue;
     const id = step.id.slice("task-".length);
     if (id.length === 0) continue;
+    const previous = existing?.get(id);
     tasks.set(id, {
+      ...(previous ?? {
+        description: "",
+        blocks: [],
+        blockedBy: [],
+      }),
       text: step.text,
       status: step.status,
-      description: "",
-      blocks: [],
-      blockedBy: [],
     });
   }
   return tasks;
@@ -7279,14 +7285,34 @@ const writeClaudeTaskList = Effect.fnUntraced(function* (input: {
     `${path.basename(directory)}.t3-rollback-backup`,
   );
   const hadDirectory = yield* fileSystem.exists(directory);
+  let originalMoved = false;
+  let replacementFinished = false;
+  const restoreOriginal = Effect.uninterruptible(
+    fileSystem
+      .remove(directory, { recursive: true, force: true })
+      .pipe(Effect.andThen(hadDirectory ? fileSystem.rename(backup, directory) : Effect.void)),
+  );
+  const restoreOriginalAfterFailure = restoreOriginal.pipe(
+    Effect.tap(() => Effect.sync(() => (originalMoved = false))),
+  );
+  yield* Effect.addFinalizer(() => {
+    if (!originalMoved || replacementFinished) return Effect.void;
+    return restoreOriginal.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Claude task list restore after rollback interruption failed", {
+          directory,
+          cause,
+        }),
+      ),
+    );
+  });
   yield* fileSystem.remove(backup, { recursive: true, force: true });
-  if (hadDirectory) yield* fileSystem.rename(directory, backup);
-
-  const restore = fileSystem
-    .remove(directory, { recursive: true, force: true })
-    .pipe(Effect.andThen(hadDirectory ? fileSystem.rename(backup, directory) : Effect.void));
+  if (hadDirectory) {
+    yield* Effect.uninterruptible(fileSystem.rename(directory, backup));
+    originalMoved = true;
+  }
   yield* Effect.gen(function* () {
-    yield* fileSystem.makeDirectory(directory, { recursive: true });
+    if (input.tasks.size > 0) yield* fileSystem.makeDirectory(directory, { recursive: true });
     yield* Effect.forEach([...input.tasks], ([id, task]) =>
       fileSystem.writeFileString(
         path.join(directory, `${id}.json`),
@@ -7305,7 +7331,7 @@ const writeClaudeTaskList = Effect.fnUntraced(function* (input: {
     );
   }).pipe(
     Effect.catchCause((cause) =>
-      restore.pipe(
+      restoreOriginalAfterFailure.pipe(
         Effect.catchCause((restoreCause) =>
           Effect.logWarning("Claude task list restore after rollback write failed", {
             directory,
@@ -7316,6 +7342,7 @@ const writeClaudeTaskList = Effect.fnUntraced(function* (input: {
       ),
     ),
   );
+  replacementFinished = true;
   yield* fileSystem.remove(backup, { recursive: true, force: true }).pipe(Effect.ignore);
 });
 
@@ -8045,10 +8072,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const nativePlan = plans.findLast((plan) =>
             plan.steps.some((step) => step.id.startsWith("task-")),
           );
+          const cachedTaskList =
+            nativePlan === undefined ? undefined : nativeTaskListsByPlanId.get(nativePlan.id);
+          const persistedTaskList =
+            nativePlan === undefined
+              ? undefined
+              : yield* readClaudeTaskList({
+                  environment: adapterOptions.environment,
+                  cwd: input.runtimePolicy.cwd,
+                  threadId: input.providerThread.appThreadId,
+                }).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                );
           const taskList =
             nativePlan === undefined
               ? new Map<string, ClaudeTask>()
-              : (nativeTaskListsByPlanId.get(nativePlan.id) ?? claudeNativeTaskList(nativePlan));
+              : claudeNativeTaskList(nativePlan, cachedTaskList ?? persistedTaskList);
           yield* writeClaudeTaskList({
             environment: adapterOptions.environment,
             cwd: input.runtimePolicy.cwd,
@@ -8061,9 +8101,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const nativeThreadId = resolveAdoptedNativeThreadId(
             yield* getNativeThreadId(input.providerThread),
           );
-          yield* Ref.update(taskListsByNativeThread, (current) =>
-            new Map(current).set(nativeThreadId, taskList),
-          );
+          yield* Ref.update(taskListsByNativeThread, (current) => {
+            const updated = new Map(current);
+            if (taskList.size === 0) updated.delete(nativeThreadId);
+            else updated.set(nativeThreadId, taskList);
+            return updated;
+          });
           yield* rememberRestoredTaskLists(plans);
         });
         const providerRetries = yield* Ref.make(
@@ -20370,10 +20413,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ),
           ),
           commitRollback: Effect.fn("ClaudeAdapter.commitRollback")(function* (commitInput) {
-            yield* commitRestoredTaskLists({
-              ...commitInput,
-              runtimePolicy: input.runtimePolicy,
-            }).pipe(
+            yield* Effect.scoped(
+              commitRestoredTaskLists({
+                ...commitInput,
+                runtimePolicy: input.runtimePolicy,
+              }),
+            ).pipe(
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterProtocolError({

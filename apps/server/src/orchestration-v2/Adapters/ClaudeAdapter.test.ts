@@ -8956,6 +8956,77 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps an owner-only TaskUpdate in the rollback task cache", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const configDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-claude-rollback-task-owner-",
+      });
+      const environment = {
+        CLAUDE_CONFIG_DIR: path.relative(CLAUDE_TEST_RUNTIME_POLICY.cwd ?? ".", configDir),
+      };
+      const h = yield* makeClaudeHarness({ environment });
+      const tasksDir = path.join(configDir, "tasks", h.threadId);
+      yield* fs.makeDirectory(tasksDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(tasksDir, "1.json"),
+        JSON.stringify({
+          id: "1",
+          subject: "Boundary task",
+          status: "pending",
+          description: "Keep this description.",
+          blocks: ["2"],
+          blockedBy: ["0"],
+          owner: "alice",
+          metadata: { keep: "yes" },
+        }),
+      );
+
+      yield* h.startTurn("Change only the owner.");
+      yield* emitTaskCall(h, {
+        name: "TaskUpdate",
+        input: { taskId: "1", owner: "bob" },
+        output: { success: true, taskId: "1", updatedFields: ["owner"] },
+      });
+      yield* h.finishTurn();
+      const plan = h.harness
+        .eventsOf("plan.updated")
+        .flatMap((event) => (event.plan.kind === "todo_list" ? [event.plan] : []))
+        .at(-1)!;
+      const turn = h.lastProviderTurn();
+      const rolledBack = yield* h.runtime.rollbackThread({
+        providerThread: h.lastProviderThread(),
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("cp-owner-only-rollback"),
+          appRunOrdinal: 0,
+        },
+        providerThreadTurns: [turn],
+        restoredTaskLists: [plan],
+      });
+      yield* h.runtime.commitRollback!({
+        providerThread: rolledBack.providerThread,
+        restoredTaskLists: [plan],
+      });
+
+      const restored = JSON.parse(yield* fs.readFileString(path.join(tasksDir, "1.json"))) as {
+        readonly owner?: string;
+      };
+      assert.equal(restored.owner, "bob");
+
+      const fresh = yield* makeClaudeHarness({ environment, threadId: h.threadId });
+      yield* fresh.runtime.commitRollback!({
+        providerThread: rolledBack.providerThread,
+        restoredTaskLists: [plan],
+      });
+      const afterRestart = JSON.parse(yield* fs.readFileString(path.join(tasksDir, "1.json"))) as {
+        readonly owner?: string;
+      };
+      assert.equal(afterRestart.owner, "bob");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("clears native task state when rollback restores no task list", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -8994,6 +9065,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         providerThread: rolledBack.providerThread,
         restoredTaskLists: [],
       });
+      assert.isFalse(yield* fs.exists(path.join(configDir, "tasks", h.threadId)));
 
       const beforeNextTurn = plans(h).length;
       yield* h.startTurn("Create kept task.", { providerThread: rolledBack.providerThread });

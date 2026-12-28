@@ -325,7 +325,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
   });
   yield* apply({ type: "checkpoint-scope.created", payload: rootScope });
 
-  /** One turn: baseline, the turn's edits, then the capture. Returns the files each folder recorded. */
+  /** One turn: baseline, the turn's edits, then the capture. */
   const turn = Effect.fnUntraced(function* (ordinal: number, edits: Effect.Effect<void>) {
     const key = String(ordinal);
     const runId = RunId.make(`run:rewind:${key}`);
@@ -395,18 +395,22 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     yield* edits;
     yield* capture.execute({ threadId, runId, scopeId: rootScope.id }).pipe(Effect.orDie);
     const scopes = yield* recordedScopes;
-    return Object.fromEntries(
-      committed.flatMap((event) =>
-        event.type === "checkpoint.captured" && event.payload.runId !== null
-          ? [
-              [
-                scopes.get(event.payload.scopeId) ?? "shop",
-                event.payload.files.map((file) => file.path),
-              ],
-            ]
-          : [],
+    return {
+      files: Object.fromEntries(
+        committed.flatMap((event) =>
+          event.type === "checkpoint.captured" && event.payload.runId !== null
+            ? [
+                [
+                  scopes.get(event.payload.scopeId) ?? "shop",
+                  event.payload.files.map((file) => file.path),
+                ],
+              ]
+            : [],
+        ),
       ),
-    );
+      runId,
+      nodeId,
+    };
   });
   const records = store
     .getThreadRecords(threadId, ["runs", "checkpoints", "checkpointScopes"])
@@ -534,7 +538,7 @@ it.live("rewinds the project folder and every repository a discarded turn change
       });
 
       // The next turn starts from what the rewind restored, in every folder.
-      assert.deepEqual(yield* thread.turn(4, write(file("api"), "again")), {
+      assert.deepEqual((yield* thread.turn(4, write(file("api"), "again"))).files, {
         shop: [],
         api: ["a.txt"],
       });
@@ -547,11 +551,9 @@ it.live("retries a provider rollback commit after projection commit", () =>
     Effect.gen(function* () {
       const { path, folders, write, rollbackCommits, failNextRollbackCommit, rollbackThreadCalls } =
         thread;
-      const run1 = RunId.make("run:retry-provider-commit:1");
-      const node1 = NodeId.make("node:retry-provider-commit:1");
-      const run2 = RunId.make("run:retry-provider-commit:2");
-      const node2 = NodeId.make("node:retry-provider-commit:2");
-      yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
+      const first = yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
+      const run1 = first.runId;
+      const node1 = first.nodeId;
       yield* thread.apply({
         type: "plan.updated",
         runId: run1,
@@ -566,7 +568,23 @@ it.live("retries a provider rollback commit after projection commit", () =>
           steps: [{ id: "task-1", text: "kept", status: "running" }],
         },
       });
-      yield* thread.turn(2, write(path.join(folders.api, "a.txt"), "2"));
+      yield* thread.apply({
+        type: "plan.updated",
+        runId: run1,
+        nodeId: node1,
+        payload: {
+          id: PlanId.make("retry-provider-commit-active"),
+          threadId,
+          runId: run1,
+          nodeId: node1,
+          status: "active",
+          kind: "todo_list",
+          steps: [{ id: "task-2", text: "active", status: "pending" }],
+        },
+      });
+      const second = yield* thread.turn(2, write(path.join(folders.api, "a.txt"), "2"));
+      const run2 = second.runId;
+      const node2 = second.nodeId;
       yield* thread.apply({
         type: "plan.updated",
         runId: run1,
@@ -602,12 +620,31 @@ it.live("retries a provider rollback commit after projection commit", () =>
       assert.equal(rollbackThreadCalls(), 1);
       assert.isEmpty(rollbackCommits);
 
-      yield* thread.rewind(1);
-      assert.equal(rollbackThreadCalls(), 1);
-      assert.lengthOf(rollbackCommits, 1);
-      assert.isArray(
-        (rollbackCommits[0] as { readonly restoredTaskLists: ReadonlyArray<unknown> })
-          .restoredTaskLists,
+      yield* thread.rewind(0);
+      assert.equal(rollbackThreadCalls(), 2);
+      assert.lengthOf(rollbackCommits, 2);
+      const restoredTaskLists = (
+        rollbackCommits[0] as {
+          readonly restoredTaskLists: ReadonlyArray<{
+            readonly id: PlanId;
+            readonly steps: ReadonlyArray<unknown>;
+          }>;
+        }
+      ).restoredTaskLists;
+      assert.deepEqual(
+        restoredTaskLists
+          .map(({ id, steps }) => ({ id, steps }))
+          .toSorted((left, right) => String(left.id).localeCompare(String(right.id))),
+        [
+          {
+            id: PlanId.make("retry-provider-commit-active"),
+            steps: [{ id: "task-2", text: "active", status: "pending" }],
+          },
+          {
+            id: PlanId.make("retry-provider-commit-kept"),
+            steps: [{ id: "task-1", text: "kept", status: "running" }],
+          },
+        ],
       );
     }),
   ),
@@ -640,10 +677,13 @@ it.live("rewinds a linked project folder's repositories to how each was before t
       );
       assert.deepEqual((yield* thread.recorded).runs, ["completed", "rolled_back", "rolled_back"]);
       // A turn that changes only web lists web's file alone, against what the rewind left.
-      assert.deepEqual(yield* thread.turn(4, write(path.join(folders.web, "b.txt"), "again")), {
-        shop: [],
-        web: ["b.txt"],
-      });
+      assert.deepEqual(
+        (yield* thread.turn(4, write(path.join(folders.web, "b.txt"), "again"))).files,
+        {
+          shop: [],
+          web: ["b.txt"],
+        },
+      );
     }),
   ),
 );

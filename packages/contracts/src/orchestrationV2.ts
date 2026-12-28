@@ -1498,6 +1498,8 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
    * rollback's leftover roster is dead.
    */
   rollbackKeptBackgroundWork: Schema.optionalKey(Schema.Literal(true)),
+  /** A projection commit is waiting for the provider-side rollback state to be written. */
+  pendingRollbackCommit: Schema.optional(TrimmedNonEmptyString),
   contextUsage: Schema.optional(Schema.NullOr(ThreadTokenUsageSnapshot)).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),

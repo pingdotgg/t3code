@@ -154,6 +154,7 @@ export const layer: Layer.Layer<
     const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
     type PendingProviderRollbackCommit = {
       readonly input: CheckpointRollbackInput;
+      readonly commitKey: string;
       readonly providerThread: ProviderAdapter.ProviderAdapterThreadSnapshot["providerThread"];
       readonly restoredTaskLists: ReadonlyArray<
         Extract<
@@ -167,6 +168,8 @@ export const layer: Layer.Layer<
       readonly expectedDriver: ProviderAdapter.ProviderAdapterSessionRuntime["driver"];
     };
     const pendingProviderRollbackCommits = new Map<ThreadId, PendingProviderRollbackCommit>();
+    const rollbackCommitKey = (input: CheckpointRollbackInput) =>
+      input.requestId ?? `checkpoint:${input.checkpointId}`;
 
     // Merges `from` into `to` by renaming; an entry `to` already has stays as it is there.
     const moveMissingEntries = Effect.fn("orchestrationV2.checkpointRollback.moveMissingEntries")(
@@ -189,6 +192,41 @@ export const layer: Layer.Layer<
         }
       },
     );
+
+    const clearPendingRollbackCommit = Effect.fn(
+      "orchestrationV2.checkpointRollback.clearPendingRollbackCommit",
+    )(function* (input: {
+      readonly threadId: ThreadId;
+      readonly providerThreadId: ProviderThreadId;
+      readonly commitKey: string;
+    }) {
+      yield* threadCommands.withLock(
+        input.threadId,
+        Effect.gen(function* () {
+          const records = yield* projections.getThreadRecords(input.threadId, ["providerThreads"], {
+            providerThreadIds: [input.providerThreadId],
+          });
+          const providerThread = records.providerThreads[0];
+          if (providerThread?.pendingRollbackCommit !== input.commitKey) return;
+          const now = yield* DateTime.now;
+          const { pendingRollbackCommit: _pending, ...cleared } = providerThread;
+          const eventId = yield* ids.allocate.event({ threadId: input.threadId });
+          yield* eventSink.write({
+            events: [
+              {
+                id: eventId,
+                type: "provider-thread.updated",
+                threadId: input.threadId,
+                driver: providerThread.driver,
+                providerInstanceId: providerThread.providerInstanceId,
+                occurredAt: now,
+                payload: { ...cleared, updatedAt: now },
+              },
+            ],
+          });
+        }),
+      );
+    });
 
     const retryPendingProviderRollbackCommit = Effect.fn(
       "orchestrationV2.checkpointRollback.retryPendingProviderRollbackCommit",
@@ -219,6 +257,11 @@ export const layer: Layer.Layer<
         providerThread: pending.providerThread,
         restoredTaskLists: pending.restoredTaskLists,
       });
+      yield* clearPendingRollbackCommit({
+        threadId: pending.input.threadId,
+        providerThreadId: pending.providerThread.id,
+        commitKey: pending.commitKey,
+      });
       pendingProviderRollbackCommits.delete(pending.input.threadId);
     });
 
@@ -228,7 +271,28 @@ export const layer: Layer.Layer<
       const pending = pendingProviderRollbackCommits.get(input.threadId);
       if (pending !== undefined) {
         yield* retryPendingProviderRollbackCommit(pending);
-        return;
+        if (pending.commitKey === rollbackCommitKey(input)) return;
+      }
+      const pendingContext = yield* projections.getCheckpointRollbackContext(input.threadId, input);
+      const pendingProviderThread = pendingContext.providerThread;
+      if (pendingProviderThread?.pendingRollbackCommit !== undefined && pending === undefined) {
+        const thread = pendingContext.thread;
+        const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
+          thread,
+          modelSelection: thread.modelSelection,
+        });
+        const expectedDriver =
+          pendingProviderThread.nativeThreadRef?.driver ?? pendingProviderThread.driver;
+        const durablePending: PendingProviderRollbackCommit = {
+          input,
+          commitKey: pendingProviderThread.pendingRollbackCommit,
+          providerThread: pendingProviderThread,
+          restoredTaskLists: pendingContext.taskListSnapshot ?? [],
+          runtimePolicy: resolvedRuntimePolicy,
+          expectedDriver,
+        };
+        yield* retryPendingProviderRollbackCommit(durablePending);
+        if (durablePending.commitKey === rollbackCommitKey(input)) return;
       }
       // A leftover folder set aside for a new checkout, kept until the session opens: the
       // provider can still change (reconcile) until then, and any failure puts the folder back.
@@ -586,14 +650,15 @@ export const layer: Layer.Layer<
                 target: rollbackTarget,
                 providerThreadTurns,
                 restoreFiles,
-                ...(context.restoredTaskLists === undefined
+                ...(context.taskListSnapshot === undefined
                   ? {}
-                  : { restoredTaskLists: context.restoredTaskLists }),
+                  : { restoredTaskLists: context.taskListSnapshot }),
               });
       if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
       }
       // Lock against full-row thread writes that could restore the old native session after rollback.
+      const commitKey = rollbackCommitKey(input);
       const committed = yield* threadCommands.withLock(
         input.threadId,
         Effect.gen(function* () {
@@ -657,6 +722,9 @@ export const layer: Layer.Layer<
               occurredAt: now,
               payload: {
                 ...snapshot.providerThread,
+                ...(session?.commitRollback === undefined
+                  ? {}
+                  : { pendingRollbackCommit: commitKey }),
                 // A rewind can replace the native session. Queued and starting runs still point at this row.
                 id: providerThread.id,
                 createdAt: providerThread.createdAt,
@@ -768,10 +836,11 @@ export const layer: Layer.Layer<
       if (session?.commitRollback !== undefined) {
         const commitInput = {
           providerThread: snapshot.providerThread,
-          restoredTaskLists: committed.restoredTaskLists ?? [],
+          restoredTaskLists: committed.taskListSnapshot ?? [],
         };
         const pending: PendingProviderRollbackCommit = {
           input,
+          commitKey,
           providerThread: commitInput.providerThread,
           restoredTaskLists: commitInput.restoredTaskLists,
           runtimePolicy:
@@ -784,6 +853,11 @@ export const layer: Layer.Layer<
         };
         pendingProviderRollbackCommits.set(input.threadId, pending);
         yield* session.commitRollback(commitInput);
+        yield* clearPendingRollbackCommit({
+          threadId: input.threadId,
+          providerThreadId: pending.providerThread.id,
+          commitKey,
+        });
         pendingProviderRollbackCommits.delete(input.threadId);
       }
 

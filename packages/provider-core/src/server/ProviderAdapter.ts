@@ -806,7 +806,7 @@ export interface ProviderAdapterRollbackThreadInput {
   readonly providerThreadTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
   /** Whether files are restored next, which background work left running could overwrite. */
   readonly restoreFiles?: boolean;
-  /** Task lists restored in the projection, so providers can keep replacement tracking aligned. */
+  /** Complete post-rollback task-list snapshot, so providers can keep replacement tracking aligned. */
   readonly restoredTaskLists?: ReadonlyArray<
     Extract<OrchestrationV2PlanArtifact, { kind: "todo_list" }>
   >;
@@ -1180,6 +1180,7 @@ export interface ProviderAdapterSessionRuntime {
   /** Applies projection-side rollback state after workspace restoration and event commit succeed. */
   readonly commitRollback?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
+    /** Complete post-rollback task-list snapshot. An empty array clears native task state. */
     readonly restoredTaskLists?: ReadonlyArray<
       Extract<OrchestrationV2PlanArtifact, { kind: "todo_list" }>
     >;
