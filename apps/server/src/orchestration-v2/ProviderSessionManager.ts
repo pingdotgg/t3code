@@ -1547,24 +1547,26 @@ export const layerWithOptions = (
           )
             return;
           const now = yield* DateTime.now;
-          const { committed } = yield* eventSink.writeIfProviderThreadUnchanged({
-            expected: providerThread,
-            events: [
-              {
-                id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
-                type: "provider-thread.updated",
-                threadId,
-                driver: providerThread.driver,
-                providerInstanceId: providerThread.providerInstanceId,
-                occurredAt: now,
-                payload: {
-                  ...providerThread,
-                  pendingBackgroundTasks: updated,
-                  updatedAt: now,
+          const { committed } = yield* eventSink
+            .writeIfProviderThreadUnchanged({
+              expected: providerThread,
+              events: [
+                {
+                  id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+                  type: "provider-thread.updated",
+                  threadId,
+                  driver: providerThread.driver,
+                  providerInstanceId: providerThread.providerInstanceId,
+                  occurredAt: now,
+                  payload: {
+                    ...providerThread,
+                    pendingBackgroundTasks: updated,
+                    updatedAt: now,
+                  },
                 },
-              },
-            ],
-          });
+              ],
+            })
+            .pipe(ProviderEventIngestor.retryLockTimeout);
           if (committed) return;
         }
         yield* Effect.logWarning("orchestration-v2.provider-session-roster-conflict", {

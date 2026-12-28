@@ -44,6 +44,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpServer from "effect/http/HttpServer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 
 import { applyOrchestrationV2ProjectionEvent } from "../../../../packages/client-runtime/src/state/orchestrationV2Projection.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
@@ -230,7 +231,7 @@ const layerPausingReleaseStatusEventSink = (pause: {
   ).pipe(Layer.provide(layerTestEventSink));
 
 const layerBeforeUnchangedWriteEventSink = (
-  before: Ref.Ref<Effect.Effect<void>>,
+  before: Ref.Ref<Effect.Effect<void, EventSink.EventSinkWriteError>>,
   // One effect runs before each turn-item write, in order.
   beforeTurnItems: Ref.Ref<ReadonlyArray<Effect.Effect<void>>> | undefined,
 ) =>
@@ -715,7 +716,7 @@ function layerTest(input: {
   readonly failReleaseEventWrites?: boolean;
   readonly flakyReleaseWrites?: FlakyReleaseWrites;
   readonly pauseAttachWrite?: Parameters<typeof layerPausingAttachEventSink>[0];
-  readonly beforeUnchangedWrite?: Ref.Ref<Effect.Effect<void>>;
+  readonly beforeUnchangedWrite?: Ref.Ref<Effect.Effect<void, EventSink.EventSinkWriteError>>;
   readonly beforeTurnItemsWrite?: Ref.Ref<ReadonlyArray<Effect.Effect<void>>>;
   readonly pauseResolve?: {
     readonly armed: Ref.Ref<boolean>;
@@ -2750,6 +2751,9 @@ it.effect.each([
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const listening = yield* Ref.make(true);
+      const beforeRosterWrite = yield* Ref.make<Effect.Effect<void, EventSink.EventSinkWriteError>>(
+        Effect.void,
+      );
       const effect = Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -3038,6 +3042,16 @@ it.effect.each([
               },
             ],
           });
+          if (owner === providerSessionId) {
+            // The adapter reports a change once, so a brief lock must not lose it.
+            const locked = new SqlError.SqlError({
+              reason: new SqlError.LockTimeoutError({ cause: null }),
+            });
+            yield* Ref.set(
+              beforeRosterWrite,
+              Effect.fail(new EventSink.EventSinkWriteError({ eventCount: 1, cause: locked })),
+            );
+          }
           const subscription = yield* secondRuntime.subscribeEvents!();
           const next = yield* subscription.events.pipe(
             Stream.take(2),
@@ -3085,6 +3099,7 @@ it.effect.each([
               ...(normalizeThreadLoadModelSelection === undefined
                 ? {}
                 : { normalizeThreadLoadModelSelection }),
+              beforeUnchangedWrite: beforeRosterWrite,
               portDiscoveryLayer: PortScanner.layerTestWith({
                 hasAgentServerForThreads: () => Ref.get(listening),
               }),
