@@ -129,11 +129,16 @@ it.layer(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
         const link = at("reused", ".git");
         const original = yield* fileSystem.readFileString(link);
         const staleIndex = at("other", ".git", "worktrees", "reused", "index");
-        yield* fileSystem.utimes(staleIndex, 0, 0);
+        yield* fileSystem.utimes(staleIndex, 1_000, 1_000);
         yield* fileSystem.utimes(link, 0, 0);
 
         yield* fileSystem.remove(at("gone"), { recursive: true });
-        yield* relinkMovedWorktrees(at("gone"), at("other"), [{ worktreePath: at("reused") }]);
+        yield* relinkMovedWorktrees(
+          at("gone"),
+          at("other"),
+          [{ worktreePath: at("reused") }],
+          false,
+        );
 
         assert.equal(yield* fileSystem.readFileString(link), original);
       }),
@@ -157,11 +162,17 @@ it.layer(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
         yield* git("app", "commit", "-q", "--allow-empty", "-m", "app");
         yield* git("app", "worktree", "add", "-q", "-b", "feature", at("feature"));
         yield* fileSystem.rename(at("app"), at("app-moved"));
-        yield* fileSystem.utimes(at("feature", ".git"), 0, 0);
 
         const targetIndex = at("app-moved", ".git", "worktrees", "feature", "index");
+        yield* fileSystem.utimes(targetIndex, 0, 0);
+        yield* fileSystem.utimes(at("feature", ".git"), 0, 0);
         const indexedAt = Option.getOrThrow((yield* fileSystem.stat(targetIndex)).mtime);
-        yield* relinkMovedWorktrees(at("app"), at("app-moved"), [{ worktreePath: at("feature") }]);
+        yield* relinkMovedWorktrees(
+          at("app"),
+          at("app-moved"),
+          [{ worktreePath: at("feature") }],
+          true,
+        );
 
         assert.equal(
           yield* fileSystem.readFileString(at("feature", ".git")),

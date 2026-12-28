@@ -7,6 +7,7 @@ import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import type { Project, ProjectTrackedFolder } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ServerSettingsError } from "@t3tools/contracts/settings";
@@ -1119,8 +1120,30 @@ it.effect("a moved project keeps its threads' worktrees and takes nobody else's"
     const path = yield* Path.Path;
     const processRunner = yield* ProcessRunner.ProcessRunner;
     const eventSink = yield* EventSink.EventSinkV2;
+    const enrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+    const stableIdentity = (identity: RepositoryIdentity | null) =>
+      identity === null
+        ? null
+        : {
+            ...identity,
+            canonicalKey: "github.com/t3tools/app",
+            locator: { ...identity.locator, remoteUrl: "git@github.com:t3tools/app.git" },
+          };
+    const stableEnrichment = {
+      ...enrichment,
+      peek: (workspaceRoot: string) =>
+        enrichment.peek(workspaceRoot).pipe(
+          Effect.map((value) => ({
+            ...value,
+            repositoryIdentity: stableIdentity(value.repositoryIdentity),
+          })),
+        ),
+      readRepositoryIdentity: (workspaceRoot: string) =>
+        enrichment.readRepositoryIdentity(workspaceRoot).pipe(Effect.map(stableIdentity)),
+    };
     const quiescence = Quiescence.makeController();
     const service = yield* ProjectService.make.pipe(
+      Effect.provideService(ProjectEnrichmentService.ProjectEnrichmentService, stableEnrichment),
       Effect.provideService(Quiescence.Quiescence, quiescence.tracker),
     );
     const fixture = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-moved-project-" });

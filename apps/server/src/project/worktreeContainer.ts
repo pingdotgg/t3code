@@ -121,7 +121,11 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
   const realPath = (target: string) =>
     fileSystem.realPath(target).pipe(Effect.map(normalizeProjectPathForComparison));
 
-  const relink = Effect.fnUntraced(function* (worktreesDir: string, worktreePath: string) {
+  const relink = Effect.fnUntraced(function* (
+    worktreesDir: string,
+    worktreePath: string,
+    repositoryIdentityMatch: boolean | undefined,
+  ) {
     const gitFile = path.join(worktreePath, ".git");
     const oldTarget = parseGitfileTarget(yield* fileSystem.readFileString(gitFile)) ?? "";
     const target = path.join(worktreesDir, path.basename(oldTarget));
@@ -131,7 +135,8 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
     if (!(yield* isGone(oldTarget))) return;
     if ((yield* realPath(path.dirname(listed))) !== (yield* realPath(worktreePath))) return;
     // A stale worktree metadata directory can have the same timestamps as the current `.git`.
-    // Its commondir is the repository identity, so never infer ownership from modification times.
+    // Its commondir must be the destination repository, and a known identity match is stronger
+    // evidence than timestamps alone.
     const expectedCommonDir = yield* realPath(path.dirname(worktreesDir));
     const targetCommonDir = yield* fileSystem.readFileString(path.join(target, "commondir")).pipe(
       Effect.map((contents) => path.resolve(target, contents.trim())),
@@ -139,6 +144,7 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
       Effect.option,
     );
     if (Option.isNone(targetCommonDir) || targetCommonDir.value !== expectedCommonDir) return;
+    if (repositoryIdentityMatch === false) return;
 
     const indexedAt = yield* fileSystem
       .stat(path.join(target, "index"))
@@ -147,7 +153,7 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
       .stat(gitFile)
       .pipe(Effect.flatMap((info) => Effect.fromOption(info.mtime)));
     // Equal timestamps are ambiguous. A stale metadata directory and the current link can tie.
-    if (indexedAt <= linkAt) return;
+    if (repositoryIdentityMatch !== true && indexedAt <= linkAt) return;
     yield* writeFileStringAtomically({
       filePath: gitFile,
       contents: `gitdir: ${target.split(path.sep).join("/")}\n`,
@@ -164,6 +170,7 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
     previousRoot: string,
     workspaceRoot: string,
     threads: ReadonlyArray<{ readonly worktreePath: string | null }>,
+    repositoryIdentityMatch?: boolean,
   ) {
     // While the old folder exists, the new one is a copy or another clone.
     if (!(yield* isGone(previousRoot))) return;
@@ -173,6 +180,10 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
     const commonDir = path.resolve(workspaceRoot, result.stdout.replace(/\r?\n$/, ""));
     for (const { worktreePath } of threads)
       if (worktreePath !== null)
-        yield* relink(path.join(commonDir, "worktrees"), worktreePath).pipe(Effect.ignore);
+        yield* relink(
+          path.join(commonDir, "worktrees"),
+          worktreePath,
+          repositoryIdentityMatch,
+        ).pipe(Effect.ignore);
   });
 });
