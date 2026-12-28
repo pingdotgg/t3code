@@ -2757,33 +2757,52 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("settles only the background scripts the agent's cancel call stopped", () =>
-    Effect.gen(function* () {
-      const launch = (id: string, jobID: string) =>
-        toolOk(id, "execute", { code: "work()" }, [{ type: "text", text: "Running" }], { jobID });
-      const { harness, thread } = yield* openResumed([
-        ...promptSeq(),
-        execStart(),
-        ...launch("call-stopped", "cm_stopped"),
-        ...launch("call-finished", "cm_finished"),
-        ...toolOk("call-cancel", "cancel", { ids: ["cm_stopped", "cm_finished"] }, [
-          { type: "text", text: "Cancelled cm_stopped.\ncm_finished had already finished." },
-        ]),
-        execOk(),
-      ]);
-      yield* thread.turn("hi");
-      const status = (jobID: string) =>
-        harness
-          .eventsOf("turn_item.updated")
-          .findLast((event) => event.turnItem.nativeItemRef?.nativeId === jobID)?.turnItem.status;
-      // A finished script's own report still follows.
-      assert.deepEqual(
-        thread.currentProviderThread().pendingBackgroundTasks?.map((task) => task.taskId),
-        ["cm_finished"],
-      );
-      assert.equal(status("cm_stopped"), "interrupted");
-      assert.equal(status("cm_finished"), "running");
-    }),
+  it.effect(
+    "settles background scripts the agent cancelled or that failed before their launch returned",
+    () =>
+      Effect.gen(function* () {
+        const launch = (id: string, jobID: string) =>
+          toolOk(id, "execute", { code: "work()" }, [{ type: "text", text: "Running" }], { jobID });
+        const failed = launch("call-failed", "cm_failed");
+        const { harness, thread } = yield* openResumed([
+          ...promptSeq(),
+          execStart(),
+          ...failed.slice(0, -1),
+          ev("session.inbox.enqueued", {
+            sessionID: SESSION,
+            inboxID: "msg_failed",
+            item: {
+              type: "synthetic",
+              delivery: "steer",
+              payload: {
+                text: "boom",
+                metadata: { source: "codemode", jobID: "cm_failed", state: "error" },
+              },
+            },
+          }),
+          ...failed.slice(-1),
+          delivered("msg_failed"),
+          ...launch("call-stopped", "cm_stopped"),
+          ...launch("call-finished", "cm_finished"),
+          ...toolOk("call-cancel", "cancel", { ids: ["cm_stopped", "cm_finished"] }, [
+            { type: "text", text: "Cancelled cm_stopped.\ncm_finished had already finished." },
+          ]),
+          execOk(),
+        ]);
+        yield* thread.turn("hi");
+        const status = (jobID: string) =>
+          harness
+            .eventsOf("turn_item.updated")
+            .findLast((event) => event.turnItem.nativeItemRef?.nativeId === jobID)?.turnItem.status;
+        // A finished script's own report still follows.
+        assert.deepEqual(
+          thread.currentProviderThread().pendingBackgroundTasks?.map((task) => task.taskId),
+          ["cm_finished"],
+        );
+        assert.equal(status("cm_stopped"), "interrupted");
+        assert.equal(status("cm_finished"), "running");
+        assert.equal(status("cm_failed"), "failed");
+      }),
   );
 
   it.effect("keeps a failed background script's outcome when a reconnect replays its launch", () =>

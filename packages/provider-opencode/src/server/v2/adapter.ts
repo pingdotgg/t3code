@@ -705,6 +705,9 @@ const reportOutcome = (state: string | undefined) =>
         ? ("cancelled" as const)
         : ("unknown" as const);
 
+const scriptStatus = (outcome: BackgroundWorkReport["outcome"]) =>
+  outcome === "failed" ? "failed" : outcome === "cancelled" ? "interrupted" : "completed";
+
 const subagentOutput = (text: string) =>
   /^<subagent\b[^>]*>\n?([\s\S]*?)\n?<\/subagent>$/.exec(text.trim())?.[1] ?? text;
 
@@ -1696,6 +1699,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const tool = turn.tools.get(id);
       if (tool === undefined) return;
       let nativeTaskId = result?.nativeTaskId;
+      let output = result?.output;
       if (tool.name === "todowrite") {
         if (status === "running") return;
         if (status === "completed" && isNativeTodoList(result?.metadata)) {
@@ -1712,17 +1716,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }
       if (tool.name === "execute" && status === "completed") {
-        // A fast script can enqueue its result before the tool returns its job ID.
         const jobID = stringField(result?.metadata, "jobID");
-        if (
-          jobID !== undefined &&
-          ![...state.reports.values()].some((entry) => entry.childId === jobID)
-        ) {
-          // Tool success acknowledges the move to the background, not the script's outcome.
-          state.scriptJobs.set(jobID, { turn, toolId: id, tool });
-          status = "running";
+        if (jobID !== undefined) {
           nativeTaskId = jobID;
-          yield* syncRosterAncestors(state);
+          // A fast script can enqueue its result before the tool returns its job ID.
+          const reported = [...state.reports.values()].find((entry) => entry.childId === jobID);
+          if (reported !== undefined) {
+            status = scriptStatus(reported.report.outcome);
+            output = reported.text;
+          } else {
+            // Tool success acknowledges the move to the background, not the script's outcome.
+            state.scriptJobs.set(jobID, { turn, toolId: id, tool });
+            status = "running";
+            yield* syncRosterAncestors(state);
+          }
         }
       }
       if (tool.name === "experimental_image_generate" && status === "completed") {
@@ -1808,7 +1815,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         {
           name: tool.name,
           input: tool.input,
-          output: stripOpenCodeReturnedSentMessage(tool.name, result?.output, seenSentMessages),
+          output: stripOpenCodeReturnedSentMessage(tool.name, output, seenSentMessages),
           files: result?.files,
           completedMetadata:
             status === "completed" || result?.nativeTaskId !== undefined
@@ -4152,7 +4159,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* settleScript(
           state,
           id,
-          outcome === "failed" ? "failed" : outcome === "cancelled" ? "interrupted" : "completed",
+          scriptStatus(outcome),
           payload.text,
           // The job's run may have stopped listening once its row was first settled.
           // Only a run accepts a child thread's items, so those keep their usual route.
