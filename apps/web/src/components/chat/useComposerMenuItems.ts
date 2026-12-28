@@ -1,3 +1,12 @@
+import {
+  composerExactIssueRef,
+  composerIssueItems,
+  composerIssueListInput,
+  isComposerIssueNotFound,
+  mergeComposerForgeItems,
+} from "@t3tools/client-runtime/composer-issue-matches";
+import { issueEnvironment } from "~/state/issues";
+import { environmentPresentations } from "~/state/presentation";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg, useGT, useMessages } from "gt-react";
 import {
@@ -215,6 +224,52 @@ export function useComposerMenuItems({
           },
         }),
   );
+
+  const supportsIssues = useAtomValue(
+    environmentPresentations.serverConfigsAtom,
+    (configs) => configs.get(environmentId)?.environment.capabilities.issues === true,
+  );
+  const issueQuery = composerTriggerKind === "pull-request" ? pullRequestTriggerQuery : null;
+  const settledIssueQuery = useDebouncedValue(issueQuery, 180);
+  const issueReady =
+    supportsIssues &&
+    issueQuery !== null &&
+    issueQuery === settledIssueQuery &&
+    pullRequestProjectId !== null &&
+    pullRequestRepository !== null;
+  const issueList = useEnvironmentQuery(
+    issueReady
+      ? issueEnvironment.list({
+          environmentId,
+          input: composerIssueListInput(pullRequestProjectId!, issueQuery!),
+        })
+      : null,
+  );
+  const exactIssueRef = issueReady
+    ? composerExactIssueRef(
+        issueList.data,
+        pullRequestProjectId!,
+        pullRequestRepository!,
+        issueQuery!,
+      )
+    : null;
+  const exactIssue = useEnvironmentQuery(
+    exactIssueRef ? issueEnvironment.detail({ environmentId, input: exactIssueRef }) : null,
+  );
+  const issueItems = issueReady
+    ? composerIssueItems({
+        entries: issueList.data?.entries ?? [],
+        exact: exactIssue.data,
+        projectId: pullRequestProjectId!,
+        repository: pullRequestRepository!,
+        query: issueQuery!,
+        issueLabel: gt`Issue`,
+      })
+    : [];
+  const issuesPending =
+    supportsIssues &&
+    issueQuery !== null &&
+    (issueQuery !== settledIssueQuery || issueList.isPending || exactIssue.isPending);
 
   const linkedPullRequests =
     pullRequestProjectId === null
@@ -454,7 +509,7 @@ export function useComposerMenuItems({
             query: composerTrigger.query,
             limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
           });
-      return matches.map((pullRequest) => ({
+      const prItems = matches.map((pullRequest): ComposerCommandItem => ({
         id: `pull-request:${pullRequest.projectId}:${threadPullRequestKeyOf(pullRequest)}`,
         type: "pull-request",
         pullRequest: {
@@ -472,6 +527,7 @@ export function useComposerMenuItems({
             ? pullRequest.title
             : `${pullRequest.repository} · ${pullRequest.title}`,
       }));
+      return mergeComposerForgeItems(prItems, issueItems, composerTrigger.query);
     }
     return [];
   })();
@@ -490,24 +546,28 @@ export function useComposerMenuItems({
       (pullRequestLookup.isPending ||
         pullRequestTextQuery !== debouncedPullRequestTextQuery ||
         pullRequestTriggerNumber !== debouncedPullRequestNumber ||
-        exactPullRequestLookup.isPending));
+        exactPullRequestLookup.isPending ||
+        issuesPending));
   const emptyState = (() => {
     if (composerTriggerKind === "skill") {
       return gt`No skills found. Try / to browse provider commands.`;
     }
     if (composerTriggerKind === "pull-request") {
       if (pullRequestProjectId === null || pullRequestRepository === null) {
-        return gt`Pull requests are not available for this project.`;
+        return gt`Issues and pull requests are not available for this project.`;
       }
       if (
         pullRequestLookup.error !== null ||
+        issueList.error !== null ||
+        (exactIssue.error !== null && !isComposerIssueNotFound(exactIssue.failure)) ||
+        issueList.data?.errors.some((error) => error.projectId === pullRequestProjectId) ||
         pullRequestLookup.data?.errors.some((error) => error.projectId === pullRequestProjectId)
       ) {
-        return gt`Pull requests could not be read for this project.`;
+        return gt`Issues or pull requests could not be read for this project.`;
       }
       return composerTrigger?.query
-        ? gt`No pull request matches ${{ query: composerTrigger.query }}.`
-        : gt`No pull requests found in this repository.`;
+        ? gt`No issue or pull request matches ${{ query: composerTrigger.query }}.`
+        : gt`No issues or pull requests found in this repository.`;
     }
     return composerTriggerKind === "path"
       ? gt`No matching files or folders.`

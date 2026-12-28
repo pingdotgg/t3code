@@ -38,6 +38,7 @@
     "./thread-row-preview-threads": "./src/threadRowPreviewThreads.ts",
     "./saved-views": "./src/savedViews.ts",
     "./composerThreadItems": "./src/composerThreadItems.ts",
+    "./composer-issue-matches": "./src/composerIssueMatches.ts",
     "./keybinding-when": "./src/keybindingWhen.ts",
     "./composer-shortcut-context": "./src/composerShortcutContext.ts",
     "./composer-model-mentions": "./src/composerModelMentions.ts",
