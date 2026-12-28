@@ -205,13 +205,15 @@ export function DiffFileTree({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands ancestors, selects and scrolls to the requested file in the Pierre tree model
   useEffect(() => {
     if (selectedPath === null) {
-      handledRevealRef.current = null;
+      if (expansionKey === undefined) handledRevealRef.current = null;
+      else handledRevealsByExpansionKey.delete(expansionKey);
       return;
     }
     const modelPath = presented.modelPath(selectedPath);
     const item = model.getItem(modelPath);
     if (item === null || item.isDirectory()) {
-      handledRevealRef.current = null;
+      if (expansionKey === undefined) handledRevealRef.current = null;
+      else handledRevealsByExpansionKey.delete(expansionKey);
       return;
     }
     const handled =

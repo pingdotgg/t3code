@@ -256,7 +256,6 @@ function setup(failedBaseRef: string | null) {
   state.turnItemDetailReads = 0;
   state.editorOpens = [];
   state.scrollDiscards = 0;
-  localStorage.removeItem("t3code.diffFileTreeOpen");
   const patch = Atom.make<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>(
     AsyncResult.initial(),
   );
@@ -649,7 +648,6 @@ it("reveals a linked file once, then keeps the panel state on remount", async ()
     useDiffPanelStore.getState().byThreadKey[scopedThreadKey(context.threadRef)];
   if (firstSelection?.kind !== "turn") throw new Error("Expected a turn selection");
   const firstRevealRequestId = firstSelection.revealRequestId;
-  localStorage.setItem("t3code.diffFileTreeOpen", "true");
   const panel = () => (
     <RegistryContext.Provider value={context.registry}>
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
