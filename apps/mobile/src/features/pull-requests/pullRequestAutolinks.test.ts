@@ -44,7 +44,7 @@ describe("nativePullRequestMarkdown", () => {
 
   it("drops GitLab's attribute list after an image, mapping offsets back", () => {
     const text =
-      "![a](a.png){width=364 height=600}\n\n- [ ] Ship {width=1}\n\n[![b](b.png){width=1}][r]\n\n[r]: x";
+      "![a](a.png){width=364 height=600}\n\n- [ ] Ship {width=1}\n\n[![b](b.png){width=1}][r]\n\n[<code>![c](c.png){width=1}</code>](x)\n\n[r]: x";
     const native = nativePullRequestMarkdown(
       text,
       null,
@@ -52,7 +52,7 @@ describe("nativePullRequestMarkdown", () => {
       sourceControlClients.find("gitlab")?.imageAttributes,
     );
     expect(native.markdown).toBe(
-      "![a](a.png)\n\n- [ ] Ship {width=1}\n\n[![b](b.png)][r]\n\n[r]: x",
+      "![a](a.png)\n\n- [ ] Ship {width=1}\n\n[![b](b.png)][r]\n\n[<code>![c](c.png){width=1}</code>](x)\n\n[r]: x",
     );
     expect(native.sourceOffset(native.markdown.indexOf("[ ]"))).toBe(text.indexOf("[ ]"));
   });
