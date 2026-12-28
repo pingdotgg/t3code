@@ -15,7 +15,13 @@ import {
 import { Discovery, ManagedRelay, relayFailureText } from "@t3tools/client-runtime/relay";
 import { type TunnelUse, tunnelUse } from "@t3tools/client-runtime/access-settings";
 import { RemoteEnvironmentAuthorization } from "@t3tools/client-runtime/authorization";
-import { linkableMachines, type LinkableMachine } from "@t3tools/client-runtime/link-request";
+import {
+  linkableMachines,
+  type LinkableMachine,
+  type LinkMintAccess,
+} from "@t3tools/client-runtime/link-request";
+import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import { executeAuthenticatedEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import {
@@ -186,6 +192,16 @@ export class T3Connect extends Context.Service<
      * T3 Connect account knows (client-runtime's linkableMachines). `linked` is always false.
      */
     readonly linkableMachines: Effect.Effect<ReadonlyArray<LinkableMachine>>;
+    /** `linkableMachines` other than `environmentId`, marking those its `links` already reach. */
+    readonly linkableMachinesFor: (input: {
+      readonly environmentId: EnvironmentId;
+      readonly links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "status">>;
+    }) => Effect.Effect<ReadonlyArray<LinkableMachine>>;
+    /**
+     * Each saved machine as a link dialog waits on it: whether it is on, its connection, and
+     * whether this client's session there may create its pairing code once connected.
+     */
+    readonly linkMachineStates: Stream.Stream<ReadonlyArray<LinkMachineState>>;
     /** Whether this client may mint a link code on `environmentId` with its own session. */
     readonly canMintPeerPairingCode: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
     /** A fresh one-use code minted on `environmentId`, for linking with `access`. */
@@ -195,6 +211,13 @@ export class T3Connect extends Context.Service<
     ) => Effect.Effect<string, CloudEnvironmentLinkError>;
   }
 >()("@t3tools/web-effect/services/T3Connect") {}
+
+export interface LinkMachineState {
+  readonly environmentId: EnvironmentId;
+  readonly enabled: boolean;
+  readonly connection: EnvironmentConnectionPresentation;
+  readonly access: LinkMintAccess;
+}
 
 const isManagedRelayRequestFailedError = Schema.is(ManagedRelay.ManagedRelayRequestFailedError);
 const isCloudEnvironmentLinkError = Schema.is(CloudEnvironmentLinkError);
@@ -485,6 +508,132 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const machinesFor = Effect.fn("T3Connect.linkableMachines")(function* ({
+    environmentId: threadEnvironmentId,
+    links,
+  }: {
+    readonly environmentId: EnvironmentId | null;
+    readonly links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "status">>;
+  }) {
+    const entries = yield* SubscriptionRef.get(registry.entries);
+    const discovered = yield* SubscriptionRef.get(discovery.state);
+    const presented = yield* Effect.forEach(
+      [...entries].filter(([, entry]) => entry.target._tag !== "PrimaryConnectionTarget"),
+      ([environmentId, entry]) =>
+        Effect.gen(function* () {
+          const state = yield* registry.state(environmentId).pipe(Effect.option);
+          const config = yield* servers.config(environmentId).pipe(
+            Stream.filter((value) => value !== null),
+            Stream.runHead,
+            Effect.timeoutOption("300 millis"),
+            Effect.map((value) => Option.getOrNull(Option.flatten(value))),
+          );
+          return {
+            environmentId,
+            entry,
+            serverConfig: config,
+            refusedRouteIds: [],
+            connection: Option.match(state, {
+              onNone: () => ({ phase: "available" as const, error: null, traceId: null }),
+              onSome: presentConnectionState,
+            }),
+          };
+        }),
+      { concurrency: "unbounded" },
+    );
+    return linkableMachines({
+      environments: presented,
+      threadEnvironmentId,
+      links,
+      connect: discovered.environments,
+    });
+  });
+
+  const canMintPeerPairingCode = Effect.fn("T3Connect.canMintPeerPairingCode")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    const prepared = yield* registry
+      .run(
+        environmentId,
+        Effect.flatMap(EnvironmentSupervisor.EnvironmentSupervisor, (supervisor) =>
+          SubscriptionRef.get(supervisor.prepared),
+        ),
+      )
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(prepared)) return false;
+    if (prepared.value.descriptor?.capabilities.peerLinkPairingCodes !== true) return false;
+    const grants = yield* environments.sessionGrants(environmentId).pipe(
+      Effect.orElseSucceed((): Environments.SessionGrants => ({
+        authenticated: false,
+        scopes: [],
+      })),
+    );
+    return grants.scopes.includes(AuthAccessWriteScope);
+  });
+
+  // Each machine's mint check runs once per connection, so a reconnect checks again.
+  const linkMachineState = (environmentId: EnvironmentId, enabled: boolean) =>
+    registry.stateChanges(environmentId).pipe(
+      Stream.map(presentConnectionState),
+      Stream.changesWith(
+        (a, b) =>
+          a.phase === b.phase &&
+          a.error === b.error &&
+          a.awaitingApproval === b.awaitingApproval &&
+          a.signInMissing === b.signInMissing,
+      ),
+      Stream.switchMap((connection): Stream.Stream<LinkMachineState> =>
+        connection.phase !== "connected"
+          ? Stream.make({ environmentId, enabled, connection, access: "pending" as const })
+          : Stream.concat(
+              Stream.make({ environmentId, enabled, connection, access: "pending" as const }),
+              Stream.fromEffect(
+                canMintPeerPairingCode(environmentId).pipe(
+                  Effect.map((mintable): LinkMachineState => ({
+                    environmentId,
+                    enabled,
+                    connection,
+                    access: mintable ? "granted" : "denied",
+                  })),
+                ),
+              ),
+            ),
+      ),
+      Stream.catch(() => Stream.empty),
+    );
+
+  const linkMachineStates: Stream.Stream<ReadonlyArray<LinkMachineState>> = SubscriptionRef.changes(
+    registry.entries,
+  ).pipe(
+    Stream.map((entries) =>
+      [...entries]
+        .filter(([, entry]) => entry.target._tag !== "PrimaryConnectionTarget")
+        .map(([environmentId, entry]) => ({ environmentId, enabled: entry.enabled })),
+    ),
+    Stream.changesWith(
+      (a, b) =>
+        a.length === b.length &&
+        a.every(
+          (each, index) =>
+            each.environmentId === b[index]?.environmentId && each.enabled === b[index]?.enabled,
+        ),
+    ),
+    Stream.switchMap((saved) =>
+      Stream.mergeAll(
+        saved.map(({ environmentId, enabled }, index) =>
+          linkMachineState(environmentId, enabled).pipe(Stream.map((state) => ({ index, state }))),
+        ),
+        { concurrency: "unbounded" },
+      ).pipe(
+        Stream.scan(
+          (): ReadonlyArray<LinkMachineState | null> => saved.map(() => null),
+          (states, { index, state }) => states.with(index, state),
+        ),
+        Stream.map((states) => states.filter((state) => state !== null)),
+      ),
+    ),
+  );
+
   return T3Connect.of({
     linkState,
     checkReachability: Effect.fn("T3Connect.checkReachability")(function* (environmentId) {
@@ -543,61 +692,10 @@ const make = Effect.gen(function* () {
           );
       },
     ),
-    linkableMachines: Effect.gen(function* () {
-      const entries = yield* SubscriptionRef.get(registry.entries);
-      const discovered = yield* SubscriptionRef.get(discovery.state);
-      const presented = yield* Effect.forEach(
-        [...entries].filter(([, entry]) => entry.target._tag !== "PrimaryConnectionTarget"),
-        ([environmentId, entry]) =>
-          Effect.gen(function* () {
-            const state = yield* registry.state(environmentId).pipe(Effect.option);
-            const config = yield* servers.config(environmentId).pipe(
-              Stream.filter((value) => value !== null),
-              Stream.runHead,
-              Effect.timeoutOption("300 millis"),
-              Effect.map((value) => Option.getOrNull(Option.flatten(value))),
-            );
-            return {
-              environmentId,
-              entry,
-              serverConfig: config,
-              refusedRouteIds: [],
-              connection: Option.match(state, {
-                onNone: () => ({ phase: "available" as const, error: null, traceId: null }),
-                onSome: presentConnectionState,
-              }),
-            };
-          }),
-        { concurrency: "unbounded" },
-      );
-      return linkableMachines({
-        environments: presented,
-        threadEnvironmentId: null,
-        links: [],
-        connect: discovered.environments,
-      });
-    }).pipe(Effect.withSpan("T3Connect.linkableMachines")),
-    canMintPeerPairingCode: Effect.fn("T3Connect.canMintPeerPairingCode")(
-      function* (environmentId) {
-        const prepared = yield* registry
-          .run(
-            environmentId,
-            Effect.flatMap(EnvironmentSupervisor.EnvironmentSupervisor, (supervisor) =>
-              SubscriptionRef.get(supervisor.prepared),
-            ),
-          )
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-        if (Option.isNone(prepared)) return false;
-        if (prepared.value.descriptor?.capabilities.peerLinkPairingCodes !== true) return false;
-        const grants = yield* environments.sessionGrants(environmentId).pipe(
-          Effect.orElseSucceed((): Environments.SessionGrants => ({
-            authenticated: false,
-            scopes: [],
-          })),
-        );
-        return grants.scopes.includes(AuthAccessWriteScope);
-      },
-    ),
+    linkableMachines: machinesFor({ environmentId: null, links: [] }),
+    linkableMachinesFor: machinesFor,
+    linkMachineStates,
+    canMintPeerPairingCode,
     mintPeerPairingCode: Effect.fn("T3Connect.mintPeerPairingCode")(
       function* (environmentId, access) {
         const failed = (cause: unknown, reason: "not_allowed" | "unavailable") =>
@@ -751,6 +849,8 @@ export const layerUnavailable = Layer.succeed(
       return yield* CloudEnvironmentLinkError.of([NOT_CONFIGURED]);
     }),
     linkableMachines: Effect.succeed([]),
+    linkableMachinesFor: Effect.fn("T3Connect.linkableMachinesFor")(() => Effect.succeed([])),
+    linkMachineStates: Stream.make([]),
     canMintPeerPairingCode: Effect.fn("T3Connect.canMintPeerPairingCode")(function* () {
       return yield* Effect.succeed(false);
     }),
