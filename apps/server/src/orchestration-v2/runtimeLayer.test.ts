@@ -4639,6 +4639,118 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       return { send, runFor, end, startedRunIds, releasedAfter, awaitHeld };
     });
 
+  it.effect("a deferred settle preserves a queued PR update during checkpoint capture", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const management = yield* ThreadManagementService.ThreadManagementService;
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("queued-wake-settle");
+      const thread = yield* queueTestThread(threadId);
+      const key = { host: "github.com", repository: "example/project", number: 7 };
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`${threadId}:watch`),
+        threadId,
+        ...key,
+        watching: true,
+        link: { url: "https://github.com/example/project/pull/7", source: "agent" },
+      });
+      yield* TestClock.adjust("1 second");
+      yield* thread.send("finish", "user", true);
+      const run = yield* thread.runFor("finish");
+      const { thread: current, checkpointScopes } =
+        yield* orchestrator.getThreadProjection(threadId);
+      const watch = current.pullRequests![0]!.watch!;
+      const messageId = MessageId.make(`${threadId}:wake`);
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.sync",
+        commandId: CommandId.make(`${threadId}:wake`),
+        threadId,
+        ...key,
+        startedAt: watch.startedAt,
+        watch: { ...watch, headSha: "abc123", failedChecks: ["build"], checksPending: false },
+        wake: {
+          messageId,
+          text: "Checks failed",
+          notification: {
+            source: { kind: "monitor" },
+            outcome: "failed",
+            summary: "#7: checks failed",
+          },
+        },
+      });
+      const wake = orchestrator
+        .getThreadProjection(threadId)
+        .pipe(
+          Effect.map(({ runs }) => runs.find((candidate) => candidate.userMessageId === messageId)),
+        );
+      assert.equal((yield* wake)?.status, "queued");
+      // A held close subscribes for the next update. An applied close returns.
+      const beforeCompletion = yield* orchestrator.getThreadEventSequence(threadId);
+      const waiting = yield* Deferred.make<void>();
+      const stream = orchestrator.streamStoredEventsFrom;
+      const observer = vi
+        .spyOn(orchestrator, "streamStoredEventsFrom")
+        .mockImplementation((input) =>
+          input?.eventType === "run.updated" && (input.afterSequence ?? 0) > beforeCompletion
+            ? stream(input).pipe(Stream.onStart(Deferred.succeed(waiting, undefined)))
+            : stream(input),
+        );
+      yield* Effect.addFinalizer(() => Effect.sync(() => observer.mockRestore()));
+      const waiter = yield* management
+        .closeAfterRun({
+          action: "settle",
+          threadId,
+          projectId: current.projectId,
+          runId: run.id,
+        })
+        .pipe(Effect.forkChild);
+      const now = yield* DateTime.now;
+      yield* sink.writeWithEffects({
+        commandId: CommandId.make(`${threadId}:complete`),
+        events: [
+          {
+            id: EventId.make(`${threadId}:complete`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+        effects: [
+          {
+            id: `effect:checkpoint.capture:${run.id}`,
+            commandId: CommandId.make(`${threadId}:capture`),
+            threadId,
+            request: {
+              type: "checkpoint.capture",
+              runId: run.id,
+              scopeId: checkpointScopes[0]!.id,
+            },
+          },
+        ],
+      });
+      yield* Effect.raceFirst(Fiber.join(waiter), Deferred.await(waiting));
+      assert.equal((yield* wake)?.status, "queued");
+      assert.isTrue(yield* Deferred.isDone(waiting));
+
+      // Naming the wake as the latest run leaves only the check under the thread lock.
+      const refused = yield* orchestrator
+        .closeThreadIfUnchanged({
+          action: "settle",
+          commandId: CommandId.make(`${threadId}:settle`),
+          threadId,
+          expectedLatestRunId: (yield* wake)!.id,
+          requestedAt: now,
+          requestedSequence: beforeCompletion,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(refused, Orchestrator.OrchestratorDispatchError);
+      assert.equal((yield* wake)?.status, "queued");
+    }),
+  );
+
   it.effect("keeps held agent messages while the thread's worktree setup is unresolved", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
