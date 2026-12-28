@@ -46,6 +46,8 @@ const ADB_DEVICES_TIMEOUT = Duration.seconds(10);
 const ANDROID_SPAWN_REGISTER_TIMEOUT = Duration.seconds(30);
 // Let the hub's 30 s simctl timeout report its cause first.
 const LIST_TIMEOUT_SECONDS = 40;
+// Outlasts serve-sim's own 3 s simctl timeout. The devices the hub listed wait for this.
+const SERVE_SIM_GRID_TIMEOUT = Duration.seconds(5);
 // expo-device-hub 0.19.1 reports a failed simulator listing only as text; its error ids are hashes.
 const SIMULATOR_LIST_FAILED =
   /^\[apple-utils\] (?:Failed to (?:run `xcrun simctl list devices|parse JSON output:|list devices:)|`xcrun simctl list devices --json` did not respond within )/;
@@ -55,7 +57,8 @@ const AVDMANAGER_LIST_FAILED = "[android-utils] Failed to run `avdmanager list a
 // expo-device-hub 0.26.1 starts its boot error with this when the emulator process already ended.
 const HUB_EMULATOR_PROCESS_ENDED = "The emulator process for ";
 const GETPROP_LINE = /^\[([^\]]+)\]: \[(.*)\]$/;
-const runsOnXcode26Runtime = (version: string) => Number(/^iOS (\d+)/.exec(version)?.[1]) <= 26;
+const runsOnXcode26Runtime = (version: string) =>
+  Number(/^(?:iOS|watchOS) (\d+)/.exec(version)?.[1]) <= 26;
 const DEFAULT_DISPLAY_SCREENSHOT = `f=$(mktemp -t t3-screenshot) || exit 1
 trap 'rm -f "$f"' 0
 xcrun simctl io "$1" screenshot --type=png "$f" >/dev/null && base64 -i "$f"`;
@@ -75,6 +78,19 @@ const HubDeviceList = Schema.Struct({
     Schema.Array(Schema.Struct({ message: Schema.String, error: Schema.optional(Schema.String) })),
   ),
 });
+// expo-device-hub 0.26.1 lists only iOS runtimes, but its serve-sim grid also lists watchOS
+// simulators, which it boots and streams the same way.
+const ServeSimGrid = Schema.Struct({
+  devices: Schema.Array(
+    Schema.Struct({
+      device: Schema.String,
+      name: Schema.String,
+      runtime: Schema.String,
+      state: Schema.String,
+    }),
+  ),
+});
+const WATCH_OS_RUNTIME = /^watchOS-(\d+(?:-\d+)*)/;
 const HubActionResult = Schema.Struct({
   ok: Schema.Boolean,
   id: Schema.optional(Schema.String),
@@ -213,6 +229,17 @@ export const makeDeviceHubOperations = (options: {
     );
   });
 
+  const listServeSimGrid = fetchJson(
+    HttpClientRequest.get(`${origin}${vendorPrefix("ios")}/grid/api`),
+    ServeSimGrid,
+  ).pipe(
+    Effect.timeout(SERVE_SIM_GRID_TIMEOUT),
+    Effect.map(({ devices }) => devices),
+    Effect.catchCause((cause) =>
+      Effect.logDebug("Could not list watchOS simulators", { cause }).pipe(Effect.as(undefined)),
+    ),
+  );
+
   const list: DeviceOperations["list"] = Effect.gen(function* () {
     const listed = yield* fetchJson(
       HttpClientRequest.get(`${origin}/api/devices`),
@@ -233,7 +260,31 @@ export const makeDeviceHubOperations = (options: {
       };
     }
     const hubList = listed.value;
-    const devices: Array<HostDevice> = [...hubList.simulators, ...hubList.emulators];
+    const grid = yield* listServeSimGrid;
+    const watchSimulators = (grid ?? []).flatMap((device): Array<HostDevice> => {
+      const version = WATCH_OS_RUNTIME.exec(device.runtime)?.[1];
+      return version === undefined ||
+        hubList.simulators.some((simulator) => simulator.id === device.device)
+        ? []
+        : [
+            {
+              id: device.device,
+              name: device.name,
+              version: `watchOS ${version.replaceAll("-", ".")}`,
+              platform: "ios",
+              booted: device.state === "Booted",
+              physical: false,
+            },
+          ];
+    });
+    // serve-sim answers an empty list when its own simctl call fails.
+    const watchSimulatorsUnlisted =
+      grid === undefined || (grid.length === 0 && hubList.simulators.length > 0);
+    const devices: Array<HostDevice> = [
+      ...hubList.simulators,
+      ...watchSimulators,
+      ...hubList.emulators,
+    ];
     const androidAvailable = yield* options.platformAvailable("android");
     const avdsAvailable =
       androidAvailable && (yield* options.avdsAvailable ?? Effect.succeed(true));
@@ -299,6 +350,7 @@ export const makeDeviceHubOperations = (options: {
       devices,
       detail: details.join("\n") || undefined,
       androidDiscoveryIncomplete,
+      ...(watchSimulatorsUnlisted ? { watchSimulatorsUnlisted } : {}),
       ...(simulatorsUnlisted ? { incompletePlatforms: ["ios"] as const } : {}),
     };
   }).pipe(Effect.withSpan("DeviceHubOperations.list"));

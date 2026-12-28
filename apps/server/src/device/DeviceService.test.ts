@@ -133,6 +133,62 @@ it.effect.each([{ emulatorTooling: false, adbFails: false }])(
     }),
 );
 
+it.effect("lists watchOS simulators that the hub's device list leaves out", () =>
+  Effect.gen(function* () {
+    const iPhone = {
+      id: "PHONE",
+      name: "iPhone 18 Pro",
+      version: "iOS 27.2",
+      platform: "ios",
+      booted: false,
+      physical: false,
+    } as const;
+    const operations = makeDeviceHubOperations({
+      hostId: LOCAL_DEVICE_HOST_ID,
+      origin: "http://device.test",
+      http: HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            request.url.endsWith("/vendor/serve-sim/grid/api")
+              ? Response.json({
+                  devices: [
+                    { device: "PHONE", name: iPhone.name, runtime: "iOS-27-2", state: "Shutdown" },
+                    {
+                      device: "WATCH",
+                      name: "Apple Watch Series 12 (46mm)",
+                      runtime: "watchOS-27-3",
+                      state: "Booted",
+                    },
+                    {
+                      device: "VISION",
+                      name: "Apple Vision Pro",
+                      runtime: "xrOS-27-0",
+                      state: "Shutdown",
+                    },
+                  ],
+                })
+              : Response.json({ simulators: [iPhone], emulators: [] }),
+          ),
+        ),
+      ),
+      run: () => Effect.die("unused"),
+      platformAvailable: () => Effect.succeed(false),
+    });
+    expect((yield* operations.list).devices).toEqual([
+      iPhone,
+      {
+        id: "WATCH",
+        name: "Apple Watch Series 12 (46mm)",
+        version: "watchOS 27.3",
+        platform: "ios",
+        booted: true,
+        physical: false,
+      },
+    ]);
+  }),
+);
+
 const fixture = Effect.fn("fixture")(function* (
   onBoot: Effect.Effect<void> = Effect.void,
   bootError?:
@@ -170,6 +226,7 @@ const fixture = Effect.fn("fixture")(function* (
     hangs: false,
     requested: yield* Deferred.make<void>(),
     afterNextResult: undefined as Effect.Effect<void> | undefined,
+    grid: undefined as Effect.Effect<Response> | undefined,
   };
   let booted = false;
   let shutDown = false;
@@ -251,6 +308,9 @@ const fixture = Effect.fn("fixture")(function* (
           request,
           Response.json({ ok: true, status: "streaming" }),
         );
+      }
+      if (listing.grid && request.url.endsWith("/grid/api")) {
+        return HttpClientResponse.fromWeb(request, yield* listing.grid);
       }
       if (listing.hangs) {
         return yield* Deferred.succeed(listing.requested, undefined).pipe(
@@ -752,6 +812,45 @@ it.effect(
       const recovered = yield* service.list;
       expect(recovered.devices.map((device) => device.id)).toEqual(["Pixel_API_35"]);
       expect(recovered.hostStatuses.local).toEqual({ status: "ready" });
+    }),
+);
+
+it.effect.each([
+  { failure: "fails", answer: Effect.sync(() => new Response("busy", { status: 503 })) },
+  { failure: "answers empty", answer: Effect.sync(() => Response.json({ devices: [] })) },
+  { failure: "stalls", answer: Effect.never },
+])(
+  "keeps known watches and still lists the hub's devices when the watch listing $failure",
+  ({ answer }) =>
+    Effect.gen(function* () {
+      const { service, devices, listing } = yield* fixture();
+      listing.grid = Effect.sync(() =>
+        Response.json({
+          devices: [
+            { device: "WATCH", name: "Apple Watch", runtime: "watchOS-27-3", state: "Booted" },
+          ],
+        }),
+      );
+      yield* service.configure({ enabled: true });
+      expect((yield* service.list).devices.map((device) => device.id)).toEqual([
+        "WATCH",
+        "Pixel_API_35",
+      ]);
+      devices.push({
+        id: DeviceId.make("iphone"),
+        name: "iPhone",
+        platform: "ios",
+        version: "iOS 27.2",
+        booted: true,
+        physical: false,
+      });
+      listing.grid = Deferred.succeed(listing.requested, undefined).pipe(Effect.andThen(answer));
+      const listed = yield* service.list.pipe(Effect.forkScoped);
+      yield* Deferred.await(listing.requested);
+      yield* TestClock.adjust("5 seconds");
+      const { devices: kept, hostStatuses } = yield* Fiber.join(listed);
+      expect(kept.map((device) => device.id)).toEqual(["WATCH", "iphone", "Pixel_API_35"]);
+      expect(hostStatuses.local).toEqual({ status: "ready" });
     }),
 );
 
