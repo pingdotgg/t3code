@@ -87,7 +87,7 @@ describe("environment voice input", () => {
 
   it("attaches the stopped recording without sending audio to transcription or cleanup", async () => {
     const attach = vi.fn(async () => undefined);
-    const exportFile = vi.fn<(uri: string) => Promise<void>>();
+    const exportFile = vi.fn<(uri: string, signal: AbortSignal) => Promise<void>>();
     const getTranscriber = vi.fn(() => null);
     const postProcess = vi.fn(() => null);
     const harness = createHarness({
@@ -129,13 +129,40 @@ describe("environment voice input", () => {
     expect(harness.deleted).toHaveLength(1);
     exporting.reject(new Error("Share dismissed"));
     await stopped;
-    expect(exportFile).toHaveBeenCalledExactlyOnceWith("file:///voice.m4a");
+    expect(exportFile).toHaveBeenCalledExactlyOnceWith(
+      "file:///voice.m4a",
+      expect.any(AbortSignal),
+    );
     expect(harness.deleted).toHaveLength(2);
     expect(harness.controller.currentState).toMatchObject({
       phase: "error",
       error: "Attachment limit reached.",
       errorAction: "retry",
     });
+  });
+
+  it("aborts a pending recording export when cancelled", async () => {
+    const preparing = deferred<AbortSignal>();
+    const ready = deferred<void>();
+    const { controller, deleted } = createHarness({
+      getRecordingHandler: () => async () => {
+        throw new Error("Attachment rejected");
+      },
+      exportRejectedRecording: async (_, signal) => {
+        preparing.resolve(signal);
+        await ready.promise;
+      },
+    });
+    await controller.start();
+    const stopped = controller.stop();
+    const signal = await preparing.promise;
+    expect(signal.aborted).toBe(false);
+    controller.cancel();
+    expect(signal.aborted).toBe(true);
+    ready.resolve();
+    await stopped;
+    expect(controller.currentState.phase).toBe("idle");
+    expect(deleted).toEqual(["file:///voice.m4a"]);
   });
 
   it("commits raw audio in the background while the microphone is still releasing", async () => {

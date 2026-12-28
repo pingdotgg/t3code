@@ -310,9 +310,9 @@ class GlobalVoiceSession {
       recorder: this.recorder,
       recordingDurationMillis: () => getNativeVoice().sampleRecording()?.durationMillis,
       canStart: () => canStartVoice(this.snapshot.rawAudio),
-      exportRejectedRecording: async (path) => {
+      exportRejectedRecording: async (path, signal) => {
         const bytes = new Uint8Array(await getNativeVoice().readRecording(path));
-        // Android records headerless PCM. iOS already has a playable M4A.
+        if (signal.aborted) return;
         const pcm = path.endsWith(".pcm");
         await shareFile(
           pcm ? encodeSpeechWav({ s16le: bytes }) : bytes,

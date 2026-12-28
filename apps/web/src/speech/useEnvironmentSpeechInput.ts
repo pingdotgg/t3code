@@ -455,7 +455,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
                 await current.attachAudio(wav, addition);
               } catch (error) {
                 if (!signal.aborted) {
-                  // The recorder revokes its temporary URL as soon as this handler returns.
                   const file = new File([wav], `recording-${Date.now()}.wav`, {
                     type: "audio/wav",
                   });

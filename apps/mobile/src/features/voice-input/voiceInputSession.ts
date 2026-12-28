@@ -129,9 +129,9 @@ export class VoiceInputSession {
       ...dependencies,
       retryFailedRecording: true,
       canStart: () => dependencies.canStart(this.snapshot.rawAudio),
-      exportRejectedRecording: async (uri) => {
-        const { shareAsync } = await import("expo-sharing");
-        await shareAsync(uri);
+      exportRejectedRecording: async (uri, signal) => {
+        const { shareVoiceRecording } = await import("../../lib/attachmentDownload");
+        if (!signal.aborted) await shareVoiceRecording(uri, signal);
       },
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       onStateChange: (state) => this.handleStateChange(state),

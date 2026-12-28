@@ -1,4 +1,5 @@
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import type { Directory, File as ExpoFile } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
@@ -146,7 +147,7 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
       sharing = true;
       try {
         const Sharing = await availableSharing(signal);
-        if (Sharing === null || disposed) return;
+        if (Sharing === null || disposed || signal.aborted) return;
         const endHandoff = beginForegroundHandoff();
         try {
           const options: SharingOptions = {
@@ -347,6 +348,25 @@ export async function downloadAndShareAttachment(input: {
   }
 }
 
+export async function shareVoiceRecording(uri: string, signal: AbortSignal): Promise<void> {
+  if (!uri.endsWith(".pcm")) {
+    return shareLocalAttachment({
+      uri,
+      attachment: { name: `recording-${Date.now()}.m4a`, mimeType: "audio/mp4" },
+      signal,
+    });
+  }
+  const { File } = await import("expo-file-system");
+  if (signal.aborted) return;
+  const pcm = await new File(uri).bytes();
+  if (signal.aborted) return;
+  await shareGeneratedAttachment({
+    bytes: encodeSpeechWav({ s16le: pcm }),
+    attachment: { name: `recording-${Date.now()}.wav`, mimeType: "audio/wav" },
+    signal,
+  });
+}
+
 export async function shareLocalAttachment(input: {
   readonly uri: string;
   readonly attachment: AttachmentFileMetadata;
@@ -398,7 +418,8 @@ export async function shareGeneratedAttachment(input: {
   const cached = await createCachedAttachmentFile(input.attachment);
   try {
     if (input.signal.aborted) return false;
-    cached.file.write(input.bytes);
+    await cached.file.write(input.bytes);
+    if (input.signal.aborted) return false;
     await cached.preview.share(input.signal);
     return true;
   } finally {

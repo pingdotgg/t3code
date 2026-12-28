@@ -118,8 +118,7 @@ export type VoiceInputControllerDependencies = {
   readonly recordingDurationMillis?: () => number | undefined;
   /** Chosen once per recording. A file attachment bypasses all transcription services. */
   readonly getRecordingHandler?: () => VoiceRecordingHandler | null;
-  /** Let the user export a rejected native file before releasing its temporary URI. */
-  readonly exportRejectedRecording?: (uri: string) => Promise<void>;
+  readonly exportRejectedRecording?: (uri: string, signal: AbortSignal) => Promise<void>;
   readonly canStart?: () => boolean;
   readonly getTranscriber: () => VoiceTranscriber | null;
   readonly requestPermission: () => Promise<{
@@ -691,10 +690,8 @@ export class VoiceInputController {
         } catch (error) {
           if (this.isCurrent(operationToken) && !signal.aborted) {
             try {
-              await this.dependencies.exportRejectedRecording?.(recordingUri);
-            } catch {
-              // A dismissed or unavailable share sheet must not mask the attachment error.
-            }
+              await this.dependencies.exportRejectedRecording?.(recordingUri, signal);
+            } catch {}
           }
           throw error;
         }
