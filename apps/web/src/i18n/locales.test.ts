@@ -13,25 +13,17 @@ describe("resolveWebLocaleSelection", () => {
     });
   });
 
-  it("system formats by the desktop's region, a chosen language by its own", () => {
-    const pinned = ["en-US"];
-    expect(resolveWebLocaleSelection("system", pinned, ["de-DE"], "de-CH").formattingLocale).toBe(
-      "de-CH",
-    );
-    expect(resolveWebLocaleSelection("de", pinned, ["de-DE"], "de-CH").formattingLocale).toBe("de");
-  });
-
-  it("system follows the desktop OS languages over the pinned browser list", () => {
+  it("system follows the desktop OS languages and region over the pinned browser list", () => {
     const pinned = ["en-US", "fr-FR", "fr"];
-    expect(resolveWebLocaleSelection("system", pinned, ["fr-FR", "fr"])).toEqual({
+    expect(resolveWebLocaleSelection("system", pinned, ["fr-FR", "fr"], "de-CH")).toEqual({
       catalogLocale: "fr",
-      formattingLocale: undefined,
+      formattingLocale: "de-CH",
     });
     expect(resolveWebLocaleSelection("system", pinned, [])).toEqual({
       catalogLocale: "en",
       formattingLocale: undefined,
     });
-    expect(resolveWebLocaleSelection("de", pinned, ["fr-FR"])).toEqual({
+    expect(resolveWebLocaleSelection("de", pinned, ["fr-FR"], "de-CH")).toEqual({
       catalogLocale: "de",
       formattingLocale: "de",
     });

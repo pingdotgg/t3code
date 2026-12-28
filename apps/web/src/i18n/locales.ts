@@ -1,4 +1,4 @@
-import { resolveLocale, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
+import { resolveLocale } from "@t3tools/client-runtime/locales";
 
 import gtConfig from "../../gt.config.json";
 
@@ -23,7 +23,7 @@ export function resolveWebLocaleSelection(
   // regional English browser.
   const keepEnglishRegion =
     language === DEFAULT_LOCALE && /^en(?:-|$)/i.test(browserLocales[0] ?? "");
-  const chosenLocale = language === catalogLocale && !keepEnglishRegion ? language : undefined;
-  const formattingLocale = language === SYSTEM_LANGUAGE ? regionalLocale : chosenLocale;
+  const chosenLocale = keepEnglishRegion ? undefined : language;
+  const formattingLocale = language === catalogLocale ? chosenLocale : regionalLocale;
   return { catalogLocale, formattingLocale };
 }
