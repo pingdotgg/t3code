@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- isolated temp directory tests for MigrationService
 import * as NodeFS from "node:fs";
+import * as NodeSqlite from "node:sqlite";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
@@ -17,6 +18,7 @@ function makeTestLayer(homeDir: string, baseDir: string) {
   const configLayer = Layer.succeed(ServerConfig, {
     baseDir,
     stateDir,
+    dbPath: NodePath.join(stateDir, "statev2.sqlite"),
   } as unknown as ServerConfig["Service"]);
   const hostLayer = Layer.mergeAll(
     Layer.succeed(HostProcess.HomeDirectory, homeDir),
@@ -28,6 +30,36 @@ function makeTestLayer(homeDir: string, baseDir: string) {
 }
 
 describe("MigrationService", () => {
+  it.effect("refuses an incompatible return before changing the service or the saved track", () =>
+    Effect.gen(function* () {
+      const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ak-track-"));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(home, { recursive: true, force: true })),
+      );
+      const base = NodePath.join(home, ".t3");
+      NodeFS.mkdirSync(NodePath.join(base, "userdata"), { recursive: true });
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(base, "userdata", "statev2.sqlite"));
+      try {
+        db.exec(
+          "CREATE TABLE effect_sql_migrations(migration_id INTEGER, name TEXT); INSERT INTO effect_sql_migrations VALUES (195, 'LaunchNotices')",
+        );
+      } finally {
+        db.close();
+      }
+      yield* Effect.gen(function* () {
+        const svc = yield* MigrationService.MigrationService;
+        yield* svc.migrateTrack({ track: "akcode" });
+        const error = yield* Effect.flip(svc.migrateTrack({ track: "t3code" }));
+        assert.include(error.detail, "195_LaunchNotices");
+        assert.strictEqual((yield* svc.getStatus).activeTrack, "akcode");
+        assert.include(
+          NodeFS.readFileSync(NodePath.join(base, "service.env"), "utf8"),
+          "T3CODE_BRAND=akcode",
+        );
+      }).pipe(Effect.provide(makeTestLayer(home, base)));
+    }),
+  );
+
   it.effect("migrates to AK Code and migrates back to T3 Code while preserving service.env", () =>
     Effect.gen(function* () {
       const tmpHome = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-migrate-test-"));

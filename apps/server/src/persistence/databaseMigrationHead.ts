@@ -5,6 +5,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as Migrator from "effect/sql/Migrator";
 
+import { checkAkHistory } from "./AkMigrations.ts";
 import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
 
 // Creating a new database can discard committed pages in a previous database's WAL.
@@ -46,12 +47,21 @@ export function recordedMigrations(
       : [];
   }
   try {
-    const hasTable = db
+    const tables = db
       .prepare(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'",
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('effect_sql_migrations', 'ak_code_migrations')",
       )
-      .get();
-    if (hasTable === undefined) return [];
+      .all();
+    if (tables.length === 0) return [];
+    if (tables.some(({ name }) => name === "ak_code_migrations")) {
+      const ak = checkAkHistory(
+        db
+          .prepare("SELECT migration_id, name FROM ak_code_migrations ORDER BY migration_id")
+          .all()
+          .map((row) => ({ id: Number(row.migration_id), name: String(row.name) })),
+      );
+      if ("message" in ak) return ak;
+    }
     return db
       .prepare("SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id")
       .all()

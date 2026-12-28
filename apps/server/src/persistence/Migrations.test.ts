@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Ref from "effect/Ref";
 import * as Logger from "effect/Logger";
@@ -19,7 +20,19 @@ import {
 } from "@t3tools/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
-import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
+import PairingLinkRemainingUses from "./AkMigrations/189_PairingLinkRemainingUses.ts";
+import TailscalePairingWindow from "./AkMigrations/190_TailscalePairingWindow.ts";
+import ScheduledTaskWatchGate from "./AkMigrations/191_ScheduledTaskWatchGate.ts";
+import Swarms from "./AkMigrations/192_Swarms.ts";
+import IssueAutoFix from "./AkMigrations/193_IssueAutoFix.ts";
+import SharedSessionSubagentIndexes from "./Migrations/189_SharedSessionSubagentIndexes.ts";
+import LaunchNotices from "./Migrations/190_LaunchNotices.ts";
+import {
+  BUILD_MIGRATION_HEAD,
+  checkMigrationHistory,
+  migrationManifest,
+  runMigrations,
+} from "./Migrations.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = BUILD_MIGRATION_HEAD + 1;
@@ -38,6 +51,113 @@ const v2TableCount = Effect.gen(function* () {
     SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'orchestration_v2_%'
   `;
   return rows.length;
+});
+
+const seedLegacyAk = Effect.fn("seedLegacyAk")(function* (throughId: number) {
+  yield* runMigrations({ toMigrationInclusive: 188 });
+  const tail = Migrator.fromRecord({
+    "189_PairingLinkRemainingUses": PairingLinkRemainingUses,
+    "190_TailscalePairingWindow": TailscalePairingWindow,
+    "191_ScheduledTaskWatchGate": ScheduledTaskWatchGate,
+    "192_Swarms": Swarms,
+    "193_IssueAutoFix": IssueAutoFix,
+    "194_SharedSessionSubagentIndexes": SharedSessionSubagentIndexes,
+    "195_LaunchNotices": LaunchNotices,
+  });
+  yield* Migrator.make({})({
+    loader: Effect.map(tail, (entries) => entries.filter(([id]) => id <= throughId)),
+  });
+});
+
+describe("AK Code migrations", () => {
+  it.effect(
+    "preserves an AK 195 chat and both histories, without permitting a Nightly 161 downgrade",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* seedLegacyAk(195);
+        yield* sql`UPDATE effect_sql_migrations SET created_at = '2026-12-01' WHERE migration_id >= 189`;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_messages
+            (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+          VALUES ('message', 'chat', 'user', 0, '2026-12-01', '2026-12-01', '{"text":"Keep this chat"}')
+        `;
+        yield* sql`INSERT INTO swarms VALUES ('group', 'chat', 'running', '{}')`;
+        yield* sql`INSERT INTO launch_notices VALUES ('notice', 'chat', NULL, 'worker', 'project', 'run', NULL, '2027-01-01')`;
+        const original = yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`;
+        const extensions = yield* sql`
+          SELECT * FROM effect_sql_migrations WHERE migration_id BETWEEN 189 AND 193 ORDER BY migration_id
+        `;
+        const messages = yield* sql`SELECT * FROM orchestration_v2_projection_messages`;
+        const swarms = yield* sql`SELECT * FROM swarms`;
+        const notices = yield* sql`SELECT * FROM launch_notices`;
+
+        yield* runMigrations();
+        assert.deepStrictEqual(
+          yield* sql`SELECT * FROM ak_code_legacy_migrations ORDER BY migration_id`,
+          original,
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT * FROM ak_code_migrations ORDER BY migration_id`,
+          extensions,
+        );
+        assert.deepStrictEqual(yield* history, migrationManifest);
+        assert.deepStrictEqual(
+          yield* sql`SELECT migration_id, name, created_at FROM effect_sql_migrations WHERE migration_id IN (189,190) ORDER BY migration_id`,
+          [
+            { migration_id: 189, name: "SharedSessionSubagentIndexes", created_at: "2026-12-01" },
+            { migration_id: 190, name: "LaunchNotices", created_at: "2026-12-01" },
+          ],
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT * FROM orchestration_v2_projection_messages`,
+          messages,
+        );
+        assert.deepStrictEqual(yield* sql`SELECT * FROM swarms`, swarms);
+        assert.deepStrictEqual(yield* sql`SELECT * FROM launch_notices`, notices);
+
+        yield* sql`PRAGMA query_only = ON`;
+        const rows = yield* sql<{
+          id: number;
+          name: string;
+        }>`SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id`;
+        assert.isUndefined(checkMigrationHistory(rows).reason);
+        assert.include(checkMigrationHistory(rows, 161).reason, "latest migration is 161");
+        assert.deepStrictEqual(yield* runMigrations(), []);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("refuses a lookalike AK history and rolls back an interrupted extension upgrade", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedLegacyAk(190);
+      const original = yield* history;
+      yield* sql`UPDATE effect_sql_migrations SET name = 'UnrelatedChange' WHERE migration_id = 190`;
+      const failure = yield* Effect.flip(runMigrations());
+      assert.equal(failure._tag, "MigrationError");
+      assert.deepStrictEqual((yield* history).at(-1), [190, "UnrelatedChange"]);
+      yield* sql`UPDATE effect_sql_migrations SET name = 'TailscalePairingWindow' WHERE migration_id = 190`;
+
+      yield* sql`ALTER TABLE auth_tailscale_pairing_window RENAME TO missing_window`;
+      yield* Effect.flip(runMigrations());
+      assert.deepStrictEqual(yield* history, original);
+      yield* sql`ALTER TABLE missing_window RENAME TO auth_tailscale_pairing_window`;
+
+      yield* sql`CREATE TABLE issue_autofix_rules (id TEXT)`;
+      assert.include((yield* Effect.flip(runMigrations())).message, "193_IssueAutoFix");
+      assert.deepStrictEqual(yield* history, original);
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM sqlite_schema WHERE name LIKE 'ak_code_%' OR name = 'swarms'`,
+        [],
+      );
+      yield* sql`DROP TABLE issue_autofix_rules`;
+      yield* runMigrations();
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.deepStrictEqual(yield* sql`SELECT COUNT(*) AS count FROM ak_code_migrations`, [
+        { count: 5 },
+      ]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
 });
 
 describe("runMigrations", () => {

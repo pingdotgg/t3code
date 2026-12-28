@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
+import * as AkMigrations from "./AkMigrations.ts";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 import {
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
@@ -541,17 +542,12 @@ const migrationEntries = [
     "RefreshMultilineInlineCodeSearchText",
     () => import("./Migrations/188_RefreshMultilineInlineCodeSearchText.ts"),
   ],
-  [189, "PairingLinkRemainingUses", () => import("./Migrations/189_PairingLinkRemainingUses.ts")],
-  [190, "TailscalePairingWindow", () => import("./Migrations/190_TailscalePairingWindow.ts")],
-  [191, "ScheduledTaskWatchGate", () => import("./Migrations/191_ScheduledTaskWatchGate.ts")],
-  [192, "Swarms", () => import("./Migrations/192_Swarms.ts")],
-  [193, "IssueAutoFix", () => import("./Migrations/193_IssueAutoFix.ts")],
   [
-    194,
+    189,
     "SharedSessionSubagentIndexes",
-    () => import("./Migrations/194_SharedSessionSubagentIndexes.ts"),
+    () => import("./Migrations/189_SharedSessionSubagentIndexes.ts"),
   ],
-  [195, "LaunchNotices", () => import("./Migrations/195_LaunchNotices.ts")],
+  [190, "LaunchNotices", () => import("./Migrations/190_LaunchNotices.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -639,20 +635,25 @@ type MigrationRow = { readonly id: number; readonly name: string };
 // databases can have site-local migrations before V2, so those remain warnings.
 export function checkMigrationHistory(
   recorded: ReadonlyArray<MigrationRow>,
-  throughId = BUILD_MIGRATION_HEAD,
+  buildHead = BUILD_MIGRATION_HEAD,
+  throughId = buildHead,
 ) {
-  const unknown = recorded.findLast(
-    ({ id }) => id >= FIRST_V2_MIGRATION_ID && !manifestNames.has(id),
+  const upstream = buildHead < 190 ? recorded : AkMigrations.reconciledAkHistory(recorded);
+  const legacyAk = upstream !== recorded;
+  const unknown = upstream.findLast(
+    ({ id }) => id >= FIRST_V2_MIGRATION_ID && (id > buildHead || !manifestNames.has(id)),
   );
   if (unknown) {
     return {
-      reason: `This T3 Code build does not support database migration ${unknown.id}_${unknown.name}. Its latest migration is ${BUILD_MIGRATION_HEAD}. Start the build that wrote the database or update to a release that includes this migration.`,
+      reason: `This T3 Code build does not support database migration ${unknown.id}_${unknown.name}. Its latest migration is ${buildHead}. Start the build that wrote the database or update to a release that includes this migration.`,
     };
   }
 
   // Preview ids move before the migrator skips everything up to the highest recorded id.
   const history =
-    throughId < FIRST_V2_MIGRATION_ID ? recorded : reconciledV2PreviewHistory(recorded);
+    throughId < FIRST_V2_MIGRATION_ID && !legacyAk
+      ? upstream
+      : reconciledV2PreviewHistory(upstream);
   if (history === null) {
     return {
       reason:
@@ -662,7 +663,7 @@ export function checkMigrationHistory(
   const latest = history.at(-1)?.id ?? 0;
   const names = new Map(history.map(({ id, name }) => [id, name]));
   for (const [id, name] of migrationManifest) {
-    if (id < FIRST_V2_MIGRATION_ID || id > latest || id > throughId) continue;
+    if (id < FIRST_V2_MIGRATION_ID || id > latest || (!legacyAk && id > throughId)) continue;
     const actual = names.get(id);
     if (actual !== name) {
       return {
@@ -670,19 +671,21 @@ export function checkMigrationHistory(
       };
     }
   }
-  return { history, latest, preview: history !== recorded };
+  return { history, latest, preview: history !== upstream, legacyAk };
 }
 
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
   const sql = yield* SqlClient.SqlClient;
-  const tables = yield* sql`
-    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
+  const tables = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_master WHERE type = 'table'
+    AND name IN ('effect_sql_migrations', 'ak_code_migrations')
   `;
-  if (tables.length === 0) return { latest: 0, preview: false };
+  const hasAk = tables.some(({ name }) => name === "ak_code_migrations");
+  if (tables.length === 0) return { latest: 0, preview: false, legacyAk: false, akPending: true };
   const recorded = yield* sql<MigrationRow>`
     SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id
   `;
-  const result = checkMigrationHistory(recorded, throughId);
+  const result = checkMigrationHistory(recorded, BUILD_MIGRATION_HEAD, throughId);
   if (result.reason !== undefined) {
     return yield* new Migrator.MigrationError({ kind: "BadState", message: result.reason });
   }
@@ -695,7 +698,25 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
       "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",
     ).pipe(Effect.annotateLogs({ divergent }));
   }
-  return { latest: result.latest, preview: result.preview };
+  if (hasAk && (result.legacyAk || result.latest < 188)) {
+    return yield* new Migrator.MigrationError({
+      kind: "BadState",
+      message: "Conflicting AK Code migration histories. Start the build that wrote this database.",
+    });
+  }
+  const akRows = hasAk
+    ? yield* sql<MigrationRow>`
+        SELECT migration_id AS id, name FROM ak_code_migrations ORDER BY migration_id
+      `
+    : [];
+  const ak = AkMigrations.checkAkHistory(akRows);
+  if ("message" in ak) return yield* ak;
+  return {
+    latest: result.latest,
+    preview: result.preview,
+    legacyAk: result.legacyAk,
+    akPending: ak.pending,
+  };
 });
 
 export const isDatabaseBusy = (cause: unknown) =>
@@ -724,6 +745,7 @@ export const checkDatabaseFile = Effect.fn("checkDatabaseFile")(function* (
 const run = Migrator.make({});
 
 export interface RunMigrationsOptions {
+  /** Limit an upstream fixture without applying AK extensions. This never downgrades a database. */
   readonly toMigrationInclusive?: number | undefined;
 }
 
@@ -731,10 +753,38 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
+  const {
+    latest: latestRecordedId,
+    preview,
+    legacyAk,
+    akPending,
+  } = yield* checkMigrations(toMigrationInclusive);
+  const migrateAk = toMigrationInclusive === undefined && akPending;
+  if (legacyAk && !migrateAk) {
+    return yield* new Migrator.MigrationError({
+      kind: "BadState",
+      message: "Run a full AK Code upgrade before targeting an upstream migration.",
+    });
+  }
   // The desktop waits past its readiness budget until the finished line follows this one.
-  if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
+  if (preview || migrateAk || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
+  }
+  if (legacyAk) {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const current = yield* checkMigrations();
+        if (!current.legacyAk || current.latest !== latestRecordedId) {
+          return yield* new Migrator.MigrationError({
+            kind: "BadState",
+            message: "Database migration history changed during AK Code startup. Restart to retry.",
+          });
+        }
+        yield* AkMigrations.splitLegacyAkMigrations();
+        yield* AkMigrations.runAkMigrations;
+      }),
+    );
   }
   const previewMigrations = preview ? yield* reconcileV2PreviewMigration() : [];
   const pending = migrationEntries.filter(
@@ -774,8 +824,9 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     Effect.scoped,
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
+  if (migrateAk && !legacyAk) yield* AkMigrations.runAkMigrations;
   const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
-  yield* migrations.length === 0
+  yield* migrations.length === 0 && !migrateAk
     ? Effect.logDebug("Database schema is current")
     : Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(Effect.annotateLogs({ migrations }));
 

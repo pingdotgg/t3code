@@ -14,6 +14,12 @@ New packaged builds with a version ending in `-fork.N` (for example `--build-ver
 
 Use the same OS account. The T3 storage directory holds `desktop-settings.json`, `client-settings.json`, `settings.json`, saved environments and `statev2.sqlite`. If the original installation uses `T3CODE_HOME`, pass its absolute path **above** `userdata` when starting either build. A graphical launch may miss a variable set only in the shell. Keep any custom Linux XDG paths as well.
 
+### Recover from a migration mismatch
+
+If Nightly reports that it supports migration 161 and found `195_LaunchNotices`, quit both apps and stop any server using the same home. Back up the entire T3 home, including SQLite sidecar files. Keep using the AK build that wrote the database until you have an AK build with the migration compatibility fix.
+
+Start the fixed AK build once on the same home. It separates the five AK extensions from the shared history and preserves the original migration records. Quit it fully before opening an upstream build that supports the resulting history (at least `190_LaunchNotices` for this database). Nightly 161 still cannot open it. Older AK builds using 195 cannot reopen the converted database either. Never delete migration records or change their numbers by hand. To run an older build, use a separate home or a complete backup from that build.
+
 ### Launch explicitly, including earlier builds
 
 From this checkout on macOS or Linux, choose the command for your build. Replace the example path. The [launcher](../../scripts/fork/t3-fork) checks that the selected home already has a `userdata` directory. For a custom home, prefix the command with `T3CODE_HOME="/path/to/existing/home"`.

@@ -35,6 +35,8 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerConfig } from "../config.ts";
+import { recordedMigrations } from "../persistence/databaseMigrationHead.ts";
+import { checkMigrationHistory } from "../persistence/Migrations.ts";
 
 const MIGRATION_RECORD_FILE = "akcode-migration.json";
 const SERVICE_ENV_FILE = "service.env";
@@ -501,6 +503,19 @@ export const makeMigrationService = Effect.fn("MigrationService.make")(function*
             akcodeCliLinkedByUs: previous?.akcodeCliLinkedByUs || linked,
           });
         } else {
+          const recorded = recordedMigrations(config.dbPath);
+          if (recorded === null || "message" in recorded) {
+            throw new Error(
+              "Cannot verify database history. Keep AK Code active until the database is readable.",
+            );
+          }
+          const check = checkMigrationHistory(recorded);
+          if (check.reason) throw new Error(check.reason);
+          if (check.legacyAk || check.preview) {
+            throw new Error(
+              "Start the updated AK Code server once to finish database migration before switching to T3 Code.",
+            );
+          }
           if (NodeFS.existsSync(backupPath)) {
             const restored = NodeFS.readFileSync(backupPath, "utf8");
             NodeFS.writeFileSync(serviceEnvPath, restored, { encoding: "utf8", mode: 0o600 });

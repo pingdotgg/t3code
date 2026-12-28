@@ -14,6 +14,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
+import { databaseMigrationHead } from "./databaseMigrationHead.ts";
 
 const makeRecordingSqliteClientLayer = () => {
   const opened: Array<NodeSqliteClient.SqliteClientConfig> = [];
@@ -129,6 +130,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
         assert.instanceOf(opened.failure, SqlitePersistence.ServerOwnsDatabaseError);
       }
     }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
+  );
+
+  it.effect("requires ownership to add AK extensions to an upstream 190 database", () =>
+    Effect.gen(function* () {
+      const { dbPath } = yield* ServerConfig.ServerConfig;
+      yield* migrateTo(190);
+      yield* Effect.gen(function* () {
+        yield* ownT3Home();
+        const failure = yield* Effect.void.pipe(
+          Effect.provide(SqlitePersistence.layerCliConfig),
+          Effect.flip,
+        );
+        assert.instanceOf(failure, SqlitePersistence.ServerOwnsDatabaseError);
+      }).pipe(Effect.scoped);
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        assert.deepStrictEqual(yield* sql`SELECT COUNT(*) AS count FROM ak_code_migrations`, [
+          { count: 5 },
+        ]);
+        yield* sql`SELECT remaining_uses FROM auth_pairing_links`;
+        yield* sql`SELECT watch_gate_json, watch_gate_state_json FROM scheduled_tasks`;
+        yield* sql`SELECT * FROM auth_tailscale_pairing_window, swarms, issue_autofix_rules, issue_autofix_runs`;
+      }).pipe(Effect.provide(SqlitePersistence.layerFromPath(dbPath)));
+      assert.equal(yield* latestRecordedMigrationId, BUILD_MIGRATION_HEAD);
+      assert.equal(databaseMigrationHead(dbPath), BUILD_MIGRATION_HEAD);
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO ak_code_migrations (migration_id, name) VALUES (194, 'FutureExtension')`;
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+      assert.isUndefined(databaseMigrationHead(dbPath));
+      const failure = yield* Effect.void.pipe(
+        Effect.provide(SqlitePersistence.layerCliConfig),
+        Effect.flip,
+      );
+      assert.include(failure.message, "AK Code migrations");
+    }).pipe(Effect.provide(layerT3Home)),
   );
 
   it.effect("rejects a newer schema before changing the journal mode or clearing statistics", () =>
