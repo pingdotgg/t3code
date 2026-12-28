@@ -75,7 +75,10 @@ type LocalModel = {
   readonly voiceOption?: false;
   /** Request options the model needs beyond voice and speed. */
   readonly options?: Readonly<Record<string, string>>;
-  /** Speaks sentences together, up to about this many letters, as its voice changes between passes. */
+  /**
+   * Speaks sentences together, up to about this many letters, as its voice changes between passes.
+   * Not while word timing is installed.
+   */
   readonly passLength?: number;
   /** False for a model that rejects a language in the request, taking it from the voice. */
   readonly takesLanguage?: false;
@@ -1973,9 +1976,11 @@ const make = Effect.gen(function* () {
         ? undefined
         : localSynthesisLanguage(request.language, model.languages);
     const sentences = speechSentenceSpans(request.text);
+    // Word timing times a pass once all of it is made, and places words written without spaces only
+    // by the sentence they are in, so with it each sentence stays a pass of its own.
     const lines = (
-      definition.passLength
-        ? speechPassSpans(request.text, sentences, definition.passLength, request.from)
+      definition.passLength && (yield* wordTiming)?.state !== "installed"
+        ? speechPassSpans(request.text, sentences, definition.passLength)
         : sentences
     )
       .map((line) => ({ ...line, text: definition.speakable?.(line.text) ?? line.text }))

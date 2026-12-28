@@ -15,6 +15,7 @@ import * as Stream from "effect/Stream";
 import { expect, vi } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
+import * as LocalSynthesisWorker from "./localSynthesisWorker.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 
 /** Runs `body` against the service, with an extracted runtime unless `runtime` is false. */
@@ -313,5 +314,47 @@ it.effect(
             });
           }),
       );
+    }),
+);
+
+it.effect.each([
+  { wordTiming: false, passes: ["First sentence. Second sentence."] },
+  { wordTiming: true, passes: ["First sentence.", "Second sentence."] },
+])(
+  "speaks Qwen3-TTS 1.7B sentences together unless word timing needs them apart: $wordTiming",
+  ({ wordTiming, passes }) =>
+    Effect.gen(function* () {
+      const spoken: string[] = [];
+      const load = vi.spyOn(LocalSynthesisWorker, "loadLocalSynthesisModel").mockResolvedValue({
+        backend: "cpu",
+        languages: ["english"],
+        alive: true,
+        stream: async (request) => {
+          spoken.push(...request.lines.map((line) => line.text));
+        },
+        cancel: () => {},
+        dispose: async () => {},
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => load.mockRestore()));
+      const installed = (file: SpeechModelStore.ModelFile) =>
+        wordTiming || !file.filename.startsWith("mms-");
+      yield* withService(
+        {
+          isReady: (file) => Effect.succeed(installed(file)),
+          installedPath: (file) =>
+            Effect.succeed(installed(file) ? `/models/${file.filename}` : undefined),
+        },
+        (service) =>
+          service
+            .stream({
+              model: "qwen3-tts-1.7b",
+              text: "First sentence.\nSecond sentence.",
+              voice: "Serena",
+              speed: 1,
+              language: "en",
+            })
+            .pipe(Stream.runDrain, Effect.orDie),
+      );
+      expect(spoken).toEqual(passes);
     }),
 );

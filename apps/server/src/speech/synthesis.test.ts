@@ -145,12 +145,6 @@ it("joins sentences into passes up to a length without splitting a longer one", 
   const chinese = "设定已确认。好的。";
   expect(speechPassSpans(chinese, speechSentenceSpans(chinese), 26)).toHaveLength(2);
   expect(speechPassSpans(chinese, speechSentenceSpans(chinese), 27)).toHaveLength(1);
-  // Speech picked up at "Two." waits for as little as it can.
-  expect(
-    speechPassSpans(text, speechSentenceSpans(text), 100, text.indexOf("Two")).map(
-      (pass) => pass.text,
-    ),
-  ).toEqual(["One.", "Two.", "Three.  A sentence over the limit. Four."]);
 });
 
 it("cleans text the way Supertonic's reference implementation does before it reads it", () => {

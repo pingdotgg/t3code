@@ -1,9 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  DEFAULT_READ_ALOUD_SETTINGS,
-  type SpeechSynthesisTimings,
-} from "@t3tools/contracts/readAloud";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import { readAloudTapAtShown } from "@t3tools/shared/read-aloud";
 import {
   appleSystemSpeechRate,
@@ -614,84 +611,6 @@ it("reads a speed change made while speech is prepared from where that speech st
   controller.stop();
   prepared.forEach((_, index) => play(index));
   await Promise.all(runs);
-});
-
-it("tells when what is heard is past the words timed so far", async () => {
-  const responses = [deferred<SpeechSynthesisTimings>(), deferred<SpeechSynthesisTimings>()];
-  let seconds = 0;
-  let loads = 0;
-  const timed = createTimedWords({
-    text: "one two",
-    load: () => responses[loads++]!.promise,
-    clock: () => ({ seconds, rate: 1, playing: false }),
-    timedWhilePlaying: true,
-  });
-  // Nothing has been heard yet, so there is nothing to lose.
-  expect(timed.pending()).toBe(false);
-  seconds = 0.5;
-  expect(timed.pending()).toBe(true);
-  responses[0]!.resolve({
-    words: [{ start: 0, end: 3, startSeconds: 0, endSeconds: 1 }],
-    done: false,
-  });
-  await vi.waitFor(() => expect(timed.pending()).toBe(false));
-  seconds = 1.5;
-  expect(timed.pending()).toBe(true);
-  responses[1]!.resolve({ words: [], done: true });
-  await vi.waitFor(() => expect(timed.pending()).toBe(false));
-  timed.stop();
-});
-
-it("restarts for a new speed at the word being read once that word is timed", async () => {
-  const text = "First we checked the logs. Then we fixed the build.";
-  const calls: Array<{ text: string; speed: number; from: number | undefined }> = [];
-  let emit: ((word: SpokenWord | null) => void) | undefined;
-  let pending = true;
-  const controller = createReadAloudController(async (spoken, settings, _signal, from) => {
-    calls.push({ text: spoken, speed: settings.speed, from });
-    const finished = deferred<void>();
-    return {
-      play: async () => {},
-      pause: () => {},
-      stop: () => finished.resolve(),
-      finished: finished.promise,
-      words: (listener) => {
-        emit = listener;
-        return () => {};
-      },
-      wordPending: () => pending,
-    };
-  });
-  const playing = () => vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
-  const run = controller.start("1", text, {
-    ...DEFAULT_READ_ALOUD_SETTINGS,
-    provider: "local",
-  });
-  await playing();
-  // Back at the speed that plays, there is nothing left to restart for.
-  await controller.setSpeed(1.5);
-  await controller.setSpeed(1);
-  pending = false;
-  emit?.({ start: 0, end: 5 });
-  controller.stop();
-  await run;
-  expect(calls).toHaveLength(1);
-
-  const again = controller.start("1", text, { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "local" });
-  await playing();
-  // The speech timed so far ends before what is heard now.
-  emit?.({ start: 0, end: 5 });
-  pending = true;
-  await controller.setSpeed(1.25);
-  expect(calls).toHaveLength(2);
-  pending = false;
-  const at = text.indexOf("we fixed");
-  emit?.({ start: at, end: at + 2 });
-  await vi.waitFor(() => expect(calls).toHaveLength(3));
-  expect(calls[2]).toEqual({ text: "Then we fixed the build.", speed: 1.25, from: 5 });
-  await playing();
-  controller.stop();
-  await again;
 });
 
 it("follows the environment's word timings on the audio clock and estimates them when there are none", async () => {

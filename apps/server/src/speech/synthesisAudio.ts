@@ -49,22 +49,19 @@ const spokenLength = (text: string) => text.length + 2 * (text.match(SLOW_CHARAC
 
 /**
  * Joins consecutive `sentences` of `text` into passes about as long to say as `limit` letters, for a
- * model whose voice changes from one pass to the next. A longer sentence keeps a pass of its own, and
- * so do those up to `from`: speech that starts at a word is held until that word's pass is timed.
+ * model whose voice changes from one pass to the next. A longer sentence keeps a pass of its own.
  */
 export function speechPassSpans(
   text: string,
   sentences: ReturnType<typeof speechSentenceSpans>,
   limit: number,
-  from = 0,
 ) {
   const passes: ReturnType<typeof speechSentenceSpans> = [];
   let length = 0;
   for (const sentence of sentences) {
     const pass = passes.at(-1);
     const added = spokenLength(sentence.text);
-    const held = from > 0 && pass && pass.start <= from;
-    if (pass && !held && length + added <= limit) {
+    if (pass && length + added <= limit) {
       length += added;
       passes[passes.length - 1] = {
         text: text.slice(pass.start, sentence.end).replaceAll("\n", " "),
