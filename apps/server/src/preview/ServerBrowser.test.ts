@@ -4158,11 +4158,11 @@ it.live("a test passkey survives navigation and viewer disconnects in its own ta
             : route.fulfill({ contentType: "text/html", body: "<title>Passkey test</title>" }),
         ),
       );
-      const servePopup = vi.fn();
+      const serveBlockedDocument = vi.fn();
       yield* Effect.promise(() =>
-        context.route("https://popup.test/**", (route) => {
-          servePopup();
-          return route.fulfill({ contentType: "text/html", body: "popup" });
+        context.route("**/blocked", (route) => {
+          serveBlockedDocument();
+          return route.fulfill({ contentType: "text/html", body: "unexpected document" });
         }),
       );
       desktopRendersNext = true;
@@ -4207,12 +4207,20 @@ it.live("a test passkey survives navigation and viewer disconnects in its own ta
           authenticatorSelection: { residentKey: "required", userVerification: "required" }
         } }).then(key => key.id)`),
       );
+      yield* Effect.promise(() =>
+        page.evaluate(`new Promise(resolve => {
+          const frame = document.createElement("iframe");
+          frame.onload = () => resolve();
+          frame.src = "https://frame.test/blocked";
+          document.body.append(frame);
+        })`),
+      );
       const popup = yield* Effect.promise(async () => {
         const popupPage = context.waitForEvent("page");
-        await page.evaluate('void window.open("https://popup.test/")');
+        await page.evaluate('void window.open("/blocked")');
         return popupPage;
       });
-      expect(servePopup).not.toHaveBeenCalled();
+      expect(serveBlockedDocument).not.toHaveBeenCalled();
       if (!popup.isClosed()) yield* Effect.promise(() => popup.waitForEvent("close"));
       expect(context.pages()).toEqual([page]);
       yield* Effect.scoped(browser.attachViewer(viewerInput(tabId, false)));

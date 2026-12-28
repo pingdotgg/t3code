@@ -421,12 +421,14 @@ const openScreencast = async (tab: ServerTab, kind: "viewer" | "recording") => {
       listener = handle;
       session.on("Page.screencastFrame", handle);
     },
-    async release() {
+    async release(pending?: Promise<void>) {
       if (!idle) {
         if (kind === "viewer") await session.send("Page.stopScreencast").catch(Function.constVoid);
         return session.detach().catch(Function.constVoid);
       }
       if (listener) session.off("Page.screencastFrame", listener);
+      // A late stop from this owner must never stop the next owner's stream.
+      await pending;
       if (tab.closing) return;
       await session.send("Page.stopScreencast").then(() => idle.push(session), Function.constVoid);
     },
@@ -436,7 +438,7 @@ const openScreencast = async (tab: ServerTab, kind: "viewer" | "recording") => {
 interface Recording {
   readonly encoder: Page;
   readonly session: CDPSession;
-  readonly release: () => Promise<void>;
+  readonly release: (pending: Promise<void>) => Promise<void>;
   readonly startedAt: string;
   readonly framesInFlight: Set<Promise<void>>;
   screencastParams: Promise<void>;
@@ -1504,12 +1506,13 @@ const make = Effect.gen(function* () {
       documentOrigin: snapshot.testPasskeys ? passkeyOrigin : undefined,
     });
     if (snapshot.testPasskeys) {
-      // The opener's CDP session never sees popup requests. Block them before the page event.
+      // The page CDP session can miss out-of-process frames and the first request of a popup.
       await context.route("**/*", (route) => {
         const request = route.request();
         if (
           request.resourceType() === "document" &&
-          Option.getOrUndefined(requestPage(request)) !== page
+          (URL.parse(request.url())?.origin !== passkeyOrigin ||
+            Option.getOrUndefined(requestPage(request)) !== page)
         )
           return route.abort("blockedbyclient");
         return route.fallback();
@@ -2738,7 +2741,7 @@ const make = Effect.gen(function* () {
       let recording: Recording | null = null;
       encoder.once("crash", () => {
         encoderCrashed = true;
-        if (!recording) return;
+        if (!recording || tab.recording !== recording) return;
         recording.crashed = true;
         void recording.session.send("Page.stopScreencast").catch(Function.constVoid);
       });
@@ -2788,6 +2791,7 @@ const make = Effect.gen(function* () {
               .catch(() => !encoderCrashed);
             if (!accepted) {
               pendingFrame = null;
+              if (recording && tab.recording !== recording) return;
               await opened.send("Page.stopScreencast").catch(Function.constVoid);
             }
           }
@@ -3025,7 +3029,7 @@ const make = Effect.gen(function* () {
   const retireRecording = async (tab: ServerTab, recording: Recording) => {
     tab.recording = null;
     await settleScreencasts([
-      recording.release(),
+      recording.release(recording.screencastParams),
       recording.encoder.close().catch(Function.constVoid),
     ]);
   };
@@ -4030,12 +4034,18 @@ const make = Effect.gen(function* () {
       capacity: VIEWER_OUTPUT_LIMIT,
       strategy: "dropping",
     });
+    let screencastParams = Promise.resolve();
     const cast = yield* Effect.acquireRelease(
       Effect.tryPromise({
         try: () => openScreencast(tab, "viewer"),
         catch: (cause) => new ServerBrowserLaunchError({ cause }),
       }),
-      (cast) => Effect.promise(cast.release),
+      (cast) =>
+        Effect.promise(async () => {
+          const released = cast.release(screencastParams);
+          if (tab.testPasskeys) await settleScreencasts([released]);
+          else await released;
+        }),
     );
     const { session } = cast;
     const quality = Math.min(100, Math.max(1, Math.round(input.quality)));
@@ -4059,7 +4069,6 @@ const make = Effect.gen(function* () {
       lastFrameData !== null &&
       !sizesDiffer(size, lastFrame?.size) &&
       data.equals(lastFrameData);
-    let screencastParams = Promise.resolve();
     let screencastScale = 1;
     let streamPaused = input.paused === true;
     let streamGeneration = 0;
