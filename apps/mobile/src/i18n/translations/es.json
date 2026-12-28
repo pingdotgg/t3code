@@ -7629,7 +7629,7 @@
   "b94750dcbef2bb4d": ["Desfijar (", ["count"], ")"],
   "d5c00487eb087c4c": ["Regenerar títulos (", ["count"], ")"],
   "d16419640330f989": "Regenerar títulos",
-  "0dd9c50df357f591": ["Marcar como no leído (", ["count"], ")"],
+  "0dd9c50df357f591": [["count", "plural", { "=1": "Marcar como no leído", "other": "Marcar como no leídos" }], " (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Eliminar (", ["count"], ")"],
   "8738fbeb3a1cf5db": [["count", "plural", { "one": [["count"], " seleccionado"], "other": [["count"], " seleccionados"] }]],
   "80573729671bc914": "Cancelar selección",
