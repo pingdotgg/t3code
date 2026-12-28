@@ -260,6 +260,7 @@ function useThreadActionExecutor(
         );
         return false;
       }
+      if (action === "archive" && !(await confirmArchiveThreads(m, [thread]))) return false;
       if (action === "unsettle") ThreadUndo.invalidate("settle", key);
       onStarted?.();
       const result = await withThreadDismissal(
@@ -401,7 +402,6 @@ export function useThreadListActions(): {
   const archiveThread = async (thread: EnvironmentThreadShell) => {
     const current = liveThread(thread);
     if (!checkThreadOperationPermission(m, current, actionFailureTitle(m, "archive"))) return false;
-    if (!(await confirmArchiveThreads(m, [current]))) return false;
     return executeAction("archive", current);
   };
   const runUndoPlan = async (

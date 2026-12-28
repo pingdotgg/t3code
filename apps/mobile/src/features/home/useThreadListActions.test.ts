@@ -1,6 +1,6 @@
 import { makeThreadShellFixture } from "../../test-fixtures";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadTitleRegenerationOutcome } from "@t3tools/contracts/threadTitle";
@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   onArchivedRefresh: undefined as (() => void) | undefined,
   scopes: new Map<string, Set<string>>(),
   shells: [] as EnvironmentThreadShell[],
+  terminalMetadata: [] as unknown[],
   requests: [] as {
     action: string;
     environmentId: string;
@@ -98,22 +99,24 @@ vi.mock("../../state/atom-registry", async () => {
               ? state.shells
               : atom === "queued-thread-keys" || atom === "pending-sync"
                 ? new Set<string>()
-                : new Map(
-                    [...state.scopes.keys()].map((environmentId) => [
-                      environmentId,
-                      {
-                        environment: {
-                          capabilities: {
-                            threadSettlement: true,
-                            threadSnooze: true,
-                            threadPinning: true,
-                            threadPinReorder: true,
-                            threadTitleRegeneration: true,
+                : atom === "terminal-metadata"
+                  ? AsyncResult.success(state.terminalMetadata)
+                  : new Map(
+                      [...state.scopes.keys()].map((environmentId) => [
+                        environmentId,
+                        {
+                          environment: {
+                            capabilities: {
+                              threadSettlement: true,
+                              threadSnooze: true,
+                              threadPinning: true,
+                              threadPinReorder: true,
+                              threadTitleRegeneration: true,
+                            },
                           },
                         },
-                      },
-                    ]),
-                  ),
+                      ]),
+                    ),
   };
   // Real atoms such as composerDraftsAtom go to a real registry; strings are stubbed state.
   return {
@@ -129,6 +132,9 @@ vi.mock("../../state/atom-registry", async () => {
     },
   };
 });
+vi.mock("../../state/terminal", () => ({
+  terminalEnvironment: { metadata: () => "terminal-metadata" },
+}));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => command,
 }));
@@ -244,11 +250,12 @@ beforeEach(() => {
   state.holdingRows = false;
   state.heldReplay = false;
   state.scopes = new Map([
-    [primaryEnvironmentId, new Set([AuthOrchestrationOperateScope])],
+    [primaryEnvironmentId, new Set([AuthOrchestrationOperateScope, AuthTerminalReadScope])],
     [otherEnvironmentId, new Set<string>()],
   ]);
   state.requests = [];
   state.shells = [];
+  state.terminalMetadata = [];
   state.dialogs = [];
   state.alerts = [];
   state.afterRequest = undefined;
@@ -485,6 +492,35 @@ describe("thread archive guard", () => {
     state.shells = [thread];
     expect(await useThreadListActions().archiveThread(makeThread())).toBe(false);
     expect(state.requests).toEqual([]);
+  });
+
+  it("confirms through the archive executor before dispatching with a running terminal", async () => {
+    const thread = makeThread();
+    state.terminalMetadata = [
+      {
+        threadId: thread.id,
+        terminalId: "terminal-1",
+        cwd: "/repo",
+        worktreePath: null,
+        status: "running",
+        pid: 123,
+        exitCode: null,
+        exitSignal: null,
+        updatedAt: "2026-12-28T00:00:00.000Z",
+        hasRunningSubprocess: true,
+        label: "Build",
+      },
+    ];
+
+    const pending = useThreadListActions().archiveThread(thread);
+    expect(state.requests).toEqual([]);
+    expect(state.dialogs).toHaveLength(1);
+    state.dialogs[0]!.onConfirm();
+
+    expect(await pending).toBe(true);
+    expect(state.requests).toEqual([
+      expect.objectContaining({ action: "archive", input: { threadId: thread.id } }),
+    ]);
   });
 });
 

@@ -209,6 +209,7 @@ async function executeAction(
       alert(title, m(msg("This thread is working. Interrupt it first, then try again.")));
       return false;
     }
+    if (action === "archive" && !(await confirmArchiveThreads([thread]))) return false;
     if (action === "unsettle") ThreadUndo.invalidate("settle", key);
     options.onStarted?.();
     const target = { environmentId: thread.environmentId, input: { threadId: thread.id } };
@@ -397,7 +398,6 @@ function offerBulkUndo(
 export async function archiveThread(thread: Thread) {
   const current = liveThread(thread);
   if (!checkPermission(current, m(ACTION_FAILURE_TITLES.archive))) return false;
-  if (!(await confirmArchiveThreads([current]))) return false;
   return executeAction("archive", current);
 }
 
