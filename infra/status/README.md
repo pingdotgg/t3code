@@ -35,8 +35,10 @@ incident. The stack holds no secrets, so it needs no AWS credentials.
 
 The workflow uses the `status-production` GitHub environment with these secrets:
 
-- `CLOUDFLARE_ACCOUNT_ID`
-- `CLOUDFLARE_API_TOKEN`, which can edit Workers, D1, DNS, and Access apps and policies
+- `CLOUDFLARE_API_TOKEN`, a token of its own. Without it, GitHub silently passes the relay's
+  repository-wide token. It needs, on the account: Workers Scripts, D1, Secrets Store, and Access:
+  Apps and Policies (all Edit), and Account Settings (Read). On the `t3.codes` zone: Workers Routes
+  and DNS (Edit), and Zone (Read). Secrets Store is where Alchemy keeps the key to its deploy state.
 - `STATUS_ADMIN_EMAILS`, the maintainers who may post, separated by commas
 
 The Cloudflare account needs a Zero Trust organization before the first deploy. To deploy by hand:
