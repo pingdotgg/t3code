@@ -362,6 +362,33 @@ it.live.each([{ projectIsRepository: true }])(
     ),
 );
 
+it.live("uses the project worktree that was created while the message was typed", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, repository, worktreeCount } = yield* fixture;
+      const shop = yield* repository("shop");
+      const api = yield* repository("api");
+      state.workspaceRoot = shop;
+      state.trackedFolders = tracked(api);
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const claimed = yield* Deferred.make<string>();
+      yield* git
+        .createWorktree(
+          { cwd: shop, refName: "main", path: null, ahead: true },
+          { progress: { onWorktreeClaimed: (folder) => Deferred.succeed(claimed, folder) } },
+        )
+        .pipe(Effect.forkScoped);
+      const early = yield* Deferred.await(claimed);
+
+      const { taskFolder } = yield* create("feature");
+
+      assert.isTrue(taskFolder.projectIsWorktree);
+      assert.isFalse(yield* fileSystem.exists(early));
+      assert.equal(yield* worktreeCount(shop), 2);
+    }),
+  ),
+);
+
 it.live("puts a clone the project ignores inside the project's worktree", () =>
   withState((state) =>
     Effect.gen(function* () {
