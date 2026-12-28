@@ -67,7 +67,9 @@ export class SidebarPointerSensor {
     this.document.removeEventListener("click", this.suppressClick, { capture: true });
     this.document.removeEventListener("pointerdown", this.clearClickSuppression, { capture: true });
   };
-  private suppressClick = (event: Event) => {
+  private suppressClick = (event: MouseEvent) => {
+    // Keyboard and assistive clicks have no click count; only the gesture's own click is dropped.
+    if (event.detail === 0) return;
     event.stopPropagation();
     this.clearClickSuppression();
   };
