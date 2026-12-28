@@ -119,6 +119,7 @@ import {
 import * as ProjectFavicons from "../services/ProjectFavicons.ts";
 import { faviconTargetsKey } from "./settings/DataProjectFavicon.ts";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
+import { resolveAccessEnvironmentId } from "@t3tools/client-runtime/environment-access";
 
 export const SettingsProps = Schema.Struct({
   section: Schema.String,
@@ -244,24 +245,6 @@ const connectedEnvironmentsOf = (props: SettingsProps) =>
 function offlineScopeOf(props: SettingsProps) {
   return (props.environments ?? []).find(
     (env) => env.environmentId === props.scope && env.offline === true,
-  );
-}
-
-/**
- * apps/web's resolveAccessEnvironmentId: the requested environment when listed, else the
- * primary, else the first connected one, else the first.
- */
-function resolveAccessEnvironmentId(
-  candidates: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly connected: boolean }>,
-  requested: EnvironmentId | null,
-  primary: EnvironmentId | null,
-): EnvironmentId | null {
-  const isListed = (id: EnvironmentId | null) =>
-    candidates.some((candidate) => candidate.environmentId === id);
-  if (isListed(requested)) return requested;
-  if (isListed(primary)) return primary;
-  return (
-    (candidates.find((candidate) => candidate.connected) ?? candidates[0])?.environmentId ?? null
   );
 }
 
@@ -1685,11 +1668,11 @@ const SettingsViewBase = SettingsDef.make({
         address: env.address,
         connected: env.offline !== true,
       }));
-    const accessEnvironment = resolveAccessEnvironmentId(
-      accessCandidates,
-      h.props.scope ?? null,
-      scopeEnvironments.find((env) => env.primary)?.environmentId ?? null,
-    );
+    const accessEnvironment = resolveAccessEnvironmentId({
+      environments: accessCandidates,
+      selected: h.props.scope ?? null,
+      primaryEnvironmentId: scopeEnvironments.find((env) => env.primary)?.environmentId ?? null,
+    });
     const severalAccess = activeSection === "access" && accessCandidates.length > 1;
     // apps/web: Sharing & access follows the settings filter; All environments lists every client.
     const showsClients = severalAccess && (h.props.scope ?? null) === null;
