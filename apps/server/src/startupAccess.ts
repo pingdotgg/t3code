@@ -89,6 +89,14 @@ export const isTunnelLikeAddress = (
   isPrivateNetworkAddress(entry.address) &&
   !isSharedAddressSpaceHost(entry.address);
 
+/** A LAN address other devices share a subnet with: the only kind that outranks a tunnel. */
+export const isSharedSubnetAddress = (
+  entry: Pick<NodeOS.NetworkInterfaceInfo, "address" | "netmask">,
+): boolean =>
+  entry.netmask !== "255.255.255.255" &&
+  isPrivateNetworkAddress(entry.address) &&
+  !isSharedAddressSpaceHost(entry.address);
+
 /**
  * A private-network listener binds every interface but serves only
  * connections that stay on loopback, a LAN, or the tailnet. Both ends must be
@@ -210,10 +218,10 @@ const resolveHeadlessConnectionHost = (
     firstIpv4 && isTunnelLikeAddress(firstIpv4)
       ? (externalIpv4Entries.find(
           (entry) =>
-            entry.netmask !== "255.255.255.255" &&
-            !isSharedAddressSpaceHost(entry.address) &&
+            isSharedSubnetAddress(entry) &&
             !entry.name.startsWith("br-") &&
-            !isVirtualInterface(entry.name, platform),
+            !isVirtualInterface(entry.name, platform) &&
+            !(platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)),
         ) ?? firstIpv4)
       : firstIpv4;
   if (externalIpv4) {

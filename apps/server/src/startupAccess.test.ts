@@ -145,7 +145,10 @@ it("pairs over a private /32 tunnel only when no real NIC shares a subnet", () =
         platform: "win32",
       });
     expect(resolve({ ProtonVPN, Ethernet })).toBe("http://192.168.178.5:3773");
-    expect(resolve({ ProtonVPN })).toBe("http://10.2.0.2:3773");
+    const hostOnly = [{ ...ipv4("192.168.56.1"), mac: "0a:00:27:00:00:01" }];
+    expect(resolve({ ProtonVPN, "VirtualBox Host-Only Network": hostOnly })).toBe(
+      "http://10.2.0.2:3773",
+    );
     // Google Cloud gives a VM's only NIC a /32, listed beside Docker's /16.
     expect(resolve({ ens4: [slash32("10.128.0.2")], docker0: [ipv4("172.17.0.1")] })).toBe(
       "http://10.128.0.2:3773",

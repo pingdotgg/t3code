@@ -86,6 +86,9 @@ const isHostOnlyInterface = (name: string): boolean =>
   name === "vEthernet (WSL)" ||
   name === "vEthernet (WSL (Hyper-V firewall))";
 
+// VirtualBox and VMware host-only adapters on Windows, whose names can be a plain "Ethernet 2".
+const HOST_ONLY_ADAPTER_MAC = /^(0a:00:27|00:50:56:c0:00):/i;
+
 const isHttpsEndpointUrl = (value: string): boolean => {
   try {
     return new URL(value).protocol === "https:";
@@ -109,7 +112,7 @@ const resolveLanAdvertisedHost = (
         (address) =>
           !address.internal && address.family === "IPv4" && isUsableLanIpv4Address(address.address),
       )
-      .map(({ address, netmask }) => ({ name, address, netmask })),
+      .map(({ address, netmask, mac = "" }) => ({ name, address, netmask, mac })),
   );
   // An isolated `br-*` bridge can be listed before the NIC, so `br-*` is the last real choice.
   const direct = lanAddresses.filter(
@@ -117,7 +120,9 @@ const resolveLanAdvertisedHost = (
   );
   // Windows VPN adapters can have arbitrary names and a /32 address with no shared subnet.
   const preferred =
-    direct.find(({ netmask }) => netmask !== "255.255.255.255") ??
+    direct.find(
+      ({ netmask, mac }) => netmask !== "255.255.255.255" && !HOST_ONLY_ADAPTER_MAC.test(mac),
+    ) ??
     direct[0] ??
     lanAddresses.find(({ name }) => !isHostOnlyInterface(name)) ??
     lanAddresses[0];

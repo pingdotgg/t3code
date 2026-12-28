@@ -358,6 +358,10 @@ describe("DesktopServerExposure", () => {
         assert.equal((yield* serverExposure.backendConfig).bindHost, "0.0.0.0");
 
         networkInterfaces.en0 = undefined;
+        // VirtualBox's host-only adapter reaches only this machine's guests.
+        networkInterfaces["Ethernet 2"] = [
+          { address: "192.168.56.1", family: "IPv4", internal: false, mac: "0a:00:27:00:00:01" },
+        ];
         assert.equal((yield* serverExposure.getState).advertisedHost, "10.2.0.2");
       }),
     );
