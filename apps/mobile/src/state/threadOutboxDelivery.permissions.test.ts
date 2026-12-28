@@ -6,6 +6,10 @@ import {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+  OrchestrationV2DispatchCommandError,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
@@ -442,6 +446,29 @@ describe("queued task operation access", () => {
     expect(state.start).toHaveBeenCalledOnce();
     expect(remaining()).toEqual([]);
   });
+});
+
+it("sends a queued message in the saved mode when background work refuses a wider one", async () => {
+  setOperateGrant("secondary", true);
+  appAtomRegistry.set(state.threadShells, [{ ...state.thread, runtimeMode: "auto" }]);
+  state.runtime.mockResolvedValueOnce(
+    AsyncResult.failure(
+      Cause.fail(
+        new OrchestrationV2DispatchCommandError({
+          commandId: CommandId.make("mode"),
+          commandType: "thread.runtime-mode.set",
+          message: "Background work is running.",
+          code: ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+        }),
+      ),
+    ),
+  );
+  await state.manager.enqueue(message({ runtimeMode: "full-access" }));
+  await runDrain();
+  expect(state.runtime).toHaveBeenCalledOnce();
+  expect(state.start).toHaveBeenCalledOnce();
+  expect(state.draftText).toBe("Keep this draft separate");
+  expect(remaining()).toEqual([]);
 });
 
 describe("queued task launches", () => {

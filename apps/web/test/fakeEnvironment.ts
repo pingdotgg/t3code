@@ -700,7 +700,7 @@ export function pushThreadEvent(event: OrchestrationV2DomainEvent): void {
   Effect.runSync(Queue.offer(subscriber, { kind: "event", sequence, event }));
 }
 
-export async function rejectPendingCommand(message: string): Promise<void> {
+export async function rejectPendingCommand(message: string, code?: string): Promise<void> {
   const pending = pendingDispatches.shift();
   if (!pending) throw new Error("No pending command");
   await Effect.runPromise(
@@ -710,6 +710,7 @@ export async function rejectPendingCommand(message: string): Promise<void> {
         commandId: pending.command.commandId,
         commandType: pending.command.type,
         message,
+        ...(code === undefined ? {} : { code }),
       }),
     ),
   );

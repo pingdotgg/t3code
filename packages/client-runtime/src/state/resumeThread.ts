@@ -4,7 +4,8 @@ import type {
   SetThreadRuntimeModeInput,
   StartThreadTurnInput,
 } from "../operations/index.ts";
-import type { AtomCommandResult } from "./runtime.ts";
+import { type AtomCommandResult, squashAtomCommandFailure } from "./runtime.ts";
+import { canSendInSavedRuntimeMode } from "./threadExecution.ts";
 import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -44,7 +45,12 @@ export async function resumeThread<E>(input: {
         environmentId,
         input: { threadId: thread.id, runtimeMode, createdAt },
       });
-      if (saved._tag === "Failure") return saved;
+      if (
+        saved._tag === "Failure" &&
+        !canSendInSavedRuntimeMode(squashAtomCommandFailure(saved), thread.runtimeMode, runtimeMode)
+      ) {
+        return saved;
+      }
     }
     if (interactionMode !== thread.interactionMode) {
       const saved = await input.setInteractionMode({

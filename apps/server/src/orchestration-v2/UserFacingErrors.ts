@@ -13,6 +13,8 @@ const GENERIC_ERROR_PREFIXES = [
 export const BACKGROUND_WORK_REFUSALS = {
   sessionChange:
     "The current session is still running background agents or commands, and this change would end them. Wait for them to finish, or press Stop, then try again.",
+  runtimeModeChange:
+    "The current session is still running background agents or commands, and changing the permission mode would end them. Wait for them to finish, or press Stop, then try again.",
   freshSession:
     "The current session is still running background agents or commands, and a fresh session would end them. Wait for them to finish, or press Stop, then send the message again.",
   providerSwitch:

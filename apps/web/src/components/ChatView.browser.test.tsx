@@ -22,6 +22,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadLaunchInput,
@@ -751,7 +752,8 @@ it("a message still sends when background work refuses the wider permission mode
     ),
   );
   await rejectPendingCommand(
-    "The current session is still running background agents or commands, and this change would end them.",
+    "The current session is still running background agents or commands, and changing the permission mode would end them.",
+    ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
   );
 
   await vi.waitFor(() =>

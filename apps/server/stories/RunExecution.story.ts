@@ -377,6 +377,30 @@ describe("Spec: Run Execution", () => {
     );
   });
 
+  it.effect("names the permission mode when background work refuses to change it", () => {
+    const fixedMode = Story.make({
+      name: "run-execution-runtime-mode-background-work",
+      providers: {
+        codex: {
+          capabilities: {
+            sessions: {
+              supportsRuntimeModeSwitchInSession: false,
+              supportsMultipleProviderThreadsPerSession: false,
+            },
+          },
+          hasPendingBackgroundWork: Effect.succeed(true),
+        },
+      },
+    });
+    const t1 = Thread.ref("runtime-mode-background-work");
+    return fixedMode(
+      Story.runningTurn(t1, "start a background command"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+      Story.rejected("OrchestratorDispatchError", /changing the permission mode would end them/),
+    );
+  });
+
   describe("paragraph streaming", () => {
     const paragraphs = Story.make({
       name: "run-execution-paragraphs",

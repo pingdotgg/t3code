@@ -141,6 +141,7 @@ import * as Schema from "effect/Schema";
 import {
   canResumeThread,
   deriveProviderExtensionStatuses,
+  canSendInSavedRuntimeMode,
   deriveReportedModelSelection,
   formatModelSelectionEffort,
   makeBackgroundWorkTurnItemsSelector,
@@ -2572,7 +2573,16 @@ export default function ChatView(props: ChatViewProps) {
         () => undefined,
       );
       if (result._tag === "Failure") {
-        return result;
+        if (
+          !canSendInSavedRuntimeMode(
+            squashAtomCommandFailure(result),
+            serverThread.runtimeMode,
+            input.runtimeMode,
+          )
+        ) {
+          return result;
+        }
+        result = AsyncResult.success(undefined);
       }
     }
 

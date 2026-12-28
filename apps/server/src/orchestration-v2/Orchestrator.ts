@@ -6370,7 +6370,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
-            cause: BACKGROUND_WORK_REFUSALS.sessionChange,
+            cause:
+              command.type === "thread.runtime-mode.set"
+                ? BACKGROUND_WORK_REFUSALS.runtimeModeChange
+                : BACKGROUND_WORK_REFUSALS.sessionChange,
           });
         }
       }
