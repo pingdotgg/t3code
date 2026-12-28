@@ -323,7 +323,7 @@ export const readSrp = (root: string): SrpReadResult => {
   for (const contract of contracts) {
     if (contract.compatibility === "unknown") {
       unknowns.push({
-        id: `compatibility-${slug(contract.identity.split(":").at(-1) ?? contract.identity)}`,
+        id: `compatibility-${slug(contract.identity.split("/").at(-1) ?? contract.identity)}`,
         question: `What compatibility does ${contract.identity} guarantee its consumers?`,
         owner: "contract provider owner",
         resolutionCondition: "Provider owner declares compatibility and confirms consumers.",
@@ -359,7 +359,11 @@ export const readSrp = (root: string): SrpReadResult => {
     contracts,
     knowledge,
     changes,
-    unknowns: [...new Map(unknowns.map((u) => [u.id, u] as const)).values()],
+    // A formal-unknown record wins over the same unknown derived from a
+    // contract/manifest: it carries the owner's own wording.
+    unknowns: [...new Map(unknowns.map((u) => [u.id, u] as const)).values()].sort((a, b) =>
+      a.id.localeCompare(b.id),
+    ),
     limits: [
       "Declared knowledge only: discovering a contract is not authorization to change it.",
       "Compatibility marked unknown must not be treated as compatible.",
