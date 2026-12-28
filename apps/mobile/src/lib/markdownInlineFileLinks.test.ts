@@ -106,6 +106,21 @@ describe("inline code that names a file", () => {
       "<details>\n<summary>\n /tmp/a.ts \n</summary>\n\nText\n</details>",
       "**[/tmp/a.ts](</tmp/a.ts>)**",
     ],
+    [
+      "summary file link inside stripped nested HTML",
+      "<details><summary><span> /tmp/a.ts </span></summary>Text</details>",
+      "**[/tmp/a.ts](</tmp/a.ts>)**",
+    ],
+    [
+      "summary file link split across HTML children",
+      "Before <summary><span> /tmp/a.ts </span></summary> after",
+      "**[/tmp/a.ts](</tmp/a.ts>)**",
+    ],
+    [
+      "summary inside an HTML link",
+      '<a href="https://example.com"><summary> [title] </summary></a>',
+      undefined,
+    ],
   ])(
     "preserves the two-pass output for every streamed prefix: %s",
     (_name, fixture, expectedLink) => {
@@ -143,6 +158,12 @@ describe("inline code that names a file", () => {
     ]) {
       expect(rewrite(`See \`${path}\`.`), path).toBe(`See [${path}](<${path}>).`);
     }
+  });
+
+  it("preserves the base summary label inside an HTML link", () => {
+    expect(markdownWithHtml('<a href="https://example.com"><summary> [title] </summary></a>')).toBe(
+      "[ ** \\[title\\] ** ](<https://example.com>)",
+    );
   });
 
   it("keeps commands, identifiers and URLs as code", () => {

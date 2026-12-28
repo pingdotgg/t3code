@@ -304,14 +304,29 @@ const TITLE_LINE =
 
 function summaryPaddingEdits(content: string, start: number): MarkdownEdit[] {
   if (!TITLE_LINE.test(markdownHtmlContent(content))) return [];
-  const leading = content.length - content.trimStart().length;
-  const trailing = content.length - content.trimEnd().length;
-  return [
-    ...(leading > 0 ? [{ start, end: start + leading, content: "" }] : []),
-    ...(trailing > 0
-      ? [{ start: start + content.length - trailing, end: start + content.length, content: "" }]
-      : []),
-  ];
+  const ranges: Array<{ start: number; end: number }> = [];
+  let end = 0;
+  for (const tag of markdownHtmlTags(content)) {
+    if (tag.index > end) ranges.push({ start: end, end: tag.index });
+    end = tag.index + tag[0].length;
+  }
+  if (end < content.length) ranges.push({ start: end, end: content.length });
+  const edits: MarkdownEdit[] = [];
+  for (const range of ranges) {
+    let index = range.start;
+    while (index < range.end && /\s/.test(content[index]!)) index += 1;
+    if (index > range.start)
+      edits.push({ start: start + range.start, end: start + index, content: "" });
+    if (index < range.end) break;
+  }
+  for (const range of [...ranges].reverse()) {
+    let index = range.end;
+    while (index > range.start && /\s/.test(content[index - 1]!)) index -= 1;
+    if (index < range.end)
+      edits.push({ start: start + index, end: start + range.end, content: "" });
+    if (index > range.start) break;
+  }
+  return edits;
 }
 
 /**
@@ -438,6 +453,7 @@ export function markdownWithHtml(markdown: string): string {
   const [, source] = splitLeadingBom(markdown);
   const edits: Array<{ start: number; end: number; content: string }> = [];
   const summaryEdits: MarkdownEdit[] = [];
+  const linkLabelEdits: MarkdownEdit[] = [];
   const visit = (node: MarkdownNode, inTableCell: boolean, inLink: boolean) => {
     if (!("children" in node)) return;
     inTableCell ||= node.type === "tableCell";
@@ -465,6 +481,7 @@ export function markdownWithHtml(markdown: string): string {
       : undefined;
     let summaryOpenEnd: number | undefined;
     let summaryOpenChild: MarkdownNode | undefined;
+    let summaryOpenInLink = false;
     for (const child of children) {
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
@@ -473,7 +490,11 @@ export function markdownWithHtml(markdown: string): string {
         if (linkLabel && start !== undefined && end !== undefined) {
           const escaped = escapeLinkLabel(source.slice(start, end));
           const content = anchors?.open ? labelOutput(escaped, anchors) : escaped;
-          if (content !== source.slice(start, end)) edits.push({ start, end, content });
+          if (content !== source.slice(start, end)) {
+            const edit = { start, end, content };
+            edits.push(edit);
+            linkLabelEdits.push(edit);
+          }
         }
         continue;
       }
@@ -489,20 +510,23 @@ export function markdownWithHtml(markdown: string): string {
         summaryOpenEnd =
           start === undefined ? undefined : start + openingSummary.index + openingSummary[0].length;
         summaryOpenChild = child;
+        summaryOpenInLink = linkLabel;
       } else if (
         closingSummary &&
         summaryOpenEnd !== undefined &&
         summaryOpenChild !== child &&
         start !== undefined
       ) {
-        summaryEdits.push(
-          ...summaryPaddingEdits(
-            source.slice(summaryOpenEnd, start + closingSummary.index),
-            summaryOpenEnd,
-          ),
-        );
+        if (!summaryOpenInLink)
+          summaryEdits.push(
+            ...summaryPaddingEdits(
+              source.slice(summaryOpenEnd, start + closingSummary.index),
+              summaryOpenEnd,
+            ),
+          );
         summaryOpenEnd = undefined;
         summaryOpenChild = undefined;
+        summaryOpenInLink = false;
       }
       const following = end === undefined ? undefined : { text: source, index: end };
       const content = markdownHtmlContent(child.value, {
@@ -520,9 +544,15 @@ export function markdownWithHtml(markdown: string): string {
     }
   };
   visit(parse(markdown), false, false);
+  const nonOverlappingSummaryEdits = summaryEdits.filter(
+    (summaryEdit) =>
+      !linkLabelEdits.some(
+        (linkEdit) => summaryEdit.start < linkEdit.end && linkEdit.start < summaryEdit.end,
+      ),
+  );
   return applyMarkdownEdits(
     markdown,
-    [...edits, ...summaryEdits].sort((a, b) => a.start - b.start),
+    [...edits, ...nonOverlappingSummaryEdits].sort((a, b) => a.start - b.start),
   );
 }
 
