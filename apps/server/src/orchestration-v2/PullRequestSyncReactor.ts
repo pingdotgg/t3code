@@ -355,9 +355,11 @@ function siblingChangeRequestUrl(url: string, number: number): string | null {
 function hostUrlFor(link: ThreadPullRequestLink, summary: PullRequestSummary): string | null {
   const url = canonicalizeGitCafePullRequestUrl(summary.url);
   if (url === link.url) return null;
-  return sourceControlDefinitions.parseChangeRequestUrl(url)?.link.number === link.number
-    ? url
-    : null;
+  if (sourceControlDefinitions.parseChangeRequestUrl(url)?.link.number !== link.number) return null;
+  // A link's key is read through its URL, so a URL that changes the key would make the saved
+  // link unfindable. One under a subpath names another repository but leaves the key alone.
+  const key = normalizeThreadPullRequestKey(link);
+  return threadPullRequestKeysEqual({ ...key, url }, key) ? url : null;
 }
 
 function snapshotFieldsOf(summary: PullRequestSummary): SnapshotFields {
