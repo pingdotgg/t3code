@@ -358,13 +358,9 @@ export const OrchestratorMcpTaskCancelResult = Schema.Struct({
 export type OrchestratorMcpTaskCancelResult = typeof OrchestratorMcpTaskCancelResult.Type;
 
 /** The group an agent starts a new thread in. No icon: clients take it from any thread in the group. */
-export const OrchestratorMcpLaunchGroup = Schema.optional(
-  Schema.NullOr(Schema.Struct({ id: ThreadGroup.fields.id, name: ThreadGroup.fields.name })),
-).annotateKey({
-  advertiseNull: true,
-  description:
-    "Thread groups on: omit to join your group, `null` for none, or the group for this thread only.",
-});
+export const OrchestratorMcpLaunchGroup = Schema.NullOr(
+  Schema.Struct({ id: ThreadGroup.fields.id, name: ThreadGroup.fields.name }),
+);
 
 export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
   prompt: Schema.optional(OrchestratorMcpPrompt),
@@ -372,7 +368,7 @@ export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
   target: Schema.optional(OrchestratorMcpTarget),
   runtimeMode: Schema.optional(OrchestratorMcpRuntimeMode),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
-  group: OrchestratorMcpLaunchGroup,
+  group: Schema.optional(OrchestratorMcpLaunchGroup).annotateKey({ advertiseNull: true }),
 });
 export type OrchestratorMcpCreateThreadRequest = typeof OrchestratorMcpCreateThreadRequest.Type;
 
