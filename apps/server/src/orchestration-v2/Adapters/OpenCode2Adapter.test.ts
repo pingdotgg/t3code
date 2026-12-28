@@ -1739,10 +1739,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("settles a background subagent and its own work when the agent cancels it", () =>
+  it.effect("settles only the cancelled run of a background subagent and that run's own work", () =>
     Effect.gen(function* () {
       const { harness, thread, session } = yield* openResumed([
         ...launchedAndRunning,
+        textEnded("msg_first", "First answer", CHILD),
+        execOk(CHILD),
+        ...callAgain(),
+        execStart(CHILD),
         ...toolOk(
           "call-script",
           "execute",
@@ -1756,15 +1760,23 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...toolOk("call-cancel", "cancel", { ids: [CHILD] }, [
           { type: "text", text: `Cancelled ${CHILD}.` },
         ]),
+        subagentReport("msg_first_report", "First answer"),
+        delivered("msg_first_report"),
         execOk(),
       ]);
       yield* thread.turn("hi");
-      const statuses = harness
-        .eventsOf("subagent.updated")
-        .filter((event) => event.subagent.title === "Sleep")
-        .map((event) => event.subagent.status);
-      assert.equal(statuses.at(-1), "interrupted");
-      assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks, []);
+      const status = (title: string) =>
+        harness.eventsOf("subagent.updated").findLast((event) => event.subagent.title === title)
+          ?.subagent.status;
+      assert.equal(status("Again"), "interrupted");
+      // The earlier run finished, so its own report settles it.
+      assert.equal(status("Sleep"), "completed");
+      const rosters = new Map(
+        harness
+          .eventsOf("provider_thread.updated")
+          .map((event) => [event.providerThread.id, event.providerThread.pendingBackgroundTasks]),
+      );
+      assert.deepEqual([...rosters.values()], [[], []]);
       assert.isFalse(yield* session.hasPendingBackgroundWork!);
     }),
   );

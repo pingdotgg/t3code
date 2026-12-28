@@ -2813,11 +2813,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const call of state.calls.values()) {
         const child = call.child;
         if (child === undefined || !output.includes(`Cancelled ${child.sessionId}.`)) continue;
-        for (const session of sessionsOf(child).toReversed()) {
+        // An earlier run of this session finished, so its report still follows.
+        if (call.run !== undefined && call.run !== child.subagent?.turns) continue;
+        const sessions = sessionsOf(child).toReversed();
+        for (const session of sessions) {
           session.scriptJobs.clear();
           for (const nested of session.calls.values()) yield* settleCall(nested, "interrupted");
         }
         yield* settleCall(call, "interrupted");
+        for (const session of sessions) yield* syncRoster(session);
       }
       yield* syncRosterAncestors(state);
     });
@@ -4904,6 +4908,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ) {
                 continue;
               }
+              const alreadyRead = turn.startedAt.has(part.id) && !turn.tools.has(part.id);
               if (!turn.tools.has(part.id)) {
                 turn.tools.set(part.id, { name: part.name, input: {} });
                 turn.startedAt.set(part.id, yield* DateTime.now);
@@ -4928,7 +4933,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   yield* syncRosterAncestors(state);
                 }
                 const output = textOf(part.state.content);
-                yield* settleCancelledSubagents(state, tool.name, output);
+                // A cancel that was already applied must not stop a later run of the same subagent.
+                if (!alreadyRead) yield* settleCancelledSubagents(state, tool.name, output);
                 yield* emitTool(state, turn, part.id, "completed", {
                   output,
                   files: part.state.content.flatMap((content) =>
