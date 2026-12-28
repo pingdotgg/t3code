@@ -5,6 +5,7 @@ const RTF_UNSET_CHOICE = 25;
 // Both readers print a starred character style's run, {\*\cs7 text}, a shape's text box under
 // {\*\shpinst or {\*\do, and these named characters.
 const RTF_KEPT_STARRED = /[\r\n]*\\(?:cs-?\d|(?:shpinst|do)(?![a-z]))/iy;
+const RTF_SKIPPED_DESTINATION = /^(?:pict|object|shprslt)$/;
 const RTF_NAMED_CHARACTER = /^(?:e[mn]dash|bullet|[lr](?:dbl)?quote|e[mn]space|qmspace)$/;
 
 // A drop-down form field keeps its choice in the instruction: \ffres indexes the {\*\ffl entry}
@@ -60,7 +61,7 @@ export function rtfFormFieldChoices(source: string) {
       } else if (match[0] === "\\*") {
         RTF_KEPT_STARRED.lastIndex = token.lastIndex;
         if (!RTF_KEPT_STARRED.test(source)) ignoredFrom ??= depth;
-      } else if (/^(?:pict|object|shprslt)$/.test(match[1] ?? "")) ignoredFrom ??= depth;
+      } else if (RTF_SKIPPED_DESTINATION.test(match[1] ?? "")) ignoredFrom ??= depth;
       else if (match[1] === "fldinst") return;
       else if (
         ignoredFrom === undefined &&
