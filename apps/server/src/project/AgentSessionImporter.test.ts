@@ -387,7 +387,26 @@ const makeImporter = Effect.fn(function* (
           Layer.succeed(
             AgentSessionScanner.AgentSessionScanner,
             AgentSessionScanner.AgentSessionScanner.of({
-              scan: Effect.die("unused in AgentSessionImporter tests"),
+              scan: Effect.succeed({ candidates: [], scannedAt: timestamp }),
+              resolveExact: (input) => {
+                const matches = candidates.flatMap((outcome) => {
+                  if (outcome._tag === "Skipped") return [];
+                  const { source } = outcome;
+                  return source.provider === input.provider &&
+                    source.providerInstanceId === input.providerInstanceId &&
+                    source.providerSessionId === input.providerSessionId
+                    ? [source]
+                    : [];
+                });
+                const [first, ...rest] = matches;
+                if (first === undefined) {
+                  return Effect.succeed({ _tag: "Missing" as const });
+                }
+                if (rest.length === 0) {
+                  return Effect.succeed({ _tag: "Found" as const, source: first });
+                }
+                return Effect.succeed({ _tag: "Ambiguous" as const, matches });
+              },
               recentThreads: () => Stream.fromIterable(candidates),
             }),
           ),
