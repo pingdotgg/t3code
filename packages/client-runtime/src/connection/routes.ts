@@ -315,9 +315,13 @@ export function connectionRouteAddress(route: ConnectionRoute): string | null {
   return routeHttpBaseUrl(route);
 }
 
+/** The paired address. Learned routes only borrow its credential and follow what the server reports. */
+export const savedBearerRoute = (entry: ConnectionCatalogEntry) =>
+  connectionRoutes(entry).find((r) => !isLearned(r) && r.target._tag === "BearerConnectionTarget");
+
 /** Learned routes alone must not make relay environments manually retryable. */
 export const hasSavedBearerRoute = (entry: ConnectionCatalogEntry) =>
-  connectionRoutes(entry).some((r) => !isLearned(r) && r.target._tag === "BearerConnectionTarget");
+  savedBearerRoute(entry) !== undefined;
 
 export function hasRelayRoute(
   entry: Pick<ConnectionCatalogEntry, "target" | "alternateRoutes">,

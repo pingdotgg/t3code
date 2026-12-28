@@ -3,14 +3,19 @@ import { msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { hasSavedBearerRoute, hostFreezeNotice } from "@t3tools/client-runtime/connection";
+import {
+  connectionRouteId,
+  hostFreezeNotice,
+  routeHttpBaseUrl,
+  savedBearerRoute,
+} from "@t3tools/client-runtime/connection";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { useState } from "react";
+import { useState, type SetStateAction } from "react";
 import { Platform, Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -48,6 +53,12 @@ function connectionStatusLabel(
   );
 }
 
+/** An unsaved address and the route it was typed for. */
+export interface UrlDraft {
+  readonly routeId: string | undefined;
+  readonly url: string;
+}
+
 export function ConnectionEnvironmentRow(props: {
   readonly environment: ConnectedEnvironmentSummary;
   readonly expanded: boolean;
@@ -57,20 +68,22 @@ export function ConnectionEnvironmentRow(props: {
   readonly onRemove: (environmentId: EnvironmentId) => void;
   readonly onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
   readonly onSetPinned?: (environmentId: EnvironmentId, pinned: boolean) => void;
-  readonly draftUrl?: string | undefined;
-  readonly onDraftUrlChange?: (environmentId: EnvironmentId, url: string | undefined) => void;
+  readonly draftUrl?: UrlDraft | undefined;
+  readonly onDraftUrlChange?: (
+    environmentId: EnvironmentId,
+    draft: SetStateAction<UrlDraft | undefined>,
+  ) => void;
   readonly onUpdate: (
     environmentId: EnvironmentId,
-    updates: { readonly displayUrl: string },
+    updates: { readonly displayUrl: string; readonly routeId: string | undefined },
   ) => Promise<AtomCommandResult<unknown, unknown>>;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [localUrl, setLocalUrl] = useState(props.environment.displayUrl);
-  const url = props.draftUrl ?? localUrl;
-  const setUrl = (nextUrl: string) => {
-    setLocalUrl(nextUrl);
-    props.onDraftUrlChange?.(props.environment.environmentId, nextUrl);
+  const [localDraft, setLocalDraft] = useState<UrlDraft>();
+  const setDraft = (next: SetStateAction<UrlDraft | undefined>) => {
+    setLocalDraft(next);
+    props.onDraftUrlChange?.(props.environment.environmentId, next);
   };
   const serverConfig = useAtomValue(
     serverEnvironment.configValueAtom(props.environment.environmentId),
@@ -79,7 +92,16 @@ export function ConnectionEnvironmentRow(props: {
   const presentation = useAtomValue(
     environmentPresentations.presentationAtom(props.environment.environmentId),
   );
-  const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
+  const savedRoute = presentation === null ? undefined : savedBearerRoute(presentation.entry);
+  const canRetry = savedRoute !== undefined;
+  const savedRouteId = savedRoute && connectionRouteId(savedRoute.target);
+  // Dropped for good: pairing the same address again brings its route id back.
+  if (localDraft !== undefined && localDraft.routeId !== savedRouteId) setLocalDraft(undefined);
+  const draft = props.draftUrl ?? localDraft;
+  const url =
+    draft !== undefined && draft.routeId === savedRouteId
+      ? draft.url
+      : ((savedRoute && routeHttpBaseUrl(savedRoute)) ?? props.environment.displayUrl);
   const { diagnosis } = useConnectionDiagnosis(props.environment.environmentId, presentation);
   const enabled = props.environment.isEnabled && !unsupported;
   const statusLabel = connectionStatusLabel(props.environment, m);
@@ -96,10 +118,10 @@ export function ConnectionEnvironmentRow(props: {
     const trimmedUrl = url.trim();
     const result = await props.onUpdate(props.environment.environmentId, {
       displayUrl: trimmedUrl,
+      routeId: savedRouteId,
     });
     if (AsyncResult.isSuccess(result)) {
-      setLocalUrl(trimmedUrl);
-      props.onDraftUrlChange?.(props.environment.environmentId, undefined);
+      setDraft((current) => (current === draft ? undefined : current));
       props.onToggle();
       return;
     }
@@ -267,7 +289,7 @@ export function ConnectionEnvironmentRow(props: {
               keyboardType="url"
               placeholder="192.168.1.100:8080"
               value={url}
-              onChangeText={setUrl}
+              onChangeText={(next) => setDraft({ routeId: savedRouteId, url: next })}
             />
           )}
 
