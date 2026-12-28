@@ -572,17 +572,12 @@ export function decodeScanCache(
       (entry.p === "pi" && root.piCacheWrite1h !== true) ||
       (format.state !== undefined &&
         (version < 6 ||
-          // Requests lost to a repeated Codex snapshot always show as skipped records.
-          (entry.p === "codex" &&
-            (version < 14 || (root.codexRepeatedSnapshot !== true && malformedCount > 0)))));
+          // A repeated Codex snapshot could drop requests without counting a skipped record.
+          (entry.p === "codex" && root.codexRepeatedSnapshot !== true)));
     // A corrupt state disqualifies the entry: resuming with it would attach
     // appended usage to the wrong model or replay fork-copied history.
     if (!legacy && !isValidState.get(entry.p)?.(entry.cs)) continue;
-    // Without `codexRepeatedSnapshot` a Codex state can lack requests still waiting for a snapshot
-    // and, before v16, the time of the baseline's latest move, which keeps a re-emitted older
-    // snapshot from billing twice. A grown file re-parses whole instead of resuming.
-    const resumable =
-      !legacy && !undated && !(entry.p === "codex" && root.codexRepeatedSnapshot !== true);
+    const resumable = !legacy && !undated;
 
     const provider = entry.p;
     const sessionId = typeof entry.session === "number" ? sessions[entry.session] : undefined;
