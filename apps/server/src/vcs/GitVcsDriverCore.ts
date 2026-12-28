@@ -730,20 +730,22 @@ const refuseOptionLikeRefName = (operation: string, cwd: string, refName: string
     : Effect.void;
 
 // Git expands `@{-1}` and `main@{upstream}` in a new branch's name to another branch, so the
-// created branch would differ from the name callers record. No valid branch name contains `@{`
-// or the others here, so the error can say which one to remove.
+// created branch would differ from the name callers record. Git refuses the others anywhere in a
+// branch name, so naming one here never refuses a valid name.
 const REFUSED_IN_BRANCH_NAME = /@\{|\.\.|[ ~^:?*[\\]/;
-const refuseRevisionAsNewBranchName = (operation: string, cwd: string, branch: string) =>
-  REFUSED_IN_BRANCH_NAME.test(branch)
-    ? Effect.fail(
+const refuseInvalidNewBranchName = (operation: string, cwd: string, branch: string) => {
+  const refused = REFUSED_IN_BRANCH_NAME.exec(branch)?.[0];
+  return refused === undefined
+    ? Effect.void
+    : Effect.fail(
         new GitCommandError({
           operation,
           command: "git branch",
           cwd,
-          detail: `Branch names cannot contain '${REFUSED_IN_BRANCH_NAME.exec(branch)?.[0]}'.`,
+          detail: `Branch names cannot contain '${refused}'.`,
         }),
-      )
-    : Effect.void;
+      );
+};
 
 function sanitizeRemoteName(value: string): string {
   const sanitized = value
@@ -10128,7 +10130,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     input: GitVcsDriver.GitCreateBranchInput,
     fallbackErrorDetail: string,
   ) {
-    yield* refuseRevisionAsNewBranchName(operation, input.cwd, input.branch);
+    yield* refuseInvalidNewBranchName(operation, input.cwd, input.branch);
     // `git branch` does not read a lone - as the previous checkout.
     const startPoint =
       input.startPoint === "-" ? "@{-1}" : yield* qualifyBranchName(input.cwd, input.startPoint);
@@ -12549,7 +12551,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const createRef: GitVcsDriver.GitVcsDriver["Service"]["createRef"] = Effect.fn("createRef")(
     function* (input) {
-      yield* refuseRevisionAsNewBranchName("GitVcsDriver.createRef", input.cwd, input.refName);
+      yield* refuseInvalidNewBranchName("GitVcsDriver.createRef", input.cwd, input.refName);
       yield* executeGit(
         "GitVcsDriver.createRef",
         input.cwd,

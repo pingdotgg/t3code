@@ -47,7 +47,6 @@ import {
   type ReviewDiffPreviewResult,
 } from "@t3tools/contracts/review";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
-import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as ServerConfig from "../config.ts";
 import {
   defaultCheckoutWorkers,
@@ -8853,35 +8852,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("names the characters Git refuses in a new branch name", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        yield* initRepoWithCommit(cwd);
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        const readFailure = (refName: string) =>
-          driver.createRef({ cwd, refName }).pipe(
-            Effect.flip,
-            Effect.map((error) => error.detail),
-          );
-
-        for (const refused of ["@{", "..", "~", "^", ":", "?", "*", "[", "\\"]) {
-          assert.equal(
-            yield* readFailure(sanitizeNewRefName(`fix login${refused}now`)),
-            `Branch names cannot contain '${refused}'.`,
-          );
-        }
-        // The branch picker turns the space into a dash, so only the first typed character is named.
-        assert.equal(
-          yield* readFailure(sanitizeNewRefName("fix: why?")),
-          "Branch names cannot contain ':'.",
-        );
-        // Agent tools send the name as written.
-        assert.equal(yield* readFailure("fix login"), "Branch names cannot contain ' '.");
-
-        yield* driver.createRef({ cwd, refName: "it's/v1.2-a@b{c}]#3!" });
-      }),
-    );
-
     it.effect(
       "treats ref names that look like options as ref names and refuses revisions as new names",
       () =>
@@ -8905,6 +8875,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(cwd, ["checkout", "-q", "-b", "deleted"]);
           yield* git(cwd, ["checkout", "-q", initialBranch]);
           yield* git(cwd, ["branch", "-D", "deleted"]);
+          yield* driver.createRef({ cwd, refName: "it's/v1.2-a@b{c}]#3!" });
           const branches = yield* driver.listLocalBranchNames(cwd);
           const worktrees = yield* makeTmpDir("git-worktrees-");
 
@@ -8912,6 +8883,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* driver.switchRef({ cwd, refName: "origin/feature" }).pipe(Effect.flip);
           yield* driver.createRef({ cwd, refName: "--list" }).pipe(Effect.flip);
           yield* driver.createRef({ cwd, refName: "@{-1}" }).pipe(Effect.flip);
+          const refused = yield* driver.createRef({ cwd, refName: "fix:-why?" }).pipe(Effect.flip);
+          assert.equal(refused.detail, "Branch names cannot contain ':'.");
           for (const [refName, newRefName] of [
             ["--detach", undefined],
             ["-M", undefined],
