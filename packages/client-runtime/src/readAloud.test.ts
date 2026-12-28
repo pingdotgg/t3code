@@ -737,14 +737,11 @@ it("toggles a reply's reading: read, cancel while speech is made, stop, and resu
 it("stays silent while held, even for a reply whose formulas were still loading", async () => {
   let math = deferred<(tex: string) => string>();
   const play = vi.fn(async () => {});
-  const controller = createReadAloudController(
-    async () => {
-      const finished = deferred<void>();
-      return { play, pause: () => {}, stop: () => finished.resolve(), finished: finished.promise };
-    },
-    undefined,
-    () => math.promise,
-  );
+  const prepare = vi.fn(async () => {
+    const finished = deferred<void>();
+    return { play, pause: () => {}, stop: () => finished.resolve(), finished: finished.promise };
+  });
+  const controller = createReadAloudController(prepare, undefined, () => math.promise);
   const until = (status: string) =>
     new Promise<void>((resolve) => {
       const unsubscribe = controller.subscribe(() => {
@@ -769,7 +766,9 @@ it("stays silent while held, even for a reply whose formulas were still loading"
   await playing;
 
   const recorded = controller.hold();
-  expect(controller.getSnapshot().status).toBe("paused");
+  await controller.toggle("2", "Another reply.", settings);
+  expect(controller.getSnapshot()).toMatchObject({ id: "1", status: "paused" });
+  expect(prepare).toHaveBeenCalledOnce();
   recorded(false);
   expect(controller.getSnapshot().status).toBe("paused");
 

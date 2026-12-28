@@ -624,6 +624,8 @@ export function createReadAloudController(
     resumeAt?: number,
     host: ReadAloudHost = {},
   ) => {
+    // A new reading would replace the held one and lose its place; a speed change keeps it.
+    if (holds > 0 && resumeAt === undefined) return;
     const request = ++requests;
     if (settings.provider !== "off" && settings.provider !== "system") platform.primeAudio?.();
     // Only replies with formulas or emoji wait for their words, so others start in the same turn.
@@ -816,8 +818,8 @@ export function createReadAloudController(
     start,
     /**
      * Keeps speech silent, such as while a microphone records, until the returned function is
-     * called: what is read pauses, and a reading started meanwhile waits paused. Releasing with
-     * `resume` reads on what only the hold had paused.
+     * called: what is read pauses, a start still being prepared waits paused, and new ones are
+     * ignored. Releasing with `resume` reads on what only the hold had paused.
      */
     hold() {
       holds++;
