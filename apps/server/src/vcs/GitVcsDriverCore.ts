@@ -963,7 +963,7 @@ const GIT_DIAGNOSTIC_LINE_PATTERN = /^(?:fatal|error):|^!\s|^\s+!\s/;
 const SSH_TRANSPORT_REFUSAL_PATTERN =
   /Permission denied \((?:publickey|password|keyboard-interactive)|Permission denied, please try again|Host key verification failed/i;
 
-/** What a Git command contacts; null for one that stays local. */
+/** What a Git command contacts; null for one that stays local or does not say. */
 function contactedRemote(args: ReadonlyArray<string>) {
   let index = 0;
   while (args[index]?.startsWith("-")) {
@@ -976,7 +976,10 @@ function contactedRemote(args: ReadonlyArray<string>) {
   if (!contacts) return null;
   const separator = args.indexOf("--", index);
   const name = separator === -1 ? undefined : args[separator + 1];
-  return { globalArgs: args.slice(0, index), push: command === "push", name };
+  const push = command === "push";
+  // Git alone picks where a bare push goes, and that can differ from the remote it fetches from.
+  if (push && name === undefined) return null;
+  return { globalArgs: args.slice(0, index), push, name };
 }
 
 function classifyGitFailure(stderr: string): GitCommandFailureReason | null {
@@ -2286,7 +2289,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const withPullLock = makeRepositoryLock();
 
   /**
-   * Without a name, `ls-remote --get-url` answers for the remote a bare fetch or push uses. Null
+   * Without a name, `ls-remote --get-url` answers for the remote a bare pull uses. Null
    * for a remote with several push URLs: one push contacts them all, and they may need different
    * accounts.
    */
