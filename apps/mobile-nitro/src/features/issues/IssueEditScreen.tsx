@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isCurrentNavigationRoute } from "@t3tools/client-runtime/navigation-route-identity";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
@@ -28,9 +27,7 @@ export function IssueEditScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const route = useRoute();
-  const params = route.params as DetailRoutes["IssueEdit"];
-  const routeKey = route.key;
+  const params = useRoute().params as DetailRoutes["IssueEdit"];
   const target = issueTarget(params);
   const detailResult = useAtomValue(issues.detail(target));
   const detail = AsyncResult.getOrElse(detailResult, () => null);
@@ -72,9 +69,7 @@ export function IssueEditScreen() {
       return;
     }
     refreshIssueLists(target.environmentId);
-    if (isCurrentNavigationRoute(navigation.getState(), routeKey)) {
-      navigation.goBack();
-    }
+    if (navigation.isFocused()) navigation.goBack();
   };
 
   return (

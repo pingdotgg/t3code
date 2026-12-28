@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { clearSubmittedReview } from "@t3tools/client-runtime/pull-request-review-drafts";
-import { isCurrentNavigationRoute } from "@t3tools/client-runtime/navigation-route-identity";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestReviewVerdict } from "@t3tools/contracts/pullRequest";
@@ -44,7 +43,6 @@ export function PullRequestReviewScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const route = useRoute();
   const params = route.params as DetailRoutes["PullRequestReview"];
-  const routeKey = route.key;
   const target = pullRequestTarget(params);
   const detailResult = useAtomValue(pullRequests.detail(target));
   const pr = AsyncResult.getOrElse(detailResult, () => null);
@@ -142,9 +140,7 @@ export function PullRequestReviewScreen() {
       void store.flush();
       appAtomRegistry.refresh(pullRequests.detail(target));
       appAtomRegistry.refresh(pullRequests.activity(target));
-      if (isCurrentNavigationRoute(navigation.getState(), routeKey)) {
-        navigation.goBack();
-      }
+      if (navigation.isFocused()) navigation.goBack();
     });
   };
 

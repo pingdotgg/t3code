@@ -289,7 +289,6 @@
     "./pull-request-list": "./src/pullRequestList.ts",
     "./model-traits": "./src/modelTraits.ts",
     "./pull-request-reviewers": "./src/pullRequestReviewers.ts",
-    "./navigation-route-identity": "./src/navigationRouteIdentity.ts",
     "./checkout-branch": "./src/checkoutBranch.ts",
     "./issue-links": "./src/issueLinks.ts",
     "./issue-selection": "./src/issueSelection.ts",

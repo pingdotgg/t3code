@@ -1,6 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { isCurrentNavigationRoute } from "@t3tools/client-runtime/navigation-route-identity";
-import { useNavigation, useRoute, type StaticScreenProps } from "@react-navigation/native";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -36,7 +35,6 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
   const m = useMessages();
   const params = route.params;
   const navigation = useNavigation();
-  const routeKey = useRoute().key;
   const target = pullRequestTarget(params);
   const detail = useEnvironmentQuery(composerPullRequests.detail(target));
   const pr = detail.data;
@@ -131,9 +129,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
     }
     // updateComment refreshes the activity on its own; a title or body lives on the detail.
     if (params.field !== "comment") detail.refresh();
-    if (isCurrentNavigationRoute(navigation.getState(), routeKey)) {
-      navigation.goBack();
-    }
+    if (navigation.isFocused()) navigation.goBack();
   };
   const title =
     params.field === "title"

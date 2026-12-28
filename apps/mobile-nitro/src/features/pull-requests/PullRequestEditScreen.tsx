@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isCurrentNavigationRoute } from "@t3tools/client-runtime/navigation-route-identity";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, select } from "gt-i18n";
@@ -29,9 +28,7 @@ export function PullRequestEditScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const route = useRoute();
-  const params = route.params as DetailRoutes["PullRequestEdit"];
-  const routeKey = route.key;
+  const params = useRoute().params as DetailRoutes["PullRequestEdit"];
   const target = pullRequestTarget(params);
   const detailResult = useAtomValue(pullRequests.detail(target));
   const pr = AsyncResult.getOrElse(detailResult, () => null);
@@ -122,9 +119,7 @@ export function PullRequestEditScreen() {
       }
       if (params.field === "comment") appAtomRegistry.refresh(pullRequests.activity(target));
       else appAtomRegistry.refresh(pullRequests.detail(target));
-      if (isCurrentNavigationRoute(navigation.getState(), routeKey)) {
-        navigation.goBack();
-      }
+      if (navigation.isFocused()) navigation.goBack();
     });
   };
   const loadError =
