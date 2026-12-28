@@ -12,6 +12,7 @@ import {
   allWorkflowRunNodes,
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  classifyWorkflowSections,
   defaultWorkflowListTab,
   groupWorkflowRuns,
   readWorkflowQuestion,
@@ -515,5 +516,99 @@ describe("workflowRunsAboutIssue", () => {
       ...ref,
       host: "ghe.acme.dev",
     });
+  });
+});
+
+describe("classifyWorkflowSections", () => {
+  const emptySnapshot = { workflows: [], runs: [], questions: [] };
+  const populatedSnapshot = { workflows: [], runs: [run("r1")], questions: [] };
+
+  it.each([
+    {
+      name: "treats an empty environment list as loading",
+      sections: [],
+      status: "loading",
+      runEnvs: [],
+      errorEnvs: [],
+    },
+    {
+      name: "stays loading while any environment has neither snapshot nor error",
+      sections: [
+        { environment: "a", snapshot: emptySnapshot, error: null },
+        { environment: "b", snapshot: null, error: null },
+      ],
+      status: "loading",
+      runEnvs: [],
+      errorEnvs: [],
+    },
+    {
+      name: "reports empty only when all environments settled with zero runs and zero errors",
+      sections: [
+        { environment: "a", snapshot: emptySnapshot, error: null },
+        { environment: "b", snapshot: emptySnapshot, error: null },
+      ],
+      status: "empty",
+      runEnvs: [],
+      errorEnvs: [],
+    },
+    {
+      name: "reports error for a single failed environment",
+      sections: [{ environment: "a", snapshot: null, error: "Offline" }],
+      status: "error",
+      runEnvs: [],
+      errorEnvs: ["a"],
+    },
+    {
+      name: "reports error when all environments fail",
+      sections: [
+        { environment: "a", snapshot: null, error: "Offline" },
+        { environment: "b", snapshot: null, error: "Timed out" },
+      ],
+      status: "error",
+      runEnvs: [],
+      errorEnvs: ["a", "b"],
+    },
+    {
+      name: "reports error rather than empty when one environment is empty and another fails",
+      sections: [
+        { environment: "a", snapshot: emptySnapshot, error: null },
+        { environment: "b", snapshot: null, error: "Timed out" },
+      ],
+      status: "error",
+      runEnvs: [],
+      errorEnvs: ["b"],
+    },
+    {
+      name: "reports error when a previously empty environment later fails",
+      sections: [{ environment: "a", snapshot: emptySnapshot, error: "Disconnected" }],
+      status: "error",
+      runEnvs: [],
+      errorEnvs: ["a"],
+    },
+    {
+      name: "reports partial-error when one environment has runs and another fails",
+      sections: [
+        { environment: "a", snapshot: populatedSnapshot, error: null },
+        { environment: "b", snapshot: null, error: "Offline" },
+      ],
+      status: "partial-error",
+      runEnvs: ["a"],
+      errorEnvs: ["b"],
+    },
+    {
+      name: "reports runs when at least one environment has runs and none fail",
+      sections: [
+        { environment: "a", snapshot: populatedSnapshot, error: null },
+        { environment: "b", snapshot: emptySnapshot, error: null },
+      ],
+      status: "runs",
+      runEnvs: ["a"],
+      errorEnvs: [],
+    },
+  ] as const)("$name", ({ sections, status, runEnvs, errorEnvs }) => {
+    const state = classifyWorkflowSections(sections);
+    expect(state.status).toBe(status);
+    expect(state.withRuns.map((entry) => entry.environment)).toEqual(runEnvs);
+    expect(state.errors.map((entry) => entry.environment)).toEqual(errorEnvs);
   });
 });

@@ -379,6 +379,57 @@ export function defaultWorkflowListTab(groups: WorkflowRunGroups): WorkflowListT
   return groups.workflows.some((section) => section.active.length > 0) ? "running" : "all";
 }
 
+export interface WorkflowEnvironmentSection<TEnvironment = unknown> {
+  readonly environment: TEnvironment;
+  readonly snapshot: WorkflowRunsSnapshot | null;
+  readonly error: string | null;
+}
+
+export type WorkflowSectionsStatus = "loading" | "empty" | "error" | "partial-error" | "runs";
+
+export interface WorkflowSectionsState<TEnvironment> {
+  readonly status: WorkflowSectionsStatus;
+  readonly withRuns: ReadonlyArray<{
+    readonly environment: TEnvironment;
+    readonly snapshot: WorkflowRunsSnapshot;
+  }>;
+  readonly errors: ReadonlyArray<{
+    readonly environment: TEnvironment;
+    readonly error: string;
+  }>;
+}
+
+/**
+ * Classifies multi-environment workflow sections so load failures never disappear behind, or
+ * render alongside, an empty-list message.
+ */
+export function classifyWorkflowSections<TEnvironment>(
+  sections: ReadonlyArray<WorkflowEnvironmentSection<TEnvironment>>,
+): WorkflowSectionsState<TEnvironment> {
+  const withRuns: Array<{
+    readonly environment: TEnvironment;
+    readonly snapshot: WorkflowRunsSnapshot;
+  }> = [];
+  const errors: Array<{ readonly environment: TEnvironment; readonly error: string }> = [];
+  let settled = sections.length > 0;
+  for (const { environment, snapshot, error } of sections) {
+    if (snapshot !== null && snapshot.runs.length > 0) withRuns.push({ environment, snapshot });
+    if (error !== null) errors.push({ environment, error });
+    if (snapshot === null && error === null) settled = false;
+  }
+  const status: WorkflowSectionsStatus =
+    withRuns.length > 0
+      ? errors.length > 0
+        ? "partial-error"
+        : "runs"
+      : errors.length > 0
+        ? "error"
+        : settled
+          ? "empty"
+          : "loading";
+  return { status, withRuns, errors };
+}
+
 const CHIP_TONES = 5;
 const CHIP_WORDS = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu;
 

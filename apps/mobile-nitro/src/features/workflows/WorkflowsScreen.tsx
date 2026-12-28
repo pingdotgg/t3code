@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  classifyWorkflowSections,
   defaultWorkflowListTab,
   groupWorkflowRuns,
   listedWorkflowRuns,
@@ -313,10 +314,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
       error: result?._tag === "Failure" ? workflowQueryError(result.cause, m) : null,
     };
   });
-  const withRuns = sections.flatMap(({ environment, snapshot }) =>
-    snapshot !== null && snapshot.runs.length > 0 ? [{ environment, snapshot }] : [],
-  );
-  const settled = sections.every(({ snapshot, error }) => snapshot !== null || error !== null);
+  const { status, withRuns, errors } = classifyWorkflowSections(sections);
   const opening =
     TAB_ORDER.find((candidate) =>
       withRuns.some(
@@ -340,7 +338,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {navBar}
-      {withRuns.length === 0 && settled ? (
+      {status === "empty" ? (
         <ListMessage
           icon="point.3.connected.trianglepath.dotted"
           title={m(msg("No workflow runs yet"))}
@@ -352,21 +350,17 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
         />
       ) : (
         <ScrollPage paddingBottom={listBottomPadding}>
-          {sections.flatMap(({ environment, snapshot, error }) =>
-            snapshot === null && error !== null
-              ? [
-                  <Text
-                    key={`error:${environment.environmentId}`}
-                    fontSize={13}
-                    color={theme.danger}
-                    numberOfLines={0}
-                    layout={{ paddingLeft: 20, paddingRight: 20, paddingTop: 10, paddingBottom: 6 }}
-                  >
-                    {environments.length > 1 ? `${environment.label}: ${error}` : error}
-                  </Text>,
-                ]
-              : [],
-          )}
+          {errors.map(({ environment, error }) => (
+            <Text
+              key={`error:${environment.environmentId}`}
+              fontSize={13}
+              color={theme.danger}
+              numberOfLines={0}
+              layout={{ paddingLeft: 20, paddingRight: 20, paddingTop: 10, paddingBottom: 6 }}
+            >
+              {environments.length > 1 ? `${environment.label}: ${error}` : error}
+            </Text>
+          ))}
           {withRuns.length > 0 ? (
             <>
               <View

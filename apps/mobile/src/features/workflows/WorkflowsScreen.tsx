@@ -1,4 +1,5 @@
 import {
+  classifyWorkflowSections,
   defaultWorkflowListTab,
   groupWorkflowRuns,
   listedWorkflowRuns,
@@ -252,10 +253,7 @@ export function WorkflowsScreen() {
       error: result?._tag === "Failure" ? formatEnvironmentQueryError(result.cause, m) : null,
     };
   });
-  const withRuns = sections.flatMap(({ environment, snapshot }) =>
-    snapshot !== null && snapshot.runs.length > 0 ? [{ environment, snapshot }] : [],
-  );
-  const settled = sections.every(({ snapshot, error }) => snapshot !== null || error !== null);
+  const { status, withRuns, errors } = classifyWorkflowSections(sections);
   // Open on the most pressing list any environment has.
   const opening =
     TAB_ORDER.find((candidate) =>
@@ -286,27 +284,21 @@ export function WorkflowsScreen() {
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
     >
-      {sections.flatMap(({ environment, snapshot, error }) =>
-        snapshot === null && error !== null
-          ? [
-              <Text
-                key={`error:${environment.environmentId}`}
-                className="px-5 py-3 text-sm text-danger-foreground"
-              >
-                {environments.length > 1 ? `${environment.label}: ${error}` : error}
-              </Text>,
-            ]
-          : [],
-      )}
-      {withRuns.length === 0 ? (
-        settled ? (
-          <EmptyState
-            variant="plain"
-            title={gt`No workflow runs yet`}
-            detail={gt`A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.`}
-          />
-        ) : null
-      ) : (
+      {errors.map(({ environment, error }) => (
+        <Text
+          key={`error:${environment.environmentId}`}
+          className="px-5 py-3 text-sm text-danger-foreground"
+        >
+          {environments.length > 1 ? `${environment.label}: ${error}` : error}
+        </Text>
+      ))}
+      {status === "empty" ? (
+        <EmptyState
+          variant="plain"
+          title={gt`No workflow runs yet`}
+          detail={gt`A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.`}
+        />
+      ) : withRuns.length > 0 ? (
         <>
           <View className="px-5 pb-2 pt-3">
             <SegmentedControl
@@ -351,7 +343,7 @@ export function WorkflowsScreen() {
             />
           ))}
         </>
-      )}
+      ) : null}
     </ScreenScrollView>
   );
 }
