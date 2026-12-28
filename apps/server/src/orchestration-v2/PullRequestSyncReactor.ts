@@ -275,7 +275,12 @@ function shellSegments(script: string): ReadonlyArray<string> {
 }
 
 const isPushCommand = (input: string) => PUSH_COMMAND.test(shellCode(shellScript(input)));
-const isEditCommand = (input: string) => isChangeRequestEditCommand(shellCode(shellScript(input)));
+// shellCode drops a command substitution with the quotes around it, so a script that has one is
+// read whole: a refresh too many costs less than a read left old.
+const isEditCommand = (input: string) => {
+  const script = shellScript(input);
+  return isChangeRequestEditCommand(/\$\(|`/u.test(script) ? script : shellCode(script));
+};
 
 type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>;
 

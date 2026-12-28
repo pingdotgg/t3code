@@ -1042,9 +1042,10 @@ describe("PullRequestSyncReactor", () => {
           edit,
           // A repeated settlement of the same command.
           edit,
+          commandRan(MERGING_THREAD, `out="$(gh pr comment 7 --body done)"`, "", "comment"),
         ]);
 
-        assert.deepStrictEqual(yield* Ref.get(refreshed), [PROJECT_ID]);
+        assert.deepStrictEqual(yield* Ref.get(refreshed), [PROJECT_ID, PROJECT_ID]);
       }).pipe(Effect.provide(fixture.layer));
     }),
   );
