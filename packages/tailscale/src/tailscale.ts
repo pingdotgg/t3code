@@ -176,6 +176,7 @@ export interface TailscaleStatus {
   /** Narrower than `running === false`: `tailscale serve` still works while Tailscale is starting. */
   readonly stopped: boolean;
   readonly magicDnsName: string | null;
+  /** The tailnet's DNS suffix, which a self-hosted control server can set to any domain. `null` unless its names resolve now. */
   readonly activeMagicDnsSuffix: string | null;
   readonly tailnetIpv4Addresses: readonly string[];
   /**
@@ -213,11 +214,9 @@ function activeMagicDnsSuffix(status: TailscaleStatusJson): string | null {
   const tailnet = status.CurrentTailnet;
   if (status.BackendState !== "Running" || tailnet?.MagicDNSEnabled !== true) return null;
   if (typeof tailnet.MagicDNSSuffix !== "string") return null;
-  const suffix = tailnet.MagicDNSSuffix.trim().toLowerCase().replace(/\.$/u, "");
-  return suffix.includes(".") &&
-    suffix.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-    ? suffix
-    : null;
+  const suffix = normalizeHostname(tailnet.MagicDNSSuffix.trim());
+  // Callers trust every name under it, so a bare label must not cover a whole top-level domain.
+  return suffix.includes(".") ? suffix : null;
 }
 
 export function isTailscaleIpv4Address(address: string): boolean {

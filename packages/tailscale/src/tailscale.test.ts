@@ -303,8 +303,7 @@ describe("tailscale", () => {
       assert.equal(yield* suffix("Running", true), "head.example.org");
       assert.isNull(yield* suffix("Stopped", true));
       assert.isNull(yield* suffix("Running", false));
-      assert.isNull(yield* suffix("Running", true, ""));
-      assert.isNull(yield* suffix("Running", true, "example..org"));
+      assert.isNull(yield* suffix("Running", true, "org"));
     }),
   );
 

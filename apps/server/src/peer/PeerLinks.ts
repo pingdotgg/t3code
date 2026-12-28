@@ -198,10 +198,12 @@ const sendsInClear = (origin: string) => {
   return protocol === "http:" && isLanAddress(hostname);
 };
 
-/** Only accept HTTP for loopback, Tailscale or a private LAN address. */
-export const peerOrigin = Effect.fnUntraced(function* (
+// The pairing code and the link's token travel to this origin, so plain http off this machine and
+// the tailnet is accepted only to a LAN address. Other names are refused: DNS could resolve them to
+// a public address. Untraced: runs once per address inside the linking spans.
+const peerOrigin = Effect.fnUntraced(function* (
   url: string,
-  readSuffix: Effect.Effect<string | null>,
+  readMagicDnsSuffix: Effect.Effect<string | null>,
 ) {
   const parsed = URL.parse(url);
   if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) {
@@ -218,8 +220,8 @@ export const peerOrigin = Effect.fnUntraced(function* (
     !isLanAddress(parsed.hostname)
   ) {
     const host = normalizeHostname(parsed.hostname);
-    const suffix = host.includes(".") && !NodeNet.isIP(host) ? yield* readSuffix : null;
-    if (!suffix || !host.endsWith(`.${suffix}`)) {
+    const suffix = host.includes(".") && !NodeNet.isIP(host) ? yield* readMagicDnsSuffix : null;
+    if (suffix === null || !host.endsWith(`.${suffix}`)) {
       return yield* new PeerLinkError({
         reason: "unreachable",
         message: `${parsed.origin} is plain http to an address outside the private LAN ranges (10.x, 172.16-31.x, 192.168.x), so the link's credentials could travel unencrypted across networks you don't control. Use its https address, its Tailscale name, or its address on your LAN.`,
@@ -314,7 +316,8 @@ const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const httpClient = yield* HttpClient.HttpClient;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const makeSuffixLookup = readTailscaleStatus.pipe(
+  /** One lazy `tailscale status` per linking attempt, run only for a name nothing else accepts. */
+  const makeMagicDnsSuffixLookup = readTailscaleStatus.pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     Effect.map((status) => status.activeMagicDnsSuffix),
     Effect.orElseSucceed(() => null),
@@ -548,11 +551,11 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     name: string,
   ) {
-    const readSuffix = yield* makeSuffixLookup;
+    const readMagicDnsSuffix = yield* makeMagicDnsSuffixLookup;
     const [valid, invalid] = Arr.separate(
       yield* Effect.forEach(urls, (url) =>
         Effect.gen(function* () {
-          const origin = yield* peerOrigin(url, readSuffix);
+          const origin = yield* peerOrigin(url, readMagicDnsSuffix);
           // Loopback is this machine, where anything may answer as the one picked.
           if (isOwnLoopback(new URL(origin).hostname)) {
             return yield* new PeerLinkError({
@@ -612,8 +615,10 @@ const make = Effect.gen(function* () {
 
   /** The peer at `url`, with every address checked for credentials first. */
   const answeringAt = Effect.fn("PeerLinks.answeringAt")(function* (urls: ReadonlyArray<string>) {
-    const readSuffix = yield* makeSuffixLookup;
-    const offered = [...new Set(yield* Effect.forEach(urls, (url) => peerOrigin(url, readSuffix)))];
+    const readMagicDnsSuffix = yield* makeMagicDnsSuffixLookup;
+    const offered = [
+      ...new Set(yield* Effect.forEach(urls, (url) => peerOrigin(url, readMagicDnsSuffix))),
+    ];
     const typed = offered[0]!;
     // Loopback names this machine, so it is no encrypted route to one at a LAN address.
     const origins = preferEncrypted(
