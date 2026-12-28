@@ -129,11 +129,15 @@ export class WorkspacePaths extends Context.Service<
 const FOLDER_CALLS = 3;
 const folderPermits = Semaphore.makeUnsafe(FOLDER_CALLS);
 const folderCalls = new Set<{ readonly startedAt: number }>();
-export const folderCall = Effect.fnUntraced(function* <A, E, R>(call: Effect.Effect<A, E, R>) {
-  const entry = { startedAt: yield* Clock.currentTimeMillis };
-  folderCalls.add(entry);
-  return yield* call.pipe(Effect.ensuring(Effect.sync(() => folderCalls.delete(entry))));
-}, folderPermits.withPermit);
+export const folderCall = Effect.fnUntraced(
+  function* <A, E, R>(call: Effect.Effect<A, E, R>) {
+    const entry = { startedAt: yield* Clock.currentTimeMillis };
+    folderCalls.add(entry);
+    return yield* call.pipe(Effect.ensuring(Effect.sync(() => folderCalls.delete(entry))));
+  },
+  Effect.uninterruptible,
+  folderPermits.withPermit,
+);
 
 const PROJECT_FILE_TIMEOUT_MS = 10_000;
 // A project runs one at a time, failing only its own calls while one is overdue. Two projects at once
