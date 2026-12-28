@@ -80,7 +80,14 @@ describe("automatic port selection", () => {
       expect(free.commands).toEqual(["wslpath", NETSTAT_PATH, NETSTAT_PATH]);
 
       const owned = yield* select({ kernelRelease: WSL_KERNEL, windowsPorts: [3773] });
-      expect(owned.port).toBe(50_001);
+      // Paired clients look for a moved server on the backup ports, not on a random one.
+      expect(owned.port).toBe(3774);
+
+      const allOwned = yield* select({
+        kernelRelease: WSL_KERNEL,
+        windowsPorts: [3773, 3774, 23_773, 28_773],
+      });
+      expect(allOwned.port).toBe(50_001);
     }),
   );
 

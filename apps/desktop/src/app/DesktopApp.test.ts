@@ -463,3 +463,30 @@ it.effect.each(["Turn off and open", "Quit"])(
       assert.equal(events.includes("quit"), choice === "Quit");
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
 );
+
+it.effect.each([
+  // Another program holds the port: count up, as before, so a port an earlier start chose is kept.
+  { occupied: [3773, 3774], denied: [], expected: 3775 },
+  // Windows reserved the block around the default: go where paired clients look.
+  { occupied: [], denied: [3773, 3774, 3775], expected: 23_773 },
+  { occupied: [23_773], denied: [3773, 3774], expected: 28_773 },
+  { occupied: [23_773, 28_773], denied: [3773, 3774], expected: 3775 },
+])(
+  "picks desktop port $expected with $occupied occupied and $denied refused",
+  ({ occupied, denied, expected }) =>
+    Effect.gen(function* () {
+      const selection = yield* DesktopApp.resolveDesktopBackendPort(Option.none());
+      assert.deepEqual(selection, { port: expected, selectedByScan: true });
+    }).pipe(
+      Effect.provide(
+        Layer.mock(NetService.NetService, {
+          probeListenOnHost: (port: number, host: string) =>
+            denied.includes(port)
+              ? Effect.fail(
+                  new NetService.NetListenError({ host, port, code: "EACCES", cause: null }),
+                )
+              : Effect.succeed(!occupied.includes(port)),
+        }),
+      ),
+    ),
+);

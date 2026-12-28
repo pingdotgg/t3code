@@ -24,6 +24,7 @@ import {
   connectionRouteId,
   connectionRouteKind,
   connectionRoutes,
+  movedServerRoutes,
   routeEntry,
   routeHttpBaseUrl,
   routeKeepsItsHost,
@@ -111,6 +112,14 @@ export class ConnectionDriver extends Context.Service<
     ) => Effect.Effect<RoutePreflight>;
     /** Asks the host behind a live session to answer a fresh request on the session's own origin. */
     readonly checkHost: (prepared: PreparedConnection) => Effect.Effect<RouteCheck>;
+    /**
+     * A saved route at the port its server moved to, when the server answers as this
+     * environment there. Reads only the public descriptor, so nothing else that listens on
+     * those ports is sent a credential.
+     */
+    readonly findMovedRoute?: (
+      entry: ConnectionCatalogEntry,
+    ) => Effect.Effect<Option.Option<ConnectionRoute>>;
   }
 >()("@t3tools/client-runtime/connection/driver/ConnectionDriver") {}
 
@@ -417,6 +426,19 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  const findMovedRoute = (entry: ConnectionCatalogEntry) => {
+    const candidates = usableRoutes(entry).flatMap(movedServerRoutes);
+    if (candidates.length === 0) return Effect.succeedNone;
+    return Effect.raceAll(
+      candidates.map((moved) =>
+        checkRoute(entry, moved).pipe(
+          Effect.filterOrFail((check) => check === "answered"),
+          Effect.as(moved),
+        ),
+      ),
+    ).pipe(Effect.option, Effect.withSpan("ConnectionDriver.findMovedRoute"));
+  };
+
   const probeDirectBearerHandshakeFailure = (
     prepared: PreparedConnection,
     bearerToken: string,
@@ -524,7 +546,7 @@ export const make = Effect.gen(function* () {
       resolver.prepare(routeEntry(entry, route)),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
-  return ConnectionDriver.of({ connect, preflight, checkHost });
+  return ConnectionDriver.of({ connect, preflight, checkHost, findMovedRoute });
 });
 
 export const layer = Layer.effect(ConnectionDriver, make);

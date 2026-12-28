@@ -1,5 +1,6 @@
 import { listensOnLoopback } from "@t3tools/shared/hostClassification";
 import * as NetService from "@t3tools/shared/Net";
+import { BACKUP_SERVER_PORTS } from "@t3tools/shared/serverPorts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -13,9 +14,10 @@ const WINDOWS_NETSTAT_PATH = String.raw`C:\Windows\System32\netstat.exe`;
 const FALLBACK_ATTEMPTS = 8;
 
 /**
- * Picks the startup port when none was configured. Under WSL's default NAT networking, Windows
- * reaches the server through localhost forwarding, which fails for a port a Windows process
- * already listens on even though WSL can bind it.
+ * Picks the startup port when none was configured. A server that cannot have the preferred port
+ * takes a backup port before a random one, because paired clients look for it there. Under WSL's
+ * default NAT networking, Windows reaches the server through localhost forwarding, which fails
+ * for a port a Windows process already listens on even though WSL can bind it.
  */
 export const make = Effect.gen(function* () {
   const net = yield* NetService.NetService;
@@ -48,19 +50,23 @@ export const make = Effect.gen(function* () {
   return Effect.fn("automaticPort.select")(function* (preferred: number, host: string | undefined) {
     // Windows localhost forwarding reaches only WSL listeners on loopback or a wildcard address.
     if (!listensOnLoopback(host) || !(yield* isWsl)) {
-      return yield* net.findAvailablePort(preferred, host);
+      return yield* net.findAvailablePort(preferred, host, BACKUP_SERVER_PORTS);
     }
     const windows = yield* readWindowsHostListeners;
     if (windows === null) {
       yield* Effect.logWarning(
         "Could not list Windows TCP listeners from WSL; Windows may be unable to reach the selected port. Pass --port to choose one.",
       );
-      return yield* net.findAvailablePort(preferred, host);
+      return yield* net.findAvailablePort(preferred, host, BACKUP_SERVER_PORTS);
     }
     // Linux and Windows ephemeral ranges overlap, so fallback ports can collide too.
+    const [first = 0, ...backups] = [preferred, ...BACKUP_SERVER_PORTS].filter(
+      (candidate) => !windows.has(candidate),
+    );
     for (let attempt = 0; attempt < FALLBACK_ATTEMPTS; attempt += 1) {
-      const candidate = attempt === 0 && !windows.has(preferred) ? preferred : 0;
-      const port = yield* net.findAvailablePort(candidate, host);
+      const port = yield* attempt === 0
+        ? net.findAvailablePort(first, host, backups)
+        : net.findAvailablePort(0, host);
       if (!windows.has(port)) return port;
     }
     return yield* new CliError.UserError({

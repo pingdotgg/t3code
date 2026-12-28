@@ -68,7 +68,12 @@ export interface NetServiceShape {
 
   readonly reserveLoopbackPort: (host?: string) => Effect.Effect<number, NetError>;
 
-  readonly findAvailablePort: (preferred: number, host?: string) => Effect.Effect<number, NetError>;
+  /** Tries `preferred`, then each of `fallbacks` in order, before any free port. */
+  readonly findAvailablePort: (
+    preferred: number,
+    host?: string,
+    fallbacks?: ReadonlyArray<number>,
+  ) => Effect.Effect<number, NetError>;
 }
 
 export class NetService extends Context.Service<NetService, NetServiceShape>()(
@@ -233,16 +238,22 @@ export const make = () => {
     isPortAvailableOnLoopback,
     hasListenerOnHost,
     reserveLoopbackPort,
-    findAvailablePort: Effect.fn("Net.findAvailablePort")(function* (preferred, rawHost) {
+    findAvailablePort: Effect.fn("Net.findAvailablePort")(function* (
+      preferred,
+      rawHost,
+      fallbacks = [],
+    ) {
       const host = rawHost === undefined ? undefined : unwrapBracketedIpv6Host(rawHost);
       const wildcardHost =
         host !== undefined && (host === "" || isWildcardHost(host)) ? host : undefined;
-      if (
-        preferred > 0 &&
-        (yield* isPortAvailableForHost(preferred, host)) &&
-        (wildcardHost === undefined || (yield* canListenOnHost(preferred, wildcardHost)))
-      ) {
-        return preferred;
+      for (const port of [preferred, ...fallbacks]) {
+        if (
+          port > 0 &&
+          (yield* isPortAvailableForHost(port, host)) &&
+          (wildcardHost === undefined || (yield* canListenOnHost(port, wildcardHost)))
+        ) {
+          return port;
+        }
       }
       if (wildcardHost === undefined) {
         return yield* reserveLoopbackPort(host);

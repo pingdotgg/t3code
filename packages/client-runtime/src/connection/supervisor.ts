@@ -47,6 +47,7 @@ import {
   entryWithLabel,
   entryWithRoutes,
   insertRoute,
+  movedServerRoutes,
   routeHttpBaseUrl,
   usableRoutes,
   type ReportedEndpoint,
@@ -251,6 +252,8 @@ export interface EnvironmentSupervisorOptions {
   ) => Effect.Effect<Option.Option<ConnectionCatalogEntry>, ConnectionPersistenceError>;
   /** Records the active route id after connecting so future cold starts skip dead routes. */
   readonly rememberConnectedRoute?: (routeId: string) => Effect.Effect<void>;
+  /** Saves a route at the port its server moved to; the connection then starts over on it. */
+  readonly moveRoute?: (route: ConnectionRoute) => Effect.Effect<void>;
 }
 
 function retryDelayMs(failureCount: number, random: number): number {
@@ -1862,6 +1865,28 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     ),
   );
 
+  // A server that lost its port starts on another, and a saved address cannot follow it. The
+  // search runs beside a wait the failed connection already has, never inside an attempt, so
+  // connecting to a host that answers or is only offline takes no longer for it.
+  const besideMovedServerSearch = Effect.fnUntraced(function* <A>(wait: Effect.Effect<A>) {
+    const { moveRoute } = options ?? {};
+    const entry = yield* Ref.get(currentEntry);
+    if (
+      moveRoute === undefined ||
+      driver.findMovedRoute === undefined ||
+      !usableRoutes(entry).some((route) => movedServerRoutes(route).length > 0)
+    ) {
+      return yield* wait;
+    }
+    const search = yield* driver
+      .findMovedRoute(entry)
+      .pipe(
+        Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: moveRoute })),
+        Effect.forkChild,
+      );
+    return yield* wait.pipe(Effect.ensuring(Fiber.interrupt(search)));
+  });
+
   const run = Effect.fnUntraced(function* () {
     let failureCount = 0;
     // Approval waits count as attempts but not toward backoff, so a later outage starts low.
@@ -1994,7 +2019,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           retryAt: null,
           refusedRouteIds: NO_REFUSED_ROUTES,
         });
-        const applicationActivated = yield* waitForSignal;
+        // Another install on the saved port blocks with this reason while the server runs on the next.
+        const applicationActivated = yield* error.reason === "configuration" && !outcome.established
+          ? besideMovedServerSearch(waitForSignal)
+          : waitForSignal;
         if (applicationActivated) {
           resetRetryLadder();
         }
@@ -2052,7 +2080,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         retryAt: (yield* Clock.currentTimeMillis) + delayMs,
         refusedRouteIds: NO_REFUSED_ROUTES,
       });
-      const applicationActivated = yield* waitForRetrySignal(delayMs);
+      const applicationActivated = yield* outcome.established
+        ? waitForRetrySignal(delayMs)
+        : besideMovedServerSearch(waitForRetrySignal(delayMs));
       if (applicationActivated) {
         resetRetryLadder();
       }

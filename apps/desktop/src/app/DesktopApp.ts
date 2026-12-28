@@ -48,10 +48,10 @@ import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { BACKUP_SERVER_PORTS, DEFAULT_SERVER_PORT } from "@t3tools/shared/serverPorts";
 import { msg } from "gt-i18n";
 import { m } from "../i18n/messages.ts";
 
-const DEFAULT_DESKTOP_BACKEND_PORT = 3773;
 const MAX_TCP_PORT = 65_535;
 const DESKTOP_BACKEND_PORT_PROBE_HOSTS = ["127.0.0.1", "0.0.0.0", "::"] as const;
 
@@ -93,7 +93,8 @@ const { logInfo: logBootstrapInfo, logWarning: logBootstrapWarning } =
 const { logInfo: logStartupInfo, logError: logStartupError } =
   DesktopObservability.makeComponentLogger("desktop-startup");
 
-const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(function* (
+/** @internal Exported for tests. */
+export const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(function* (
   configuredPort: Option.Option<number>,
 ) {
   if (Option.isSome(configuredPort)) {
@@ -104,26 +105,38 @@ const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(functio
   }
 
   const net = yield* NetService.NetService;
-  for (let port = DEFAULT_DESKTOP_BACKEND_PORT; port <= MAX_TCP_PORT; port += 1) {
-    let availableOnEveryHost = true;
-
+  const probe = Effect.fnUntraced(function* (port: number) {
     for (const host of DESKTOP_BACKEND_PORT_PROBE_HOSTS) {
-      if (!(yield* net.canListenOnHost(port, host))) {
-        availableOnEveryHost = false;
-        break;
-      }
+      const state = yield* net.probeListenOnHost(port, host).pipe(
+        Effect.map((free) => (free ? "free" : "occupied")),
+        Effect.catchTags({
+          NetListenError: (error) =>
+            Effect.succeed(error.code === "EACCES" ? "denied" : "occupied"),
+        }),
+      );
+      if (state !== "free") return state;
     }
-
-    if (availableOnEveryHost) {
-      return {
-        port,
-        selectedByScan: true,
-      } as const;
+    return "free";
+  });
+  let triedBackups = false;
+  for (let port = DEFAULT_SERVER_PORT; port <= MAX_TCP_PORT; port += 1) {
+    const state = yield* probe(port);
+    if (state === "free") return { port, selectedByScan: true } as const;
+    // Windows reserves ports in blocks that move between restarts and refuses the bind. Counting
+    // past a block lands where no paired client looks, so the backup ports come first. A port
+    // another program holds still counts up, which keeps the port an earlier start chose.
+    if (state === "denied" && !triedBackups) {
+      triedBackups = true;
+      for (const backup of BACKUP_SERVER_PORTS) {
+        if (backup > port && (yield* probe(backup)) === "free") {
+          return { port: backup, selectedByScan: true } as const;
+        }
+      }
     }
   }
 
   return yield* new DesktopBackendPortUnavailableError({
-    startPort: DEFAULT_DESKTOP_BACKEND_PORT,
+    startPort: DEFAULT_SERVER_PORT,
     maxPort: MAX_TCP_PORT,
     hosts: DESKTOP_BACKEND_PORT_PROBE_HOSTS,
   });
@@ -281,7 +294,7 @@ const startLocalBackend = Effect.gen(function* () {
       : "using configured backend port",
     {
       port: backendPort,
-      ...(backendPortSelection.selectedByScan ? { startPort: DEFAULT_DESKTOP_BACKEND_PORT } : {}),
+      ...(backendPortSelection.selectedByScan ? { startPort: DEFAULT_SERVER_PORT } : {}),
     },
   );
 

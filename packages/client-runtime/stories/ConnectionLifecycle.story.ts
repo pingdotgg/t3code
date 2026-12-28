@@ -847,6 +847,64 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
+    "[#19398] follows a server that moved to a backup port and keeps its new address",
+    () => {
+      const saved = "http://100.101.102.51:3773";
+      const moved = "http://100.101.102.51:23773";
+      const box = Story.Host.define("env-moved-port", {
+        label: "Moved Port",
+        httpBaseUrl: saved,
+        aliasOrigins: [moved],
+      });
+      const otherInstall = Story.Host.define("env-other-install", {
+        label: "Other Install",
+        httpBaseUrl: "http://192.168.1.77:3773",
+      });
+
+      return Story.make({ name: "follows-server-to-backup-port", hosts: [box, otherInstall] })(
+        Story.Client.registerBearer(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+        // A firewall drops requests to the old port, and another T3 Code has the backup port.
+        Connection.setEndpoint(box, { origin: saved, httpSilent: true, failSocketOpen: true }),
+        Story.do("another install answers on the backup port", (state) => {
+          state.host(box).endpointBehavior(moved).descriptorOverride =
+            state.host(otherInstall).descriptor;
+        }),
+        Story.Host.dropSockets(box),
+        Story.advance("20 seconds"),
+        Story.do("the other install was asked who it is and sent no credential", (state) => {
+          const requests = state
+            .host(box)
+            .httpRequests.filter((request) => request.url.startsWith(moved));
+          expect(requests.length).toBeGreaterThan(0);
+          expect(new Set(requests.map((request) => request.pathname))).toEqual(
+            new Set(["/.well-known/t3/environment"]),
+          );
+          expect(requests.some((request) => "authorization" in request.headers)).toBe(false);
+        }),
+
+        Story.do("the server starts on the backup port", (state) => {
+          state.host(box).endpointBehavior(moved).descriptorOverride = null;
+        }),
+        Connection.stepUntil(box, {
+          step: "1 second",
+          maxSteps: 60,
+          preparedUrlIncludes: moved,
+          connected: true,
+        }),
+
+        Story.Client.restart(),
+        Story.Client.awaitConnected(box),
+        Connection.expectState(box, {
+          phase: "connected",
+          prepared: { httpBaseUrlContains: moved },
+        }),
+      );
+    },
+  );
+
+  it.effect(
     "keeps the relay session until a better LAN has connected, and reconnects over the last route",
     () => {
       const lan = "http://192.168.1.62:3773";

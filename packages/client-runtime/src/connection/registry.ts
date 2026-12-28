@@ -449,6 +449,9 @@ export const make = Effect.gen(function* () {
             learnRoutes: (input) => learnRoutes({ environmentId, ...input }),
             followLabel: (label) => followServerLabel(environmentId, label),
             rememberConnectedRoute: (routeId) => rememberConnectedRoute(environmentId, routeId),
+            // Saving restarts this supervisor, so the save must not run on its fiber.
+            moveRoute: (route) =>
+              moveRoute(environmentId, route).pipe(Effect.forkIn(registryScope), Effect.asVoid),
           }).pipe(
             Effect.provideService(Connectivity.Connectivity, connectivity),
             Effect.provideService(ConnectionDriver.ConnectionDriver, driver),
@@ -1155,6 +1158,34 @@ export const make = Effect.gen(function* () {
       ),
     );
   });
+
+  // The address changed, so this drops pull request routing trust like any other route edit.
+  // Annotated because the save restarts the supervisor, whose scope refers back to this.
+  const moveRoute: (environmentId: EnvironmentId, moved: ConnectionRoute) => Effect.Effect<void> =
+    Effect.fn("EnvironmentRegistry.moveRoute")(
+      function* (environmentId, moved) {
+        yield* withLeaseLock(
+          environmentId,
+          Effect.gen(function* () {
+            if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) return;
+            const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+            const profile = Option.getOrNull(moved.profile);
+            if (entry === undefined || profile === null) return;
+            const id = connectionRouteId(moved.target);
+            const routes = connectionRoutes(entry);
+            if (!routes.some((route) => connectionRouteId(route.target) === id)) return;
+            yield* profiles.put(profile);
+            yield* replaceRoutesLocked(
+              entry,
+              routes.map((route) => (connectionRouteId(route.target) === id ? moved : route)),
+            );
+          }),
+        );
+      },
+      Effect.catch((error) =>
+        Effect.logWarning("Could not save the address an environment moved to.", { error }),
+      ),
+    );
 
   const removeRoute = Effect.fn("EnvironmentRegistry.removeRoute")(function* (
     environmentId: EnvironmentId,
