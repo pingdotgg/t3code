@@ -830,7 +830,8 @@ export function createThreadOutboxDelivery(): {
     {
       readonly revision: number;
       readonly workspace: QueuedThreadCreation;
-      readonly delivered?: true;
+      /** Set once the server has the task: what is left to do on this device. */
+      readonly finish?: Effect.Effect<void, DeliveryRetry>;
     }
   >();
   // Targets the shell may have left out hold their thread family until they leave the queue, so
@@ -1267,7 +1268,8 @@ export function createThreadOutboxDelivery(): {
         startFromOrigin: false,
       };
     }
-    launchedCreations.set(persistedMessage.messageId, { revision: deliveryRevision, workspace });
+    const launch = { revision: deliveryRevision, workspace };
+    launchedCreations.set(persistedMessage.messageId, launch);
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
       environmentId: queuedMessage.environmentId,
       input: buildProjectThreadStartTurnInput(
@@ -1322,22 +1324,21 @@ export function createThreadOutboxDelivery(): {
       return yield* restoreQueuedMessage(persistedMessage, failure.message);
     }
     recordPendingThreadCreationOutcome({ kind: "delivered", message: persistedMessage });
-    launchedCreations.set(persistedMessage.messageId, {
-      revision: deliveryRevision,
-      workspace,
-      delivered: true,
+    const finish = Effect.gen(function* () {
+      const outcome = yield* completeQueuedMessageDelivery(
+        persistedMessage,
+        deliveryRevision,
+        deliveredSequence(deliveryResult),
+      );
+      if (outcome === "edited") {
+        if (isEditingQueuedMessage(queuedMessage.messageId)) return;
+        return yield* recoverEditedCreationAfterDelivery(persistedMessage);
+      }
+      if (outcome !== "removed") return yield* retryDelivery;
     });
+    launchedCreations.set(persistedMessage.messageId, { ...launch, finish });
     nameUnsentMessages();
-    const outcome = yield* completeQueuedMessageDelivery(
-      persistedMessage,
-      deliveryRevision,
-      deliveredSequence(deliveryResult),
-    );
-    if (outcome === "edited") {
-      if (isEditingQueuedMessage(queuedMessage.messageId)) return;
-      return yield* recoverEditedCreationAfterDelivery(persistedMessage);
-    }
-    if (outcome !== "removed") return yield* retryDelivery;
+    return yield* finish;
   });
 
   /** The head of one thread's queue, as the inputs stand now. */
@@ -1389,6 +1390,10 @@ export function createThreadOutboxDelivery(): {
     }
     if (retryNotBefore(messageId) > Date.now()) {
       return { _tag: "Wait", until: retryNotBefore(messageId) };
+    }
+    const launched = launchedCreations.get(messageId);
+    if (launched?.finish && launched.revision === threadOutboxRevision(messageId)) {
+      return { _tag: "Dispatch", messageId, run: launched.finish };
     }
     let thread = findThread(threads, nextQueuedMessage);
     if (thread && scopedThreadKey(thread.environmentId, thread.id) !== threadKey) {
@@ -1620,6 +1625,7 @@ export function createThreadOutboxDelivery(): {
 
   /** Keeps the machines in use that still have to get a message, also while the app is closed. */
   function nameUnsentMessages(): void {
+    if (disposed) return;
     const { queuedMessagesByThreadKey, editingQueuedMessageIds } =
       appAtomRegistry.get(deliveryInputsAtom);
     setBackgroundUse(
@@ -1629,7 +1635,7 @@ export function createThreadOutboxDelivery(): {
         head &&
         !editingQueuedMessageIds[head.messageId] &&
         !acknowledgedExistingThreadMessageIds.has(head.messageId) &&
-        !launchedCreations.get(head.messageId)?.delivered &&
+        !launchedCreations.get(head.messageId)?.finish &&
         blockedRecoveries.get(head.messageId)?.message !== head &&
         (head.creation === undefined || isQueuedThreadCreationSendable(head))
           ? [head.environmentId]
