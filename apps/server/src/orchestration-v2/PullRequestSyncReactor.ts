@@ -278,6 +278,7 @@ const isPushCommand = (input: string) => PUSH_COMMAND.test(shellCode(shellScript
 // shellCode drops a command substitution with the quotes around it, so a script that has one is
 // read whole: a refresh too many costs less than a read left old.
 const isEditCommand = (input: string) => {
+  if (!isChangeRequestEditCommand(input)) return false;
   const script = shellScript(input);
   return isChangeRequestEditCommand(/\$\(|`/u.test(script) ? script : shellCode(script));
 };
@@ -1080,7 +1081,12 @@ export const make = Effect.gen(function* () {
             ) {
               reaction = Effect.andThen(reaction, refreshUnmergedLinks(event.threadId));
             }
-            if (isEditCommand(item.input) && endedOnce(editCommands, event.threadId, item)) {
+            // A running command updates with every piece of output, so its script is not parsed yet.
+            if (
+              !isOrchestrationV2WorkActive(item.status) &&
+              isEditCommand(item.input) &&
+              endedOnce(editCommands, event.threadId, item)
+            ) {
               // Before the reactions above, which can wait on the host.
               reaction = Effect.andThen(refreshEditedChangeRequests(event.threadId), reaction);
             }
