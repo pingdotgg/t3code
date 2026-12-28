@@ -250,4 +250,32 @@ describe("environment grouping", () => {
       id: fallbackPrimary.id,
     });
   });
+
+  it("keeps pinned projects in the same picker places whichever project is current", () => {
+    const [alpha, bravo, charlie] = ["alpha", "bravo", "charlie"].map((title) =>
+      makeProject({
+        id: ProjectId.make(title),
+        environmentId: primaryEnvironmentId,
+        title,
+        workspaceRoot: `/work/${title}`,
+        pinnedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+    const groups = buildSidebarProjectSnapshots({
+      projects: [alpha!, bravo!, charlie!],
+      settings: defaultGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: () => null,
+    });
+    const namesWithCurrent = (current: Project | null) =>
+      buildSidebarProjectPickerEntries({
+        groups,
+        preferredProjectRef: current && {
+          environmentId: current.environmentId,
+          projectId: current.id,
+        },
+      }).map((entry) => entry.group.displayName);
+
+    expect(namesWithCurrent(charlie!)).toEqual(namesWithCurrent(null));
+  });
 });
