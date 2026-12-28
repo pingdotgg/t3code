@@ -3210,6 +3210,53 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("asks about a finished subagent again only once a message wakes it", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-ag-kids-rest-");
+      yield* profile.seedSubagent("child-1");
+      const first = [tStep(0, "SYSTEM_MESSAGE", "Read it"), tStep(1, "PLANNER_RESPONSE", "First.")];
+      yield* profile.writeTranscript("child-1", first);
+      yield* profile.writeJson(SESSION_ID, "messages", "report.json", {
+        sender: "child-1",
+        timestamp: "2026-12-06T23:14:00Z",
+      });
+      const agy = yield* openRunningCommand(
+        {},
+        { profileDirectory: profile.dir, detachedChild: true },
+      );
+      yield* agy.thread.turn("research");
+      const finished = agy.harness.subagents().at(-1);
+      assert.deepInclude(finished, { status: "idle", result: "First." });
+
+      agy.rosterAsks.length = 0;
+      const next = yield* agy.thread.startTurn("next");
+      yield* agy.send(AGY_USAGE);
+      yield* agy.send(AGY_USAGE);
+      assert.deepEqual(agy.rosterAsks, []);
+
+      yield* profile.writeJson("child-1", "messages", "again.json", {
+        sender: SESSION_ID,
+        timestamp: "2026-12-06T23:15:00Z",
+      });
+      yield* profile.writeTranscript("child-1", [
+        ...first,
+        tStep(2, "PLANNER_RESPONSE", "Second."),
+      ]);
+      yield* agy.send(u.tc("call_send", "Run send_message", "other", "completed", {}));
+      const woken = agy.harness.subagents().at(-1);
+      assert.deepInclude(woken, { status: "running", runId: next.runId });
+      assert.equal(woken?.childThreadId, finished?.childThreadId);
+      assert.isTrue(agy.rosterAsks.some((ids) => ids.includes("call_research")));
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) =>
+          e.turnItem.threadId === finished?.childThreadId &&
+          e.turnItem.type === "assistant_message" &&
+          e.turnItem.text === "Second.",
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("stops asking about a parked worker killed while a turn is open", () =>
     Effect.gen(function* () {
       const { profile, agy, authorFinal } = yield* openSwarmAuthor(
