@@ -20,6 +20,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
   slug: string;
   name: string;
   subProvider?: string | undefined;
+  /** Set when the name alone does not say which backend runs the model. */
+  showSubProvider: boolean;
   instanceId: ProviderInstanceId;
   driverKind: ProviderDriverKind;
   providerDisplayName: string;
@@ -84,21 +86,22 @@ export const ModelListRow = memo(function ModelListRow(props: {
       />
       <div className="min-w-0 flex-1 text-left">
         <div className="flex min-w-0 items-center gap-2">
-          <div
-            className="min-w-0 truncate text-sm font-normal leading-snug"
-            // Names the row in full on hover only when it is cut off.
-            onPointerEnter={(event) => {
-              const name = event.currentTarget;
-              name.title = name.scrollWidth > name.clientWidth ? getDisplayModelName(model) : "";
-            }}
-          >
-            {getDisplayModelName(model)}
-            {/* The logo is decorative, so name the provider for screen readers. */}
-            <span className="sr-only">, {props.providerDisplayName}</span>
+          <div className="@container min-w-0 flex-1 overflow-hidden text-sm font-normal leading-snug">
+            <span className="model-picker-name block truncate wrap-anywhere motion-reduce:whitespace-normal pointer-coarse:whitespace-normal">
+              {getDisplayModelName(model)}
+            </span>
+            <span className="sr-only">
+              , {props.providerDisplayName}
+              {props.subProvider &&
+              !props.showSubProvider &&
+              props.subProvider !== props.providerDisplayName
+                ? `, ${props.subProvider}`
+                : null}
+            </span>
           </div>
           {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
-          {props.subProvider ? (
-            <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
+          {props.subProvider && props.showSubProvider ? (
+            <span className="max-w-1/2 shrink-0 truncate text-xs text-muted-foreground/70">
               {props.subProvider}
             </span>
           ) : null}

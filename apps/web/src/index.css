@@ -837,6 +837,23 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   will-change: var(--visible-animation-will-change, auto);
 }
 
+/* The query container is the space left between the logo and the row controls. */
+@media (prefers-reduced-motion: no-preference) and (not (pointer: coarse)) {
+  /* The name keeps its full width until it has slid back. */
+  .model-picker-name {
+    transition:
+      translate 200ms ease-out,
+      width 0s 200ms allow-discrete;
+  }
+
+  [data-slot="combobox-item"]:is(:hover, :focus-within) .model-picker-name,
+  [data-model-picker-keyboard] [data-slot="combobox-item"][data-highlighted] .model-picker-name {
+    width: max-content;
+    translate: min(0px, 100cqw - 100%);
+    transition: translate 900ms ease-in-out 250ms;
+  }
+}
+
 @keyframes live-activity-focus {
   from {
     transform: translateX(0);
