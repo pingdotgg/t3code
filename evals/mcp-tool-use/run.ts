@@ -573,6 +573,7 @@ const CODEX_NAMES: Readonly<Record<string, string>> = {
   apply_patch: "Edit",
   request_user_input: "AskUserQuestion",
   request_user_input_async: "AskUserQuestion",
+  update_plan: "update_plan",
   write_stdin: "write_stdin",
   web__run: "WebFetch",
 };
