@@ -499,6 +499,36 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("an edit the folder watch never reports is still loaded", () =>
+  Effect.gen(function* () {
+    // An open watch that tells nothing, as macOS leaves one when it drops events under load.
+    const { fileSystem, at, runtime } = yield* setup({
+      wrap: (fileSystem) => ({ ...fileSystem, watch: () => Stream.never }),
+    });
+    yield* Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      const loaded = Effect.map(definitions.read, ({ files }) =>
+        files.flatMap((file) => file.workflows),
+      );
+      assert.deepStrictEqual(yield* loaded, ["hold@1"]);
+      yield* fileSystem.writeFileString(at("hold.ts"), greet("hello"));
+      // An hour on the server's clock is far past any rescan interval.
+      yield* Workflows.wholeLists(workflows.watch).pipe(
+        Stream.mapEffect(() => loaded),
+        Stream.filter((names) => names.includes("greet@1")),
+        Stream.runHead,
+        Effect.timeoutOption("1 hour"),
+      );
+      assert.deepStrictEqual(yield* loaded, ["greet@1"]);
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 // A rescan loads a file again only when it or a helper it imports changed, so a load that fails
 // on a missing helper must count that helper as imported for its creation to be seen.
 it.live("a load that cannot find a helper counts it among the files it imports", () =>
