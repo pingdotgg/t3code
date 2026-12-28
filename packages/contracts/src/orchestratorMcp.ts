@@ -22,6 +22,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { OrchestrationMessageContext } from "./composerContext.ts";
 import {
   ScheduledTask,
   ScheduledTaskRunStatus,
@@ -893,6 +894,13 @@ export const OrchestratorMcpImportedMessage = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String.check(Schema.isMaxLength(200_000)),
   createdAt: IsoDateTime,
+  /** What the user attached to the message. No guest attribution: only the local server sets that. */
+  context: Schema.optional(
+    Schema.Struct({
+      version: OrchestrationMessageContext.fields.version,
+      records: OrchestrationMessageContext.fields.records,
+    }),
+  ),
 });
 export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessage.Type;
 

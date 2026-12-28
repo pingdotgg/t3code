@@ -1,4 +1,5 @@
 import { EventId, MessageId, TurnItemId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
@@ -11,6 +12,7 @@ export interface ImportedHistoryMessage {
   readonly role: "user" | "assistant" | "reasoning";
   readonly text: string;
   readonly createdAt: string;
+  readonly context?: OrchestrationMessageContext | undefined;
 }
 
 /**
@@ -56,6 +58,10 @@ export function importedMessageEvents(input: {
       turnItemEvent({ ...common, type: "reasoning", text: input.message.text, streaming: false }),
     ];
   }
+  const context =
+    input.message.role === "user" && input.message.context
+      ? { context: input.message.context }
+      : {};
   const message: OrchestrationV2ConversationMessage = {
     createdBy: input.message.role === "user" ? "user" : "agent",
     creationSource: "server",
@@ -65,6 +71,7 @@ export function importedMessageEvents(input: {
     nodeId: null,
     role: input.message.role,
     text: input.message.text,
+    ...context,
     attachments: [],
     streaming: false,
     createdAt: at,
@@ -80,6 +87,7 @@ export function importedMessageEvents(input: {
           messageId,
           inputIntent: "turn_start",
           text: input.message.text,
+          ...context,
           attachments: [],
         }
       : {

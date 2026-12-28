@@ -142,6 +142,8 @@ const stillFenced = (threadId: ThreadId) =>
 const SUBAGENTS_STILL_WORK =
   "Background subagents are still working in this thread. Move it once they finish, or stop them and move it: it brings their reports and, where it can, the files they changed so far.";
 
+// Apart from the 4 MiB for messages, so attached context never displaces one.
+const MAX_CONTEXT_BYTES = 2 * 1024 * 1024;
 const MAX_SUBAGENTS_CARRIED = 500;
 const MAX_SUBAGENT_REPORT_CHARS = 8_000;
 const MAX_SUBAGENT_REPORTS_CHARS = 150_000;
@@ -547,10 +549,16 @@ const make = Effect.gen(function* () {
           item.text.trim() === ""
         )
           continue;
+        // A move leaves attachments behind, so a record that points at one would be a dead link.
+        const records =
+          item.type === "user_message"
+            ? (item.context?.records.filter((record) => !("attachmentId" in record)) ?? [])
+            : [];
         newestFirst.push({
           role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
           text: item.text.slice(0, 200_000),
           createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
+          ...(records.length === 0 ? {} : { context: { version: 1 as const, records } }),
         });
       }
       if (!page.hasEarlier) break;
@@ -574,11 +582,15 @@ const make = Effect.gen(function* () {
               (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
               0,
             );
-            for (const imported of items) {
+            let contextBytes = 0;
+            for (const { context, ...imported } of items) {
               if (messages.length + chunks.length === 2_000) break;
               bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
               if (bytes > 4 * 1024 * 1024) break;
-              messages.push(imported);
+              const size = context ? Buffer.byteLength(JSON.stringify({ context })) : 0;
+              const fits = contextBytes + size <= MAX_CONTEXT_BYTES;
+              if (fits) contextBytes += size;
+              messages.push(context && fits ? { ...imported, context } : imported);
             }
             if (chunks.length > 0) {
               // Both import budgets favor recent messages. Keep the last exchange after the reports.

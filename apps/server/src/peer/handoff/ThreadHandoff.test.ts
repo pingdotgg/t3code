@@ -776,6 +776,70 @@ it.live("a thread moves with the review comments sent in its messages", () =>
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("a move leaves out context it cannot carry and keeps the messages", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      const terminal = (id: string, text: string) => ({
+        version: 1 as const,
+        contextId: ComposerContextId.make(id),
+        kind: "terminal" as const,
+        label: "Terminal",
+        terminalId: "terminal",
+        terminalLabel: "Terminal",
+        lineStart: 1,
+        lineEnd: 1,
+        text,
+      });
+      const image = {
+        version: 1 as const,
+        contextId: ComposerContextId.make("image"),
+        kind: "image" as const,
+        label: "shot.png",
+        attachmentId: "shot",
+        name: "shot.png",
+        mimeType: "image/png",
+        sizeBytes: 1,
+      };
+      const small = terminal("small", "exit 1");
+      const send = (id: string, records: ReadonlyArray<typeof small | typeof image>) =>
+        a.orchestrator
+          .dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`command:send:${id}`),
+            threadId,
+            messageId: MessageId.make(`message:${id}`),
+            text: `Look at ${id}.`,
+            attachments: [],
+            context: { version: 1, records },
+            dispatchMode: { type: "start_immediately" },
+          })
+          .pipe(Effect.andThen(idle(a.orchestrator, threadId)));
+      yield* send("mixed", [small, image]);
+      yield* send(
+        "oversized",
+        Array.from({ length: 34 }, (_, index) => terminal(`big-${index}`, "x".repeat(64_000))),
+      );
+
+      const handoff = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      if (handoff.state !== "departed") return yield* Effect.die("the thread did not move");
+      const there = yield* idle(b.orchestrator, handoff.threadId);
+      const moved = (text: string) => there.messages.find((message) => message.text === text);
+      expect(moved("Look at mixed.")?.context).toEqual({ version: 1, records: [small] });
+      expect(moved("Look at oversized.")).toBeDefined();
+      expect(moved("Look at oversized.")?.context).toBeUndefined();
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a thread moves with the conversation it shows, across forks and rewinds", () =>
   Effect.scoped(
     Effect.gen(function* () {
