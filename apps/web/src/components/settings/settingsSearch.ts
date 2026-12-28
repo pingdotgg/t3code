@@ -559,6 +559,16 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
+    id: "working-shelf-first",
+    title: msg("Show Working first"),
+    to: "/settings/general",
+    searchTerms: [
+      msg("Working section"),
+      msg("Sidebar"),
+      msg("Place Working above Pinned and Active."),
+    ],
+  },
+  {
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/labs",

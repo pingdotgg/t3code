@@ -545,6 +545,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt`Working section`]
       : []),
+    ...(settings.sidebarWorkingShelfFirst !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfFirst
+      ? [gt`Show Working first`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -761,6 +764,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      sidebarWorkingShelfFirst: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfFirst,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -1054,6 +1058,33 @@ export function GeneralSettingsPanel() {
                 updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
               }
               aria-label={gt`Working section`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("working-shelf-first")}
+          description={gt`Place Working above Pinned and Active.`}
+          resetAction={
+            settings.sidebarWorkingShelfFirst !==
+            DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfFirst ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset working section position to default`}
+                onClick={() =>
+                  updateSettings({
+                    sidebarWorkingShelfFirst: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfFirst,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sidebarWorkingShelfFirst}
+              disabled={!settings.sidebarWorkingShelfEnabled || settings.boringSidebarEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ sidebarWorkingShelfFirst: Boolean(checked) })
+              }
+              aria-label={gt`Show Working first`}
             />
           }
         />

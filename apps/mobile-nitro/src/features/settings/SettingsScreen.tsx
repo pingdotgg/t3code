@@ -287,6 +287,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`group projects`,
             msg({ context: "settings search keyword" })`organization`,
             msg({ context: "settings search keyword" })`working section`,
+            msg("Show Working first"),
             msg({ context: "settings search keyword" })`use last project`,
             msg({ context: "settings search keyword" })`new threads`,
           ],
