@@ -274,6 +274,20 @@ export type HelperStep =
       readonly corner?: number;
     };
 
+/** Tandem's core tools as the helper names them (docs/internals/23_tandem-core-tools.md). */
+export type TandemOp =
+  | "read_screen"
+  | "act_element"
+  | "list_windows"
+  | "manage_window"
+  | "list_tabs"
+  | "manage_tab";
+const TANDEM_WRITES: ReadonlySet<TandemOp> = new Set([
+  "act_element",
+  "manage_window",
+  "manage_tab",
+]);
+
 export interface Capture {
   /** A JPEG, base64. */
   readonly data: string;
@@ -311,6 +325,11 @@ export class MacHelper extends Context.Service<
       steps: ReadonlyArray<HelperStep>,
       generation: number,
     ) => Effect.Effect<HelperActOutput, DesktopControlUnavailableError>;
+    /** A core tool request; the reply holds `result` or `failure`. */
+    readonly extended: (
+      op: TandemOp,
+      params: Readonly<Record<string, unknown>>,
+    ) => Effect.Effect<unknown, DesktopControlUnavailableError>;
     /** Ends the helper, which takes its cursor and ink off the screen. */
     readonly stop: Effect.Effect<void>;
     /** The user stopping the agent from the Mac: Escape twice, the pill's Stop, or the shortcut. */
@@ -835,6 +854,16 @@ export class DesktopControl extends Context.Service<
       input: { readonly display?: number | undefined; readonly commands: string },
       caller: Caller,
     ) => Effect.Effect<DesktopActResult, DesktopControlError>;
+    /**
+     * A core tool request under the same rules as observe and act: Tandem on, the user has not
+     * stopped this turn. `screenshot` adds a frame of the result's `activeDisplay`.
+     */
+    readonly extended: (
+      op: TandemOp,
+      params: Readonly<Record<string, unknown>>,
+      caller: Caller,
+      options?: { readonly screenshot?: boolean },
+    ) => Effect.Effect<unknown, DesktopControlError>;
     /** A short reply in the pill, read aloud when asked; the only words the pill ever shows. */
     readonly speakReply: (
       input: TandemSpeakReplyInput,
@@ -928,6 +957,12 @@ const HELPER_RESTART = Duration.seconds(1);
 /** Quiet from the pill, after a turn that waited for more, before the agent is asked to clarify. */
 const CLARIFY_AFTER = Duration.seconds(4);
 const SPOKEN_REPLY_MAX_LENGTH = 240;
+
+const decodeActiveDisplay = Schema.decodeUnknownOption(
+  Schema.Struct({
+    result: Schema.Struct({ activeDisplay: Schema.Struct({ id: Schema.Number }) }),
+  }),
+);
 
 export const make = Effect.fn("DesktopControl.make")(function* () {
   const helper = yield* MacHelper;
@@ -1989,6 +2024,47 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         };
   });
 
+  const extended = Effect.fn("DesktopControl.extended")(function* (
+    op: TandemOp,
+    params: Readonly<Record<string, unknown>>,
+    caller: Caller,
+    options?: { readonly screenshot?: boolean },
+  ) {
+    yield* admit(caller);
+    const generation = yield* generationOf(caller);
+    const info = yield* ready;
+    // Tab listing goes through Automation, not Accessibility.
+    if (!info.accessibility && op !== "list_tabs" && op !== "manage_tab") {
+      return yield* unavailable(
+        `macOS has not given ${permissionHolder} Accessibility access. Ask the user to allow it in System Settings > Privacy & Security > Accessibility, then restart it.`,
+      );
+    }
+    if (options?.screenshot && !info.screenRecording) return yield* noScreenRecording();
+    const reply = yield* helper.extended(op, {
+      ...params,
+      generation,
+      hubApp: INSTALL_IDENTITY.productName,
+    });
+    if (TANDEM_WRITES.has(op)) yield* Ref.set(lastAction, yield* Clock.currentTimeMillis);
+    if (!options?.screenshot) return reply;
+    const read = Option.getOrUndefined(decodeActiveDisplay(reply));
+    const display = info.displays.find((d) => d.id === read?.result.activeDisplay.id);
+    if (read === undefined || display === undefined) return reply;
+    yield* touch(display);
+    const shot = yield* frameOf(display);
+    return {
+      result: {
+        ...(reply as { readonly result: object }).result,
+        screenshot: {
+          mimeType: "image/jpeg",
+          data: shot.data,
+          width: shot.width,
+          height: shot.height,
+        },
+      },
+    };
+  });
+
   const speakReply = Effect.fn("DesktopControl.speakReply")(function* (
     input: TandemSpeakReplyInput,
     caller: Caller,
@@ -2047,6 +2123,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   return DesktopControl.of({
     observe,
     act,
+    extended,
     speakReply,
     openLauncher,
     show: showAnswer,
@@ -2286,6 +2363,10 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
       Effect.flatMap((value) => decodeAct(value).pipe(Effect.mapError(unreadable))),
     );
 
+  // Longer than the helper's own limits: a waitFor of 10s, and a browser script of 8s.
+  const extended = (op: TandemOp, params: Readonly<Record<string, unknown>>) =>
+    request({ ...params, op }, Duration.seconds(40));
+
   const stop = lock.withPermits(1)(
     Ref.get(current).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: end }))),
   );
@@ -2318,6 +2399,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     info,
     capture,
     act,
+    extended,
     stop,
     stops: Stream.fromPubSub(stops),
     prompts: Stream.fromPubSub(prompts),

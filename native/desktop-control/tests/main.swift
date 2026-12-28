@@ -468,6 +468,45 @@ for noise in [".", ".."] {
     early == nil && realtime.tick(at: 5) == nil && realtime.flush(at: 6) == nil,
     "real-time endpointer drops \"\(noise)\"")
 }
+// Tandem window placement on an ultrawide left of and above the main display.
+func checkRect(_ actual: CGRect, _ expected: CGRect, _ name: String) {
+  if actual == expected {
+    print("ok - \(name)")
+  } else {
+    failures += 1
+    print("FAIL - \(name)\n  expected: \(expected)\n  actual:   \(actual)")
+  }
+}
+let ultrawide = CGRect(x: -3440, y: -382, width: 3440, height: 1415)
+checkRect(
+  tileRect(.left, in: ultrawide), CGRect(x: -3440, y: -382, width: 1720, height: 1415),
+  "tile_left on a negative-coordinate ultrawide")
+checkRect(
+  tileRect(.right, in: ultrawide), CGRect(x: -1720, y: -382, width: 1720, height: 1415),
+  "tile_right meets tile_left")
+checkRect(tileRect(.maximize, in: ultrawide), ultrawide, "maximize fills the visible area")
+checkRect(
+  tileRect(.right, in: CGRect(x: -1001, y: -20, width: 1001, height: 700)),
+  CGRect(x: -501, y: -20, width: 501, height: 700), "tile_right takes the odd point")
+// Cocoa frame of that ultrawide's visible area, with a 1117-point primary display.
+checkRect(
+  globalRect(fromCocoa: CGRect(x: -3440, y: 84, width: 3440, height: 1415), primaryHeight: 1117),
+  ultrawide, "a Cocoa visible frame converts to global points")
+checkRect(
+  movedRect(
+    CGRect(x: 0, y: 25, width: 864, height: 1092), from: CGRect(x: 0, y: 25, width: 1728, height: 1092),
+    to: ultrawide),
+  CGRect(x: -3440, y: -382, width: 864, height: 1092), "a move keeps size and relative place")
+let screensForTest = [CGRect(x: 0, y: 0, width: 1728, height: 1117), ultrawide]
+if displayIndex(of: CGRect(x: -100, y: 0, width: 300, height: 300), in: screensForTest) == 0,
+  displayIndex(of: CGRect(x: -250, y: 0, width: 300, height: 300), in: screensForTest) == 1,
+  displayIndex(of: CGRect(x: 9000, y: 0, width: 10, height: 10), in: screensForTest) == 0
+{
+  print("ok - a window belongs to the display holding most of it")
+} else {
+  failures += 1
+  print("FAIL - display choice")
+}
 if failures > 0 {
   print("\(failures) failed")
   exit(1)

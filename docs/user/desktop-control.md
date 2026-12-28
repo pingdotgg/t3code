@@ -55,6 +55,12 @@ Looking at screenshots is the slow, costly part of Tandem. With an **Actor model
 
 The actor must be a model API you add in **Settings → Providers**, such as Claude Haiku, an OpenAI or Gemini model, OpenRouter, or a local model server. Screenshots go to that model's provider as well as the thread's. **Planner model** picks the model for requests from the pill; off uses your default model.
 
+## Extended tools
+
+Turn on **Settings → Tandem → Extended tools** (off by default) to let agents read your screen as text, press buttons and fill fields by name, arrange windows across displays, and list, open and switch tabs in Brave, Chrome and Safari. They then need screenshots far less often.
+
+The first time an agent works with browser tabs, macOS asks whether The Hub may control that browser. Window titles, on-screen text and tab addresses the agent reads go to your model provider.
+
 ## Real-time voice (experimental)
 
 **Settings → Tandem → Real-time voice (experimental)** turns on faster, clause-streaming voice input in the pill: Tandem starts reads and reversible navigation as soon as an actionable clause settles, and waits for your finished utterance before sending, deleting, buying, or changing roles. Turning it on replaces **Wait for finished sentences**; changes apply the next time listening starts.

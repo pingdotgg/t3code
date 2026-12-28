@@ -116,6 +116,7 @@ const setup = (options: {
         };
       }),
     stop: Effect.void,
+    extended: () => Effect.succeed({ result: {} }),
     stops: options.stops === undefined ? Stream.never : Stream.fromQueue(options.stops),
     prompts: options.prompts === undefined ? Stream.never : Stream.fromQueue(options.prompts),
     exits: options.exits === undefined ? Stream.never : Stream.fromQueue(options.exits),

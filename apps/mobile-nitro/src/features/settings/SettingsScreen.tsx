@@ -545,6 +545,7 @@ function settingsSections(input: {
                   msg({ context: "settings search keyword" })`reader card`,
                   msg("Click finder URL"),
                   msg("Click finder key"),
+                  msg("Extended tools"),
                   msg("Actor model"),
                   msg("Planner model"),
                   msg({ context: "settings search keyword" })`pill`,

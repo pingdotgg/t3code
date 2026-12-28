@@ -15,6 +15,8 @@
 //   - ReaderPanel.swift: floating, scrollable Liquid Glass card for long text (`reader` op).
 //   - BlossomView.swift: Metal optical-refraction Blossom orb.
 //   - ConfirmPill.swift: interactive Liquid Glass ClickPausePill + active Tab-swallowing tap.
+//   - AccessibilityEngine.swift, TandemBrowserTabs.swift, TandemGeometry.swift: the core tools
+//     that read and drive windows, controls and browser tabs by name.
 //   - Launcher.swift: Liquid Glass pill, multiline growing editor, 100-entry history, Option+Space /
 //     Cmd+Shift+. shortcuts, voice chimes, FFT SpeechEnvelope, and Mission Control awareness.
 
@@ -490,6 +492,10 @@ func act(_ steps: [[String: Any]], generation: Int) -> [String: Any] {
   return output()
 }
 
+private let tandemOps: Set<String> = [
+  "read_screen", "act_element", "list_windows", "manage_window", "list_tabs", "manage_tab",
+]
+
 func handle(_ line: String) async {
   guard let data = line.data(using: .utf8),
     let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -564,6 +570,12 @@ func handle(_ line: String) async {
       onMain { launcher.acked(id: utteranceId, rev: rev) }
     }
     answer([:])
+  case let op? where tandemOps.contains(op):
+    let writes = !["read_screen", "list_windows", "list_tabs"].contains(op)
+    onMain { session.begin(writes ? "Working" : "Looking") }
+    defer { DispatchQueue.main.async { session.end() } }
+    if writes { stopSignal.begin(generation: request["generation"] as? Int ?? 0) }
+    answer(tandemRequest(op, request))
   case "cursor":
     let prefs = CursorPrefs(style: request["style"] as? String, color: request["color"] as? String)
     onMain { cursorEngine.setLook(prefs) }

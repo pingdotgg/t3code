@@ -50,6 +50,7 @@ const setup = (options: {
       return isUnavailable(result) ? Effect.fail(result) : Effect.succeed(result);
     },
     openLauncher: Effect.void,
+    extended: () => Effect.succeed({}),
     speakReply: () =>
       Effect.fail(new DesktopControlUnavailableError({ reason: "desktop_step never replies" })),
     show: () =>

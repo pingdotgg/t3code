@@ -64,6 +64,9 @@ export function TandemSettingsPanel() {
         <TandemMemorySettings />
         <TaskLedgerRow />
       </SettingsSection>
+      <SettingsSection {...subsection("tandem-tools")}>
+        <ExtendedToolsRow />
+      </SettingsSection>
       <SettingsSection {...subsection("tandem-models")}>
         <TandemModelSettings />
       </SettingsSection>
@@ -209,5 +212,30 @@ function ClickFinderRows() {
         }
       />
     </>
+  );
+}
+
+function ExtendedToolsRow() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("tandem-extended-tools")}
+      settingKeys={["tandemExtendedToolsEnabled"]}
+      description={gt`Gives agents tools that read the screen as text and work with controls, windows and browser tabs by name, instead of working from screenshots.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["tandemExtendedToolsEnabled"]}
+          checked={settings.tandemExtendedToolsEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ tandemExtendedToolsEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Extended tools`}
+        />
+      }
+    />
   );
 }
