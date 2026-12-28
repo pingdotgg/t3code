@@ -505,12 +505,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       ),
     );
 
-  const stalledSshRoutes = new Set<string>();
   const activeCooldownIds = Effect.gen(function* () {
     const cooldowns = yield* Ref.get(routeCooldowns);
-    if (cooldowns.size === 0 && stalledSshRoutes.size === 0) return undefined;
+    if (cooldowns.size === 0) return undefined;
     const now = yield* Clock.monotonicTimeNanos;
-    const active = new Set(stalledSshRoutes);
+    const active = new Set<string>();
     for (const [id, until] of cooldowns) {
       if (until > now) active.add(id);
     }
@@ -925,6 +924,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   });
 
+  const stalledSshRoutes = new Set<string>();
   const establishConnection = Effect.fnUntraced(function* (
     attempt: number,
     nextGeneration: number,
@@ -939,7 +939,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         setup
           .record(progress)
           .pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
-      { ...plan.options, silentRouteOffset: Math.max(0, attempt - 1) },
+      {
+        ...plan.options,
+        stalledSshRouteIds: stalledSshRoutes,
+        silentRouteOffset: Math.max(0, attempt - 1),
+      },
     );
   });
 

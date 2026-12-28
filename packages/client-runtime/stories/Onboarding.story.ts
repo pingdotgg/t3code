@@ -175,6 +175,18 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
       acceptedBearerTokens: ["ssh-token"],
     });
 
+    const expectFallback = () => [
+      Story.advance("30 seconds"),
+      Connection.expectState(host, { failure: { reason: "timeout" } }),
+      // Keep SSH stalled for the retry too.
+      Onboarding.configureSsh(host, { prepare: { firstAttemptDelay: "4 minutes" } }),
+      Connection.stepUntil(host, { step: "1 second", maxSteps: 15, connected: true }),
+      Connection.expectState(host, {
+        phase: "connected",
+        prepared: { targetTag: "RelayConnectionTarget" },
+      }),
+    ];
+
     return Story.make({
       name: "ssh-prepare-timeout-fallback",
       initialCloudAccount: { accountId: "account-1" },
@@ -189,17 +201,12 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
       }),
       Onboarding.registerSsh({ expectedEnvironmentId: host.environmentId }),
       Connection.expectEntry(host, { targetTag: "SshConnectionTarget", alternateRouteCount: 1 }),
-      Story.Client.retryNow(host),
       Story.Client.awaitPhase(host, "connecting"),
-      Story.advance("30 seconds"),
-      Connection.expectState(host, { failure: { reason: "timeout" } }),
-      // SSH is still starting when the retry begins.
-      Onboarding.configureSsh(host, { prepare: { firstAttemptDelay: "4 minutes" } }),
-      Connection.stepUntil(host, { step: "1 second", maxSteps: 10, connected: true }),
-      Connection.expectState(host, {
-        phase: "connected",
-        prepared: { targetTag: "RelayConnectionTarget" },
-      }),
+      ...expectFallback(),
+      // Even a relay cooling down from a brief drop must get another turn.
+      Story.Host.dropSockets(host),
+      Connection.stepUntil(host, { step: "1 second", maxSteps: 5, phase: "connecting" }),
+      ...expectFallback(),
     );
   });
 

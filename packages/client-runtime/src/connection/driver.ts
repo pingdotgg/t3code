@@ -87,6 +87,8 @@ const NEARBY_ROUTE_GRACE_MS = 100;
 export interface ConnectionConnectOptions {
   /** Cooled-down routes attempted only after every non-cooled route fails. */
   readonly cooledDownRouteIds?: ReadonlySet<string>;
+  /** Routes that exhausted setup go last, even after a route cooling down from a drop. */
+  readonly stalledSshRouteIds?: ReadonlySet<string>;
   /** Zero-based retry offset rotating silent fallback attempts so no silent route starves. */
   readonly silentRouteOffset?: number;
   /** Remembered route that keeps its own head start ahead of same-kind peers. */
@@ -312,21 +314,18 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     return undefined;
   });
 
-  const cooledIds = options?.cooledDownRouteIds;
-  const tiers: ReadonlyArray<ReadonlyArray<ConnectionRoute>> =
-    cooledIds === undefined || cooledIds.size === 0 || allRoutes.length <= 1
-      ? [allRoutes]
-      : (() => {
-          const ready = allRoutes.filter(
-            (route) => !cooledIds.has(connectionRouteId(route.target)),
-          );
-          const cooled = allRoutes.filter((route) =>
-            cooledIds.has(connectionRouteId(route.target)),
-          );
-          return ready.length === 0 || cooled.length === 0 ? [allRoutes] : [ready, cooled];
-        })();
+  const ready: Array<ConnectionRoute> = [];
+  const cooled: Array<ConnectionRoute> = [];
+  const stalled: Array<ConnectionRoute> = [];
+  for (const route of allRoutes) {
+    const id = connectionRouteId(route.target);
+    if (options?.stalledSshRouteIds?.has(id)) stalled.push(route);
+    else if (options?.cooledDownRouteIds?.has(id)) cooled.push(route);
+    else ready.push(route);
+  }
 
-  for (const tier of tiers) {
+  for (const tier of [ready, cooled, stalled]) {
+    if (tier.length === 0) continue;
     const connected = yield* tryTier(tier);
     if (connected !== undefined) return connected;
   }
@@ -467,7 +466,9 @@ export const make = Effect.gen(function* () {
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing", target: route.target });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
+        const prepared = yield* resolver
+          .prepare(routeEntry(entry, route))
+          .pipe(Effect.tapError(() => reportProgress({ stage: "preparing" })));
         const directBearerToken =
           prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
             ? prepared.httpAuthorization.token
