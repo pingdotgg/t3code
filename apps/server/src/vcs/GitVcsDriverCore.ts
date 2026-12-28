@@ -563,6 +563,8 @@ interface RemoteRefsByPriority {
 interface SnapshotRefViews {
   readonly localNames: ReadonlySet<string>;
   readonly remotes: Map<RemoteRefsView, RemoteRefsByPriority>;
+  // Built on first use; null marks a lowercased name that several local branches share.
+  localsByLowerName: Map<string, VcsRef | null> | null;
 }
 
 // Derived from a snapshot's own names only, so each entry is collected with its snapshot.
@@ -574,10 +576,24 @@ function snapshotRefViews(snapshot: GitRefsSnapshot): SnapshotRefViews {
     views = {
       localNames: new Set(snapshot.localBranches.map((ref) => ref.name)),
       remotes: new Map(),
+      localsByLowerName: null,
     };
     refViewsBySnapshot.set(snapshot, views);
   }
   return views;
+}
+
+// The snapshot's only local branch whose name differs from this one in case alone, if any.
+function snapshotCaseVariant(snapshot: GitRefsSnapshot, name: string): VcsRef | null {
+  const views = snapshotRefViews(snapshot);
+  if (views.localsByLowerName === null) {
+    views.localsByLowerName = new Map();
+    for (const ref of snapshot.localBranches) {
+      const key = ref.name.toLowerCase();
+      views.localsByLowerName.set(key, views.localsByLowerName.has(key) ? null : ref);
+    }
+  }
+  return views.localsByLowerName.get(name.toLowerCase()) ?? null;
 }
 
 // A mixed list follows checkout's precedence for ambiguous short names and hides exact local
@@ -2470,6 +2486,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         timeoutMs: 5_000,
       },
     ).pipe(Effect.map((result) => result.exitCode === 0));
+
+  // Git lists a ref under the spelling it is stored with, whatever the filesystem resolves.
+  const branchIsListed = (cwd: string, refName: string): Effect.Effect<boolean, GitCommandError> =>
+    runGitStdoutWithOptions(
+      "GitVcsDriver.branchIsListed",
+      cwd,
+      ["for-each-ref", "--count=1", "--format=%(refname)", `refs/heads/${refName}`],
+      { timeoutMs: 5_000 },
+    ).pipe(Effect.map((stdout) => trimAsciiWhitespace(stdout) === `refs/heads/${refName}`));
 
   const resolveAvailableBranchName = Effect.fn("resolveAvailableBranchName")(function* (
     cwd: string,
@@ -10837,17 +10862,36 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // A refresh coalesces into a snapshot that still misses a branch created outside T3 Code
       // without a checkout, so a refreshed query reads its exact name from Git.
       const queriedName = input.refresh === true ? input.query : undefined;
-      const unlistedQueriedBranch: ReadonlyArray<VcsRef> =
+      const unlistedQueriedName =
         queriedName !== undefined &&
         queriedName !== currentBranch &&
         !views.localNames.has(queriedName) &&
         (yield* branchExists(input.cwd, queriedName).pipe(Effect.orElseSucceed(() => false)))
+          ? queriedName
+          : undefined;
+      // A case-insensitive filesystem also resolves a loose ref under another spelling, which
+      // is a listed branch and not a new one. That branch then answers to the queried name,
+      // which callers compare exactly. A failed check proves nothing, so both rows stay.
+      const caseVariant =
+        unlistedQueriedName === undefined
+          ? null
+          : snapshotCaseVariant(snapshot, unlistedQueriedName);
+      const queriedAlias =
+        unlistedQueriedName !== undefined &&
+        caseVariant !== null &&
+        !(yield* branchIsListed(input.cwd, unlistedQueriedName).pipe(
+          Effect.orElseSucceed(() => true),
+        ))
+          ? caseVariant
+          : null;
+      const unlistedQueriedBranch: ReadonlyArray<VcsRef> =
+        unlistedQueriedName !== undefined && queriedAlias === null
           ? [
               {
-                name: queriedName,
+                name: unlistedQueriedName,
                 current: false,
                 isRemote: false,
-                isDefault: queriedName === snapshot.defaultBranch,
+                isDefault: unlistedQueriedName === snapshot.defaultBranch,
                 worktreePath: null,
               },
             ]
@@ -10868,6 +10912,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const current = ref.name === currentBranch;
         addLocal({
           ...ref,
+          ...(ref === queriedAlias && unlistedQueriedName !== undefined
+            ? { name: unlistedQueriedName }
+            : {}),
           worktreePath:
             worktreeRoot === null
               ? ref.worktreePath

@@ -2246,6 +2246,90 @@ it.effect("matches an ASCII query against accented and differently cased branche
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
+// A case-insensitive filesystem resolves a loose ref under any spelling, which Linux does not.
+const resolveBranchSpelling = (spelling: string, listing: "listed" | "unreadable") =>
+  Effect.gen(function* () {
+    const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const ref = `refs/heads/${spelling}`;
+    return ChildProcessSpawner.make((command) => {
+      if (!ChildProcess.isStandardCommand(command) || !command.args.includes(ref)) {
+        return delegate.spawn(command);
+      }
+      if (command.args.includes("show-ref")) return Effect.succeed(makeSuccessfulHandle(""));
+      return listing === "unreadable" && command.args.includes("for-each-ref")
+        ? Effect.succeed(makeFailedHandle("fatal: cannot list refs"))
+        : delegate.spawn(command);
+    });
+  });
+
+it.effect("lists a branch once when the query is another spelling the filesystem resolves", () =>
+  Effect.gen(function* () {
+    const cwd = yield* makeTmpDir();
+    const worktree = (yield* Path.Path).join(cwd, "release checkout");
+    yield* initRepoWithCommit(cwd);
+    yield* git(cwd, ["worktree", "add", "-b", "Release", worktree]);
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        yield* resolveBranchSpelling("release", "listed"),
+      ),
+    );
+
+    const list = yield* driver.listRefs({ cwd, refresh: true, query: "release" });
+
+    assert.deepStrictEqual(
+      list.refs.map((ref) => [ref.name, ref.worktreePath]),
+      [["release", worktree]],
+    );
+    assert.equal(list.totalCount, 1);
+  }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
+it.effect("keeps a queried branch apart from its case variant when Git cannot list it", () =>
+  Effect.gen(function* () {
+    const cwd = yield* makeTmpDir();
+    const worktree = (yield* Path.Path).join(cwd, "release checkout");
+    yield* initRepoWithCommit(cwd);
+    yield* git(cwd, ["worktree", "add", "-b", "Release", worktree]);
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        yield* resolveBranchSpelling("release", "unreadable"),
+      ),
+    );
+
+    const list = yield* driver.listRefs({ cwd, refresh: true, query: "release" });
+
+    assert.sameDeepMembers(
+      list.refs.map((ref) => [ref.name, ref.worktreePath]),
+      [
+        ["release", null],
+        ["Release", worktree],
+      ],
+    );
+  }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
+it.effect("lists a branch made outside T3 Code next to its case variant", () =>
+  Effect.gen(function* () {
+    const cwd = yield* makeTmpDir();
+    yield* initRepoWithCommit(cwd);
+    yield* git(cwd, ["branch", "Release"]);
+    // A case-insensitive filesystem holds both branches only while one of them is packed.
+    yield* git(cwd, ["pack-refs", "--all"]);
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    yield* driver.listRefs({ cwd, refresh: true });
+    yield* git(cwd, ["branch", "release"]);
+
+    const list = yield* driver.listRefs({ cwd, refresh: true, query: "release" });
+
+    assert.sameMembers(
+      list.refs.map((ref) => ref.name),
+      ["release", "Release"],
+    );
+  }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
 it.effect("lists external worktrees and branches even within the ref snapshot refresh window", () =>
   Effect.gen(function* () {
     const cwd = yield* makeTmpDir();
