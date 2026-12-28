@@ -332,7 +332,10 @@ function PendingSecretRequest(props: {
       <RequestTitle
         title={item.label}
         detail={item.reason}
-        detailLinks={() => secretRequestReasonLinks(item.reason)}
+        // A reason without a link gets no menu.
+        detailLinks={
+          item.reason.includes("://") ? () => secretRequestReasonLinks(item.reason) : undefined
+        }
         singleLine
       />
       {link !== null ? (

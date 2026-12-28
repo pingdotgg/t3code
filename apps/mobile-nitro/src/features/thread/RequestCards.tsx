@@ -20,7 +20,7 @@ import { isLiquidGlassSupported } from "nitro-ui-glass";
 import { useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
-import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
@@ -104,20 +104,20 @@ export function RequestOutcome(props: {
 const textAlignOf = (text: string) => (textDirection(text) === "rtl" ? "end" : undefined);
 
 // Room for the lifted preview's rounded corners, taken back so the card's layout stays the same.
-const COPY_LINK_LAYOUT = { padding: 8, margin: -8 } as const;
+// No more than the 6pt gap under the Open button, whose taps it would take.
+const COPY_LINK_LAYOUT = { padding: 6, margin: -6 } as const;
 
 /** Long press copies a link its text shows: Nitro's Text cannot be selected. No links, no menu. */
 export function CopyLinkMenu(props: {
   readonly links: () => ReadonlyArray<string>;
   readonly children: React.ReactNode;
 }) {
-  const m = useMessages();
   return (
     <ContextMenu
       items={() =>
         props.links().map((link, _index, links) => ({
           id: link,
-          title: m(msg("Copy link")),
+          title: mNow(msg("Copy link")),
           systemImage: "link",
           ...(links.length > 1 ? { subtitle: link } : {}),
         }))
