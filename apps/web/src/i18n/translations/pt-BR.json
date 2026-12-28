@@ -8041,6 +8041,7 @@
   "deac3ea8d60804a3": "Desativar",
   "568aae4a722512f5": "Escopos concedidos",
   "95e792b0c8b0121a": "Crie um novo link para compartilhar a partir deste cliente.",
+  "3d47dbc5dcc630a6": "This desktop backend is only reachable on this machine, so there is no QR code to scan. Turn on Network access in Sharing & access, restart T3 Code, then create a new link.",
   "c70997735272aa6c": "Copie o token e faça o pareamento em outro cliente usando o host acessível deste backend.",
   "13488d9b83ff07dc": "Compartilhar",
   "5adbfd44f824ee4e": "Acessar esta máquina via",

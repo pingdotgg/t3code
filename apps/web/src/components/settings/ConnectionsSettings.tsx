@@ -1146,6 +1146,11 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               endpointUrl: desktopServerExposureState?.endpointUrl,
               endpoints: visibleDesktopAdvertisedEndpoints,
               defaultEndpointKey: defaultDesktopAdvertisedEndpointKey,
+              canEnableNetworkAccess:
+                desktopBridge !== null &&
+                isPrimaryAccess &&
+                canManageLocalBackend &&
+                desktopServerExposureState?.mode === "local-only",
             },
           })}
           {canReadAccess && connectDeviceRequests.length > 0 ? (

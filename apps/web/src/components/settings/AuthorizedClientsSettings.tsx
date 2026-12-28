@@ -143,6 +143,7 @@ type PairingLinkListRowProps = {
   endpointUrl: string | null | undefined;
   endpoints: ReadonlyArray<AdvertisedEndpoint>;
   defaultEndpointKey: string | null;
+  canEnableNetworkAccess: boolean;
   revokingPairingLinkId: string | null;
   onRevoke: (id: string) => void;
   canRevoke: boolean;
@@ -158,6 +159,7 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
   endpointUrl,
   endpoints,
   defaultEndpointKey,
+  canEnableNetworkAccess,
   revokingPairingLinkId,
   onRevoke,
   canRevoke,
@@ -300,10 +302,18 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
             </p>
           ) : shareablePairingUrl === null ? (
             <p className="text-2xs text-muted-foreground/70">
-              <T>
-                Copy the token and pair from another client using this backend&apos;s reachable
-                host.
-              </T>
+              {canEnableNetworkAccess ? (
+                <T>
+                  This desktop backend is only reachable on this machine, so there is no QR code to
+                  scan. Turn on Network access in Sharing &amp; access, restart T3 Code, then create
+                  a new link.
+                </T>
+              ) : (
+                <T>
+                  Copy the token and pair from another client using this backend&apos;s reachable
+                  host.
+                </T>
+              )}
             </p>
           ) : null}
         </div>

@@ -8159,6 +8159,7 @@
   "deac3ea8d60804a3": "無効にする",
   "568aae4a722512f5": "付与されたスコープ",
   "95e792b0c8b0121a": "このクライアントから共有する新しいリンクを作成します。",
+  "3d47dbc5dcc630a6": "This desktop backend is only reachable on this machine, so there is no QR code to scan. Turn on Network access in Sharing & access, restart T3 Code, then create a new link.",
   "c70997735272aa6c": "トークンをコピーし、このバックエンドに到達可能なホストを使って別のクライアントからペアリングしてください。",
   "13488d9b83ff07dc": "共有",
   "5adbfd44f824ee4e": "このマシンへの接続方法",

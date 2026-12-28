@@ -7821,6 +7821,7 @@
   "deac3ea8d60804a3": "Inaktivera",
   "568aae4a722512f5": "Beviljade omfång",
   "95e792b0c8b0121a": "Skapa en ny länk att dela från den här klienten.",
+  "3d47dbc5dcc630a6": "This desktop backend is only reachable on this machine, so there is no QR code to scan. Turn on Network access in Sharing & access, restart T3 Code, then create a new link.",
   "c70997735272aa6c": "Kopiera token och parkoppla från en annan klient med den här backendens nåbara värd.",
   "13488d9b83ff07dc": "Dela",
   "5adbfd44f824ee4e": "Nå den här datorn via",
