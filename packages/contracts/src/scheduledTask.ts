@@ -18,6 +18,7 @@ import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  OrchestrationV2ThreadReference,
 } from "./orchestrationV2.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 
@@ -504,6 +505,8 @@ export const ScheduledTask = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   createdBy: OrchestrationV2Actor,
   creationSource: OrchestrationV2CreationSource,
+  /** The thread whose agent scheduled it, when a person did not. */
+  createdFrom: Schema.optional(OrchestrationV2ThreadReference),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   nextRunAt: Schema.NullOr(IsoDateTime),
@@ -587,6 +590,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   skills: Schema.optional(Schema.NullOr(Schema.Array(BotSkillName))),
   /** Omitted: keep the stored outputs. [] clears. */
   outputs: Schema.optional(ScheduledTaskOutputs),
+  /** Kept from the save that creates the task; later saves do not change it. */
+  createdFrom: Schema.optional(OrchestrationV2ThreadReference),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 

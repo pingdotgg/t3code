@@ -1,11 +1,11 @@
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
-  OrchestratorMcpFailure,
   type TeamRelayChatChannel,
   type TeamRelayChatMessage,
   type TeamRelayChatOverview,
-  TeamRelayError,
   teamRelayConversationKey,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

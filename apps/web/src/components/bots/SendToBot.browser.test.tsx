@@ -1,4 +1,4 @@
-import { BotId, EnvironmentId } from "@t3tools/contracts";
+import { BotId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

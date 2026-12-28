@@ -4,14 +4,8 @@
  * the bot's own process; nothing here puts a value in a prompt, a message or a log. Every value
  * ever loaded is also replaced by `[secret:NAME]` in what the bot's sessions send back to T3.
  */
-import {
-  BOT_T3_CHANNEL,
-  BotError,
-  type BotAsker,
-  type BotId,
-  type MessageId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { BOT_T3_CHANNEL, BotError, type BotAsker } from "@t3tools/contracts/bots";
+import { type BotId, type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";

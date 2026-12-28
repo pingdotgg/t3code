@@ -1,22 +1,23 @@
 import {
   BOT_KILL_SWITCH_SYSTEMS,
   BotError,
-  BotSecretRequestError,
   type Bot,
-  type BotId,
   type BotKillSwitchResult,
   type BotKillSwitchStep,
+} from "@t3tools/contracts/bots";
+import {
+  BotSecretRequestError,
   type BotSecretRequest,
   type BotSecretRequestFailure,
-  EnvironmentAuthorizationError,
-  RoutineImportError,
-  WS_METHODS,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/botLifecycle";
+import { type BotId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import { RoutineImportError } from "@t3tools/contracts/routineImport";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource, msg, type M } from "gt-i18n";
 
 import {

@@ -1,5 +1,5 @@
 import { messagingConversationLevel } from "@t3tools/client-runtime/state/team-relay-messaging";
-import type { TeamRelayChatChannel } from "@t3tools/contracts";
+import type { TeamRelayChatChannel } from "@t3tools/contracts/teamRelayChat";
 import type { MessagingConversationNotify } from "@t3tools/contracts/settings";
 import { T, useGT } from "gt-react";
 import { BellIcon, BellOffIcon } from "lucide-react";

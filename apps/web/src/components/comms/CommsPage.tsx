@@ -1,4 +1,5 @@
-import type { EnvironmentId, TeamRelayStatus } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TeamRelayStatus } from "@t3tools/contracts/teamRelay";
 import { Link, Navigate, Outlet, useLocation } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { createContext, useContext, type ReactNode } from "react";

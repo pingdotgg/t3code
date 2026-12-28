@@ -1,4 +1,7 @@
-import { TEAM_RELAY_MAX_UPLOAD_BYTES, type TeamRelayAttachment } from "@t3tools/contracts";
+import {
+  TEAM_RELAY_MAX_UPLOAD_BYTES,
+  type TeamRelayAttachment,
+} from "@t3tools/contracts/teamRelayChat";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 
 /** Raster types a browser decodes safely; SVG can carry script, so it never renders inline. */

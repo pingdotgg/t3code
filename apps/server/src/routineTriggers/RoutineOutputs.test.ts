@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import type { ScheduledTaskOutput } from "@t3tools/contracts";
+import type { ScheduledTaskOutput } from "@t3tools/contracts/scheduledTask";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 

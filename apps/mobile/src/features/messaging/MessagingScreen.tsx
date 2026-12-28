@@ -4,7 +4,7 @@ import {
   type MessagingConversationRow,
   type MessagingSectionId,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { useState } from "react";

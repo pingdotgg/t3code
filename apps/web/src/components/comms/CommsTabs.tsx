@@ -1,4 +1,5 @@
-import type { EnvironmentId, TeamRelayIdentity, TeamRelayStatus } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TeamRelayIdentity, TeamRelayStatus } from "@t3tools/contracts/teamRelay";
 import { T, useGT, useMessages } from "gt-react";
 import type { ReactNode } from "react";
 

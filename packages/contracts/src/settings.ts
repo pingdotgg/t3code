@@ -21,6 +21,7 @@ import {
   ForwardCompatibleNullable,
   CliArgsString,
   ForwardCompatibleOptional,
+  IsoDateTime,
   OmittedWhenNull,
   ProjectId,
   ThreadId,
@@ -75,6 +76,7 @@ import {
   DisabledSkillsProjectOverride,
   McpServerConfig,
   McpServerName,
+  McpServerProjectOverride,
   McpServerProjectOverrides,
   McpServers,
 } from "./agentTools.ts";
@@ -324,11 +326,6 @@ export type DefaultAppearancePreference = typeof DefaultAppearancePreference.Typ
 
 export const DEFAULT_BROWSER_VIEWPORT: PreviewViewportSetting = FILL_PREVIEW_VIEWPORT;
 export const DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW = true;
-export {
-  BROWSER_RECORDING_FRAME_RATES,
-  BrowserRecordingFrameRate,
-  DEFAULT_BROWSER_RECORDING_FRAME_RATE,
-} from "./preview.ts";
 export const BrowserLinkTarget = Schema.Literals(["system", "app"]);
 export type BrowserLinkTarget = typeof BrowserLinkTarget.Type;
 export const DEFAULT_BROWSER_LINK_TARGET: BrowserLinkTarget = "system";
@@ -339,6 +336,8 @@ export const DEFAULT_BROWSER_LINK_TARGET: BrowserLinkTarget = "system";
 export const SideThreadOpenTarget = Schema.Literals(["panel", "main"]);
 export type SideThreadOpenTarget = typeof SideThreadOpenTarget.Type;
 const DEFAULT_SIDE_THREAD_OPEN_TARGET: SideThreadOpenTarget = "panel";
+/** Where a click on a file link in the chat opens the file. */
+const FileLinkOpenTarget = Schema.Literals(["dialog", "panel"]);
 /**
  * What the address bar searches with when the input is not an address.
  * "custom" uses `browserCustomSearchUrl`, a template with `%s` for the query.
@@ -502,6 +501,36 @@ export const DEFAULT_TEXT_GENERATION_SELECTION: ModelSelection = {
   model: "claude-haiku-5-5",
 };
 
+export const TelemetryTier = Schema.Literals(["off", "minimal", "full"]);
+export type TelemetryTier = typeof TelemetryTier.Type;
+export const isTelemetryTier = Schema.is(TelemetryTier);
+export const DEFAULT_TELEMETRY_TIER: TelemetryTier = "minimal";
+
+const TELEMETRY_TIER_RANK = { off: 0, minimal: 1, full: 2 } as const satisfies Record<
+  TelemetryTier,
+  number
+>;
+/** The tier that collects less. */
+export const lowerTelemetryTier = (a: TelemetryTier, b: TelemetryTier): TelemetryTier =>
+  TELEMETRY_TIER_RANK[a] <= TELEMETRY_TIER_RANK[b] ? a : b;
+export const isTelemetryTierBelow = (a: TelemetryTier, b: TelemetryTier): boolean =>
+  TELEMETRY_TIER_RANK[a] < TELEMETRY_TIER_RANK[b];
+
+/**
+ * A saved tier. Only a missing key reads the default. A value this build cannot read may be a
+ * newer or hand-edited opt-out, so it decodes as `off`.
+ */
+const SavedTelemetryTier = Schema.Unknown.pipe(
+  Schema.decodeTo(
+    TelemetryTier,
+    SchemaTransformation.transform({
+      decode: (value): TelemetryTier => (isTelemetryTier(value) ? value : "off"),
+      encode: (tier) => tier,
+    }),
+  ),
+  Schema.withDecodingDefault(Effect.succeed(DEFAULT_TELEMETRY_TIER)),
+);
+
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
@@ -585,6 +614,7 @@ export const ClientSettingsSchema = Schema.Struct({
   confirmQuit: QuitConfirmationModeSetting.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_QUIT_CONFIRMATION_MODE)),
   ),
+  keepRunningInTray: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   confirmThreadArchive: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   confirmTerminalClose: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   confirmThreadDelete: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
@@ -649,6 +679,9 @@ export const ClientSettingsSchema = Schema.Struct({
   sideThreadOpenTarget: SideThreadOpenTarget.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDE_THREAD_OPEN_TARGET)),
   ),
+  fileLinkOpenTarget: FileLinkOpenTarget.pipe(
+    Schema.withDecodingDefault(Effect.succeed("dialog" as const)),
+  ),
   proactivePanelsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   showSkillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   boringSidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
@@ -659,6 +692,7 @@ export const ClientSettingsSchema = Schema.Struct({
   toolCallVisibility: ToolCallVisibility.pipe(
     Schema.withDecodingDefault(Effect.succeed("hideSuccessful" as const)),
   ),
+  foldBackgroundUpdates: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   openThreadsAtLastUserMessage: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -750,8 +784,22 @@ export const ClientSettingsSchema = Schema.Struct({
   defaultsRevision: Schema.Number.pipe(
     Schema.withDecodingDefault(Effect.succeed(CLIENT_SETTINGS_DEFAULTS_REVISION)),
   ),
+  /** This device's telemetry choice. Unreadable values decode as `off`, never as the default. */
+  telemetryTier: SavedTelemetryTier,
+  /** When the user made the choice, so a newer choice on a host is not lowered by an older one. */
+  telemetryTierUpdatedAt: Schema.optionalKey(IsoDateTime),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
+
+/** Labs toggles saved on the client. Full telemetry reports the names of those that are on. */
+export const CLIENT_LABS_SETTING_KEYS = [
+  "boringSidebarEnabled",
+  "boringSidebarMultilineRows",
+  "sidebarThreadGroupTint",
+  "threadPopoutWindowsEnabled",
+  "keepRunningInTray",
+  "foldBackgroundUpdates",
+] as const satisfies ReadonlyArray<keyof ClientSettings>;
 export type ClientSettingsPatch = Partial<ClientSettings>;
 
 export const DEFAULT_CLIENT_SETTINGS: ClientSettings = Schema.decodeSync(ClientSettingsSchema)({});
@@ -795,7 +843,10 @@ export interface ProviderSettingsFormAnnotation {
   readonly hidden?: boolean | undefined;
   readonly clearWhenEmpty?: "omit" | "persist" | undefined;
   readonly descriptionLink?: { readonly label: string; readonly href: string } | undefined;
-
+  /** Holds a short value such as a number, so it needs no room for a path or an address. */
+  readonly short?: boolean | undefined;
+  /** Decides how the provider signs in, so it goes with the account, not with how it starts. */
+  readonly signIn?: boolean | undefined;
   readonly options?: ReadonlyArray<ProviderSettingsFormOption> | undefined;
   /** Shows the field only while the named select field holds one of these values. */
   readonly visibleWhen?:
@@ -871,16 +922,16 @@ export const CodexSettings = makeProviderSettingsSchema(
     ),
     binaryPath: makeBinaryPathSetting("codex").pipe(
       Schema.annotateKey({
-        title: "Binary path",
-        description: "Path to the Codex binary used by this instance.",
+        title: "Command",
+        description: "Program to run, as a name or a full path.",
         providerSettingsForm: { placeholder: "codex", clearWhenEmpty: "omit" },
       }),
     ),
     homePath: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
-        title: "CODEX_HOME path",
-        description: "Custom Codex home and config directory.",
+        title: "Config folder",
+        description: "Where Codex keeps its settings, sign-in and sessions. Sets CODEX_HOME.",
         providerSettingsForm: {
           placeholder: "~/.codex",
           clearWhenEmpty: "omit",
@@ -890,11 +941,10 @@ export const CodexSettings = makeProviderSettingsSchema(
     shadowHomePath: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
-        title: "Shadow home path",
-        description:
-          "Account-specific Codex home. Keeps auth.json separate while sharing state from CODEX_HOME.",
+        title: "Account folder",
+        description: "Separate sign-in for a second account.",
         providerSettingsForm: {
-          placeholder: "~/.codex-t3/personal",
+          placeholder: "Optional",
           clearWhenEmpty: "omit",
         },
       }),
@@ -903,7 +953,7 @@ export const CodexSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Launch arguments",
-        description: "Additional CLI arguments passed to codex app-server on session start.",
+        description: "Extra arguments for codex app-server.",
       }),
     ),
     customModels: Schema.Array(CustomModelSetting).pipe(
@@ -947,17 +997,17 @@ export const ClaudeSettings = makeProviderSettingsSchema(
     ),
     binaryPath: makeBinaryPathSetting("claude").pipe(
       Schema.annotateKey({
-        title: "Binary path",
-        description: "Path to the Claude binary used by this instance.",
+        title: "Command",
+        description: "Program to run, as a name or a full path.",
         providerSettingsForm: { placeholder: "claude", clearWhenEmpty: "omit" },
       }),
     ),
     homePath: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
-        title: "CLAUDE_CONFIG_DIR path",
+        title: "Config folder",
         description:
-          "Custom Claude home and config directory. Keeps .claude.json and .claude separate.",
+          "Where Claude keeps its settings, sign-in and sessions. Sets CLAUDE_CONFIG_DIR.",
         providerSettingsForm: { placeholder: "~/.claude", clearWhenEmpty: "omit" },
       }),
     ),
@@ -969,7 +1019,7 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Launch arguments",
-        description: "Additional CLI arguments passed on session start.",
+        description: "Extra arguments for claude.",
         providerSettingsForm: {
           placeholder: "e.g. --chrome",
           clearWhenEmpty: "omit",
@@ -982,10 +1032,10 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Auto-compact after",
-        description:
-          "Compact after 100,000 to 1,000,000 tokens. Leave empty to use Claude's default.",
+        description: "From 100,000 to 1,000,000 tokens.",
         providerSettingsForm: {
           placeholder: "e.g. 300000",
+          short: true,
           clearWhenEmpty: "omit",
         },
       }),
@@ -994,8 +1044,7 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("default" as const)),
       Schema.annotateKey({
         title: "Compact idle threads",
-        description:
-          "When to compact an idle thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Overrides the default in Providers > Advanced.",
+        description: "For idle threads over 200,000 tokens.",
         providerSettingsForm: {
           control: "select",
           options: INSTANCE_IDLE_COMPACTION_MODES,
@@ -1040,6 +1089,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
           "Google account uses your existing plan, including Gemini Enterprise: sign in with your Workspace account and choose your Enterprise plan. Gemini API key and Agent Platform charge per use to your key or Google Cloud project.",
         providerSettingsForm: {
           control: "select",
+          signIn: true,
           options: ANTIGRAVITY_AUTH_METHODS,
           clearWhenEmpty: "omit",
         },
@@ -1050,9 +1100,10 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "API key",
-        description: "Gemini or Vertex AI express key. Stored separately on the host.",
+        description: "Gemini or Vertex AI express key.",
         providerSettingsForm: {
           control: "password",
+          signIn: true,
           placeholder: "Optional",
           clearWhenEmpty: "omit",
           visibleWhen: { field: "authMethod", values: ["gemini-api-key", "agent-platform"] },
@@ -1062,10 +1113,10 @@ export const AntigravitySettings = makeProviderSettingsSchema(
     gcpProject: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
-        title: "GCP project",
-        description:
-          "Required for Gemini Enterprise. Agent Platform uses it when no API key is set.",
+        title: "Google Cloud project",
+        description: "The project's ID, not its name.",
         providerSettingsForm: {
+          signIn: true,
           placeholder: "my-project-id",
           clearWhenEmpty: "omit",
           visibleWhen: antigravityGcpFieldVisibility,
@@ -1075,10 +1126,12 @@ export const AntigravitySettings = makeProviderSettingsSchema(
     gcpLocation: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
-        title: "GCP location",
-        description: "Region for Gemini Enterprise or Agent Platform.",
+        title: "Google Cloud region",
+        description: "Needed together with the project.",
         providerSettingsForm: {
+          signIn: true,
           placeholder: "us-central1",
+          short: true,
           clearWhenEmpty: "omit",
           visibleWhen: antigravityGcpFieldVisibility,
         },
@@ -1087,8 +1140,8 @@ export const AntigravitySettings = makeProviderSettingsSchema(
     binaryPath: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
-        title: "Binary path",
-        description: "Custom ACP executable. Leave empty to select automatically.",
+        title: "Command",
+        description: "Program to run, as a name or a full path.",
         providerSettingsForm: { placeholder: "Automatic", clearWhenEmpty: "persist" },
       }),
     ),
@@ -1457,7 +1510,7 @@ const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettin
   "sidebarAutoSettleAfterDays",
 ]);
 
-/** Reclaimable bytes from which the offline `t3 doctor` repair is worth suggesting. */
+/** Free bytes from which a database is worth reclaiming, offline or by faster automatic shrinking. */
 export const DATABASE_COMPACTION_RECOMMENDED_BYTES = 1024 ** 3;
 
 export const DatabaseStorageStatus = Schema.Struct({
@@ -1470,6 +1523,8 @@ export const DatabaseStorageStatus = Schema.Struct({
   compactCommand: Schema.String,
   /** The server can run the repair itself: the desktop app or background service restarts it. */
   canReclaim: Schema.optionalKey(Schema.Boolean),
+  /** Like `canReclaim`, for databases that shrink on their own. Older servers refuse those. */
+  canReclaimIncremental: Schema.optionalKey(Schema.Boolean),
   /** Why the last repair started from Settings failed. */
   reclaimFailure: Schema.optionalKey(Schema.String),
 });
@@ -1485,9 +1540,13 @@ export class DatabaseReclaimError extends Schema.TaggedError<DatabaseReclaimErro
 }
 
 export function shouldRecommendDatabaseCompaction(status: DatabaseStorageStatus): boolean {
+  return status.reclaimableBytes >= DATABASE_COMPACTION_RECOMMENDED_BYTES;
+}
+
+/** Whether the server can run the repair itself. Otherwise `compactCommand` runs it on the host. */
+export function canReclaimDatabase(status: DatabaseStorageStatus): boolean {
   return (
-    !status.incrementalVacuumEnabled &&
-    status.reclaimableBytes >= DATABASE_COMPACTION_RECOMMENDED_BYTES
+    (status.incrementalVacuumEnabled ? status.canReclaimIncremental : status.canReclaim) === true
   );
 }
 
@@ -1507,6 +1566,8 @@ export const StorageCleanupReportEntry = Schema.Struct({
   threadTitle: Schema.NullOr(Schema.String),
   bytes: Schema.NullOr(Schema.Number).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   files: Schema.NullOr(Schema.Number).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  /** Space freed inside a worktree that was kept; `bytes` is the size of what was removed. */
+  bytesFreed: Schema.optionalKey(Schema.Number),
 });
 export type StorageCleanupReportEntry = typeof StorageCleanupReportEntry.Type;
 export const StorageCleanupReport = Schema.Struct({
@@ -1596,8 +1657,10 @@ export const ServerSettings = Schema.Struct({
   ),
 
   worktreesDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
-  /** macOS only, Labs beta: clone new worktrees from a cached checkout instead of writing every file. */
+  /** Labs beta: prepare new worktrees while typing or, on macOS, clone them from a cached checkout. */
   fastWorktreeCheckout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Labs: deletes tool calls and reasoning of idle threads, and tool output from before a compaction. */
+  deleteOldToolCalls: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Server-maintained history keeps old worktrees eligible for cleanup and review diffs. */
   previousWorktreesDirectories: Schema.Array(TrimmedString).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -1610,6 +1673,9 @@ export const ServerSettings = Schema.Struct({
       Schema.withDecodingDefaultKey(Effect.succeed("on-request" as const)),
     ),
   }).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** This host's telemetry choice. Set it through `server.setTelemetryTier`, which checks locks. */
+  telemetryTier: SavedTelemetryTier,
+  telemetryTierUpdatedAt: Schema.optionalKey(IsoDateTime),
   enableProviderUpdateChecks: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   autoUpdateProviders: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   continueThreadsAfterServerUpdate: Schema.Boolean.pipe(
@@ -1621,6 +1687,10 @@ export const ServerSettings = Schema.Struct({
   enableDesktopControl: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** The pill sends speech only once the engine has finished a sentence and the speaker pauses. */
   desktopControlCarefulVoice: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Experimental: Tandem starts on speech while it is spoken. */
+  desktopControlRealtimeVoice: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
   /**
    * A Holo-3.1 click finder behind an OpenAI-style API, such as `http://host:8091`; empty turns
    * off clicking by description. See docs/internals/19_desktop-control.md.
@@ -1717,8 +1787,6 @@ export const ServerSettings = Schema.Struct({
   deviceHosts: SshDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   easDeviceHosts: EasDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   simlockDeviceHosts: SimlockDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
-  /** Alpha: Simlock device hosts. Off, the server ignores `simlockDeviceHosts`. */
-  simlockDeviceHostsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   sidebarAutoSettleAfterDays: Schema.NullOr(SidebarAutoSettleAfterDays).pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS)),
   ),
@@ -1758,6 +1826,8 @@ export const ServerSettings = Schema.Struct({
   threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Beta: durable workflows from the workflows folder of the T3 home. Off runs none of them. */
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Labs: the Studio surface (Craft apps) and its agent tools. Off hides both. */
+  studioEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Labs: named bots whose turns run as threads here. Off refuses every bot call and wake; bots are kept. */
   botsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** The mode a new bot's turns start in; owners change it per bot. Bots default to full access. */
@@ -1811,8 +1881,8 @@ export const ServerSettings = Schema.Struct({
   backgroundCompactionEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
-  /** Beta: agents reach HTTP MCP servers T3 signed in to through T3, which adds the sign-in. */
-  mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** T3 Code's command servers that start with every session; the others start on first use. */
+  eagerMcpServers: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   /** MCP servers whose sign-in notice the user turned off; new threads no longer show it. */
   dismissedMcpSignIns: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -2211,7 +2281,7 @@ export const providerInstanceConfigEnabledFlag = (config: unknown): boolean | un
 
 // Must match each driver's enabled decoding default.
 const DEFAULT_DISABLED_PROVIDER_DRIVERS: ReadonlySet<ProviderDriverKind> = new Set(
-  ["cursor", "fx", "kiro", "muse", "pi", "opencode", "antigravity"].map((driver) =>
+  ["cursor", "githubCopilot", "fx", "kiro", "muse", "pi", "opencode", "antigravity"].map((driver) =>
     ProviderDriverKind.make(driver),
   ),
 );
@@ -2497,14 +2567,18 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   worktreesDirectory: Schema.optionalKey(TrimmedString),
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
+  deleteOldToolCalls: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   agentFeedback: Schema.optionalKey(Schema.Struct({ mode: AgentFeedbackMode })),
+  telemetryTier: Schema.optionalKey(TelemetryTier),
+  telemetryTierUpdatedAt: Schema.optionalKey(IsoDateTime),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),
   autoUpdateProviders: Schema.optionalKey(Schema.Boolean),
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   enableDesktopControl: Schema.optionalKey(Schema.Boolean),
   desktopControlCarefulVoice: Schema.optionalKey(Schema.Boolean),
+  desktopControlRealtimeVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
   tandemMemoryEnabled: Schema.optionalKey(Schema.Boolean),
@@ -2563,7 +2637,6 @@ export const ServerSettingsPatch = Schema.Struct({
   deviceHosts: Schema.optionalKey(SshDeviceHostConfigs),
   easDeviceHosts: Schema.optionalKey(EasDeviceHostConfigs),
   simlockDeviceHosts: Schema.optionalKey(SimlockDeviceHostConfigs),
-  simlockDeviceHostsEnabled: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoSettleAfterDays)),
   compactIdleThreads: Schema.optionalKey(LegacyCompactIdleThreads),
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
@@ -2579,6 +2652,7 @@ export const ServerSettingsPatch = Schema.Struct({
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
+  studioEnabled: Schema.optionalKey(Schema.Boolean),
   teamRelayUrl: Schema.optionalKey(Schema.String),
   botsEnabled: Schema.optionalKey(Schema.Boolean),
   botsDefaultRuntimeMode: Schema.optionalKey(RuntimeMode),
@@ -2598,7 +2672,10 @@ export const ServerSettingsPatch = Schema.Struct({
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
-  mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),
+  eagerMcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
+  setMcpServerEager: Schema.optionalKey(
+    Schema.Struct({ name: Schema.String, eager: Schema.Boolean }),
+  ),
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),
   disabledAgentMcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
   setAgentMcpServerOff: Schema.optionalKey(
@@ -2693,14 +2770,23 @@ export const ServerSettingsPatch = Schema.Struct({
   removeProjectMcpServer: Schema.optionalKey(
     Schema.Struct({ projectId: ProjectId, name: McpServerName }),
   ),
+  /** Save just this server, as above. */
+  setProjectMcpServer: Schema.optionalKey(
+    Schema.Struct({ projectId: ProjectId, name: McpServerName, server: McpServerProjectOverride }),
+  ),
   disabledSkills: Schema.optionalKey(DisabledSkills),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
-/** Clients choose approvals through the request that offered them. Theme tools validate their defaults. */
+/**
+ * Clients choose approvals through the request that offered them. Theme tools validate their
+ * defaults. Only server.setTelemetryTier checks locks and clears the queue.
+ */
 export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields(
   Struct.omit([
     "rememberCodexMcpToolApproval",
+    "telemetryTier",
+    "telemetryTierUpdatedAt",
     "defaultTheme",
     "defaultThemeSetAt",
     "defaultAppearance",
@@ -2724,7 +2810,8 @@ function carriesProjectScripts(patch: ServerSettingsPatch): boolean {
 export function requiredScopesForServerSettingsPatch(
   patch: ServerSettingsPatch,
 ): ReadonlyArray<AuthEnvironmentScope> {
-  let changesProviders = patch.removeProjectMcpServer !== undefined;
+  let changesProviders =
+    patch.removeProjectMcpServer !== undefined || patch.setProjectMcpServer !== undefined;
   let changesSettings = false;
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {

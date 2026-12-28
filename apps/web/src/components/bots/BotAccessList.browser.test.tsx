@@ -1,4 +1,4 @@
-import { DEFAULT_BOT_ACCESS } from "@t3tools/contracts";
+import { DEFAULT_BOT_ACCESS } from "@t3tools/contracts/bots";
 import { useState } from "react";
 import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";

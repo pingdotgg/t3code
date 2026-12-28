@@ -1,11 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
-import {
-  TeamRelayError,
-  type EnvironmentId,
-  type TruSphereProfileClaims,
-} from "@t3tools/contracts";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type TruSphereProfileClaims } from "@t3tools/contracts/trusphere";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";

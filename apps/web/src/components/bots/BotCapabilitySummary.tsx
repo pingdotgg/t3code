@@ -2,8 +2,8 @@ import {
   BOT_APPROVAL_POLICY_RUNTIME_MODE,
   botApprovalPolicyOfRuntimeMode,
   type BotApprovalPolicy,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/botLifecycle";
+import { type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { T, msg, useGT, useMessages } from "gt-react";
 import {
   BotIcon,

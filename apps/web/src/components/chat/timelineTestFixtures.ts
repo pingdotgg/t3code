@@ -1,5 +1,5 @@
 import type { LegendListRef } from "@legendapp/list/react";
-import { EnvironmentId, MessageId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
 import { createRef, type ComponentProps } from "react";
 
 import type { MessagesTimeline } from "./MessagesTimeline";

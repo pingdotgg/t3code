@@ -1,9 +1,7 @@
-import {
-  BOT_FALLBACK_MODEL_SELECTIONS_MAX,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import { BOT_FALLBACK_MODEL_SELECTIONS_MAX } from "@t3tools/contracts/bots";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { createModelSelection } from "@t3tools/shared/model";
 import { T, useGT } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, XIcon } from "lucide-react";

@@ -1,9 +1,6 @@
-import {
-  ProviderDriverKind,
-  type BotAuditEntry,
-  type BotId,
-  type BotKillSwitchResult,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { type BotAuditEntry, type BotKillSwitchResult } from "@t3tools/contracts/bots";
+import { type BotId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

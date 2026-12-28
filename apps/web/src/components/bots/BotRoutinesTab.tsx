@@ -4,17 +4,12 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { botFailure } from "@t3tools/client-runtime/state/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
-import type {
-  Bot,
-  BotRoutinesOverview,
-  BotSkillName,
-  EnvironmentId,
-  RoutineHealth,
-  ScheduledTask,
-  ScheduledTaskOutput,
-} from "@t3tools/contracts";
+import type { Bot, BotRoutinesOverview, RoutineHealth } from "@t3tools/contracts/bots";
+import type { BotSkillName } from "@t3tools/contracts/botSkills";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTask, ScheduledTaskOutput } from "@t3tools/contracts/scheduledTask";
 import { Link } from "@tanstack/react-router";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, msg, useGT, useLocale, useMessages } from "gt-react";
 import {
   CopyIcon,

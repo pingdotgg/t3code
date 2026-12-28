@@ -1,12 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useActiveBotRoute } from "../bots/botPresentation";
-import { Atom, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { botsEnvironment } from "~/state/bots";
 import { environmentPresentations, environmentSummaries } from "~/state/presentation";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
-import { teamRelayBotState } from "@t3tools/contracts";
+import { teamRelayBotState } from "@t3tools/contracts/teamRelay";
 import { T, useGT, useMessages } from "gt-react";
 
 import { cn } from "~/lib/utils";

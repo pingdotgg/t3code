@@ -1,8 +1,8 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   TeamRelayChatOverview,
   TeamRelayChatSearchHit,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
 import { LockIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";

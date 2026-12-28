@@ -3,17 +3,17 @@ import {
   type BotAsker,
   type BotConfigArea,
   BotUpsertInput,
+} from "@t3tools/contracts/bots";
+import {
   ClientServerSettingsPatch,
-  containsSecretReference,
-  OrchestratorMcpFailure,
-  type ProjectId,
-  SecretRef,
   ServerSettings as ServerSettingsSchema,
-  SourceControlProviderKind,
   type ServerSettings,
   type ServerSettingsPatch,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { containsSecretReference } from "@t3tools/contracts/settingsSecretValue";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { type ProjectId, SecretRef, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { readSlackBotConfig, SlackBotConfig } from "../../../slack/SlackBots.ts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Effect from "effect/Effect";

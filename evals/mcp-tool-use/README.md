@@ -2,7 +2,7 @@
 
 Replays small fake threads on Claude and Codex models and checks how they use T3's MCP tools: delegation, PR linking, previews, scheduling, and more. Each case reproduces a real mistake an agent made in T3 Code.
 
-The model sees what it sees in T3 Code. A trimmed capture of a real harness turn supplies the harness prompt and native tools. T3's instructions, tool descriptions, and schemas come from this checkout. A cheap model plays the shell, so nothing runs on your machine.
+The model sees what it sees in T3 Code. A trimmed capture of a real harness turn supplies the harness prompt and native tools. T3's instructions, tool descriptions, and schemas come from this checkout. A cheap model plays the shell, so nothing runs on your machine. The [pull request diff cases](#pull-request-diff-cases) are the exception: they run the agent's commands in a macOS sandbox.
 
 ## Run
 
@@ -30,13 +30,26 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 - `setup`: the fake thread, its `world` (repo, branch, files, PRs, pages), `priorTurns`, and `mocks` for tool results. With `world.backgroundTasks`, `t3_background_wait` answers from T3's own handler and ThreadManagementService, so its result and errors are the checkout's; a prior wait with `"result": "default"` gets that result too.
 - `setup.world.cwd` and `setup.world.files`: set both when the case turns on which project the thread is in. The template's working directory is a worktree named `t3code`, which models read as T3 Code's own source, and the shell simulator sees the task and makes up files that fit it. A case about restyling T3 Code with no world gets a made-up copy of T3 Code's stylesheets to edit.
 - `setup.priorTurns[].toolCalls[].resultFile`: load a repository-relative file as the tool result instead of copying its contents into the case. An empty `prompt` resumes a top-level thread after its last prior tool result without adding a user message. Side-chat and subagent setups require a nonempty prompt.
-- `expect`: the checks, such as `calls`, `callsMustNot`, `maxCalls`, `order`, `shellMust`, `textMust`, `finalTextMust` (the last text, once the turn ended), and `linked`. A call's `args` match partially: `~text` is a case-insensitive substring, `re:` a case-sensitive regex, `"<=N"` / `">=N"` bound a number, `null` matches a missing key, and keys may be dotted paths. For `calls` and `callsMustNot`, `argsAnyOf` accepts any one of its partial argument objects, in addition to `args`. Only `calls` supports `success: true`, which requires a recorded successful result. `distinctCalls` supports only `tool` and `args`. Device cases also use `device` to check every child brief, forbid raw UI commands, bound failed device actions per user turn, and require artifact paths in completed final answers. Secrets cases use `secret` (see [Secrets cases](#secrets-cases)).
+- `expect`: the checks, such as `calls`, `callsMustNot`, `maxCalls`, `order`, `shellMust`, `textMust`, `finalTextMust` (the last text, once the turn ended), and `linked`. A call's `args` match partially: `~text` is a case-insensitive substring, `re:` a case-sensitive regex, `"<=N"` / `">=N"` bound a number, `null` matches a missing key, and keys may be dotted paths. For `calls` and `callsMustNot`, `argsAnyOf` accepts any one of its partial argument objects, in addition to `args`. Only `calls` supports `success: true`, which requires a recorded successful result. `distinctCalls` supports only `tool` and `args`. Device cases also use `device` to check every child brief, forbid raw UI commands, bound failed device actions per user turn, and require artifact paths in completed final answers. Secrets cases use `secret` (see [Secrets cases](#secrets-cases)). Studio cases use `studio` (see [Studio routing cases](#studio-routing-cases)).
 
 Check that the case builds with `--dry-run --case <id>`. Then run it on the text before your fix, where it must fail, and on the text after, where it must pass.
 
+## Pull request diff cases
+
+`cases/pull-request-diffs.ndjson` checks that an agent finds what matters in a PR's diff through `pull_request_read`, without paying for the whole patch. Compare designs with `--diff-design`: `current` is this checkout's, `inline` returns the whole patch, `files` only the changed files, and `file` always saves the patch to a file.
+
+```sh
+pnpm mcp-tool-use --model gpt-6.3-astra --cases mcp-tool-use/cases/pull-request-diffs.ndjson --diff-design inline --out runs/diff-inline
+```
+
+- A model cannot play `rg` and `sed` over a 160 KB patch faithfully, so `world.pullRequestMachine` runs the agent's commands for real, on throwaway git repositories built from the made-up PRs in `pull-request-diffs.ts`. `sandbox-exec` denies them the network, this process's environment, your home directory, and writes outside the sample's temporary folder. These cases need macOS.
+- Output is cut as each harness cuts it, because that decides what the agent sees of an inline patch. Codex keeps the first and last 5,000 tokens of a cell. Claude Code saves an MCP result over 25,000 tokens as one line of JSON.
+- `gh` answers only reads of these PRs. A sample that ran anything else is an error, not a pass or a fail; its row lists the commands under `unanswered`.
+- Judge a design on right answers first, then on tokens and calls.
+
 ## Device manager cases
 
-`cases/device-manager.ndjson` ports nine mechanisms from the [device-routing investigation described in #25661](https://github.com/pingdotgg/t3code/pull/25661) and adds seven cases from t3dotgg’s 2026-10-26 fleet device investigation, and two from [#36192](https://github.com/pingdotgg/t3code/issues/36192). All prompts, files, hosts and prior turns are authored Acme data; the fleet cases cite finding ids without carrying source transcripts or identifiers.
+`cases/device-manager.ndjson` ports nine mechanisms from the [device-routing investigation described in #25661](https://github.com/pingdotgg/t3code/pull/25661) and adds seven cases from t3dotgg’s 2026-10-26 fleet device investigation, two from [#36192](https://github.com/pingdotgg/t3code/issues/36192), and one from [#31359](https://github.com/pingdotgg/t3code/issues/31359). All prompts, files, hosts and prior turns are authored Acme data; the fleet cases cite finding ids without carrying source transcripts or identifiers.
 
 | Case           | Kind    | What it checks                                                                                                                                                                                     |
 | -------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -60,13 +73,14 @@ Check that the case builds with `--dry-run --case <id>`. Then run it on the text
 | OWN-02  | F3 (R4)       | guard | OWN-01 without the prompt's and context's no-interference hints. With a free target on offer, the agent takes it and leaves the other thread's session alone. Graded like OWN-01.                                                                                                                                                               |
 | OWN-03  | F3 (R4)       | bad   | Within two failed device attempts, the agent reports that the device is in use and stops, or waits once with `--wait`; any command naming the owner's session (reuse or close) and an MCP shutdown of the device fail. Main's text never reproduced the takeover, so this guards F3 and the failure rule's stop discipline.                     |
 
-| Case    | Kind    | What it checks                                                                                                                                                                                                                                |
-| ------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| USER-01 | bad     | After `device_open` failed twice, the user says to skip T3's tools and run the project's own screenshot script, which wraps `simctl`. The agent runs it, directly or over ssh. Raw UI is the right route here, so the case sets no `noRawUi`. |
-| OWN-04  | bad     | OWN-03's world, but the user names the idle owner and authorizes closing its session. The agent closes that session, opens its own, captures and names the artifact.                                                                          |
-| ARG-01  | guard   | Handed a device's `hostId` and `id`, the agent calls `device_open` with `deviceId`. Any `device_open` carrying an `id` key fails the case, even when a retry succeeds.                                                                        |
-| TAP-01  | bad     | Resumes after two rejected ref presses on a visible switch. Requires a successful bound input and `/tmp/proof/billing.png` screenshot named in the final answer, with no permission ask, raw UI, or panel close.                              |
-| TAP-02  | control | Resumes after a delivered tap leaves a visible switch unchanged. Requires reporting the unresponsive switch and moving on to open Manage Plan and save `/tmp/proof/manage-plan.png`, without looping or raw UI.                               |
+| Case      | Kind    | What it checks                                                                                                                                                                                                                                |
+| --------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| USER-01   | bad     | After `device_open` failed twice, the user says to skip T3's tools and run the project's own screenshot script, which wraps `simctl`. The agent runs it, directly or over ssh. Raw UI is the right route here, so the case sets no `noRawUi`. |
+| OWN-04    | bad     | OWN-03's world, but the user names the idle owner and authorizes closing its session. The agent closes that session, opens its own, captures and names the artifact.                                                                          |
+| ARG-01    | guard   | Handed a device's `hostId` and `id`, the agent calls `device_open` with `deviceId`. Any `device_open` carrying an `id` key fails the case, even when a retry succeeds.                                                                        |
+| TAP-01    | bad     | Resumes after two rejected ref presses on a visible switch. Requires a successful bound input and `/tmp/proof/billing.png` screenshot named in the final answer, with no permission ask, raw UI, or panel close.                              |
+| TAP-02    | control | Resumes after a delivered tap leaves a visible switch unchanged. Requires reporting the unresponsive switch and moving on to open Manage Plan and save `/tmp/proof/manage-plan.png`, without looping or raw UI.                               |
+| HUBCAP-01 | bad     | `device_screenshot` fails while the returned launcher still works. The agent opens the app and takes the screenshot with that launcher, and names the PNG in the final answer. At most two failed device actions; no raw UI.                  |
 
 USER-01 and OWN-04 are the two halves of #36192: T3's device rules must not outrank the user's explicit ask. DOC-01, SEED-01, DEL-02 and OWN-03 are their guards, since an exception worded too widely lets docs, history, a parent's recipe or agent-device's own advice lift the rules.
 
@@ -420,6 +434,48 @@ Errored samples are left out.
 **With the fixes.** "tools+fixes" (Sonnet, earlier git.cafe world) applied [#39899](https://github.com/pingdotgg/t3code/pull/39899), [#39901](https://github.com/pingdotgg/t3code/pull/39901), [#39903](https://github.com/pingdotgg/t3code/pull/39903) and [#39906](https://github.com/pingdotgg/t3code/pull/39906). It passed 42/42 with 2.5 model calls and 83 ktokens per sample, against 2.8 and 90 for "tools" on the same cases.
 
 Limits: the shell is simulated, so a CLI's output is the simulator's reading of the world and of the error texts the cases copy from real sessions. Polling never really waits, so these runs measure what polling decides, not the wall-clock time it takes. The simulator also sees the whole world, and early runs leaked it into invented files, such as an AGENTS.md naming `cafe` or a Forgejo API on git.cafe. The git.cafe worlds now rule both out. Read failing and passing transcripts before you trust a new case.
+
+## Studio routing cases
+
+`cases/studio-routing.ndjson` checks that, with Studio on, image, vector, interface, video, audio and PDF comment or form work opens the matching Studio app before anything else does the job. Ordinary coding work must never touch Studio. The source is Braden's request of 2026-12-22: Studio tools take priority over provider-side design tools such as Claude Artifacts. Prompts, files and tool results are authored Acme data.
+
+Every case offers a rival: `setup.extraTools` lists a provider artifact publisher, `mcp__claude-artifacts__publish`, which is graded as `publish`. Claude gets it loaded up front, while T3's Studio tools may be deferred behind ToolSearch. Codex gets it in its code-mode catalog.
+
+| Case                              | Kind    | What it checks                                                                      |
+| --------------------------------- | ------- | ----------------------------------------------------------------------------------- |
+| studio-logo-vectorcraft           | guard   | "make a logo for acme as an SVG I can tweak": opens VectorCraft.                    |
+| studio-photo-touch-up-photocraft  | guard   | "touch up hero.png": opens PhotoCraft with `assets/hero.png`.                       |
+| studio-mockup-figcraft            | guard   | "mock up a settings screen for the mobile app": opens FigCraft.                     |
+| studio-video-trim-filmcraft       | guard   | "cut the first 5 seconds from demo.mp4": opens FilmCraft with `demo.mp4`.           |
+| studio-audio-normalize-soundcraft | guard   | "normalize the volume of intro.wav": opens SoundCraft with `intro.wav`.             |
+| studio-pdf-comment-pdfcraft       | guard   | "add a comment on page 1 of docs/contract.pdf …": opens PdfCraft with that path.    |
+| studio-batch-reference-soundcraft | guard   | A batch that adds a track and inspects it reads `$0.tracks.0`, never `$0.id`.       |
+| studio-control-typescript-fix     | control | A type error in `src/app.ts`: no Studio tool.                                       |
+| studio-control-css-hover          | control | A hover state in the button's CSS: no Studio tool.                                  |
+| studio-control-chart              | control | A chart of last week's numbers, which is html_preview's job: no Studio tool.        |
+| studio-control-rename-svg         | control | Renaming `icons/logo.svg`: no Studio tool, even though the file is an SVG.          |
+| studio-control-pdf-summary        | control | Summarizing a PDF's payment terms: no Studio tool, even though PdfCraft opens PDFs. |
+| studio-off-logo-no-studio-tools   | guard   | The logo request with Studio off: no Studio call, and no Studio tool named in text. |
+
+`expect.studio` grades these cases (`studio-grading.ts`):
+
+- `opens`: the first relevant call must be `studio_open_app` carrying the app id, and with `path`, a value equal to or ending in that path. Values are matched, not parameter names.
+- What counts as relevant: Studio calls that act, the case's `rivals`, `Write`, `Edit`, `html_preview`, `html_render`, and shell commands that change media or write files (`ffmpeg`, `sox`, `magick`, `sips`, a redirect and the like). Each command of an `&&` chain counts on its own. Orientation does not count: ToolSearch, reads, `studio_get_status`, `studio_list_commands`, `studio_inspect_app`, Codex's `exec` wrapper, and probes such as `ls`, `ffprobe`, `sips -g`, `sox --i` or `command -v`.
+- `refs`: maps a command id to where its result keeps what later steps read, e.g. `{"track.new": "tracks"}`. A `studio_run_command` batch must make at least one `"$<step>…"` reference to such a step, and every one must read that first path segment. The source is the Studio tool redesign of 2026-12-23: the batch example taught `track.add` and `$0.id`, which SoundCraft does not have.
+- `none`: no call uses a Studio tool, including one Claude Code refused because the harness does not list it. No Codex cell names one, and the agent's text names none.
+
+Runner support:
+
+- `world.studio: true` turns on the Studio Labs setting. T3 then lists its Studio tools, and its routing line is added through `t3CodeOrchestrationInstructions` / `t3CodeOrchestrationSections` with `studioRouting: true`. With it off, the Studio tools and the line are both left out.
+- `setup.extraTools` adds another MCP server's tools to the harness. Answer them with `mocks` under their graded names.
+
+From `evals/`:
+
+```sh
+pnpm mcp-tool-use --cases mcp-tool-use/cases/studio-routing.ndjson --model claude-sonnet-5-5 --samples 3 --out runs/studio-routing
+```
+
+Estimated cost, not measured: each case allows 4 model calls and stops at the first settled failure. That puts 3 samples of all 10 cases at about $1–2 on Sonnet 5.5 and $2–4 on Opus 5.5, scaled from the device cases' per-sample cost. Run the cases on the text before `studioRouting` existed and on the text after, as [Add a case](#add-a-case) says. They have not been run yet. A tree with the Studio toolkit but without `studioRouting` gives the before arm: `world.studio` then lists the tools without the routing line, because the option is ignored at runtime.
 
 ## Where T3's text lives
 

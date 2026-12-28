@@ -3,7 +3,7 @@ import {
   desktopToolOf,
   parseDesktopCall,
 } from "@t3tools/client-runtime/work-log/desktop-call";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { msg } from "gt-i18n";
 import { useMemo } from "react";
 import { Text, View } from "nitro-ui-renderer";

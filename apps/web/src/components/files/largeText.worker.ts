@@ -197,8 +197,8 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     let prefix: Uint8Array<ArrayBuffer> | undefined;
     if (delimiter === ",") {
       const parts: Uint8Array<ArrayBuffer>[] = [];
-      const detector = createCsvPreviewDetector({ stripBom: false });
-      const decoder = new TextDecoder();
+      const detector = createCsvPreviewDetector();
+      const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
       let length = 0;
       let detected: "," | ";" | undefined;
       while (length <= 1024 * 1024 && detected === undefined) {

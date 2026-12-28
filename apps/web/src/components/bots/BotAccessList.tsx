@@ -1,8 +1,5 @@
-import {
-  BOT_WRITE_WINDOW_CHOICES,
-  DEFAULT_BOT_MAX_WRITE_WINDOW,
-  type TeamRelayPeopleCandidates,
-} from "@t3tools/contracts";
+import { BOT_WRITE_WINDOW_CHOICES, DEFAULT_BOT_MAX_WRITE_WINDOW } from "@t3tools/contracts/bots";
+import { type TeamRelayPeopleCandidates } from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";

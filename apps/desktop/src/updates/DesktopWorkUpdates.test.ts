@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { WorkUpdateFeedProblem } from "@t3tools/contracts";
+import type { WorkUpdateFeedProblem } from "@t3tools/contracts/workUpdates";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";

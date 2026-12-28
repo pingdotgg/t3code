@@ -7,7 +7,8 @@ import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import { EnvironmentHttpApi, TeamRelayError } from "@t3tools/contracts";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelayHttp from "./http.ts";

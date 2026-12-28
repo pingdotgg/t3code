@@ -3,12 +3,12 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import { getMessages, onLocaleChange } from "gt-react";
+import { getMessages, msg, onLocaleChange } from "gt-react";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
@@ -16,6 +16,9 @@ import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
 import { setServerRelayTelemetry } from "./cloud/publicConfig";
+import { startClientErrorReporting } from "./lib/clientErrorReporting";
+import { startFollowingWorkspaceDefaults } from "./lib/followWorkspaceDefaults";
+import { startTelemetry } from "./lib/telemetryFleet";
 import {
   dismissChatOverlays,
   retainThreadOverlaysForThread,
@@ -26,12 +29,18 @@ import { startKeybindingsUpdateToasts } from "./components/KeybindingsUpdateToas
 import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
 import { startGitHubStarPromptSync } from "./components/GitHubStarPrompt";
 import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPreviews";
-import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocation";
+import {
+  isStudioWindowPage,
+  startMainAppLocationTracking,
+} from "./components/sidebar/mainAppLocation";
 import { syncSidebarModeForSection } from "./sidebarModeStore";
 import { startMessagingNotifications } from "./components/MessagingNotificationCoordinator";
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
 import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
 import { isElectron } from "./env";
+import { navigateHistory, skipEmbeddedPages } from "./navigationHistory";
+import { registerMenuAction } from "./shortcuts/dispatcher";
+import { useSplitViewStore } from "./splitViewStore";
 import {
   subscribeComposerDraftModelReconciliation,
   subscribeDraftThreadPromotion,
@@ -45,6 +54,7 @@ import { startThemeBackground } from "./themeBackground";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
 import {
+  ensureClientSettingsHydrated,
   getClientSettings,
   isClientSettingsHydrated,
   subscribeClientSettingsHydration,
@@ -59,6 +69,7 @@ import {
   syncDocumentElectronPlatformClasses,
   syncDocumentWindowControlsOverlayClass,
 } from "./lib/windowControlsOverlay";
+import { isLocalEnvironmentDisabled } from "./localEnvironment";
 import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { getRouter, type AppRouter } from "./router";
 import { useThreadPopoutStore } from "./threadPopoutStore";
@@ -160,14 +171,17 @@ function startDocumentTitle(router: AppRouter): void {
   const readOnGuestPage = () => router.state.matches.some((match) => match.routeId === "/guest");
   let openThreadRef = readOpenThreadRef(router);
   let onGuestPage = readOnGuestPage();
+  // The Studio window titles itself, and never navigates elsewhere.
+  const onStudioWindow = () => router.state.matches.some((match) => match.routeId === "/studio");
   const write = async () => {
+    if (onStudioWindow()) return;
     if (!isClientSettingsHydrated() || getClientSettings().broadcastMode) {
       if (document.title !== APP_DISPLAY_NAME) document.title = APP_DISPLAY_NAME;
       return;
     }
     const m = await getMessages();
     // GuestPage titles the tab after the shared thread.
-    if (onGuestPage || getClientSettings().broadcastMode) return;
+    if (onGuestPage || onStudioWindow() || getClientSettings().broadcastMode) return;
     const thread =
       openThreadRef === null
         ? null
@@ -281,12 +295,29 @@ function startThreadOverlayRetention(router: AppRouter): void {
  * Starts every app-lifetime service once, before the first render, and returns the router.
  * They run for the life of the page, so their disposers are dropped here.
  */
+let studioWindow = false;
+
+/** Whether this page launched as the dedicated Studio window, so AppRoot skips the same hosts. */
+export const isStudioWindowApp = () => studioWindow;
+
 export function startAppServices(): AppRouter {
   // Ahead of the history: the provider auth code must leave the address before anything reads it.
   startProviderAuthDelivery();
 
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
-  const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
+  const router = getRouter(
+    skipEmbeddedPages(isElectron ? createHashHistory() : createBrowserHistory()),
+  );
+  // The desktop app sends these for macOS swipe gestures.
+  // A split pane steps through its own history first, like the keyboard shortcuts.
+  registerMenuAction("navigation.back", () => {
+    if (!useSplitViewStore.getState().goBack()) navigateHistory("back");
+  });
+  registerMenuAction("navigation.forward", () => {
+    if (!useSplitViewStore.getState().goForward()) navigateHistory("forward");
+  });
+  // Decided once from the launch URL, before the first load or a section restore can move it.
+  studioWindow = isStudioWindowPage(router.state.location.pathname);
 
   if (isElectron) {
     syncDocumentElectronPlatformClasses(navigator.platform);
@@ -299,27 +330,48 @@ export function startAppServices(): AppRouter {
 
   startClientAppearance();
   startI18n();
+  if (isElectron && !isLocalEnvironmentDisabled()) {
+    const writeConnectionLabel = async () => {
+      await whenLocaleReady();
+      const panel = document.getElementById("boot-shell-progress");
+      if (!panel) return;
+      const m = await getMessages();
+      panel.dataset.connecting = m(msg("Connecting to environment"));
+    };
+    void writeConnectionLabel();
+    void ensureClientSettingsHydrated().then(writeConnectionLabel, () => undefined);
+  }
   void whenLocaleReady().then(() => startDocumentTitle(router));
-  startKeybindingsUpdateToasts();
-  startThreadNotifications(appAtomRegistry, router);
-  startMessagingNotifications(appAtomRegistry, router);
   startHostEnvironmentLookup();
   appAtomRegistry.subscribe(primaryRelayTracingAllowedAtom, setServerRelayTelemetry, {
     immediate: true,
   });
+  startTelemetry();
+  startClientErrorReporting();
   startEnvironmentThemeRepaint();
   startThemeBackground();
   startBrowserChromeThemeSync(router);
   startDefaultThemeAdoption();
+  registerOpenFavoriteEditorCommand();
+  startThreadOverlayRetention(router);
+  startMainAppLocationTracking(router, { onInitialSection: syncSidebarModeForSection });
+  startWorkspaceFocus(router);
+
+  // The rest run once per app: the main window already hosts browsers, notifies, writes the
+  // persisted draft store (which this page's copy would overwrite) and sends these RPCs.
+  if (studioWindow) return router;
+
+  startKeybindingsUpdateToasts();
+  startThreadNotifications(appAtomRegistry, router);
+  startMessagingNotifications(appAtomRegistry, router);
   startModelPreferencesMigration();
+  startFollowingWorkspaceDefaults();
   startGitHubStarPromptSync();
   startAgentOpenedPreviews();
   if (isElectron) startElectronBrowserHost();
   startPreviewTitleRecording();
   startBrowserProfileReporting();
   installSplitCommands(router);
-  registerOpenFavoriteEditorCommand();
-  startThreadOverlayRetention(router);
   // Drafts promote as their server threads arrive, wherever the user is.
   subscribeDraftThreadPromotion({
     registry: appAtomRegistry,
@@ -340,8 +392,6 @@ export function startAppServices(): AppRouter {
     catalogValueAtom: environmentCatalog.catalogValueAtom,
   });
   installIdleThreadPages();
-  startMainAppLocationTracking(router, { onInitialSection: syncSidebarModeForSection });
-  startWorkspaceFocus(router);
   startThreadVisitedMigration(appAtomRegistry);
   startSshPasswordPromptQueue();
 

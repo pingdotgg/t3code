@@ -15,17 +15,19 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
   private var streamHeight = 0
   private var latestBuffer: CVPixelBuffer?
   private var latestTimestamp: TimeInterval = 0
+  /// When the screen looked like `latestBuffer`, on the `systemUptime` clock.
+  private var latestCapturedAt: TimeInterval = 0
   private var idleWork: DispatchWorkItem?
 
   /// Captures a display (or sub-rect) as base64 JPEG/PNG. Uses the live SCStream buffer when fresh.
   func capture(
     display id: CGDirectDisplayID, width: Int, height: Int, jpeg: Bool, rect: CGRect?
-  ) async throws -> String {
+  ) async throws -> (data: String, capturedAt: TimeInterval) {
     if rect == nil {
       scheduleIdleStop()
       // Try serving directly from the live SCStream ring buffer if it matches display & dimensions.
-      if let cgImage = freshStreamImage(display: id, width: width, height: height) {
-        return try encode(cgImage: cgImage, jpeg: jpeg)
+      if let frame = freshStreamImage(display: id, width: width, height: height) {
+        return (try encode(cgImage: frame.image, jpeg: jpeg), frame.capturedAt)
       }
       // Warm up or retarget the persistent SCStream in the background for subsequent calls.
       Task.detached { [weak self] in
@@ -45,10 +47,11 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     config.showsCursor = false
     config.colorSpaceName = CGColorSpace.sRGB
     if let rect { config.sourceRect = rect }
+    let requestedAt = ProcessInfo.processInfo.systemUptime
     let image = try await SCScreenshotManager.captureImage(
       contentFilter: SCContentFilter(display: display, excludingWindows: hidden),
       configuration: config)
-    return try encode(cgImage: image, jpeg: jpeg)
+    return (try encode(cgImage: image, jpeg: jpeg), requestedAt)
   }
 
   /// Updates the live stream's excluded window list (e.g., when the pill or hover-close panel appears).
@@ -90,16 +93,18 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     }
   }
 
-  private func freshStreamImage(display id: CGDirectDisplayID, width: Int, height: Int) -> CGImage? {
-    let snapshot: CVPixelBuffer? = lock.withLock {
+  private func freshStreamImage(
+    display id: CGDirectDisplayID, width: Int, height: Int
+  ) -> (image: CGImage, capturedAt: TimeInterval)? {
+    let snapshot: (buffer: CVPixelBuffer?, capturedAt: TimeInterval)? = lock.withLock {
       guard streamDisplayID == id, streamWidth == width, streamHeight == height,
         CACurrentMediaTime() - latestTimestamp < 0.75
       else { return nil }
-      return latestBuffer
+      return (latestBuffer, latestCapturedAt)
     }
-    guard let pixelBuffer = snapshot else { return nil }
+    guard let snapshot, let pixelBuffer = snapshot.buffer else { return nil }
     let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
-    return ciContext.createCGImage(ciImage, from: ciImage.extent)
+    return ciContext.createCGImage(ciImage, from: ciImage.extent).map { ($0, snapshot.capturedAt) }
   }
 
   private func ensureStream(display id: CGDirectDisplayID, width: Int, height: Int) async throws {
@@ -151,9 +156,12 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     guard outputType == .screen, sampleBuffer.isValid,
       let buffer = CMSampleBufferGetImageBuffer(sampleBuffer)
     else { return }
+    // The presentation time is on the host clock, the same one as `systemUptime`.
+    let shown = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
     lock.withLock {
       latestBuffer = buffer
       latestTimestamp = CACurrentMediaTime()
+      latestCapturedAt = shown.isNumeric ? shown.seconds : latestTimestamp
     }
   }
 

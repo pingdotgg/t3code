@@ -1,12 +1,14 @@
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import { cardFor, cardKeys, personStatus } from "@t3tools/client-runtime/state/team-relay-people";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   TeamRelayChatOverview,
+  TeamRelayPresenceStatus,
+} from "@t3tools/contracts/teamRelayChat";
+import type {
   TeamRelayMyProfilePatch,
   TeamRelayPersonCard,
-  TeamRelayPresenceStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayPeople";
 import { useGT } from "gt-react";
 import {
   createContext,

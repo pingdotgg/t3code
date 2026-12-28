@@ -43,6 +43,7 @@
     "desktopControlClickFinderKey": { "value": "", "locked": true },
     "desktopControlClickFinderUrl": { "value": "", "locked": true },
     "desktopControlPlannerModelSelection": { "value": null, "locked": true },
+    "desktopControlRealtimeVoice": { "value": false, "locked": true },
     "deviceHosts": {
       "value": [{ "kind": "ssh", "id": "mac-1", "label": "Mac 1", "target": "ci@mac-1" }],
       "locked": true
@@ -51,6 +52,7 @@
     "disabledAgentMcpServers": { "value": [], "locked": true },
     "disabledSkills": { "value": [], "locked": true },
     "dismissedMcpSignIns": { "value": [], "locked": true },
+    "eagerMcpServers": { "value": [], "locked": true },
     "easDeviceHosts": { "value": [], "locked": true },
     "enableAgentBrowserAccess": { "value": false, "locked": true },
     "enableAgentDeviceAccess": { "value": false, "locked": true },
@@ -61,6 +63,7 @@
     "environmentIcon": { "value": null, "locked": true },
     "environmentName": { "value": "", "locked": true },
     "fallbackModelSelection": { "value": null, "locked": true },
+    "deleteOldToolCalls": { "value": false, "locked": true },
     "fastWorktreeCheckout": { "value": false, "locked": true },
     "favorites": { "value": null, "locked": true },
     "ghqCloneLayout": { "value": false, "locked": true },
@@ -74,7 +77,6 @@
     "kevEngageThreshold": { "value": 0.5, "locked": true },
     "kevModel": { "value": "kev-latest", "locked": true },
     "kevUrl": { "value": "", "locked": true },
-    "mcpGatewayEnabled": { "value": false, "locked": true },
     "mcpServers": { "value": {}, "locked": true },
     "messagingDoNotDisturb": { "value": false, "locked": true },
     "messagingDoNotDisturbFromStatus": { "value": null, "locked": true },
@@ -102,7 +104,6 @@
     "sidebarAutoSettleKeepPullRequests": { "value": false, "locked": true },
     "sidebarAutoSettleOnMerge": { "value": true, "locked": true },
     "simlockDeviceHosts": { "value": [], "locked": true },
-    "simlockDeviceHostsEnabled": { "value": false, "locked": true },
     "snoozeLimitedThreads": { "value": false, "locked": true },
     "snoozePresets": {
       "value": [
@@ -142,6 +143,7 @@
       },
       "locked": true
     },
+    "studioEnabled": { "value": false, "locked": true },
     "tandemMemory": { "value": "", "locked": true },
     "tandemAnswerOnScreen": { "value": true, "locked": true },
     "tandemMemoryEnabled": { "value": true, "locked": true },
@@ -183,6 +185,7 @@
     "previewTunnel": false,
     "worktreeLayoutCommands": false,
     "linkedEnvironments": false,
+    "mcpGateway": false,
     "providers": {
       "allowedDrivers": [
         "codex",
@@ -194,6 +197,7 @@
         "kiro",
         "pi",
         "muse",
+        "githubCopilot",
         "acpRegistry"
       ],
       "instances": {

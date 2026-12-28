@@ -1,9 +1,9 @@
 import { assert, it } from "@effect/vitest";
-import type { ScheduledTask } from "@t3tools/contracts";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -29,7 +29,7 @@ const withRouter = (
     readonly router: RoutineEventRouter.RoutineEventRouter["Service"];
     readonly triggered: Array<{ taskId: string; eventId: string; context: unknown }>;
     readonly sql: SqlClient.SqlClient;
-  }) => Effect.Effect<void, SqlError>,
+  }) => Effect.Effect<void, SqlError.SqlError>,
 ) => {
   const triggered: Array<{ taskId: string; eventId: string; context: unknown }> = [];
   const scheduled = Layer.mock(ScheduledTaskService.ScheduledTaskService)({

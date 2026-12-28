@@ -1,4 +1,7 @@
-import type { ScheduledTaskSchedule, ScheduledTaskWebhookSignature } from "@t3tools/contracts";
+import type {
+  ScheduledTaskSchedule,
+  ScheduledTaskWebhookSignature,
+} from "@t3tools/contracts/scheduledTask";
 
 import { hopsOf, parseHopMarker } from "./loopGuard.ts";
 

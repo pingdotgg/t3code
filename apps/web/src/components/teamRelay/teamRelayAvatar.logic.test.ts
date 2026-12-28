@@ -1,4 +1,4 @@
-import type { TeamRelayChatPerson } from "@t3tools/contracts";
+import type { TeamRelayChatPerson } from "@t3tools/contracts/teamRelayChat";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

@@ -137,6 +137,7 @@ private final class ComposerTextView: UITextView {
   var submitTitle = "Send Message"
   var alternateSubmitTitle = "Send Message"
   private var bypassTextPasteInterception = false
+  private var isShowingInlinePrediction = false
 
   override var keyCommands: [UIKeyCommand]? {
     var commands = super.keyCommands ?? []
@@ -235,7 +236,7 @@ private final class ComposerTextView: UITextView {
       let pasteboard = UIPasteboard.general
       if pasteboard.hasImages ||
         pasteboard.itemProviders.contains(where: {
-          $0.canLoadObject(ofClass: UIImage.self)
+          $0.canLoadObject(ofClass: UIImage.self) || Self.pastedFileType(of: $0) != nil
         }) {
         return true
       }
@@ -257,7 +258,7 @@ private final class ComposerTextView: UITextView {
     guard isEditable, !isReadOnly else { return }
     if !itemProviders.isEmpty,
        itemProviders.allSatisfy({ $0.canLoadObject(ofClass: UIImage.self) }) {
-      loadImages(from: itemProviders)
+      loadAttachments(from: itemProviders)
       return
     }
     super.paste(itemProviders: itemProviders)
@@ -273,11 +274,16 @@ private final class ComposerTextView: UITextView {
       onPasteContext?(context)
       return
     }
-    let imageProviders = pasteboard.itemProviders.filter {
-      $0.canLoadObject(ofClass: UIImage.self)
+    let providers = pasteboard.itemProviders
+    // A file copied beside separate text items pastes the text, so the text is never dropped.
+    let pastesFiles = providers.allSatisfy {
+      $0.canLoadObject(ofClass: UIImage.self) || Self.pastedFileType(of: $0) != nil
     }
-    if !imageProviders.isEmpty {
-      loadImages(from: imageProviders)
+    let attachmentProviders = providers.filter {
+      $0.canLoadObject(ofClass: UIImage.self) || (pastesFiles && Self.pastedFileType(of: $0) != nil)
+    }
+    if !attachmentProviders.isEmpty {
+      loadAttachments(from: attachmentProviders)
       return
     }
 
@@ -346,16 +352,36 @@ private final class ComposerTextView: UITextView {
     replace(textRange, withText: "")
   }
 
-  func loadImages(from providers: [NSItemProvider]) {
+  func loadAttachments(from providers: [NSItemProvider]) {
     guard !providers.isEmpty else { return }
     let generation = imagePasteGeneration
     onPasteImagesPending?(providers.count)
     let group = DispatchGroup()
     let lock = NSLock()
     var images = [(data: Data, fileExtension: String)?](repeating: nil, count: providers.count)
+    var files = [String?](repeating: nil, count: providers.count)
 
     for (index, provider) in providers.enumerated() {
       group.enter()
+      if !provider.canLoadObject(ofClass: UIImage.self), let type = Self.pastedFileType(of: provider) {
+        let load = { (suggestedName: String?) in
+          _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
+            // The provider deletes its file when this handler returns.
+            let file = Self.copyTemporaryFile(url, suggestedName: suggestedName, type: type)
+            lock.lock()
+            files[index] = file
+            lock.unlock()
+            group.leave()
+          }
+        }
+        // Without a suggested name the loaded copy has a generic one, such as "PDF document.pdf".
+        if provider.suggestedName == nil, provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+          _ = provider.loadObject(ofClass: URL.self) { url, _ in load(url?.lastPathComponent) }
+        } else {
+          load(provider.suggestedName)
+        }
+        continue
+      }
       let store = { (image: (data: Data, fileExtension: String)?) in
         lock.lock()
         images[index] = image
@@ -379,15 +405,20 @@ private final class ComposerTextView: UITextView {
     }
 
     group.notify(queue: .main) { [weak self] in
+      let discardFiles = {
+        files.compactMap { $0.flatMap(URL.init(string:)) }.forEach { try? FileManager.default.removeItem(at: $0) }
+      }
       guard let self, self.imagePasteGeneration == generation else {
+        discardFiles()
         return
       }
       defer { self.onPasteImagesPending?(-providers.count) }
       guard !self.isReadOnly else {
+        discardFiles()
         return
       }
-      let urls = images.compactMap { $0 }.compactMap {
-        Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension)
+      let urls = zip(images, files).compactMap { image, file in
+        file ?? image.flatMap { Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension) }
       }
       if !urls.isEmpty {
         self.onPasteImages?(urls)
@@ -413,8 +444,38 @@ private final class ComposerTextView: UITextView {
     replaceDisplayRange(selectedRange)
   }
 
+  /// iOS shows an inline prediction by adding grey marked text after the caret. Compositions, such
+  /// as Japanese, use marked text too, but the user typed those, so they stay in the draft.
+  override func setAttributedMarkedText(_ markedText: NSAttributedString?, selectedRange: NSRange) {
+    isShowingInlinePrediction =
+      markedText.map {
+        $0.length > 0 && $0.attribute(.foregroundColor, at: 0, effectiveRange: nil) != nil
+      } == true && NSEqualRanges(selectedRange, NSRange(location: 0, length: 0))
+    super.setAttributedMarkedText(markedText, selectedRange: selectedRange)
+  }
+
+  override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+    isShowingInlinePrediction = false
+    super.setMarkedText(markedText, selectedRange: selectedRange)
+  }
+
+  private var inlinePredictionRange: NSRange? {
+    guard isShowingInlinePrediction, let marked = markedTextRange else { return nil }
+    return NSRange(
+      location: offset(from: beginningOfDocument, to: marked.start),
+      length: offset(from: marked.start, to: marked.end)
+    )
+  }
+
+  /// The draft: everything in the editor except an inline prediction the user has not accepted.
   func serializedText() -> String {
-    serializedText(in: NSRange(location: 0, length: attributedText.length))
+    let length = attributedText.length
+    guard let prediction = inlinePredictionRange else {
+      return serializedText(in: NSRange(location: 0, length: length))
+    }
+    let end = NSMaxRange(prediction)
+    return serializedText(in: NSRange(location: 0, length: prediction.location))
+      + serializedText(in: NSRange(location: end, length: length - end))
   }
 
   func serializedText(in range: NSRange) -> String {
@@ -462,6 +523,9 @@ private final class ComposerTextView: UITextView {
         sourceOffset += attributeRange.length
       }
     }
+    if let prediction = inlinePredictionRange, prediction.location < boundedOffset {
+      sourceOffset -= min(boundedOffset, NSMaxRange(prediction)) - prediction.location
+    }
     return sourceOffset
   }
 
@@ -482,20 +546,62 @@ private final class ComposerTextView: UITextView {
     return nil
   }
 
+  /// The type to load when a provider carries a document rather than rich text or a link.
+  private static func pastedFileType(of provider: NSItemProvider) -> UTType? {
+    let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
+    // A copied file can list its file URL as `public.url` too.
+    let hasFileURL = types.contains { $0.conforms(to: .fileURL) }
+    let isTextOrLink = types.contains { type in
+      [.text, .rtfd, .flatRTFD, .webArchive].contains { type.conforms(to: $0) } ||
+        (type.conforms(to: .url) && !hasFileURL)
+    }
+    guard !isTextOrLink else { return nil }
+    return types.first { $0.conforms(to: .data) && !$0.conforms(to: .url) }
+  }
+
+  /// JS reads the attachment's name back from `<uuid>-<name>`.
+  /// A failed load or copy still returns the URL, so JS reports the missing file by name.
+  private static func copyTemporaryFile(_ source: URL?, suggestedName: String?, type: UTType) -> String? {
+    let sourceExtension = source?.pathExtension ?? ""
+    let fileExtension = sourceExtension.isEmpty
+      ? type.preferredFilenameExtension ?? ""
+      : sourceExtension
+    var name = (suggestedName ?? source?.lastPathComponent ?? "file").replacingOccurrences(of: "/", with: "-")
+    if !fileExtension.isEmpty,
+       (name as NSString).pathExtension.lowercased() != fileExtension.lowercased() {
+      name += ".\(fileExtension)"
+    }
+    let prefix = "\(UUID().uuidString)-"
+    // Keep the tail, which has the extension, within the 255-byte filename limit.
+    while prefix.utf8.count + name.utf8.count > 255 {
+      name.removeFirst()
+    }
+    guard let destination = try? temporaryPasteDirectory().appendingPathComponent(prefix + name) else {
+      return nil
+    }
+    if let source, (try? FileManager.default.copyItem(at: source, to: destination)) != nil {
+      // Copies keep the source's date, which the stale-file sweep reads.
+      try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: destination.path)
+    }
+    return destination.absoluteString
+  }
+
+  private static func temporaryPasteDirectory() throws -> URL {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent(pastedImageDirectoryName, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    removeStaleTemporaryImages(in: directory)
+    return directory
+  }
+
   private static func writeTemporaryImage(_ image: UIImage) -> String? {
     image.pngData().flatMap { writeTemporaryImage($0, fileExtension: "png") }
   }
 
   private static func writeTemporaryImage(_ data: Data, fileExtension: String) -> String? {
-    let directory = FileManager.default.temporaryDirectory
-      .appendingPathComponent(pastedImageDirectoryName, isDirectory: true)
     do {
-      try FileManager.default.createDirectory(
-        at: directory,
-        withIntermediateDirectories: true
-      )
-      removeStaleTemporaryImages(in: directory)
-      let url = directory.appendingPathComponent("\(UUID().uuidString).\(fileExtension)")
+      let url = try temporaryPasteDirectory()
+        .appendingPathComponent("\(UUID().uuidString).\(fileExtension)")
       try data.write(to: url, options: .atomic)
       return url.absoluteString
     } catch {
@@ -1051,7 +1157,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     guard let imageProviders = droppedImageProviders(in: drop) else {
       return
     }
-    textView.loadImages(from: imageProviders)
+    textView.loadAttachments(from: imageProviders)
   }
 
   private func droppedImageProviders(in drop: UITextDropRequest) -> [NSItemProvider]? {
@@ -1451,8 +1557,11 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       // its current height can clip TextKit's laid-out line fragments.
       let fittedHeight = textView.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
         - textView.textContainerInset.top - textView.textContainerInset.bottom
-      measuredHeight = min(lineHeight * 4, fittedHeight)
-      width = fittedHeight <= lineHeight + 0.5
+      // Stacked marks (Thai tone over vowel) fit a few points past the fixed line height,
+      // so anything under 1.5 lines is one line, matching useCompactComposerEditor.
+      let isSingleLine = fittedHeight < lineHeight * 1.5
+      measuredHeight = isSingleLine ? lineHeight : min(lineHeight * 4, fittedHeight)
+      width = isSingleLine
         ? textView.layoutManager.usedRect(for: textView.textContainer).width
         : 0
     }

@@ -25,6 +25,7 @@ if (hostPlatform !== "darwin") {
   const root = NodeURL.fileURLToPath(new URL("../../../native/desktop-control/", import.meta.url));
   const sources = [
     "DesktopControl.swift",
+    "StopSignal.swift",
     "PointerEngine.swift",
     "CaptureEngine.swift",
     "CursorEngine.swift",

@@ -1,12 +1,14 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { createMemoryStorage } from "./lib/storage";
 import {
   hostRightPanel,
   isPreviewFileSurface,
   migratePersistedRightPanelState,
+  openPanelInPlace,
   pullRequestSurface,
   pullRequestSurfaceId,
   withPullRequestUrlHost,
@@ -14,6 +16,8 @@ import {
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
+  showPanelOnPage,
+  startPanelOpen,
   useRightPanelStore,
 } from "./rightPanelStore";
 
@@ -57,6 +61,88 @@ describe("rightPanelStore", () => {
     expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refB)?.id).toBe(
       "file:src/app.ts",
     );
+  });
+
+  it("shows a thread's page for what the user opens in its unseen panel, and only for that", () => {
+    const store = useRightPanelStore.getState();
+    const activeId = () =>
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id;
+    const startedOnThreadPage = startPanelOpen();
+    let shown = 0;
+    const stop = showPanelOnPage(refA, () => {
+      // The page reads the panel as it navigates, so the open is stored by now.
+      expect(activeId()).toBeDefined();
+      shown += 1;
+    });
+
+    store.openThread(refA, ThreadId.make("subagent"));
+    expect(shown).toBe(1);
+    // Asking for the tab that is already active still has to show it.
+    store.openThread(refA, ThreadId.make("subagent"));
+    expect(shown).toBe(2);
+    startPanelOpen()(() => store.openFile(refA, "src/late.ts"));
+    expect(shown).toBe(3);
+
+    store.openFile(refB, "src/other-thread.ts");
+    store.closeSurface(refA, "file:src/late.ts");
+    openPanelInPlace(() => store.openFile(refA, "src/reopened.ts"));
+    startedOnThreadPage(() => store.openFile(refA, "src/slow.ts"));
+    expect(activeId()).toBe("file:src/slow.ts");
+    expect(shown).toBe(3);
+
+    stop();
+    store.openFile(refA, "src/after.ts");
+    expect(shown).toBe(3);
+  });
+
+  it("keeps the panels another browser tab saved, closed or removed after this tab loaded", async () => {
+    const localStorage = createMemoryStorage();
+    vi.stubGlobal("window", { localStorage });
+    const openTab = async () => {
+      vi.resetModules();
+      return (await import("./rightPanelStore")).useRightPanelStore;
+    };
+    const refC = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-C"));
+    const saved = async () =>
+      Object.fromEntries(
+        Object.entries((await openTab()).getState().byThreadKey).map(([key, thread]) => [
+          key.slice("env-1:".length),
+          thread.surfaces.map((surface) => surface.id),
+        ]),
+      );
+    try {
+      (await openTab()).getState().openFile(refC, "src/shared.ts");
+      const first = await openTab();
+      const second = await openTab();
+
+      first.getState().openFile(refA, "src/a.ts");
+      first.getState().closeSurface(refC, "file:src/shared.ts");
+      second.getState().open(refB, "files");
+      expect(await saved()).toEqual({
+        "thread-A": ["file:src/a.ts"],
+        "thread-B": ["files"],
+      });
+
+      // Both tabs on one thread: the last change wins.
+      second.getState().open(refC, "diff");
+      expect((await saved())["thread-C"]).toEqual(["file:src/shared.ts", "diff"]);
+
+      using _failedRead = vi.spyOn(localStorage, "getItem").mockImplementationOnce(() => {
+        throw new Error("Storage temporarily unavailable");
+      });
+      second.getState().open(refB, "diff");
+      expect((await saved())["thread-B"]).toEqual(["files"]);
+
+      // Only the first tab ever held thread A's panel.
+      second.getState().removeThread(refA);
+      first.getState().open(refC, "files");
+      const after = await saved();
+      expect(after).not.toHaveProperty("thread-A");
+      expect(after["thread-B"]).toEqual(["files", "diff"]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 
   it("records single and bulk tab closes, newest first", () => {
@@ -518,6 +604,100 @@ describe("rightPanelStore", () => {
     const merged = selectThreadRightPanelState(both.byThreadKey, refA);
     expect(merged.surfaces).toEqual([{ ...hosted, detailTab: "code" }]);
     expect(merged.activeSurfaceId).toBe(hosted.id);
+  });
+
+  it("adds a Studio tab each time, and shows an open one by id", () => {
+    const store = useRightPanelStore.getState();
+    const first = store.openStudio(refA);
+    const second = store.openStudio(refA);
+    expect(first).toMatch(/^studio:.+/);
+    expect(second).not.toBe(first);
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel().surfaces).toEqual([
+      { id: first, kind: "studio" },
+      { id: second, kind: "studio" },
+    ]);
+    expect(panel().activeSurfaceId).toBe(second);
+    expect(store.openStudio(refA, first)).toBe(first);
+    expect(panel().surfaces).toHaveLength(2);
+    expect(panel().activeSurfaceId).toBe(first);
+  });
+
+  it("shares a Studio tab with another thread until either side stops it", () => {
+    const store = useRightPanelStore.getState();
+    const id = store.openStudio(refA);
+    const panel = (ref: typeof refA) =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
+    store.shareStudio(refA, id, refB);
+    expect(panel(refB).surfaces).toEqual([{ id, kind: "studio", owner: "env-1:thread-A" }]);
+    // Showing it in the other thread keeps the copy's owner.
+    expect(store.openStudio(refB, id)).toBe(id);
+    expect(panel(refB).surfaces).toEqual([{ id, kind: "studio", owner: "env-1:thread-A" }]);
+    store.unshareStudio(refA, id, refB);
+    expect(panel(refB).surfaces).toEqual([]);
+    expect(panel(refA).surfaces).toEqual([{ id, kind: "studio" }]);
+
+    // The owner closing the tab takes the copy with it.
+    store.shareStudio(refA, id, refB);
+    store.closeSurface(refA, id);
+    expect(panel(refB).surfaces).toEqual([]);
+    // Only the owner shares its own tab.
+    store.shareStudio(refA, id, refB);
+    expect(panel(refB).surfaces).toEqual([]);
+  });
+
+  it("restores shared Studio copies only while their owner still holds the tab", () => {
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "studio:a",
+          surfaces: [{ id: "studio:a", kind: "studio" }],
+        },
+        "env-1:thread-B": {
+          isOpen: true,
+          activeSurfaceId: "studio:gone",
+          surfaces: [
+            { id: "studio:a", kind: "studio", owner: "env-1:thread-A" },
+            { id: "studio:gone", kind: "studio", owner: "env-1:thread-A" },
+            { id: "studio:mine", kind: "studio", owner: "env-1:thread-B" },
+          ],
+        },
+      },
+    });
+    const panel = selectThreadRightPanelState(migrated.byThreadKey, refB);
+    expect(panel.surfaces).toEqual([
+      { id: "studio:a", kind: "studio", owner: "env-1:thread-A" },
+      { id: "studio:mine", kind: "studio" },
+    ]);
+    // As when a tab closes, its neighbor is selected.
+    expect(panel.activeSurfaceId).toBe("studio:mine");
+  });
+
+  it("gives the single Studio tab of earlier builds an id of its own", () => {
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "studio",
+          surfaces: [
+            { id: "diff", kind: "diff" },
+            { id: "studio", kind: "studio" },
+            { id: "studio:kept", kind: "studio" },
+            { id: "studio:", kind: "studio" },
+            { id: "other", kind: "studio" },
+          ],
+        },
+      },
+    });
+    const panel = selectThreadRightPanelState(migrated.byThreadKey, refA);
+    const [diff, renamed, kept, ...rest] = panel.surfaces;
+    expect(diff).toEqual({ id: "diff", kind: "diff" });
+    expect(renamed).toEqual({ id: "studio:env-1:thread-A", kind: "studio" });
+    expect(kept).toEqual({ id: "studio:kept", kind: "studio" });
+    expect(rest).toEqual([]);
+    expect(panel.activeSurfaceId).toBe(renamed?.id);
   });
 
   it("keeps side chat tabs saved before they became thread surfaces", () => {

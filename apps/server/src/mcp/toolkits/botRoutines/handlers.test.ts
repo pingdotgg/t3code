@@ -1,25 +1,23 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
+import { type Bot, type BotAsker } from "@t3tools/contracts/bots";
 import {
-  type Bot,
-  type BotAsker,
   BotId,
-  type BotRoutineProposal,
-  BrowserProfileId,
   EnvironmentId,
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2ThreadShell,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
-  type ScheduledTask,
   ScheduledTaskId,
-  TeamRelayError,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { type BotRoutineProposal } from "@t3tools/contracts/botRoutineProposals";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";

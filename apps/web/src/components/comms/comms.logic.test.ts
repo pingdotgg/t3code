@@ -1,4 +1,4 @@
-import type { TeamRelayOrgRole, TeamRelayStatus } from "@t3tools/contracts";
+import type { TeamRelayOrgRole, TeamRelayStatus } from "@t3tools/contracts/teamRelay";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

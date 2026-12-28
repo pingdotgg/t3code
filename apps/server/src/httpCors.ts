@@ -1,5 +1,5 @@
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
 import { LEGACY_INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
+import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
 
 export const browserApiCorsAllowedMethods = ["GET", "POST", "OPTIONS"] as const;
 export const browserApiCorsAllowedHeaders = [
@@ -15,7 +15,7 @@ export const browserApiCorsAllowedHeaders = [
   "range",
   ORCHESTRATION_PROTOCOL_HEADER,
 ] as const;
-export const browserApiCorsExposedHeaders = ["etag", "content-range"] as const;
+export const browserApiCorsExposedHeaders = ["etag", "content-range", "content-encoding"] as const;
 
 export const DESKTOP_RENDERER_ORIGINS = [
   `${LEGACY_INSTALL_IDENTITY.urlScheme}://app`,

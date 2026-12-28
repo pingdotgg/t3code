@@ -5,7 +5,7 @@ import {
   DEFAULT_BOT_ALLOW_GLOBS,
   DEFAULT_BOT_CONFIGURE_TRUHUB,
   DEFAULT_BOT_OWNER_GATEWAY,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
 
 import {
   botBuiltInTools,

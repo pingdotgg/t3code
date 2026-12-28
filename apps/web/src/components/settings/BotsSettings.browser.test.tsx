@@ -1,20 +1,12 @@
-import {
-  BOT_SHARED_ALLOW_GLOBS,
-  BotError,
-  BotId,
-  DEFAULT_UNIFIED_SETTINGS,
-  EnvironmentId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-  type Bot,
-  type BotSecretRequest,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { BOT_SHARED_ALLOW_GLOBS, BotError, type Bot } from "@t3tools/contracts/bots";
+import { BotId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type BotSecretRequest } from "@t3tools/contracts/botLifecycle";
+import { type ServerProvider } from "@t3tools/contracts/server";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Cause from "effect/Cause";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

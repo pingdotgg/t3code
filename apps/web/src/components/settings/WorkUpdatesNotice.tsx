@@ -1,4 +1,4 @@
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import type { ReactNode } from "react";

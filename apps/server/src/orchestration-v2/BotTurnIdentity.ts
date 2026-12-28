@@ -1,10 +1,6 @@
-import {
-  BOT_T3_CHANNEL,
-  type BotAsker,
-  type BotKind,
-  type MessageId,
-  type TeamRelayOrgRole,
-} from "@t3tools/contracts";
+import { BOT_T3_CHANNEL, type BotAsker, type BotKind } from "@t3tools/contracts/bots";
+import { type MessageId } from "@t3tools/contracts/baseSchemas";
+import { type TeamRelayOrgRole } from "@t3tools/contracts/teamRelay";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

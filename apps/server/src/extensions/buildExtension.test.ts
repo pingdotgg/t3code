@@ -1,11 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  installedExtension,
-  clientRpcRequiredScopes,
-  WsRpcGroup,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { installedExtension } from "@t3tools/contracts/extension";
+import { clientRpcRequiredScopes } from "@t3tools/contracts/clientRpcPermissions";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
 
 import { requiredScopeForRpcMethod } from "../auth/RpcAuthorization.ts";
 

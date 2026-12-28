@@ -1,3 +1,4 @@
+import { installedExtension } from "@t3tools/contracts/extension";
 import type {
   ServerTraceDiagnosticsErrorKind,
   ServerTraceDiagnosticsFailureSummary,
@@ -6,8 +7,7 @@ import type {
   ServerTraceDiagnosticsResult,
   ServerTraceDiagnosticsSpanOccurrence,
   ServerTraceDiagnosticsSpanSummary,
-} from "@t3tools/contracts";
-import { WsRpcGroup, installedExtension } from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -19,6 +19,8 @@ import * as Result from "effect/Result";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+
+import { STREAMING_RPC_METHODS } from "../observability/RpcInstrumentation.ts";
 
 interface TraceEventLike {
   readonly name?: unknown;
@@ -64,12 +66,6 @@ const DEFAULT_SLOW_SPAN_THRESHOLD_MS = 1_000;
 const TOP_LIMIT = 10;
 const RECENT_LIMIT = 20;
 
-const STREAMING_RPC_METHODS: ReadonlySet<string> = new Set(
-  [...WsRpcGroup.requests.values()]
-    .filter((rpc) => RpcSchema.isStreamSchema(rpc.successSchema))
-    .map((rpc) => rpc._tag),
-);
-
 /** Built-in streams, and a runtime add-on's, which installs after `WsRpcGroup` was built. */
 export const isStreamingRpcMethod = (method: string): boolean => {
   if (STREAMING_RPC_METHODS.has(method)) return true;
@@ -78,7 +74,6 @@ export const isStreamingRpcMethod = (method: string): boolean => {
     | undefined;
   return rpc !== undefined && RpcSchema.isStreamSchema(rpc.successSchema);
 };
-
 export function toRotatedTracePaths(
   traceFilePath: string,
   maxFiles: number,

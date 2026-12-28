@@ -66,6 +66,8 @@ export const DesktopObserveResult = Schema.Struct({
   monotonicSeconds: Schema.optional(Schema.Number),
   /** Tandem memory, when this is the turn's first desktop call. */
   memory: Schema.optional(Schema.String),
+  /** How to work for the Tandem pill, on a pill thread's first desktop call of each turn. */
+  tandemRules: Schema.optional(Schema.String),
   screenshot: Schema.Struct({
     mimeType: Schema.Literal("image/jpeg"),
     data: Schema.String,
@@ -101,6 +103,8 @@ export const DesktopActResult = Schema.Struct({
   stopped: Schema.optional(Schema.String),
   /** Tandem memory, when this is the turn's first desktop call. */
   memory: Schema.optional(Schema.String),
+  /** How to work for the Tandem pill, on a pill thread's first desktop call of each turn. */
+  tandemRules: Schema.optional(Schema.String),
 });
 export type DesktopActResult = typeof DesktopActResult.Type;
 
@@ -240,3 +244,6 @@ export type DesktopRememberResult = typeof DesktopRememberResult.Type;
  * these, and a run that carries one is acting on the user's words.
  */
 export const TANDEM_MESSAGE_ID_PREFIX = "desktop-pill:";
+
+/** Ids of unfinished real-time voice drafts; outward forwarding waits until a non-draft final arrives. */
+export const TANDEM_DRAFT_MESSAGE_ID_PREFIX = `${TANDEM_MESSAGE_ID_PREFIX}draft:`;

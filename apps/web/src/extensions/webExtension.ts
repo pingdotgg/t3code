@@ -3,7 +3,7 @@
  * `webExtension()` or `useWebExtension()`, never a copy, so a late mode appears without a restart.
  * `@t3tools/extension/web` is the no-op default unless the build named an extension.
  */
-import { installedExtension, isBuildExtension } from "@t3tools/contracts";
+import { installedExtension, isBuildExtension } from "@t3tools/contracts/extension";
 import { registerWebExtension } from "@t3tools/extension/web";
 import { extensionRoutePrefix } from "@t3tools/extension-api";
 import { useSyncExternalStore } from "react";

@@ -1,12 +1,7 @@
 // People's threads, delegated children and workflow threads move to the next provider when theirs
 // hits a limit, and back once it resets. Bots do the same in BotService with their own lists.
-import {
-  CommandId,
-  MessageId,
-  type OrchestrationV2DomainEvent,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

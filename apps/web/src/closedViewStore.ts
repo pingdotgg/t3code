@@ -1,11 +1,9 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  ChatFileAttachment,
-  INCOGNITO_BROWSER_PROFILE_ID,
-  PreviewSessionSnapshot,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
 import * as Hex from "effect/encoding/Hex";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -19,7 +17,7 @@ import {
 } from "./components/split/paneTargets";
 import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
 import { createMemoryStorage, resolveStorage } from "./lib/storage";
-import { decodeThreadSurface, type RightPanelSurface } from "./rightPanelStore";
+import { decodeThreadSurface, isStudioSurfaceId, type RightPanelSurface } from "./rightPanelStore";
 
 let closedViewIdCounter = 0;
 function nextClosedViewId(): string {
@@ -113,6 +111,8 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
     case "pull-requests":
     case "subagents":
       return surface.id === surface.kind;
+    case "studio":
+      return isStudioSurfaceId(surface.id);
     case "preview":
       return surface.resourceId === null || typeof surface.resourceId === "string";
     case "file":
@@ -215,7 +215,7 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
           return createMemoryStorage();
         }
       }),
-      version: 4,
+      version: 5,
       migrate: (persisted) => {
         const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
           ?.entries;

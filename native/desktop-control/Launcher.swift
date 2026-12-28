@@ -8,6 +8,7 @@ import Accelerate
 import AppKit
 import AVFoundation
 import Carbon.HIToolbox
+import CoreMedia
 import Speech
 
 // Tandem's mark (apps/web/public/truly-free-mark.svg), used for the menu bar icon.
@@ -585,6 +586,13 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }()
   private let shadowView = GlassShadowView()
 
+  /// Just below the pill's left end, in global top-left points: where a reply in words hangs.
+  var replyAnchor: CGPoint {
+    let frame = panel.frame
+    let primaryHeight = NSScreen.screens.first?.frame.height ?? frame.maxY
+    return CGPoint(x: frame.minX + 4, y: primaryHeight - frame.minY - 6)
+  }
+
   private lazy var panel: KeyPanel = {
     let panel = KeyPanel(
       contentRect: NSRect(x: 0, y: 0, width: 240, height: Self.compactHeight),
@@ -643,10 +651,15 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private let listener = Listener()
   private(set) var listening = false
   private var endpointer = VoiceEndpointer(careful: false)
+  private var realtimeActive = false
+  private var realtimeEndpointer = RealtimeVoiceEndpointer()
+  private var unacked: [String: (payload: [String: Any], sentAt: TimeInterval, attempts: Int)] = [:]
   private var endpointTimer: Timer?
   private var toldStillTalking: TimeInterval = 0
   /// The server's "Wait for finished sentences" setting; it applies from the next time listening starts.
   var carefulVoice = false
+  /// The server's "Real-time voice (experimental)" setting; applies from the next time listening starts.
+  var realtimeVoice = false
   private var heardText = ""
   private var previousApp: NSRunningApplication?
   private var lastBackgroundCursor: NSCursor?
@@ -867,7 +880,9 @@ final class Launcher: NSObject, NSTextViewDelegate {
     blossom.setState(voice: listening, thinking: false, speech: 0)
     guard panel.isVisible else { return }
     layout()
-    if !composing && !listening && answer.isEmpty { fadeOut(after: 2.5) }
+    // An answer in the pill's line needs time to be read; a bare "Done" does not.
+    let answered = !["Done", "Stopped", "Failed", ""].contains(word)
+    if !composing && !listening && answer.isEmpty { fadeOut(after: answered ? 10 : 2.5) }
   }
 
   func problem(_ text: String) {
@@ -941,7 +956,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let big = composing
     let done = !working && status == "Done"
     let stopped = !working && status == "Stopped"
-    let shownStatus = listening && !composing && heardText.isEmpty ? "Listening…" : listening ? heardText : status
+    // While listening, the pill still shows what it is working on or its answer until new words arrive.
+    let saysSomething = !status.isEmpty && !done && !stopped
+    let shownStatus =
+      listening && !composing && heardText.isEmpty
+      ? (saysSomething ? status : "Listening…") : listening ? heardText : status
     let font = big ? Self.composerFont : Self.font
     func width(_ text: String) -> CGFloat {
       text.isEmpty ? 0 : ceil((text as NSString).size(withAttributes: [.font: font]).width) + 8
@@ -1128,7 +1147,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private func submit() {
     let text = editor.string.trimmingCharacters(in: .whitespacesAndNewlines)
     // Return with nothing typed sends what has been said so far, without waiting for a pause.
-    if text.isEmpty, listening, endpointer.careful {
+    if text.isEmpty, listening, (endpointer.careful || realtimeActive) {
       flushHeard()
       return
     }
@@ -1149,15 +1168,65 @@ final class Launcher: NSObject, NSTextViewDelegate {
     layout()
   }
 
-  private func sendPrompt(_ text: String, revises: Bool = false) {
+  private func sendPrompt(_ text: String, revises: Bool = false, voice: (start: TimeInterval, end: TimeInterval)? = nil) {
     failed = false
-    if session.busy { stopSignal.set("steer") }
+    var event: [String: Any] = [
+      "event": "prompt",
+      "text": text,
+      "generation": stopSignal.request(),
+      "sentAt": ProcessInfo.processInfo.systemUptime,
+    ]
+    if revises { event["revises"] = true }
+    if let voice {
+      event["voiceStart"] = voice.start
+      event["voiceEnd"] = voice.end
+    }
     clearAnswer()
-    reply(revises ? ["event": "prompt", "text": text, "revises": true] : ["event": "prompt", "text": text])
+    reply(event)
     working = true
     status = "Sending"
     blossom.setState(voice: listening, thinking: true, speech: 0)
     present(anchorAgain: false)
+  }
+
+  private func sendUtterance(_ utterance: RealtimeVoiceEndpointer.Utterance) {
+    failed = false
+    let now = ProcessInfo.processInfo.systemUptime
+    var event: [String: Any] = [
+      "event": "utterance",
+      "id": utterance.id,
+      "rev": utterance.rev,
+      "final": utterance.final,
+      "continuation": utterance.continuation,
+      "text": utterance.text,
+      "generation": stopSignal.request(interrupt: !utterance.continuation),
+      "sentAt": now,
+    ]
+    if let start = utterance.voiceStart { event["voiceStart"] = start }
+    if let end = utterance.voiceEnd { event["voiceEnd"] = end }
+    unacked["\(utterance.id):\(utterance.rev)"] = (event, now, 1)
+    if !utterance.continuation { clearAnswer() }
+    reply(event)
+    working = true
+    status = "Listening"
+    blossom.setState(voice: listening, thinking: true, speech: 0)
+    present(anchorAgain: false)
+  }
+
+  func acked(id: String, rev: Int) {
+    unacked.removeValue(forKey: "\(id):\(rev)")
+  }
+
+  private func resendUnacked(at now: TimeInterval) {
+    for (key, entry) in unacked {
+      guard now - entry.sentAt >= 2.0 else { continue }
+      if entry.attempts >= 4 {
+        unacked.removeValue(forKey: key)
+        continue
+      }
+      unacked[key] = (entry.payload, now, entry.attempts + 1)
+      reply(entry.payload)
+    }
   }
 
   // MARK: Answering
@@ -1206,8 +1275,10 @@ final class Launcher: NSObject, NSTextViewDelegate {
       stopListening()
     } else {
       listening = true
+      realtimeActive = realtimeVoice
       endpointer = VoiceEndpointer(careful: carefulVoice)
-      heardText = ""
+      realtimeEndpointer = RealtimeVoiceEndpointer()
+      heardText = realtimeActive ? "Listening" : ""
       VoiceSounds.shared.playStart()
       blossom.setState(voice: true, thinking: working, speech: 0)
       present(anchorAgain: !panel.isVisible)
@@ -1215,13 +1286,19 @@ final class Launcher: NSObject, NSTextViewDelegate {
         self?.endpoint()
       }
       listener.start(
-        fast: endpointer.careful,
+        fast: realtimeActive || endpointer.careful,
         onLevel: { [weak self] level in
           DispatchQueue.main.async {
-            self?.endpointer.level(Double(level), at: ProcessInfo.processInfo.systemUptime)
-            if Double(level) >= VoiceEndpointer.speakingLevel { self?.stillTalking() }
-            self?.meter.level(level)
-            self?.blossom.setState(voice: true, thinking: self?.working ?? false, speech: Float(level))
+            guard let self else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            if self.realtimeActive {
+              self.realtimeEndpointer.level(Double(level), at: now)
+            } else {
+              self.endpointer.level(Double(level), at: now)
+              if Double(level) >= VoiceEndpointer.speakingLevel { self.stillTalking() }
+            }
+            self.meter.level(level)
+            self.blossom.setState(voice: true, thinking: self.working, speech: Float(level))
           }
         },
         onText: { [weak self] text, final in DispatchQueue.main.async { self?.heard(text, final: final) } },
@@ -1252,14 +1329,19 @@ final class Launcher: NSObject, NSTextViewDelegate {
   /// Tells the server the user is mid-request, so an agent waiting for the rest doesn't ask yet.
   private func stillTalking() {
     let now = ProcessInfo.processInfo.systemUptime
-    guard endpointer.careful, now - toldStillTalking >= 1 else { return }
+    guard !realtimeActive, endpointer.careful, now - toldStillTalking >= 1 else { return }
     toldStillTalking = now
     reply(["event": "heard"])
   }
 
   private func heard(_ text: String, final: Bool) {
     guard listening else { return }
-    endpointer.heard(text, final: final, at: ProcessInfo.processInfo.systemUptime)
+    let now = ProcessInfo.processInfo.systemUptime
+    if realtimeActive {
+      realtimeEndpointer.heard(text, final: final, at: now)
+      return
+    }
+    endpointer.heard(text, final: final, at: now)
     stillTalking()
     let shown = endpointer.shown
     if !shown.isEmpty {
@@ -1269,7 +1351,23 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }
 
   private func endpoint() {
-    if let action = endpointer.tick(at: ProcessInfo.processInfo.systemUptime) { perform(action) }
+    let now = ProcessInfo.processInfo.systemUptime
+    if realtimeActive {
+      resendUnacked(at: now)
+      if let action = realtimeEndpointer.tick(at: now) { performRealtime(action) }
+      return
+    }
+    if let action = endpointer.tick(at: now) { perform(action) }
+  }
+
+  private func performRealtime(_ action: RealtimeVoiceEndpointer.Action) {
+    switch action {
+    case .finalize:
+      listener.finalize()
+    case .send(let utterance):
+      if utterance.final { history.record(utterance.text) }
+      sendUtterance(utterance)
+    }
   }
 
   private func perform(_ action: VoiceEndpointer.Action) {
@@ -1279,12 +1377,17 @@ final class Launcher: NSObject, NSTextViewDelegate {
     case .send(let text, let revises):
       if endpointer.careful { heardText = "" }
       history.record(text)
-      sendPrompt(text, revises: revises)
+      sendPrompt(text, revises: revises, voice: endpointer.sentVoice)
     }
   }
 
   private func flushHeard() {
-    if let action = endpointer.flush(at: ProcessInfo.processInfo.systemUptime) { perform(action) }
+    let now = ProcessInfo.processInfo.systemUptime
+    if realtimeActive {
+      if let action = realtimeEndpointer.flush(at: now) { performRealtime(action) }
+      return
+    }
+    if let action = endpointer.flush(at: now) { perform(action) }
   }
 
   // MARK: Placement (Top-Rail 3-Anchor Spring Snap + Free Drag)
@@ -1486,12 +1589,19 @@ final class Listener {
   private var analyzer: SpeechAnalyzer?
   private var task: Task<Void, Never>?
   private let envelope = SpeechEnvelope()
+  private let sampleLock = NSLock()
+  private var fedSamples: Int64 = 0
+  private var sampleRate: Double = 0
 
   func start(
     fast: Bool, onLevel: @escaping (CGFloat) -> Void, onText: @escaping (String, Bool) -> Void,
     onFailure: @escaping (String) -> Void
   ) {
     stop()
+    sampleLock.withLock {
+      fedSamples = 0
+      sampleRate = 0
+    }
     task = Task { [weak self] in
       do {
         guard SpeechTranscriber.isAvailable else { throw ListenFailure("Speech recognition isn't available") }
@@ -1533,7 +1643,17 @@ final class Listener {
             status.pointee = .haveData
             return buffer
           }
-          if error == nil, out.frameLength > 0 { continuation.yield(AnalyzerInput(buffer: out)) }
+          if error == nil, out.frameLength > 0 {
+            let startSample: Int64 =
+              self?.sampleLock.withLock {
+                let s = self?.fedSamples ?? 0
+                self?.fedSamples = s + Int64(out.frameLength)
+                self?.sampleRate = format.sampleRate
+                return s
+              } ?? 0
+            let startTime = CMTime(value: startSample, timescale: CMTimeScale(format.sampleRate))
+            continuation.yield(AnalyzerInput(buffer: out, bufferStartTime: startTime))
+          }
         }
         engine.prepare()
         try engine.start()
@@ -1553,10 +1673,15 @@ final class Listener {
     }
   }
 
-  /// Makes the volatile text heard so far final, so a pause can end the request without sending guesses.
+  /// Makes the volatile text heard so far final through the last audio sample fed to the analyzer.
   func finalize() {
     guard let analyzer else { return }
-    Task { try? await analyzer.finalize(through: nil) }
+    let through: CMTime? = sampleLock.withLock {
+      fedSamples > 0 && sampleRate > 0
+        ? CMTime(value: fedSamples, timescale: CMTimeScale(sampleRate))
+        : nil
+    }
+    Task { try? await analyzer.finalize(through: through) }
   }
 
   func stop() {

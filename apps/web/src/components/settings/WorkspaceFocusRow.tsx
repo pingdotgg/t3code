@@ -1,4 +1,4 @@
-import type { WorkspaceProfile } from "@t3tools/contracts";
+import type { WorkspaceProfile } from "@t3tools/contracts/workspaceProfile";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 

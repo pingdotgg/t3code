@@ -1,5 +1,6 @@
 package expo.modules.t3nativecontrols
 
+import android.app.UiModeManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -16,8 +17,11 @@ import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -28,14 +32,9 @@ class T3NativeControlsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
 
-    // React Native sets this once, at launch, from the system theme rather than the app's.
-    AsyncFunction("setNavigationBarStyle") { light: Boolean ->
-      // Below Android 10, React Native paints the navigation bar color itself.
-      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@AsyncFunction
-      val window = appContext.currentActivity?.window ?: return@AsyncFunction
-      val controller = WindowCompat.getInsetsController(window, window.decorView)
-      controller.isAppearanceLightNavigationBars = light
-    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("setApplicationNightMode", ::setApplicationNightMode)
+
+    AsyncFunction("setNavigationBarStyle", ::setNavigationBarStyle).runOnQueue(Queues.MAIN)
 
     Function("is24HourFormat") {
       val context = appContext.reactContext ?: error("The app is not active.")
@@ -46,11 +45,13 @@ class T3NativeControlsModule : Module() {
 
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
-    AsyncFunction("dpopKeyMatches") { privateKey: ByteArray, publicKey: ByteArray ->
-      T3DpopKeys.matches(privateKey, publicKey)
-    }
+    AsyncFunction("dpopKeyMatches", T3DpopKeys::matches)
 
     AsyncFunction("signDpop") { key: ByteArray, input: ByteArray -> T3DpopKeys.sign(key, input) }
+
+    AsyncFunction("compressText", ::compressText)
+
+    AsyncFunction("decompressText", ::decompressText)
 
     AsyncFunction("openFile") { uri: String, mimeType: String, promise: Promise ->
       check(filePreviewPromise == null) { "A document viewer is already open." }
@@ -124,6 +125,35 @@ class T3NativeControlsModule : Module() {
         ?.writeText(scene)
     }
   }
+
+  private fun setApplicationNightMode(mode: String) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    val manager = appContext.reactContext?.getSystemService(UiModeManager::class.java) ?: return
+    val nightMode = when (mode) {
+      "dark" -> UiModeManager.MODE_NIGHT_YES
+      "light" -> UiModeManager.MODE_NIGHT_NO
+      else -> UiModeManager.MODE_NIGHT_AUTO
+    }
+    manager.setApplicationNightMode(nightMode)
+  }
+
+  // React Native sets this once, at launch, from the system theme rather than the app's.
+  private fun setNavigationBarStyle(light: Boolean) {
+    // Below Android 10, React Native paints the navigation bar color itself.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    val window = appContext.currentActivity?.window ?: return
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    controller.isAppearanceLightNavigationBars = light
+  }
+
+  private fun compressText(text: String): ByteArray {
+    val data = ByteArrayOutputStream()
+    GZIPOutputStream(data).use { it.write(text.toByteArray()) }
+    return data.toByteArray()
+  }
+
+  private fun decompressText(data: ByteArray): String =
+    GZIPInputStream(data.inputStream()).bufferedReader().use { it.readText() }
 
   // Clears a consumed cold-start navigation intent so an in-process JS reload
   // (such as an expo-updates background restart) or activity recreation cannot reopen the same thread.

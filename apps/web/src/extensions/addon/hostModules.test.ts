@@ -1,4 +1,4 @@
-import { addonHostSpecifiers } from "@t3tools/contracts";
+import { addonHostSpecifiers } from "@t3tools/contracts/addon";
 import { describe, expect, it } from "vite-plus/test";
 
 import { WEB_HOST_MODULES } from "./hostModules";

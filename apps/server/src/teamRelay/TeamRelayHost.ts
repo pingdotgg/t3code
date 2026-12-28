@@ -16,22 +16,21 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, randomBytes } from "@noble/hashes/utils";
+import { CommandId, MessageId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  MessageId,
-  RuntimeRequestId,
   TeamRelayError,
   TeamRelayIdentity,
   TeamRelayOrgSettings,
-  TeamRelayThreadActivity,
-  ThreadId,
-  type BotWriteWindowChoice,
-  type OrchestrationV2StoredEvent,
-  type TeamRelayThreadShareAction,
   type TeamRelayThreadShareLevel,
+} from "@t3tools/contracts/teamRelay";
+import {
+  TeamRelayThreadActivity,
+  type TeamRelayThreadShareAction,
   type TeamRelayPeopleCandidates,
   type TeamRelayThreadSharing,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
+import { type BotWriteWindowChoice } from "@t3tools/contracts/bots";
+import { type OrchestrationV2StoredEvent } from "@t3tools/contracts/orchestrationV2";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";

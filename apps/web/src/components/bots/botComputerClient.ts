@@ -4,7 +4,7 @@ import {
   BotComputerStatusResponse,
   type BotComputerAction,
   type BotComputerControlRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/botComputers";
 import * as Schema from "effect/Schema";
 
 /**

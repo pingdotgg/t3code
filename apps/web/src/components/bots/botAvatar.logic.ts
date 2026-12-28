@@ -1,4 +1,4 @@
-import { BOT_AVATAR_IDS, BotAvatarColor, type BotAvatarId } from "@t3tools/contracts";
+import { BOT_AVATAR_IDS, BotAvatarColor, type BotAvatarId } from "@t3tools/contracts/bots";
 import { msg } from "gt-react";
 
 import * as Art from "./BotCharacterArt";

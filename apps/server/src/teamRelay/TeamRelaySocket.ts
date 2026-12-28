@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
-import { TeamRelayError } from "@t3tools/contracts";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 
 export interface RelayWire {
   readonly send: (message: ReadonlyArray<unknown>) => Effect.Effect<void, TeamRelayError>;

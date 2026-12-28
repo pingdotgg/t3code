@@ -1,6 +1,14 @@
-import { createFileRoute, redirect, useLocation, useNavigate } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  redirect,
+  useCanGoBack,
+  useLocation,
+  useNavigate,
+  useRouter,
+} from "@tanstack/react-router";
 import { useState } from "react";
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 
@@ -34,6 +42,9 @@ export const Route = createFileRoute("/welcome")({
 
 function WelcomeRouteView() {
   const navigate = useNavigate();
+  const router = useRouter();
+  // False after a browser sign-in returns here: the entry before it is the sign-in site.
+  const canGoBack = useCanGoBack();
   const hash = useLocation({ select: (location) => location.hash });
   const { setup: setupInstanceId } = Route.useSearch();
   const reviewProjects = hash.startsWith("projects:");
@@ -77,7 +88,9 @@ function WelcomeRouteView() {
           onCancel={
             reviewProjects
               ? () => void navigate({ to: "/settings/projects", replace: true })
-              : undefined
+              : resumeAgents && canGoBack
+                ? () => router.history.back()
+                : undefined
           }
           onDone={async (projectRef) => {
             setDismissed(true);

@@ -1,4 +1,5 @@
-import type { ModelSelection, OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts/orchestrationV2";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { msg, mSource } from "gt-react";

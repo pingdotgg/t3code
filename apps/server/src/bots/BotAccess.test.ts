@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { BotAccess, BotAsker } from "@t3tools/contracts";
+import type { BotAccess, BotAsker } from "@t3tools/contracts/bots";
 
 import { asksEveryWrite, decideBotAccess, mayOpenWriteWindow } from "./BotAccess.ts";
 import { AUTOMATED_OWNER_ASKER, BOT_CHANNEL, T3_OWNER_ASKER } from "./BotThreads.ts";

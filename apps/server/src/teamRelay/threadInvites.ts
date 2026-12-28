@@ -7,8 +7,8 @@ import {
   teamRelayShareLevelRank,
   type TeamRelayThreadInviteOutcome,
   type TeamRelayThreadInviteScope,
-  type TeamRelayThreadShareLevel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
+import { type TeamRelayThreadShareLevel } from "@t3tools/contracts/teamRelay";
 import {
   nip44ConversationKey,
   nip44Decrypt,

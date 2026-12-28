@@ -5,10 +5,12 @@
 import {
   TEAM_RELAY_STATUS_TEXT_MAX,
   type TeamRelayPersonStatus,
+} from "@t3tools/contracts/teamRelayPeople";
+import {
   type TeamRelayPresenceStatus,
   type TeamRelayReadCursor,
   type TeamRelayReadReceipt,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 
 import { KIND, tagValue, type NostrDraft, type NostrEvent } from "./nostr.ts";
 

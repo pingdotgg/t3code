@@ -4,7 +4,7 @@ import {
   type BotAsker,
   type BotKind,
   DEFAULT_BOT_ACCESS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
 
 import { TEAM_RELAY_BOT_CHANNEL } from "../teamRelay/wakeProof.ts";
 import { BOT_CHANNEL, T3_OWNER_ASKER } from "./BotThreads.ts";

@@ -1,12 +1,8 @@
-import {
-  type BotAsker,
-  isRuntimeModeAbove,
-  OrchestratorMcpFailure,
-  Project,
-  ProjectId,
-  type ThreadId,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+import { type BotAsker } from "@t3tools/contracts/bots";
+import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { Project } from "@t3tools/contracts/project";
+import { ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Tool from "effect/ai/Tool";
 import * as Effect from "effect/Effect";
@@ -259,7 +255,12 @@ export const isBrainProjectWorkspace = Effect.fnUntraced(function* (
 });
 
 export const isHiddenBotProject = Effect.fnUntraced(function* (
-  project: Pick<Project, "workspaceRoot" | "archivedAt" | "deletedAt">,
+  // List rows may leave out archivedAt and deletedAt when they are unset.
+  project: {
+    readonly workspaceRoot: string;
+    readonly archivedAt?: Project["archivedAt"] | undefined;
+    readonly deletedAt?: Project["deletedAt"] | undefined;
+  },
   remote: boolean,
   extraBrainRoots?: ReadonlyArray<string>,
 ) {

@@ -1,8 +1,9 @@
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useThreadFindStore, closeThreadFind } from "../chat/threadFindStore";
 import { RegistryContext } from "@effect/atom-react";
-import { BotId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { BotId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";

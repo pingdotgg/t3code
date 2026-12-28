@@ -1,13 +1,12 @@
+import { type BotWriteWindowChoice } from "@t3tools/contracts/bots";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  type BotWriteWindowChoice,
-  EnvironmentId,
-  ThreadId,
   type TeamRelayAttachment,
   type TeamRelayChatMessage,
   type TeamRelayChatOverview,
   type TeamRelayReaction,
   teamRelayForwardComment,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import {

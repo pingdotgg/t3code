@@ -3,7 +3,7 @@
  * posts its final answer where the routine declared. The run's model never posts these itself.
  * Each output posts at most once per run; routine_output_delivery is the marker and the record.
  */
-import type { ScheduledTaskOutput } from "@t3tools/contracts";
+import type { ScheduledTaskOutput } from "@t3tools/contracts/scheduledTask";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

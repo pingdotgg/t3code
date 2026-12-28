@@ -10,20 +10,19 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as SqlClient from "effect/sql/SqlClient";
+import { BotError, type Bot } from "@t3tools/contracts/bots";
+import { BotId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import {
-  BotError,
-  BotId,
-  DEFAULT_SERVER_SETTINGS,
-  MessageId,
-  TeamRelayError,
-  ThreadId,
   teamRelayConversationKey,
   teamRelayForwardComment,
-  type Bot,
+  type TeamRelayChatEvent,
+} from "@t3tools/contracts/teamRelayChat";
+import {
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
-  type TeamRelayChatEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import type { BotWakeInput } from "../bots/BotService.ts";

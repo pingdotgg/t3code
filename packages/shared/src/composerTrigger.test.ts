@@ -176,8 +176,28 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger(named, named.length)).toMatchObject({ query: "docs/说明，草稿" });
   });
 
+  it("opens a path mention after a word-leading parenthesis and closes on an extra )", () => {
+    for (const [text, query] of [
+      ["see (@src", "src"],
+      ["(@app/(home)/a.ts", "app/(home)/a.ts"],
+    ] as const) {
+      expect(detectComposerTrigger(text, text.length)).toEqual({
+        kind: "path",
+        query,
+        rangeStart: text.indexOf("@"),
+        rangeEnd: text.length,
+      });
+    }
+    for (const text of ["(@src/app.ts)", "foo(@bar"]) {
+      expect(detectComposerTrigger(text, text.length)).toBeNull();
+    }
+  });
+
   it.each([
     "budget $9.99",
+    "予算 ￥１００",
+    "₹२०/माह",
+    "price $١٬٢٣٤٫٥٠",
     "[budget $50]",
     "*about $20/month*",
     "**Total: $5**",
@@ -191,7 +211,11 @@ describe("detectComposerTrigger", () => {
     "about $40mn",
     "worth $3tn.",
     "only $5+tax",
+    "¥5+税",
     "£20+VAT/month",
+    "costs $3/$15",
+    "costs $3/$",
+    "£1,200/$1,500",
     "at 12:30",
     "smile :)",
     "pause :...",

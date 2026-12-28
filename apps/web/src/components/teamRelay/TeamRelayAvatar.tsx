@@ -1,4 +1,4 @@
-import type { TeamRelayChatPerson } from "@t3tools/contracts";
+import type { TeamRelayChatPerson } from "@t3tools/contracts/teamRelayChat";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";

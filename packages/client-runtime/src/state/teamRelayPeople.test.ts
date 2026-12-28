@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/global-date -- Fixed local calendar dates keep tenure and clear-after assertions deterministic.
-import type { TeamRelayChatPerson, TeamRelayPersonStatus } from "@t3tools/contracts";
+import type { TeamRelayChatPerson } from "@t3tools/contracts/teamRelayChat";
+import type { TeamRelayPersonStatus } from "@t3tools/contracts/teamRelayPeople";
 import { describe, expect, it } from "vite-plus/test";
 
 import { applyTeamRelayChatEvent, EMPTY_TEAM_RELAY_LIVE } from "./teamRelay.ts";

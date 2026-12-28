@@ -19,7 +19,6 @@ describe("The Hub's defaults", () => {
     expect(DEFAULT_SERVER_SETTINGS.guestSharingEnabled).toBe(true);
     expect(DEFAULT_SERVER_SETTINGS.threadGroupsEnabled).toBe(true);
     expect(DEFAULT_SERVER_SETTINGS.workflowsEnabled).toBe(true);
-    expect(DEFAULT_SERVER_SETTINGS.mcpGatewayEnabled).toBe(true);
     expect(DEFAULT_SERVER_SETTINGS.textGenerationModelSelection).toEqual({
       instanceId: "claudeAgent",
       model: "claude-haiku-5-5",

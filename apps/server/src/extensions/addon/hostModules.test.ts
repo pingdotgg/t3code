@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { addonHostSpecifiers } from "@t3tools/contracts";
+import { addonHostSpecifiers } from "@t3tools/contracts/addon";
 
 import { SERVER_HOST_MODULES } from "./hostModules.ts";
 

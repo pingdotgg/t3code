@@ -5,22 +5,23 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import {
   ADDON_FILES,
-  AuthOrchestrationReadScope,
-  AuthSettingsWriteScope,
-  EnvironmentId,
-  WsRpcGroup,
   addonFileHash,
   addonWebRoute,
-  clientRpcRequiredScopes,
   encodeAddonManifest,
+  type AddonExpectation,
+  type AddonManifest,
+} from "@t3tools/contracts/addon";
+import { AuthOrchestrationReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
+import { clientRpcRequiredScopes } from "@t3tools/contracts/clientRpcPermissions";
+import {
   installedExtension,
   isExtensionAvailable,
   isExtensionRpcMethod,
   lateExtensionRpcGroup,
-  type AddonExpectation,
-  type AddonManifest,
-  type WorkUpdateTokenRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/extension";
+import { type WorkUpdateTokenRequest } from "@t3tools/contracts/workUpdates";
 import { resetInstalledExtensionForTest } from "../../../../../packages/contracts/src/testing/extension.ts";
 import { EXTENSION_API_VERSION } from "@t3tools/extension-api";
 import type {
@@ -49,16 +50,14 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientRequest,
-  HttpClientResponse,
-  HttpRouter,
-  HttpServer,
-  HttpServerRequest,
-  HttpServerResponse,
-} from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import {
   buildAddon,
@@ -2865,6 +2864,9 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
                 // one under way as the clock passes the cache's deadlines, or the next tick, is
                 // not cut short by a jump it never waited through.
                 switchDeadline: "5 minutes",
+                // TruSphere answers for real while the cache's deadlines are passed around it: a
+                // shorter deadline can pass before the answer comes, and the grant never happens.
+                decisionDeadline: "1 hour",
                 fs: (real) => ({
                   ...real,
                   rename: (from, to) =>

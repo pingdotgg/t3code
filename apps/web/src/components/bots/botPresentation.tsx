@@ -1,13 +1,8 @@
 import { useMatches } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  Bot,
-  BotAvatarColor,
-  BotAvatarId,
-  BotId,
-  EnvironmentId,
-  ProviderDriverKind,
-} from "@t3tools/contracts";
+import type { Bot, BotAvatarColor, BotAvatarId } from "@t3tools/contracts/bots";
+import type { BotId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 
 import { cn } from "~/lib/utils";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";

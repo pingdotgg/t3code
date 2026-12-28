@@ -1,6 +1,6 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const persisted = vi.hoisted(() => ({ title: "" }));
 const openMenu = vi.hoisted(() => vi.fn());
@@ -18,9 +18,14 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
     }) as never,
 }));
 vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
-  useThreadActionMenu: () => ({ openMenu, closeMenu: () => {}, readMenu: () => null }),
+  useThreadActionMenu: ({ threadRef }) => ({
+    openMenu: () => openMenu(threadRef?.threadId),
+    closeMenu: () => {},
+    readMenu: () => null,
+  }),
 }));
 
+import "~/index.css";
 import { render } from "../../../test/render";
 import { ChatHeader } from "./ChatHeader";
 
@@ -33,8 +38,9 @@ function header(title: string) {
         activeThreadTitle={title}
         isServerThread
         activeProject={null}
-        parentThreadLink={null}
-        onOpenThread={() => {}}
+        originTitle={null}
+        originDescription={null}
+        onOpenOrigin={() => {}}
         rightPanelOpen={false}
         onNewThreadInProject={() => {}}
       />
@@ -85,3 +91,41 @@ it.each(["blur", "Enter"] as const)(
     expect(persisted.title).toBe("My edited title");
   },
 );
+
+it("reserves room for the split-view button beside the panel toggles on wide windows", async () => {
+  await page.viewport(1400, 900);
+  await using screen = await render(header("Thread"));
+  const breadcrumb = screen.getByRole("navigation", { name: "Thread breadcrumb" }).element();
+  const reserved = parseFloat(getComputedStyle(breadcrumb.parentElement!).paddingRight);
+  // Split view, thread details, terminal and right panel: four 28px toggles with 4px gaps.
+  expect(reserved).toBeGreaterThanOrEqual(4 * 28 + 3 * 4);
+});
+
+it("does not open the current thread's menu when the parent is right-clicked", async () => {
+  openMenu.mockClear();
+  await using screen = await render(
+    <ChatHeader
+      activeThreadEnvironmentId={EnvironmentId.make("environment")}
+      activeThreadId={ThreadId.make("thread")}
+      activeThreadTitle="Child thread"
+      isServerThread
+      activeProject={null}
+      originTitle="Parent thread"
+      originDescription="Open parent thread: Parent thread"
+      onOpenOrigin={() => {}}
+      originThreadEnvironmentId={EnvironmentId.make("environment")}
+      originThreadId={ThreadId.make("parent")}
+      rightPanelOpen={false}
+    />,
+  );
+  await screen
+    .getByRole("button", { name: "Open parent thread: Parent thread" })
+    .click({ button: "right" });
+  expect(openMenu).not.toHaveBeenCalledWith("thread");
+  expect(openMenu).toHaveBeenLastCalledWith("parent");
+
+  await screen
+    .getByRole("button", { name: "Thread actions for Child thread" })
+    .click({ button: "right" });
+  expect(openMenu).toHaveBeenLastCalledWith("thread");
+});

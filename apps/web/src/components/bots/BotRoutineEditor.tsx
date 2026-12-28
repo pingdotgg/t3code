@@ -1,14 +1,14 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { Bot } from "@t3tools/contracts/bots";
+import type { BotSkillName } from "@t3tools/contracts/botSkills";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  Bot,
-  BotSkillName,
-  EnvironmentId,
   ScheduledTask,
   ScheduledTaskOutput,
   ScheduledTaskUpsertInput,
   ScheduledTaskUpsertSchedule,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
 import { T, msg, useGT, useLocale, useMessages, type Msg } from "gt-react";
 import { useState } from "react";
 

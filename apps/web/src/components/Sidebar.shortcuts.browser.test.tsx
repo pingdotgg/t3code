@@ -1,14 +1,9 @@
-import { createMemoryHistory } from "@tanstack/react-router";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -16,7 +11,7 @@ import {
   type FakeDriver,
   type FakeThread,
 } from "../../test/fakeEnvironment";
-import { render } from "../../test/render";
+import { openApp } from "../../test/openApp";
 
 // The socket is the only fake layer.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -50,28 +45,19 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   const threads = [first, second, third];
   using _environment = installFakeEnvironment(threads);
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
   await page.viewport(1400, 900);
   const path = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
-  const router = getRouter(createMemoryHistory({ initialEntries: [path(first.id)] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using app = await openApp(path(first.id));
   const composer = page.getByTestId("composer-editor");
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}e{/Control}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}e{/Control}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(third.id)));
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(third.id)));
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}q{/Control}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
 
   const input = document.createElement("input");
   document.body.append(input);
@@ -80,7 +66,7 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
     input.setAttribute(attribute, attribute === "data-terminal-owner" ? "drawer" : "");
     input.focus();
     await userEvent.keyboard("{Control>}e{/Control}");
-    expect(router.history.location.pathname).toBe(path(second.id));
+    expect(app.router.history.location.pathname).toBe(path(second.id));
     input.removeAttribute(attribute);
   }
 
@@ -88,7 +74,7 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   input.addEventListener("keydown", (event) => event.stopPropagation());
   input.focus();
   await userEvent.keyboard("{Meta>}1{/Meta}");
-  expect(router.history.location.pathname).toBe(path(second.id));
+  expect(app.router.history.location.pathname).toBe(path(second.id));
 });
 
 /** A thread whose second message waits in the queue. */
@@ -109,18 +95,9 @@ it("switches threads with Option+Up/Down from the sidebar and the composer", asy
   const third = threadWithHistory("thread-c", 1);
   using _environment = installFakeEnvironment([first, second, third]);
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
   await page.viewport(1400, 900);
   const path = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
-  const router = getRouter(createMemoryHistory({ initialEntries: [path(first.id)] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using app = await openApp(path(first.id));
   const composer = page.getByTestId("composer-editor");
   await expect.element(composer).toBeVisible();
 
@@ -128,23 +105,23 @@ it("switches threads with Option+Up/Down from the sidebar and the composer", asy
   const sidebarRow = page.getByRole("button", { name: "Thread thread-a, render" });
   (sidebarRow.element() as HTMLElement).focus();
   await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
 
   // From the composer, where no queued message claims the key.
   await userEvent.click(composer);
   await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(third.id)));
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(third.id)));
   await userEvent.click(composer);
   await userEvent.keyboard("{Alt>}{ArrowUp}{/Alt}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(second.id)));
 
   // A queued message takes Option+Up in the composer; Option+Down still moves on.
   await userEvent.click(composer);
   await userEvent.keyboard("{Alt>}{ArrowUp}{/Alt}");
-  expect(router.history.location.pathname).toBe(path(second.id));
+  expect(app.router.history.location.pathname).toBe(path(second.id));
   await expect.element(composer).toHaveTextContent("Queued message");
   await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(third.id)));
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toBe(path(third.id)));
 
   // The terminal and other text fields keep Option+arrows.
   const input = document.createElement("input");
@@ -155,6 +132,6 @@ it("switches threads with Option+Up/Down from the sidebar and the composer", asy
     else input.removeAttribute("data-terminal-owner");
     input.focus();
     await userEvent.keyboard("{Alt>}{ArrowUp}{/Alt}");
-    expect(router.history.location.pathname).toBe(path(third.id));
+    expect(app.router.history.location.pathname).toBe(path(third.id));
   }
 });

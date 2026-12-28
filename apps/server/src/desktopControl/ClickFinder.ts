@@ -1,11 +1,13 @@
-import { requireSettingsSecretLiteral } from "@t3tools/contracts";
+import { requireSettingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { ServerSettingsService } from "../serverSettings.ts";
 

@@ -1,6 +1,7 @@
-import type { RoutineHealth, TurnTokenUsage } from "@t3tools/contracts";
+import type { RoutineHealth } from "@t3tools/contracts/bots";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 
-import { lookupRate, priceUsage, type RateTable } from "../usage/usagePricing.ts";
+import { lookupRate, priceUsageWithCacheSavings, type RateTable } from "../usage/usagePricing.ts";
 
 /**
  * List prices per million tokens by family, for models the rate table does not know yet, so a
@@ -46,7 +47,7 @@ export function estimateRunCost(
       outputTokens: number;
     }) =>
       known
-        ? priceUsage(table, {
+        ? priceUsageWithCacheSavings(table, {
             model,
             totals: { ...totals, reasoningTokens: 0 },
             reportedCostUsd: null,

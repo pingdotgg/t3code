@@ -1,4 +1,4 @@
-import type { TeamRelayChatOverview, TeamRelayChatPerson } from "@t3tools/contracts";
+import type { TeamRelayChatOverview, TeamRelayChatPerson } from "@t3tools/contracts/teamRelayChat";
 import { useGT } from "gt-react";
 
 import { cn } from "~/lib/utils";

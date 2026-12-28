@@ -3,7 +3,7 @@ import type {
   TeamRelayChatPerson,
   TeamRelayReaction,
   TeamRelayThreadActivityEntry,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 import { useGT } from "gt-react";
 import { useId } from "react";
 

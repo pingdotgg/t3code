@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  type BotAbilitiesState,
-  type BotId,
-  BOT_SHARED_ALLOW_GLOBS,
-  DEFAULT_BOT_ALLOW_GLOBS,
-  type GatewayAbilityView,
-} from "@t3tools/contracts";
+import { type BotAbilitiesState, type GatewayAbilityView } from "@t3tools/contracts/mcpGateway";
+import { type BotId } from "@t3tools/contracts/baseSchemas";
+import { BOT_SHARED_ALLOW_GLOBS, DEFAULT_BOT_ALLOW_GLOBS } from "@t3tools/contracts/bots";
 
 import {
   allowForAccessMode,

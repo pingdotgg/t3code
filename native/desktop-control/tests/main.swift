@@ -247,6 +247,133 @@ expect(
   [.send("Open the rollout", revises: false), .send("Then close it.", revises: false)],
   "a final for words already sent is not sent again")
 
+// A pill request stops the batch it lands in, and the next one if its agent had not read it yet.
+func expectStop(_ signal: StopSignal, _ expected: String?, _ name: String) {
+  if signal.current == expected {
+    print("ok - \(name)")
+  } else {
+    failures += 1
+    print("FAIL - \(name)\n  expected: \(expected ?? "nil")\n  actual:   \(signal.current ?? "nil")")
+  }
+}
+let signal = StopSignal()
+signal.begin(generation: 0)
+expectStop(signal, nil, "a batch runs when the pill has asked nothing")
+let first = signal.request()
+expectStop(signal, "steer", "a request stops the running batch")
+signal.begin(generation: first)
+let second = signal.request()
+signal.begin(generation: first)
+expectStop(signal, "steer", "a batch chosen before the newest request stops at once")
+signal.begin(generation: second)
+expectStop(signal, nil, "a batch chosen after reading the newest request runs")
+
+// Timing log: voiceEnd follows the microphone's last loud sound, not a late transcript arrival.
+var timed = VoiceEndpointer(careful: false)
+timed.level(0.4, at: 10.0)
+timed.level(0.4, at: 11.2)
+timed.heard("open my email", final: false, at: 13.0)
+_ = timed.tick(at: 16.0)
+if let voice = timed.sentVoice, abs(voice.start - 10.0) < 1e-6, abs(voice.end - 11.2) < 1e-6 {
+  print("ok - sentVoice ends at lastLoud, ignoring late volatile results")
+} else {
+  failures += 1
+  print("FAIL - sentVoice ends at lastLoud\n  actual: \(String(describing: timed.sentVoice))")
+}
+
+// A direct-final result with no mic level above threshold still records sentVoice.
+var quietFinal = VoiceEndpointer(careful: false)
+quietFinal.heard("open mail.", final: true, at: 20.0)
+_ = quietFinal.tick(at: 21.5)
+if let voice = quietFinal.sentVoice, abs(voice.start - 20.0) < 1e-6, abs(voice.end - 20.0) < 1e-6 {
+  print("ok - sentVoice records direct-final speech without loud mic levels")
+} else {
+  failures += 1
+  print("FAIL - sentVoice records direct-final speech\n  actual: \(String(describing: quietFinal.sentVoice))")
+}
+
+// StopSignal: additive continuation does not abort the running batch.
+let contSignal = StopSignal()
+let baseGen = contSignal.request()
+contSignal.begin(generation: baseGen)
+let contGen = contSignal.request(interrupt: false)
+expectStop(contSignal, nil, "additive continuation keeps the running batch going")
+if contGen == baseGen {
+  print("ok - additive continuation preserves the generation number")
+} else {
+  failures += 1
+  print("FAIL - additive continuation generation\n  expected: \(baseGen)\n  actual:   \(contGen)")
+}
+
+// Real-time endpointer: 2-word openers do not emit a draft; 4-word settled clauses do;
+// trailing "and" outranks a period; finalize timeout promotes text instead of stalling;
+// continuations set continuation=true while contradictions set continuation=false.
+var rtId = 0
+var rt = RealtimeVoiceEndpointer(nextId: {
+  rtId += 1
+  return "u-\(rtId)"
+})
+rt.level(0.4, at: 0.0)
+rt.heard("Open my", final: false, at: 0.1)
+rt.level(0.4, at: 0.5)
+if rt.tick(at: 0.7) == nil {
+  print("ok - real-time endpointer does not emit a draft on a 2-word opener")
+} else {
+  failures += 1
+  print("FAIL - 2-word opener emitted a draft")
+}
+
+rt.heard("Open the helpdesk chat", final: false, at: 0.8)
+rt.level(0.4, at: 1.3)
+if case .send(let d1)? = rt.tick(at: 1.35), !d1.final, d1.rev == 1, !d1.continuation,
+  d1.text == "Open the helpdesk chat"
+{
+  print("ok - real-time endpointer emits draft 1 once a 4-word clause settles")
+} else {
+  failures += 1
+  print("FAIL - draft 1 did not emit as expected")
+}
+
+// Trailing "and" holds past 0.6s even with a period, then finalize timeout promotes final.
+rt.heard("Open the helpdesk chat and.", final: false, at: 1.5)
+if rt.tick(at: 2.3) == nil {
+  print("ok - trailing conjunction outranks a period in real-time mode")
+} else {
+  failures += 1
+  print("FAIL - trailing conjunction ended too early")
+}
+
+rt.heard("Open the helpdesk chat and send hello to Bob.", final: false, at: 2.4)
+rt.level(0.4, at: 2.4)
+if rt.tick(at: 3.1) == .finalize {
+  print("ok - real-time endpointer requests finalize after sentence pause")
+} else {
+  failures += 1
+  print("FAIL - real-time endpointer did not request finalize")
+}
+if case .send(let fin)? = rt.tick(at: 3.55), fin.final, fin.rev == 2, fin.continuation,
+  fin.text == "Open the helpdesk chat and send hello to Bob.",
+  let end = fin.voiceEnd, abs(end - 2.4) < 1e-6
+{
+  print("ok - finalize timeout promotes settled text to final with continuation=true and lastLoud voiceEnd")
+} else {
+  failures += 1
+  print("FAIL - finalize timeout did not promote final as expected")
+}
+
+// A contradictory final (prefix changed) marks continuation=false so the server/helper stops the old batch.
+rt.level(0.4, at: 10.0)
+rt.heard("Open Slack right now", final: false, at: 10.1)
+rt.level(0.4, at: 10.6)
+_ = rt.tick(at: 10.65)
+rt.heard("Actually open Mail.", final: true, at: 10.8)
+if case .send(let corrected)? = rt.tick(at: 11.5), corrected.final, !corrected.continuation {
+  print("ok - contradictory final marks continuation=false")
+} else {
+  failures += 1
+  print("FAIL - contradictory final did not clear continuation")
+}
+
 if failures > 0 {
   print("\(failures) failed")
   exit(1)

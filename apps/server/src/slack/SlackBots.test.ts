@@ -1,11 +1,11 @@
 import { assert, it } from "@effect/vitest";
-import { BOT_T3_CHANNEL, type Bot, BotError, type BotAsker } from "@t3tools/contracts";
+import { BOT_T3_CHANNEL, type Bot, BotError, type BotAsker } from "@t3tools/contracts/bots";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BotChannel from "../bots/BotChannel.ts";
@@ -167,7 +167,7 @@ const run = <A>(
     },
   ) => Effect.Effect<
     A,
-    | SqlError
+    | SqlError.SqlError
     | BotChannel.BotChannelError
     | SlackBots.SlackConfigError
     | RoutineOutputs.RoutineOutputError

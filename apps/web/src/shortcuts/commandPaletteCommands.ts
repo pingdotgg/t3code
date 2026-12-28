@@ -9,11 +9,16 @@ import {
 import { overlayModeForCommand } from "../components/CommandPalette.logic";
 import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/CommandPaletteThemeItems";
 import { toggleThemeEditorForTheme } from "../components/settings/themeEditorStore";
+import {
+  isStudioEnabledForThread,
+  openStudioForThread,
+} from "../components/studio/studioPaletteActions";
 import { type AppSection } from "../components/sidebar/mainAppLocation";
 import { toastManager } from "../components/ui/toast";
 import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { activateSidebarMode, syncSidebarModeForSection } from "../sidebarModeStore";
+import { readPagePanelRef } from "../state/pagePanel";
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
@@ -126,6 +131,14 @@ export function installCommandPaletteCommands(
         syncSidebarModeForSection("bots");
         void router.navigate({ to: "/bots/new" });
       },
+      "studio.open": (event) => {
+        const target = readRouteTarget();
+        if (target?.kind !== "server" || !isStudioEnabledForThread(target.threadRef)) return false;
+        consume(event);
+        if (event.repeat) return;
+        dispatchCommandPalette({ _tag: "SetOpen", open: false });
+        openStudioForThread(target.threadRef);
+      },
       "usage.open": (event) => {
         consume(event);
         if (event.repeat) return;
@@ -149,7 +162,9 @@ export function installCommandPaletteCommands(
                 threadRef,
               ).terminalOpen
             : false,
-          rightPanelOpen: isRightPanelOpen(threadRef),
+          rightPanelOpen: isRightPanelOpen(
+            threadRef ?? readPagePanelRef(router.state.location.pathname),
+          ),
           previewOpen: threadRef
             ? selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, threadRef) ===
               "preview"

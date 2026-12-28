@@ -1,4 +1,4 @@
-import { BOT_COMPUTER_SCREEN_CLOSE, type BotComputerRights } from "@t3tools/contracts";
+import { BOT_COMPUTER_SCREEN_CLOSE, type BotComputerRights } from "@t3tools/contracts/botComputers";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

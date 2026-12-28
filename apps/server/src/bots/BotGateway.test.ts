@@ -1,13 +1,8 @@
 import { assert, it } from "@effect/vitest";
-import {
-  type BotGateway as BotGatewayConfig,
-  type EnvironmentId,
-  MessageId,
-  type ProviderInstanceId,
-  TeamRelayError,
-  type TeamRelayIdentity,
-  ThreadId,
-} from "@t3tools/contracts";
+import { type BotGateway as BotGatewayConfig } from "@t3tools/contracts/bots";
+import { type EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { TeamRelayError, type TeamRelayIdentity } from "@t3tools/contracts/teamRelay";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -16,7 +11,9 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { randomBytes } from "@noble/hashes/utils";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";

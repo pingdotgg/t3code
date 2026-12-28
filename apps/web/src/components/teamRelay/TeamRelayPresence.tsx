@@ -4,7 +4,7 @@ import {
   typingPeople,
   type ReadReceiptSummary,
 } from "@t3tools/client-runtime/state/team-relay-presence";
-import type { TeamRelayChatOverview } from "@t3tools/contracts";
+import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import { part, plural, useGT, useLocale } from "gt-react";
 import { CheckCheckIcon } from "lucide-react";
 import { useEffect, useState } from "react";

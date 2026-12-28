@@ -1,10 +1,10 @@
+import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import type {
   DesktopAppBranding,
   DesktopAppStageLabel,
   DesktopRuntimeArch,
   DesktopRuntimeInfo,
-} from "@t3tools/contracts";
-import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
+} from "@t3tools/contracts/ipc";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

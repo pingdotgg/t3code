@@ -1,14 +1,9 @@
 import { assert, it } from "@effect/vitest";
-import {
-  type Bot,
-  BotBundle,
-  BotError,
-  type BotBundleImportInput,
-  BotId,
-  type BotSkillSaveInput,
-  ProjectId,
-  type ScheduledTask,
-} from "@t3tools/contracts";
+import { type Bot, BotError } from "@t3tools/contracts/bots";
+import { BotBundle, type BotBundleImportInput } from "@t3tools/contracts/botBundle";
+import { BotId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type BotSkillSaveInput } from "@t3tools/contracts/botSkills";
+import { type ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

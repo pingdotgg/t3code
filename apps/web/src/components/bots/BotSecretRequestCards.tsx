@@ -5,15 +5,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  BotSecretRequestError,
-  type BotId,
-  type BotSecretRequest,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { BotSecretRequestError, type BotSecretRequest } from "@t3tools/contracts/botLifecycle";
+import { type BotId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { KeyRoundIcon, ShieldCheckIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";

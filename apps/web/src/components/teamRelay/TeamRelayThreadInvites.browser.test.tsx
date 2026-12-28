@@ -1,9 +1,9 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  ThreadId,
   type TeamRelayChatMessage,
   type TeamRelayChatOverview,
   type TeamRelayThreadInvite,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

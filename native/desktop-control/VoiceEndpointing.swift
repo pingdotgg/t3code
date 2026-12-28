@@ -39,6 +39,12 @@ struct VoiceEndpointer {
   /// The microphone's own last sound of speech; results arrive late, so they don't move it.
   private var lastLoud: TimeInterval = 0
   private var started: TimeInterval?
+  /// For the timing log: the first sound of speech since the last send.
+  private var firstVoice: TimeInterval?
+  /// For the timing log: the microphone's last loud sound in this utterance (ignoring late results).
+  private var lastLoudInUtterance: TimeInterval?
+  /// For the timing log: the first and last sound of speech in what was last sent.
+  private(set) var sentVoice: (start: TimeInterval, end: TimeInterval)?
   private var askedToFinalize = false
   private var lastSent: (text: String, at: TimeInterval, quietFrom: TimeInterval)?
   private var resumed: TimeInterval?
@@ -57,6 +63,8 @@ struct VoiceEndpointer {
     volatile = ""
     deadline = nil
     started = nil
+    firstVoice = nil
+    lastLoudInUtterance = nil
     askedToFinalize = false
   }
 
@@ -68,12 +76,16 @@ struct VoiceEndpointer {
     if started == nil { started = now }
     // New volatile words mean the person is still talking; a final only settles words already heard.
     if !final, !text.isEmpty, text != volatile {
+      markVoice(at: now)
       lastVoice = max(lastVoice, now)
       askedToFinalize = false
     }
     if final {
       let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !words.isEmpty { finals.append(words) }
+      if !words.isEmpty {
+        if firstVoice == nil { markVoice(at: now) }
+        finals.append(words)
+      }
       volatile = ""
     } else {
       volatile = text
@@ -83,9 +95,16 @@ struct VoiceEndpointer {
 
   mutating func level(_ level: Double, at now: TimeInterval) {
     guard level >= Self.speakingLevel else { return }
+    markVoice(at: now)
     lastVoice = now
     lastLoud = now
+    lastLoudInUtterance = now
     if lastSent != nil, resumed == nil { resumed = now }
+  }
+
+  /// A sound with no words that was followed by 2 s of quiet was noise, not the start of a request.
+  private mutating func markVoice(at now: TimeInterval) {
+    if firstVoice == nil || (shown.isEmpty && now - lastVoice > 2) { firstVoice = now }
   }
 
   mutating func tick(at now: TimeInterval) -> Action? {
@@ -124,6 +143,8 @@ struct VoiceEndpointer {
       .joined(separator: " ")
       .trimmingCharacters(in: .whitespacesAndNewlines)
     let began = started ?? now
+    let voiceEnd = lastLoudInUtterance ?? (lastVoice > 0 ? lastVoice : firstVoice)
+    sentVoice = firstVoice.flatMap { start in voiceEnd.map { (start, max(start, $0)) } }
     if careful, !volatile.isEmpty {
       owesFinalize = true
       dropFinalUntil = now + 3
@@ -171,5 +192,233 @@ struct VoiceEndpointer {
 
   static func trailsOff(_ words: String) -> Bool {
     unfinished.contains(lastWord(words)) || words.hasSuffix(",") || words.hasSuffix("…")
+  }
+}
+
+/// Real-time clause-streaming voice endpointer (behind `desktopControlRealtimeVoice`).
+/// Emits at most two settled-clause drafts and always emits one `final` revision per utterance.
+struct RealtimeVoiceEndpointer {
+  struct Utterance: Equatable {
+    let id: String
+    let rev: Int
+    let final: Bool
+    let continuation: Bool
+    let text: String
+    let voiceStart: TimeInterval?
+    let voiceEnd: TimeInterval?
+  }
+
+  enum Action: Equatable {
+    case send(Utterance)
+    case finalize
+  }
+
+  static let speakingLevel = VoiceEndpointer.speakingLevel
+  static let wordStableAfter: TimeInterval = 0.3
+  static let lastWordStableAfter: TimeInterval = 0.5
+  static let firstDraftMinWords = 4
+  static let firstDraftClauseMinWords = 3
+  static let secondDraftMinNewWords = 4
+  static let secondDraftMinGap: TimeInterval = 1.0
+  static let maxDrafts = 2
+  static let trailingPause: TimeInterval = 1.5
+  static let sentencePause: TimeInterval = 0.6
+  static let defaultPause: TimeInterval = 0.8
+  static let maxQuietCap: TimeInterval = 3.0
+  static let finalizeTimeout: TimeInterval = 0.4
+  static let clauseJoiners: Set<String> = ["and", "then", "but", "so"]
+
+  private var utteranceId: String?
+  private var rev = 0
+  private var draftsSent = 0
+  private var finals: [String] = []
+  private var volatileRaw = ""
+  private var volatileWords: [(word: String, since: TimeInterval)] = []
+  private var firstVoice: TimeInterval?
+  private var lastLoud: TimeInterval?
+  private var lastVoice: TimeInterval = 0
+  private var lastDraftAt: TimeInterval?
+  private var lastSentText = ""
+  private var finalizingSince: TimeInterval?
+  private var nextId: () -> String
+
+  init(nextId: @escaping () -> String = { "u-\(UUID().uuidString.prefix(8).lowercased())" }) {
+    self.nextId = nextId
+  }
+
+  var shown: String {
+    (finals + (volatileRaw.isEmpty ? [] : [volatileRaw]))
+      .joined(separator: " ")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  mutating func reset() {
+    utteranceId = nil
+    rev = 0
+    draftsSent = 0
+    finals = []
+    volatileRaw = ""
+    volatileWords = []
+    firstVoice = nil
+    lastLoud = nil
+    lastDraftAt = nil
+    lastSentText = ""
+    finalizingSince = nil
+  }
+
+  mutating func level(_ level: Double, at now: TimeInterval) {
+    guard level >= Self.speakingLevel else { return }
+    markVoice(at: now)
+    lastLoud = now
+    lastVoice = now
+    finalizingSince = nil
+  }
+
+  mutating func heard(_ text: String, final: Bool, at now: TimeInterval) {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if final {
+      if !trimmed.isEmpty {
+        if firstVoice == nil { markVoice(at: now) }
+        finals.append(trimmed)
+      }
+      volatileRaw = ""
+      volatileWords = []
+      return
+    }
+    if !trimmed.isEmpty, trimmed != volatileRaw {
+      markVoice(at: now)
+      lastVoice = max(lastVoice, now)
+      finalizingSince = nil
+    }
+    volatileRaw = trimmed
+    let split = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+    var updated: [(word: String, since: TimeInterval)] = []
+    updated.reserveCapacity(split.count)
+    var prefixMatches = true
+    for (index, word) in split.enumerated() {
+      if prefixMatches, index < volatileWords.count,
+        Self.normalizeWord(volatileWords[index].word) == Self.normalizeWord(word)
+      {
+        updated.append((word, volatileWords[index].since))
+      } else {
+        prefixMatches = false
+        updated.append((word, now))
+      }
+    }
+    volatileWords = updated
+  }
+
+  mutating func tick(at now: TimeInterval) -> Action? {
+    let current = shown
+    guard !current.isEmpty else { return nil }
+    let quiet = now - lastVoice
+    let hitCap = lastLoud.map { now - $0 >= Self.maxQuietCap } ?? false
+    let hitEnd = quiet >= Self.endPause(after: current) || hitCap
+
+    if let startedFinalize = finalizingSince {
+      if volatileRaw.isEmpty || now - startedFinalize >= Self.finalizeTimeout {
+        return emit(text: current, final: true, at: now)
+      }
+      return nil
+    }
+
+    if hitEnd {
+      if !volatileRaw.isEmpty {
+        finalizingSince = now
+        return .finalize
+      }
+      return emit(text: current, final: true, at: now)
+    }
+
+    guard draftsSent < Self.maxDrafts else { return nil }
+    let stable = stableText(at: now)
+    guard !stable.isEmpty, Self.normalize(stable) != Self.normalize(lastSentText) else { return nil }
+    let words = stable.split(whereSeparator: \.isWhitespace).map(String.init)
+
+    if draftsSent == 0 {
+      let hasClause = words.count >= Self.firstDraftClauseMinWords && Self.endsAtClause(stable)
+      guard words.count >= Self.firstDraftMinWords || hasClause else { return nil }
+      return emit(text: stable, final: false, at: now)
+    }
+
+    guard let firstAt = lastDraftAt, now - firstAt >= Self.secondDraftMinGap else { return nil }
+    let previousWords = lastSentText.split(whereSeparator: \.isWhitespace).count
+    let gainedWords = words.count - previousWords
+    guard gainedWords >= Self.secondDraftMinNewWords || (gainedWords > 0 && Self.endsAtClause(stable))
+    else { return nil }
+    return emit(text: stable, final: false, at: now)
+  }
+
+  mutating func flush(at now: TimeInterval) -> Action? {
+    let current = shown
+    guard !current.isEmpty else {
+      reset()
+      return nil
+    }
+    return emit(text: current, final: true, at: now)
+  }
+
+  private mutating func emit(text: String, final: Bool, at now: TimeInterval) -> Action {
+    let id = utteranceId ?? nextId()
+    utteranceId = id
+    rev += 1
+    let isContinuation =
+      rev > 1 && Self.normalize(text).hasPrefix(Self.normalize(lastSentText))
+    let voiceEnd = lastLoud ?? (lastVoice > 0 ? lastVoice : firstVoice)
+    let start = firstVoice
+    let end = start.flatMap { s in voiceEnd.map { max(s, $0) } }
+    let utterance = Utterance(
+      id: id,
+      rev: rev,
+      final: final,
+      continuation: isContinuation,
+      text: text,
+      voiceStart: start,
+      voiceEnd: end)
+    if final {
+      reset()
+    } else {
+      draftsSent += 1
+      lastDraftAt = now
+      lastSentText = text
+    }
+    return .send(utterance)
+  }
+
+  private mutating func markVoice(at now: TimeInterval) {
+    if firstVoice == nil || (shown.isEmpty && now - lastVoice > 2) { firstVoice = now }
+  }
+
+  private func stableText(at now: TimeInterval) -> String {
+    var settled: [String] = finals
+    for (index, entry) in volatileWords.enumerated() {
+      let threshold = index == volatileWords.count - 1 ? Self.lastWordStableAfter : Self.wordStableAfter
+      guard now - entry.since >= threshold else { break }
+      settled.append(entry.word)
+    }
+    return settled.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  /// Unfinished words and fillers outrank punctuation because the recognizer puts periods at pauses.
+  static func endPause(after words: String) -> TimeInterval {
+    if VoiceEndpointer.fillers.contains(VoiceEndpointer.lastWord(words))
+      || VoiceEndpointer.trailsOff(words)
+    {
+      return trailingPause
+    }
+    if VoiceEndpointer.finished(words) { return sentencePause }
+    return defaultPause
+  }
+
+  private static func endsAtClause(_ words: String) -> Bool {
+    words.hasSuffix(",") || clauseJoiners.contains(VoiceEndpointer.lastWord(words))
+  }
+
+  private static func normalizeWord(_ word: String) -> String {
+    word.lowercased().trimmingCharacters(in: .punctuationCharacters)
+  }
+
+  private static func normalize(_ text: String) -> String {
+    text.split(whereSeparator: \.isWhitespace).map { normalizeWord(String($0)) }.joined(separator: " ")
   }
 }

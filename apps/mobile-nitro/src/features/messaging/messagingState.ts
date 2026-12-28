@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createBotsEnvironmentAtoms } from "@t3tools/client-runtime/state/bots";
 import { createTeamRelayEnvironmentAtoms } from "@t3tools/client-runtime/state/team-relay";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { environmentPresentations } from "../../state/environments.ts";

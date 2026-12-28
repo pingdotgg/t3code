@@ -20,5 +20,6 @@ export const TRUCODE_KEYBINDING_COMMANDS = [
   "split.toggleMaximize",
   "split.closePane",
   "split.balance",
+  "studio.open",
 ] as const;
 export type TruCodeKeybindingCommand = (typeof TRUCODE_KEYBINDING_COMMANDS)[number];

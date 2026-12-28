@@ -1,4 +1,4 @@
-import type { Bot, BotAuditEntry, BotKillSwitchResult } from "@t3tools/contracts";
+import type { Bot, BotAuditEntry, BotKillSwitchResult } from "@t3tools/contracts/bots";
 import { T, msg, type Msg, useGT, useMessages } from "gt-react";
 import {
   CheckIcon,

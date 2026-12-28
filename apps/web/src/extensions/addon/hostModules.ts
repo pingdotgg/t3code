@@ -3,7 +3,7 @@
  * `ADDON_HOST_MODULES`, each the app's own instance. The add-on build rewrites the add-on's imports
  * of these specifiers into reads of this map (docs/internals/19_runtime-addon.md).
  */
-import { ADDON_HOST_MODULES_KEY } from "@t3tools/contracts";
+import { ADDON_HOST_MODULES_KEY } from "@t3tools/contracts/addon";
 import * as ExtensionApi from "@t3tools/extension-api";
 import * as ExtensionApiWeb from "@t3tools/extension-api/web";
 import * as Clock from "effect/Clock";

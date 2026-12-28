@@ -1,9 +1,7 @@
-import type {
-  ModelSelection,
-  ProviderInstanceId,
-  ServerProvider,
-  UnifiedSettings,
-} from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { useGT } from "gt-react";
 
@@ -41,7 +39,6 @@ function TandemModelRow(props: {
   readonly ariaLabel: string;
   readonly savedErrorTitle: string;
   readonly emptyText: string | null;
-  readonly textGeneration: boolean;
   readonly entries: ReadonlyArray<ProviderInstanceEntry>;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly settings: UnifiedSettings;
@@ -57,11 +54,7 @@ function TandemModelRow(props: {
   const updateSettings = useUpdateScopedSettings();
   const { environment } = useSettingsScope();
   const mixed = useScopedSettingsMixed([props.slotKey]);
-  const disabledReason = useScopedModelDisabledReason(
-    props.settings,
-    props.entries,
-    props.textGeneration,
-  );
+  const disabledReason = useScopedModelDisabledReason(props.slotKey, props.settings, props.entries);
   const stored: ModelSelection | null = props.settings[props.slotKey];
   const save = (selection: ModelSelection | null) => updateSettings({ [props.slotKey]: selection });
 
@@ -174,7 +167,6 @@ export function TandemModelSettings() {
         ariaLabel={gt`Actor model`}
         savedErrorTitle={gt`Actor model not saved`}
         emptyText={gt`Add a model API in Settings → Providers to choose an actor model.`}
-        textGeneration
         entries={actorEntries}
         providers={actorProviders}
         settings={settings}
@@ -187,7 +179,6 @@ export function TandemModelSettings() {
         ariaLabel={gt`Planner model`}
         savedErrorTitle={gt`Planner model not saved`}
         emptyText={null}
-        textGeneration={false}
         entries={plannerEntries}
         providers={plannerProviders}
         settings={settings}

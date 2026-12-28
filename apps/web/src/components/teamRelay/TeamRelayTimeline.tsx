@@ -1,5 +1,5 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import type { TeamRelayChatMessage, TeamRelayChatOverview } from "@t3tools/contracts";
+import type { TeamRelayChatMessage, TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
 import { ArrowDownIcon } from "lucide-react";
 import type { ReactElement, ReactNode, RefObject } from "react";

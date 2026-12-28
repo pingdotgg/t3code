@@ -1,4 +1,4 @@
-import type { BotAvatarColor } from "@t3tools/contracts";
+import type { BotAvatarColor } from "@t3tools/contracts/bots";
 import { useId } from "react";
 import {
   BOT_CHARACTERS,

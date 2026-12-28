@@ -3,12 +3,10 @@ import {
   type Bot,
   type BotAsker,
   type BotChannelId,
-  type BotId,
   type BotWriteWindowChoice,
-  type EnvironmentId,
-  type OrchestrationV2RuntimeRequest,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { type BotId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type OrchestrationV2RuntimeRequest } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

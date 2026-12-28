@@ -1,5 +1,5 @@
-import type { DesktopAppBranding } from "@t3tools/contracts";
 import { FORK_LINKS } from "@t3tools/shared/installIdentity";
+import type { DesktopAppBranding } from "@t3tools/contracts/ipc";
 import {
   formatAppDisplayName,
   resolveHostedAppChannelLabel,

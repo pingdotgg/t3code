@@ -31,6 +31,7 @@ import {
 } from "../deploymentConfig.ts";
 import * as CloudflareApiPause from "./CloudflareApiPause.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
+import * as ManagedEndpointConnectorTokens from "./ManagedEndpointConnectorTokens.ts";
 import * as ManagedTunnelBinding from "./ManagedTunnelBinding.ts";
 import * as ManagedTunnelLimits from "./ManagedTunnelLimits.ts";
 
@@ -434,6 +435,25 @@ function isManagedEndpointNotFound(cause: unknown): boolean {
   return "cause" in cause && isManagedEndpointNotFound(cause.cause);
 }
 
+/**
+ * The kind of refusal when Cloudflare turned a record down as invalid or conflicting, or null for any
+ * other failure. The SDK gives timeouts, rate limits, auth and server errors their own tags, even
+ * when they arrive as a 400. Its own span has Cloudflare's message.
+ */
+function managedEndpointDnsRefusal(cause: unknown): string | null {
+  if (typeof cause !== "object" || cause === null || !("_tag" in cause)) {
+    return null;
+  }
+  switch (cause._tag) {
+    case "BadRequest":
+    case "Conflict":
+    case "DnsRecordAlreadyExists":
+      return cause._tag;
+    default:
+      return null;
+  }
+}
+
 export class CloudflareApiPaused extends Schema.TaggedError<CloudflareApiPaused>()(
   "CloudflareApiPaused",
   { retryAfterMillis: Schema.Number },
@@ -602,6 +622,7 @@ const make = Effect.gen(function* () {
   const dns = yield* ManagedEndpointDnsClient;
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
   const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
+  const connectorTokens = yield* ManagedEndpointConnectorTokens.ManagedEndpointConnectorTokens;
 
   const updateExistingDnsRecords = Effect.fnUntraced(function* (
     records: ReadonlyArray<{ readonly id: string }>,
@@ -640,25 +661,28 @@ const make = Effect.gen(function* () {
         return preferredDnsRecordId;
       }
     }
-    const existingDnsRecords = yield* dns.listRecords(hostname);
-    const existingDnsRecordId = yield* updateExistingDnsRecords(
-      existingDnsRecords,
-      preferredDnsRecordId,
-      dnsRecord,
-    );
-    if (existingDnsRecordId !== null) {
-      return existingDnsRecordId;
-    }
+    // Listing takes about a second and can outlast the whole request, so it waits until Cloudflare
+    // refuses the record. An attempt that was cut off after creating it causes that.
     return yield* dns.createRecord(dnsRecord).pipe(
       Effect.map((record) => record.id),
       Effect.catchTags({
         ManagedEndpointDnsClientError: (createError) =>
           Effect.gen(function* () {
+            const refusal = managedEndpointDnsRefusal(createError.cause);
+            if (refusal === null) {
+              return yield* createError;
+            }
+            yield* Effect.annotateCurrentSpan({
+              "relay.managed_endpoint.dns_create_refusal": refusal,
+            });
             let records = yield* dns.listRecords(hostname);
             for (let attempt = 0; records.length === 0 && attempt < 4; attempt++) {
               yield* Effect.sleep("200 millis");
               records = yield* dns.listRecords(hostname);
             }
+            yield* Effect.annotateCurrentSpan({
+              "relay.managed_endpoint.dns_record_found": records.length > 0,
+            });
             return records;
           }).pipe(
             Effect.flatMap((records) =>
@@ -719,10 +743,37 @@ const make = Effect.gen(function* () {
     if (Option.isNone(recorded) || recorded.value.deletedAt) {
       return Option.none<ManagedEndpointProvisioningResult>();
     }
-    const connectorToken = yield* tunnels
-      .getToken(tunnelId)
-      .pipe(Effect.mapError((cause) => failed("get-tunnel-token", cause)));
-    yield* Effect.annotateCurrentSpan({ "relay.managed_endpoint.reused_ready_tunnel": true });
+    const cachedToken = yield* connectorTokens.open(tunnelId, allocation.connectorToken);
+    let connectorToken: string;
+    if (Option.isSome(cachedToken)) {
+      connectorToken = cachedToken.value;
+    } else {
+      connectorToken = yield* tunnels
+        .getToken(tunnelId)
+        .pipe(Effect.mapError((cause) => failed("get-tunnel-token", cause)));
+      const sealed = yield* connectorTokens.seal(tunnelId, connectorToken);
+      if (Option.isSome(sealed)) {
+        // The token is already in hand; a failed cache fill only costs a fetch next time.
+        yield* allocations
+          .recordConnectorToken({
+            userId: allocation.userId,
+            environmentId: allocation.environmentId,
+            tunnelId,
+            generation: allocation.generation,
+            connectorToken: sealed.value,
+          })
+          .pipe(
+            Effect.catchTags({
+              ManagedEndpointAllocationPersistenceError: (error) =>
+                Effect.logWarning("Could not cache connector token", error),
+            }),
+          );
+      }
+    }
+    yield* Effect.annotateCurrentSpan({
+      "relay.managed_endpoint.reused_ready_tunnel": true,
+      "relay.managed_endpoint.connector_token_cached": Option.isSome(cachedToken),
+    });
     return Option.some<ManagedEndpointProvisioningResult>({
       endpoint: managedEndpointForHostname(allocation.hostname),
       runtime: {
@@ -1143,6 +1194,7 @@ const make = Effect.gen(function* () {
       }
       const tunnelId = allocation.tunnelId;
       let tunnelDeleted = false;
+      let tunnelDisconnected = false;
       const deprovision = Effect.gen(function* () {
         const dnsRecordId = allocation.dnsRecordId;
         if (dnsRecordId !== null) {
@@ -1174,7 +1226,10 @@ const make = Effect.gen(function* () {
             Effect.catchTags({
               ManagedEndpointDeprovisioningFailed: (failure) =>
                 input.forceDisconnect === true && isManagedEndpointTunnelInUse(failure.cause)
-                  ? tunnels.disconnect(tunnelId).pipe(
+                  ? Effect.suspend(() => {
+                      tunnelDisconnected = true;
+                      return tunnels.disconnect(tunnelId);
+                    }).pipe(
                       Effect.mapError(
                         (cause) =>
                           new ManagedEndpointDeprovisioningFailed({
@@ -1239,24 +1294,29 @@ const make = Effect.gen(function* () {
           }),
           // The rollback keeps the deleted tunnel's id; mark it released so the tunnel limit stops
           // counting it. onError also covers an interrupted unlink, which rolls back the same way.
+          // A disconnect rotated the secret, so the claim also drops any token a recovery cached
+          // after reading the claimed generation.
           Effect.onError(() =>
-            tunnelDeleted
+            tunnelDeleted || tunnelDisconnected
               ? allocations
                   .claimRelease({
                     userId: input.userId,
                     environmentId: input.environmentId,
                     tunnelId,
                     generation: claimedGeneration,
-                    markReleased: true,
+                    markReleased: tunnelDeleted,
                   })
                   .pipe(
                     Effect.catch((error) =>
-                      Effect.logWarning("Failed to mark a deleted managed tunnel released", {
-                        userId: input.userId,
-                        environmentId: input.environmentId,
-                        tunnelId,
-                        error: error.message,
-                      }),
+                      Effect.logWarning(
+                        "Failed to re-claim a managed tunnel after a failed deprovision",
+                        {
+                          userId: input.userId,
+                          environmentId: input.environmentId,
+                          tunnelId,
+                          error: error.message,
+                        },
+                      ),
                     ),
                   )
               : Effect.void,
@@ -1607,6 +1667,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      const sealedConnectorToken = yield* connectorTokens.seal(tunnel.id, connectorToken);
       const ready = yield* allocations
         .markReady({
           userId: input.userId,
@@ -1614,6 +1675,7 @@ const make = Effect.gen(function* () {
           tunnelId: tunnel.id,
           generation: dnsGeneration,
           origin: input.origin,
+          connectorToken: Option.getOrNull(sealedConnectorToken),
         })
         .pipe(
           Effect.mapError(

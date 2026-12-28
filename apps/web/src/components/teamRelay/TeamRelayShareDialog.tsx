@@ -3,11 +3,13 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import {
   teamRelayShareLevelRank,
-  type ScopedThreadRef,
-  type TeamRelayShareSubjectType,
   type TeamRelayThreadShareAction,
+} from "@t3tools/contracts/teamRelayChat";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import {
+  type TeamRelayShareSubjectType,
   type TeamRelayThreadShareLevel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelay";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { MessagesSquareIcon } from "lucide-react";

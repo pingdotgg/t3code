@@ -1,16 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
+import { BotId, MessageId, RunId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  BotId,
-  MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
-  RunId,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   type ScheduledTask,
-  ScheduledTaskId,
   type ScheduledTaskUpsertInput,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

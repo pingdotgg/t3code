@@ -1,8 +1,5 @@
-import {
-  DEFAULT_MODEL_BY_PROVIDER,
-  type ProviderInstanceId,
-  type ProviderOptionDescriptor,
-} from "@t3tools/contracts";
+import { DEFAULT_MODEL_BY_PROVIDER, type ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

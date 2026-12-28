@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { installedAddon } from "@t3tools/contracts";
+import { installedAddon } from "@t3tools/contracts/extension";
 import { ExtensionHostContext, type ExtensionHost } from "@t3tools/extension-api/web";
 import { useRouter, type AnyRouter } from "@tanstack/react-router";
 import { useLocale } from "gt-react";

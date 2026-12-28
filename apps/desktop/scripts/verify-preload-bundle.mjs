@@ -106,7 +106,8 @@ const executeBundle = (source, sandboxModules) => {
 
   // A real preload loads with the page's DOM; no page events fire while the bundle runs here.
   const document = Object.assign(new EventTarget(), { fullscreenElement: null });
-  const window = Object.assign(new EventTarget(), { document });
+  const location = { href: "t3code://app/index.html" };
+  const window = Object.assign(new EventTarget(), { document, location });
 
   NodeVM.runInNewContext(
     source,

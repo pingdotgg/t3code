@@ -1,9 +1,6 @@
-import {
-  type EnvironmentId,
-  OrchestratorMcpFailure,
-  TeamRelayError,
-  TeamRelayIdentity,
-} from "@t3tools/contracts";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { TeamRelayError, TeamRelayIdentity } from "@t3tools/contracts/teamRelay";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

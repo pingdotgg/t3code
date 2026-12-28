@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { botFailure } from "@t3tools/client-runtime/state/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { BotId, BotWriteGrant, EnvironmentId } from "@t3tools/contracts";
+import type { BotId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { BotWriteGrant } from "@t3tools/contracts/bots";
 import { T, useGT } from "gt-react";
 import { TimerIcon } from "lucide-react";
 import { useState } from "react";

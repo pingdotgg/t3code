@@ -2,17 +2,17 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   type BotAsker,
-  BotId,
   BOT_SHARED_ALLOW_GLOBS,
   DEFAULT_BOT_ALLOW_GLOBS,
   DEFAULT_BOT_OWNER_GATEWAY,
-  MessageId,
+} from "@t3tools/contracts/bots";
+import { BotId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderCapabilities,
-  ProviderInstanceId,
-  TeamRelayError,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

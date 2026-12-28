@@ -15,10 +15,10 @@ import {
   type BotBundleLeftOut,
   type BotBundleRoutine,
   type BotBundleSkill,
-  BotError,
-  ModelSelection,
-  ScheduledTaskUpsertSchedule,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/botBundle";
+import { BotError } from "@t3tools/contracts/bots";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ScheduledTaskUpsertSchedule } from "@t3tools/contracts/scheduledTask";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

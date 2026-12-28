@@ -13,11 +13,11 @@ import * as Semaphore from "effect/Semaphore";
 import { bytesToHex, randomBytes } from "@noble/hashes/utils";
 import {
   TEAM_RELAY_THREAD_INVITE_PROMPT_CHANNEL_MAX_SECONDS,
-  TeamRelayError,
   type TeamRelayThreadInviteSummary,
   type TeamRelayThreadShareAction,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { ServerSettingsService } from "../serverSettings.ts";

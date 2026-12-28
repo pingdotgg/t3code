@@ -2,18 +2,18 @@ import {
   BotAvatarCharacter,
   BotAvatarColor,
   BotAvatarId,
-  BotId,
   BotKillSwitchResult,
   BotKind,
-  BrowserProfileId,
-  ModelSelection,
-  OrchestratorMcpFailure,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
+import { BotId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as BotSafety from "../../../bots/BotSafety.ts";
 import * as BotSecretRequests from "../../../bots/BotSecretRequests.ts";

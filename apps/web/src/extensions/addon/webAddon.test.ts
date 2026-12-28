@@ -11,7 +11,7 @@ import {
   addonFileHash,
   encodeAddonManifest,
   type AddonManifest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/addon";
 import { EXTENSION_API_VERSION } from "@t3tools/extension-api";
 
 import {

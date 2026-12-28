@@ -1,14 +1,14 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   TeamRelayError,
-  type TeamRelayComplianceDirectory,
   type TeamRelayHold,
   type TeamRelayOrg,
   type TeamRelayPerson,
   type TeamRelayStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelay";
+import { type TeamRelayComplianceDirectory } from "@t3tools/contracts/teamRelayChat";
 import * as Cause from "effect/Cause";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

@@ -6,12 +6,12 @@ import {
   type BotKillSwitchRow,
 } from "@t3tools/client-runtime/state/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   type Bot,
   type BotKillSwitchResult,
   type BotRoutineSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/bots";
 import { type StaticScreenProps } from "@react-navigation/native";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { useState, type ReactNode } from "react";

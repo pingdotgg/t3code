@@ -1,6 +1,6 @@
 import { ExtensionRouteView } from "../../extensions/ExtensionRouteView";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { teamRelayConversationKey } from "@t3tools/contracts";
+import { teamRelayConversationKey } from "@t3tools/contracts/teamRelayChat";
 import { lazy, Suspense } from "react";
 
 import { BotComputerPage } from "../bots/BotComputerTab";

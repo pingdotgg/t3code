@@ -135,6 +135,12 @@ default; the owner can turn off `tandemMemoryEnabled` (Settings > Labs > Tandem)
   the turn of the thread that last used the desktop, ending its batch with `stopped: "steer"` (not a
   stop, so the turn may go on), or starts a thread in the scratch project. The pill's status follows
   that thread's runs from `run.updated` events, which queue behind a running batch like any request.
+- **A request can land while no batch runs.** The agent is then already choosing its next batch
+  from the old request, and sending the new one to the thread does not mean the agent has read it.
+  So the helper numbers requests, and each `act` carries the newest number its agent had read when
+  it called, judged by the steer's read receipt (`hasUnreadSteer`) or whether a queued/restarted
+  turn has started yet, not by dispatch. The helper stops a batch that is behind before its first
+  step; generation state resets when the helper stops or restarts.
 - **Volatile speech is never final, and result gaps are not silence.** Apple's `SpeechTranscriber`
   reports the whole unfinished segment again with every volatile result, so sending volatile text
   and clearing it produces a longer copy on the next result, not the rest of the sentence. Without
@@ -148,7 +154,8 @@ default; the owner can turn off `tandemMemoryEnabled` (Settings > Labs > Tandem)
   retract a message, so the cut-off one stays in the thread, and the new one says it replaces it. The same setting tells the agent to start on its best guess and let later
   pieces steer it, and to answer a piece it can't guess from with only "…", which the pill never
   shows; that turn ends with no status word. The pill reports `heard` at most once a second while
-  the user talks, and the server asks a waiting agent to clarify after 4 s without one.
+  the user talks, and the server asks a waiting agent to clarify after 4 s without one,
+  once until the user says more or the agent replies in words.
   `native/desktop-control/tests/run.sh` replays recorded sessions through both rules.
 - **What the pill asks for reaches other threads as the user's.** A `t3_thread_send` from a run
   that carries a pill message is stored as the user's, with its sender thread kept, and

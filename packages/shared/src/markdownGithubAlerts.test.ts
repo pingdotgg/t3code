@@ -63,4 +63,9 @@ describe("remarkGithubAlerts", () => {
       "data-alert",
     );
   });
+
+  it("tags alerts nested in lists and quotes", () => {
+    expect(renderMarkdown("- item\n\n  > [!TIP]\n  > In a list.")).toContain('data-alert="tip"');
+    expect(renderMarkdown("> outer\n>\n> > [!NOTE]\n> > Nested.")).toContain('data-alert="note"');
+  });
 });

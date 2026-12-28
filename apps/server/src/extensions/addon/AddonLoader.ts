@@ -9,19 +9,18 @@ import {
   ADDON_SIGNATURE_FILE,
   ADDON_WEB_FILES,
   ADDON_WEB_ROUTE_PREFIX,
-  AuthOrchestrationReadScope,
-  AuthSettingsWriteScope,
   addonFileCap,
   addonFileHash,
   addonFileUrl,
   type AddonExpectation,
   type AddonManifest,
   type AddonWebFile,
-  type WorkUpdatePlatform,
-  isBuildExtension,
   verifyAddonFiles,
   verifyAddonManifest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/addon";
+import { AuthOrchestrationReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { type WorkUpdatePlatform } from "@t3tools/contracts/workUpdates";
+import { isBuildExtension } from "@t3tools/contracts/extension";
 import {
   EXTENSION_API_VERSION,
   SignedHttpError,
@@ -50,15 +49,13 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as RpcSchema from "effect/rpc/RpcSchema";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientRequest,
-  type HttpClientResponse,
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerResponse,
-} from "effect/http";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import packageJson from "../../../package.json" with { type: "json" };
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";

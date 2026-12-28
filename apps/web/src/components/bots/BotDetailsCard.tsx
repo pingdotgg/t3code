@@ -9,11 +9,9 @@ import {
   BROWSER_PROFILE_NAME_MAX_LENGTH,
   findBrowserProfile,
   resolveBrowserProfiles,
-  type Bot,
-  type BotUpsertInput,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import { type Bot, type BotUpsertInput } from "@t3tools/contracts/bots";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { fileBasename } from "@t3tools/shared/path";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";

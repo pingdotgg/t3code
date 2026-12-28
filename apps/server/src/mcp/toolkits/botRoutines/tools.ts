@@ -1,16 +1,19 @@
 import {
   BotRoutineProposal,
   BotRoutineProposalItems,
+} from "@t3tools/contracts/botRoutineProposals";
+import {
   IsoDateTime,
-  ModelSelection,
-  OrchestratorMcpFailure,
-  ScheduledTask,
   ScheduledTaskId,
-  ScheduledTaskUpsertSchedule,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { ScheduledTask, ScheduledTaskUpsertSchedule } from "@t3tools/contracts/scheduledTask";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as BotRoutines from "../../../bots/BotRoutines.ts";
 import * as BotService from "../../../bots/BotService.ts";

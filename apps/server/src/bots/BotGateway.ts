@@ -1,12 +1,6 @@
-import {
-  BOT_T3_CHANNEL,
-  type BotAsker,
-  type BotGatewaySettings,
-  BotId,
-  type MessageId,
-  type ResolvedMcpServer,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { BOT_T3_CHANNEL, type BotAsker, type BotGatewaySettings } from "@t3tools/contracts/bots";
+import { BotId, type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
@@ -18,7 +12,9 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";

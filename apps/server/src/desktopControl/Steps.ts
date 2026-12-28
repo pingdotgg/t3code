@@ -5,7 +5,7 @@ import {
   type DesktopStepInput,
   type DesktopStepOutcome,
   type DesktopStepResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopControl";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 

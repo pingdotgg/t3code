@@ -1,4 +1,5 @@
-import { type BotError, OrchestratorMcpFailure } from "@t3tools/contracts";
+import { type BotError } from "@t3tools/contracts/bots";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 
 import * as BotInstructions from "../../../bots/BotInstructions.ts";

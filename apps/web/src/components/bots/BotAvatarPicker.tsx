@@ -1,4 +1,5 @@
-import { BotAvatarColor, type BotAvatarId, type ProviderDriverKind } from "@t3tools/contracts";
+import { BotAvatarColor, type BotAvatarId } from "@t3tools/contracts/bots";
+import { type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon } from "lucide-react";
 

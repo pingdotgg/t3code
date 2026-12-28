@@ -11,7 +11,7 @@ import {
   type TeamRelayConversation,
   type TeamRelayReadCursor,
   type TeamRelayThreadActivityEntry,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
 
 import { randomUUID } from "~/lib/utils";
 

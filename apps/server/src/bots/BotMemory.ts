@@ -1,4 +1,5 @@
-import { BotError, type ThreadId } from "@t3tools/contracts";
+import { BotError } from "@t3tools/contracts/bots";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

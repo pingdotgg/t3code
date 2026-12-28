@@ -1,6 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
-import { TeamRelayError, type TeamRelayReadCursor } from "@t3tools/contracts";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
+import { type TeamRelayReadCursor } from "@t3tools/contracts/teamRelayChat";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

@@ -1,4 +1,4 @@
-import type { TeamRelayAttachment } from "@t3tools/contracts";
+import type { TeamRelayAttachment } from "@t3tools/contracts/teamRelayChat";
 import { useGT } from "gt-react";
 import { FileIcon, FileImageIcon, FileTextIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";

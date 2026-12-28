@@ -1,4 +1,4 @@
-import type { ScheduledTaskSchedule } from "@t3tools/contracts";
+import type { ScheduledTaskSchedule } from "@t3tools/contracts/scheduledTask";
 
 type SlackSchedule = Extract<ScheduledTaskSchedule, { type: "slack_message" | "slack_mention" }>;
 type GmailSchedule = Extract<ScheduledTaskSchedule, { type: "gmail_received" }>;

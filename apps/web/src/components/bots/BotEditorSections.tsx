@@ -1,5 +1,7 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { AbilityAccessLevel, Bot, EnvironmentId } from "@t3tools/contracts";
+import type { AbilityAccessLevel } from "@t3tools/contracts/mcpGateway";
+import type { Bot } from "@t3tools/contracts/bots";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import {
   type LucideIcon,

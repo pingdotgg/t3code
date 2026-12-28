@@ -4,8 +4,8 @@ import {
   type TeamRelayChatChannel,
   type TeamRelayChatOverview,
   type TeamRelayConversation,
-  type TeamRelayThreadShareLevel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
+import { type TeamRelayThreadShareLevel } from "@t3tools/contracts/teamRelay";
 import { T, useGT, useMessages } from "gt-react";
 import { ArchiveIcon, HashIcon, InfoIcon, LockIcon, PinIcon, SearchIcon } from "lucide-react";
 

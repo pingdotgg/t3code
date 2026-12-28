@@ -1,4 +1,4 @@
-import { TANDEM_MEMORY_DEFAULT } from "@t3tools/contracts";
+import { TANDEM_MEMORY_DEFAULT } from "@t3tools/contracts/desktopControl";
 import { useGT } from "gt-react";
 import { useRef } from "react";
 

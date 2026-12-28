@@ -1,10 +1,10 @@
+import type { TeamRelayChatPerson } from "@t3tools/contracts/teamRelayChat";
 import type {
-  TeamRelayChatPerson,
   TeamRelayMyProfile,
   TeamRelayMyProfilePatch,
   TeamRelayPersonProfile,
   TeamRelayPersonStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayPeople";
 import { useState } from "react";
 import { describe, expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

@@ -11,16 +11,12 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import { formatModelSlugName } from "@t3tools/shared/model";
-import {
-  teamRelayBotState,
-  teamRelayConversationKey,
-  type Bot,
-  type BotId,
-  type EnvironmentId,
-  type OrchestrationV2ThreadShell,
-  type ScopedThreadRef,
-  type TeamRelayBot,
-} from "@t3tools/contracts";
+import { teamRelayBotState, type TeamRelayBot } from "@t3tools/contracts/teamRelay";
+import { teamRelayConversationKey } from "@t3tools/contracts/teamRelayChat";
+import { type Bot } from "@t3tools/contracts/bots";
+import { type BotId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Link, useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages, Var } from "gt-react";

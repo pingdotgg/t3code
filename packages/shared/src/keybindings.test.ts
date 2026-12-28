@@ -1,11 +1,11 @@
+import { TRUCODE_KEYBINDING_COMMANDS } from "@t3tools/contracts/truCodeKeybindings";
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import {
   MAX_KEYBINDINGS_COUNT,
-  TRUCODE_KEYBINDING_COMMANDS,
-  canonicalJsonDigest,
   type KeybindingRule,
   type KeybindingWhenNode,
   type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

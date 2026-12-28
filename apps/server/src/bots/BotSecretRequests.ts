@@ -4,11 +4,9 @@
  * only through the app's own secret card, never through chat, where messages are kept forever.
  * The value goes straight to the secret store; nothing here returns it.
  */
+import { BotError, type BotAsker, BOT_T3_CHANNEL } from "@t3tools/contracts/bots";
 import {
-  BotError,
   BotSecretRequestError,
-  type BotAsker,
-  type BotId,
   type BotSecretRequest,
   type BotSecretRequestAnswerInput,
   type BotSecretRequestCancelInput,
@@ -16,9 +14,8 @@ import {
   type BotSecretRequestListResult,
   type BotSecretRequestResult,
   type BotSecretRequestState,
-  BOT_T3_CHANNEL,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/botLifecycle";
+import { type BotId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";

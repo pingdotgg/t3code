@@ -18,16 +18,10 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
-import {
-  RuntimeRequestId,
-  TeamRelayError,
-  TeamRelayIdentity,
-  teamRelayConversationKey,
-  type Bot,
-  type BotAsker,
-  type BotId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { RuntimeRequestId, type BotId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { TeamRelayError, TeamRelayIdentity } from "@t3tools/contracts/teamRelay";
+import { teamRelayConversationKey } from "@t3tools/contracts/teamRelayChat";
+import { type Bot, type BotAsker } from "@t3tools/contracts/bots";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { BOT_NOT_LISTED_REFUSAL, decideBotAccess } from "../bots/BotAccess.ts";

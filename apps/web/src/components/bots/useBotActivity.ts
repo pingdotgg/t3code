@@ -2,8 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
-import type { Bot, BotId, EnvironmentId, OrchestrationV2ThreadShell } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { Bot } from "@t3tools/contracts/bots";
+import type { BotId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react";
 
 import { serverEnvironment } from "~/state/server";

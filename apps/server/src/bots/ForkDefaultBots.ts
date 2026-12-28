@@ -1,13 +1,10 @@
 // The Hub ships a Chief of Staff bot that builds the rest of the fleet. It is created once, when
 // bots are on and a Claude provider is ready and authenticated; the marker row keeps a deleted
 // Chief of Staff deleted.
-import {
-  DEFAULT_BOT_ALLOW_GLOBS,
-  DEFAULT_MODEL_BY_PROVIDER,
-  isProviderAvailable,
-  ProviderDriverKind,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { DEFAULT_BOT_ALLOW_GLOBS } from "@t3tools/contracts/bots";
+import { DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";

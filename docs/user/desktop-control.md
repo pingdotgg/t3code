@@ -44,6 +44,10 @@ Looking at screenshots is the slow, costly part of Tandem. With an **Actor model
 
 The actor must be a model API you add in **Settings → Providers**, such as Claude Haiku, an OpenAI or Gemini model, OpenRouter, or a local model server. Screenshots go to that model's provider as well as the thread's. **Planner model** picks the model for requests from the pill; off uses your default model.
 
+## Real-time voice (experimental)
+
+**Settings → Labs → Tandem → Real-time voice (experimental)** turns on faster, clause-streaming voice input in the pill: Tandem starts reads and reversible navigation as soon as an actionable clause settles, waits for your finished utterance before sending, deleting, buying, or changing roles, and keeps pill replies quiet. Turning it on replaces **Wait for finished sentences**; changes apply the next time listening starts.
+
 ## What to know
 
 - **The agent has its own cursor.** While it works, your real pointer is hidden and a parked copy stays where you left it while Tandem's cursor launches out of the pill and returns when finished. Move your mouse at any moment to take control right back. Windows the agent clicks come to the front.

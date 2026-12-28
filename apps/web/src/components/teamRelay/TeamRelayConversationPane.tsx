@@ -5,14 +5,14 @@ import {
   teamRelayForwardComment,
   teamRelayForwardWithComment,
   teamRelayThreadActionAllowed,
-  type EnvironmentId,
   type TeamRelayAttachment,
   type TeamRelayChatAction,
   type TeamRelayChatHistory,
   type TeamRelayChatMessage,
   type TeamRelayChatOverview,
   type TeamRelayConversation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/teamRelayChat";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ArchiveIcon } from "lucide-react";

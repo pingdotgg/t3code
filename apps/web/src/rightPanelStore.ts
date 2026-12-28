@@ -3,12 +3,14 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
-import { resolveStorage } from "./lib/storage";
+import { createTabMergedStorage } from "./lib/storage";
+import { randomUUID } from "./lib/randomUUID";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
@@ -17,6 +19,7 @@ import {
   type LinkedThreadSurface,
 } from "./linkedThreadSurface";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
+import { danglingStudioCopies, decodeStudioSurfaceOwner } from "./rightPanelStudioSharing.logic";
 import type { ChatFileAttachment } from "./types";
 
 const RIGHT_PANEL_KINDS = [
@@ -25,6 +28,7 @@ const RIGHT_PANEL_KINDS = [
   "file",
   "preview",
   "device",
+  "studio",
   "terminal",
   "pull-request",
   "pull-requests",
@@ -51,6 +55,8 @@ export type RightPanelSurface =
   | { id: `browser:${string}`; kind: "preview"; resourceId: string }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
   | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
+  /** A Craft app tab; which app and document it shows lives in `studioStore`, scoped by its id. */
+  | StudioSurface
   | {
       id: `terminal:${string}`;
       kind: "terminal";
@@ -126,6 +132,18 @@ export type RightPanelSurface =
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
+export type StudioSurface = {
+  id: `studio:${string}`;
+  kind: "studio";
+  /** The owning thread's key, on a copy shared into this panel from another thread. */
+  owner?: string;
+};
+
+const newStudioSurface = (): StudioSurface => ({ id: `studio:${randomUUID()}`, kind: "studio" });
+
+export const isStudioSurfaceId = (id: unknown): id is StudioSurface["id"] =>
+  typeof id === "string" && id.startsWith("studio:") && id.length > "studio:".length;
+
 const threadSurface = (threadId: ThreadId): ThreadSurface => ({
   id: `thread:${threadId}`,
   kind: "thread",
@@ -143,7 +161,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 17;
+const RIGHT_PANEL_STORAGE_VERSION = 19;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -213,8 +231,34 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "studio"
     >,
+  ) => void;
+  /** Adds a new Studio tab, or shows `surfaceId` when that tab is already open; returns its id. */
+  /** `ownPanel` keeps it in `ref`'s own panel even while a side chat routes its tabs to a host. */
+  openStudio: (
+    ref: ScopedThreadRef,
+    surfaceId?: StudioSurface["id"],
+    ownPanel?: boolean,
+  ) => StudioSurface["id"];
+  /** Shows `owner`'s Studio tab, the same running app, in `target`'s panel too. */
+  shareStudio: (
+    owner: ScopedThreadRef,
+    surfaceId: StudioSurface["id"],
+    target: ScopedThreadRef,
+  ) => void;
+  /** Takes `owner`'s Studio tab out of `target`'s panel. */
+  unshareStudio: (
+    owner: ScopedThreadRef,
+    surfaceId: StudioSurface["id"],
+    target: ScopedThreadRef,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
@@ -350,6 +394,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "studio"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -626,6 +671,49 @@ export function rightPanelHostRef(ref: ScopedThreadRef): ScopedThreadRef {
   return panelHosts.get(scopedThreadKey(ref)) ?? ref;
 }
 
+// A thread shown without its side panel, as in a workflow run, has it on its own page.
+const panelPages = new Map<string, () => void>();
+let panelPagesShown = 0;
+let openingInPlace = false;
+let openedPanelPage: (() => void) | undefined;
+
+/**
+ * Sends the user to the page with `ref`'s panel, through `show`, when they open something in that
+ * panel, until the returned cleanup runs.
+ */
+export function showPanelOnPage(ref: ScopedThreadRef, show: () => void): () => void {
+  const threadKey = scopedThreadKey(ref);
+  panelPages.set(threadKey, show);
+  panelPagesShown += 1;
+  return () => {
+    if (panelPages.get(threadKey) === show) panelPages.delete(threadKey);
+  };
+}
+
+/** Runs a panel open that leaves the user where they are: not their click, or it navigates itself. */
+export function openPanelInPlace<T>(open: () => T): T {
+  const outer = openingInPlace;
+  openingInPlace = true;
+  try {
+    return open();
+  } finally {
+    openingInPlace = outer;
+  }
+}
+
+/**
+ * Call when the user starts a panel open that has to wait, and finish it through the result. If a
+ * workflow run began showing a thread meanwhile, the open started on the page the user left, so it
+ * stays in place.
+ */
+export function startPanelOpen(): (open: () => void) => void {
+  const startedAt = panelPagesShown;
+  return (open) => {
+    if (startedAt === panelPagesShown) open();
+    else openPanelInPlace(open);
+  };
+}
+
 const userAction = (
   state: RightPanelStoreState,
   guestKey: string,
@@ -662,6 +750,14 @@ const userActionOnThread = (
     };
   });
   const nextThread = updated.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
+  if (
+    !openingInPlace &&
+    !closesView &&
+    nextThread.isOpen &&
+    updated.byThreadKey[threadKey] !== state.byThreadKey[threadKey]
+  ) {
+    openedPanelPage = panelPages.get(threadKey);
+  }
   const threadPanelVisibilityByThreadKey =
     nextThread.isOpen && !closesView
       ? updateThreadPanelVisibilityMap(
@@ -757,11 +853,27 @@ const activated = (current: ThreadRightPanelState, surfaceId: string): ThreadRig
     ? { ...current, isOpen: true, activeSurfaceId: surfaceId }
     : current;
 
+/** Takes out copies of Studio tabs their owner closed; see rightPanelStudioSharing.logic.ts. */
+const withoutDanglingStudioCopies = (
+  byThreadKey: Record<string, ThreadRightPanelState>,
+): Record<string, ThreadRightPanelState> => {
+  let next = byThreadKey;
+  for (const [threadKey, ids] of danglingStudioCopies(byThreadKey)) {
+    next = updateThreadStateMap(next, threadKey, (current) => withoutSurfaces(current, ids));
+  }
+  return next;
+};
+
 const closeAction = (
   state: RightPanelStoreState,
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
-): Partial<RightPanelStoreState> => userAction(state, threadKey, updater, true);
+): Partial<RightPanelStoreState> => {
+  const closed = userAction(state, threadKey, updater, true);
+  return closed.byThreadKey === undefined
+    ? closed
+    : { ...closed, byThreadKey: withoutDanglingStudioCopies(closed.byThreadKey) };
+};
 
 function normalizeRevealLine(line: number | undefined): number | null {
   if (line === undefined || !Number.isFinite(line)) return null;
@@ -874,6 +986,17 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                           ...(typeof environmentId === "string" ? { environmentId } : {}),
                         }),
                       ];
+                    }
+                    if (surface.kind === "studio") {
+                      if (isStudioSurfaceId(surface.id)) {
+                        const owner = decodeStudioSurfaceOwner(surface, threadKey);
+                        return [{ id: surface.id, kind: "studio", ...(owner ? { owner } : {}) }];
+                      }
+                      if ((surface.id as string) !== "studio") return [];
+                      // studioStore moves the thread's saved app to this same id.
+                      const migrated: StudioSurface = { id: `studio:${threadKey}`, kind: "studio" };
+                      renamedSurfaceIds.set(surface.id, migrated.id);
+                      return [migrated];
                     }
                     if (surface.kind !== "terminal") return [surface];
                     if (
@@ -996,11 +1119,18 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
           }),
         )
       : {};
-  return { byThreadKey, threadPanelVisibilityByThreadKey };
+  return {
+    byThreadKey: withoutDanglingStudioCopies(byThreadKey),
+    threadPanelVisibilityByThreadKey,
+  };
 }
 
-// One counter for every file tab, so a reopened tab never reuses a request a viewer already handled.
+// One counter for file tabs and the file dialog: viewers remember handled requests across remounts.
 let lastFileRevealRequestId = 0;
+
+export function nextFileRevealRequestId(): number {
+  return ++lastFileRevealRequestId;
+}
 
 function subagentsKeyIds(key: string | undefined): string[] {
   if (!key) return [];
@@ -1021,6 +1151,8 @@ function mergeSubagentsKeys(seenKey: string | undefined, nextKey: string): strin
   );
   return [...merged].sort().join(",");
 }
+
+const rightPanelStorage = createTabMergedStorage();
 
 export const useRightPanelStore = create<RightPanelStoreState>()(
   persist(
@@ -1128,6 +1260,50 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return upsertSurface(current, singletonSurface(kind));
           }),
         ),
+      openStudio: (ref, surfaceId, ownPanel = false) => {
+        const surface: StudioSurface = surfaceId
+          ? { id: surfaceId, kind: "studio" }
+          : newStudioSurface();
+        set((state) =>
+          (ownPanel ? userActionOnThread : userAction)(
+            state,
+            scopedThreadKey(ref),
+            (current) => upsertSurface(current, surface),
+            false,
+          ),
+        );
+        return surface.id;
+      },
+      shareStudio: (owner, surfaceId, target) => {
+        const ownerKey = scopedThreadKey(owner);
+        const targetKey = scopedThreadKey(target);
+        if (ownerKey === targetKey || owner.environmentId !== target.environmentId) return;
+        set((state) => {
+          const held = state.byThreadKey[ownerKey]?.surfaces.some(
+            (surface) => surface.id === surfaceId && surface.kind === "studio" && !surface.owner,
+          );
+          if (!held) return state;
+          const copy: StudioSurface = { id: surfaceId, kind: "studio", owner: ownerKey };
+          return updateThread(state, targetKey, (current) =>
+            current.surfaces.some((surface) => surface.id === surfaceId)
+              ? current
+              : { ...current, surfaces: [...current.surfaces, copy] },
+          );
+        });
+      },
+      unshareStudio: (owner, surfaceId, target) => {
+        const ownerKey = scopedThreadKey(owner);
+        set((state) =>
+          updateThread(state, scopedThreadKey(target), (current) =>
+            current.surfaces.some(
+              (surface) =>
+                surface.id === surfaceId && surface.kind === "studio" && surface.owner === ownerKey,
+            )
+              ? withoutSurfaces(current, new Set([surfaceId]))
+              : current,
+          ),
+        );
+      },
       openDevice: (ref, target, automatic = false) =>
         set((state) =>
           (automatic ? automaticUpdate : userAction)(state, scopedThreadKey(ref), (current) => {
@@ -1334,7 +1510,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const surface = fileSurface(
               relativePath,
               normalizeRevealLine(line),
-              ++lastFileRevealRequestId,
+              nextFileRevealRequestId(),
               preview ? "preview" : "kept",
             );
             const previewIndex = preview
@@ -1735,9 +1911,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 : { ...visibility, popoverOpen: !visibility.popoverOpen },
           ),
         })),
-      removeThread: (ref) =>
+      removeThread: (ref) => {
+        const threadKey = scopedThreadKey(ref);
+        rightPanelStorage.forget(threadKey);
         set((state) => {
-          const threadKey = scopedThreadKey(ref);
           if (
             !(threadKey in state.byThreadKey) &&
             !(threadKey in state.threadPanelVisibilityByThreadKey) &&
@@ -1763,14 +1940,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             closeRevisionByThreadKey,
             terminalObservationsByThreadKey,
           };
-        }),
+        });
+      },
     }),
     {
       name: RIGHT_PANEL_STORAGE_KEY,
       version: RIGHT_PANEL_STORAGE_VERSION,
-      storage: createJSONStorage(() =>
-        resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
-      ),
+      storage: rightPanelStorage,
       partialize: (state) => ({
         byThreadKey: Object.fromEntries(
           Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) =>
@@ -1834,6 +2010,13 @@ useRightPanelStore.subscribe((next, previous) => {
       useClosedViewStore.getState().remember({ kind: "panel-tab", threadRef, surface });
     }
   }
+});
+
+// Navigates once the open is stored, so the page it leads to reads the new panel.
+useRightPanelStore.subscribe(() => {
+  const show = openedPanelPage;
+  openedPanelPage = undefined;
+  show?.();
 });
 
 function isConversationSurface(surface: RightPanelSurface) {

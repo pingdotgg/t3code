@@ -7,12 +7,18 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { useStore } from "zustand";
 
 import { cn } from "~/lib/utils";
 import { SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { textDirection } from "~/textDirection";
 import { SidebarSearchRow } from "./SidebarSearchRow";
+import {
+  activeSearchResultIndex,
+  searchResultElementId,
+  type SearchHighlight,
+} from "./SidebarSearchResults";
 
 export interface SidebarThreadHeaderProps {
   hasProjects: boolean;
@@ -28,8 +34,8 @@ export interface SidebarThreadHeaderProps {
   onSearchFocus: () => void;
   onSearchKeyDown: (event: ReactKeyboardEvent<HTMLInputElement>) => void;
   isSearching: boolean;
-  searchResultCount: number;
-  activeSearchResultIndex: number;
+  searchResultKeys: ReadonlyArray<string>;
+  searchHighlight: SearchHighlight;
   onClearSearch: () => void;
 }
 
@@ -46,18 +52,19 @@ export function SidebarThreadHeader({
   onSearchQueryChange,
   onSearchFocus,
   onSearchKeyDown,
-  searchResultCount,
-  activeSearchResultIndex,
+  isSearching,
+  searchResultKeys,
+  searchHighlight,
   onClearSearch,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
-  const resultsVisible = searchResultCount > 0;
-  // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
-  const activeResultExists =
-    activeSearchResultIndex >= 0 && activeSearchResultIndex < searchResultCount;
   const newThreadLabel = newThreadShortcutLabel
     ? gt`New thread (${{ shortcut: newThreadShortcutLabel }})`
     : gt`New thread`;
+  const activeIndex = useStore(searchHighlight, ({ key }) =>
+    activeSearchResultIndex(searchResultKeys, key, !isSearching),
+  );
+  const resultsVisible = searchResultKeys.length > 0;
 
   return (
     <SidebarSearchRow
@@ -76,9 +83,8 @@ export function SidebarThreadHeader({
         "aria-autocomplete": "list",
         "aria-expanded": resultsVisible,
         "aria-controls": resultsVisible ? "sidebar-thread-search-results" : undefined,
-        "aria-activedescendant": activeResultExists
-          ? `sidebar-thread-search-result-${activeSearchResultIndex}`
-          : undefined,
+        "aria-activedescendant":
+          resultsVisible && activeIndex >= 0 ? searchResultElementId(activeIndex) : undefined,
       }}
       actions={
         <>
