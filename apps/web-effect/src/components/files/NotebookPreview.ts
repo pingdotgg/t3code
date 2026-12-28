@@ -111,7 +111,19 @@ function notebookOutputText(
   data: Readonly<Record<string, unknown>>,
 ) {
   // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
-  const plainIsBlank = !terminalOutputPlainText(notebookText(data["text/plain"])).trim();
+  const plain = terminalOutputPlainText(notebookText(data["text/plain"]));
+  const plainIsBlank = !plain.trim();
+  if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
+    // IPython's display objects save a label as their text and their source beside it.
+    const label = /^<IPython\.core\.display\.(Markdown|Math|Latex) object>$/.exec(plain.trim());
+    if (label) {
+      // This source is optional; when oversized, keep the label instead of failing the preview.
+      const raw = notebookText(data[label[1] === "Markdown" ? "text/markdown" : "text/latex"]);
+      const source = raw.length > MAX_FALLBACK_TEXT ? "" : terminalOutputPlainText(raw);
+      if (source.trim()) return source;
+    }
+    return plain;
+  }
   const raw = notebookText(
     output.text ??
       (plainIsBlank ? undefined : data["text/plain"]) ??
