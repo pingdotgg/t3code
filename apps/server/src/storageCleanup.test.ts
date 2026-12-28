@@ -3622,7 +3622,7 @@ describe("storage cleanup reports and local file policies", () => {
   it.live("removes a clean detached worktree only when every commit is on a branch", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, fs, worktree, command } = yield* cleanupFixture();
+        const { service, fs, repo, worktree, command } = yield* cleanupFixture();
         yield* command(worktree, ["checkout", "--detach"]);
         yield* fs.writeFileString(`${worktree}/tracked.txt`, "unpushed\n");
         yield* command(worktree, ["commit", "-am", "unpushed"]);
@@ -3648,6 +3648,11 @@ describe("storage cleanup reports and local file policies", () => {
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
         yield* command(worktree, ["cherry-pick", "--abort"]);
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        expect(yield* git.findRemovedCheckout({ cwd: repo, worktreePath: worktree })).toEqual({
+          branch: null,
+          refName: (yield* command(repo, ["rev-parse", "main"])).stdout.trim(),
+        });
       }),
     ),
   );

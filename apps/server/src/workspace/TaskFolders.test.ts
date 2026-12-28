@@ -1734,6 +1734,8 @@ it.live("removes and restores a thread folder without layout commands nobody app
 
       // Approved as written now, both run again.
       yield* approveLayoutCommands;
+      yield* run(kept!.worktree.path, "switch", "-q", "-c", "other");
+      yield* (yield* GitVcsDriver.GitVcsDriver).recordRemovedCheckout(kept!.worktree.path);
       yield* fileSystem.remove(kept!.worktree.path, { recursive: true });
       yield* run(project, "worktree", "prune");
       yield* taskFolders.restore({
@@ -1743,6 +1745,8 @@ it.live("removes and restores a thread folder without layout commands nobody app
         recreate: () => Effect.die("the layout command rebuilds the folder"),
       });
       assert.isTrue(yield* ran("create-2"));
+      // The command lays out the thread's branch; the checkout had moved to another before removal.
+      assert.equal(yield* run(kept!.worktree.path, "symbolic-ref", "--short", "HEAD"), "other");
       yield* taskFolders.remove({
         root: keptFolder.root,
         force: true,

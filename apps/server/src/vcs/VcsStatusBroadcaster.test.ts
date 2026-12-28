@@ -118,6 +118,8 @@ function makeTestWorkflowService(
     resolveDefaultBranchName: () => unimplemented("resolveDefaultBranchName"),
     removeWorktree: () => unimplemented("removeWorktree"),
     pruneWorktrees: () => unimplemented("pruneWorktrees"),
+    findRemovedCheckout: () => unimplemented("findRemovedCheckout"),
+    forgetRemovedCheckout: () => unimplemented("forgetRemovedCheckout"),
     deleteLocalBranch: () => unimplemented("deleteLocalBranch"),
     createRef: () => unimplemented("createRef"),
     switchRef: () => unimplemented("switchRef"),

@@ -2297,6 +2297,8 @@ const make = Effect.gen(function* () {
             )
           );
         });
+        // A deleted thread never comes back, but its live subagents can still use the worktree.
+        const resumable = group.length > 0;
         const freedNames = new Set<string>();
         // A worktree that stays for its local changes still gives back what can be reinstalled.
         const keepAndFree = Effect.fnUntraced(function* (
@@ -2475,6 +2477,21 @@ const make = Effect.gen(function* () {
                         ),
                         checkout.worktreePath === taskFolder.projectPath ? mergedHead : undefined,
                       ),
+                    ),
+                    // Before teardown too: the project's own command may delete the checkouts.
+                    Effect.filterOrElse(
+                      (inspected) => inspected.keep !== null || !resumable,
+                      (inspected) =>
+                        git.recordRemovedCheckout(checkout.worktreePath).pipe(
+                          Effect.as(inspected),
+                          Effect.catch((error) =>
+                            Effect.succeed({
+                              keep: cleanupFailureReason(error),
+                              force: false,
+                              bytes: inspected.bytes,
+                            }),
+                          ),
+                        ),
                     ),
                     Effect.tap((inspected) =>
                       Effect.sync(() => {
@@ -2857,6 +2874,7 @@ const make = Effect.gen(function* () {
             }
             const repository = yield* worktreeRepository(worktreePath);
             const adminDir = yield* worktreeAdminDir(worktreePath);
+            if (resumable) yield* git.recordRemovedCheckout(worktreePath);
             yield* removeLinkedWorktree({
               operation: "StorageCleanup.cleanupGit",
               cwd: repository,
@@ -2869,7 +2887,7 @@ const make = Effect.gen(function* () {
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
             yield* gitManager.invalidateStatus(project.workspaceRoot);
-            // Preserve branch/path so ProviderTurnStartService can recreate the checkout on resume.
+            // The thread keeps its branch and path, so its next turn recreates the checkout.
             yield* Effect.logInfo("storage cleanup removed worktree", { threadId: thread.id });
           }),
         );

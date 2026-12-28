@@ -2085,6 +2085,33 @@ const make = Effect.gen(function* () {
     return yield* locked(found, renameBranchLocked(input, found));
   });
 
+  // A layout command puts every checkout on the thread's branch, whatever each had before cleanup.
+  const switchToRemoved = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
+    const { worktreePath } = checkout;
+    const recorded = { cwd: checkout.repositoryPath, worktreePath };
+    yield* Effect.gen(function* () {
+      const removed = yield* git.findRemovedCheckout(recorded);
+      if (removed === null) return;
+      const { branch, refName, newRefName } = removed;
+      yield* gitDriver.execute({
+        operation: "TaskFolders.switchToRemoved",
+        cwd: worktreePath,
+        args: [
+          "switch",
+          ...(branch === null ? ["--detach"] : newRefName === undefined ? [] : ["-c", newRefName]),
+          refName,
+        ],
+        timeoutMs: null,
+      });
+    }).pipe(
+      // Left in place, the next turn would run on it as if it were the thread's own checkout.
+      Effect.onError(() =>
+        removeCheckout(checkout, true, undefined).pipe(Effect.ignoreCause({ log: true })),
+      ),
+    );
+    yield* git.forgetRemovedCheckout(recorded).pipe(Effect.ignore({ log: true }));
+  });
+
   const restore: TaskFolders["Service"]["restore"] = Effect.fn("TaskFolders.restore")(function* ({
     taskFolder,
     branch,
@@ -2145,12 +2172,21 @@ const make = Effect.gen(function* () {
     const layout = present.includes(false)
       ? yield* layoutCommand(taskFolder, "create", projectCommands)
       : null;
+    const laidOutAgain = new Set<string>();
     if (layout !== null && "refusal" in layout) {
       yield* Effect.logInfo("Restoring plain checkouts in place of the project's worktree layout", {
         root: taskFolder.root,
         reason: layout.refusal,
       });
     } else if (layout !== null) {
+      for (const repository of repositories)
+        if (unlinked.includes(repository)) laidOutAgain.add(repository.worktreePath);
+      const project = {
+        worktreePath: taskFolder.projectPath,
+        repositoryPath: taskFolder.projectRoot,
+      };
+      if (taskFolder.projectIsWorktree && (yield* linkedGitDir(project)) === null)
+        laidOutAgain.add(project.worktreePath);
       yield* fileSystem
         .makeDirectory(taskFolder.root, { recursive: true })
         .pipe(Effect.mapError(restoreFailed));
@@ -2166,7 +2202,11 @@ const make = Effect.gen(function* () {
     const recreateMissing = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
       if (yield* isRepository(checkout.worktreePath)) {
         // Another checkout in its place is not the thread's: resuming there would work on it.
-        if ((yield* linkedGitDir(checkout)) !== null) return;
+        if ((yield* linkedGitDir(checkout)) !== null) {
+          if (laidOutAgain.has(checkout.worktreePath))
+            yield* switchToRemoved(checkout).pipe(Effect.mapError(restoreFailed));
+          return;
+        }
         return yield* new TaskFolderCheckoutBlockedError({
           worktreePath: checkout.worktreePath,
           folder: isWithinRoot(path, checkout.worktreePath, taskFolder.projectPath)

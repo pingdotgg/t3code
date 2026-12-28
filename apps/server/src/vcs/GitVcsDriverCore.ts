@@ -4041,6 +4041,94 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return published;
   });
 
+  // `<prefix>/heads/<branch>` or `<prefix>/detached`, at the commit. Keyed by path: Git drops the
+  // worktree's own metadata with it.
+  const removedCheckoutPrefix = Effect.fnUntraced(function* (worktreePath: string) {
+    const hash = yield* digest.digest(
+      Digest.sha256,
+      new TextEncoder().encode(path.resolve(worktreePath)),
+    );
+    return `refs/t3/removed-worktrees/${Hex.encode(hash).slice(0, 16)}`;
+  });
+  const listRemovedCheckoutRefs = Effect.fnUntraced(function* (cwd: string, prefix: string) {
+    const listed = yield* runGitStdout("GitVcsDriver.listRemovedCheckoutRefs", cwd, [
+      "for-each-ref",
+      "--format=%(objectname) %(refname)",
+      prefix,
+    ]);
+    return listed
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const space = line.indexOf(" ");
+        return { commitSha: line.slice(0, space), ref: line.slice(space + 1) };
+      });
+  });
+
+  const forgetRemovedCheckout: GitVcsDriver.GitVcsDriver["Service"]["forgetRemovedCheckout"] =
+    Effect.fn("GitVcsDriver.forgetRemovedCheckout")(function* ({ cwd, worktreePath }) {
+      const refs = yield* listRemovedCheckoutRefs(cwd, yield* removedCheckoutPrefix(worktreePath));
+      yield* Effect.forEach(
+        refs,
+        ({ ref }) =>
+          runGit("GitVcsDriver.forgetRemovedCheckout", cwd, [
+            "-c",
+            "core.hooksPath=/dev/null",
+            "update-ref",
+            "-d",
+            ref,
+          ]),
+        { discard: true },
+      );
+    });
+
+  const recordRemovedCheckout: GitVcsDriver.GitVcsDriver["Service"]["recordRemovedCheckout"] =
+    Effect.fn("GitVcsDriver.recordRemovedCheckout")(function* (worktreePath) {
+      const head = trimAsciiWhitespace(
+        yield* runGitStdout(
+          "GitVcsDriver.recordRemovedCheckout.head",
+          worktreePath,
+          ["symbolic-ref", "--quiet", "HEAD"],
+          true,
+        ),
+      );
+      const { commitSha } = yield* resolveCommit({ cwd: worktreePath, revision: "HEAD" });
+      const prefix = yield* removedCheckoutPrefix(worktreePath);
+      // First: an older record can hold a ref whose name this one would nest under.
+      yield* forgetRemovedCheckout({ cwd: worktreePath, worktreePath });
+      yield* runGit("GitVcsDriver.recordRemovedCheckout", worktreePath, [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "update-ref",
+        head.startsWith("refs/heads/")
+          ? `${prefix}/${head.slice("refs/".length)}`
+          : `${prefix}/detached`,
+        commitSha,
+      ]);
+    });
+
+  const findRemovedCheckout: GitVcsDriver.GitVcsDriver["Service"]["findRemovedCheckout"] =
+    Effect.fn("GitVcsDriver.findRemovedCheckout")(function* ({ cwd, worktreePath }) {
+      const prefix = yield* removedCheckoutPrefix(worktreePath);
+      const [recorded] = yield* listRemovedCheckoutRefs(cwd, prefix);
+      if (recorded === undefined) return null;
+      const { commitSha, ref } = recorded;
+      const heads = `${prefix}/heads/`;
+      if (!ref.startsWith(heads)) return { branch: null, refName: commitSha };
+      const branch = ref.slice(heads.length);
+      if ((yield* listLocalBranchNames(cwd)).includes(branch)) return { branch, refName: branch };
+      const published = yield* resolvePublishedBranchRef(cwd, branch);
+      return {
+        branch,
+        // A push may have stopped short of the commits the checkout had.
+        refName:
+          published !== null && (yield* isAncestorRef(cwd, commitSha, published))
+            ? published
+            : commitSha,
+        newRefName: branch,
+      };
+    });
+
   const remoteRefContainsHead = (cwd: string, remoteRef: string, head: string) =>
     executeGit(
       "GitVcsDriver.pushCurrentBranch.publishContainsHead",
@@ -13169,6 +13257,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* withListRefsInvalidation(cwd, Effect.void);
     }),
     listLocalBranchNames,
+    recordRemovedCheckout,
+    findRemovedCheckout,
+    forgetRemovedCheckout,
     listWorktreePaths,
     findWorktreePath,
   });

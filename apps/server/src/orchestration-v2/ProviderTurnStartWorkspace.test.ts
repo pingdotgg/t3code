@@ -297,6 +297,51 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("recreates the checkout cleanup recorded instead of the thread's branch", () =>
+  Effect.gen(function* () {
+    const { workspaceRoot, worktreePath, git, restore, thread } = yield* fixture;
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const originRoot = `${workspaceRoot}-origin.git`;
+    yield* git(workspaceRoot, ["init", "--bare", originRoot]);
+    yield* git(workspaceRoot, ["remote", "add", "origin", originRoot]);
+    yield* git(workspaceRoot, ["worktree", "add", "-b", thread.branch, worktreePath]);
+    const cleanUp = Effect.gen(function* () {
+      yield* driver.recordRemovedCheckout(worktreePath);
+      yield* driver.removeWorktree({ cwd: workspaceRoot, path: worktreePath });
+    });
+    const checkedOut = Effect.all([
+      git(worktreePath, ["branch", "--show-current"]),
+      git(worktreePath, ["rev-parse", "HEAD"]),
+    ]);
+
+    yield* git(worktreePath, ["switch", "-c", "feature/other"]);
+    yield* git(worktreePath, ["push", "origin", "feature/other"]);
+    yield* git(worktreePath, ["commit", "--allow-empty", "-m", "unpushed"]);
+    const unpushed = yield* git(worktreePath, ["rev-parse", "HEAD"]);
+    yield* cleanUp;
+    // The remote copy of the deleted branch lacks its last commit.
+    yield* git(workspaceRoot, ["branch", "-D", "feature/other"]);
+    yield* restore.restore(thread);
+    assert.deepEqual(yield* checkedOut, ["feature/other", unpushed]);
+
+    yield* git(worktreePath, ["switch", "--detach", "feature/other"]);
+    yield* cleanUp;
+    yield* restore.restore(thread);
+    assert.deepEqual(yield* checkedOut, ["", unpushed]);
+
+    // The record is used once: a worktree removed by hand comes back on the thread's branch.
+    yield* driver.removeWorktree({ cwd: workspaceRoot, path: worktreePath });
+    yield* restore.restore(thread);
+    assert.equal((yield* checkedOut)[0], thread.branch);
+
+    yield* git(worktreePath, ["switch", "feature/other"]);
+    yield* cleanUp;
+    yield* git(workspaceRoot, ["switch", "feature/other"]);
+    const error = yield* restore.restore(thread).pipe(Effect.flip);
+    assert.include(error.message, "branch 'feature/other'");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("leaves a managed non-Git directory with user files intact", () =>
   Effect.gen(function* () {
     const { fs, path, worktreePath, restore, thread } = yield* fixture;

@@ -204,6 +204,15 @@ export interface CreateWorktreeProgress {
   }) => Effect.Effect<void, never>;
 }
 
+/** What a removed checkout had checked out, as the refs `createWorktree` takes to put it back. */
+export interface RemovedCheckout {
+  /** Null when HEAD was detached. */
+  readonly branch: string | null;
+  readonly refName: string;
+  /** Set when the branch was deleted since and has to be created again. */
+  readonly newRefName?: string;
+}
+
 export interface CreateWorktreeOptions {
   readonly progress?: CreateWorktreeProgress;
   /** Null or omitted defers to the checkout's t3.json. */
@@ -646,6 +655,20 @@ export class GitVcsDriver extends Context.Service<
       readonly cwd: string;
       readonly path: string;
       readonly branch?: string;
+    }) => Effect.Effect<void, GitCommandError>;
+    /**
+     * Keeps the branch or commit `worktreePath` has checked out, for a caller about to remove it.
+     * The record is a private ref in its repository, so Git keeps a detached commit too.
+     */
+    readonly recordRemovedCheckout: (worktreePath: string) => Effect.Effect<void, GitCommandError>;
+    /** Null when nothing was recorded for a worktree of the repository at `cwd`. */
+    readonly findRemovedCheckout: (input: {
+      readonly cwd: string;
+      readonly worktreePath: string;
+    }) => Effect.Effect<RemovedCheckout | null, GitCommandError>;
+    readonly forgetRemovedCheckout: (input: {
+      readonly cwd: string;
+      readonly worktreePath: string;
     }) => Effect.Effect<void, GitCommandError>;
     /** `include` skips registrations before their per-worktree Git probe. */
     readonly listWorktreePaths: (

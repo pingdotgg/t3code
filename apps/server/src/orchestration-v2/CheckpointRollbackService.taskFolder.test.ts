@@ -669,6 +669,9 @@ it.live("restores a task folder storage cleanup removed before rewinding it", ()
         ]);
       yield* thread.turn(1, edit("1"));
       yield* thread.turn(2, edit("2"));
+      // Cleanup records what each checkout had, which no longer has to be the thread's branch.
+      yield* thread.run(folders.web, "switch", "--detach");
+      yield* (yield* GitVcsDriver.GitVcsDriver).recordRemovedCheckout(folders.web);
       const removal = yield* taskFolders.remove({
         root: taskFolder.root,
         force: true,
@@ -688,7 +691,8 @@ it.live("restores a task folder storage cleanup removed before rewinding it", ()
         ]),
         ["rules\n", "1", "1"],
       );
-      assert.equal(yield* thread.run(folders.web, "rev-parse", "--abbrev-ref", "HEAD"), branch);
+      assert.equal(yield* thread.run(folders.api, "rev-parse", "--abbrev-ref", "HEAD"), branch);
+      assert.equal(yield* thread.run(folders.web, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD");
     }),
   ),
 );
