@@ -1925,9 +1925,23 @@ function walkBlockquote(quote: ProseMirrorNode, quoteStart: number, acc: RichAcc
 
 /** Restores list and quote markers omitted by slices that contain only shared-block content. */
 export function serializeSelection(doc: ProseMirrorNode, from: number, to: number): string {
-  const slice = doc.slice(from, to);
   const $from = doc.resolve(from);
+  const $to = doc.resolve(to);
   let depth = $from.sharedDepth(to);
+  // Selecting through the line break opens the next block without selecting its contents.
+  // Keep the break, but leave its fence, heading or list markers out of the clipboard.
+  const trailingBreak =
+    $to.depth > depth &&
+    $to.parent.isTextblock &&
+    $to.parentOffset === 0 &&
+    $to.parent.content.size > 0;
+  let end = to;
+  if (trailingBreak) {
+    let block = $to.depth;
+    while (block > depth + 1 && $to.index(block - 1) === 0) block--;
+    end = $to.before(block);
+  }
+  const slice = doc.slice(from, end);
   let content: Fragment | ProseMirrorNode = slice.content;
   if (slice.content.firstChild?.isInline) {
     content = doc.type.schema.nodes.paragraph!.create(null, slice.content);
@@ -1939,7 +1953,8 @@ export function serializeSelection(doc: ProseMirrorNode, from: number, to: numbe
       depth -= 1;
     }
   }
-  return serializeEditorDoc(doc.type.create(null, content)).value;
+  const text = serializeEditorDoc(doc.type.create(null, content)).value;
+  return trailingBreak ? text + "\n" : text;
 }
 
 // Docs are immutable, and one keystroke serializes the same doc from the marker
