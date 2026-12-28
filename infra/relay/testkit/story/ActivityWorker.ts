@@ -61,6 +61,7 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
   const alarms = new Map<string, number>();
   const comparisons: Array<{ readonly userId: string; readonly comparison: PublishComparison }> =
     [];
+  const failedObservations: Array<string> = [];
   const unreachable = new Set<string>();
   /** Accounts whose object applies copies, but whose replies never arrive. */
   const losesReplies = new Set<string>();
@@ -143,13 +144,13 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
     }),
     observePublish: ({ userId, observation }) =>
       call("observe-publish", userId, (account) =>
-        account
-          .observePublish(observation)
-          .pipe(
-            Effect.tap((comparison) =>
-              Effect.sync(() => void comparisons.push({ userId, comparison })),
-            ),
+        account.observePublish(observation).pipe(
+          Effect.tap((comparison) =>
+            Effect.sync(() => void comparisons.push({ userId, comparison })),
           ),
+          // The relay only logs this, so a story would pass without comparing anything.
+          Effect.onError(() => Effect.sync(() => void failedObservations.push(userId))),
+        ),
       ),
     advanceWatermark: (watermark) =>
       watermarks.run("permissions", PermissionWatermarkStore.advance(watermark)),
@@ -199,6 +200,7 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
     fireAlarms,
     watermark: watermarks.run("permissions", PermissionWatermarkStore.read),
     comparisons,
+    failedObservations,
     unreachable,
     losesReplies,
     faults,

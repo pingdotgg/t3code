@@ -1142,6 +1142,9 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
         ? [`${userId} decided differently: ${comparison.differences.join(", ")}`]
         : [],
     );
+    problems.push(
+      ...activity.failedObservations.map((userId) => `${userId} could not observe a publish`),
+    );
     const active = yield* Effect.promise(() =>
       pglite.db.select().from(relayEnvironmentLinks).where(isNull(relayEnvironmentLinks.revokedAt)),
     );
