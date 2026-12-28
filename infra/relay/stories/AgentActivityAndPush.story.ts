@@ -87,6 +87,36 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           );
           expect(starts).toHaveLength(0);
         }),
+
+        Story.advance("3 minutes"),
+        Story.External.clearRecorded("apns"),
+        Story.User.registerDevice(alice, {
+          ...iphone,
+          preferences: { ...iphone.preferences, liveActivitiesEnabled: false },
+        }),
+        Story.ok(),
+        Story.expect(
+          "turning Live Activities back on during a queued end keeps the working card",
+          (state) =>
+            state.ctx.run(
+              Effect.gen(function* () {
+                const attempts = yield* DeliveryAttempts.DeliveryAttempts;
+                const claim = attempts.claimSourceJob;
+                using _enable = vi
+                  .spyOn(attempts, "claimSourceJob")
+                  .mockImplementationOnce((input) =>
+                    claim(input).pipe(
+                      Effect.tap(() =>
+                        Story.User.registerDevice(alice, iphone).run(state).pipe(Effect.orDie),
+                      ),
+                    ),
+                  );
+                const { batch } = yield* state.ctx.drainApnsQueue();
+                expect(batch).toMatchObject([{ payload: { kind: "live_activity_end" } }]);
+                expect(state.ctx.http.apnsRequests).toHaveLength(0);
+              }),
+            ),
+        ),
       );
     },
   );

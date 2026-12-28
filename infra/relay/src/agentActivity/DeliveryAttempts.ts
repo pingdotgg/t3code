@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import { and, eq, inArray, isNull, lt } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as RelayDb from "../db.ts";
@@ -71,6 +72,9 @@ export class DeliveryAttempts extends Context.Service<
     readonly pruneExpired: Effect.Effect<number, DeliveryAttemptRecordPersistenceError>;
   }
 >()("t3code-relay/agentActivity/DeliveryAttempts") {}
+
+// Queue retries run out before a pending attempt expires. Give a transient outage time to clear.
+export const deliveryWriteRetry = { schedule: Schedule.exponential("200 millis"), times: 3 };
 
 const pendingAttempt = and(
   isNull(relayDeliveryAttempts.apnsStatus),
@@ -216,8 +220,11 @@ const make = Effect.gen(function* () {
           ),
         )
         .pipe(
-          Effect.retry({ times: 2 }),
-          Effect.catch(() => Effect.logWarning("Failed to release unsent APNs attempt", input)),
+          Effect.tapError(() => Effect.logWarning("Failed to release unsent APNs attempt", input)),
+          Effect.retry(deliveryWriteRetry),
+          Effect.catch(() =>
+            Effect.logError("Unsent APNs attempt still reserved after retries", input),
+          ),
         );
     }),
     completeSourceJob: Effect.fn("relay.delivery_attempts.complete_source_job")(function* (input) {
