@@ -594,6 +594,13 @@ export const User = {
         .pipe(Effect.asVoid),
     ),
 
+  unregisterDevice: (user: Runner.UserRef, device: Runner.DeviceRef): Runner.StoryStep =>
+    step("user", `${user.userId} removes device ${device.deviceId}`, (state) =>
+      state
+        .dpopHttp(user, DEFAULT_DPOP, "DELETE", `/v1/mobile/devices/${device.deviceId}`)
+        .pipe(Effect.asVoid),
+    ),
+
   registerLiveActivity: (
     user: Runner.UserRef,
     deviceOrId: Runner.DeviceRef | string,
@@ -889,6 +896,11 @@ export const Host = {
       readonly clockOffsetSeconds?: number;
       /** Keeps this request under a name for `replayActivity`. */
       readonly captureAs?: string;
+      /** Sends the signed update some other way than as a request. */
+      readonly sendWith?: (
+        update: { readonly threadId: string; readonly state: unknown; readonly proof: string },
+        state: Runner.StoryState,
+      ) => Effect.Effect<void>;
     },
   ): Runner.StoryStep =>
     step(
@@ -897,7 +909,6 @@ export const Host = {
       (state) =>
         Effect.gen(function* () {
           const hostIdentity = state.ensureHost(host);
-          const linked = state.getLinkedHost(host);
           const nowMs = yield* Clock.currentTimeMillis;
           const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
           const {
@@ -906,6 +917,7 @@ export const Host = {
             removed,
             clockOffsetSeconds,
             captureAs,
+            sendWith,
             ...stateOverrides
           } = options ?? {};
           const activity = removed
@@ -921,6 +933,10 @@ export const Host = {
             nowSeconds: Math.floor(nowMs / 1_000) + (clockOffsetSeconds ?? 0),
             ...(jti === undefined ? {} : { jti }),
           });
+          if (sendWith !== undefined) {
+            return yield* sendWith({ threadId, state: activity, proof }, state);
+          }
+          const linked = state.getLinkedHost(host);
           const request = {
             url: `/v1/environments/${host.id}/threads/${encodeURIComponent(threadId)}/agent-activity`,
             headers: {

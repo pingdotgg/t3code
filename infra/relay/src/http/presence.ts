@@ -28,7 +28,7 @@ const refuse = (status: number) => HttpServerResponse.empty({ status });
  * request spans would record the client's token.
  */
 export const handlePresence = Effect.gen(function* () {
-  const { presenceEnabled = false } = yield* RelayConfiguration.RelayConfiguration;
+  const { presenceEnabled = false, relayIssuer } = yield* RelayConfiguration.RelayConfiguration;
   if (!presenceEnabled) return refuse(404);
   const request = yield* HttpServerRequest.HttpServerRequest;
   if (request.headers.upgrade?.toLowerCase() !== "websocket") return refuse(426);
@@ -44,7 +44,8 @@ export const handlePresence = Effect.gen(function* () {
     const host = Option.getOrUndefined(yield* authenticate(token));
     if (host === undefined) return refuse(401);
     userId = host.userId;
-    visitor = { role: "host", environmentId: host.environmentId };
+    const { environmentId, credentialId } = host;
+    visitor = { role: "host", environmentId, credentialId, relayIssuer };
     // The account's object learns about link changes only once the account is copied to it.
     if (!host.isCopied) yield* (yield* PermissionOutbox.PermissionOutbox).enroll({ userId });
   } else {

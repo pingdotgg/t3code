@@ -35,7 +35,10 @@ export interface PresenceTarget {
 export interface PresenceConnection<E, R> {
   /** Read before each attempt. While null, nothing happens until `tryNow`. */
   readonly target: Effect.Effect<PresenceTarget | null, E, R>;
-  readonly onOpen: Effect.Effect<void, never, R>;
+  /** `send` fails once this connection is over. */
+  readonly onOpen: (
+    send: (message: string) => Effect.Effect<void, Socket.SocketError>,
+  ) => Effect.Effect<void, never, R>;
   readonly onMessage: (message: string) => Effect.Effect<void, never, R>;
   readonly onClose: Effect.Effect<void, never, R>;
   /** Completes when waiting any longer makes no sense, such as after a new link. */
@@ -65,7 +68,7 @@ const stayConnected = Effect.fnUntraced(function* <E, R>(
       const { pull } = yield* socket.reader;
       openedAt = yield* Clock.currentTimeMillis;
       let heardAt = openedAt;
-      yield* connection.onOpen;
+      yield* connection.onOpen((message) => writer.write(message));
       const listen = Effect.gen(function* () {
         for (const frame of yield* pull) {
           heardAt = yield* Clock.currentTimeMillis;

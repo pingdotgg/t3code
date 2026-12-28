@@ -25,6 +25,7 @@ import { encodePresenceVisitor, PRESENCE_VISITOR_HEADER } from "./activity/prese
 import { tokenDigest } from "./activity/tokenClaims.ts";
 import { Activity } from "./activityWorker.ts";
 import * as AgentActivityPublisher from "./agentActivity/AgentActivityPublisher.ts";
+import { AGENT_ACTIVITY_PUBLISH_RATE_LIMIT } from "./agentActivity/publishRateLimit.ts";
 import * as ApnsDeliveries from "./agentActivity/ApnsDeliveries.ts";
 import * as ApnsDeliveryQueue from "./agentActivity/ApnsDeliveryQueue.ts";
 import * as FcmDeliveryQueueConsumer from "./agentActivity/FcmDeliveryQueueConsumer.ts";
@@ -192,7 +193,7 @@ export const layer = Api.make(
     const pushTokenOwners = yield* PushTokenOwnerObject.PushTokenOwnerObject.from(Activity);
     const activityShadowPercent = yield* RelayConfiguration.activityShadowPercentConfig;
     const activityObjectsPercent = yield* RelayConfiguration.activityObjectsPercentConfig;
-    const presenceEnabled = yield* RelayConfiguration.presenceEnabledConfig;
+    const { isEnabled: presenceEnabled } = yield* RelayConfiguration.presenceConfig;
     const mobileTelemetryRateLimit = yield* Cloudflare.RateLimit("MOBILE_TELEMETRY_RATE_LIMIT", {
       namespaceId: 1003,
       simple: {
@@ -215,8 +216,8 @@ export const layer = Api.make(
       {
         namespaceId: 1005,
         simple: {
-          limit: AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.limit,
-          period: AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds,
+          limit: AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.limit,
+          period: AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds,
         },
       },
     );

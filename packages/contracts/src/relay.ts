@@ -1519,6 +1519,34 @@ export const RelayPresenceState = Schema.Struct({
 });
 export type RelayPresenceState = typeof RelayPresenceState.Type;
 
+/**
+ * Tells a host where its activity goes: a request each time (`http`, also when it hears nothing),
+ * this socket, or nowhere for now because the account has no phone to show it on.
+ */
+export const RelayPresenceHostState = Schema.Struct({
+  type: Schema.Literal("host"),
+  publish: Schema.Literals(["http", "socket", "paused"]),
+});
+export type RelayPresenceHostState = typeof RelayPresenceHostState.Type;
+
+/** The same signed update as `publishAgentActivity`, sent by a host over its socket. */
+export const RelayPresencePublish = Schema.Struct({
+  type: Schema.Literal("publish"),
+  id: TrimmedNonEmptyString,
+  threadId: ThreadId,
+  ...RelayAgentActivityPublishRequest.fields,
+});
+export type RelayPresencePublish = typeof RelayPresencePublish.Type;
+
+/** `accepted` means saved. After `retry`, the host holds every thread until the time is up. */
+export const RelayPresencePublishAnswer = Schema.Struct({
+  type: Schema.Literal("published"),
+  id: Schema.String,
+  answer: Schema.Literals(["accepted", "retry", "invalid"]),
+  retryAfterSeconds: Schema.optionalKey(Schema.Int),
+});
+export type RelayPresencePublishAnswer = typeof RelayPresencePublishAnswer.Type;
+
 // Clerk signs with Svix headers; the handler reads raw bytes to verify the signature.
 const RelayAccountWebhooksGroup = HttpApiGroup.make("accountWebhooks")
   .add(HttpApiEndpoint.post("clerk", "/v1/webhooks/clerk"))

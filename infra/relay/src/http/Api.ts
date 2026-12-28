@@ -78,6 +78,7 @@ import * as LiveActivities from "../agentActivity/LiveActivities.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as AgentActivityPublisher from "../agentActivity/AgentActivityPublisher.ts";
+import { AGENT_ACTIVITY_PUBLISH_RATE_LIMIT } from "../agentActivity/publishRateLimit.ts";
 import * as ActivityObjects from "../activity/ActivityObjects.ts";
 import * as PermissionOutbox from "../activity/PermissionOutbox.ts";
 import { isAgentActivityPublish, makePublishShedder } from "../agentActivity/publishShedding.ts";
@@ -221,7 +222,7 @@ const shedSlowPublishes = makePublishShedder();
 
 const publishShedResponse = Effect.gen(function* () {
   yield* Effect.annotateCurrentSpan({ "relay.agent_activity.shed": true });
-  const retryAfterSeconds = AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds;
+  const retryAfterSeconds = AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds;
   return yield* HttpServerResponse.schemaJson(RelayAgentActivityPublishRateLimitedError)(
     new RelayAgentActivityPublishRateLimitedError({
       code: "agent_activity_publish_rate_limited",
@@ -1503,13 +1504,12 @@ export const layerServerApi = HttpApiBuilder.group(
                 HttpServerResponse.setHeader(
                   response,
                   "retry-after",
-                  String(AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds),
+                  String(AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds),
                 ),
               ),
             );
             return yield* new AgentActivityPublisher.AgentActivityPublishRateLimited({
-              retryAfterSeconds:
-                AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds,
+              retryAfterSeconds: AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds,
             });
           }
           const proof = yield* publishSignatures.verify({

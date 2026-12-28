@@ -805,10 +805,9 @@ const layerServerRestart = Layer.effect(
 );
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
-  AgentAwarenessRelay.layer,
+  AgentAwarenessRelay.layer.pipe(Layer.provide(ConnectPresence.layer)),
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,
-  ConnectPresence.layer,
   HostTimeZone.layer,
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,

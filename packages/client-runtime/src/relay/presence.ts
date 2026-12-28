@@ -51,7 +51,7 @@ const make = Effect.fn("AccountPresence.make")(function* (options: AccountPresen
         ? { relayUrl: relay.relayUrl, headers: { authorization: `Bearer ${token}` } }
         : { relayUrl: relay.relayUrl, protocols: [RELAY_PRESENCE_PROTOCOL, token] };
     }),
-    onOpen: Effect.void,
+    onOpen: () => Effect.void,
     onMessage: (message) =>
       Option.match(decodeState(message), {
         onNone: () => Effect.void,

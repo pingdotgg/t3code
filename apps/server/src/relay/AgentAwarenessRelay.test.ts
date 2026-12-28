@@ -23,12 +23,14 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
@@ -44,6 +46,7 @@ import {
 } from "../cloud/config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AgentAwarenessRelay from "./AgentAwarenessRelay.ts";
+import * as ConnectPresence from "./ConnectPresence.ts";
 
 const THREAD_ID = ThreadId.make("relay-thread");
 const SECOND_THREAD_ID = ThreadId.make("relay-thread-2");
@@ -172,6 +175,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
     readonly sharedSecrets?: ServerSecretStore.ServerSecretStore["Service"];
+    readonly presence?: typeof ConnectPresence.ConnectPresence.Service;
   } = {},
 ) {
   const layerPlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
@@ -289,6 +293,9 @@ const makeTestRelay = Effect.fnUntraced(function* (
       ),
     ),
     Effect.provideService(FetchHttpClient.Fetch, fetch),
+    options.presence === undefined
+      ? Function.identity
+      : Effect.provideService(ConnectPresence.ConnectPresence, options.presence),
     Effect.provide(layerPlatform),
   );
   return {
@@ -392,6 +399,53 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications.length, 6);
       assert.equal(publications[5]?.state?.phase, "completed");
     }),
+  );
+
+  it.effect("publishes where T3 Connect asks, and holds the latest state while nobody looks", () =>
+    Effect.gen(function* () {
+      const route = yield* SubscriptionRef.make<"http" | "socket" | "paused">("paused");
+      const sent: Array<string | undefined> = [];
+      let isConnected = true;
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        presence: {
+          publishRoute: SubscriptionRef.get(route),
+          publishRouteChanges: SubscriptionRef.changes(route),
+          publish: ({ state }) =>
+            isConnected
+              ? Effect.sync(() => {
+                  sent.push(state?.threadTitle);
+                  return { type: "published" as const, id: "1", answer: "accepted" as const };
+                })
+              : Effect.fail(new ConnectPresence.ConnectPresenceLost({})),
+        },
+      });
+      const rename = (title: string) =>
+        Ref.set(currentShell, shell({ title })).pipe(
+          Effect.andThen(relay.publishThread(THREAD_ID)),
+        );
+      yield* relay.start();
+      yield* rename("First");
+      yield* rename("Second");
+      yield* TestClock.adjust("10 minutes");
+      assert.deepEqual([sent, publications.length], [[], 0]);
+
+      yield* SubscriptionRef.set(route, "socket");
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.deepEqual(sent, ["Second"]);
+
+      // The socket drops before it answers, so the retry goes out as a request.
+      isConnected = false;
+      yield* rename("Third");
+      yield* SubscriptionRef.set(route, "http");
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.deepEqual(sent, ["Second"]);
+      assert.deepEqual(
+        publications.map(({ state }) => state?.threadTitle),
+        ["Third"],
+      );
+    }).pipe(Effect.scoped),
   );
 
   it.effect("alerts once while a finished subagent waits on the user to act", () =>

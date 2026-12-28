@@ -1,8 +1,14 @@
-import { RelayPresenceState } from "@t3tools/contracts/relay";
+import {
+  RelayPresenceHostState,
+  RelayPresencePublishAnswer,
+  RelayPresenceState,
+} from "@t3tools/contracts/relay";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -18,6 +24,7 @@ import * as ActivityShadow from "../../src/activity/ActivityShadow.ts";
 import * as PermissionWatermarkStore from "../../src/activity/PermissionWatermarkStore.ts";
 import { makePushTransport } from "../../src/activity/pushTransport.ts";
 import type { PresenceVisitor } from "../../src/activity/PresenceStore.ts";
+import { makePublishBudget, type PublishBudget } from "../../src/activity/publishBudget.ts";
 import * as PushTokenOwnerStore from "../../src/activity/PushTokenOwnerStore.ts";
 import type { PublishComparison } from "../../src/activity/shadowPublish.ts";
 import { tokenDigest } from "../../src/activity/tokenClaims.ts";
@@ -26,15 +33,23 @@ import * as ApnsProviderTokens from "../../src/agentActivity/ApnsProviderTokens.
 import * as FcmAssertionSigner from "../../src/agentActivity/FcmAssertionSigner.ts";
 import * as FcmClient from "../../src/agentActivity/FcmClient.ts";
 import type * as RelayConfiguration from "../../src/Config.ts";
+import { verifyPublish } from "../../src/environments/EnvironmentPublishSignatures.ts";
 import * as WebCrypto from "../../src/WebCrypto.ts";
 
-const decodeState = Schema.decodeUnknownSync(Schema.fromJsonString(RelayPresenceState));
+const decodeMessage = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Union([RelayPresenceState, RelayPresenceHostState, RelayPresencePublishAnswer]),
+  ),
+);
 
 export interface FakePresenceSocket {
   readonly userId: string;
   readonly visitor: PresenceVisitor;
   readonly openedAt: number;
+  /** What a client heard. */
   readonly received: Array<RelayPresenceState>;
+  /** What a host heard. */
+  readonly answers: Array<RelayPresenceHostState | RelayPresencePublishAnswer>;
   closedWith: number | null;
   readonly send: (message: string) => Effect.Effect<void>;
   readonly close: (code: number, reason: string) => Effect.Effect<void>;
@@ -65,10 +80,13 @@ const makeObjects = (
   };
 };
 
+const layerSignature = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto));
+
 /** Stands in for the activity Worker: the same code, called without Durable Objects. */
 export const makeFakeActivityWorker = Effect.fnUntraced(function* (
   config: RelayConfiguration.PushCredentials,
   httpClient: HttpClient.HttpClient,
+  takesPublishes: boolean,
 ) {
   const scope = yield* Effect.scope;
   const accounts = makeObjects(scope, ActivityAccount.migrate);
@@ -93,10 +111,14 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
   );
 
   const sockets: Array<FakePresenceSocket> = [];
+  const budgets = new Map<string, PublishBudget>();
 
   const makeAccount = Effect.fnUntraced(function* (userId: string) {
     return ActivityAccount.makeActivityAccount<never>({
       userId,
+      takesPublishes,
+      publishBudget: budgets.get(userId) ?? budgets.set(userId, makePublishBudget()).get(userId)!,
+      verifyPublish: (input) => verifyPublish(input).pipe(Effect.provide(layerSignature)),
       sockets: Effect.sync(() =>
         sockets.filter((socket) => socket.userId === userId && socket.closedWith === null),
       ),
@@ -168,8 +190,14 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
             visitor,
             openedAt: yield* Clock.currentTimeMillis,
             received: [],
+            answers: [],
             closedWith: null,
-            send: (message) => Effect.sync(() => void socket.received.push(decodeState(message))),
+            send: (message) =>
+              Effect.sync(() => {
+                const decoded = decodeMessage(message);
+                if (decoded.type === "state") socket.received.push(decoded);
+                else socket.answers.push(decoded);
+              }),
             close: (code) =>
               Effect.sync(() => {
                 socket.closedWith = code;
@@ -210,6 +238,9 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
     accounts,
     sockets,
     /** The host or client goes away, and the platform tells the object. */
+    receive: Effect.fnUntraced(function* (socket: FakePresenceSocket, message: string) {
+      yield* (yield* makeAccount(socket.userId)).receive(socket, message);
+    }),
     disconnect: Effect.fnUntraced(function* (socket: FakePresenceSocket) {
       socket.closedWith ??= 1006;
       yield* (yield* makeAccount(socket.userId)).presence.closed(socket.visitor);

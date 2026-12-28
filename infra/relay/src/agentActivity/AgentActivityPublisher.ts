@@ -24,6 +24,7 @@ import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as LiveActivities from "./LiveActivities.ts";
 import * as ApnsDeliveries from "./ApnsDeliveries.ts";
 import * as FcmDeliveries from "./FcmDeliveries.ts";
+import { OBJECT_RETRY_SECONDS } from "./publishRateLimit.ts";
 
 export type AgentActivityPublishError =
   | FcmDeliveries.FcmDeliveryError
@@ -36,11 +37,7 @@ export type AgentActivityPublishError =
 
 // Per environment. Normal hosts stay under ~50 publishes a minute (p99); this sheds retry storms
 // before they reach Postgres. Hosts retry rejected publishes with backoff, so state still converges.
-export const AGENT_ACTIVITY_PUBLISH_RATE_LIMIT = { limit: 120, periodSeconds: 60 } as const;
-
 const OBJECT_ANSWER_TIMEOUT = "6 seconds";
-// Hosts hold every thread for this long, then publish each one's latest state once.
-const OBJECT_RETRY_SECONDS = 10;
 
 export class AgentActivityPublishRateLimiter extends Context.Service<
   AgentActivityPublishRateLimiter,

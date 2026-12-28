@@ -7,7 +7,13 @@ import * as ActivityAccountStore from "./ActivityAccountStore.ts";
 /** Who opened a presence socket. The relay decides this before the socket reaches the account. */
 export type PresenceVisitor =
   | { readonly role: "client" }
-  | { readonly role: "host"; readonly environmentId: string };
+  | {
+      readonly role: "host";
+      readonly environmentId: string;
+      readonly credentialId: string;
+      /** Who the host's signed updates must be addressed to. */
+      readonly relayIssuer: string;
+    };
 
 export const migrate = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

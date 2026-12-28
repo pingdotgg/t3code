@@ -9,6 +9,8 @@ import {
 import * as Alchemy from "alchemy";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpBody from "effect/http/HttpBody";
@@ -23,11 +25,17 @@ import * as ApnsProviderTokens from "../agentActivity/ApnsProviderTokens.ts";
 import * as FcmAssertionSigner from "../agentActivity/FcmAssertionSigner.ts";
 import * as FcmClient from "../agentActivity/FcmClient.ts";
 import * as RelayConfiguration from "../Config.ts";
+import { verifyPublish } from "../environments/EnvironmentPublishSignatures.ts";
 import * as WebCrypto from "../WebCrypto.ts";
 import type { AccountCopy, DeviceCopy, Watermark } from "./accountCopy.ts";
 import type { PresenceSocket } from "./accountPresence.ts";
 import * as ActivityAccount from "./activityAccount.ts";
-import { decodePresenceVisitor, PRESENCE_VISITOR_HEADER } from "./presenceVisitor.ts";
+import {
+  decodePresenceVisitor,
+  PRESENCE_VISITOR_HEADER,
+  PresenceVisitorSchema,
+} from "./presenceVisitor.ts";
+import { makePublishBudget } from "./publishBudget.ts";
 import * as PermissionWatermarkObject from "./PermissionWatermarkObject.ts";
 import { makePushTransport } from "./pushTransport.ts";
 import * as PushTokenOwnerObject from "./PushTokenOwnerObject.ts";
@@ -35,10 +43,7 @@ import type { PublishComparison, PublishObservation } from "./shadowPublish.ts";
 
 // Survives hibernation with the socket.
 const SocketAttachment = Schema.Struct({
-  visitor: Schema.Union([
-    Schema.Struct({ role: Schema.Literal("client") }),
-    Schema.Struct({ role: Schema.Literal("host"), environmentId: Schema.String }),
-  ]),
+  visitor: PresenceVisitorSchema,
   openedAt: Schema.Number,
 });
 const decodeAttachment = Schema.decodeUnknownOption(SocketAttachment);
@@ -94,6 +99,8 @@ const layerPushClients = (credentials: RelayConfiguration.PushCredentials) =>
     Digest.layerWebCrypto,
   ).pipe(Layer.provide(FetchHttpClient.layer));
 
+const layerSignature = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto));
+
 export const layer = ActivityAccountObject.make(
   Effect.gen(function* () {
     const state = yield* Cloudflare.DurableObjectState;
@@ -101,7 +108,7 @@ export const layer = ActivityAccountObject.make(
     const watermarks = yield* PermissionWatermarkObject.PermissionWatermarkObject;
     const pushCredentials = yield* RelayConfiguration.pushCredentialsConfig.pipe(Effect.orDie);
     // Also makes a change of this setting replace this Worker, which drops every open socket.
-    const presenceEnabled = yield* RelayConfiguration.presenceEnabledConfig.pipe(Effect.orDie);
+    const presence = yield* RelayConfiguration.presenceConfig.pipe(Effect.orDie);
     // Only the per-object inner Effect may access storage.
     return Effect.gen(function* () {
       const layerSql = SqliteClient.layer({ storage: state.raw.storage });
@@ -110,6 +117,9 @@ export const layer = ActivityAccountObject.make(
       yield* run(ActivityAccount.migrate);
       // The relay addresses every account object by its Clerk user id.
       const userId = state.raw.id.name ?? state.raw.id.toString();
+
+      // Shared by every publish, because it caches the hosts' imported keys.
+      const signature = yield* Signature.Signature.pipe(Effect.provide(layerSignature));
 
       const keepalive = new WebSocketRequestResponsePair(RELAY_PRESENCE_PING, RELAY_PRESENCE_PONG);
       yield* state.setWebSocketAutoResponse(keepalive);
@@ -123,6 +133,10 @@ export const layer = ActivityAccountObject.make(
               presenceSockets(sockets.filter((socket) => socket.ws.readyState === WebSocket.OPEN)),
             ),
           ),
+        takesPublishes: presence.takesPublishes,
+        publishBudget: makePublishBudget(),
+        verifyPublish: (input) =>
+          verifyPublish(input).pipe(Effect.provideService(Signature.Signature, signature)),
         run,
         getAlarm: state.storage.getAlarm(),
         setAlarm: (at) => (at === null ? state.storage.deleteAlarm() : state.storage.setAlarm(at)),
@@ -147,7 +161,7 @@ export const layer = ActivityAccountObject.make(
         hostRequestsChanged: account.presence.hostRequestsChanged,
         /** Only opens presence sockets, for the visitor the relay names. */
         fetch: Effect.gen(function* () {
-          if (!presenceEnabled) return HttpServerResponse.empty({ status: 404 });
+          if (!presence.isEnabled) return HttpServerResponse.empty({ status: 404 });
           const request = yield* HttpServerRequest.HttpServerRequest;
           const visitor = decodePresenceVisitor(request.headers[PRESENCE_VISITOR_HEADER]);
           if (Option.isNone(visitor)) return HttpServerResponse.empty({ status: 400 });
@@ -169,6 +183,13 @@ export const layer = ActivityAccountObject.make(
             HttpServerResponse.empty({ status: 101 }),
             HttpBody.raw(upgraded),
           );
+        }),
+        webSocketMessage: Effect.fnUntraced(function* (
+          socket: Cloudflare.WebSocket,
+          message: string | ArrayBuffer,
+        ) {
+          if (typeof message !== "string") return;
+          for (const sender of presenceSockets([socket])) yield* account.receive(sender, message);
         }),
         webSocketClose: Effect.fnUntraced(function* (
           socket: Cloudflare.WebSocket,

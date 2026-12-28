@@ -1,4 +1,4 @@
-import { RelayPresenceState } from "@t3tools/contracts/relay";
+import { RelayPresenceHostState, RelayPresenceState } from "@t3tools/contracts/relay";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -27,9 +27,12 @@ export interface PresenceHost<R> {
   ) => Effect.Effect<A, never, R>;
   /** Every open socket, also after the object slept. */
   readonly sockets: Effect.Effect<ReadonlyArray<PresenceSocket>, never, R>;
+  /** Whether hosts may publish over their socket. */
+  readonly takesPublishes: boolean;
 }
 
 const encodeState = Schema.encodeSync(Schema.fromJsonString(RelayPresenceState));
+const encodeHostState = Schema.encodeSync(Schema.fromJsonString(RelayPresenceHostState));
 
 /** Tells an account's clients which hosts are connected and when their lists changed. */
 export const makeAccountPresence = <R>(host: PresenceHost<R>) => {
@@ -54,6 +57,14 @@ export const makeAccountPresence = <R>(host: PresenceHost<R>) => {
     }
   });
 
+  const describeForHosts = run(
+    Effect.gen(function* () {
+      const { mode } = yield* ActivityAccountStore.account;
+      if (!host.takesPublishes || mode !== "active") return "http";
+      return (yield* ActivityAccountStore.devices).length === 0 ? "paused" : "socket";
+    }),
+  ).pipe(Effect.map((publish) => encodeHostState({ type: "host", publish })));
+
   return {
     opened: Effect.fn("relay.presence.opened")(function* (socket: PresenceSocket) {
       const sockets = yield* host.sockets;
@@ -67,6 +78,7 @@ export const makeAccountPresence = <R>(host: PresenceHost<R>) => {
         ({ visitor }) => visitor.role === "host" && visitor.environmentId === environmentId,
       );
       yield* run(PresenceStore.recordHost(environmentId, false));
+      yield* socket.send(yield* describeForHosts);
       // A host that reconnects before its old socket is noticed was never offline.
       if (others.length <= 1) yield* tellClients(sockets);
     }),
@@ -92,23 +104,36 @@ export const makeAccountPresence = <R>(host: PresenceHost<R>) => {
       yield* tellClients(yield* host.sockets);
     }),
 
+    /** Call when the sender or the account's phones may have changed. */
+    tellHosts: Effect.fn("relay.presence.tell_hosts")(function* () {
+      const hosts = (yield* host.sockets).filter(({ visitor }) => visitor.role === "host");
+      if (hosts.length === 0) return;
+      const message = yield* describeForHosts;
+      yield* Effect.forEach(hosts, (socket) => socket.send(message), { discard: true });
+    }),
+
     /** Call after a new permission copy. `before` is what the account had until then. */
     linksChanged: Effect.fn("relay.presence.links_changed")(function* (
       before: ReadonlyArray<string>,
     ) {
-      const linked = (yield* run(ActivityAccountStore.links)).map((link) => link.environmentId);
-      if (before.toSorted().join() === linked.toSorted().join()) return;
-      yield* run(PresenceStore.recordChange("environments"));
+      const links = yield* run(ActivityAccountStore.links);
       const sockets = yield* host.sockets;
       const kept: Array<PresenceSocket> = [];
       for (const socket of sockets) {
         const { visitor } = socket;
-        if (visitor.role === "host" && !linked.includes(visitor.environmentId)) {
-          yield* socket.close(PRESENCE_UNLINKED, "No longer linked");
-        } else {
-          kept.push(socket);
-        }
+        const isAllowed =
+          visitor.role === "client" ||
+          links.some(
+            (link) =>
+              link.environmentId === visitor.environmentId &&
+              link.credentials.some(({ id }) => id === visitor.credentialId),
+          );
+        if (isAllowed) kept.push(socket);
+        else yield* socket.close(PRESENCE_UNLINKED, "No longer linked");
       }
+      const linked = links.map((link) => link.environmentId);
+      if (before.toSorted().join() === linked.toSorted().join()) return;
+      yield* run(PresenceStore.recordChange("environments"));
       yield* tellClients(kept);
     }),
   };

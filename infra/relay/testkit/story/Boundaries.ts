@@ -885,6 +885,8 @@ const makeRealSqliteHookInbox = (
 export interface RelayContextOptions {
   readonly config?: Partial<RelayConfiguration.RelayConfiguration["Service"]>;
   readonly recordSpans?: boolean;
+  /** Lets hosts publish over their presence socket. */
+  readonly takesSocketPublishes?: boolean;
 }
 
 export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function* (
@@ -950,6 +952,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
   const activity = yield* makeFakeActivityWorker(
     { apns: config.apns, fcmServiceAccount: config.fcmServiceAccount },
     http.client,
+    options.takesSocketPublishes === true,
   );
 
   const apnsJobs: Array<unknown> = [];

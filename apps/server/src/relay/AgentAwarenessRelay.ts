@@ -57,6 +57,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ConnectPresence from "./ConnectPresence.ts";
 
 export class AgentAwarenessRelay extends Context.Service<
   AgentAwarenessRelay,
@@ -218,6 +219,27 @@ const RELAY_AGENT_ACTIVITY_DETAIL_MAX_LENGTH = 160;
 const REDACTED_RELAY_AGENT_FAILURE_DETAIL = "The agent run failed.";
 const RELAY_AGENT_ACTIVITY_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const;
 const isRelayAuthInvalidError = Schema.is(RelayAuthInvalidError);
+
+/** T3 Connect has no phone to show activity on. Threads wait until it has one. */
+class AgentActivityPublishingPaused extends Schema.TaggedError<AgentActivityPublishingPaused>()(
+  "AgentActivityPublishingPaused",
+  {},
+) {
+  override get message(): string {
+    return "T3 Connect has nobody to show agent activity to";
+  }
+}
+const isPublishingPaused = Schema.is(AgentActivityPublishingPaused);
+
+class AgentActivityUpdateRefused extends Schema.TaggedError<AgentActivityUpdateRefused>()(
+  "AgentActivityUpdateRefused",
+  {},
+) {
+  override get message(): string {
+    return "T3 Connect did not accept the signature of an agent activity update";
+  }
+}
+
 const isRelayPublishRateLimitedError = Schema.is(RelayAgentActivityPublishRateLimitedError);
 const PendingRemovalsJson = Schema.fromJsonString(Schema.Array(ThreadId));
 const decodePendingRemovals = Schema.decodeUnknownOption(PendingRemovalsJson);
@@ -467,6 +489,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const random = yield* SecureRandom.SecureRandom;
   const signingKey = yield* EnvironmentSigningKey;
+  const presence = yield* ConnectPresence.ConnectPresence;
   const scope = yield* Effect.scope;
   const startedAt = (yield* DateTime.now).epochMilliseconds;
   const catchUpRequests = yield* Queue.dropping<void>(1);
@@ -581,6 +604,11 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // during the pause publish their latest state once when it ends.
   let publishPausedUntilMs = 0;
   const pausedThreads = new Set<ThreadId>();
+  const resumePausedThreads = Effect.suspend(() => {
+    const threads = [...pausedThreads];
+    pausedThreads.clear();
+    return Effect.forEach(threads, (id) => enqueueTopLevelPublish(id), { discard: true });
+  });
   const pausePublishing = Effect.fnUntraced(function* (
     threadId: ThreadId,
     retryAfterSeconds: number,
@@ -594,13 +622,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       retryAfterSeconds,
     });
     yield* Effect.sleep(retryAfterSeconds * 1_000).pipe(
-      Effect.andThen(
-        Effect.suspend(() => {
-          const threads = [...pausedThreads];
-          pausedThreads.clear();
-          return Effect.forEach(threads, (id) => enqueueTopLevelPublish(id), { discard: true });
-        }),
-      ),
+      Effect.andThen(resumePausedThreads),
       Effect.forkIn(scope),
     );
   });
@@ -678,6 +700,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       readonly state: RelayAgentActivityState | null;
       readonly reason: string;
     }) {
+      const route = yield* presence.publishRoute;
+      if (route === "paused") return yield* new AgentActivityPublishingPaused();
       if (cachedRelayClient === undefined) {
         cachedRelayClient = yield* makeRelayClient(relayConfig);
       }
@@ -698,6 +722,24 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         hasState: input.state !== null,
         reason: input.reason,
       });
+
+      if (route === "socket") {
+        const { answer, retryAfterSeconds = 10 } = yield* presence
+          .publish({ threadId, state: input.state, proof })
+          .pipe(Effect.timeout("10 seconds"));
+        if (answer === "retry") {
+          return yield* new RelayAgentActivityPublishRateLimitedError({
+            code: "agent_activity_publish_rate_limited",
+            retryAfterSeconds,
+            traceId: "socket",
+          });
+        }
+        if (answer === "invalid") return yield* new AgentActivityUpdateRefused();
+        return yield* Effect.logInfo("agent activity saved by T3 Connect", {
+          environmentId,
+          threadId,
+        });
+      }
 
       const response = yield* relayClient.server
         .publishAgentActivity({
@@ -1028,6 +1070,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         if (Option.isSome(error) && isRelayPublishRateLimitedError(error.value)) {
           return pausePublishing(threadId, error.value.retryAfterSeconds);
         }
+        if (Option.isSome(error) && isPublishingPaused(error.value)) {
+          pausedThreads.add(threadId);
+          // The pause may have ended while this publish was under way.
+          return cancelPublishRetry(threadId).pipe(
+            Effect.andThen(presence.publishRoute),
+            Effect.flatMap((route) => (route === "paused" ? Effect.void : resumePausedThreads)),
+          );
+        }
         return Effect.logWarning("agent activity publish failed", {
           threadId,
           cause: Cause.pretty(cause),
@@ -1238,6 +1288,12 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
               }),
             ),
           ),
+        ),
+      );
+      yield* forkParked(
+        presence.publishRouteChanges.pipe(
+          Stream.filter((route) => route !== "paused"),
+          Stream.runForEach(() => resumePausedThreads),
         ),
       );
       const isForegroundItem = makeForegroundWorkTracker();

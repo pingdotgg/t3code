@@ -131,3 +131,25 @@ ask what changed. It carries no permission and no content.
   elsewhere, so a client's socket is closed after 12 hours. Unlinking closes a host's at once.
 - **The request skips the router.** Any middleware that adds a header to an upgrade response loses
   the socket. The relay checks who is calling and tells the object, which never sees the token.
+
+## Publishing over presence
+
+A host can send its signed updates over its socket instead of as requests. That removes the relay and
+its database lookup from every publish. The object decides, and tells the host whenever it changes:
+
+- **`socket`** once the object is the account's sender. The update is the same signed proof as a
+  request, checked by the same code, with the same replay protection. An open socket is not proof
+  enough: the credential must also still be in the permission copy.
+- **`paused`** while the account has no phone. Nobody would see the activity, so hosts keep each
+  thread's latest state and send it when a phone registers. The object keeps the threads it has, so a
+  phone that signs out and in again is not alerted twice.
+- **`http`** otherwise. A host that hears nothing also publishes this way, so it works with any relay.
+
+A host that loses its socket goes back to requests at once, except when it was paused: it waits five
+minutes for the next socket. Otherwise every deploy would turn all paused hosts into requests.
+
+An answer lost with the socket leaves the host unsure, so it sends the state again. The object already
+has that alert, and doesn't ring twice.
+
+Each host has its own publish limit. Presence and permission changes don't count towards it, and don't
+wait behind a busy host.

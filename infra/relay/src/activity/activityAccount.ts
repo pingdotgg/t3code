@@ -3,15 +3,26 @@ import {
   type RelayAgentActivityState,
   RelayAgentAwarenessPreferences,
   type RelayDeviceRegistrationRequest,
+  RelayPresencePublish,
+  RelayPresencePublishAnswer,
 } from "@t3tools/contracts/relay";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
 import { makeAggregateState } from "../agentActivity/agentActivityAggregate.ts";
+import {
+  AGENT_ACTIVITY_PUBLISH_RATE_LIMIT,
+  OBJECT_RETRY_SECONDS,
+} from "../agentActivity/publishRateLimit.ts";
+import type {
+  EnvironmentPublishSignatureError,
+  verifyPublish,
+} from "../environments/EnvironmentPublishSignatures.ts";
 import {
   type AccountCopy,
   type ActivityState,
@@ -22,8 +33,10 @@ import {
 import * as ActivityAccountStore from "./ActivityAccountStore.ts";
 import { deliverDue, type PushSender } from "./activityDelivery.ts";
 import * as ActivityDeliveryStore from "./ActivityDeliveryStore.ts";
-import { makeAccountPresence, type PresenceHost } from "./accountPresence.ts";
+import { makeAccountPresence, type PresenceHost, type PresenceSocket } from "./accountPresence.ts";
 import * as PresenceStore from "./PresenceStore.ts";
+import type { PresenceVisitor } from "./PresenceStore.ts";
+import type { PublishBudget } from "./publishBudget.ts";
 import type { TokenHolder } from "./PushTokenOwnerStore.ts";
 import { observePublish, type PublishObservation } from "./shadowPublish.ts";
 import { claimDeviceTokens, tokenDigest } from "./tokenClaims.ts";
@@ -57,11 +70,21 @@ export type PublishAnswer =
   /** Postgres sends for this account. */
   | "not_sender";
 
+const decodePublish = Schema.decodeUnknownOption(Schema.fromJsonString(RelayPresencePublish));
+const encodeAnswer = Schema.encodeSync(Schema.fromJsonString(RelayPresencePublishAnswer));
 const encodePreferences = Schema.encodeSync(Schema.fromJsonString(RelayAgentAwarenessPreferences));
 
 /** What an account object needs from the place it runs in. */
 export interface AccountHost<R> extends PresenceHost<R> {
   readonly userId: string;
+  readonly publishBudget: PublishBudget;
+  readonly verifyPublish: (
+    input: Parameters<typeof verifyPublish>[0],
+  ) => Effect.Effect<
+    Effect.Success<ReturnType<typeof verifyPublish>>,
+    EnvironmentPublishSignatureError,
+    R
+  >;
   /** Wakes the object at `at`, or never. Joins the open transaction. */
   readonly setAlarm: (at: number | null) => Effect.Effect<void, never, R>;
   readonly getAlarm: Effect.Effect<number | null, never, R>;
@@ -170,6 +193,7 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
       }),
     );
     yield* presence.linksChanged(linkedBefore);
+    yield* presence.tellHosts();
     const { generation, mode } = yield* run(ActivityAccountStore.account);
     yield* Effect.annotateCurrentSpan({
       "relay.activity_account.mode": mode,
@@ -230,10 +254,63 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
     return answer satisfies PublishAnswer;
   });
 
+  const answerPublish = Effect.fnUntraced(function* (
+    visitor: Extract<PresenceVisitor, { readonly role: "host" }>,
+    { threadId, state, proof }: RelayPresencePublish,
+  ): Effect.fn.Return<Omit<RelayPresencePublishAnswer, "type" | "id">, never, R> {
+    const { environmentId, credentialId, relayIssuer } = visitor;
+    if (!host.publishBudget.allow(environmentId, yield* Clock.currentTimeMillis)) {
+      const { periodSeconds } = AGENT_ACTIVITY_PUBLISH_RATE_LIMIT;
+      return { answer: "retry", retryAfterSeconds: periodSeconds };
+    }
+    const retry = { answer: "retry", retryAfterSeconds: OBJECT_RETRY_SECONDS } as const;
+    const link = (yield* run(ActivityAccountStore.links)).find(
+      (candidate) => candidate.environmentId === environmentId,
+    );
+    if (link === undefined) return retry;
+    const { environmentPublicKey } = link;
+    const verified = yield* host
+      .verifyPublish({
+        relayIssuer,
+        environmentId,
+        environmentPublicKey,
+        threadId,
+        request: { state, proof },
+      })
+      .pipe(Effect.option);
+    if (Option.isNone(verified)) return { answer: "invalid" };
+    const answer = yield* publish({
+      environmentId,
+      environmentPublicKey,
+      credentialId,
+      threadId,
+      state,
+      proofJti: verified.value.jti,
+      proofIssuedAtSeconds: verified.value.issuedAtSeconds,
+    });
+    if (answer === "accepted") return { answer };
+    return answer === "replayed" ? { answer: "invalid" } : retry;
+  });
+
   return {
     presence,
     applyCopy,
     publish,
+
+    /** A message on a presence socket. Hosts publish over theirs; clients have nothing to say. */
+    receive: Effect.fn("relay.activity_account.receive")(function* (
+      { visitor, send }: PresenceSocket,
+      message: string,
+    ) {
+      const request = decodePublish(message);
+      if (!host.takesPublishes || visitor.role !== "host" || Option.isNone(request)) return;
+      const answer = yield* answerPublish(visitor, request.value);
+      yield* Effect.annotateCurrentSpan({
+        "relay.environment_id": visitor.environmentId,
+        "relay.activity_account.answer": answer.answer,
+      });
+      yield* send(encodeAnswer({ type: "published", id: request.value.id, ...answer }));
+    }),
     observePublish: Effect.fn("relay.activity_account.observe_publish")(function* (
       observation: PublishObservation,
     ) {
@@ -283,6 +360,7 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
           yield* refreshDevice(deviceId);
         }),
       );
+      yield* presence.tellHosts();
       return true;
     }),
 
@@ -332,6 +410,7 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
           Effect.andThen(ActivityDeliveryStore.forgetDevice(deviceId)),
         ),
       );
+      yield* presence.tellHosts();
       return true;
     }),
 

@@ -46,6 +46,13 @@ Threshold monitors in [`infra/relay/src/monitoring.ts`](../../infra/relay/src/mo
 - **After a deploy** every socket reconnects within two minutes. Each host costs one indexed Postgres read, and apps cost none. Watch database CPU on the first deploys.
 - **Is it helping?** Requests to `/v1/environments`, `/v1/environments/:id/status` and `/v1/client/host-requests` should fall as apps update.
 
+### Publishing over presence
+
+`RELAY_PRESENCE=publish` also lets hosts send activity over their socket. It only affects accounts whose activity object is the sender. Go back to `on` and deploy to return those hosts to requests. Nothing has to move back.
+
+- **Is it working?** `relay.activity_account.receive` spans carry `relay.activity_account.answer`: mostly `accepted`. Steady `retry` means stale permission copies or a host over its limit. Steady `invalid` usually means a host's clock is wrong.
+- **Publish requests should fall**, most of all for accounts without a phone, whose hosts stop publishing until one registers.
+
 ## Mobile crashes and errors
 
 The mobile app sends `expo-observe` telemetry to the relay (`/v1/mobile/observe`), which forwards logs, metrics, and spans to Axiom and symbolicates release Hermes JS stacks using source maps from R2 (`relay.symbolication.status` records the outcome).

@@ -123,4 +123,116 @@ describe("Spec: Presence", () => {
       ),
     ),
   );
+
+  describe("Spec: Publishing over Presence", () => {
+    const publishing = Story.make({
+      name: "presence-publishing",
+      config: { presenceEnabled: true },
+      takesSocketPublishes: true,
+    });
+    const phone = Story.Device.ios("ios-socket", { label: "Phone", pushToken: "push-socket" });
+    const publish = (
+      threadId: string,
+      options: Parameters<typeof Story.Host.publishActivity>[2] = {},
+      id = threadId,
+    ) =>
+      Story.Host.publishActivity(laptop, threadId, {
+        ...options,
+        sendWith: (update, { ctx }) =>
+          ctx.activity.receive(
+            socket("laptop"),
+            JSON.stringify({ type: "publish", id, ...update }),
+          ),
+      });
+    const expectTold = (label: string, expected: Record<string, unknown>) =>
+      Story.expect(label, () => {
+        expect(socket("laptop").answers.at(-1)).toEqual(expected);
+      });
+    const goesTo = (where: string) => ({ type: "host", publish: where });
+    const updatedAt = "2026-07-01T12:00:00.000Z";
+    const alertCount = ({ ctx }: Story.StoryState) =>
+      ctx.http.apnsRequests.filter(({ bodyText }) => bodyText.includes('"alert"')).length;
+
+    it.effect("tells hosts where to publish, and takes their updates like the relay does", () =>
+      publishing(
+        Story.User.link(alice, laptop, manual),
+        connectHost("laptop", laptop),
+        expectTold("Postgres still sends", goesTo("http")),
+        publish("early", {}, "early"),
+        expectTold("so an update over the socket has to wait", {
+          type: "published",
+          id: "early",
+          answer: "retry",
+          retryAfterSeconds: 10,
+        }),
+        Story.Activity.moveAccountsTo("objects"),
+        expectTold("nobody would see it", goesTo("paused")),
+        Story.User.registerDevice(alice, phone),
+        Story.ok(),
+        expectTold("a phone is there to show it on", goesTo("socket")),
+
+        publish("one", { phase: "waiting_for_approval", updatedAt, jti: "used" }),
+        expectTold("saved", { type: "published", id: "one", answer: "accepted" }),
+        Story.Activity.sendDue(),
+        // The host sends it again when the answer got lost with the socket.
+        publish("one", { phase: "waiting_for_approval", updatedAt }),
+        expectTold("saved again", { type: "published", id: "one", answer: "accepted" }),
+        Story.Activity.sendDue(),
+        Story.expect("the phone rings once", (state) => expect(alertCount(state)).toBe(1)),
+        publish("one", { jti: "used" }),
+        expectTold("a used proof is refused", {
+          type: "published",
+          id: "one",
+          answer: "invalid",
+        }),
+        publish("one", { clockOffsetSeconds: -10 * 60 }),
+        expectTold("so is an expired one", { type: "published", id: "one", answer: "invalid" }),
+        Story.Host.publishActivity(server, "one", {
+          sendWith: (update, { ctx }) =>
+            ctx.activity.receive(
+              socket("laptop"),
+              JSON.stringify({ type: "publish", id: "forged", ...update }),
+            ),
+        }),
+        expectTold("and one that another machine signed", {
+          type: "published",
+          id: "forged",
+          answer: "invalid",
+        }),
+
+        Story.User.unregisterDevice(alice, phone),
+        Story.ok(),
+        expectTold("the last phone is gone", goesTo("paused")),
+        // A new link replaces the credential that this socket was opened with.
+        Story.User.link(alice, laptop, manual),
+        Story.expect("the old credential's socket is closed", () => {
+          expect(socket("laptop").closedWith).toBe(PRESENCE_UNLINKED);
+        }),
+      ),
+    );
+
+    it.effect("keeps a busy host from holding up its account", () =>
+      publishing(
+        Story.User.link(alice, laptop, manual),
+        Story.User.registerDevice(alice, phone),
+        connectHost("laptop", laptop),
+        connectClient("phone", alice),
+        Story.Activity.moveAccountsTo("objects"),
+        ...Array.from({ length: 120 }, () => publish("busy")),
+        expectTold("120 a minute are fine", { type: "published", id: "busy", answer: "accepted" }),
+        publish("busy"),
+        expectTold("more have to wait", {
+          type: "published",
+          id: "busy",
+          answer: "retry",
+          retryAfterSeconds: 60,
+        }),
+        Story.User.unlink(alice, laptop),
+        Story.expect("unlinking still works at once", () => {
+          expect(socket("laptop").closedWith).toBe(PRESENCE_UNLINKED);
+          expect(socket("phone").received.at(-1)).toMatchObject({ online: [], offline: [] });
+        }),
+      ),
+    );
+  });
 });

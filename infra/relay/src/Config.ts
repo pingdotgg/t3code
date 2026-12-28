@@ -68,10 +68,16 @@ export interface ApnsCredentials {
   readonly environment: ApnsEnvironment;
 }
 
-/** Whether hosts and clients can keep a presence socket open. */
-export const presenceEnabledConfig = Config.String("RELAY_PRESENCE").pipe(
+/**
+ * `on` lets hosts and clients keep a presence socket open. `publish` also lets hosts send their
+ * activity over it, once the account's object is the sender.
+ */
+export const presenceConfig = Config.String("RELAY_PRESENCE").pipe(
   Config.withDefault("off"),
-  Config.map((value) => value.trim() === "on"),
+  Config.map((value) => ({
+    isEnabled: ["on", "publish"].includes(value.trim()),
+    takesPublishes: value.trim() === "publish",
+  })),
 );
 
 export interface PushCredentials {
