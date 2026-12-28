@@ -43,8 +43,11 @@ const decodeJson = (text: string): unknown => (text.length === 0 ? "" : JSON.par
 // A brand-new custom domain answers with an HTML page until Cloudflare finishes provisioning it.
 const isJson = (text: string) => Option.isSome(Option.liftThrowable(JSON.parse)(text));
 // The same for every run, so a tunnel an earlier run left behind is this run's to release and never
-// counts against the test account's tunnel limit.
-const LIVE_ENVIRONMENT_ID = EnvironmentId.make("env-live-e2e");
+// counts against the test account's tunnel limit. Deploys have their own, so a local run can't
+// unlink it.
+const LIVE_ENVIRONMENT_ID = EnvironmentId.make(
+  process.env.GITHUB_ACTIONS === "true" ? "env-live-e2e" : "env-live-e2e-local",
+);
 
 class RelayHealthNotReadyError extends Schema.TaggedError<RelayHealthNotReadyError>()(
   "RelayHealthNotReadyError",
@@ -320,66 +323,58 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
     expect(initialEnvs.status).toBe(200);
 
     // 3. Challenge + Ed25519 link proof provisions a real Cloudflare Tunnel and DNS CNAME.
-    const link = Effect.gen(function* () {
-      const challengeRes = yield* sendJson(`${baseUrl}/v1/client/environment-link-challenges`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${clerkSession.token}` },
-        body: encodeBody({
-          notificationsEnabled: false,
-          liveActivitiesEnabled: false,
-          managedTunnelsEnabled: true,
-        }),
-      });
-      expect(challengeRes.status).toBe(200);
-      const { challenge } = challengeRes.body as { readonly challenge: string };
-
-      const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
-      const proof = yield* host.signJwt(
-        {
-          iss: `t3-env:${host.environmentId}`,
-          sub: host.environmentId,
-          aud: baseUrl,
-          jti: NodeCrypto.randomUUID(),
-          iat: nowSeconds,
-          exp: nowSeconds + 300,
-          challenge,
-          descriptor: {
-            environmentId: host.environmentId,
-            label: "Live E2E Host",
-            platform: { os: "linux", arch: "x64" },
-            serverVersion: "0.0.0-e2e",
-            capabilities: { repositoryIdentity: true },
-          },
-          environmentId: host.environmentId,
-          environmentPublicKey: host.publicKeyPem,
-          endpoint: {
-            httpBaseUrl: `${baseUrl}/placeholder`,
-            wsBaseUrl: `${baseUrl.replace(/^https:/u, "wss:")}/placeholder`,
-            providerKind: "cloudflare_tunnel",
-          },
-          origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
-          scopes: ["managed_tunnels"],
-        },
-        { typ: RELAY_LINK_PROOF_TYP },
-      );
-
-      return yield* sendJson(`${baseUrl}/v1/client/environment-links`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${clerkSession.token}` },
-        body: encodeBody({
-          proof,
-          notificationsEnabled: false,
-          liveActivitiesEnabled: false,
-          managedTunnelsEnabled: true,
-        }),
-      });
+    const challengeRes = yield* sendJson(`${baseUrl}/v1/client/environment-link-challenges`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${clerkSession.token}` },
+      body: encodeBody({
+        notificationsEnabled: false,
+        liveActivitiesEnabled: false,
+        managedTunnelsEnabled: true,
+      }),
     });
-    let linkRes = yield* link;
-    // A slow Cloudflare call can outlast the relay's deadline. One timeout isn't a broken release.
-    if (linkRes.status === 504) {
-      yield* Effect.logWarning(`Linking timed out, trying once more: ${linkRes.text}`);
-      linkRes = yield* link;
-    }
+    expect(challengeRes.status).toBe(200);
+    const { challenge } = challengeRes.body as { readonly challenge: string };
+
+    const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
+    const proof = yield* host.signJwt(
+      {
+        iss: `t3-env:${host.environmentId}`,
+        sub: host.environmentId,
+        aud: baseUrl,
+        jti: NodeCrypto.randomUUID(),
+        iat: nowSeconds,
+        exp: nowSeconds + 300,
+        challenge,
+        descriptor: {
+          environmentId: host.environmentId,
+          label: "Live E2E Host",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0-e2e",
+          capabilities: { repositoryIdentity: true },
+        },
+        environmentId: host.environmentId,
+        environmentPublicKey: host.publicKeyPem,
+        endpoint: {
+          httpBaseUrl: `${baseUrl}/placeholder`,
+          wsBaseUrl: `${baseUrl.replace(/^https:/u, "wss:")}/placeholder`,
+          providerKind: "cloudflare_tunnel",
+        },
+        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+        scopes: ["managed_tunnels"],
+      },
+      { typ: RELAY_LINK_PROOF_TYP },
+    );
+
+    const linkRes = yield* sendJson(`${baseUrl}/v1/client/environment-links`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${clerkSession.token}` },
+      body: encodeBody({
+        proof,
+        notificationsEnabled: false,
+        liveActivitiesEnabled: false,
+        managedTunnelsEnabled: true,
+      }),
+    });
     expect(linkRes.status).toBe(200);
     const linked = yield* decodeLinkResponse(linkRes.body);
     expect(linked.endpoint.providerKind).toBe("cloudflare_tunnel");
