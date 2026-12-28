@@ -258,3 +258,41 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "holding Shift with the mouse over the Open-in group names Cursor, as apps/web (#66669)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
+      // Test hosts run no mounts; the canvas reports that the inline card fits, as in a browser.
+      yield* play.mounted(TrackChatCanvas, { fits: true, tall: true });
+      const group = HtmlLocator.role("group", { name: "Open in editor" });
+      const grok = HtmlLocator.role("button", { name: "Open in Grok Build" });
+      yield* play.expect(grok).toExist();
+
+      yield* play.fire(group, "pointerenter", { pointerType: "mouse", shift: true });
+      yield* play.expect(HtmlLocator.role("button", { name: "Open in Cursor" })).toExist();
+      yield* play.fire(group, "pointerleave", { pointerType: "mouse", shift: true });
+      yield* play.expect(grok).toExist();
+      // A touch never hovers, so Shift on a hardware keyboard leaves the name as it is.
+      yield* play.fire(group, "pointerenter", { pointerType: "touch", shift: true });
+      yield* play.expectIgnored();
+      yield* play.expect(grok).toExist();
+    }).pipe(
+      Effect.provide(
+        threadApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            // A loopback server runs editors on this machine, so the card lists the server's own.
+            origin: "http://127.0.0.1:3773",
+            serverConfig: { availableEditors: ["cursor"] },
+            shell: {
+              threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })],
+            },
+            threads: { timelines: { [THREAD]: { projection: clampTurn } } },
+          },
+        }),
+      ),
+    ),
+);
