@@ -299,6 +299,11 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         // A second edit, now two turns back, still sends it.
         ...rewindTo(1),
         ...parentTurn("use it once more", /SIDE_RESULT[\s\S]*use it once more$/),
+
+        // A later edit after moving on must survive an unrelated historical rollback.
+        ...parentTurn("next again", "next again"),
+        ...rewindTo(1),
+        ...parentTurn("third edit", /SIDE_RESULT[\s\S]*third edit$/),
         Story.projection(parent, (p) => {
           const mergeBacks = p.contextHandoffs.filter(
             (handoff) => handoff.strategy === "fork_delta_summary",
@@ -313,6 +318,42 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
       );
     },
   );
+
+  it.effect("does not revive a merge-back after rewinding before its consuming message", () => {
+    const parent = Thread.ref("merge-rewind-parent");
+    const side = Thread.ref("merge-rewind-side");
+    const rewindTo = (ordinal: number) => [
+      Story.advance("1 second"),
+      Story.when(Thread.rollback(parent, ordinal, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, { threadId: parent }),
+      Story.succeed(Provider.rollbackThread),
+    ];
+    const parentTurn = (text: string, seen: string | RegExp) => [
+      Story.when(Thread.send(parent, text)),
+      ...Story.turnStarts(parent, seen),
+      Story.emit(Provider.turnCompleted(parent)),
+    ];
+    return story(
+      ...Story.runningTurn(parent, "start feature"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(Thread.send(side, "which cache?")),
+      Story.call(Provider.forkThread, { threadId: side }),
+      Story.succeed(Provider.forkThread),
+      ...Story.turnStarts(side, /which cache\?$/),
+      Story.emit(Provider.assistantMessage(side, "SIDE_RESULT")),
+      Story.emit(Provider.turnCompleted(side)),
+
+      ...parentTurn("discarded", "discarded"),
+      ...rewindTo(1),
+      ...parentTurn("replacement", "replacement"),
+      Story.when(Thread.mergeBack(side, parent)),
+      ...parentTurn("consume", /SIDE_RESULT[\s\S]*consume$/),
+
+      ...rewindTo(3),
+      ...parentTurn("replacement edit", "replacement edit"),
+    );
+  });
 
   it.effect(
     "keeps a fork's inherited history visible after the source rolls back, and excludes turns rewound before the fork",

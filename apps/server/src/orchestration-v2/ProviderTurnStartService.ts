@@ -1185,17 +1185,41 @@ export const layer: Layer.Layer<
       // it too. Rewinding past that message, or moving on without it, drops it.
       const movedMergeBacks = projection.contextHandoffs.flatMap((handoff) => {
         const source = projection.runs.find((candidate) => candidate.id === handoff.targetRunId);
+        const rewoundAt = source?.status === "rolled_back" ? source.completedAt : null;
+        // A handoff created after an earlier rollback belongs to the discarded branch. Keep that
+        // lineage from crossing a later rewind, while older handoffs can follow their edited run.
+        const historicalRollbackAt =
+          source === undefined || rewoundAt === null
+            ? null
+            : projection.runs.reduce<DateTime.Utc | null>((latest, candidate) => {
+                if (
+                  candidate.ordinal >= source.ordinal ||
+                  candidate.status !== "rolled_back" ||
+                  candidate.completedAt === null ||
+                  candidate.completedAt.epochMilliseconds >= rewoundAt.epochMilliseconds
+                ) {
+                  return latest;
+                }
+                return latest === null ||
+                  candidate.completedAt.epochMilliseconds > latest.epochMilliseconds
+                  ? candidate.completedAt
+                  : latest;
+              }, null);
         return handoff.strategy === "fork_delta_summary" &&
           handoff.status === "ready" &&
           run.freshContext !== true &&
           source !== undefined &&
           source.status === "rolled_back" &&
+          rewoundAt !== null &&
           source.ordinal >= contextBoundary &&
+          (historicalRollbackAt === null ||
+            handoff.createdAt.epochMilliseconds < historicalRollbackAt.epochMilliseconds) &&
           !projection.runs.some(
             (other) =>
-              // The immediately preceding rolled-back runs belong to this rewind. An older
-              // rollback farther back means the handoff's original message was rewound too.
-              (other.ordinal < source.ordinal - 1 && other.status === "rolled_back") ||
+              (other.ordinal < source.ordinal &&
+                other.status === "rolled_back" &&
+                other.completedAt !== null &&
+                other.completedAt.epochMilliseconds >= rewoundAt.epochMilliseconds) ||
               (other.ordinal > source.ordinal &&
                 other.ordinal < run.ordinal &&
                 other.status !== "rolled_back" &&
