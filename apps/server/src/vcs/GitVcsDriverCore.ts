@@ -1933,7 +1933,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const policy = yield* GitVcsDriver.RepositoryHooks;
     if (policy._tag === "all") return undefined;
     const none = (configured: ReadonlyArray<ConfiguredHook>) => ({
-      hooksPath: "/dev/null",
+      // Git LFS for Windows installs hooks under a literal worktree-relative dev/null
+      // during a cold preemptive checkout. Use the absolute Windows null device.
+      hooksPath: hostPlatform === "win32" ? "//./NUL" : "/dev/null",
       off: configured.map((hook) => hook.name),
     });
     if (policy._tag === "none" || input.pushes !== true) {

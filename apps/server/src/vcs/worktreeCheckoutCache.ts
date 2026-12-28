@@ -17,6 +17,13 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as CheckoutCloner from "./CheckoutCloner.ts";
+import {
+  canCloneLfs,
+  hydrateLfs,
+  lfsObjectsUnchanged,
+  lfsPaths,
+  planLfsCheckout,
+} from "./windowsCheckoutLfs.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 import { indexEntryStat, parseIndex, restatIndex, type IndexEntryStat } from "./gitIndexStat.ts";
 
@@ -32,7 +39,8 @@ const ABANDONED_TRASH_MS = 10 * 60 * 1000;
 const STAT_BATCH = 512;
 const TREE_ID = /^[0-9a-f]{40}$/;
 // `<tree>-<fingerprint>`: checkouts of one tree under different settings never replace each other.
-const ENTRY_NAME = /^([0-9a-f]{40})-([0-9a-f]{16})$/;
+// Older versions must never treat a hydrated LFS snapshot as a filter-free checkout.
+const ENTRY_NAME = /^([0-9a-f]{40})-([0-9a-f]{16})(-lfs)?$/;
 const GIT_FALSE = new Set(["false", "no", "off", "0"]);
 const MAX_LIST_BYTES = 256 * 1024 * 1024;
 // 2.42 names its system attributes file, which the fingerprint needs; `git hook run` is from 2.36.
@@ -135,6 +143,7 @@ interface CacheEntry {
   readonly directory: string;
   readonly tree: string;
   readonly fingerprint: string;
+  readonly lfs: boolean;
   readonly mtimeMs: number;
 }
 
@@ -168,7 +177,6 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   const path = yield* Path.Path;
   const scope = yield* Effect.scope;
   const homeDirectory = yield* HostProcess.HomeDirectory;
-  const environment = yield* HostProcess.Environment;
   const builds = yield* Semaphore.make(1);
   const pendingBuilds = yield* FiberMap.make<string>();
   // Bumped by `clear`, so a build that started before it does not publish its result.
@@ -183,6 +191,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     cwd: string,
     args: ReadonlyArray<string>,
     env?: NodeJS.ProcessEnv,
+    stdin?: string,
   ) =>
     execute({
       operation: `WorktreeCheckoutCache.git.${operation}`,
@@ -192,6 +201,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       timeoutMs: null,
       maxOutputBytes: MAX_LIST_BYTES,
       ...(env ? { env } : {}),
+      ...(stdin === undefined ? {} : { stdin }),
     }).pipe(
       Effect.map(completeStdout),
       Effect.orElseSucceed(() => null),
@@ -244,7 +254,11 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       commonDir,
       commit,
       tree,
-      indexHook: path.resolve(cwd, indexHook),
+      // The Windows null device has no child paths. Statting one fails with EINVAL.
+      hasIndexHook:
+        windows && indexHook === "//./NUL/post-index-change"
+          ? Effect.succeed(false)
+          : fileSystem.exists(path.resolve(cwd, indexHook)),
       bucket: path.join(cacheDir, repositoryKey),
     };
   });
@@ -261,6 +275,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     cwd: string,
     commonDir: string,
   ) {
+    const environment = yield* HostProcess.Environment;
     const config =
       (yield* git("fingerprint", cwd, ["config", "--null", "--get-regexp", CHECKOUT_CONFIG])) ?? "";
     const pairs = config
@@ -296,7 +311,13 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     );
     const hash = NodeCrypto.createHash("sha256").update(config);
     for (const contents of attributes) hash.update("\0").update(contents);
-    return hash.digest("hex").slice(0, 16);
+    const key = hash.digest("hex").slice(0, 16);
+    const lfs = windows && canCloneLfs(pairs, environment);
+    return {
+      key,
+      lfs,
+      matches: (entry: CacheEntry) => entry.fingerprint === key && (!entry.lfs || lfs),
+    };
   });
 
   const listEntries = Effect.fn("WorktreeCheckoutCache.listEntries")(function* (bucket: string) {
@@ -304,15 +325,16 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     const entries = yield* Effect.forEach(
       names.flatMap((name) => {
         const match = ENTRY_NAME.exec(name);
-        return match ? [{ name, tree: match[1]!, fingerprint: match[2]! }] : [];
+        return match ? [{ name, tree: match[1]!, fingerprint: match[2]!, lfs: !!match[3] }] : [];
       }),
-      ({ name, tree, fingerprint: entryFingerprint }) => {
+      ({ name, tree, fingerprint: entryFingerprint, lfs }) => {
         const directory = path.join(bucket, name);
         return fileSystem.stat(directory).pipe(
           Effect.map((info): CacheEntry => ({
             directory,
             tree,
             fingerprint: entryFingerprint,
+            lfs,
             mtimeMs: Option.match(info.mtime, {
               onNone: () => 0,
               onSome: (date) => date.getTime(),
@@ -499,11 +521,12 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     return { count, attributes, added, deleted, written };
   });
 
-  // A smudge filter's output can depend on the environment and the network, as with Git LFS.
-  const requiresGitCheckout = Effect.fn("WorktreeCheckoutCache.requiresGitCheckout")(function* (
+  // Null delegates all filtering to Git. The sole exception is a verified local LFS object.
+  const checkoutPlan = Effect.fn("WorktreeCheckoutCache.checkoutPlan")(function* (
     cwd: string,
     bucket: string,
     tree: string,
+    allowLfs: boolean,
   ) {
     // An index of the tree lets `check-attr` read its `.gitattributes` on any Git version.
     const index = path.join(bucket, `.attributes-${NodeCrypto.randomUUID()}`);
@@ -519,26 +542,45 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         ...(stdin === undefined ? {} : { stdin }),
       }).pipe(Effect.map(completeStdout));
     return yield* Effect.gen(function* () {
-      if ((yield* run([...CACHE_INDEX_CONFIG, "read-tree", tree])) === null) return true;
+      if ((yield* run([...CACHE_INDEX_CONFIG, "read-tree", tree])) === null) return null;
       let files = yield* run([
         "ls-files",
         "-z",
         ...(windows ? ["--format=%(objectmode) %(path)"] : []),
       ]);
-      if (files === null) return true;
+      if (files === null) return null;
       if (windows) {
         // Reject native links before read-tree writes an entire checkout the cloner cannot use.
         if (
           /(^|\0)120000 /u.test(files) &&
           (yield* run(["config", "--bool", "core.symlinks"]))?.trim() !== "false"
         )
-          return true;
+          return null;
         files = files.replace(/(^|\0)[0-7]{6} /gu, "$1");
       }
       const output = yield* run(["check-attr", "--cached", "--all", "-z", "--stdin"], files);
-      return output === null || namesFilter(output);
+      if (output === null) return null;
+      if (!namesFilter(output)) return { lfs: null };
+      if (!allowLfs || /(^|\0)\.lfsconfig\0/iu.test(files)) return null;
+      const paths = lfsPaths(output);
+      if (!paths) return null;
+      const lfs = planLfsCheckout(yield* fileSystem.readFile(index), paths);
+      if (!lfs) return null;
+      // An LFS pattern can also match a full-size file committed without Git LFS.
+      const sizes = yield* run(
+        ["cat-file", "--batch-check=%(objectsize)"],
+        lfs.pointers.map(({ blob }) => blob + "\n").join(""),
+      );
+      const lengths = sizes?.trim().split("\n").map(Number);
+      if (
+        lengths?.length !== lfs.pointers.length ||
+        !lengths.every((size) => size >= 0 && size < 1024) ||
+        !lengths.some((size) => size > 0)
+      )
+        return null;
+      return { lfs };
     }).pipe(
-      Effect.orElseSucceed(() => true),
+      Effect.orElseSucceed(() => null),
       Effect.ensuring(fileSystem.remove(index).pipe(Effect.ignore)),
     );
   });
@@ -650,6 +692,8 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     const exact = entries.find((entry) => entry.tree === tree);
     if (exact !== undefined) return { entry: exact, changes: null };
     for (const entry of entries) {
+      // Hydrated snapshots are valid only for the exact tree whose pointers were checked.
+      if (entry.lfs) continue;
       const changes = yield* changedPaths(cwd, entry.tree, tree);
       if (changes !== null && !changes.attributes) return { entry, changes };
     }
@@ -671,7 +715,8 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       const entries = yield* listEntries(expected.bucket);
       if (entries.length === 0) return null;
       const cwdFingerprint = yield* fingerprint(cwd, expected.commonDir);
-      const compatible = entries.filter((entry) => entry.fingerprint === cwdFingerprint);
+      if (!cwdFingerprint) return null;
+      const compatible = entries.filter(cwdFingerprint.matches);
       const closest = yield* closestEntry(cwd, compatible, expected.tree);
       return closest === null ? null : yield* stage(closest.entry);
     }).pipe(Effect.orElseSucceed(() => null));
@@ -742,7 +787,8 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     const requested = yield* describe(input.cwd, input.refName);
     if (requested === null) return null;
     const entries = yield* listEntries(requested.bucket);
-    if (entries.length === 0) return null;
+    // Avoid registering and rolling back a worktree when no snapshot can match this tree.
+    if (!entries.some((entry) => !entry.lfs || entry.tree === requested.tree)) return null;
     // A clone only works within one volume.
     const parent = path.dirname(worktreePath);
     yield* fileSystem.makeDirectory(parent, { recursive: true }).pipe(Effect.ignore);
@@ -757,12 +803,12 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     const populate = Effect.gen(function* () {
       // What Git checked out, which can differ from `requested` when a tag shares the branch name.
       const target = yield* describe(worktreePath, "HEAD");
-      if (target === null || (yield* fileSystem.exists(target.indexHook))) return null;
+      if (target === null || (yield* target.hasIndexHook)) return null;
       const worktreeFingerprint = yield* fingerprint(worktreePath, target.commonDir);
       if (worktreeFingerprint === null) return null;
       const prepared = input.prepared === undefined ? null : yield* input.prepared;
       const isPrepared = (entry: CacheEntry) => entry.directory === prepared?.entry.directory;
-      const compatible = entries.filter((entry) => entry.fingerprint === worktreeFingerprint);
+      const compatible = entries.filter(worktreeFingerprint.matches);
       const closest = yield* closestEntry(
         worktreePath,
         [...compatible.filter(isPrepared), ...compatible.filter((entry) => !isPrepared(entry))],
@@ -779,9 +825,16 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
             { interruptible: true },
           );
       if (staged === null) return null;
+      // A concurrent prune may have removed an object while the clone was being prepared.
+      if (base.lfs) {
+        const unchanged = yield* Effect.promise((signal) =>
+          lfsObjectsUnchanged(target.commonDir, base.directory, signal).catch(() => false),
+        );
+        if (!unchanged) return yield* reject(base);
+      }
       yield* place(staged, worktreePath);
       // A tracked hooks folder only exists once the files do; Git would have run this hook.
-      if (yield* fileSystem.exists(target.indexHook)) return null;
+      if (yield* target.hasIndexHook) return null;
       if (changes === null) return { commit: target.commit, wroteFiles: false };
       if (changes.added.length > 0) {
         // On a case-insensitive volume an added path can land on a file the cached tree kept.
@@ -824,7 +877,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         base.tree,
         target.tree,
       ]);
-      if (moved === null || (yield* fileSystem.exists(target.indexHook))) return null;
+      if (moved === null || (yield* target.hasIndexHook)) return null;
       return { commit: target.commit, wroteFiles: true };
     }).pipe(Effect.scoped);
     const rollback = (
@@ -910,20 +963,33 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     if (target === null) return;
     const entryFingerprint = yield* fingerprint(worktreePath, target.commonDir);
     if (entryFingerprint === null) return;
-    const entryName = `${target.tree}-${entryFingerprint}`;
     yield* fileSystem.makeDirectory(target.bucket, { recursive: true });
     const entries = yield* listEntries(target.bucket);
-    const compatible = entries.filter((entry) => entry.fingerprint === entryFingerprint);
+    const compatible = entries.filter(entryFingerprint.matches);
     if (compatible.some((entry) => entry.tree === target.tree)) return;
     // Skip when a cached checkout is close enough to move forward cheaply.
     let base: CacheEntry | undefined;
     for (const entry of compatible) {
+      if (entry.lfs) continue;
       const changes = yield* changedPaths(worktreePath, entry.tree, target.tree);
       if (changes === null || changes.attributes) continue;
-      if (changes.count < REBUILD_AFTER_CHANGED_FILES) return;
+      if (changes.count < REBUILD_AFTER_CHANGED_FILES) {
+        // A pre-existing LFS rule can first match when a new asset is added. A plain
+        // snapshot cannot advance through that filter, so let the full plan decide.
+        if (!entryFingerprint.lfs || !(yield* writesWithFilter(worktreePath, changes.added)))
+          return;
+        continue;
+      }
       base ??= entry;
     }
-    if (yield* requiresGitCheckout(worktreePath, target.bucket, target.tree)) return;
+    const plan = yield* checkoutPlan(
+      worktreePath,
+      target.bucket,
+      target.tree,
+      entryFingerprint.lfs,
+    );
+    if (!plan) return;
+    const entryName = `${target.tree}-${entryFingerprint.key}${plan.lfs ? "-lfs" : ""}`;
 
     for (const name of yield* fileSystem.readDirectory(target.bucket)) {
       if (!ENTRY_NAME.test(name)) {
@@ -938,12 +1004,22 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     const stagingFiles = path.join(staging, "files");
     const stagingIndex = path.join(staging, "index");
     yield* fileSystem.makeDirectory(staging);
-    const withIndex = (args: ReadonlyArray<string>) =>
+    const withIndex = (args: ReadonlyArray<string>, stdin?: string) =>
       git(
         "build",
         worktreePath,
         [
           ...CACHE_INDEX_CONFIG,
+          ...(plan.lfs
+            ? [
+                "-c",
+                "filter.lfs.process=",
+                "-c",
+                "filter.lfs.smudge=",
+                "-c",
+                "filter.lfs.required=false",
+              ]
+            : []),
           "-c",
           `checkout.workers=${checkoutWorkers}`,
           `--work-tree=${stagingFiles}`,
@@ -952,11 +1028,12 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         {
           GIT_INDEX_FILE: stagingIndex,
         },
+        stdin,
       );
 
-    yield* Effect.gen(function* () {
+    const published = yield* Effect.gen(function* () {
       let built = false;
-      if (base !== undefined && (yield* directoriesUnchanged(base))) {
+      if (!plan.lfs && base !== undefined && (yield* directoriesUnchanged(base))) {
         const from = base;
         built = yield* Effect.gen(function* () {
           yield* Effect.uninterruptible(clone(path.join(from.directory, "files"), stagingFiles));
@@ -975,7 +1052,25 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
           yield* fileSystem.remove(stagingIndex).pipe(Effect.ignore);
         }
       }
-      if (!built) {
+      const lfs = plan.lfs;
+      if (lfs) {
+        // Write only the pointer blobs until all local objects have passed verification.
+        yield* fileSystem.makeDirectory(stagingFiles);
+        yield* fileSystem.writeFile(stagingIndex, lfs.index);
+        const writePaths = (paths: ReadonlyArray<string>) =>
+          withIndex(["checkout-index", "-z", "--stdin"], paths.join("\0") + "\0");
+        if ((yield* writePaths(lfs.pointers.map(({ path }) => path))) === null) return false;
+        // Drain an interrupted CopyFile before discarding its private staging directory.
+        const hydrated = yield* Effect.callback<boolean>((resume, signal) => {
+          const work = hydrateLfs(target.commonDir, staging, lfs.pointers, signal).catch(
+            () => false,
+          );
+          void work.then((success) => resume(Effect.succeed(success)));
+          return Effect.promise(() => work);
+        });
+        if (!hydrated) return false;
+        if (lfs.remaining.length && (yield* writePaths(lfs.remaining)) === null) return false;
+      } else if (!built) {
         yield* fileSystem.makeDirectory(stagingFiles);
         if ((yield* withIndex(["read-tree", "--reset", "-u", target.tree])) === null) {
           return yield* new WorktreeCheckoutCacheError({ detail: "git read-tree failed" });
@@ -998,7 +1093,13 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         return yield* new WorktreeCheckoutCacheError({ detail: "the cache was cleared" });
       }
       yield* Effect.uninterruptible(renameDirectory(staging, path.join(target.bucket, entryName)));
-    }).pipe(Effect.onError(() => discard(staging)));
+      return true;
+    }).pipe(
+      Effect.onExit((exit) =>
+        Exit.isSuccess(exit) && exit.value ? Effect.void : discard(staging),
+      ),
+    );
+    if (!published) return;
 
     yield* touch(target.bucket);
     yield* Effect.forEach(

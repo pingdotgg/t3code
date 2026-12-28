@@ -1,9 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Fixtures drive git and cp directly and read raw stat data.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
@@ -28,7 +29,7 @@ import { makeWorktreeCheckoutCache, type PreparedCheckout } from "./worktreeChec
 const layerTest = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-worktree-checkout-cache-test-",
 }).pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
   // A Windows rename retry during scope cleanup cannot wait for the test to advance its clock.
   Layer.provideMerge(Layer.succeed(Clock.Clock, Clock.Clock.defaultValue())),
 );
@@ -53,12 +54,18 @@ const testCloner = Effect.gen(function* () {
     });
 });
 
+const gitEnvironment = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_LFS_/iu.test(key))),
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+};
+
 const sh = (cwd: string, args: ReadonlyArray<string>) =>
   NodeChildProcess.execFileSync("git", args, {
     cwd,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+    env: gitEnvironment,
   }).replace(/\r?\n$/u, "");
 
 const setup = Effect.gen(function* () {
@@ -123,11 +130,7 @@ const setup = Effect.gen(function* () {
         clone,
       }),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.provideService(HostProcess.Environment, {
-        ...process.env,
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_NOSYSTEM: "1",
-      }),
+      Effect.provideService(HostProcess.Environment, gitEnvironment),
     );
   const driver = yield* provide(makeGitVcsDriverCore());
   const { worktreeCheckoutCacheDir } = yield* ServerConfig.ServerConfig;
@@ -158,6 +161,8 @@ const setup = Effect.gen(function* () {
     root,
     repo,
     driver,
+    cache,
+    spawned,
     provide,
     firstBuild,
     create,
@@ -219,7 +224,7 @@ describe.skipIf(!windows && !symlinksSupported)("worktree checkout cache", () =>
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  // Early worktrees run with hooks at /dev/null, where Git only resolves hook paths on Windows.
+  // On macOS, Git cannot resolve the early checkout's disabled hook path under /dev/null.
   it.effect.each(windows ? [false, true] : [false])(
     "adopts the early worktree and runs the hook once (warm cache %s)",
     (warm) =>
@@ -531,7 +536,102 @@ describe.skipIf(!windows && !symlinksSupported)("worktree checkout cache", () =>
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("does not cache checkouts whose attributes name a filter", () =>
+  it.effect.skipIf(!windows)(
+    "publishes only verified local LFS payloads and keeps the pointer in Git",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setup;
+        const { repo } = fixture;
+        const bytes = Buffer.alloc(8197, 42);
+        const oid = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+        const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize ${bytes.length}\n`;
+        NodeFS.writeFileSync(
+          NodePath.join(repo, ".gitattributes"),
+          "* text=auto eol=lf\n*.bin filter=lfs diff=lfs merge=lfs -text\n",
+        );
+        NodeFS.writeFileSync(NodePath.join(repo, "asset.bin"), pointer);
+        NodeFS.writeFileSync(NodePath.join(repo, "empty.bin"), "");
+        // Commit the pointer before configuring the filter so we control the local object.
+        sh(repo, ["add", ".gitattributes", "asset.bin", "empty.bin"]);
+        sh(repo, ["commit", "-qm", "asset"]);
+        sh(repo, ["config", "filter.lfs.process", "git-lfs filter-process"]);
+        sh(repo, ["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
+        sh(repo, ["config", "filter.lfs.smudge", "git-lfs smudge -- %f"]);
+        sh(repo, ["config", "filter.lfs.required", "true"]);
+        sh(repo, ["config", "lfs.repositoryformatversion", "0"]);
+        sh(repo, ["config", "lfs.https://example.invalid/repo.access", "basic"]);
+        sh(repo, ["config", "lfs.https://example.invalid/repo.locksverify", "true"]);
+        const object = NodePath.join(
+          repo,
+          ".git",
+          "lfs",
+          "objects",
+          oid.slice(0, 2),
+          oid.slice(2, 4),
+          oid,
+        );
+        NodeFS.mkdirSync(NodePath.dirname(object), { recursive: true });
+        NodeFS.writeFileSync(object, Buffer.alloc(bytes.length, 13));
+        yield* fixture.build(repo);
+        const corrupt = yield* fixture.prepare;
+        assert.isNull(yield* corrupt);
+        expectNoLeftoverClones(fixture.cacheDir);
+        assert.lengthOf(
+          fixture.spawned.filter((args) => args.includes("checkout-index")),
+          1,
+        );
+        NodeFS.writeFileSync(object, bytes);
+        yield* fixture.build(repo);
+        const skipped = yield* fixture.cache.prepare(repo, "main").pipe(
+          Effect.provideService(HostProcess.Environment, {
+            ...gitEnvironment,
+            GIT_LFS_SKIP_SMUDGE: "1",
+          }),
+        );
+        assert.isNull(yield* skipped);
+        const fast = yield* fixture.create("with-assets");
+        assert.isFalse(fixture.checkedOutWithGit("with-assets"));
+        assert.deepStrictEqual(NodeFS.readFileSync(NodePath.join(fast, "asset.bin")), bytes);
+        assert.equal(NodeFS.statSync(NodePath.join(fast, "empty.bin")).size, 0);
+        assert.equal(sh(fast, ["show", ":asset.bin"]), pointer.trim());
+        assert.isTrue(indexMatchesFiles(fast));
+        assert.equal(sh(fast, ["status", "--porcelain"]), "");
+        NodeFS.writeFileSync(NodePath.join(fast, "asset.bin"), "edited");
+        assert.deepStrictEqual(NodeFS.readFileSync(object), bytes);
+        assert.deepStrictEqual(
+          NodeFS.readFileSync(NodePath.join(cacheEntry(fixture), "asset.bin")),
+          bytes,
+        );
+
+        // Don't register and roll back a worktree on every new commit.
+        const tryCache = (worktreePath: string, refName: string, prepared?: PreparedCheckout) =>
+          fixture.provide(
+            fixture.cache.create({
+              cwd: repo,
+              worktreePath,
+              refName,
+              checkoutWorkers: "0",
+              prepared,
+              pruneWorktrees: fixture.driver.pruneWorktrees,
+            }),
+          );
+        const miss = NodePath.join(fixture.root, "different");
+        assert.isNull(yield* tryCache(miss, sh(repo, ["rev-parse", "HEAD^"])));
+        assert.isFalse(fixture.spawned.some((args) => args.includes(miss)));
+
+        // A prune can run after preparation. Let Git decide whether to download or fail.
+        const prepared = yield* fixture.prepare;
+        assert.isNotNull(yield* prepared);
+        const before = sh(repo, ["worktree", "list", "--porcelain"]);
+        NodeFS.unlinkSync(object);
+        const worktreePath = NodePath.join(fixture.root, "pruned");
+        assert.isNull(yield* tryCache(worktreePath, sh(repo, ["rev-parse", "HEAD"]), prepared));
+        assert.isFalse(NodeFS.existsSync(worktreePath));
+        assert.equal(sh(repo, ["worktree", "list", "--porcelain"]), before);
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("does not cache checkouts with an unconfigured filter", () =>
     Effect.gen(function* () {
       const fixture = yield* setup;
       NodeFS.writeFileSync(NodePath.join(fixture.repo, ".gitattributes"), "*.bin filter=lfs\n");
