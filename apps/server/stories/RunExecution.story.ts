@@ -330,6 +330,38 @@ describe("Spec: Run Execution", () => {
     },
   );
 
+  it.effect("keeps a worker the session reports when the run's last write is delayed", () => {
+    const worker = { taskId: "windows-process:41", kind: "command", outcomeUnknown: true } as const;
+    const workerStory = Story.make({
+      name: "worker-after-delayed-run",
+      providers: { codex: { backgroundTasksEndWithProcess: true, tasksAfterRun: [worker] } },
+    });
+    const t1 = Thread.ref("worker-after-delayed-run");
+    return workerStory(
+      Story.runningTurn(t1, "start a worker"),
+      Story.emit(Provider.turnCompletedSnapshot(t1)),
+      Story.failWrites(true),
+      Story.emit(Provider.noWait(Provider.turnCompleted(t1))),
+      Story.advance("10 seconds"),
+      Story.failWrites(false),
+      Story.advance("30 seconds"),
+      Story.runs(t1, ["completed"]),
+      Story.shell(t1, (shell) =>
+        assert.deepEqual(
+          shell.pendingBackgroundTasks?.map((task) => task.taskId),
+          [worker.taskId],
+        ),
+      ),
+      Story.emit(Provider.streamEnded(t1)),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          p.runs[0]?.restartCancelledBackgroundWork?.map((work) => [work.id, work.outcomeUnknown]),
+          [[worker.taskId, true]],
+        );
+      }),
+    );
+  });
+
   it.effect("settles a run's native children when a workspace handoff ends its root turn", () => {
     const parent = Thread.ref("handoff-parent");
     const child = Thread.ref("handoff-child");

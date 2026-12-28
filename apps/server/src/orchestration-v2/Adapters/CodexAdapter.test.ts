@@ -831,15 +831,14 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         name: "python.exe",
       };
       yield* thread.turn("no worker");
-      yield* TestClock.adjust("1 second");
       yield* Ref.set(processes, [{ ...worker, threadId: "another-runtime" }]);
       assert.isFalse(yield* hasPendingBackgroundWork);
       assert.deepEqual(rosters(), []);
 
       yield* Ref.set(processes, [worker, { ...worker, pid: 42, detached: false }]);
       yield* thread.turn("start a worker");
-      assert.deepEqual(rosters(), [], "the turn must not wait for the native read");
-      yield* TestClock.adjust("1 second");
+      assert.deepEqual(rosters(), [], "the run's last write would drop an earlier report");
+      yield* harness.session.onRunStored!;
       yield* harness.awaitEventOf("provider_thread.updated", () => true);
       assert.deepEqual(rosters(), [[listed]]);
 

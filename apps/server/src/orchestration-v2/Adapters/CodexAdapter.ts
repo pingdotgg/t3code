@@ -241,6 +241,7 @@ import {
   type CodexAppServerClientFactoryShape,
   type CodexAppServerClientOpenInput,
   enabledSkillNames,
+  makeWindowsShellProcessReader,
 } from "./CodexAdapterSupport.ts";
 
 const CODEX_PROVIDER = CODEX_DRIVER_KIND;
@@ -1758,11 +1759,6 @@ interface CodexSubagentThreadContext {
 
 const WORKER_TASK_PREFIX = "windows-process:";
 
-const executableName = (commandLine: string): string => {
-  const [, quoted, bare] = /^\s*(?:"([^"]+)"|(\S+))/.exec(commandLine) ?? [];
-  return (quoted ?? bare ?? "").split(/[\\/]/).at(-1) ?? "";
-};
-
 const workerRoster = ({ pendingBackgroundTasks = [] }: OrchestrationV2ProviderThread): string =>
   pendingBackgroundTasks.map((task) => task.taskId).join("\n");
 
@@ -2522,32 +2518,19 @@ export const openCodexAppServerClient: (
   };
   const jobPids = agentScope.windowsJobPids;
   if (unit === undefined || jobPids === undefined) return client;
+  const readShellProcesses = makeWindowsShellProcessReader(() => jobPids(unit));
   return {
     ...client,
     windowsShellProcesses: Effect.gen(function* () {
       const binding = yield* WindowsProcessEnvironment.NativeBinding;
       if (binding === null) return null;
       // MCP servers also inherit T3CODE_THREAD_ID. Codex stamps CODEX_THREAD_ID on its shells.
-      const pids = new Set(jobPids(unit));
-      // The app-server is in its own job, so an empty list is a failed query or an ended job.
-      if (pids.size === 0) return null;
-      const processes = WindowsProcessEnvironment.readNativeWindowsProcessEnvironments(
-        binding,
-        [...pids],
-        "CODEX_THREAD_ID",
-      );
-      if (!processes) return null;
-      return [...processes].flatMap(([pid, { value, parentPid, commandLine }]) =>
-        value
-          ? [
-              {
-                threadId: value,
-                pid,
-                detached: !pids.has(parentPid),
-                name: executableName(commandLine),
-              },
-            ]
-          : [],
+      return readShellProcesses((pids) =>
+        WindowsProcessEnvironment.readNativeWindowsProcessEnvironments(
+          binding,
+          pids,
+          "CODEX_THREAD_ID",
+        ),
       );
     }),
   };
@@ -8446,11 +8429,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               Effect.forkIn(scope, { startImmediately: true }),
             );
           }
-          // The turn does not wait for the native read. The delay lets the run store its last write,
-          // which would drop the list; a slower write is repaired by the next idle check.
-          if (client.windowsShellProcesses !== undefined) {
-            yield* refreshDetachedWorkers().pipe(Effect.delay("1 second"), Effect.forkIn(scope));
-          }
         });
 
         const emitOrDeferRootTerminal = Effect.fn("CodexAdapter.emitOrDeferRootTerminal")(
@@ -10328,6 +10306,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           onTurnItemDelivered: (item) => {
             undeliveredResults.delete(item);
           },
+          ...(client.windowsShellProcesses === undefined
+            ? {}
+            : {
+                onRunStored: refreshDetachedWorkers().pipe(Effect.forkIn(scope), Effect.asVoid),
+              }),
           canReuseContextUsage: canReuseCodexContextUsage,
           normalizeThreadLoadModelSelection: normalizeCodexThreadLoadModelSelection,
           // Exec sessions, background terminals and subagents all live in the app-server process.
