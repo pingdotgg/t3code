@@ -33,7 +33,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
@@ -667,9 +666,9 @@ export function IssuesScreen() {
           title={forgeTitle}
           railCompose
           search={{
-            ...(Platform.OS === "android" ? { field: searchField } : {}),
             debounceMs: 300,
             placeholder: m(msg("Search issues")),
+            field: searchField,
             onChange: (text) => {
               setQuery(text.trim());
               resetPages();
