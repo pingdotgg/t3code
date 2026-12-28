@@ -1149,19 +1149,7 @@ it.effect.each([
         }
         let indexLockPath: string | undefined;
         if (mode === "index-lock" || mode === "conversation-only") {
-          const vcsProcess = yield* VcsProcess.VcsProcess;
-          const indexPath = path.resolve(
-            worktreePath,
-            (yield* vcsProcess
-              .run({
-                operation: "CheckpointRestoreSafety.test.indexPath",
-                command: "git",
-                cwd: worktreePath,
-                args: ["rev-parse", "--git-path", "index"],
-              })
-              .pipe(Effect.orDie)).stdout.replace(/\r?\n$/, ""),
-          );
-          indexLockPath = `${indexPath}.lock`;
+          indexLockPath = path.join(repoDir, ".git", "worktrees", "worktree", "index.lock");
           yield* fs.writeFileString(indexLockPath, "locked");
         }
         yield* fs.writeFileString(readme, "dirty\n");

@@ -1066,10 +1066,10 @@ export const layer: Layer.Layer<
               new CheckpointRestoreError({ scopeId: target.scope.id, checkpointId, cause }),
           );
 
-    const validateRestore: CheckpointServiceV2Shape["validateRestore"] = Effect.fn(
-      "CheckpointService.validateRestore",
-    )(function* (input) {
-      for (const target of input.targets) {
+    const requireSnapshots = Effect.fnUntraced(function* (
+      targets: ReadonlyArray<CheckpointRestoreTarget>,
+    ) {
+      for (const target of targets) {
         if (target.checkpoint.status !== "ready") {
           return yield* Effect.flip(
             restoreTargetFailed(target, `Checkpoint status is ${target.checkpoint.status}.`),
@@ -1077,64 +1077,55 @@ export const layer: Layer.Layer<
         }
       }
       yield* Effect.forEach(
+        targets,
+        (target) =>
+          checkpointStore
+            .hasCheckpointRef({ cwd: target.scope.cwd, checkpointRef: target.checkpoint.ref })
+            .pipe(
+              Effect.flatMap((exists) =>
+                exists ? Effect.void : Effect.fail("Checkpoint ref is unavailable."),
+              ),
+              Effect.catch((cause) => Effect.flip(restoreTargetFailed(target, cause))),
+            ),
+        { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
+      );
+    });
+
+    const validateRestore: CheckpointServiceV2Shape["validateRestore"] = Effect.fn(
+      "CheckpointService.validateRestore",
+    )(function* (input) {
+      yield* requireSnapshots(input.targets);
+      yield* Effect.forEach(
         input.targets,
         (target) =>
-          withWorkspaceLock(
-            target.scope.cwd,
-            Effect.gen(function* () {
-              const exists = yield* checkpointStore.hasCheckpointRef({
-                cwd: target.scope.cwd,
-                checkpointRef: target.checkpoint.ref,
-              });
-              if (!exists) {
-                return yield* Effect.fail("Checkpoint ref is unavailable.");
-              }
-              if (yield* checkpointStore.isIndexLocked(target.scope.cwd)) {
-                return yield* new VcsProcessExitError({
-                  operation: "GitVcsDriver.checkpoints.restoreCheckpoint",
-                  command: "git restore",
-                  cwd: target.scope.cwd,
-                  exitCode: 128,
-                  detail: GIT_INDEX_LOCKED_DETAIL,
-                });
-              }
-            }),
-          ).pipe(Effect.catch((cause) => Effect.flip(restoreTargetFailed(target, cause)))),
+          // Under the workspace lock, so T3's own Git work in the folder is not taken for another's.
+          withWorkspaceLock(target.scope.cwd, checkpointStore.isIndexLocked(target.scope.cwd)).pipe(
+            Effect.flatMap((locked) =>
+              locked
+                ? Effect.flip(
+                    restoreTargetFailed(
+                      target,
+                      new VcsProcessExitError({
+                        operation: "CheckpointService.validateRestore",
+                        command: "git",
+                        cwd: target.scope.cwd,
+                        exitCode: 128,
+                        detail: GIT_INDEX_LOCKED_DETAIL,
+                      }),
+                    ),
+                  )
+                : Effect.void,
+            ),
+          ),
         { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
       );
     });
 
     const restore: CheckpointServiceV2Shape["restore"] = Effect.fn("CheckpointService.restore")(
       function* (input) {
-        for (const target of input.targets) {
-          if (target.checkpoint.status !== "ready") {
-            return yield* Effect.flip(
-              restoreTargetFailed(target, `Checkpoint status is ${target.checkpoint.status}.`),
-            );
-          }
-        }
         const { nested } = yield* Effect.all(
           {
-            validated: Effect.forEach(
-              input.targets,
-              (target) =>
-                checkpointStore
-                  .hasCheckpointRef({
-                    cwd: target.scope.cwd,
-                    checkpointRef: target.checkpoint.ref,
-                  })
-                  .pipe(
-                    Effect.catch((cause) => Effect.flip(restoreTargetFailed(target, cause))),
-                    Effect.flatMap((exists) =>
-                      exists
-                        ? Effect.void
-                        : Effect.flip(
-                            restoreTargetFailed(target, "Checkpoint ref is unavailable."),
-                          ),
-                    ),
-                  ),
-              { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
-            ),
+            validated: requireSnapshots(input.targets),
             nested: resolveNestedScopePaths(input.scopes),
           },
           { concurrency: "unbounded" },

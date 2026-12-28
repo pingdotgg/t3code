@@ -442,7 +442,7 @@ export const layer: Layer.Layer<
         ...repositoryTargets,
       ];
       if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
-      // Verify refs and Git index locks before opening or shortening the provider conversation.
+      // A shortened provider conversation cannot be put back, so a restore known to fail stops here.
       if (restoreFiles) {
         yield* checkpoints.validateRestore({ targets: restoreTargets });
       }
