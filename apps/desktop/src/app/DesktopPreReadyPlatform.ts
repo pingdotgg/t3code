@@ -96,6 +96,26 @@ export class DesktopPreReadyElectronOptions extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopPreReadyPlatform/DesktopPreReadyElectronOptions") {}
 
+// Electron leaves X11 launches busy until timeout. GDK retains the startup ID even
+// when Chromium has removed it from the environment before JavaScript starts.
+function finishX11UrlLaunch(scheme: string): void {
+  if (!process.env.DISPLAY || process.env.WAYLAND_DISPLAY) return;
+  if (!process.argv.some((arg) => arg.toLowerCase().startsWith(`${scheme}://`))) return;
+  Electron.app.once("ready", () => {
+    try {
+      // Use Electron's loaded GTK version. The forwarding process can quit immediately after ready.
+      const koffi: typeof import("koffi") = require("koffi");
+      const gdk = koffi.load(null);
+      const display = gdk.func("void *gdk_display_get_default()")();
+      if (!display) return;
+      gdk.func("void gdk_display_notify_startup_complete(void *, const char *)")(display, null);
+      gdk.func("void gdk_display_flush(void *)")(display);
+    } catch {
+      // Some Electron builds do not expose GDK symbols.
+    }
+  });
+}
+
 const LinuxDesktopEntryConfig = Config.all({
   xdgDataHome: xdgBaseDirectory("XDG_DATA_HOME"),
   t3Home: trimmedString("T3CODE_HOME"),
@@ -120,6 +140,7 @@ export const make = Effect.gen(function* () {
       platform === "linux" ? resolveEarlyLinuxElectronOptionsFromProcess(homeDirectory) : null;
 
     if (linux !== null) {
+      finishX11UrlLaunch(ElectronProtocol.getDesktopScheme(linux.isDevelopment));
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
         env: process.env,
         homeDirectory,
@@ -182,7 +203,6 @@ export const make = Effect.gen(function* () {
             }
           } catch {}
         }
-        let linkedTarget: string | undefined;
         let execTarget =
           Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ?? process.execPath;
         if (Option.isNone(linuxDesktopEntryConfig.launcherPath) && Option.isSome(appImagePath)) {
@@ -225,43 +245,23 @@ export const make = Effect.gen(function* () {
             linux.linuxDesktopEntryName,
             NodePath.posix.join,
           );
-          linkedTarget = linkPath;
           try {
             if (NodeFS.readlinkSync(linkPath) === process.execPath) execTarget = linkPath;
           } catch {}
         }
-        const entry = {
-          displayName: resolveDesktopAppBranding({
-            isDevelopment: linux.isDevelopment,
-            appVersion: Electron.app.getVersion(),
-          }).displayName,
-          execTarget,
-          scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
-          ...(iconPath === undefined ? {} : { iconPath }),
-        };
-        const content = renderUrlHandlerDesktopEntry(entry);
-        NodeFS.writeFileSync(desktopEntryPath, content, "utf8");
-        if (content.includes("\nStartupNotify=true\n")) {
-          // A browser in the next X11 session reads this before T3 starts. Only the primary may reset it.
-          process.once("exit", () => {
-            if (!Electron.app.hasSingleInstanceLock()) return;
-            try {
-              const current = NodeFS.readFileSync(desktopEntryPath, "utf8");
-              if (
-                current !== content &&
-                (!linkedTarget ||
-                  current !== renderUrlHandlerDesktopEntry({ ...entry, execTarget: linkedTarget }))
-              ) {
-                return;
-              }
-              NodeFS.writeFileSync(
-                desktopEntryPath,
-                current.replace("\nStartupNotify=true\n", "\nStartupNotify=false\n"),
-                "utf8",
-              );
-            } catch {}
-          });
-        }
+        NodeFS.writeFileSync(
+          desktopEntryPath,
+          renderUrlHandlerDesktopEntry({
+            displayName: resolveDesktopAppBranding({
+              isDevelopment: linux.isDevelopment,
+              appVersion: Electron.app.getVersion(),
+            }).displayName,
+            execTarget,
+            scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
+            ...(iconPath === undefined ? {} : { iconPath }),
+          }),
+          "utf8",
+        );
       } catch {}
       // Chromium caches portal identity; set it before any asynchronous initialization.
       Electron.app.setDesktopName(linux.linuxDesktopEntryName);

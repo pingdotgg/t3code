@@ -5,7 +5,6 @@ import * as Layer from "effect/Layer";
 import { beforeEach, vi } from "vite-plus/test";
 
 const {
-  hasLockMock,
   appendSwitchMock,
   getSwitchValueMock,
   hasSwitchMock,
@@ -19,7 +18,6 @@ const {
   symlinkSyncMock,
   readlinkSyncMock,
 } = vi.hoisted(() => ({
-  hasLockMock: vi.fn(),
   appendSwitchMock: vi.fn(),
   getSwitchValueMock: vi.fn(),
   hasSwitchMock: vi.fn(),
@@ -37,7 +35,6 @@ const {
 vi.mock("electron", () => ({
   app: {
     on: vi.fn(),
-    hasSingleInstanceLock: hasLockMock,
     setDesktopName: setDesktopNameMock,
     getVersion: () => "0.0.37",
     isPackaged: true,
@@ -87,20 +84,15 @@ describe("DesktopPreReadyPlatform", () => {
   });
 
   it.effect.each([
-    { previousEntry: undefined, label: "missing", primary: true },
-    { previousEntry: undefined, label: "X11", primary: true, x11: true },
-    { previousEntry: undefined, label: "second instance", primary: false },
-    { previousEntry: undefined, label: "replaced during use", primary: true, replaced: true },
+    { previousEntry: undefined, label: "missing", wayland: undefined },
     {
       previousEntry: 'Exec="/Applications/deleted-previous.AppImage" %U',
       label: "stale",
-      primary: true,
+      wayland: "wayland-1",
     },
   ])("prepares a $label Linux desktop entry before startup yields", (input) => {
-    const { previousEntry, primary, replaced, x11 } = input;
-    const initialListeners = new Set(process.listeners("exit"));
-    hasLockMock.mockReturnValue(primary);
-    vi.stubEnv("WAYLAND_DISPLAY", x11 ? undefined : "wayland-1");
+    const { previousEntry, wayland } = input;
+    vi.stubEnv("WAYLAND_DISPLAY", wayland);
     vi.stubEnv("VITE_DEV_SERVER_URL", "");
     getSwitchValueMock.mockReturnValue("");
     let desktopName = "t3code.desktop";
@@ -112,7 +104,6 @@ describe("DesktopPreReadyPlatform", () => {
     const iconBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
     readFileSyncMock.mockImplementation((path: string) => {
       if (path === iconSource) return iconBytes;
-      if (path === "/xdg/applications/com.t3tools.T3Code.desktop") return desktopEntry;
       return "{}";
     });
     setDesktopNameMock.mockImplementation((name: string) => {
@@ -151,8 +142,8 @@ describe("DesktopPreReadyPlatform", () => {
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
         assert.include(identity.handler ?? "", "T3CODE_HOME='/home/alice/.t3-desktop'");
         assert.include(identity.desktopEntry ?? "", "Name=T3 Code (Beta)");
+        assert.include(identity.desktopEntry ?? "", "StartupNotify=true");
         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/t3code;");
-        assert.include(identity.desktopEntry ?? "", `StartupNotify=${!x11}`);
         assert.include(
           identity.desktopEntry ?? "",
           "Icon=/xdg/icons/com.t3tools.T3Code.desktop.png",
@@ -163,14 +154,6 @@ describe("DesktopPreReadyPlatform", () => {
           "icon must not be copied out of the app bundle",
         );
         assert.isTrue(identity.iconInstalled, "icon must be written from the bundled bytes");
-        if (replaced) desktopEntry = "replacement";
-        for (const listener of process.listeners("exit")) {
-          if (initialListeners.has(listener)) continue;
-          process.off("exit", listener);
-          listener(0);
-        }
-        if (replaced) assert.equal(desktopEntry, "replacement");
-        else assert.include(desktopEntry ?? "", `StartupNotify=${!x11 && !primary}`);
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });
