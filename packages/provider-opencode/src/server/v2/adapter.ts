@@ -1261,6 +1261,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         outputPublished?: boolean;
       }
     >();
+    let shellStatusGeneration = 0;
 
     // A held wake routes its shell launches only when T3 starts its run, so marks wait on the wake.
     const heldLaunch = (state: ThreadState, taskId: string) =>
@@ -5248,6 +5249,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ).pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.ignore({ log: true }));
       }
       // Recovery can fail and skips older servers; the output poll checks what it leaves unconfirmed.
+      shellStatusGeneration += 1;
       for (const shell of shells.values()) shell.statusUnconfirmed = true;
       if (serverExited) for (const shell of shells.values()) shell.serverExited = true;
       for (const state of threads.values()) {
@@ -5357,6 +5359,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               shell,
               cursor: shell.cursor,
               output: shell.output,
+              statusGeneration: shellStatusGeneration,
             })),
         ),
       );
@@ -5397,7 +5400,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   shells.get(id) !== shell ||
                   !shell.running ||
                   shell.stopping === true ||
-                  shell.cursor !== snapshot.cursor
+                  shell.cursor !== snapshot.cursor ||
+                  snapshot.statusGeneration !== shellStatusGeneration
                 )
                   return;
                 const fromStart = snapshot.cursor === 0;
