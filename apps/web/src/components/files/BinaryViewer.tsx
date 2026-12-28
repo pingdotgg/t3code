@@ -400,7 +400,7 @@ export default function BinaryViewer(props: {
           tabIndex={-1}
           aria-keyshortcuts="Space Shift+Space"
           onKeyDown={selectRenderedContentOnSelectAll}
-          className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto outline-none"
+          className="scrollbar-gutter-both min-h-0 flex-1 scroll-pt-8 overflow-auto outline-none"
         >
           <table
             aria-label={gt`Archive entries`}
