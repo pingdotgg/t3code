@@ -11269,16 +11269,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             worktreePath = `${basePath}-${suffix}`;
           }
         }
-        const early = input.path == null ? earlyWorktrees.get(input.cwd) : undefined;
+        const early = earlyWorktrees.get(input.cwd);
         if (early && newRefName) {
           const ref = `refs/heads/${newRefName}`;
           const git = (cwd: string, ...args: string[]) =>
             runGit("GitVcsDriver.createWorktree.useEarly", cwd, args);
           const { commitSha } = yield* resolveCommit({ cwd: input.cwd, revision: ref });
+          // Git moves a worktree into a folder that exists, and a task folder's root already does.
+          const clearTarget = removeEmptyDirectory(worktreePath).pipe(
+            Effect.ignore,
+            Effect.andThen(fileSystem.exists(worktreePath)),
+            Effect.filterOrFail((occupied) => !occupied),
+          );
           const taken = Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
               // Only one move can succeed, so neither a second send nor its deletion can share it.
               const moved = yield* restore(Deferred.await(early.ready)).pipe(
+                Effect.tap(input.path == null ? Effect.void : clearTarget),
                 Effect.tap(git(input.cwd, "worktree", "move", "--", early.path, worktreePath)),
                 Effect.tap((marker) =>
                   marker ? fileSystem.remove(marker).pipe(Effect.ignore) : Effect.void,
@@ -11565,6 +11572,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           command: "git hook run",
           cwd,
           detail: "Preparing a worktree while typing needs Git 2.36 or newer.",
+        });
+      }
+      const projectFile = yield* fileSystem
+        .readFileString(path.join(cwd, T3_PROJECT_FILE_NAME))
+        .pipe(Effect.orElseSucceed(() => ""));
+      if (parseT3ProjectFile(projectFile)?.worktreeLayout?.create !== undefined) {
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.createWorktreeAhead",
+          command: "git worktree add",
+          cwd,
+          detail: "The project's own layout command makes its worktrees.",
         });
       }
       const { commitSha } =

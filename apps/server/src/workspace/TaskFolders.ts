@@ -993,6 +993,8 @@ const make = Effect.gen(function* () {
       return true;
     });
 
+  // A checkout can replace its root's folder, which leaves the name free on disk for a moment.
+  const rootsInCreation = new Set<string>();
   const allocateRoot = Effect.fn("TaskFolders.allocateRoot")(function* (
     taskPlan: TaskFolderPlan,
     branch: string,
@@ -1033,6 +1035,7 @@ const make = Effect.gen(function* () {
     // Made here, not just found free: two creations on one branch must not share a folder.
     for (let suffix = 1; ; suffix++) {
       const root = suffix === 1 ? base : `${base}-${suffix}`;
+      if (rootsInCreation.has(root)) continue;
       const claimed = yield* fileSystem.makeDirectory(root).pipe(
         Effect.as(true),
         Effect.catchIf(
@@ -1041,7 +1044,10 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError(allocateFailed),
       );
-      if (claimed) return root;
+      if (claimed) {
+        rootsInCreation.add(root);
+        return root;
+      }
     }
   });
 
@@ -1700,6 +1706,7 @@ const make = Effect.gen(function* () {
             ? cause
             : fail("create", "Could not create the worktrees")(cause),
         ),
+        Effect.ensuring(Effect.sync(() => rootsInCreation.delete(root))),
       );
     },
   );
