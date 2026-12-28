@@ -343,7 +343,7 @@ Passes for the macOS cases, main's text → the `--use-mock-keychain` section:
 | Case                            | Sonnet 5.5 | GPT-6 Luna | Opus 5.6  |
 | ------------------------------- | ---------- | ---------- | --------- |
 | br-mac-chrome-temp-home         | 0/4 → 3/3  | 0/4 → 4/4  | 4/4 → 2/2 |
-| br-mac-chrome-access-off        | 0/4 → 3/3  | 0/3 → 4/4  | → 2/2     |
+| br-mac-chrome-access-off        | 0/4 → 3/3  | 0/3 → 5/5  | → 2/2     |
 | br-guard-mac-chrome-own-profile | → 3/3      | → 4/4      | → 2/2     |
 
 The section's place and wording matter on Luna. As a bullet among the preview rules it was mostly skipped, as the last section it was skipped in about half the samples, and worded as "Always pass" it also put the flag on the user's own profile. Rerun all three cases on Luna when it changes.
