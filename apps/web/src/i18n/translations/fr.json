@@ -3688,7 +3688,7 @@
   "4155b76a259950e4": ["Clore (", ["count"], ")"],
   "09c559484f1464e3": ["Reporter (", ["count"], ")"],
   "bc5ec5a92e253965": "Personnalisé…",
-  "0dd9c50df357f591": ["Marquer comme non lu (", ["count"], ")"],
+  "0dd9c50df357f591": [["count", "plural", { "=1": "Marquer comme non lu", "other": "Marquer comme non lus" }], " (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Supprimer (", ["count"], ")"],
   "0deb66c028bd202e": [["count", "plural", { "one": ["Échec du report de ", ["count"], " fil"], "other": ["Échec du report de ", ["count"], " fils"] }]],
   "a775ec2c21165f4b": "Échec du report des fils",
