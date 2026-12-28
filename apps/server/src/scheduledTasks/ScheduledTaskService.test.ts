@@ -14,6 +14,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   reportedScheduledRunStatus,
@@ -52,6 +53,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { GIT_REMOTE_UNREACHABLE_DETAIL } from "../vcs/GitVcsDriverCore.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
@@ -1239,7 +1241,8 @@ it.effect("a one-time run whose worktree fetch cannot reach the remote is tried 
         Stream.runHead,
         Effect.forkChild,
       );
-      yield* TestClock.adjust("2 minutes");
+      // Only as far as the run time: git's own timeouts run on this clock too.
+      yield* TestClock.adjust("1 minute");
       const current = Option.getOrThrow(yield* Fiber.join(failed));
       assert.include(current?.lastRunError ?? "", "Git could not reach the remote");
       assert.isNotNull(current?.nextRunAt);
@@ -1254,6 +1257,179 @@ it.effect("a one-time run whose worktree fetch cannot reach the remote is tried 
       ),
     ),
   ),
+);
+
+it.effect.each([
+  { name: "prepares the same run again", next: "wait" },
+  { name: "is dropped by a save", next: "save" },
+  { name: "is dropped once the thread's own Retry prepares the run", next: "retry" },
+  { name: "is dropped with the thread", next: "delete" },
+] as const)("a one-time run's retry after an unreachable remote $name", ({ next }) =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:test");
+    const threadId = ThreadId.make("thread:unreachable");
+    const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+    const launches = yield* Ref.make(0);
+    const retries = yield* Ref.make<ReadonlyArray<RunId>>([]);
+    const sendFirstMessage = yield* Ref.make<(messageId: MessageId) => Effect.Effect<void>>(
+      () => Effect.void,
+    );
+    const prepareAgain = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      decorateLaunch: (real) => ({
+        ...real,
+        launch: (input) =>
+          Ref.update(launches, (count) => count + 1).pipe(
+            Effect.andThen(Ref.get(sendFirstMessage)),
+            Effect.flatMap((send) => send(input.initialMessage!.messageId!)),
+            Effect.as(makeStubLaunchResult(threadId, input)),
+          ),
+        retryPreparation: (input) =>
+          Ref.update(retries, (runIds) => [...runIds, input.runId]).pipe(
+            Effect.andThen(Ref.get(prepareAgain)),
+            Effect.flatten,
+            Effect.as({ sequence: 0, storedEvents: [] }),
+          ),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* seedThread(threadId, projectId);
+      yield* Ref.set(sendFirstMessage, (messageId) =>
+        threadManagement
+          .sendToThread({
+            commandId: CommandId.make("command:unreachable:send"),
+            projectId,
+            threadId,
+            messageId,
+            text: "Draft the release notes",
+            attachments: [],
+            modelSelection,
+            createdBy: "user",
+            creationSource: "web",
+            mode: "auto",
+          })
+          .pipe(Effect.asVoid, Effect.orDie),
+      );
+      const input = {
+        id: ScheduledTaskId.make("task:unreachable"),
+        title: "Release notes",
+        prompt: "Draft the release notes",
+        enabled: true,
+        schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
+        projectId,
+        threadMode: "new_thread",
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      } satisfies ScheduledTaskUpsertInput;
+      const { task } = yield* service.upsert(input);
+      const taskWhen = (matches: (status: string, nextRunAt: string | null) => boolean) =>
+        service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+          Stream.filter(
+            (current) => current !== undefined && matches(current.lastRunStatus, current.nextRunAt),
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+      const dispatched = yield* taskWhen((status) => status === "succeeded");
+      yield* TestClock.adjust("2 minutes");
+      yield* Fiber.join(dispatched);
+      const { runs } = yield* threadManagement.getThreadRecords(threadId, ["runs"]);
+      const run = runs[0]!;
+      const setRunStatus = (status: "failed" | "preparing" | "completed") =>
+        Effect.gen(function* () {
+          const at = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`seed:unreachable:${status}:${DateTime.toEpochMillis(at)}`),
+                type: "run.updated",
+                threadId,
+                occurredAt: at,
+                payload: { ...run, status, completedAt: status === "preparing" ? null : at },
+              },
+            ],
+          });
+        });
+      yield* Ref.set(prepareAgain, setRunStatus("preparing").pipe(Effect.orDie));
+      const failedAt = yield* DateTime.now;
+      const waiting = yield* taskWhen(
+        (status, nextRunAt) => status === "failed" && nextRunAt !== null,
+      );
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("seed:unreachable:error-item"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: failedAt,
+            payload: {
+              id: TurnItemId.make("turn-item:unreachable:error"),
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId!,
+              providerThreadId: run.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 99,
+              status: "failed",
+              title: "Workspace preparation failed",
+              startedAt: failedAt,
+              completedAt: failedAt,
+              updatedAt: failedAt,
+              type: "error",
+              failure: {
+                class: "validation_error",
+                message: `Workspace preparation failed during provision worktree: ${GIT_REMOTE_UNREACHABLE_DETAIL}`,
+                code: ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+                retryable: false,
+              },
+            },
+          },
+        ],
+      });
+      yield* setRunStatus("failed");
+      const armed = Option.getOrThrow(yield* Fiber.join(waiting));
+      assert.isAbove(Date.parse(armed!.nextRunAt!), DateTime.toEpochMillis(failedAt));
+
+      if (next === "wait") {
+        const retried = yield* taskWhen(
+          (status, nextRunAt) => status === "succeeded" && nextRunAt === null,
+        );
+        const removed = yield* service.subscribeList().pipe(
+          Stream.filter(({ tasks }) => tasks.length === 0),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("2 minutes");
+        yield* Fiber.join(retried);
+        assert.deepEqual(yield* Ref.get(retries), [run.id]);
+        // The retried run is still the task's run: finishing it uses the task up.
+        yield* setRunStatus("completed");
+        yield* Fiber.join(removed);
+      } else {
+        const dropped = yield* taskWhen((_, nextRunAt) => nextRunAt === null);
+        if (next === "save") yield* service.upsert({ ...input, prompt: "Draft the changelog" });
+        if (next === "retry") yield* setRunStatus("preparing");
+        if (next === "delete") yield* service.deleteForThread(threadId);
+        const current = Option.getOrThrow(yield* Fiber.join(dropped));
+        assert.equal(current?.lastRunStatus, next === "retry" ? "succeeded" : "failed");
+        yield* TestClock.adjust("2 hours");
+        assert.deepEqual(yield* Ref.get(retries), []);
+        assert.isNull((yield* service.list()).tasks[0]?.nextRunAt);
+      }
+      assert.equal(yield* Ref.get(launches), 1);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("a declined steer reads as queued until its own run starts, however long it waits", () =>
