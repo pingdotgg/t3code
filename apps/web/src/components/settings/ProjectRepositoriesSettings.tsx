@@ -2,10 +2,12 @@ import {
   filterFilesystemBrowseEntries,
   getFilesystemBrowsePath,
 } from "@t3tools/client-runtime/state/filesystem";
+import { projectPathWhitespaceMessage } from "@t3tools/client-runtime/operations/projects";
 import {
   appendBrowsePathSegment,
   ensureBrowseDirectoryPath,
   getBrowseParentPath,
+  hasUnrepresentableProjectPathWhitespace,
   suggestedTrackedFolders,
 } from "@t3tools/client-runtime/state/projects";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -270,6 +272,7 @@ function AddTrackedFolderDialog(props: {
   readonly onClose: () => void;
 }) {
   const inputId = useId();
+  const m = useMessages();
   // Repositories next to the project folder are the common case, so the listing starts there.
   const [query, setQuery] = useState(
     () =>
@@ -359,7 +362,11 @@ function AddTrackedFolderDialog(props: {
                   </span>
                 </button>
               ))}
-              {browseQuery.error ? (
+              {hasUnrepresentableProjectPathWhitespace(query, props.platform) ? (
+                <p role="alert" className="px-2 py-1.5 text-sm text-muted-foreground">
+                  {m(projectPathWhitespaceMessage)}
+                </p>
+              ) : browseQuery.error ? (
                 <p role="alert" className="px-2 py-1.5 text-sm text-muted-foreground">
                   {browseQuery.error}
                 </p>

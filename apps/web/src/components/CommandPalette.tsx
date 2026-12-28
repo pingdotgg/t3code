@@ -2502,6 +2502,16 @@ function OpenCommandPaletteDialog(props: {
         browseEnvironmentPlatform,
       );
       if (path.length === 0) return;
+      if (
+        hasUnrepresentableProjectPathWhitespace(
+          rawCwd,
+          browseEnvironmentPlatform,
+          currentProjectCwdForBrowse,
+        )
+      ) {
+        setWorkspaceFolderError(messages(projectPathWhitespaceMessage));
+        return;
+      }
       const close = closeProjectView ?? captureProjectViewClose();
       const isCurrent = captureProjectViewCurrent();
       workspaceFolderSubmitting.current = true;
@@ -2720,7 +2730,8 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
-    const rawDestination = (destinationPathInput ?? query).trim();
+    const destinationInput = destinationPathInput ?? query;
+    const rawDestination = destinationInput.trim();
     if (
       !readEnvironmentScope(addProjectCloneFlow.environmentId, AuthSourceControlWriteScope) ||
       !readEnvironmentScope(addProjectCloneFlow.environmentId, AuthOrchestrationOperateScope)
@@ -2753,6 +2764,23 @@ function OpenCommandPaletteDialog(props: {
           type: "error",
           title: gt`Clone failed`,
           description: gt`Relative paths require an active project.`,
+        }),
+      );
+      return;
+    }
+
+    if (
+      hasUnrepresentableProjectPathWhitespace(
+        destinationInput,
+        browseEnvironmentPlatform,
+        currentProjectCwdForBrowse,
+      )
+    ) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Clone failed`,
+          description: messages(projectPathWhitespaceMessage),
         }),
       );
       return;

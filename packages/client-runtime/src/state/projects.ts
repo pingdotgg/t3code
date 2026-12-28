@@ -158,11 +158,8 @@ export function hasUnrepresentableProjectPathWhitespace(
 ): boolean {
   if (isWindowsPlatform(platform)) return false;
   // A separator or a dot segment can follow the whitespace in the final folder name.
-  const hasEdgeWhitespace = (path: string) => {
-    const root = path.replace(/\/+$/, "");
-    return root !== root.trim();
-  };
-  return hasEdgeWhitespace(value) || hasEdgeWhitespace(resolveProjectPath(value, cwd, platform));
+  const endsInWhitespace = (path: string) => /\s\/*$/.test(path);
+  return endsInWhitespace(value) || endsInWhitespace(resolveProjectPath(value, cwd, platform));
 }
 
 export function findProjectByPath<T extends { workspaceRoot?: string; cwd?: string }>(

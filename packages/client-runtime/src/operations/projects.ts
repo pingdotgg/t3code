@@ -32,7 +32,9 @@ import {
   appendBrowsePathSegment,
   ensureBrowseDirectoryPath,
   findProjectByPath,
+  getBrowseLeafPathSegment,
   getBrowseParentPath,
+  hasTrailingPathSeparator,
   hasUnrepresentableProjectPathWhitespace,
   inferProjectTitleFromPath,
   isExplicitRelativeProjectPath,
@@ -469,7 +471,10 @@ export function getCloneDestinationForPickedFolder(input: {
   }
   return getCloneDestinationBrowsePath({
     browseDirectoryPath: parentPath,
-    selectedDirectoryName: inferProjectTitleFromPath(input.pickedPath),
+    // Untrimmed: `/srv/demo ` is not `/srv/demo`.
+    selectedDirectoryName: getBrowseLeafPathSegment(
+      hasTrailingPathSeparator(input.pickedPath) ? input.pickedPath.slice(0, -1) : input.pickedPath,
+    ),
     cloneDirectoryName: input.cloneDirectoryName,
     caseSensitive: input.caseSensitive,
   });
@@ -487,12 +492,13 @@ export function resolveAddProjectPath(
   },
   resolve: M = mSource,
 ): { readonly ok: true; readonly path: string } | { readonly ok: false; readonly error: string } {
-  const pathInput = input.rawPath.trimStart();
-  const rawPath = pathInput.trimEnd();
+  const rawPath = input.rawPath.trim();
   if (rawPath.length === 0) {
     return { ok: false, error: resolve(msg("Enter a project path.")) };
   }
-  if (hasUnrepresentableProjectPathWhitespace(pathInput, input.platform, input.currentProjectCwd)) {
+  if (
+    hasUnrepresentableProjectPathWhitespace(input.rawPath, input.platform, input.currentProjectCwd)
+  ) {
     return { ok: false, error: resolve(projectPathWhitespaceMessage) };
   }
   if (isUnsupportedWindowsProjectPath(rawPath, input.platform)) {

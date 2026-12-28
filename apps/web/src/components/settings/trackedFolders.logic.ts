@@ -1,6 +1,7 @@
 import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
 import {
   hasTrailingPathSeparator,
+  hasUnrepresentableProjectPathWhitespace,
   resolveProjectPathForDispatch,
 } from "@t3tools/client-runtime/state/projects";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
@@ -24,6 +25,7 @@ export function resolveTrackedFolderInput(input: {
 }): ProjectTrackedFolder | null {
   const query = input.query.trim();
   if (query.length === 0) return null;
+  if (hasUnrepresentableProjectPathWhitespace(input.query, input.platform)) return null;
   const rawPath =
     input.exactEntryPath ??
     (hasTrailingPathSeparator(query) && input.listedDirectoryPath !== null

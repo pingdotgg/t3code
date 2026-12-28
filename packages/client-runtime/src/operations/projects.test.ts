@@ -338,6 +338,7 @@ describe("add project shared logic", () => {
 
     expect(pick("/Users/me/code")).toBe("/Users/me/code/repo");
     expect(pick("/Users/me/code/")).toBe("/Users/me/code/repo");
+    expect(pick("/Users/me/code ")).toBe("/Users/me/code /repo");
     expect(pick("/Users/me/repo")).toBe("/Users/me/repo/");
     expect(pick("/Users/me/Repo")).toBe("/Users/me/Repo/repo");
     expect(pick("C:\\Projects\\Repo", false)).toBe("C:\\Projects\\Repo\\");
