@@ -1971,6 +1971,7 @@ const SETTINGS_SUBSECTIONS = {
       "chat-width",
       "html-preview-width",
       "thread-details-items",
+      "thread-details-open-by-default",
       "sidebar-row-layout",
       "effort-display",
       "math-rendering",
