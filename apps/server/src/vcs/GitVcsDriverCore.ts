@@ -6393,6 +6393,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         () => releaseIndexLock(lockPath),
       ).pipe(Effect.ignore({ log: true }));
       return {
+        headMoved: readHead.pipe(Effect.map((current) => current !== head)),
         // Stages the selection on top of HEAD, away from what else is staged in the real index.
         stageSelection: Effect.fnUntraced(function* (filePaths: readonly string[]) {
           const env = { GIT_INDEX_FILE: path.join(directory, "selection") };
@@ -6602,6 +6603,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }
           // Staging can take a while, and another client may switch the checkout meanwhile.
           yield* requireExpectedBranch();
+          // Unlike --only, committing this index would undo a commit made since HEAD was read.
+          if (snapshot && selectionEnv && (yield* snapshot.headMoved)) {
+            return yield* new GitCommandError({
+              ...gitCommandContext({ operation: "GitVcsDriver.commit", cwd, args: ["commit"] }),
+              detail: `Another commit was made at ${cwd}. Nothing was committed. Try again.`,
+            });
+          }
           // Git labels the UTF-8 bytes passed to -m with i18n.commitEncoding without converting them.
           const args = [
             ...(selection ? ["-c", "core.abbrev=no"] : []),
