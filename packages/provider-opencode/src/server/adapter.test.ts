@@ -1102,6 +1102,23 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           assert.isUndefined(goTerminal.failure.resetAt);
           assert.equal(goTerminal.retry?.retryDelayMs, 60_000);
         }
+
+        const tokenPassTurn = yield* thread.startTurn("fourth");
+        yield* push(
+          ev.user(promptIds[3]!),
+          ev.status("busy"),
+          ev.error("APIError", {
+            message:
+              "Your Vercel Token Pass 5-hour limit is used up. It resets in 2h 18m (2026-12-29T00:24:28Z). Upgrade to Token Pass Plus to remove the 5-hour limit: https://vercel.com/acme/~/ai-gateway/token-pass. To use moonshotai/kimi-k3 on AI Gateway credits until then, switch to an AI Gateway API key.",
+            statusCode: 429,
+          }),
+        );
+        const tokenPassTerminal = yield* tokenPassTurn.awaitTerminal();
+        assert.equal(tokenPassTerminal.status, "failed");
+        if (tokenPassTerminal.status === "failed") {
+          assert.equal(tokenPassTerminal.failure.class, "usage_limit");
+          assert.equal(tokenPassTerminal.failure.resetAt, "2026-12-29T00:24:28.000Z");
+        }
       }),
   );
 
