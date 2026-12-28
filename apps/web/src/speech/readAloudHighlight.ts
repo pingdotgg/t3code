@@ -9,6 +9,7 @@ import {
 } from "@t3tools/shared/read-aloud";
 import { isElementOfAnyWindow } from "../lib/ownerWindow";
 import { readAloudController } from "./readAloud";
+import { isVoiceInputPlaybackBlocked, isVoiceInputRecording } from "./voiceInputSession";
 
 const BLOCK_HIGHLIGHT = "t3-read-aloud-block";
 const WORD_HIGHLIGHT = "t3-read-aloud-word";
@@ -424,6 +425,8 @@ export function jumpReadAloudOnClick(id: string, markdown: string, event: MouseE
     event.ctrlKey ||
     event.metaKey ||
     event.shiftKey ||
+    isVoiceInputPlaybackBlocked() ||
+    isVoiceInputRecording() ||
     !readAloudController.isReading(id) ||
     (event.view ?? window).getSelection()?.isCollapsed === false
   )

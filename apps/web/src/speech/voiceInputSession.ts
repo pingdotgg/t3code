@@ -379,9 +379,17 @@ export class VoiceInputSession {
     this.publish({ ...this.snapshot, target, draftHadText });
     const readAloud = readAloudController.getSnapshot();
     const wasReading = readAloud.status === "loading" || readAloud.status === "playing";
-    if (wasReading) readAloudController.pause();
+    let pausedReadAloud: ReturnType<typeof readAloudController.getSnapshot> | null = null;
+    if (wasReading) {
+      readAloudController.pause();
+      pausedReadAloud = readAloudController.getSnapshot();
+    }
     await this.controller.start();
-    if (wasReading && this.controller.currentState.phase !== "recording")
+    if (
+      pausedReadAloud !== null &&
+      this.controller.currentState.phase !== "recording" &&
+      readAloudController.getSnapshot() === pausedReadAloud
+    )
       await readAloudController.resume();
   }
 
@@ -517,13 +525,30 @@ function subscribeRegistry(listener: () => void): () => void {
   return () => registryListeners.delete(listener);
 }
 
-function recordingInProgress(): boolean {
+export function isVoiceInputRecording(): boolean {
   for (const session of sessions.keys()) if (session.state.phase === "recording") return true;
   return false;
 }
 
+function voiceInputPreparationInProgress(): boolean {
+  for (const session of sessions.keys()) {
+    if (session.state.phase === "preparing") return true;
+  }
+  return false;
+}
+
+export function isVoiceInputPlaybackBlocked(): boolean {
+  return isVoiceInputRecording() || voiceInputPreparationInProgress();
+}
+
 export function useVoiceInputRecording(): boolean {
-  return useSyncExternalStore(subscribeRegistry, recordingInProgress);
+  return useSyncExternalStore(subscribeRegistry, isVoiceInputRecording);
+}
+
+export function useVoiceInputPlaybackBlocked(): boolean {
+  const recording = useVoiceInputRecording();
+  const preparing = useSyncExternalStore(subscribeRegistry, voiceInputPreparationInProgress);
+  return recording || preparing;
 }
 
 // A raw recording and its error belong to the draft until it finishes or is dismissed.

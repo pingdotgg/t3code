@@ -6,7 +6,10 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { readAloudController } from "../../speech/readAloud";
-import { useVoiceInputRecording } from "../../speech/voiceInputSession";
+import {
+  useVoiceInputPlaybackBlocked,
+  useVoiceInputRecording,
+} from "../../speech/voiceInputSession";
 import {
   readAloudAway,
   returnToReadAloud,
@@ -31,6 +34,7 @@ export function ReadAloudBar() {
   const away = useSyncExternalStore(subscribeReadAloudAway, readAloudAway);
   const settings = useClientSettings((value) => value.readAloud);
   const voiceInputRecording = useVoiceInputRecording();
+  const voiceInputPlaybackBlocked = useVoiceInputPlaybackBlocked();
   const shown =
     state.status === "loading" || state.status === "playing" || state.status === "paused";
   const [level, setLevel] = useState(0);
@@ -55,7 +59,7 @@ export function ReadAloudBar() {
           <ComposerBanner.Content className="gap-1.5">
             <BarButton
               label={toggle}
-              disabled={paused && voiceInputRecording}
+              disabled={paused && (voiceInputPlaybackBlocked || voiceInputRecording)}
               onClick={() => {
                 if (paused) void readAloudController.resume();
                 else readAloudController.pause();
