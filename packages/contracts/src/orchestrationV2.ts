@@ -1447,6 +1447,8 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
     Schema.Struct({
       nativeThreadId: TrimmedNonEmptyString,
       notes: Schema.Record(Schema.String, Schema.String),
+      /** The last message that carried notes; an undo that removed any of them removed it too. */
+      newestPromptId: Schema.String,
       /** Prompts still queued when this was saved; one cancelled since never delivered its notes. */
       unreadPromptIds: Schema.Array(Schema.String),
       /** OpenCode's epoch milliseconds up to which T3 saw every compaction; a later one voids this. */

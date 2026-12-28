@@ -2088,14 +2088,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const prompts: Array<unknown> = [];
       const now = yield* DateTime.now;
-      const [permissions, forms] = [openRequests().slice(0, 2), openRequests().slice(2)];
-      // The note check runs beside the reads for leftover requests.
-      const reload = [
-        ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
-        ...permissions,
-        ...reqData("session.inbox.list", { sessionID: SESSION }, []),
-        ...forms,
-      ];
       const compactedAt = (created: number) =>
         msgList(
           [
@@ -2111,6 +2103,36 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ],
           { type: "compaction" },
         );
+      const reload = (
+        message: ReadonlyArray<ProviderReplayEntry>,
+        compactions: ReadonlyArray<ProviderReplayEntry>,
+        inbox: ReadonlyArray<ProviderReplayEntry> = [],
+      ) => [
+        ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+        ...openRequests(),
+        ...activeSeq(),
+        ...(inbox.length > 0 ? inbox : message),
+        ...compactions,
+        ...(inbox.length > 0 ? message : []),
+      ];
+      const failedAt = (created: number): ProviderReplayEntry => ({
+        type: "emit_inbound",
+        frame: {
+          type: "sdk.event",
+          event: {
+            id: "evt_compactionfailed0000",
+            created,
+            type: "session.compaction.failed",
+            data: {
+              sessionID: SESSION,
+              reason: "manual",
+              error: { type: "compaction.failed", message: "failed" },
+            },
+            durable: { aggregateID: SESSION, seq: 1, version: 1 },
+          },
+        },
+      });
+      const emptyInbox = reqData("session.inbox.list", { sessionID: SESSION }, []);
       const { harness, thread } = yield* openResumed(
         [
           ...promptSeq(),
@@ -2131,10 +2153,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...promptSeq(),
           execStart(),
           execOk(),
-          ...reload,
-          ...messageGet(turnNativeId(3, now)),
-          ...activeSeq(),
-          ...compactedAt(0),
+          ...reload(messageGet(turnNativeId(3, now)), compactedAt(0), emptyInbox),
           ...instructionsPut(SESSION),
           ...promptSeq(),
           execStart(),
@@ -2142,17 +2161,24 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...promptSeq(),
           execStart(),
           execOk(),
-          ...reload,
-          ...messageGet(turnNativeId("2:5", now), "missing"),
-          ...activeSeq(),
+          ...reload(messageGet(turnNativeId("2:5", now), "missing"), compactedAt(0), emptyInbox),
           ...instructionsPut(SESSION),
           ...promptSeq(),
           execStart(),
+          delivered(turnNativeId("3:6", now)),
           execOk(),
-          ...reload,
-          ...messageGet(turnNativeId("3:6", now)),
-          ...activeSeq(),
-          ...compactedAt(2),
+          // Another client's compaction fails during the check, after one that succeeded.
+          ...reload(messageGet(turnNativeId("3:6", now)), [
+            compactedAt(2)[0]!,
+            failedAt(3),
+            compactedAt(2)[1]!,
+          ]),
+          ...instructionsPut(SESSION),
+          ...promptSeq(),
+          execStart(),
+          delivered(turnNativeId("4:7", now)),
+          execOk(),
+          ...reload(messageGet(turnNativeId("4:7", now), "missing"), compactedAt(0)),
           ...instructionsPut(SESSION),
           ...promptSeq(),
           execStart(),
@@ -2186,11 +2212,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         { key: "mcp_app_item-2", text: "The user picked RED twice" },
       ];
       yield* reloaded.turn("changed", { appContext: changed, runOrdinal: 5 });
-      // While the thread was unloaded, another client cancelled that prompt, then compacted.
+      // While the thread was unloaded, another client cancelled that prompt, then compacted, then undid.
       const cancelled = yield* reloadThread;
       yield* cancelled.turn("cancelled", { appContext: changed, runOrdinal: 6 });
       const compacted = yield* reloadThread;
       yield* compacted.turn("compacted", { appContext: changed, runOrdinal: 7 });
+      const undone = yield* reloadThread;
+      yield* undone.turn("undone", { appContext: changed, runOrdinal: 8 });
       const sent = prompts.map((prompt) => JSON.stringify(prompt));
       assert.deepEqual(
         sent.map((prompt) => [prompt.includes("picked BLUE"), prompt.includes("picked RED")]),
@@ -2201,6 +2229,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           [true, true],
           [false, false],
           [false, true],
+          [true, true],
           [true, true],
           [true, true],
         ],
