@@ -35,6 +35,7 @@ import { titleRegenerationToast } from "../components/threadTitleRegenerationToa
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { confirmThreadArchive } from "../lib/terminalCloseConfirm";
+import { useOwnerWindow } from "../lib/ownerWindow";
 import { popOutThread } from "../threadPopoutActions";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
@@ -89,6 +90,7 @@ export function useThreadActionMenu(input: {
   readonly shortcutLabel?: ThreadActionMenuState["shortcutLabel"];
 }) {
   const m = useMessages();
+  const ownerWindow = useOwnerWindow();
   const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest, shortcutLabel } = input;
   const router = useRouter();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -394,7 +396,7 @@ export function useThreadActionMenu(input: {
           copyThreadIdToClipboard(thread.id, { threadId: thread.id });
           return;
         case "archive": {
-          if (!(await confirmThreadArchive(threadRef, thread.title, globalThis.window))) return;
+          if (!(await confirmThreadArchive(threadRef, thread.title, ownerWindow))) return;
           let didArchive = false;
           const result = await archiveThread(threadRef, {
             onArchived: () => {

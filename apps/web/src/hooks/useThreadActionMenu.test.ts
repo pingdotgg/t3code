@@ -19,6 +19,9 @@ const state = vi.hoisted(() => ({
   effects: [] as string[],
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
   completed: deferred<void>(),
+  ownerWindow: {} as Window,
+  confirmThreadArchive:
+    vi.fn<(threadRef: unknown, title: string, view: Window) => Promise<boolean>>(),
   show: vi.fn<
     (
       items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
@@ -128,7 +131,13 @@ vi.mock("../components/Sidebar.snooze", () => ({
     presets.find((preset) => preset.id === id),
   snoozeWakeDescription: () => "later",
 }));
-vi.mock("../lib/terminalCloseConfirm", () => ({ confirmThreadArchive: async () => true }));
+vi.mock("../lib/terminalCloseConfirm", () => ({
+  confirmThreadArchive: (...args: Parameters<typeof state.confirmThreadArchive>) => {
+    state.confirmThreadArchive(...args);
+    return Promise.resolve(true);
+  },
+}));
+vi.mock("../lib/ownerWindow", () => ({ useOwnerWindow: () => state.ownerWindow }));
 vi.mock("./useCopyToClipboard", () => ({
   useCopyToClipboard: () => ({ copyToClipboard: () => recordEffect("copy") }),
 }));
@@ -188,6 +197,7 @@ beforeEach(() => {
   state.effects = [];
   state.latestRun = null;
   state.completed = deferred<void>();
+  state.confirmThreadArchive.mockReset();
   state.show.mockReset().mockResolvedValue(null);
 });
 
@@ -201,6 +211,18 @@ describe("thread menu permissions", () => {
     choice.resolve(action);
     await state.completed.promise;
     expect(state.effects).toEqual([]);
+  });
+});
+
+describe("thread menu archive confirmation", () => {
+  it("passes the owner window to archive confirmation", async () => {
+    state.granted.add("secondary");
+    state.show.mockResolvedValue("archive");
+
+    createMenu().openMenu(position);
+    await state.completed.promise;
+
+    expect(state.confirmThreadArchive).toHaveBeenCalledWith(target, "Thread", state.ownerWindow);
   });
 });
 

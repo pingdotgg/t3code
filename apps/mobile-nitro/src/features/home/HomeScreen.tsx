@@ -1841,8 +1841,9 @@ function ChatsContent() {
   };
   const handleBulkArchive = () => {
     if (deletingSelection || bulkPlan.archive.length === 0) return;
-    cancelSelection();
-    void Actions.archiveThreads(bulkPlan.archive);
+    void Actions.archiveThreads(bulkPlan.archive).then((archived) => {
+      if (archived > 0) cancelSelection();
+    });
   };
   const handleBulkDelete = () => {
     if (deletingSelection || bulkPlan.delete.length === 0) return;

@@ -250,8 +250,9 @@ export function useThreadListSelection(input: {
   };
   const handleArchive = () => {
     if (deleting || plan.archive.length === 0) return;
-    cancelSelection();
-    void input.actions.archiveThreads(plan.archive);
+    void input.actions.archiveThreads(plan.archive).then((archived) => {
+      if (archived > 0) cancelSelection();
+    });
   };
   const handleDelete = () => {
     if (deleting || plan.delete.length === 0) return;

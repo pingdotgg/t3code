@@ -23,12 +23,13 @@ const state = vi.hoisted(() => ({
   scopes: new Map<string, Set<string>>(),
   shells: [] as EnvironmentThreadShell[],
   terminalMetadata: [] as unknown[],
+  terminalMetadataResult: undefined as unknown,
   requests: [] as {
     action: string;
     environmentId: string;
     input: { threadId: string; orderKey?: string; snoozedUntil?: string; reason?: string };
   }[],
-  dialogs: [] as { onConfirm: () => void; onCancel?: () => void }[],
+  dialogs: [] as { onConfirm: () => void; onCancel?: () => void; message?: string }[],
   alerts: [] as {
     title: string;
     buttons?: { text: string; onPress?: () => void }[];
@@ -100,7 +101,7 @@ vi.mock("../../state/atom-registry", async () => {
               : atom === "queued-thread-keys" || atom === "pending-sync"
                 ? new Set<string>()
                 : atom === "terminal-metadata"
-                  ? AsyncResult.success(state.terminalMetadata)
+                  ? (state.terminalMetadataResult ?? AsyncResult.success(state.terminalMetadata))
                   : new Map(
                       [...state.scopes.keys()].map((environmentId) => [
                         environmentId,
@@ -256,6 +257,7 @@ beforeEach(() => {
   state.requests = [];
   state.shells = [];
   state.terminalMetadata = [];
+  state.terminalMetadataResult = undefined;
   state.dialogs = [];
   state.alerts = [];
   state.afterRequest = undefined;
@@ -521,6 +523,64 @@ describe("thread archive guard", () => {
     expect(state.requests).toEqual([
       expect.objectContaining({ action: "archive", input: { threadId: thread.id } }),
     ]);
+  });
+
+  it("does not show a terminal consequence for a clean waiting metadata snapshot", async () => {
+    state.terminalMetadataResult = AsyncResult.waiting(AsyncResult.success([]));
+
+    expect(await useThreadListActions().archiveThread(makeThread())).toBe(true);
+    expect(state.dialogs).toHaveLength(0);
+    expect(state.requests).toEqual([
+      expect.objectContaining({ action: "archive", input: { threadId: "thread" } }),
+    ]);
+  });
+
+  it("asks without claiming terminal processes will stop when metadata is unavailable", async () => {
+    state.terminalMetadataResult = AsyncResult.failure(Cause.fail(new Error("unavailable")));
+
+    const pending = useThreadListActions().archiveThread(makeThread());
+    expect(state.dialogs).toHaveLength(1);
+    expect(state.dialogs[0]?.message).toBeUndefined();
+    state.dialogs[0]!.onConfirm();
+
+    expect(await pending).toBe(true);
+  });
+
+  it("rechecks the live runtime after archive confirmation", async () => {
+    const thread = makeThread();
+    state.terminalMetadata = [
+      {
+        threadId: thread.id,
+        terminalId: "terminal-1",
+        cwd: "/repo",
+        worktreePath: null,
+        status: "running",
+        pid: 123,
+        exitCode: null,
+        exitSignal: null,
+        updatedAt: "2026-12-28T00:00:00.000Z",
+        hasRunningSubprocess: true,
+        label: "Build",
+      },
+    ];
+    const pending = useThreadListActions().archiveThread(thread);
+    state.shells = [
+      makeThread({
+        runtime: {
+          status: "running",
+          activeRunId: RunId.make("active-run"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerName: "codex",
+          lastError: null,
+          updatedAt: "2026-09-02T00:00:00.000Z",
+        },
+      }),
+    ];
+    state.dialogs[0]!.onConfirm();
+
+    expect(await pending).toBe(false);
+    expect(state.requests).toEqual([]);
+    expect(state.alerts.at(-1)?.title).toBe("Could not archive thread");
   });
 });
 

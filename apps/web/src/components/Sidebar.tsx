@@ -256,6 +256,7 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { confirmThreadArchive } from "../lib/terminalCloseConfirm";
+import { useOwnerWindow } from "../lib/ownerWindow";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { Button } from "./ui/button";
@@ -1015,6 +1016,7 @@ function readRouteThreadKey(router: AnyRouter): string | null {
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const gt = useGT();
   const messages = useMessages();
+  const ownerWindow = useOwnerWindow();
   const excludedIds = useUiStateStore((store) => store.sidebarExcludedEnvironmentIds);
   const excludedEnvironmentIds = new Set(excludedIds);
   const {
@@ -3600,7 +3602,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             copyThreadIdToClipboard(thread.id, { threadId: thread.id });
             return;
           case "archive": {
-            if (!(await confirmThreadArchive(threadRef, thread.title, globalThis.window))) return;
+            if (!(await confirmThreadArchive(threadRef, thread.title, ownerWindow))) return;
             let didArchive = false;
             const result = await archiveThread(threadRef, {
               onArchived: () => {

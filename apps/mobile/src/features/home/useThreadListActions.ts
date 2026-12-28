@@ -158,7 +158,7 @@ function readThreadTerminalSessions(thread: EnvironmentThreadShell) {
   const metadata = appAtomRegistry.get(
     terminalEnvironment.metadata({ environmentId: thread.environmentId, input: null }),
   );
-  return metadata._tag === "Success" && !metadata.waiting
+  return metadata._tag === "Success"
     ? knownTerminalSessionsFromMetadata(metadata.value, thread.environmentId, thread.id)
     : null;
 }
@@ -195,11 +195,13 @@ function confirmArchiveThreads(
               .join(", "),
           }}.`,
         )
-      : m(msg("This stops running terminal processes and clears their histories."));
+      : confirmation.kind === "terminal-state-unavailable"
+        ? undefined
+        : m(msg("This stops running terminal processes and clears their histories."));
   return new Promise((resolve) => {
     Dialog.confirm({
       title: question,
-      message,
+      ...(message === undefined ? {} : { message }),
       confirmText: m(msg("Archive")),
       destructive: true,
       onConfirm: () => resolve(true),
@@ -260,7 +262,19 @@ function useThreadActionExecutor(
         );
         return false;
       }
-      if (action === "archive" && !(await confirmArchiveThreads(m, [thread]))) return false;
+      if (action === "archive") {
+        if (!(await confirmArchiveThreads(m, [thread]))) return false;
+        const current = liveThread(thread);
+        if (!checkThreadOperationPermission(m, current, actionFailureTitle(m, action)))
+          return false;
+        if (!threadCanArchive(current.runtime)) {
+          Dialog.alert(
+            actionFailureTitle(m, action),
+            m(msg("This thread is working. Interrupt it first, then try again.")),
+          );
+          return false;
+        }
+      }
       if (action === "unsettle") ThreadUndo.invalidate("settle", key);
       onStarted?.();
       const result = await withThreadDismissal(
@@ -1641,11 +1655,22 @@ export function useThreadListActions(): {
       eligible.push(thread);
     }
     if (eligible.length > 0 && !(await confirmArchiveThreads(m, eligible))) return 0;
-    if (eligible.length > 0) selectionHaptic();
+    const ready = eligible.filter((thread) => {
+      const current = liveThread(thread);
+      if (!checkThreadOperationPermission(m, current, actionFailureTitle(m, "archive")))
+        return false;
+      if (threadCanArchive(current.runtime)) return true;
+      Dialog.alert(
+        actionFailureTitle(m, "archive"),
+        m(msg("This thread is working. Interrupt it first, then try again.")),
+      );
+      return false;
+    });
+    if (ready.length > 0) selectionHaptic();
     let succeededCount = 0;
     const refreshedEnvironments = new Set<EnvironmentThreadShell["environmentId"]>();
     await Promise.all(
-      eligible.map(async (thread) => {
+      ready.map(async (thread) => {
         const key = scopedThreadKey(thread.environmentId, thread.id);
         const result = await archiveMutation({
           environmentId: thread.environmentId,

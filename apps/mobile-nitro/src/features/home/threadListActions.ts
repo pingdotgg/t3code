@@ -132,7 +132,7 @@ function readThreadTerminalSessions(thread: Thread) {
   const metadata = appAtomRegistry.get(
     terminalEnvironment.metadata({ environmentId: thread.environmentId, input: null }),
   );
-  return metadata._tag === "Success" && !metadata.waiting
+  return metadata._tag === "Success"
     ? knownTerminalSessionsFromMetadata(metadata.value, thread.environmentId, thread.id)
     : null;
 }
@@ -166,7 +166,9 @@ async function confirmArchiveThreads(threads: ReadonlyArray<Thread>): Promise<bo
               .join(", "),
           }}.`,
         )
-      : m(msg("This stops running terminal processes and clears their histories."));
+      : confirmation.kind === "terminal-state-unavailable"
+        ? ""
+        : m(msg("This stops running terminal processes and clears their histories."));
   return confirm({
     title: question,
     message,
@@ -209,7 +211,15 @@ async function executeAction(
       alert(title, m(msg("This thread is working. Interrupt it first, then try again.")));
       return false;
     }
-    if (action === "archive" && !(await confirmArchiveThreads([thread]))) return false;
+    if (action === "archive") {
+      if (!(await confirmArchiveThreads([thread]))) return false;
+      const current = liveThread(thread);
+      if (!checkPermission(current, title)) return false;
+      if (!threadRuntimeCanArchive(current.runtime)) {
+        alert(title, m(msg("This thread is working. Interrupt it first, then try again.")));
+        return false;
+      }
+    }
     if (action === "unsettle") ThreadUndo.invalidate("settle", key);
     options.onStarted?.();
     const target = { environmentId: thread.environmentId, input: { threadId: thread.id } };
@@ -1559,10 +1569,20 @@ export async function archiveThreads(inputThreads: ReadonlyArray<Thread>): Promi
     eligible.push(thread);
   }
   if (eligible.length > 0 && !(await confirmArchiveThreads(eligible))) return 0;
-  if (eligible.length > 0) impactHaptic();
+  const ready = eligible.filter((thread) => {
+    const current = liveThread(thread);
+    if (!checkPermission(current, m(ACTION_FAILURE_TITLES.archive))) return false;
+    if (threadRuntimeCanArchive(current.runtime)) return true;
+    alert(
+      m(ACTION_FAILURE_TITLES.archive),
+      m(msg("This thread is working. Interrupt it first, then try again.")),
+    );
+    return false;
+  });
+  if (ready.length > 0) impactHaptic();
   let succeededCount = 0;
   await Promise.all(
-    eligible.map(async (thread) => {
+    ready.map(async (thread) => {
       const key = threadKey(thread);
       const result = await runAtomCommand(
         appAtomRegistry,
