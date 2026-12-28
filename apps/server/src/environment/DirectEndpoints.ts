@@ -4,16 +4,18 @@ import {
   probeTailscaleHttpsEndpoint,
   readTailscaleStatus,
 } from "@t3tools/tailscale";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
@@ -45,6 +47,9 @@ type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
 // Stay below the config discovery timeout so slow Tailscale drops only the tailnet name.
 const TAILSCALE_ENDPOINT_TIMEOUT = Duration.seconds(3);
+// Recheck local interfaces while T3 Connect is on so late DHCP leases open a listener.
+const CONNECT_INTERFACE_POLL_INTERVAL = Duration.seconds(10);
+const CONNECT_BIND_RETRY_MAX_INTERVAL = Duration.minutes(5);
 
 export class DirectEndpoints extends Context.Service<
   DirectEndpoints,
@@ -188,6 +193,20 @@ export const probeCloudMetadata = (host = CLOUD_METADATA_ADDRESS, port = 80) =>
     return Effect.sync(() => socket.destroy());
   });
 
+const networkInterfacesSignature = (interfaces: NetworkInterfacesMap): string =>
+  Object.entries(interfaces)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .flatMap(([name, entries]) =>
+      (entries ?? [])
+        .filter((entry) => !entry.internal)
+        .map((entry) => `${name}|${entry.family}|${entry.address}|${entry.mac}`)
+        .sort(),
+    )
+    .join("\n");
+
+const endpointsSignature = (endpoints: ReadonlyArray<ServerDirectEndpoint>): string =>
+  endpoints.map((endpoint) => `${endpoint.kind}|${endpoint.httpBaseUrl}`).join("\n");
+
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -204,18 +223,33 @@ export const make = Effect.gen(function* () {
   // opens it at home.
   const isVirtualMachine =
     config.loopbackByDefault && platform === "linux"
-      ? isLinuxVirtualMachine().pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))
-      : Effect.succeed(false);
-  const onCloudVm =
-    config.privateNetworkOnly || config.loopbackByDefault
       ? yield* Effect.cached(
-          isVirtualMachine.pipe(
-            Effect.flatMap((virtual) => (virtual ? Effect.succeed(true) : probeCloudMetadata())),
-          ),
+          isLinuxVirtualMachine().pipe(Effect.provideService(FileSystem.FileSystem, fileSystem)),
         )
       : Effect.succeed(false);
-  // Starts now so the first client does not wait for its timeout.
-  if (config.privateNetworkOnly) yield* Effect.forkDetach(onCloudVm);
+  const cloudVmLock = yield* Semaphore.make(1);
+  let cachedCloudVm = false;
+  let lastNegativeMetadataLanSignature: string | null = null;
+  const checkCloudVm = Effect.fn("DirectEndpoints.checkCloudVm")(function* (lanSignature: string) {
+    if (!(config.privateNetworkOnly || config.loopbackByDefault)) return false;
+    return yield* Effect.gen(function* () {
+      if (cachedCloudVm) return true;
+      if (yield* isVirtualMachine) {
+        cachedCloudVm = true;
+        return true;
+      }
+      // Cache negative metadata probes per LAN endpoint set so an offline boot or virtual
+      // interface (like docker0) cannot fail open once a real LAN address arrives.
+      if (lastNegativeMetadataLanSignature === lanSignature) return false;
+      const found = yield* probeCloudMetadata();
+      if (found) {
+        cachedCloudVm = true;
+      } else {
+        lastNegativeMetadataLanSignature = lanSignature;
+      }
+      return found;
+    }).pipe(cloudVmLock.withPermits(1));
+  });
 
   const serveState = yield* Ref.make<{
     readonly servedUrl: Option.Option<string>;
@@ -226,54 +260,140 @@ export const make = Effect.gen(function* () {
   let latestBoundCapture: {
     readonly seq: number;
     readonly endpoints: ReadonlyArray<ServerDirectEndpoint>;
+    readonly interfaceSignature: string;
   } | null = null;
-  const resolveBound = Effect.fn("DirectEndpoints.resolveBound")(function* (
+  const resolveBoundSnapshot = Effect.fn("DirectEndpoints.resolveBound")(function* (
     host: string | undefined,
   ) {
-    const isCloudVm = isLoopbackHost(host) ? false : yield* onCloudVm;
     const captureSeq = ++boundCaptureSeq;
     const interfaces = networkInterfaces();
+    const interfaceSignature = networkInterfacesSignature(interfaces);
     const isolatedBridges =
       platform === "linux" && isWildcardHost(host)
         ? yield* readIsolatedLinuxBridges(Object.keys(interfaces)).pipe(
             Effect.provideService(FileSystem.FileSystem, fileSystem),
           )
         : undefined;
-    const bound = resolveBoundEndpoints({
+    const candidate = resolveBoundEndpoints({
       platform,
       host,
       port: config.port,
       interfaces,
-      onCloudVm: isCloudVm,
       ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
     });
+    const lanSignature = candidate
+      .filter((endpoint) => endpoint.kind === "lan")
+      .map((endpoint) => endpoint.httpBaseUrl)
+      .sort()
+      .join("\n");
+    const isCloudVm =
+      !isLoopbackHost(host) && lanSignature.length > 0 ? yield* checkCloudVm(lanSignature) : false;
+    const bound = isCloudVm ? candidate.filter((endpoint) => endpoint.kind !== "lan") : candidate;
     // Order by interface capture time so a slower bridge check cannot regress a newer sample.
-    return latestBoundCapture !== null && captureSeq < latestBoundCapture.seq
-      ? latestBoundCapture.endpoints
-      : (latestBoundCapture = { seq: captureSeq, endpoints: bound }).endpoints;
+    if (latestBoundCapture !== null && captureSeq < latestBoundCapture.seq) {
+      return latestBoundCapture;
+    }
+    latestBoundCapture = { seq: captureSeq, endpoints: bound, interfaceSignature };
+    return latestBoundCapture;
   });
+  // Starts now so the first client does not wait for its timeout.
+  if (config.privateNetworkOnly) yield* Effect.forkDetach(resolveBoundSnapshot(config.host));
+  const resolveBound = (host: string | undefined) =>
+    resolveBoundSnapshot(host).pipe(Effect.map((snapshot) => snapshot.endpoints));
 
   // The tunnel already publishes this whole server behind the same sign-in, so a device on a
   // shared network may skip it. Each read follows the machine's current addresses.
   let tunnelWanted = false;
+  let lastConnectInterfaceSignature: string | null = null;
+  let lastConnectEndpointsSignature = "";
+  let bindRetryAttempt = 0;
+  let nextBindRetryAtMillis: number | null = null;
   const changes = yield* PubSub.sliding<void>(1);
   const connectLock = yield* Semaphore.make(1);
-  const resolveConnectOnly = Effect.gen(function* () {
-    const endpoints = tunnelWanted ? yield* resolveBound("0.0.0.0") : [];
-    const listening = yield* listener.listen(
-      endpoints.map((endpoint) => new URL(endpoint.httpBaseUrl).hostname),
+  const syncConnectOnlyUnlocked = Effect.fn("DirectEndpoints.syncConnectOnly")(function* (
+    forcePublish = false,
+  ) {
+    const snapshot = tunnelWanted
+      ? yield* resolveBoundSnapshot("0.0.0.0")
+      : { endpoints: [] as ReadonlyArray<ServerDirectEndpoint>, interfaceSignature: null };
+    return yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        const listening = yield* listener.listen(
+          snapshot.endpoints.map((endpoint) => new URL(endpoint.httpBaseUrl).hostname),
+        );
+        const active = snapshot.endpoints.filter((endpoint) =>
+          listening.has(new URL(endpoint.httpBaseUrl).hostname),
+        );
+        const nextEndpointsSignature = endpointsSignature(active);
+        const endpointsChanged = nextEndpointsSignature !== lastConnectEndpointsSignature;
+        const interfaceChanged = snapshot.interfaceSignature !== lastConnectInterfaceSignature;
+        lastConnectInterfaceSignature = snapshot.interfaceSignature;
+        lastConnectEndpointsSignature = nextEndpointsSignature;
+        if (tunnelWanted && active.length < snapshot.endpoints.length) {
+          const attempt = interfaceChanged ? 0 : bindRetryAttempt;
+          const delayMs = Math.min(
+            Duration.toMillis(CONNECT_INTERFACE_POLL_INTERVAL) * 2 ** attempt,
+            Duration.toMillis(CONNECT_BIND_RETRY_MAX_INTERVAL),
+          );
+          const now = yield* Clock.currentTimeMillis;
+          bindRetryAttempt = Math.min(attempt + 1, 10);
+          nextBindRetryAtMillis = now + delayMs;
+        } else {
+          bindRetryAttempt = 0;
+          nextBindRetryAtMillis = null;
+        }
+        if (forcePublish || endpointsChanged) {
+          yield* PubSub.publish(changes, undefined);
+        }
+        return active;
+      }),
     );
-    return endpoints.filter((endpoint) => listening.has(new URL(endpoint.httpBaseUrl).hostname));
+  });
+  const resolveConnectOnly = syncConnectOnlyUnlocked().pipe(connectLock.withPermits(1));
+  const recheckConnectInterfaces = Effect.gen(function* () {
+    if (!tunnelWanted) return;
+    const signatureChanged =
+      networkInterfacesSignature(networkInterfaces()) !== lastConnectInterfaceSignature;
+    if (!signatureChanged) {
+      if (nextBindRetryAtMillis === null) return;
+      if ((yield* Clock.currentTimeMillis) < nextBindRetryAtMillis) return;
+    }
+    yield* syncConnectOnlyUnlocked();
   }).pipe(connectLock.withPermits(1));
   if (config.loopbackByDefault) {
+    let pollScope: Scope.Closeable | null = null;
+    const stopPolling = Effect.suspend(() => {
+      if (pollScope === null) return Effect.void;
+      const scope = pollScope;
+      pollScope = null;
+      return Scope.close(scope, Exit.void);
+    });
+    // Register before forking the stream so LIFO teardown interrupts the stream before closing pollScope.
+    yield* Effect.addFinalizer(() => stopPolling);
     yield* endpointRuntime.tunnelWanted.pipe(
-      Stream.runForEach((wanted) => {
-        const changed = tunnelWanted !== wanted;
-        tunnelWanted = wanted;
-        return resolveConnectOnly.pipe(
-          Effect.andThen(changed ? PubSub.publish(changes, undefined) : Effect.void),
-        );
-      }),
+      Stream.runForEach((wanted) =>
+        Effect.gen(function* () {
+          if (!wanted) yield* stopPolling;
+          yield* Effect.gen(function* () {
+            const changed = tunnelWanted !== wanted;
+            tunnelWanted = wanted;
+            yield* syncConnectOnlyUnlocked(changed);
+          }).pipe(connectLock.withPermits(1));
+          if (wanted && pollScope === null) {
+            yield* Effect.uninterruptible(
+              Effect.gen(function* () {
+                const scope = yield* Scope.make();
+                pollScope = scope;
+                yield* Effect.sleep(CONNECT_INTERFACE_POLL_INTERVAL).pipe(
+                  Effect.andThen(recheckConnectInterfaces),
+                  Effect.forever,
+                  Effect.forkIn(scope),
+                );
+              }),
+            );
+          }
+        }),
+      ),
       Effect.forkScoped,
     );
   }
