@@ -141,7 +141,10 @@ export function cachedTestTasks(
   if (!Array.isArray(uncached) || !uncached.every((file) => typeof file === "string")) {
     throw new Error("Invalid uncached test files");
   }
-  const files: Array<string> = [];
+  // Vite+ takes ready tasks in descending name order. Rank before grouping so
+  // the server sequencer's longest files keep priority throughout the shard.
+  const ranks = new Map<string, number>();
+  const rankWidth = String(request.files.length).length;
   for (const file of request.files) {
     if (
       typeof file !== "string" ||
@@ -151,14 +154,10 @@ export function cachedTestTasks(
     ) {
       throw new Error("Cached tests must be test files inside the checkout");
     }
-    files.push(file);
+    if (!ranks.has(file)) ranks.set(file, request.files.length - ranks.size);
   }
   const tasks: Record<string, CachedTestTask> = {};
-  // Vite+ starts ready siblings in descending name order, so a rank in the name starts files in
-  // request order; the server sequencer lists its longest first. Names are not part of the cache key.
-  const ranks = new Map(files.map((file, index) => [file, files.length - index]));
-  const rankWidth = String(files.length).length;
-  const sorted = [...new Set(files)].sort();
+  const sorted = [...ranks.keys()].sort();
   const packages = new Map<string, Array<string>>();
   const owners = new Map<string, string>();
   for (const file of sorted) {
@@ -205,8 +204,8 @@ export function cachedTestTasks(
     for (const group of groups) {
       const key = NodeCrypto.createHash("sha256").update(group.join("\0")).digest("hex");
       const cached = !uncached.includes(group[0]!);
-      const rank = String(ranks.get(group[0]!)).padStart(rankWidth, "0");
-      tasks[`test-cache:${rank}-${key}`] = {
+      const rank = group.reduce((best, file) => Math.max(best, ranks.get(file)!), 0);
+      tasks[`test-cache:${String(rank).padStart(rankWidth, "0")}-${key}`] = {
         dependsOn: [runTask],
         command: `${cached ? `${includeMarker}=1 ` : ""}${command} ${group.map((file) => `'${NodePath.relative(directory, NodePath.join(root, file)).replaceAll("'", "'\"'\"'")}'`).join(" ")}`,
         ...(directory === root ? {} : { cwd: NodePath.relative(root, directory) }),
