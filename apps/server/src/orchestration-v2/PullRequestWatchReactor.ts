@@ -346,6 +346,21 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     lives.set(lifeKey(target), life);
     return life;
   };
+  const noteDetailRead = (group: WatchGroup, detail: PullRequestDetail, now: number) => {
+    for (const target of group.targets) {
+      const life = lifeOf(target);
+      const headSha = detail.headSha ?? life.headSha;
+      const pushed = life.headSha !== null && headSha !== life.headSha;
+      lives.set(lifeKey(target), {
+        ...life,
+        headSha,
+        reads: life.reads + 1,
+        ...(pushed
+          ? { pushedAt: now, longestQuietMs: Math.max(life.longestQuietMs, now - life.pushedAt) }
+          : {}),
+      });
+    }
+  };
   const woke = (target: WatchTarget) =>
     Effect.sync(() => {
       const life = lifeOf(target);
@@ -763,19 +778,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     }
     readFailures.delete(group.key);
     let detail = detailRead.value;
-    for (const target of group.targets) {
-      const life = lifeOf(target);
-      const headSha = detail.headSha ?? life.headSha;
-      const pushed = life.headSha !== null && headSha !== life.headSha;
-      lives.set(lifeKey(target), {
-        ...life,
-        headSha,
-        reads: life.reads + 1,
-        ...(pushed
-          ? { pushedAt: now, longestQuietMs: Math.max(life.longestQuietMs, now - life.pushedAt) }
-          : {}),
-      });
-    }
+    noteDetailRead(group, detail, now);
     if (detail.state !== "open") {
       lastReads.delete(group.key);
       return yield* eachTarget(group, (target) => finished(group.key, target, detail));
@@ -889,6 +892,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         );
       if (Option.isSome(latest)) {
         detail = latest.value;
+        noteDetailRead(group, detail, yield* Clock.currentTimeMillis);
         if (detail.state !== "open") {
           lastReads.delete(group.key);
           return yield* eachTarget(group, (target) => finished(group.key, target, detail));
