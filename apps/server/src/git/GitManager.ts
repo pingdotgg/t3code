@@ -1166,48 +1166,22 @@ export const make = Effect.gen(function* () {
   const createWorktree: GitManager["Service"]["createWorktree"] = Effect.fn(
     "GitManager.createWorktree",
   )(function* (input, options) {
-    const [submodules, creationSettings] = yield* Effect.all(
-      [
-        options?.submodules !== undefined
-          ? Effect.succeed(options.submodules)
-          : projectSettingsFor(input).pipe(
-              Effect.map(({ settings }) => settings.worktreeSubmodules),
-              Effect.orElseSucceed(() => null),
-            ),
-        readWorktreeCreationSettings,
-      ],
-      { concurrency: 2 },
-    );
-    const newRefName = input.newRefName;
-    const shareBase =
-      newRefName && input.baseRefName
-        ? (baseBranch: string) =>
-            sourceControlProvider(input.cwd).pipe(
-              Effect.orElseSucceed(() => null),
-              Effect.flatMap(
-                (provider) =>
-                  provider?.recordBranchBase?.({
-                    cwd: input.cwd,
-                    branch: newRefName,
-                    baseBranch,
-                  }) ?? Effect.void,
-              ),
-            )
-        : undefined;
-    const onBranchBaseResolved =
-      shareBase && options?.onBranchBaseResolved
-        ? (baseBranch: string) =>
-            Effect.all([options.onBranchBaseResolved!(baseBranch), shareBase(baseBranch)], {
-              concurrency: 2,
-              discard: true,
-            })
-        : (shareBase ?? options?.onBranchBaseResolved);
-    return yield* gitCore.createWorktree(input, {
-      ...creationSettings,
+    const submodules =
+      options?.submodules !== undefined
+        ? options.submodules
+        : yield* projectSettingsFor(input).pipe(
+            Effect.map(({ settings }) => settings.worktreeSubmodules),
+            Effect.orElseSucceed(() => null),
+          );
+    const result = yield* gitCore.createWorktree(input, {
+      ...(yield* readWorktreeCreationSettings),
       ...options,
       submodules,
-      ...(onBranchBaseResolved ? { onBranchBaseResolved } : {}),
     });
+    if (input.newRefName && input.baseRefName) {
+      yield* shareBranchBase(input.cwd, input.newRefName);
+    }
+    return result;
   });
 
   const prepareWorktreeCheckout: GitManager["Service"]["prepareWorktreeCheckout"] = Effect.fn(

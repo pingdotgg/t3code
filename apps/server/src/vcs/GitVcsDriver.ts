@@ -217,8 +217,6 @@ export interface CreateWorktreeOptions {
    * of swapping it in later under index.lock.
    */
   readonly refreshIndexBeforeReturning?: boolean;
-  /** Runs after branch creation, overlapped with checkout before returning. */
-  readonly onBranchBaseResolved?: (baseBranch: string) => Effect.Effect<void, never>;
 }
 
 export interface GitCommitProgress {

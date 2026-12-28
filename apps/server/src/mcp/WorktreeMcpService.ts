@@ -211,42 +211,39 @@ const make = Effect.gen(function* () {
     );
     const projectIsRepository = taskPlan === null || taskPlan.projectIsRepository;
     // Not the full status, which scans the whole checkout.
-    const [repoRootResult, localBranchesResult, currentBranchResult, startFromOriginResult] =
-      yield* Effect.all(
-        [
-          projectIsRepository
-            ? gitWorkflow
-                .repositoryRoot(projectCwd)
-                .pipe(asOperationFailed("Unable to read the project's repository"), Effect.result)
-            : Effect.succeed(Result.succeed(projectCwd as string | null)),
-          projectIsRepository
-            ? gitWorkflow
-                .listLocalBranchNames(projectCwd)
-                .pipe(asOperationFailed("Unable to list branches"), Effect.result)
-            : Effect.succeed(Result.succeed([] as ReadonlyArray<string>)),
-          projectIsRepository && input.baseRef === undefined
-            ? gitWorkflow
-                .currentBranch(projectCwd)
-                .pipe(asOperationFailed("Unable to read the current branch"), Effect.result)
-            : Effect.succeed(Result.succeed(null as string | null)),
-          input.startFromOrigin !== undefined
-            ? Effect.succeed(Result.succeed(input.startFromOrigin))
-            : readDefaultStartFromOrigin(project.id).pipe(Effect.result),
-        ],
-        { concurrency: "unbounded" },
+    const [repositoryRoot, branches] = projectIsRepository
+      ? yield* Effect.all(
+          [
+            gitWorkflow
+              .repositoryRoot(projectCwd)
+              .pipe(asOperationFailed("Unable to read the project's repository")),
+            Effect.all(
+              {
+                local: gitWorkflow
+                  .listLocalBranchNames(projectCwd)
+                  .pipe(asOperationFailed("Unable to list branches")),
+                current:
+                  input.baseRef === undefined
+                    ? gitWorkflow
+                        .currentBranch(projectCwd)
+                        .pipe(asOperationFailed("Unable to read the current branch"))
+                    : Effect.succeed(null),
+              },
+              { concurrency: "unbounded" },
+            ).pipe(Effect.result),
+          ],
+          { concurrency: "unbounded" },
+        )
+      : [null, Result.succeed({ local: [], current: null })];
+    if (projectIsRepository && repositoryRoot === null) {
+      return yield* failure(
+        "invalid_request",
+        `Project workspace '${projectCwd}' is not a git repository.`,
       );
-
-    if (projectIsRepository) {
-      const repoRoot = yield* Effect.fromResult(repoRootResult);
-      if (repoRoot === null) {
-        return yield* failure(
-          "invalid_request",
-          `Project workspace '${projectCwd}' is not a git repository.`,
-        );
-      }
     }
 
-    const localBranchNames = yield* Effect.fromResult(localBranchesResult);
+    // Outside a repository the branch reads fail too, so their error waits for the check above.
+    const { local: localBranchNames, current: currentBranch } = yield* Effect.fromResult(branches);
     if (localBranchNames.includes(input.branch)) {
       const existingRef = yield* gitWorkflow
         .listRefs({ cwd: projectCwd, query: input.branch, refKind: "local" })
@@ -272,7 +269,6 @@ const make = Effect.gen(function* () {
       // Each repository starts from its own default branch.
       baseRef = "HEAD";
     } else if (baseRef === undefined) {
-      const currentBranch = yield* Effect.fromResult(currentBranchResult);
       if (currentBranch === null) {
         return yield* failure(
           "invalid_request",
@@ -282,7 +278,8 @@ const make = Effect.gen(function* () {
       baseRef = currentBranch;
     }
 
-    const startFromOrigin = yield* Effect.fromResult(startFromOriginResult);
+    const startFromOrigin =
+      input.startFromOrigin ?? (yield* readDefaultStartFromOrigin(project.id));
 
     let worktreeBaseRef = baseRef;
     let baseRefName = baseRef;
