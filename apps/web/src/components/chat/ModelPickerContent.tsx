@@ -180,6 +180,9 @@ const MODEL_LIST_ESTIMATED_ITEM_SIZE = 32;
 const ROW_UNITS = 8;
 const ROW_SEPARATOR_UNITS = 0.5;
 const LIST_CHROME_UNITS = 15.5;
+const MAX_HEIGHT_UNITS = 86.5;
+// A row's name and backend share about this many characters before they wrap onto more lines.
+const ONE_LINE_ROW_CHARACTERS = 20;
 
 function ModelListSeparator() {
   return <div className="h-0.5" />;
@@ -661,6 +664,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     const tabsWithLegacyRow = new Set<ProviderInstanceId>();
     for (const model of flatModels) {
       if (!matchesLockedProvider(model)) continue;
+      // A wrapped row is taller than the count assumes, so such a list takes the full height.
+      if (model.name.length + (model.subProvider?.length ?? 0) > ONE_LINE_ROW_CHARACTERS) {
+        return MAX_HEIGHT_UNITS;
+      }
       const isFavorite = favoritesSet.has(providerModelKey(model.instanceId, model.slug));
       if (isFavorite) addRow("favorites");
       if (model.isLegacy && !isFavorite) {
@@ -988,7 +995,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             : isSearching
               ? { height: searchHeight }
               : {
-                  minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), calc(var(--spacing) * 86.5))`,
+                  minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), calc(var(--spacing) * ${MAX_HEIGHT_UNITS}))`,
                 }
         }
         data-model-picker-content="true"

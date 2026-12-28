@@ -125,6 +125,13 @@ it("shows long model names and backend names in full", async () => {
     expect(box.left).toBeGreaterThanOrEqual(row.left);
     expect(box.right).toBeLessThanOrEqual(row.right);
   }
+
+  // Wrapped rows are taller, and the popup must still not resize between tabs.
+  const picker = document.querySelector<HTMLElement>("[data-model-picker-content]")!;
+  const height = picker.offsetHeight;
+  await page.getByRole("button", { name: "Favorites" }).click();
+  await expect.element(page.getByRole("option", { name: /DeepSeek/ })).not.toBeInTheDocument();
+  expect(picker.offsetHeight).toBe(height);
 });
 
 it("locks background scroll on the owning pop-out window instead of the main window", async () => {
