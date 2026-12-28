@@ -187,7 +187,11 @@ export function ProjectScriptEditorDialog({
   if (request !== null && request !== shown?.request) {
     setShown({ request, key: (shown?.key ?? 0) + 1 });
   }
-  const [deleteConfirmOpen, setDeleteConfirmOpen] = useComposerMenuState(!canEditActions);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useComposerMenuState(
+    !canEditActions ||
+      request !== shown?.request ||
+      !scripts.some((script) => script.id === request?.scriptId),
+  );
   const [deleteName, setDeleteName] = useState("");
   // Not autoFocus: that runs before Base UI records the opener, so closing would send focus to <body>.
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -245,7 +249,7 @@ export function ProjectScriptEditorDialog({
               variant="destructive"
               disabled={!canEditActions}
               onClick={() => {
-                if (!request?.scriptId) return;
+                if (!deleteConfirmOpen || !request?.scriptId) return;
                 if (!readEnvironmentScope(environmentId, editScope)) {
                   setValidationError(gt`This connection cannot change project actions.`);
                   return;
@@ -629,7 +633,7 @@ function ProjectScriptEditorForm({
         </form>
       </DialogPanel>
       <DialogFooter variant="bare">
-        {isEditing && (
+        {isEditing && !removed && (
           <Button
             type="button"
             variant="destructive-outline"

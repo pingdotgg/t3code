@@ -22,13 +22,17 @@ const onSubmit = vi.fn<Parameters<typeof ProjectScriptEditorDialog>[0]["onSubmit
 const onClose = vi.fn();
 const onDelete = vi.fn();
 
-const open = (screen: Screen, nextRequest: ProjectScriptEditorRequest) =>
+const open = (
+  screen: Screen,
+  nextRequest: ProjectScriptEditorRequest,
+  scripts: ProjectScript[] = [],
+) =>
   screen.rerender(
     <StrictMode>
       <ProjectScriptEditorDialog
         environmentId={EnvironmentId.make("test")}
         request={nextRequest}
-        scripts={[]}
+        scripts={scripts}
         onSubmit={onSubmit}
         onClose={onClose}
         onDelete={onDelete}
@@ -139,10 +143,18 @@ describe("project action editor delete", () => {
   it("names the saved action in the delete confirmation after the name was edited", async () => {
     setup();
     await using screen = await render(null);
-    await open(screen, {
+    const request = {
       scriptId: "test",
       initial: { ...EMPTY_PROJECT_SCRIPT_INPUT, name: "Test", command: "bun test" },
-    });
+    };
+    const script: ProjectScript = {
+      id: "test",
+      name: "Test",
+      command: "bun test",
+      icon: "play",
+      runOnWorktreeCreate: false,
+    };
+    await open(screen, request, [script]);
     await expect.element(page.getByRole("dialog")).toBeVisible();
     const nameField = page.getByLabelText("Name");
     await expect.element(nameField).toHaveValue("Test");
@@ -150,6 +162,12 @@ describe("project action editor delete", () => {
     (page.getByRole("button", { name: "Delete", exact: true }).element() as HTMLElement).click();
 
     await expect.element(page.getByText('Delete action "Test"?')).toBeVisible();
+    await open(screen, request, []);
+    await open(screen, request, [{ ...script, command: "bun test --watch" }]);
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "Delete", exact: true }))
+      .not.toBeInTheDocument();
   });
 });
 
