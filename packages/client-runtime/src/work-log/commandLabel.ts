@@ -287,18 +287,6 @@ const hasWordSeparator = (text: string) => (posixWordRules ? /[\t\n\v\f\r ]/u : 
 // read it as an escape. A bare command runs in the host's shell.
 let payloadShell: "posix" | "fish" | "windows" | null = null;
 
-const DRIVE_OR_DOT_PATH = /^(?:[A-Za-z]:|\.{1,2})(?:\\[^\s]*)?$/u;
-const isWindowsShell = (token = "") =>
-  WINDOWS_SHELL_PROGRAMS.has(token.split(/[\\/]/u).at(-1)!.toLowerCase());
-
-// Whether a `\` at the very end belongs to the path before it, as in `dir C:\`. Only a program
-// lookup sets `payloadShell`, so displayed text stays as sent. A spaced word after `cmd /c` loses
-// its quotes later and would be named `Program` for `C:\Program Files\…`.
-const endsWithWindowsPath = (tokens: ReadonlyArray<string>, lastWord: string) =>
-  payloadShell === "windows" &&
-  DRIVE_OR_DOT_PATH.test(lastWord) &&
-  !(tokens.some(isWindowsShell) && tokens.slice(1).some(hasWordSeparator));
-
 function shellPayloadProgram(
   shell: "posix" | "fish" | "windows",
   script: string,
@@ -508,15 +496,18 @@ function tokenizeShellCommand(command: string, syntax?: ShellSyntax): string[] |
     }
     if (character === "\\" && quote !== "'") {
       const nextCharacter = input[index + 1];
+      const isDriveOrDotPath = /^(?:[A-Za-z]:|\.{1,2})(?:\\[^\s]*)?$/u.test(current);
       const isWindowsPath =
         quote === null &&
         (payloadShell === "windows" ||
-          DRIVE_OR_DOT_PATH.test(current) ||
+          isDriveOrDotPath ||
           // A launcher's arguments are its payload, but `\ ` stays a POSIX escape.
-          (!hasWordSeparator(nextCharacter ?? " ") && isWindowsShell(tokens[0])));
+          (!hasWordSeparator(nextCharacter ?? " ") &&
+            WINDOWS_SHELL_PROGRAMS.has(tokens[0]?.split(/[\\/]/u).at(-1)?.toLowerCase() ?? "")));
       if (
         (quote === '"' || isWindowsPath) &&
-        (nextCharacter !== undefined || endsWithWindowsPath(tokens, current)) &&
+        // On Windows, the last `\` of `dir C:\` is part of the path, not an unfinished escape.
+        (nextCharacter !== undefined || (payloadShell === "windows" && isDriveOrDotPath)) &&
         nextCharacter !== '"' &&
         nextCharacter !== "\\" &&
         nextCharacter !== "$" &&
