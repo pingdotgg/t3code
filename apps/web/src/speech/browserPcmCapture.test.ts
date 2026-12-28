@@ -1,7 +1,16 @@
-import { expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { requestMicrophone } from "./requestMicrophone";
-import { fakeTimers, stubGlobal } from "../../test/render";
+
+beforeEach(() => {
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn() } });
+  vi.stubGlobal("window", {});
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 it("records from the chosen microphone, cancels an unanswered prompt, and stops a late stream", async () => {
   let grantPermission!: (media: MediaStream) => void;
@@ -73,45 +82,41 @@ async function recordingMicrophone(
   };
   let port: Port | undefined;
   let captured: "sound" | "silence" = "silence";
-  resources.use(
-    stubGlobal(
-      "AudioContext",
-      class extends EventTarget {
-        state: AudioContextState = "suspended";
-        audioWorklet = { addModule: async () => setup.onWorkletLoad?.(track) };
-        constructor() {
-          super();
-          context = this;
-        }
-        createMediaStreamSource() {
-          return { connect() {} };
-        }
-        resume = async () => {
-          this.state = "running";
-          this.dispatchEvent(new Event("statechange"));
-        };
-        close = async () => {};
-      },
-    ),
+  vi.stubGlobal(
+    "AudioContext",
+    class extends EventTarget {
+      state: AudioContextState = "suspended";
+      audioWorklet = { addModule: async () => setup.onWorkletLoad?.(track) };
+      constructor() {
+        super();
+        context = this;
+      }
+      createMediaStreamSource() {
+        return { connect() {} };
+      }
+      resume = async () => {
+        this.state = "running";
+        this.dispatchEvent(new Event("statechange"));
+      };
+      close = async () => {};
+    },
   );
-  resources.use(
-    stubGlobal(
-      "AudioWorkletNode",
-      class {
-        port: Port = {
-          postMessage: (message) => {
-            if (message === "stop") this.port.onmessage?.({ data: "stopped" });
-            if (message === "check-sound") this.port.onmessage?.({ data: captured });
-          },
-          close() {},
-        };
-        constructor() {
-          port = this.port;
-        }
-        connect() {}
-        disconnect() {}
-      },
-    ),
+  vi.stubGlobal(
+    "AudioWorkletNode",
+    class {
+      port: Port = {
+        postMessage: (message) => {
+          if (message === "stop") this.port.onmessage?.({ data: "stopped" });
+          if (message === "check-sound") this.port.onmessage?.({ data: captured });
+        },
+        close() {},
+      };
+      constructor() {
+        port = this.port;
+      }
+      connect() {}
+      disconnect() {}
+    },
   );
   resources.use(
     vi
@@ -124,11 +129,14 @@ async function recordingMicrophone(
     async () => ({ locale: "en", transcribe: async () => "" }),
   );
   const abort = new AbortController();
-  resources.use(fakeTimers());
+  vi.useFakeTimers();
   if (!setup.raw) await capture.transcriber.prepare({ signal: abort.signal });
   await capture.recorder.prepareToRecordAsync(abort.signal);
   capture.recorder.record();
   resources.defer(() => capture.cancelRecording());
+  resources.defer(() => {
+    if (capture.recorder.uri) capture.deleteRecording(capture.recorder.uri);
+  });
   return {
     track,
     context: context!,
