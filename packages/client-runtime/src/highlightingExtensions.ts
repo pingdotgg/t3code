@@ -10,6 +10,7 @@ for (const extension of ["asm", "ASM", "s", "S", "nasm", "NASM"]) {
 }
 
 // Highlights has no lexer for these dialects, so they use their base language's.
+setCustomExtension("blood", "rust");
 setCustomExtension("luau", "lua");
 setCustomExtension("xsl", "xml");
 setCustomExtension("xslt", "xml");
@@ -54,4 +55,9 @@ const knownExtensions = { ...EXTENSION_TO_FILE_FORMAT, ...getCustomExtensionsMap
 for (const [extension, language] of Object.entries(knownExtensions)) {
   const upper = extension.toUpperCase();
   if (language && !Object.hasOwn(knownExtensions, upper)) setCustomExtension(upper, language);
+}
+
+/** The lexer for a code fence's language, for names Highlights does not know. */
+export function highlightFenceLanguage(language: string): string {
+  return language === "blood" ? "rust" : language;
 }

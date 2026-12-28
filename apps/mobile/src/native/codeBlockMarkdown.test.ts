@@ -17,6 +17,7 @@ describe("codeFenceRenderer", () => {
     ["math", true, { kind: "math" }],
     ["math", false, { kind: "native" }],
     ["kotlin", true, { kind: "highlight", language: "kotlin" }],
+    ["blood", true, { kind: "highlight", language: "rust" }],
     ["ts", true, { kind: "native" }],
     ["", true, { kind: "native" }],
   ])("draws %j with math rendering %s as %j", (fence, mathRenderingEnabled, expected) => {

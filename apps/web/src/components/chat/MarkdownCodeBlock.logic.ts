@@ -1,5 +1,6 @@
 import { Children, isValidElement, type ReactNode } from "react";
 import type { Element } from "hast";
+import { highlightFenceLanguage } from "@t3tools/client-runtime/highlighting-extensions";
 
 import type { DiffThemeName } from "../../lib/diffRendering";
 
@@ -13,7 +14,7 @@ export function extractFenceLanguage(className: string | undefined): string {
 
 export function highlighterLanguageOf(language: string): string {
   // Shiki doesn't bundle a gitignore grammar; ini is a close match.
-  return language === "gitignore" ? "ini" : language;
+  return language === "gitignore" ? "ini" : highlightFenceLanguage(language);
 }
 
 const FENCE_TITLE_ATTR_REGEX =

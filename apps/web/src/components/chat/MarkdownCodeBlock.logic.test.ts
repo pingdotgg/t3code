@@ -1,7 +1,13 @@
+import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 import { describe, expect, it } from "vite-plus/test";
 
 import { markdownTree } from "../../markdown/wordsHast";
-import { extractFenceTitle, isClosedCodeFence } from "./MarkdownCodeBlock.logic";
+import {
+  extractFenceLanguage,
+  extractFenceTitle,
+  highlighterLanguageOf,
+  isClosedCodeFence,
+} from "./MarkdownCodeBlock.logic";
 
 describe("isClosedCodeFence", () => {
   it.each(["\n"])("tells closed from unclosed fences with %j line endings", (eol) => {
@@ -77,4 +83,11 @@ describe("extractFenceTitle", () => {
   ])("labels %j as %j", (meta, title) => {
     expect(extractFenceTitle(meta)).toBe(title);
   });
+});
+
+it("highlights Blood fences and files as Rust while the fence keeps its name", () => {
+  expect(extractFenceLanguage("language-blood")).toBe("blood");
+  expect(highlighterLanguageOf("blood")).toBe("rust");
+  expect(getFiletypeFromFileName("main.blood")).toBe("rust");
+  expect(getFiletypeFromFileName("MAIN.BLOOD")).toBe("rust");
 });
