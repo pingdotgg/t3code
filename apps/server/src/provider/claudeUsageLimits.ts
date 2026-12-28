@@ -1,4 +1,4 @@
-import type { SDKControlGetUsageResponse, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
+import type { SDKControlGetUsageResponse } from "@anthropic-ai/claude-agent-sdk";
 import type {
   ProviderUsageLimitsUpdate,
   ServerProviderUsageLimits,
@@ -136,8 +136,8 @@ function readModelScoped(rateLimits: object): ReadonlyArray<ModelScopedWindow> {
   );
 }
 
-function isoFromEpochSeconds(value: number | undefined): string | undefined {
-  if (value === undefined || !Number.isFinite(value) || value <= 0) return undefined;
+function isoFromEpochSeconds(value: unknown): string | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined;
   const dt = DateTime.make(value * 1000);
   return Option.isSome(dt) ? DateTime.formatIso(dt.value) : undefined;
 }
@@ -162,14 +162,23 @@ function makeWindow(
   };
 }
 
-export function claudeOverageAllowed(info: {
+/** The SDK types this on rate limit events but not on the blocked assistant replies that repeat it. */
+interface ClaudeRateLimitInfo {
+  readonly status: string;
+  readonly rateLimitType?: unknown;
+  readonly utilization?: unknown;
+  readonly resetsAt?: unknown;
   readonly overageStatus?: string;
   readonly overageDisabledReason?: unknown;
   readonly overageEnabled?: boolean;
   readonly isUsingOverage?: boolean;
   readonly overageInUse?: boolean;
   readonly errorCode?: unknown;
-}): boolean | undefined {
+}
+
+export function claudeOverageAllowed(
+  info: Omit<ClaudeRateLimitInfo, "status">,
+): boolean | undefined {
   if (
     info.overageStatus === "rejected" ||
     (typeof info.overageDisabledReason === "string" &&
@@ -190,9 +199,9 @@ export function claudeOverageAllowed(info: {
 }
 
 /** Stream utilization is 0-1. Drop unnamed overage buckets until probed to avoid unreconcilable rows. */
-function rateLimitWindow(info: SDKRateLimitInfo, names: ClaudeScopedLimitNames) {
+function rateLimitWindow(info: ClaudeRateLimitInfo, names: ClaudeScopedLimitNames) {
   const type = info.rateLimitType;
-  if (!type || typeof info.utilization !== "number") return undefined;
+  if (typeof type !== "string" || typeof info.utilization !== "number") return undefined;
   const usedPercent = info.utilization * 100;
   const resetsAt = isoFromEpochSeconds(info.resetsAt);
   if (type in WINDOWS) return makeWindow(type, usedPercent, resetsAt);
@@ -202,7 +211,7 @@ function rateLimitWindow(info: SDKRateLimitInfo, names: ClaudeScopedLimitNames) 
 }
 
 export function claudeRateLimitEventToUpdate(
-  info: SDKRateLimitInfo,
+  info: ClaudeRateLimitInfo,
   names: ClaudeScopedLimitNames,
   previous?: ServerProviderUsageLimits,
 ): ProviderUsageLimitsUpdate | undefined {
@@ -214,9 +223,10 @@ export function claudeRateLimitEventToUpdate(
     else windows.push({ ...window, overageAllowed: overage === true });
   }
   // A denial can arrive on the credit bucket alone, without a plan window or utilization.
+  // Repeat it for windows already denied: a probe in flight may still report credits.
   if (overage === false || (info.rateLimitType === "overage" && info.status === "rejected")) {
     for (const prior of previous?.windows ?? []) {
-      if (prior.overageAllowed && prior.id !== window?.id)
+      if (prior.id !== "monthly_spend" && prior.id !== window?.id)
         windows.push({ ...prior, overageAllowed: false });
     }
   }

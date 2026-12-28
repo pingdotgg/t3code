@@ -6143,6 +6143,7 @@ const isClaudeBlockedAssistantRateLimit = Schema.is(
       rate_limit_info: Schema.Struct({
         status: Schema.Literal("rejected"),
         rateLimitType: Schema.optionalKey(Schema.Unknown),
+        utilization: Schema.optionalKey(Schema.Unknown),
         resetsAt: Schema.optionalKey(Schema.Unknown),
         overageStatus: Schema.optionalKey(Schema.String),
         overageDisabledReason: Schema.optionalKey(Schema.Unknown),
@@ -13680,6 +13681,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             : settled;
         });
 
+        const readScopedLimitNames = adapterOptions.scopedLimitNames
+          ? Ref.get(adapterOptions.scopedLimitNames)
+          : Effect.succeed<ClaudeScopedLimitNames>({ overageIncluded: undefined });
+        const applyRateLimitInfo = Effect.fnUntraced(function* (
+          info: Parameters<typeof claudeRateLimitEventToUpdate>[0],
+        ) {
+          if (!adapterOptions.usage) return;
+          const names = yield* readScopedLimitNames;
+          const now = yield* DateTime.now;
+          const { usageLimits } = yield* adapterOptions.usage.getSnapshot;
+          const update = claudeRateLimitEventToUpdate(info, names, usageLimits);
+          if (update)
+            yield* adapterOptions.usage.applyUsageLimits({
+              ...update,
+              checkedAt: DateTime.formatIso(now),
+            });
+        });
+
         const handleSdkMessageFrame = Effect.fnUntraced(function* (input: {
           readonly query: ClaudeAgentSdkQuerySession;
           readonly message: SDKMessage;
@@ -13773,22 +13792,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               current.has(message.task_id) ? current : new Set(current).add(message.task_id),
             );
           }
+          if (
+            message.type === "assistant" &&
+            message.error === "rate_limit" &&
+            input.replayed !== true &&
+            isClaudeBlockedAssistantRateLimit(message)
+          ) {
+            yield* applyRateLimitInfo(message.api_error_params.rate_limit_info);
+          }
           if (message.type === "rate_limit_event") {
             const rateLimitInfo = message.rate_limit_info;
             if (!rateLimitInfo) return;
-            const names = adapterOptions.scopedLimitNames
-              ? yield* Ref.get(adapterOptions.scopedLimitNames)
-              : { overageIncluded: undefined };
+            yield* applyRateLimitInfo(rateLimitInfo);
+            const names = yield* readScopedLimitNames;
             const now = yield* DateTime.now;
-            if (adapterOptions.usage) {
-              const { usageLimits } = yield* adapterOptions.usage.getSnapshot;
-              const update = claudeRateLimitEventToUpdate(rateLimitInfo, names, usageLimits);
-              if (update)
-                yield* adapterOptions.usage.applyUsageLimits({
-                  ...update,
-                  checkedAt: DateTime.formatIso(now),
-                });
-            }
             const context = yield* Ref.get(activeTurn);
             if (context === null) {
               yield* bufferWakeMessage({

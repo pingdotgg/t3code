@@ -1,5 +1,8 @@
 import type { SDKControlGetUsageResponse, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
-import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
+import {
+  applyUsageLimitsUpdate,
+  resolveUsageLimitsAfterProbe,
+} from "@t3tools/provider-core/server/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import { claudeRateLimitEventToUpdate, claudeUsageResponseToLimits } from "./claudeUsageLimits.ts";
@@ -167,12 +170,29 @@ describe("claudeRateLimitEventToUpdate", () => {
     expect(apply(tick)).toBe(true);
     expect(apply({ ...tick, overageDisabledReason: "fetch_error" })).toBe(true);
     expect(apply({ ...tick, overageStatus: "rejected", isUsingOverage: true })).toBe(false);
+    const denial = {
+      status: "rejected",
+      rateLimitType: "overage",
+      overageDisabledReason: "out_of_credits",
+    } as const;
+    expect(apply(denial)).toBe(false);
+
+    // The same denial again, while an older probe that still saw credits is in flight.
+    const probe = { ...previous!, checkedAt: "2026-07-18T10:00:02.000Z", unavailable: undefined };
+    const deny = (base: typeof previous, at: string) =>
+      applyUsageLimitsUpdate({
+        checkedAt: at,
+        previous: base,
+        update: claudeRateLimitEventToUpdate(denial, noNames, base)!,
+      });
+    const denied = deny(probe, "2026-07-18T10:00:03.000Z");
+    const repeated = deny(denied, "2026-07-18T10:00:05.000Z");
+    expect(repeated).toBe(denied);
     expect(
-      apply({
-        status: "rejected",
-        rateLimitType: "overage",
-        overageDisabledReason: "out_of_credits",
-      }),
+      resolveUsageLimitsAfterProbe({
+        published: repeated,
+        probed: { ...probe, checkedAt: "2026-07-18T10:00:04.000Z" },
+      })?.windows[0]?.overageAllowed,
     ).toBe(false);
   });
 
