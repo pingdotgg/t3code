@@ -2782,6 +2782,15 @@ export const layerWithOptions = (
             runStatuses: [],
             includeLatestRun: true,
           });
+          // The task record of a child from a linked environment is there, and its result is read
+          // from the projection here, so only its own work decides.
+          if (thread.delegatedFrom != null) {
+            const status = runs.at(-1)?.status;
+            return status === undefined ||
+              (status !== "queued" && !WORKING_RUN_STATUSES.includes(status))
+              ? "ready"
+              : undefined;
+          }
           // Follow-up tasks name their run; the initial task is the node the child forked from.
           const taskId =
             runs.at(-1)?.delegatedTaskId ??

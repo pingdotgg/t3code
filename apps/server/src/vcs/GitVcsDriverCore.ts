@@ -2360,7 +2360,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const readTrimmed = (file: string) =>
     fileSystem.readFileString(file).pipe(
-      Effect.map((content) => content.trim()),
+      Effect.map(trimAsciiWhitespace),
       Effect.orElseSucceed(() => ""),
     );
   // Git keeps a branch in use while a detached worktree rebases or bisects it, as checkout does.
