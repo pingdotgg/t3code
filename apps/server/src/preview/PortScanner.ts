@@ -467,6 +467,20 @@ const AGENT_MCP_SERVER_ASSIGNMENT = new RegExp(`(?:^|\\s)${AGENT_MCP_SERVER_ENV}
 /** A browser an agent's tool drives listens only for DevTools, which is not a page to preview. */
 const DEVTOOLS_PORT_ARGUMENT = /(?:^|[\s\0])--remote-debugging-port=/;
 
+const ONE_PASSWORD_MCP_EXECUTABLE = /^(\/.+\.app\/Contents\/MacOS\/)(?:onepassword|1password)-mcp$/;
+
+type MacProcessLaunch = ReturnType<typeof MacProcessEnvironment.parseMacProcessLaunch>;
+
+/** 1Password's MCP server opens its loopback port in `pam-mcp`, a child from the same app. */
+const isOnePasswordMcpHelper = (
+  server: MacProcessLaunch | undefined,
+  helper: MacProcessLaunch | undefined,
+): boolean => {
+  if (server?.value === undefined || helper?.value === undefined) return false;
+  const directory = ONE_PASSWORD_MCP_EXECUTABLE.exec(server.executable)?.[1];
+  return directory !== undefined && helper.executable === `${directory}pam-mcp`;
+};
+
 /** Reads NUL-separated entries, as in `/proc/<pid>/environ`. */
 const parseEnvironThread = (raw: string): ThreadId | null => {
   const prefix = `${AGENT_THREAD_ENV}=`;
@@ -890,13 +904,31 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       ]);
       const leaderParent = (group: number) =>
         rows.get(group)?.parent ?? leaderParents.get(group) ?? null;
-      const starterPids = [
-        ...new Set(
-          [...rows].flatMap(([pid, { parent, group, threadId, mcpServer }]) =>
-            threadId !== null && mcpServer && group === pid ? parent : [],
+      const launches = yield* MacProcessEnvironment.readMacProcessLaunches(
+        [
+          ...new Set(
+            [...rows].flatMap(([pid, { parent, group, threadId, mcpServer }]) =>
+              threadId !== null && mcpServer && group !== pid && group === parent
+                ? [pid, group]
+                : [],
+            ),
           ),
-        ),
-      ];
+        ],
+        AGENT_MCP_SERVER_ENV,
+      );
+      const mcpServerStarter = (
+        pid: number,
+        { parent, group, threadId, mcpServer }: PsEnvironmentRow,
+      ) => {
+        if (threadId === null || !mcpServer) return null;
+        if (group === pid) return parent;
+        return group === parent && isOnePasswordMcpHelper(launches.get(group), launches.get(pid))
+          ? leaderParent(group)
+          : null;
+      };
+      const starterPids = [
+        ...new Set([...rows].flatMap(([pid, row]) => mcpServerStarter(pid, row) ?? [])),
+      ].filter((pid) => !isServerSpawnedChild(pid, process.pid, launcherPid));
       const starters =
         starterPids.length === 0
           ? new Map<number, ProcessTableRow>()
@@ -907,31 +939,33 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       const starterLeaderParents = yield* readParents([
         ...new Set([...starters.values()].flatMap((row) => (row.pgid === row.pid ? [] : row.pgid))),
       ]);
-      const startedByAgentCli = (parent: number) => {
-        const starter = starters.get(parent);
+      const startedByAgent = (starterPid: number | null) => {
+        if (starterPid === null) return false;
+        const starter = starters.get(starterPid);
         return (
-          starter !== undefined &&
-          (isServerSpawnedChild(starter.ppid, process.pid, launcherPid) ||
-            isServerSpawnedChild(
-              starterLeaderParents.get(starter.pgid) ?? null,
-              process.pid,
-              launcherPid,
-            ))
+          isServerSpawnedChild(starterPid, process.pid, launcherPid) ||
+          (starter !== undefined &&
+            (isServerSpawnedChild(starter.ppid, process.pid, launcherPid) ||
+              isServerSpawnedChild(
+                starterLeaderParents.get(starter.pgid) ?? null,
+                process.pid,
+                launcherPid,
+              )))
         );
       };
       return new Map<number, AgentListener | null>(
-        [...rows].map(([pid, { parent, group, threadId, mcpServer, owner }]) => [
+        [...rows].map(([pid, row]) => [
           pid,
-          threadId === null
+          row.threadId === null
             ? null
             : {
-                threadId,
-                owner,
+                threadId: row.threadId,
+                owner: row.owner,
                 isAgentCli:
-                  isServerSpawnedChild(parent, process.pid, launcherPid) ||
-                  (!mcpServer &&
-                    isServerSpawnedChild(leaderParent(group), process.pid, launcherPid)) ||
-                  (mcpServer && group === pid && startedByAgentCli(parent)),
+                  isServerSpawnedChild(row.parent, process.pid, launcherPid) ||
+                  (!row.mcpServer &&
+                    isServerSpawnedChild(leaderParent(row.group), process.pid, launcherPid)) ||
+                  startedByAgent(mcpServerStarter(pid, row)),
               },
         ]),
       );
