@@ -419,6 +419,18 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func pickColor(
+    title: String, color: String, onChange: any Callback<(String), Void>,
+    onClose: any Callback<(), Void>
+  ) throws {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        ColorPickerPresenter.present(
+          title: title, color: cssColor(color), onChange: onChange, onClose: onClose)
+      }
+    }
+  }
+
   func showToast(
     message: String, actionTitle: String, inSidebar: Bool, onAction: any Callback<(), Void>,
     onDismiss: any Callback<(), Void>
