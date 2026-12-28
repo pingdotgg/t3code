@@ -14,6 +14,7 @@ import {
 import {
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
   OrchestrationV2ThreadReference,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -73,6 +74,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import {
   OrchestratorDispatchError,
   OrchestratorThreadMovedError,
+  WORKSPACE_PREPARATION_INPUT,
 } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -405,18 +407,30 @@ const UNSUCCESSFUL_RUN_ERRORS = {
   rolled_back: "The run was rolled back.",
 } as const;
 
-/** Usage-limit recovery will continue `runId` in its thread, now or once a snooze ends. */
-function resumesLimitedRun(
-  thread: Pick<OrchestrationV2AppThread, "archivedAt" | "settledOverride" | "limitRecovery">,
+/**
+ * The thread's own recovery decides about `runId`: it is armed, or it was cancelled, stopped or
+ * settled. A record that only snoozes the thread until the reset decides nothing.
+ */
+function recoveryDecides(
+  thread: Pick<OrchestrationV2AppThread, "limitRecovery">,
   runId: RunId,
 ): boolean {
-  return (
-    thread.limitRecovery?.runId === runId &&
-    thread.limitRecovery.autoResume &&
-    thread.archivedAt === null &&
-    thread.settledOverride !== "settled"
-  );
+  const recovery = thread.limitRecovery;
+  return recovery?.runId === runId && (recovery.autoResume || recovery.snooze !== true);
 }
+
+// What a run holds when the limit refused it before any work. Claude reports the refusal itself as
+// an assistant message.
+const REFUSED_RUN_ITEM_TYPES: ReadonlyArray<OrchestrationV2TurnItem["type"]> = [
+  "user_message",
+  "assistant_message",
+  "reasoning",
+  "error",
+  "system_notice",
+  "checkpoint",
+  "handoff",
+  "compaction",
+];
 
 const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
@@ -1167,7 +1181,7 @@ export const layer = Layer.effect(
       if (shell == null || runId == null) return null;
       const recheckAt = DateTime.addDuration(now, USAGE_LIMIT_RECHECK);
       // The watch drops the retry for a continuation, and lets it go once another run replaced it.
-      if (retrying && (shell.status !== "failed" || resumesLimitedRun(shell, runId))) {
+      if (retrying && (shell.status !== "failed" || recoveryDecides(shell, runId))) {
         return recheckAt;
       }
       if (shell.lastErrorClass !== "usage_limit") return null;
@@ -1258,14 +1272,13 @@ export const layer = Layer.effect(
             ${fromContinuation ? sql`` : sql`AND last_run_error = ${HELD_OCCURRENCE_ERROR}`}
           RETURNING task_id
         `.pipe(Effect.map((rows) => rows.length > 0));
-      // The one-time task's retry after a usage limit. Null while the thread itself recovers.
-      const setRetry = (retryAt: DateTime.DateTime | null) => {
+      const setRetry = (retryAt: DateTime.DateTime | null, condition = sql``) => {
         const next = retryAt === null ? null : iso(retryAt);
         return sql`
           UPDATE scheduled_tasks SET next_run_at = ${next}
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
             AND pending_outcome_message_id = ${messageId}
-            AND enabled = 1 AND ${usedOnce} AND next_run_at IS NOT ${next}
+            AND enabled = 1 AND ${usedOnce} AND next_run_at IS NOT ${next} ${condition}
           RETURNING task_id
         `.pipe(Effect.flatMap((rows) => (rows.length > 0 ? notifyChanged : Effect.void)));
       };
@@ -1445,15 +1458,15 @@ export const layer = Layer.effect(
           if (cleared || unqueued || removed.length > 0) yield* notifyChanged;
           return yield* finished;
         }
-        const waitFromSequence = yield* threadManagement.getThreadEventSequence(threadId);
         // A cancelled queued run never delivered its message, so it fails like any other end.
         // Only the run's failed errors feed latestRootProviderFailure; a long-lived task
         // thread holds tens of thousands of items.
-        const { turnItems } = yield* threadManagement.getProjectThreadRecords(
-          thread,
-          ["turnItems"],
-          { turnItemRunId: run.id, turnItemTypes: ["error"], turnItemStatuses: ["failed"] },
-        );
+        const readRunErrors = threadManagement.getProjectThreadRecords(thread, ["turnItems"], {
+          turnItemRunId: run.id,
+          turnItemTypes: ["error"],
+          turnItemStatuses: ["failed"],
+        });
+        const { turnItems } = yield* readRunErrors;
         const failure = latestRootProviderFailure(run, turnItems);
         const error =
           failure?.message ??
@@ -1472,19 +1485,40 @@ export const layer = Layer.effect(
           RETURNING task_id
         `;
         if (updated.length > 0 || (yield* markQueued(false))) yield* notifyChanged;
-        const limited = run.status === "failed" && failure?.class === "usage_limit";
-        const reportedReset =
-          limited && failure?.resetAt != null ? DateTime.make(failure.resetAt) : Option.none();
-        // Only a turn from before the reset leaves the prompt undone; after it, the thread moved on.
-        const retryIfBeforeReset = (at: DateTime.DateTime) =>
-          Option.isSome(reportedReset) &&
-          DateTime.toEpochMillis(at) < DateTime.toEpochMillis(reportedReset.value)
-            ? setRetry(DateTime.addDuration(reportedReset.value, USAGE_LIMIT_RECHECK))
-            : Effect.void;
-        if (!limited) yield* setRetry(null);
-        else if (undelivered) yield* retryIfBeforeReset(yield* DateTime.now);
+        // A continuation that failed too leaves the rest to the thread's own recovery.
+        if (isContinuation) yield* setRetry(null);
         // Usage-limit recovery continues the thread in a new run; keep following until it settles.
-        if (limited && !undelivered) {
+        if (run.status === "failed" && failure?.class === "usage_limit") {
+          const waitFromSequence = yield* threadManagement.getThreadEventSequence(threadId);
+          // Read again after the cursor: Codex can report the reset just after the failure.
+          const resetReported = latestRootProviderFailure(
+            run,
+            (yield* readRunErrors).turnItems,
+          )?.resetAt;
+          const reset = resetReported == null ? Option.none() : DateTime.make(resetReported);
+          // Sends the whole prompt again, so only when the refused run did none of it. After the
+          // reset, a later turn means the thread moved on.
+          const retryIfBeforeReset = (at: DateTime.DateTime) =>
+            !isContinuation &&
+            Option.isSome(reset) &&
+            DateTime.toEpochMillis(at) < DateTime.toEpochMillis(reset.value)
+              ? setRetry(
+                  DateTime.addDuration(reset.value, USAGE_LIMIT_RECHECK),
+                  undelivered
+                    ? sql``
+                    : sql`AND NOT EXISTS (
+                        SELECT 1 FROM orchestration_v2_projection_turn_items
+                        WHERE thread_id = ${threadId} AND run_id = ${run.id}
+                          AND type NOT IN ${sql.in(REFUSED_RUN_ITEM_TYPES)}
+                          AND NOT (type = 'command_execution'
+                            AND json_extract(payload_json, '$.input') = ${WORKSPACE_PREPARATION_INPUT})
+                      )`,
+                )
+              : Effect.void;
+          if (undelivered) {
+            yield* retryIfBeforeReset(yield* DateTime.now);
+            return yield* finished;
+          }
           const latestShell = yield* threadManagement.getThreadShell(threadId);
           if (latestShell === null || latestShell.deletedAt !== null) return yield* finished;
           const afterRuns = yield* readRunsFrom(messageRunId);
@@ -1494,11 +1528,16 @@ export const layer = Layer.effect(
           if (followContinuation(run, mergedRuns).id !== run.id) continue;
           const latest = latestExecutedRun(mergedRuns);
           if (latest !== null && latest.id !== run.id) {
-            yield* retryIfBeforeReset(latest.requestedAt);
+            // A cancelled resume stays cancelled.
+            if (latestShell.limitRecovery?.runId !== run.id || latestShell.limitRecovery.autoResume)
+              yield* retryIfBeforeReset(latest.requestedAt);
             return yield* finished;
           }
-          const resumes = resumesLimitedRun(latestShell, run.id);
-          yield* resumes ? setRetry(null) : retryIfBeforeReset(yield* DateTime.now);
+          const decided = recoveryDecides(latestShell, run.id);
+          if (decided) yield* setRetry(null);
+          // A snooze-only record keeps the retry as it is: set before it, or dropped by a cancel.
+          else if (latestShell.limitRecovery?.runId !== run.id)
+            yield* retryIfBeforeReset(yield* DateTime.now);
           const chain = usageLimitContinuationChain(run, mergedRuns);
           const chainItems =
             chain.length <= 1
@@ -1526,16 +1565,12 @@ export const layer = Layer.effect(
                   ({ event }) =>
                     event.type === "thread.deleted" ||
                     ((event.type === "thread.metadata-updated" ||
-                      event.type === "thread.settled" ||
-                      event.type === "thread.unsettled" ||
-                      event.type === "thread.archived" ||
-                      event.type === "thread.unarchived") &&
-                      resumesLimitedRun(event.payload, run.id) !== resumes) ||
-                    // Codex can report the reset just after the turn failed on it.
+                      event.type === "thread.settled") &&
+                      recoveryDecides(event.payload, run.id) !== decided) ||
                     (event.type === "turn-item.updated" &&
                       event.payload.type === "error" &&
                       event.payload.runId === run.id &&
-                      event.payload.failure.resetAt !== failure?.resetAt) ||
+                      event.payload.failure.resetAt !== resetReported) ||
                     (event.type === "run.created" && event.payload.id !== run.id) ||
                     (event.type === "run.updated" &&
                       event.payload.id !== run.id &&
