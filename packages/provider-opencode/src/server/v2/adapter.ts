@@ -120,7 +120,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts";
+import { OPENCODE_PROVIDER, explicitResetAt, openCodePermissionRequestKind } from "../adapter.ts";
 import {
   appNotesText,
   recordAppNotes,
@@ -3929,7 +3929,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               message: readableProviderErrorMessage(message, status, response?.body),
               code: type,
               class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
-              resetAt: claudeUsageLimit(message)?.resetAt ?? usageLimitResetAt(response?.body),
+              resetAt:
+                claudeUsageLimit(message)?.resetAt ??
+                explicitResetAt(message) ??
+                usageLimitResetAt(response?.body),
             }),
           });
         }
