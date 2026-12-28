@@ -641,6 +641,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       }
       quietFrames += 1;
       if (quietFrames >= 2) {
+        // An expanded row owns the viewport until navigation; clearing its anchor would re-arm end follow.
+        if (state.distanceFromEnd > 1) return;
         releaseSettledHeldRow();
         return;
       }
@@ -1801,7 +1803,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       : undefined;
     const stopListeningToViewportNavigation = viewport?.subscribe((navigation) => {
       if (!(navigation.source === "pointer" && !navigation.onScrollbar)) {
-        if (heldRowRef.current !== null) releaseSettledHeldRow(true);
+        if (heldRowRef.current !== null) releaseHeldRow();
       }
       if (
         (navigation.source === "wheel" || navigation.source === "key") &&

@@ -640,9 +640,25 @@ describe("MessagesTimeline work rows", () => {
       viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
     const disclosure = screen.button(/^Worked for/);
+    using _timers = fakeTimers();
     await disclosure.click();
     await expect.element(disclosure).toHaveAttribute("aria-expanded", "true");
     await vi.waitFor(() => expect(distanceFromEnd()).toBeGreaterThan(2));
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(props.listRef.current!.getState().isFollowingEnd).toBe(false);
+    await screen.rerender(
+      <div style={{ height: 420, width: 900 }}>
+        <MessagesTimeline
+          {...props}
+          timelineEntries={[
+            ...entries,
+            message("Later output", { role: "assistant", runId }, "idle-later-output"),
+          ]}
+        />
+      </div>,
+    );
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(distanceFromEnd()).toBeGreaterThan(2);
   });
 
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {
