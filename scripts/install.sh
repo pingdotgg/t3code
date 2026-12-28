@@ -28,6 +28,8 @@ if [ -z "${T3CODE_HOME:-}" ] && [ ! -e "$HOME/.thehub" ] && [ ! -L "$HOME/.thehu
   ln -s .trucode "$HOME/.thehub" 2>/dev/null || :
 fi
 t3_home="${T3CODE_HOME:-$HOME/.thehub}"
+# A quoted value or a service file leaves `~` for us to expand, as the server does.
+case "$t3_home" in "~" | "~/"*) t3_home="$HOME${t3_home#"~"}" ;; esac
 case "$t3_home" in
   /*) ;;
   *)

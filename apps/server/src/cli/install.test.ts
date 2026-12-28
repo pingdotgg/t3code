@@ -220,7 +220,7 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       yield* fs.symlink(path.join(root, "bin"), binJunction);
       const otherWinBin = path.join(root, "other-win-bin");
       yield* fs.makeDirectory(otherWinBin);
-      yield* fs.writeFileString(path.join(otherWinBin, `${INSTALL_IDENTITY.cliBinName}.exe`), "");
+      yield* fs.writeFileString(path.join(otherWinBin, `${INSTALL_IDENTITY.cliBinName}.EXE`), "");
       const windowsOnPath = (PATH: string) =>
         provide(installCli().pipe(Effect.provideService(HostProcess.Platform, "win32")), { PATH });
       const viaJunction = yield* windowsOnPath(`${binJunction};${otherWinBin}`);
@@ -245,18 +245,18 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       assert.isFalse(shadowedWin.onPath);
       assert.equal(
         shadowedWin.shadowedBy,
-        path.join(otherWinBin, `${INSTALL_IDENTITY.cliBinName}.exe`),
+        path.join(otherWinBin, `${INSTALL_IDENTITY.cliBinName}.EXE`),
       );
       // A higher-precedence t3.exe in binDir (direct or junctioned) still shadows t3.cmd.
       const directBinDir = path.join(root, "bin");
-      const sameDirExe = path.join(directBinDir, `${INSTALL_IDENTITY.cliBinName}.exe`);
+      const sameDirExe = path.join(directBinDir, `${INSTALL_IDENTITY.cliBinName}.EXE`);
       yield* fs.writeFileString(sameDirExe, "");
       for (const candidateDir of [binJunction, directBinDir]) {
         const shadowedSameDir = yield* windowsOnPath(`${candidateDir};${otherWinBin}`);
         assert.isFalse(shadowedSameDir.onPath);
         assert.equal(
           shadowedSameDir.shadowedBy,
-          path.join(candidateDir, `${INSTALL_IDENTITY.cliBinName}.exe`),
+          path.join(candidateDir, `${INSTALL_IDENTITY.cliBinName}.EXE`),
         );
         const cmdFirst = yield* provide(
           installCli().pipe(Effect.provideService(HostProcess.Platform, "win32")),

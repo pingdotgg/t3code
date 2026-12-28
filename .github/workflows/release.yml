@@ -806,7 +806,7 @@ jobs:
       bundle_job: Build JS bundle
       label: Windows x64
       runner: blacksmith-16vcpu-ubuntu-2404
-      verify_runner: windows-2025
+      verify_runner: blacksmith-4vcpu-windows-2025
       platform: win
       target: nsis
       arch: x64

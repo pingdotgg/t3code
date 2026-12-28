@@ -244,6 +244,19 @@ describe("scheduled task batched edits", () => {
       }),
     });
   });
+  it("keeps changes another client saved while the form was open", async () => {
+    const live = { ...mocks.tasks[0]!, prompt: "Prompt from another client", enabled: false };
+    mocks.tasks = [live];
+    await act(async () => button("Interval").click());
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).toHaveBeenCalledOnce();
+    // Fields left out of the request keep their stored value.
+    expect({ ...live, ...mocks.upsert.mock.lastCall?.[0].input }).toMatchObject({
+      schedule: { type: "interval", everyMs: 3_600_000 },
+      prompt: live.prompt,
+      enabled: false,
+    });
+  });
   it("keeps a fixed time on a DST spring-forward day in the phone's zone", () => {
     const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
     if (!editor) throw new Error("Missing editor");
