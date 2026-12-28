@@ -637,24 +637,28 @@ function trackDiffHunk() {
   // Context consumes a line from both ranges. Additions and deletions consume one.
   let oldLines = 0;
   let newLines = 0;
+  let exact = false;
   const consume = (line: string) => {
     const header = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(?: |$)/.exec(line);
     if (header) {
       oldLines = Number(header[1] ?? 1);
       newLines = Number(header[2] ?? 1);
-    } else if (oldLines + newLines <= 0) return false;
+      exact = false;
+      return true;
+    }
+    if (oldLines + newLines <= 0) return false;
     // Git also takes an empty line as context: copying often drops its only space.
-    else if (line.startsWith(" ") || (line === "" && oldLines > 0 && newLines > 0)) {
+    // It can also end a cut-off hunk, so from there each range has to add up by itself.
+    if (line === "") exact = true;
+    if (line === "" || line.startsWith(" ")) {
       oldLines -= 1;
       newLines -= 1;
     } else if (line.startsWith("-")) oldLines -= 1;
     else if (line.startsWith("+")) newLines -= 1;
-    else if (!line.startsWith("\\ ")) {
-      oldLines = 0;
-      newLines = 0;
-      return false;
-    }
-    return oldLines + newLines >= 0;
+    else if (!line.startsWith("\\ ")) oldLines = newLines = -1;
+    if (exact ? Math.min(oldLines, newLines) >= 0 : oldLines + newLines >= 0) return true;
+    oldLines = newLines = 0;
+    return false;
   };
   return (source: string) => {
     if (!source.includes("\n")) return consume(source);

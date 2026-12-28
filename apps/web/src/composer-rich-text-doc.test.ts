@@ -408,12 +408,12 @@ describe("composer rich text document model", () => {
     expect(roundTrip(hunk + "\n- item\nprose").value).toBe(hunk + "\n- item\n\nprose");
   });
 
-  it("reads a list below a cut-off hunk that only adds lines", () => {
-    const { content } = buildDocJson("@@ -0,0 +1,5 @@\n+foo\n\n- item\n- next", () => ({
-      label: "",
-      description: null,
-    }));
-    expect(content.at(-1)).toMatchObject({ type: "bulletList", content: [{}, {}] });
+  it.each([
+    ["with no old lines", "@@ -0,0 +1,5 @@\n+foo\n\n- item\n- next", "bulletList"],
+    ["with no old lines left", "@@ -1,2 +1,5 @@\n fn\n\n- [ ] item\n- [ ] next", "taskList"],
+  ])("reads a list below a cut-off hunk %s", (_kind, value, type) => {
+    const { content } = buildDocJson(value, () => ({ label: "", description: null }));
+    expect(content.at(-1)).toMatchObject({ type, content: [{}, {}] });
   });
 
   describe("a paragraph after a list", () => {
