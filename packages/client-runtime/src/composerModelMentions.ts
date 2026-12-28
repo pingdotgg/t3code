@@ -16,20 +16,31 @@ function mentionSearchQueries(query: string): ReadonlyArray<string> {
   return unhyphenated === spaced ? [spaced] : [spaced, unhyphenated];
 }
 
+// Every word must start a word of the model's names. Fuzzy hits would push files out of the `@` menu.
+function everyWordMatcher(words: string): (searchText: string) => boolean {
+  const tokens = words
+    .split(/\s+/u)
+    .map((token) => new RegExp(`(?:^|[^\\p{L}\\p{M}\\p{N}])${escapeRegExp(token)}`, "u"));
+  return (searchText) => tokens.every((token) => token.test(searchText));
+}
+
+/** Tests a match's `searchText` against another query by the rule `rankComposerModelMentions` uses. */
+export function composerModelMentionMatcher(query: string): (searchText: string) => boolean {
+  const matchers = mentionSearchQueries(query).map(everyWordMatcher);
+  return (searchText) => matchers.some((matches) => matches(searchText));
+}
+
 /** Returns the models matching an `@` mention, best first. A bare `@` matches none. */
 export function rankComposerModelMentions<T>(
   candidates: ReadonlyArray<T>,
   query: string,
   toSearchable: (candidate: T) => ModelPickerSearchableModel,
-): T[] {
+): Array<{ readonly candidate: T; readonly searchText: string }> {
   for (const words of mentionSearchQueries(query)) {
-    // Every word must start a word of the model's names. Fuzzy hits would push files out of the `@` menu.
-    const tokens = words
-      .split(/\s+/u)
-      .map((token) => new RegExp(`(?:^|[^\\p{L}\\p{M}\\p{N}])${escapeRegExp(token)}`, "u"));
-    const literal = candidates.filter((candidate) => {
+    const matches = everyWordMatcher(words);
+    const literal = candidates.flatMap((candidate) => {
       const model = toSearchable(candidate);
-      const haystack = foldSearchText(
+      const searchText = foldSearchText(
         [
           model.name,
           model.shortName,
@@ -39,9 +50,11 @@ export function rankComposerModelMentions<T>(
           model.providerDisplayName,
         ].join(" "),
       );
-      return tokens.every((token) => token.test(haystack));
+      return matches(searchText) ? [{ candidate, searchText }] : [];
     });
-    const ranked = rankModelPickerSearch(literal, words, toSearchable);
+    const ranked = rankModelPickerSearch(literal, words, ({ candidate }) =>
+      toSearchable(candidate),
+    );
     if (ranked.length > 0) return ranked.slice(0, COMPOSER_MODEL_MENTION_LIMIT);
   }
   return [];
