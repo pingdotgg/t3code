@@ -11,13 +11,7 @@ import {
   artifactTitle,
   mobileArtifactReview,
 } from "@t3tools/client-runtime/buildArtifacts";
-import {
-  devCacheDate,
-  devCacheFilters,
-  devCacheLabels,
-  devCacheReview,
-  devCacheTitle,
-} from "@t3tools/client-runtime/hostDevCaches";
+import { devCacheReview, devCacheTitle } from "@t3tools/client-runtime/hostDevCaches";
 import {
   createStorageManager,
   storageTabs,
@@ -732,7 +726,9 @@ function DevCacheSection({
   const { selected, scanning, cleaning, result } = state;
   const busy = scanning || cleaning;
   const [expanded, setExpanded] = useState(false);
-  const [limit, setLimit] = useState(20);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [limits, setLimits] = useState<Record<string, number>>({});
+  const toggleGroup = (key: string) => setOpen((current) => ({ ...current, [key]: !current[key] }));
   const [permanentSelection, setPermanentSelection] = useState<ReadonlySet<string> | null>(null);
   const permanent = permanentSelection === selected;
   const review = devCacheReview(state, host, permanent, m);
@@ -763,69 +759,117 @@ function DevCacheSection({
         icon={expanded ? "chevron.up" : "chevron.down"}
         onPress={() => setExpanded(!expanded)}
       />
-      {canClean && review.rows.some((e) => e.safety === "regenerable") && (
-        <ListActionRow
-          label={gt`Clean safe caches`}
-          icon="trash"
-          disabled={busy}
-          onPress={() => void confirm(true)}
-        />
-      )}
+      {!expanded &&
+        !selected.size &&
+        canClean &&
+        review.rows.some((e) => e.safety === "regenerable") && (
+          <ListActionRow
+            label={gt`Clean safe caches`}
+            icon="trash"
+            disabled={busy}
+            onPress={() => void confirm(true)}
+          />
+        )}
       {state.feedback && <Text className="p-3 text-foreground-muted">{state.feedback}</Text>}
       {expanded && (
         <>
-          <View className="flex-row flex-wrap gap-2 p-3">
-            {devCacheFilters.map((filter) => (
-              <Chip
-                key={filter}
-                label={m(devCacheLabels[filter])}
-                selected={state.filter === filter}
-                disabled={busy}
-                onPress={() => cleaner.filter(filter)}
-              />
-            ))}
-          </View>
-
           {result && !review.rows.length && (
             <Text className="p-3 text-foreground-muted">{gt`No matching caches found.`}</Text>
           )}
-          {canClean && review.rows.length > 0 && (
-            <View className="flex-row flex-wrap gap-2 p-3">
-              <Chip
-                label={gt`Select safe`}
-                selected={false}
-                disabled={busy}
-                onPress={() => cleaner.selectSafe()}
+          {canClean &&
+            (selected.size > 0 || review.rows.some((e) => e.safety === "regenerable")) && (
+              <View className="flex-row flex-wrap gap-2 p-3">
+                {selected.size === 0 ? (
+                  <Chip
+                    label={gt`Select safe`}
+                    selected={false}
+                    disabled={busy}
+                    onPress={() => cleaner.selectSafe()}
+                  />
+                ) : (
+                  <Chip
+                    label={gt`Clear selection`}
+                    selected={false}
+                    disabled={busy}
+                    onPress={() => cleaner.clear()}
+                  />
+                )}
+              </View>
+            )}
+          {review.groups.map((group) => (
+            <View key={group.category}>
+              <ListActionRow
+                label={group.label}
+                description={group.count}
+                detail={group.size}
+                icon={open[group.category] ? "chevron.down" : "chevron.right"}
+                onPress={() => toggleGroup(group.category)}
               />
-              <Chip
-                label={gt`Clear selection`}
-                selected={false}
-                disabled={busy}
-                onPress={() => cleaner.clear()}
-              />
+              {open[group.category] && (
+                <View className="ps-3">
+                  {canClean && group.canSelectSafe && (
+                    <ListActionRow
+                      label={gt`Select safe`}
+                      icon="checkmark.circle"
+                      disabled={busy || selected.size >= 500}
+                      onPress={() => cleaner.selectSafe(group.category)}
+                    />
+                  )}
+                  {group.branches.map((branch) => {
+                    const multiple = branch.entries.length > 1;
+                    const key = group.category + branch.key;
+                    const limit = limits[key] ?? 20;
+                    return (
+                      <View key={key}>
+                        {multiple && (
+                          <ListActionRow
+                            label={branch.label}
+                            description={[branch.count, branch.status].join(" · ")}
+                            detail={branch.size}
+                            icon={open[key] ? "chevron.down" : "chevron.right"}
+                            onPress={() => toggleGroup(key)}
+                          />
+                        )}
+                        {(!multiple || open[key]) && (
+                          <View className={multiple ? "ps-3" : undefined}>
+                            {multiple && (
+                              <Text className="p-3 text-foreground-muted">{branch.warning}</Text>
+                            )}
+                            {branch.entries
+                              .slice(0, limit)
+                              .map(({ entry, name, size, date, info }) => (
+                                <ListRow
+                                  key={entry.id}
+                                  label={name}
+                                  description={[
+                                    !multiple && branch.status,
+                                    !multiple && branch.warning,
+                                    date,
+                                    (selected.has(entry.id) || !canClean) && info,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                  detail={size}
+                                  selected={selected.has(entry.id)}
+                                  disabled={busy || !canClean}
+                                  onPress={() => cleaner.toggle(entry.id)}
+                                />
+                              ))}
+                            {branch.entries.length > limit && (
+                              <ListActionRow
+                                label={gt`Show more`}
+                                onPress={() => setLimits({ ...limits, [key]: limit + 20 })}
+                              />
+                            )}
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
             </View>
-          )}
-          {review.rows.slice(0, limit).map((entry) => (
-            <ListRow
-              key={entry.id}
-              label={m(entry.label) + (entry.detail ? " · " + entry.detail : "")}
-              description={[
-                entry.safety === "review" ? gt`Review` : gt`Safe`,
-                m(entry.explanation),
-                devCacheDate(entry, m),
-                entry.path,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-              detail={entry.sizeBytes === null ? gt`Unknown` : formatBytes(entry.sizeBytes)}
-              selected={selected.has(entry.id)}
-              disabled={busy || !canClean}
-              onPress={() => cleaner.toggle(entry.id)}
-            />
           ))}
-          {review.rows.length > limit && (
-            <ListActionRow label={gt`Show more`} onPress={() => setLimit(limit + 20)} />
-          )}
           {canClean && selected.size > 0 && (
             <>
               {review.files && (

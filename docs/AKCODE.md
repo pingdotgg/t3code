@@ -246,9 +246,9 @@ Trash is the default. Empty Trash on the host to free space. Permanent deletion 
 
 The Node.js and Flutter profiles draw on [npkill](https://github.com/voidcosmos/npkill) and [flutterkill](https://github.com/akshaynexus/flutterkill), both MIT licensed.
 
-Expand **Host dev caches** to inspect developer caches across the selected host. Under **Languages**, ccache stores compiled C and C++ objects, including Android ROM and kernel builds. Cleaning it can slow down your next build. **Select all safe** skips items marked **Review**, including device backups and Xcode archives. Keep the dSYMs for production releases. Docker and simulator cleanup always runs through the native tools and permanently removes the selected data. Docker reports estimated sizes.
+Expand **Developer caches** to see the largest categories first. Open **Simulators** and then **Simulator runtime** to compare versions. On desktop, choose the info icon to check the full identifier. **Select safe** applies to the open category. Collapsing a group keeps your selection. Under **Languages**, ccache stores compiled C and C++ objects, including Android ROM and kernel builds. Cleaning it can slow down your next build. **Select all safe** skips items marked **Review**, including device backups and Xcode archives. Keep the dSYMs for production releases. Docker and simulator cleanup always runs through the native tools and permanently removes the selected data. Docker reports estimated sizes.
 
-![Host developer caches with five safe items selected](./screenshots/ak-dark-dev-caches.png)
+![Developer caches with simulator runtimes grouped under one warning](./screenshots/ak-dark-dev-caches.png)
 
 With the server running, use `akcode clean scan --caches` or `akcode clean scan --artifacts`. Review the results, then run `akcode clean run --id <id> --yes` for host items or `akcode clean run --path <path> --yes` for project artifacts. Repeat the same flag to select multiple items. Files go to Trash unless you add `--permanent`.
 

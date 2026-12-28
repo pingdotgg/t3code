@@ -10,13 +10,7 @@ import {
   artifactTitle,
   mobileArtifactReview,
 } from "@t3tools/client-runtime/buildArtifacts";
-import {
-  devCacheDate,
-  devCacheFilters,
-  devCacheLabels,
-  devCacheReview,
-  devCacheTitle,
-} from "@t3tools/client-runtime/hostDevCaches";
+import { devCacheReview, devCacheTitle } from "@t3tools/client-runtime/hostDevCaches";
 import {
   createStorageManager,
   storageTabs,
@@ -750,7 +744,9 @@ function DevCacheSection({
   const { selected, scanning, cleaning, result } = state;
   const busy = scanning || cleaning;
   const [expanded, setExpanded] = useState(false);
-  const [limit, setLimit] = useState(20);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [limits, setLimits] = useState<Record<string, number>>({});
+  const toggleGroup = (key: string) => setOpen((current) => ({ ...current, [key]: !current[key] }));
   const [permanentSelection, setPermanentSelection] = useState<ReadonlySet<string> | null>(null);
   const permanent = permanentSelection === selected;
   const review = devCacheReview(state, host, permanent, m);
@@ -783,84 +779,126 @@ function DevCacheSection({
         icon={expanded ? "chevron.up" : "chevron.down"}
         onPress={() => setExpanded(!expanded)}
       />
-      {canClean && review.rows.some((e) => e.safety === "regenerable") && (
-        <GroupedRow
-          title={m(msg("Clean safe caches"))}
-          icon="trash"
-          disabled={busy}
-          onPress={() => void confirm(true)}
-        />
-      )}
+      {!expanded &&
+        !selected.size &&
+        canClean &&
+        review.rows.some((e) => e.safety === "regenerable") && (
+          <GroupedRow
+            title={m(msg("Clean safe caches"))}
+            icon="trash"
+            disabled={busy}
+            onPress={() => void confirm(true)}
+          />
+        )}
       {state.feedback && <TextBlock lines={[state.feedback]} />}
       {expanded && (
         <>
-          <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12 }}>
-            {devCacheFilters.map((filter) => (
-              <ButtonChip
-                key={filter}
-                chip={{
-                  id: filter,
-                  label: m(devCacheLabels[filter]),
-                  active: state.filter === filter,
-                  icon: state.filter === filter ? "checkmark" : "circle",
-                  onPress: () => {
-                    if (!busy) cleaner.filter(filter);
-                  },
-                }}
-              />
-            ))}
-          </View>
-
           {result && !review.rows.length && (
             <TextBlock lines={[m(msg("No matching caches found."))]} />
           )}
-          {canClean && review.rows.length > 0 && (
-            <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12 }}>
-              <ButtonChip
-                chip={{
-                  id: "safe",
-                  label: m(msg("Select safe")),
-                  active: false,
-                  icon: "checkmark.circle",
-                  onPress: () => {
-                    if (!busy) cleaner.selectSafe();
-                  },
-                }}
+          {canClean &&
+            (selected.size > 0 || review.rows.some((e) => e.safety === "regenerable")) && (
+              <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12 }}>
+                {selected.size === 0 ? (
+                  <ButtonChip
+                    chip={{
+                      id: "safe",
+                      label: m(msg("Select safe")),
+                      active: false,
+                      icon: "checkmark.circle",
+                      onPress: () => {
+                        if (!busy) cleaner.selectSafe();
+                      },
+                    }}
+                  />
+                ) : (
+                  <ButtonChip
+                    chip={{
+                      id: "clear",
+                      label: m(msg("Clear selection")),
+                      active: false,
+                      icon: "xmark.circle",
+                      onPress: () => {
+                        if (!busy) cleaner.clear();
+                      },
+                    }}
+                  />
+                )}
+              </View>
+            )}
+          {review.groups.map((group) => (
+            <View key={group.category}>
+              <GroupedRow
+                title={group.label}
+                subtitle={group.count}
+                detail={group.size}
+                icon={open[group.category] ? "chevron.down" : "chevron.right"}
+                onPress={() => toggleGroup(group.category)}
               />
-              <ButtonChip
-                chip={{
-                  id: "clear",
-                  label: m(msg("Clear selection")),
-                  active: false,
-                  icon: "xmark.circle",
-                  onPress: () => {
-                    if (!busy) cleaner.clear();
-                  },
-                }}
-              />
+              {open[group.category] && (
+                <View layout={{ paddingLeft: 12 }}>
+                  {canClean && group.canSelectSafe && (
+                    <GroupedRow
+                      title={m(msg("Select safe"))}
+                      icon="checkmark.circle"
+                      disabled={busy || selected.size >= 500}
+                      onPress={() => cleaner.selectSafe(group.category)}
+                    />
+                  )}
+                  {group.branches.map((branch) => {
+                    const multiple = branch.entries.length > 1;
+                    const key = group.category + branch.key;
+                    const limit = limits[key] ?? 20;
+                    return (
+                      <View key={key}>
+                        {multiple && (
+                          <GroupedRow
+                            title={branch.label}
+                            subtitle={[branch.count, branch.status].join(" · ")}
+                            detail={branch.size}
+                            icon={open[key] ? "chevron.down" : "chevron.right"}
+                            onPress={() => toggleGroup(key)}
+                          />
+                        )}
+                        {(!multiple || open[key]) && (
+                          <View layout={{ paddingLeft: multiple ? 12 : 0 }}>
+                            {multiple && <TextBlock lines={[branch.warning]} />}
+                            {branch.entries
+                              .slice(0, limit)
+                              .map(({ entry, name, size, date, info }) => (
+                                <GroupedRow
+                                  key={entry.id}
+                                  title={name}
+                                  subtitle={[
+                                    !multiple && branch.status,
+                                    !multiple && branch.warning,
+                                    date,
+                                    (selected.has(entry.id) || !canClean) && info,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                  detail={size}
+                                  icon={selected.has(entry.id) ? "checkmark.circle.fill" : "circle"}
+                                  subtitleLines={0}
+                                  disabled={busy || !canClean}
+                                  onPress={() => cleaner.toggle(entry.id)}
+                                />
+                              ))}
+                            {branch.entries.length > limit && (
+                              <GroupedRow
+                                title={m(msg("Show more"))}
+                                onPress={() => setLimits({ ...limits, [key]: limit + 20 })}
+                              />
+                            )}
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
             </View>
-          )}
-          {review.rows.slice(0, limit).map((entry) => (
-            <GroupedRow
-              key={entry.id}
-              title={m(entry.label) + (entry.detail ? " · " + entry.detail : "")}
-              subtitle={[
-                entry.safety === "review" ? m(msg("Review")) : m(msg("Safe")),
-                m(entry.explanation),
-                devCacheDate(entry, m),
-                entry.path,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-              detail={entry.sizeBytes === null ? m(msg("Unknown")) : formatBytes(entry.sizeBytes)}
-              icon={selected.has(entry.id) ? "checkmark.circle.fill" : "circle"}
-              disabled={busy || !canClean}
-              onPress={() => cleaner.toggle(entry.id)}
-            />
           ))}
-          {review.rows.length > limit && (
-            <GroupedRow title={m(msg("Show more"))} onPress={() => setLimit(limit + 20)} />
-          )}
           {canClean && selected.size > 0 && (
             <>
               {review.files && (

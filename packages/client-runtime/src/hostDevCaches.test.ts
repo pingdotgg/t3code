@@ -50,6 +50,48 @@ it("groups and filters largest first, counting unavailable devices only once", (
   expect(devCacheBytes(entries)).toBe(500);
   expect(devCacheBytes([file, device])).toBe(300);
 });
+it("keeps similar runtimes distinct under a shared warning and confirms the precise target", () => {
+  const runtimes = ["iOS-27-2", "iOS-27-2-iPhone19-4"].map((name, index) => ({
+    ...device,
+    label: "Simulator runtime",
+    id: "simctl:runtime:" + index,
+    detail: "com.apple.CoreSimulator.SimRuntime." + name + " · 27.2 · " + index,
+    unavailable: false,
+    actionKind: "simctl-runtime" as const,
+    sizeBytes: 500,
+  }));
+  const review = devCacheReview(
+    {
+      result: {
+        entries: [
+          file,
+          ...runtimes,
+          { ...runtimes[0]!, id: "extra", explanation: "Separate warning", sizeBytes: null },
+        ],
+        partial: false,
+      },
+      filter: "all",
+      selected: new Set([runtimes[1]!.id]),
+      cleaning: false,
+      scanning: false,
+      feedback: null,
+      error: null,
+    },
+    "host",
+    false,
+    mSource,
+  );
+  const group = review.groups[0]!;
+  expect(group.category).toBe("simulators");
+  expect(group.branches).toHaveLength(2);
+  expect(group.branches[0]!.entries.map((row) => row.name)).toEqual([
+    "iOS 27.2",
+    "iOS 27.2 · iPhone19,4",
+  ]);
+  expect(group.size).toContain("At least");
+  expect(review.entries).toEqual([runtimes[1]]);
+  expect(review.message).toContain(runtimes[1]!.detail);
+});
 it("selects safe files in scope and refuses stale, revoked and detached confirmations", async () => {
   const registry = AtomRegistry.make();
   const permission = Atom.make(true);

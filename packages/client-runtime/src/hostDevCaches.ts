@@ -10,8 +10,8 @@ import { msg, type M } from "gt-i18n";
 import { atomCommandFailureMessage, runAtomCommand } from "./state/runtime.ts";
 import { isUnknownRequestTag, type createServerEnvironmentAtoms } from "./state/server.ts";
 
-export const devCacheTitle = msg("Host dev caches, Xcode & Docker");
-export const devCacheFilters = [
+export const devCacheTitle = msg("Developer caches");
+const devCacheFilters = [
   "all",
   "xcode",
   "simulators",
@@ -24,7 +24,7 @@ export const devCacheFilters = [
   "docker",
 ] as const;
 type Filter = HostDevCacheCategory | "all";
-export const devCacheLabels = {
+const devCacheLabels = {
   all: msg("All"),
   xcode: msg("Xcode"),
   simulators: msg("Simulators"),
@@ -46,9 +46,9 @@ export function groupDevCaches(entries: readonly HostDevCacheEntry[], filter: Fi
   });
 }
 const dateFormat = new Intl.DateTimeFormat();
-export function devCacheDate(entry: HostDevCacheEntry, m: M) {
+function devCacheDate(entry: HostDevCacheEntry, m: M) {
   const ms = entry.lastUsedAt ?? entry.lastModifiedAt;
-  if (ms === null) return null;
+  if (ms == null) return null;
   const date = dateFormat.format(ms);
   return entry.lastUsedAt != null ? m(msg`Last used ${{ date }}`) : m(msg`Modified ${{ date }}`);
 }
@@ -58,8 +58,95 @@ export function devCacheBytes(entries: readonly HostDevCacheEntry[]) {
   return entries.reduce((sum, e) => sum + (prune && e.unavailable ? 0 : (e.sizeBytes ?? 0)), 0);
 }
 export function devCacheSize(entries: readonly HostDevCacheEntry[], m: M, format = formatBytes) {
+  if (entries.length && entries.every((e) => e.sizeBytes === null)) return m(msg("Unknown"));
   const size = format(devCacheBytes(entries));
   return entries.some((e) => e.sizeBytes === null) ? m(msg`At least ${{ size }}`) : size;
+}
+
+function compactDetail(entry: HostDevCacheEntry) {
+  if (entry.path && entry.path === entry.detail)
+    return entry.path.split(/[\\/]/).at(-1) || entry.path;
+  if (entry.actionKind !== "simctl-runtime" && entry.actionKind !== "simctl-device")
+    return entry.detail;
+  const id = entry.id.split(":").at(-1);
+  const parts = entry.detail.split(" · ");
+  if (parts.at(-1) === id) parts.pop();
+  const [name, version] = parts;
+  const runtime = name?.match(
+    /^com\.apple\.CoreSimulator\.SimRuntime\.([A-Za-z]+)-(\d+(?:-\d+)*)(?:-(.+))?$/,
+  );
+  if (runtime) {
+    const model = runtime[3]?.replace(/(\d+)-(\d+)$/, "$1,$2");
+    return [runtime[1] + " " + (version || runtime[2]?.replaceAll("-", ".")), model]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  return (version && name?.endsWith(version) ? name : parts.join(" · ")) || entry.detail;
+}
+
+function cacheCount(rows: readonly HostDevCacheEntry[], selected: ReadonlySet<string>, m: M) {
+  const count = rows.length;
+  const checked = rows.filter((entry) => selected.has(entry.id)).length;
+  return checked
+    ? m(msg`${{ checked }} of ${{ count }} selected`)
+    : count === 1
+      ? m(msg("1 item"))
+      : m(msg`${{ count }} items`);
+}
+
+function cacheBranches(
+  rows: readonly HostDevCacheEntry[],
+  selected: ReadonlySet<string>,
+  m: M,
+  format: typeof formatBytes,
+) {
+  const groups = new Map<string, HostDevCacheEntry[]>();
+  for (const entry of rows) {
+    const key = JSON.stringify([entry.label, entry.actionKind, entry.explanation, entry.safety]);
+    const group = groups.get(key);
+    if (group) group.push(entry);
+    else groups.set(key, [entry]);
+  }
+  return Array.from(groups, ([key, items]) => {
+    const first = items[0]!;
+    const details = items.map(compactDetail);
+    const seen = new Set<string>();
+    const repeated = new Set<string>();
+    for (const detail of details) {
+      if (seen.has(detail)) repeated.add(detail);
+      seen.add(detail);
+    }
+    const entries = items.map((entry, index) => {
+      const detail = details[index]!;
+      const name =
+        items.length > 1 && (!detail || repeated.has(detail))
+          ? entry.path || entry.detail || entry.id
+          : detail;
+      return {
+        entry,
+        name: items.length > 1 ? name : [m(entry.label), name].filter(Boolean).join(" · "),
+        info: [
+          entry.detail !== name && entry.detail !== entry.path ? entry.detail : "",
+          entry.path === name ? "" : entry.path,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        size: entry.sizeBytes === null ? m(msg("Unknown")) : format(entry.sizeBytes),
+        date: devCacheDate(entry, m),
+      };
+    });
+    return {
+      key,
+      entries,
+      label: m(first.label),
+      warning: m(first.explanation),
+      review: first.safety === "review",
+      status: first.safety === "review" ? m(msg("Review")) : m(msg("Safe")),
+      count: cacheCount(items, selected, m),
+      size: devCacheSize(items, m, format),
+      bytes: devCacheBytes(items),
+    };
+  }).sort((a, b) => b.bytes - a.bytes);
 }
 
 interface State {
@@ -150,16 +237,15 @@ export function createDevCacheCleaner(
     filter(filter: Filter) {
       if (!state.cleaning && state.filter !== filter) update({ filter, selected: new Set() });
     },
-    selectSafe() {
-      if (!state.scanning && !state.cleaning)
-        update({
-          selected: new Set(
-            visible()
-              .filter((e) => e.safety === "regenerable")
-              .slice(0, 500)
-              .map((e) => e.id),
-          ),
-        });
+    selectSafe(category?: HostDevCacheCategory) {
+      if (state.scanning || state.cleaning) return;
+      const selected = new Set(category ? state.selected : []);
+      for (const item of visible()) {
+        if (selected.size === 500) break;
+        if (item.safety === "regenerable" && (!category || category === item.category))
+          selected.add(item.id);
+      }
+      update({ selected });
     },
     clear() {
       if (!state.cleaning) update({ selected: new Set() });
@@ -232,7 +318,20 @@ export function devCacheReview(
   m: M,
   format = formatBytes,
 ) {
-  const groups = groupDevCaches(state.result?.entries ?? [], state.filter);
+  const groups = groupDevCaches(state.result?.entries ?? [], state.filter)
+    .map(({ category, rows }) => ({
+      category,
+      rows,
+      count: cacheCount(rows, state.selected, m),
+      canSelectSafe:
+        rows.length > 1 &&
+        rows.some((entry) => entry.safety === "regenerable" && !state.selected.has(entry.id)),
+      label: m(devCacheLabels[category]),
+      bytes: devCacheBytes(rows),
+      size: devCacheSize(rows, m, format),
+      branches: cacheBranches(rows, state.selected, m, format),
+    }))
+    .sort((a, b) => b.bytes - a.bytes);
   const rows = groups.flatMap((group) => group.rows);
   const entries = rows.filter((e) => state.selected.has(e.id));
   const files = entries.some((e) => e.path !== null);
@@ -256,16 +355,21 @@ export function devCacheReview(
   ]
     .filter(Boolean)
     .join(" ");
+  const confirmations = groups.flatMap(({ branches }) =>
+    branches.flatMap((branch) => {
+      const targets = branch.entries
+        .filter(({ entry }) => state.selected.has(entry.id))
+        .map(({ entry }) => ({ id: entry.id, target: entry.path ?? (entry.detail || entry.id) }));
+      if (!targets.length) return [];
+      return [{ label: branch.label, targets, warning: branch.review ? branch.warning : null }];
+    }),
+  );
   const message = [
     warning,
-    ...entries.map((e) =>
-      [
-        e.path ?? m(e.label),
-        e.path ? null : e.detail,
-        e.safety === "review" ? m(e.explanation) : null,
-      ]
+    ...confirmations.map((group) =>
+      [group.label, ...group.targets.map((item) => item.target), group.warning]
         .filter(Boolean)
-        .join(" · "),
+        .join("\n"),
     ),
   ].join("\n\n");
   const problem =
@@ -282,7 +386,9 @@ export function devCacheReview(
     title,
     warning,
     message,
+    confirmations,
     problem,
+    totalBytes: devCacheBytes(rows),
     summary: devCacheSize(rows, m, format),
   };
 }

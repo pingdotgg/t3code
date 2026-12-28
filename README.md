@@ -294,8 +294,8 @@ In **Settings → System → Storage**, choose a disk and select **Analyze stora
   </tr>
   <tr>
     <td colspan="2">
-      <img src="./docs/screenshots/ak-dark-dev-caches.png" alt="Host developer caches with safe items selected and a simulator runtime marked for review" />
-      <br /><sub>Review host caches including ccache, simulator data and Docker storage before cleanup.</sub>
+      <img src="./docs/screenshots/ak-dark-dev-caches.png" alt="Developer cache categories sorted by size, with the simulator runtime subtree expanded" />
+      <br /><sub>Expand a category to compare sizes. Review individual simulator runtimes or select safe caches together.</sub>
     </td>
   </tr>
 </table>

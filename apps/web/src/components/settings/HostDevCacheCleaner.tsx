@@ -1,20 +1,34 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   type createDevCacheCleaner,
-  devCacheDate,
-  devCacheFilters,
-  devCacheLabels,
   devCacheReview,
   devCacheTitle,
 } from "@t3tools/client-runtime/hostDevCaches";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react";
-import { HardDriveIcon, ChevronDownIcon, Trash2Icon } from "lucide-react";
+import {
+  HardDriveIcon,
+  ChevronDownIcon,
+  Trash2Icon,
+  ChevronRightIcon,
+  HammerIcon,
+  SmartphoneIcon,
+  TabletSmartphoneIcon,
+  LayersIcon,
+  PackageIcon,
+  CodeXmlIcon,
+  TerminalIcon,
+  BotIcon,
+  ContainerIcon,
+  InfoIcon,
+} from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import { formatBytes } from "../../lib/formatBytes";
 import { serverEnvironment } from "../../state/server";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsibleTrigger, CollapsiblePanel } from "../ui/collapsible";
+import { Popover, PopoverTrigger, PopoverPopup } from "../ui/popover";
 import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
@@ -80,42 +94,44 @@ export function HostDevCacheCleaner({
             onClick={() => setExpanded(!expanded)}
           >
             {expanded ? gt`Hide details` : gt`Review`}
-            <ChevronDownIcon />
+            <ChevronDownIcon className={expanded ? "rotate-180" : undefined} />
           </Button>
-          {canClean && review.rows.some((e) => e.safety === "regenerable") && (
+          {canClean && selected.size > 0 && (
             <Button
               size="sm"
-              variant="outline"
+              variant="ghost"
               disabled={busy}
-              onClick={() => {
-                cleaner.selectSafe();
-                setMode("trash");
-              }}
+              onClick={cleaner.clear}
+            >{gt`Clear selection`}</Button>
+          )}
+          {canClean &&
+            selected.size === 0 &&
+            review.rows.some((e) => e.safety === "regenerable") && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  cleaner.selectSafe();
+                  if (!expanded) setMode("trash");
+                }}
+              >
+                {expanded ? gt`Select all safe` : gt`Clean safe caches`}
+              </Button>
+            )}
+          {canClean && selected.size > 0 && (
+            <Button
+              size="sm"
+              variant="destructive-outline"
+              disabled={busy}
+              onClick={() => setMode("trash")}
             >
-              <Trash2Icon />
-              {gt`Clean safe caches`}
+              {cleaning ? <Spinner /> : <Trash2Icon />}
+              {review.label}
             </Button>
           )}
         </div>
       </div>
-      {expanded && (
-        <>
-          <div className="flex flex-wrap gap-1.5">
-            {devCacheFilters.map((filter) => (
-              <Button
-                key={filter}
-                size="xs-pill"
-                variant={filter === state.filter ? "secondary" : "outline"}
-                aria-pressed={filter === state.filter}
-                disabled={busy}
-                onClick={() => cleaner.filter(filter)}
-              >
-                {m(devCacheLabels[filter])}
-              </Button>
-            ))}
-          </div>
-        </>
-      )}
       {review.problem && (
         <p role="alert" className="text-xs text-warning-foreground">
           {review.problem}
@@ -130,104 +146,55 @@ export function HostDevCacheCleaner({
         <p className="text-xs text-muted-foreground">{gt`No matching caches found.`}</p>
       )}
       {expanded && result && review.rows.length > 0 && (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-            <div className="flex items-baseline gap-2">
-              <strong className="text-xl tabular-nums">{review.summary}</strong>
-              <span className="text-xs text-muted-foreground">{gt`estimated across ${{ count: review.rows.length }} items`}</span>
-            </div>
-            {canClean && (
-              <div className="flex gap-1">
-                {selected.size > 0 && (
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={cleaner.clear}
-                  >{gt`Clear selection`}</Button>
-                )}
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={busy || !review.rows.some((e) => e.safety === "regenerable")}
-                  onClick={cleaner.selectSafe}
-                >{gt`Select all safe`}</Button>
-              </div>
-            )}
-          </div>
-          <div className="max-h-[min(68vh,42rem)] overflow-auto border-t border-border/60">
-            {review.groups.map(({ category, rows }) => (
-              <div key={category}>
-                <h4 className="bg-muted px-3 py-1.5 text-xs font-semibold text-muted-foreground">
-                  {m(devCacheLabels[category])}
-                </h4>
-                <div className="divide-y">
-                  {rows.map((entry) => (
-                    <label
-                      key={entry.id}
-                      className="flex items-start gap-3 px-3 py-2.5 has-checked:bg-primary/5 hover:bg-muted/30"
-                    >
-                      {canClean && (
-                        <span className="pt-0.5">
-                          <Checkbox
-                            checked={selected.has(entry.id)}
-                            disabled={busy}
-                            aria-label={[m(entry.label), entry.detail].join(" ")}
-                            onCheckedChange={() => cleaner.toggle(entry.id)}
-                          />
-                        </span>
-                      )}
-                      <span className="min-w-0 flex-1 space-y-0.5">
-                        <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
-                          {m(entry.label)}
-                          <Badge
-                            size="sm"
-                            variant={entry.safety === "review" ? "warning" : "success"}
-                          >
-                            {entry.safety === "review" ? gt`Review` : gt`Safe`}
-                          </Badge>
-                          {entry.detail && (
-                            <span
-                              className="wrap-anywhere text-xs font-normal text-muted-foreground"
-                              dir="ltr"
-                            >
-                              {entry.detail}
-                            </span>
-                          )}
-                        </span>
-                        <span className="block text-xs text-muted-foreground">
-                          {m(entry.explanation)}
-                        </span>
-                      </span>
-                      <span className="space-y-1 text-right text-xs tabular-nums">
-                        <strong className="block">
-                          {entry.sizeBytes === null ? gt`Unknown` : formatBytes(entry.sizeBytes)}
-                        </strong>
-                        {(entry.lastUsedAt ?? entry.lastModifiedAt) !== null && (
-                          <span className="text-muted-foreground">{devCacheDate(entry, m)}</span>
-                        )}
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-          {canClean && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs text-muted-foreground">{gt`Docker prune and simctl actions are permanent.`}</p>
-              <Button
-                size="sm"
-                variant="destructive-outline"
-                disabled={busy || !selected.size}
-                onClick={() => setMode("trash")}
-              >
-                {cleaning ? <Spinner /> : <Trash2Icon />}
-                {review.label}
-              </Button>
-            </div>
-          )}
-        </>
+        <div className="divide-y divide-border/60 rounded-xl border border-border/70">
+          {review.groups.map((group) => {
+            const Icon = categoryIcons[group.category];
+            return (
+              <Collapsible key={group.category}>
+                <CollapsibleTrigger className="group flex w-full items-center gap-2.5 rounded-lg px-3 py-3 text-start text-sm hover:bg-muted/40">
+                  <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground group-aria-expanded:rotate-90 rtl:-scale-x-100" />
+                  <Icon className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 grow font-medium">{group.label}</span>
+                  <span className="text-xs tabular-nums text-muted-foreground">{group.count}</span>
+                  <span
+                    className="hidden h-1.5 w-1/5 overflow-hidden rounded-full bg-muted sm:block"
+                    aria-hidden
+                  >
+                    <span
+                      className="block h-full rounded-full bg-info"
+                      style={{ width: (group.bytes / Math.max(1, review.totalBytes)) * 100 + "%" }}
+                    />
+                  </span>
+                  <span className="min-w-20 text-end text-xs font-semibold tabular-nums">
+                    {group.size}
+                  </span>
+                </CollapsibleTrigger>
+                <CollapsiblePanel animate={false}>
+                  <div className="ms-4 me-2 mb-3 space-y-1 border-s border-border ps-2 sm:ms-7 sm:me-3 sm:ps-3">
+                    {canClean && group.canSelectSafe && (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={busy || selected.size >= 500}
+                        onClick={() => cleaner.selectSafe(group.category)}
+                      >{gt`Select safe`}</Button>
+                    )}
+                    {group.branches.map((branch) => (
+                      <CacheBranch
+                        key={branch.key}
+                        branch={branch}
+                        busy={busy}
+                        canClean={canClean}
+                        cleaner={cleaner}
+                        selected={selected}
+                      />
+                    ))}
+                  </div>
+                </CollapsiblePanel>
+              </Collapsible>
+            );
+          })}
+        </div>
       )}
       {mode && canClean && selected.size > 0 && (
         <Dialog
@@ -244,14 +211,15 @@ export function HostDevCacheCleaner({
                 className="max-h-56 space-y-2 overflow-auto rounded-md bg-muted p-3 text-xs"
                 data-broadcast-private
               >
-                {review.entries.map((entry) => (
-                  <li className="wrap-anywhere" key={entry.id}>
-                    <span dir="ltr">
-                      {entry.path ?? [m(entry.label), entry.detail].join(" · ")}
-                    </span>
-                    {entry.safety === "review" && (
-                      <p className="text-warning-foreground">{m(entry.explanation)}</p>
-                    )}
+                {review.confirmations.map(({ label, targets, warning }) => (
+                  <li className="space-y-1 wrap-anywhere" key={targets[0]!.id}>
+                    <strong>{label}</strong>
+                    {targets.map(({ id, target }) => (
+                      <div key={id} dir="ltr">
+                        {target}
+                      </div>
+                    ))}
+                    {warning && <p className="text-warning-foreground">{warning}</p>}
                   </li>
                 ))}
               </ul>
@@ -292,5 +260,104 @@ export function HostDevCacheCleaner({
         </Dialog>
       )}
     </section>
+  );
+}
+
+const categoryIcons = {
+  xcode: HammerIcon,
+  simulators: SmartphoneIcon,
+  android: TabletSmartphoneIcon,
+  flutter: LayersIcon,
+  node: PackageIcon,
+  languages: CodeXmlIcon,
+  "ai-tools": TerminalIcon,
+  "ai-clis": BotIcon,
+  docker: ContainerIcon,
+};
+
+function CacheBranch({
+  branch,
+  busy,
+  canClean,
+  cleaner,
+  selected,
+}: {
+  branch: ReturnType<typeof devCacheReview>["groups"][number]["branches"][number];
+  busy: boolean;
+  canClean: boolean;
+  cleaner: ReturnType<typeof createDevCacheCleaner>;
+  selected: ReadonlySet<string>;
+}) {
+  const gt = useGT();
+  const multiple = branch.entries.length > 1;
+  const badge = (
+    <Badge size="sm" variant={branch.review ? "warning" : "success"}>
+      {branch.status}
+    </Badge>
+  );
+  const rows = branch.entries.map(({ entry, name, info, size, date }) => (
+    <div key={entry.id} className="rounded-md px-2 py-2 has-checked:bg-primary/5 hover:bg-muted/30">
+      <div className="flex items-start gap-2">
+        <label className="flex min-w-0 flex-1 items-start gap-2.5">
+          {canClean && (
+            <span className="pt-0.5">
+              <Checkbox
+                checked={selected.has(entry.id)}
+                disabled={busy}
+                aria-label={name}
+                onCheckedChange={() => cleaner.toggle(entry.id)}
+              />
+            </span>
+          )}
+          <span className="min-w-0 flex-1">
+            <span className="flex flex-wrap items-center gap-2 text-sm">
+              <bdi className="wrap-anywhere">{name}</bdi>
+              {!multiple && badge}
+            </span>
+            {!multiple && (
+              <span className="mt-1 block text-xs text-muted-foreground">{branch.warning}</span>
+            )}
+            {date && <span className="block text-xs text-muted-foreground">{date}</span>}
+          </span>
+        </label>
+        {info && (
+          <Popover>
+            <PopoverTrigger
+              render={
+                <Button variant="ghost" size="icon-xs" aria-label={gt`Details for ${{ name }}`} />
+              }
+            >
+              <InfoIcon />
+            </PopoverTrigger>
+            <PopoverPopup>
+              <p dir="ltr" data-broadcast-private className="font-mono text-xs wrap-anywhere">
+                {info}
+              </p>
+            </PopoverPopup>
+          </Popover>
+        )}
+        <span className="min-w-16 pt-0.5 text-end text-xs font-medium tabular-nums">{size}</span>
+      </div>
+    </div>
+  ));
+  if (!multiple) return rows;
+  return (
+    <Collapsible>
+      <CollapsibleTrigger className="group flex w-full items-center gap-2 rounded-md px-2 py-2 text-start hover:bg-muted/40">
+        <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground group-aria-expanded:rotate-90 rtl:-scale-x-100" />
+        <span className="flex min-w-0 grow flex-wrap items-center gap-2 text-sm font-medium">
+          {branch.label}
+          <span className="text-xs text-muted-foreground">{branch.count}</span>
+          {badge}
+        </span>
+        <span className="text-xs font-semibold tabular-nums">{branch.size}</span>
+      </CollapsibleTrigger>
+      <CollapsiblePanel animate={false}>
+        <div className="ms-3 border-s border-border ps-2">
+          <p className="px-2 pt-1 pb-2 text-xs text-muted-foreground">{branch.warning}</p>
+          {rows}
+        </div>
+      </CollapsiblePanel>
+    </Collapsible>
   );
 }
