@@ -6,10 +6,9 @@ import {
 import * as Base64 from "effect/encoding/Base64";
 import * as Result from "effect/Result";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { Component, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { Component, useSyncExternalStore, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import Svg, { parse, Rect, SvgAst, Text, type JsxAST } from "react-native-svg";
 import { inlineStyles } from "react-native-svg/css";
@@ -23,60 +22,22 @@ import {
   type ProjectIconGlyph,
 } from "../lib/projectIcon";
 
+import {
+  getPendingTiles,
+  ProjectIconRasterizeError,
+  rasterizeTile,
+  subscribePendingTiles,
+  useTileCapture,
+  type PendingTile,
+} from "./projectChipIconCapture";
+
 const TILE_SIZE = 48;
+const IOS_CAPTURE_OPTIONS = { width: TILE_SIZE, height: TILE_SIZE } as const;
 
 type TileSource =
   | ProjectIconGlyph
   | { readonly kind: "svg"; readonly uri: string; readonly scheme: FaviconColorScheme };
 type TileContent = ProjectIconGlyph | { readonly kind: "svg"; readonly ast: JsxAST };
-
-interface PendingTile {
-  readonly key: number;
-  readonly content: TileContent;
-  readonly finish: (base64?: string) => void;
-}
-
-let nextTileKey = 0;
-let pendingTiles: ReadonlyArray<PendingTile> = [];
-const listeners = new Set<() => void>();
-
-function rasterize(content: TileContent) {
-  return Effect.callback<string, ProjectIconRasterizeError>((resume) => {
-    const remove = () => {
-      pendingTiles = pendingTiles.filter((pending) => pending !== tile);
-      notify();
-    };
-    const tile: PendingTile = {
-      key: nextTileKey++,
-      content,
-      finish(base64) {
-        remove();
-        resume(
-          base64
-            ? Effect.succeed(`data:image/png;base64,${base64.replace(/\s/g, "")}`)
-            : Effect.fail(new ProjectIconRasterizeError({ cause: new Error("No image data") })),
-        );
-      },
-    };
-    pendingTiles = [...pendingTiles, tile];
-    queueMicrotask(notify);
-    return Effect.sync(remove);
-  });
-}
-
-function notify() {
-  for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-class ProjectIconRasterizeError extends Schema.TaggedError<ProjectIconRasterizeError>()(
-  "ProjectIconRasterizeError",
-  { cause: Schema.Defect() },
-) {}
 
 const SVG_DATA_URL_PREFIX = "data:image/svg+xml;base64,";
 
@@ -101,7 +62,7 @@ const tileImageAtom = Atom.family((source: TileSource) =>
     Effect.try({
       try: () => (source.kind === "svg" ? svgTile(source.uri, source.scheme) : source),
       catch: (cause) => new ProjectIconRasterizeError({ cause }),
-    }).pipe(Effect.flatMap(rasterize)),
+    }).pipe(Effect.flatMap(rasterizeTile)),
   ).pipe(Atom.setIdleTTL(60_000), Atom.withLabel("mobile-project-chip-image")),
 );
 
@@ -118,7 +79,7 @@ export function readProjectChipImage(
 }
 
 export function ProjectChipIconRasterizer() {
-  const pending = useSyncExternalStore(subscribe, () => pendingTiles);
+  const pending = useSyncExternalStore(subscribePendingTiles, () => getPendingTiles<TileContent>());
   return pending.map((tile) => (
     <TileErrorBoundary key={tile.key} onError={tile.finish}>
       <GlyphCapture tile={tile} />
@@ -147,24 +108,11 @@ class TileErrorBoundary extends Component<
   }
 }
 
-function captureTile(svg: Svg, tile: PendingTile) {
-  try {
-    svg.toDataURL(
-      tile.finish,
-      Platform.OS === "ios" ? { width: TILE_SIZE, height: TILE_SIZE } : undefined,
-    );
-  } catch {
-    tile.finish();
-  }
-}
-
-function GlyphCapture(props: { readonly tile: PendingTile }) {
-  const started = useRef(false);
-  const capture = (svg: Svg | null) => {
-    if (!svg || started.current) return;
-    started.current = true;
-    requestAnimationFrame(() => captureTile(svg, props.tile));
-  };
+function GlyphCapture(props: { readonly tile: PendingTile<TileContent> }) {
+  const svgRef = useTileCapture<Svg>(
+    props.tile,
+    Platform.OS === "ios" ? IOS_CAPTURE_OPTIONS : undefined,
+  );
   return (
     <View
       pointerEvents="none"
@@ -173,10 +121,10 @@ function GlyphCapture(props: { readonly tile: PendingTile }) {
       {props.tile.content.kind === "svg" ? (
         <SvgAst
           ast={props.tile.content.ast}
-          override={{ ref: capture, width: TILE_SIZE, height: TILE_SIZE }}
+          override={{ ref: svgRef, width: TILE_SIZE, height: TILE_SIZE }}
         />
       ) : (
-        <Svg ref={capture} width={TILE_SIZE} height={TILE_SIZE}>
+        <Svg ref={svgRef} width={TILE_SIZE} height={TILE_SIZE}>
           <GlyphTile glyph={props.tile.content} />
         </Svg>
       )}
