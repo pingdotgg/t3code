@@ -4328,7 +4328,6 @@ const make = Effect.gen(function* () {
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
       const excludeLocalSubagents = input.excludeLocalSubagents === true;
       const canPageFromIndex =
-        !archived &&
         threadId === undefined &&
         input.includeSubagents !== false &&
         input.titleContains === undefined &&
@@ -4356,6 +4355,7 @@ const make = Effect.gen(function* () {
         if (canPageFromIndex) {
           const listing = yield* threadManagement.listActiveThreadPage({
             projectId,
+            archived,
             cursor,
             limit,
             excludeLocalSubagents,
