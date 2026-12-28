@@ -8761,9 +8761,13 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           output: { task: { id: "3", subject: "Review" } },
         });
         yield* h.finishTurn();
-        const lists = h.harness
-          .eventsOf("plan.updated")
-          .flatMap((e) => (e.plan.kind === "todo_list" ? [e.plan.steps] : []));
+        const plans = h.harness.eventsOf("plan.updated").map((e) => e.plan);
+        // The new list retires the restored one, so rewinding this turn restores it again.
+        assert.deepInclude(
+          plans.map((plan) => `${plan.id}:${plan.status}`),
+          "plan-restored:superseded",
+        );
+        const lists = plans.flatMap((plan) => (plan.kind === "todo_list" ? [plan.steps] : []));
         assert.deepEqual(lists.at(-1), [
           { id: "task-1", text: "Inspect", status: "running" },
           { id: "task-2", text: "Implement", status: "pending" },

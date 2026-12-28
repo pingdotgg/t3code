@@ -20176,6 +20176,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     recordedCursor);
               // After the cursor resolves: a refused rollback leaves the task files as they were.
               const { restoredTaskList } = rollbackInput;
+              if (restoredTaskList !== undefined) {
+                // The next list replaces this one, not the discarded list, so a rewind restores it again.
+                yield* Ref.update(latestPlanByKind, (current) =>
+                  new Map(current).set(`${restoredTaskList.threadId}:todo_list`, restoredTaskList),
+                );
+              }
               const restoredTasks =
                 restoredTaskList === undefined
                   ? undefined
