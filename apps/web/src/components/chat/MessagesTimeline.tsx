@@ -612,11 +612,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     heldRowRef.current = null;
     setHeldRowAnchor(null);
   });
-  const releaseSettledHeldRow = useStableCallback(() => {
+  const releaseSettledHeldRow = useStableCallback((forceClear = false) => {
     const held = heldRowRef.current;
     const list = listRef.current;
     if (held !== null && list !== null && held.identity === listIdentityKey) {
-      list.cancelScroll();
+      if (forceClear || list.getState().distanceFromEnd <= 1) list.cancelScroll();
     }
     releaseHeldRow();
   });
@@ -636,7 +636,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       }
       const state = list.getState();
       if (state.indexByKey(held.key) === undefined) {
-        releaseSettledHeldRow();
+        releaseSettledHeldRow(true);
         return;
       }
       quietFrames += 1;
@@ -649,11 +649,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
     heldRowSettleFrameRef.current = requestAnimationFrame(settle);
   });
   const holdOpenedRow = useStableCallback((anchorKey: string, pauseLiveFollow = false) => {
-    releaseHeldRow();
     const list = listRef.current;
-    if (!list || (!pauseLiveFollow && isWorking && list.getState().isFollowingEnd)) return;
+    if (!list) {
+      releaseHeldRow();
+      return;
+    }
     const state = list.getState();
-    if (state.indexByKey(anchorKey) === undefined) return;
+    if (!pauseLiveFollow && isWorking && state.isFollowingEnd) {
+      releaseSettledHeldRow(true);
+      return;
+    }
+    if (state.indexByKey(anchorKey) === undefined) {
+      releaseSettledHeldRow(true);
+      return;
+    }
+    releaseHeldRow();
     list.cancelScroll();
     list.anchorVisibleContent({ key: anchorKey });
     heldRowRef.current = { identity: listIdentityKey, key: anchorKey };
@@ -1779,8 +1789,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const stopPreservingReadingPosition = scrollNode
       ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
       : undefined;
+    // LegendList's public state omits this listener name even though the runtime exposes it.
+    const listenToScrollActive = list?.getState().listen as unknown as (
+      listenerType: "isScrollActive",
+      callback: (active: boolean) => void,
+    ) => () => void;
+    const stopListeningToScrollActive = list
+      ? listenToScrollActive("isScrollActive", (active) => {
+          if (active) releaseHeldRow();
+        })
+      : undefined;
     const stopListeningToViewportNavigation = viewport?.subscribe((navigation) => {
-      if (heldRowRef.current !== null) releaseHeldRow();
+      if (!(navigation.source === "pointer" && !navigation.onScrollbar)) {
+        if (heldRowRef.current !== null) releaseSettledHeldRow(true);
+      }
       if (
         (navigation.source === "wheel" || navigation.source === "key") &&
         navigation.direction === "up" &&
@@ -1818,6 +1840,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     return () => {
       stopListeningToContentSize?.();
       stopListeningToHeaderSize?.();
+      stopListeningToScrollActive?.();
       stopListeningToViewportNavigation?.();
       stopPreservingReadingPosition?.();
       stopRememberingRelease?.();
