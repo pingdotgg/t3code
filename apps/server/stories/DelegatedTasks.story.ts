@@ -517,9 +517,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
-  it.effect(
-    "[#67638] offers a result again when a restart cuts the run that was reading it",
-    () => {
+  it.effect.each([{ answered: false }, { answered: true }])(
+    "[#67638] offers a result again only when a restart cut its task_status call (answered: $answered)",
+    ({ answered }) => {
       const parent = Thread.ref("cut-read-parent");
       const child = Thread.ref("cut-read-child");
       return autoContinueStory(
@@ -534,12 +534,36 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
 
         // task_status commits its acknowledgement, then the server stops before it answers.
         Story.when(Thread.acknowledgeDelegated(parent, child)),
+        ...(answered
+          ? [
+              Story.advance("1 second"),
+              Story.emit(
+                Provider.turnItem(parent, {
+                  id: "read-result",
+                  type: "dynamic_tool",
+                  toolName: "task_status",
+                  input: {},
+                  status: "completed",
+                }),
+              ),
+            ]
+          : []),
         Story.reconcile("startup", { abortInFlightCalls: true }),
         Story.turnStarts(parent, /Continue where you left off/),
         Story.emit(Provider.turnCompleted(parent)),
 
-        Story.turnStarts(parent, /REVIEW_RESULT/),
-        Story.emit(Provider.turnCompleted(parent)),
+        ...(answered
+          ? []
+          : [
+              Story.turnStarts(parent, /REVIEW_RESULT/),
+              Story.emit(Provider.turnCompleted(parent)),
+            ]),
+        Story.projection(parent, (p) => {
+          assert.equal(
+            p.subagents[0]?.completionDelivery?.state,
+            answered ? "acknowledged" : "delivered",
+          );
+        }),
       );
     },
   );

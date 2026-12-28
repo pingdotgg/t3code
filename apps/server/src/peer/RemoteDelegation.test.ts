@@ -1370,6 +1370,7 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
       expect(acknowledged.subagents[0]?.completionDelivery).toEqual({
         state: "acknowledged",
         observedByRunId: parentRunId,
+        observedAt: expect.any(Number),
       });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

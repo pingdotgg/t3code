@@ -325,6 +325,101 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  /**
+   * task_status acknowledges a result before its answer reaches the agent, so a stop in between
+   * loses both the answer and the wake. Results a cut run asked for but shows no sign of having
+   * received are owed again; startup offers every delivery reserved here.
+   */
+  const reopenUnreadResults = Effect.fn("ProviderRuntimeRecoveryService.reopenUnreadResults")(
+    function* (
+      thread: OrchestrationV2ThreadProjection["thread"],
+      cutRuns: ReadonlyArray<OrchestrationV2Run>,
+    ) {
+      const threadId = thread.id;
+      const startedRunIds = cutRuns.flatMap((run) => (run.startedAt === null ? [] : [run.id]));
+      if (startedRunIds.length === 0 || thread.archivedAt !== null || thread.deletedAt !== null)
+        return [];
+      const { subagents } = yield* projections.getThreadRecords(threadId, ["subagents"], {
+        subagentObservedByRunIds: startedRunIds,
+      });
+      if (subagents.length === 0) return [];
+      const { turnItems } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+        turnItemRunIds: startedRunIds,
+        turnItemTypes: ["dynamic_tool", "assistant_message", "reasoning"],
+      });
+      const unread: Array<OrchestrationV2Subagent> = [];
+      for (const task of subagents) {
+        const { observedByRunId, observedAt } = task.completionDelivery ?? {};
+        if (task.origin !== "app_owned" || observedByRunId == null || observedAt === undefined)
+          continue;
+        const received = turnItems.some((item) => {
+          if (item.runId !== observedByRunId) return false;
+          // A finished call, or anything the agent wrote next, proves the answer arrived.
+          const at =
+            item.type !== "dynamic_tool"
+              ? item.startedAt
+              : item.status === "completed"
+                ? item.completedAt
+                : null;
+          return at !== null && DateTime.toEpochMillis(at) > observedAt;
+        });
+        if (received || (yield* projections.hasRunInterruptRequest(threadId, observedByRunId)))
+          continue;
+        unread.push(task);
+      }
+      const owed: Array<{
+        readonly parentRun: OrchestrationV2Run;
+        readonly tasks: ReadonlyArray<OrchestrationV2Subagent>;
+      }> = [];
+      if (unread.length === 0) return owed;
+      const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+        runIds: unread.flatMap((task) => (task.runId === null ? [] : [task.runId])),
+      });
+      let ordinal = yield* projections.getMessageCount(threadId);
+      for (const run of runs) {
+        const cohort = run.delegatedCompletion;
+        if (cohort !== undefined && cohort.disposition !== "open") continue;
+        const tasks = unread.filter((task) => task.runId === run.id);
+        // An outstanding wake reserves the next one for pending results when it ends.
+        const reserve = cohort?.delivery == null;
+        const generation = cohort?.nextGeneration ?? 1;
+        owed.push({
+          parentRun: reserve
+            ? {
+                ...run,
+                delegatedCompletion: {
+                  ...cohort,
+                  disposition: "open",
+                  nextGeneration: generation + 1,
+                  delivery: {
+                    generation,
+                    messageId: yield* ids.allocate.message({ threadId, ordinal: ++ordinal }),
+                    taskIds: tasks.map((task) => task.id),
+                  },
+                },
+              }
+            : run,
+          tasks: tasks.map((task) => ({
+            ...task,
+            completionDelivery: { state: reserve ? "claimed" : "pending", observedByRunId: null },
+          })),
+        });
+      }
+      return owed;
+    },
+    (effect, thread) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderRuntimeRecoveryError({
+              operation: "read-projections",
+              threadId: thread.id,
+              cause,
+            }),
+        ),
+      ),
+  );
+
   const reconcileProjection = Effect.fn("ProviderRuntimeRecoveryService.reconcileProjection")(
     function* (
       stored: ProjectionStore.ProjectionRuntimeRecoveryState,
@@ -1071,6 +1166,37 @@ export const make = Effect.gen(function* () {
           providerInstanceId: task.providerInstanceId,
           occurredAt: now,
           payload: { ...task, completionWake: "always", updatedAt: now },
+        });
+      }
+      for (const { parentRun, tasks } of yield* reopenUnreadResults(projection.thread, runs)) {
+        for (const task of tasks) {
+          events.push({
+            id: yield* allocateEventId(),
+            type: "subagent.updated",
+            threadId: projection.thread.id,
+            runId: parentRun.id,
+            nodeId: task.id,
+            driver: task.driver,
+            providerInstanceId: task.providerInstanceId,
+            occurredAt: now,
+            payload: { ...task, updatedAt: now },
+          });
+        }
+        // The delegating run can be one this pass cuts, so build on its cancelled state.
+        const cut = events.findLast(
+          (event) => event.type === "run.updated" && event.payload.id === parentRun.id,
+        );
+        events.push({
+          id: yield* allocateEventId(),
+          type: "run.updated",
+          threadId: projection.thread.id,
+          runId: parentRun.id,
+          providerInstanceId: parentRun.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...(cut?.type === "run.updated" ? cut.payload : parentRun),
+            delegatedCompletion: parentRun.delegatedCompletion,
+          },
         });
       }
       const recoveredNonterminalRunIds = new Set(runs.map((run) => run.id));

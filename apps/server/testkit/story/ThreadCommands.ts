@@ -31,6 +31,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
+import * as ThreadManagementService from "../../src/orchestration-v2/ThreadManagementService.ts";
 import { clip } from "./Match.ts";
 import { StepFailed } from "./Report.ts";
 
@@ -599,7 +600,8 @@ export const Thread = {
   acknowledgeDelegated: (parentThreadId: ThreadId, child: ThreadId | number = 0): CommandBuilder =>
     delegatedTaskCommand("acknowledge", parentThreadId, child, (ctx, projection, taskId) =>
       orFail(
-        projection.runs.at(-1)?.id,
+        // As task_status does: the run that reads it, not a wake queued behind that run.
+        (ThreadManagementService.latestActiveRun(projection) ?? projection.runs.at(-1))?.id,
         `Thread.acknowledgeDelegated: ${projection.thread.id} has no run`,
       ).pipe(
         Effect.map((observedByRunId) => ({

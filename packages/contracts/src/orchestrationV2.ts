@@ -895,6 +895,8 @@ export type OrchestrationV2DelegatedCompletionTaskDeliveryState =
 export const OrchestrationV2DelegatedCompletionTaskDelivery = Schema.Struct({
   state: OrchestrationV2DelegatedCompletionTaskDeliveryState,
   observedByRunId: Schema.NullOr(RunId),
+  /** Epoch milliseconds when `observedByRunId` asked for the result. A restart can still cut the answer. */
+  observedAt: Schema.optional(Schema.Number),
   /** Another task is delivering this answer. This task can take over if that wake is cancelled. */
   sharedRemoteResult: Schema.optional(Schema.Literal(true)),
 });
