@@ -307,9 +307,13 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
   const timestampMs = parseTimestampMs(record["timestamp"]);
   if (timestampMs === null || state.model.length === 0) return [];
 
-  const last = readCodexTokenUsage(infoRecord["last_token_usage"]);
+  const rawLast = infoRecord["last_token_usage"];
+  const hasLast = rawLast !== undefined && rawLast !== null;
   const rawCumulative = infoRecord["total_token_usage"];
   const hasCumulative = rawCumulative !== undefined && rawCumulative !== null;
+  // Session-start and rate-limit token_count events can carry an info object with no usage counters.
+  if (!hasLast && !hasCumulative) return [];
+  const last = hasLast ? readCodexTokenUsage(rawLast) : null;
   const cumulative = hasCumulative ? readCodexTokenUsage(rawCumulative) : null;
 
   if (isForkCopy(state, timestampMs)) {

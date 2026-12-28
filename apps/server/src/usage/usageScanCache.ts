@@ -573,17 +573,15 @@ export function decodeScanCache(
         (version < 6 ||
           (entry.p === "codex" &&
             (version < 14 ||
-              ((version < 15 || root.codexRepeatedSnapshot !== true) && malformedCount > 0)))));
+              (version < 15 && malformedCount > 0) ||
+              root.codexRepeatedSnapshot !== true))));
     // A corrupt state disqualifies the entry: resuming with it would attach
     // appended usage to the wrong model or replay fork-copied history.
     if (!legacy && !isValidState.get(entry.p)?.(entry.cs)) continue;
     // Before v16 a Codex baseline can lack the time of its latest move, or carry an older one,
-    // and before `codexRepeatedSnapshot` an unchanged snapshot could drop pending requests. A
-    // grown file re-parses whole instead of resuming.
-    const resumable =
-      !legacy &&
-      !undated &&
-      !(entry.p === "codex" && (version < 16 || root.codexRepeatedSnapshot !== true));
+    // and that time keeps a re-emitted older snapshot from billing twice. A grown file re-parses
+    // whole instead of resuming.
+    const resumable = !legacy && !undated && !(entry.p === "codex" && version < 16);
 
     const provider = entry.p;
     const sessionId = typeof entry.session === "number" ? sessions[entry.session] : undefined;
