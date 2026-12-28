@@ -119,8 +119,8 @@ const patterns: Record<
   fresh: { live: [], rest: [1, 1, 1, 1, 0, 1, 1, 1, 1] },
   // An arrow head.
   move: { live: [], rest: [0, 1, 0, 0, 0, 1, 0, 1, 0] },
-  // Two rows pressed into the middle.
-  compact: { live: [0, 0, 0, null, 3, null, 0, 0, 0], rest: [1, 1, 1, 0, 1, 0, 1, 1, 1] },
+  // The waiting ripple, settling into a diamond.
+  compact: { live: [5, 3, 5, 3, 0, 3, 5, 3, 5], rest: [0, 1, 0, 1, 0, 1, 0, 1, 0] },
   link: { live: [], rest: [0, 0, 1, 0, 1, 0, 1, 0, 0] },
   // Its light comes from busyLight; this is how it stands without motion.
   busy: { live: [], rest: [0, 1, 0, 1, 1, 1, 0, 1, 0] },
