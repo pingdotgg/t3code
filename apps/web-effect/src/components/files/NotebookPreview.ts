@@ -2,6 +2,11 @@ import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import {
+  joinNotebookText as notebookText,
+  notebookAttachedImages,
+  notebookImage,
+} from "@t3tools/client-runtime/notebook-images";
 import { notebookOutputGroups } from "@t3tools/shared/notebookOutput";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import { tryParseXmlFast } from "@t3tools/client-runtime/xml-document";
@@ -20,7 +25,6 @@ import { previewFailureText, SurfaceFailure, SurfaceNotice } from "./previewShar
 
 const MAX_CELLS = 500;
 const MAX_OUTPUTS = 100;
-const MAX_IMAGE_BASE64 = 4 * 1024 * 1024;
 const MAX_SVG_BYTES = 4 * 1024 * 1024;
 const MAX_FALLBACK_TEXT = 256_000;
 const PAGE = 20;
@@ -35,6 +39,8 @@ type NotebookOutput = {
 interface NotebookCell {
   readonly kind: "markdown" | "code" | "raw";
   readonly source: string;
+  /** Data URLs of the pictures pasted into a Markdown cell, by attachment name. */
+  readonly images?: Readonly<Record<string, string>>;
   readonly outputs: ReadonlyArray<NotebookOutput>;
 }
 
@@ -48,12 +54,11 @@ const record = (value: unknown): Readonly<Record<string, unknown>> =>
     ? Object.fromEntries(Object.entries(value))
     : {};
 
-const notebookText = (value: unknown): string =>
-  typeof value === "string"
-    ? value
-    : Array.isArray(value)
-      ? value.filter((line): line is string => typeof line === "string").join("")
-      : "";
+// The browser decides whether a picture draws; damaged base64 is left out before it gets there.
+const base64Fits = (base64: string) =>
+  /^[a-z\d+/]*={0,2}$/i.test(base64) &&
+  base64.length % 4 !== 1 &&
+  (!base64.endsWith("=") || base64.length % 4 === 0);
 
 const tracebackLines = (value: unknown) =>
   Array.isArray(value)
@@ -63,17 +68,15 @@ const tracebackLines = (value: unknown) =>
 function notebookOutput(value: unknown): NotebookOutput {
   const output = record(value);
   const data = record(output.data);
-  for (const mime of ["image/png", "image/jpeg", "image/gif", "image/webp"]) {
-    const base64 = notebookText(data[mime]).replaceAll(/\s/g, "");
-    if (base64 !== "" && base64.length <= MAX_IMAGE_BASE64) {
-      // As apps/web: an oversized text is dropped rather than failing the preview.
-      const raw = notebookText(data["text/plain"]);
-      return {
-        kind: "image",
-        text: `data:${mime};base64,${base64}`,
-        fallback: raw.length > MAX_FALLBACK_TEXT ? "" : terminalOutputPlainText(raw),
-      };
-    }
+  const image = notebookImage({ ...data }, base64Fits);
+  if (image !== undefined) {
+    // As apps/web: an oversized text is dropped rather than failing the preview.
+    const raw = notebookText(data["text/plain"]);
+    return {
+      kind: "image",
+      text: image,
+      fallback: raw.length > MAX_FALLBACK_TEXT ? "" : terminalOutputPlainText(raw),
+    };
   }
   const html = notebookText(data["text/html"]);
   if (html.trim()) return { kind: "html", text: html };
@@ -175,9 +178,14 @@ export function readNotebook(text: string): Notebook | { readonly code: string }
       notebookOutputGroups(Array.isArray(cell.outputs) ? cell.outputs : [], notebookText),
     );
     if (groups.length > MAX_OUTPUTS) return { code: "notebook-too-many-outputs" };
+    const images =
+      cell.cell_type === "markdown"
+        ? notebookAttachedImages(cell.attachments, base64Fits)
+        : undefined;
     cells.push({
       kind: cell.cell_type === "markdown" ? "markdown" : cell.cell_type === "code" ? "code" : "raw",
       source: notebookText(cell.source),
+      ...(images === undefined ? {} : { images: Object.fromEntries(images) }),
       outputs: groups
         .map((group) =>
           group.kind === "stream"
@@ -291,6 +299,7 @@ export const NotebookPreview = Html.component({
                             findText: false,
                             // apps/web draws a notebook cell with no thread, so no mention chips.
                             mentionKinds: "none",
+                            ...(cell.images === undefined ? {} : { attachedImages: cell.images }),
                           },
                         })
                       : cell.source.trim()

@@ -448,6 +448,7 @@ export function prepareImages(
   locale: string,
   canOpenFiles = false,
   mediaSizes?: OrchestrationV2MessageMediaSizes,
+  attachedImages?: Readonly<Record<string, string>>,
 ): void {
   markStandaloneImages(root);
   for (const img of root.querySelectorAll<HTMLImageElement>("img")) {
@@ -455,6 +456,30 @@ export function prepareImages(
     if (img.closest("pre") !== null || img.dataset.contextChipThumbnail !== undefined) continue;
     const raw = img.getAttribute("src");
     const alt = img.getAttribute("alt") ?? "";
+    if (raw?.startsWith("attachment:")) {
+      const written = raw.slice("attachment:".length);
+      const name =
+        attachedImages && Object.hasOwn(attachedImages, written)
+          ? written
+          : safeDecodeURIComponent(written);
+      const attached =
+        attachedImages && Object.hasOwn(attachedImages, name) ? attachedImages[name] : undefined;
+      if (attached === undefined) {
+        // Only the Markdown's own file holds its pictures; a missing one reads as its alt text.
+        img.replaceWith(
+          attachedImages === undefined
+            ? imageFallback(alt, resolve, "image", undefined, copyOf(img, alt))
+            : document.createTextNode(alt),
+        );
+        continue;
+      }
+      img.dataset.markdownCopy ??= copyOf(img, alt);
+      img.src = attached;
+      applyAuthoredSize(img);
+      img.decoding = "async";
+      showWhenDecoded(img, IMAGE_CLASS, resolve);
+      continue;
+    }
     const source = classifyMarkdownImageSource(raw, cwd);
     const kind = raw === null ? null : mediaKindFromPath(raw);
     if (raw !== null && kind === "audio") {

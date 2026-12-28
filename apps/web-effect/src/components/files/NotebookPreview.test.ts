@@ -155,3 +155,26 @@ it("shows a saved equation instead of IPython's object label, as apps/web (#6679
     "x**2",
   ]);
 });
+
+it("keeps the pictures pasted into a Markdown cell, as apps/web (#67053)", () => {
+  const notebook = readNotebook(
+    JSON.stringify({
+      nbformat: 4,
+      metadata: {},
+      cells: [
+        {
+          cell_type: "markdown",
+          source: ["![plot](attachment:plot.png)"],
+          attachments: {
+            "plot.png": { "image/png": ["iVBORw0KGgoAAAAN\n", "SUhEUgAAAAIAAAAB"] },
+            "damaged.png": { "image/png": "not base64" },
+            "large.png": { "image/png": "a".repeat(4 * 1024 * 1024 + 4) },
+          },
+        },
+      ],
+    }),
+  );
+  expect("cells" in notebook && notebook.cells[0]?.images).toEqual({
+    "plot.png": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+  });
+});
