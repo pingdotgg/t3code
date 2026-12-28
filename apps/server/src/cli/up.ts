@@ -29,7 +29,7 @@ import {
   disconnectCloud,
   headlessFlag,
   linkEnvironmentForConnect,
-  readAccountMismatch,
+  readAccountCheck,
   requireConnectAllowed,
   runCloudCommand,
   waitForReachability,
@@ -39,7 +39,7 @@ import {
   hostRequestFlags,
   requestHostEnrollment,
 } from "./connectRequest.ts";
-import { resolveHostCliCommand } from "./invocation.ts";
+import { resolveHostCliCommand, resolveHostCliHint } from "./invocation.ts";
 import * as CliService from "./service.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
 
@@ -65,8 +65,10 @@ interface Setup {
   readonly connect: boolean | null;
   /** T3 Connect revoked the link; `t3 connect` links again. */
   readonly connectRevoked: boolean;
-  /** Set when T3 Connect is on for a different account than the CLI sign-in. */
-  readonly accountMismatch: Effect.Success<ReturnType<typeof readAccountMismatch>>;
+  /** The CLI sign-in against the link's owner while T3 Connect is on. `mismatch` null: unknown. */
+  readonly account: Effect.Success<ReturnType<typeof readAccountCheck>>;
+  /** The command that explains the account, unless it is known to match. */
+  readonly accountCommand: string | null;
   /** This CLI asked for the link; an app-made one doesn't depend on the CLI sign-in. */
   readonly cliDesired: boolean;
   readonly lan: boolean;
@@ -88,11 +90,21 @@ export const connectEnabled = (link: {
   // The server starts no tunnel for a CLI publish-only link, even with an old tunnel config.
   !link.revoked && (link.cliDesired ? link.cliMode === "managed" : link.managedTunnel);
 
-const readConnectSetup = Effect.fn("cli.up.read_connect_setup")(function* () {
+const NO_ACCOUNT_CHECK = { linkedTo: null, token: null, mismatch: false } as const;
+
+const readConnectSetup = Effect.fn("cli.up.read_connect_setup")(function* (
+  baseDir: Option.Option<string>,
+) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const { hasCloudPublicConfig: cloudEnabled } = yield* UpConnectHooks;
   if (!cloudEnabled) {
-    return { connect: null, connectRevoked: false, accountMismatch: null, cliDesired: false };
+    return {
+      connect: null,
+      connectRevoked: false,
+      account: NO_ACCOUNT_CHECK,
+      accountCommand: null,
+      cliDesired: false,
+    };
   }
   const connectRevoked = Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED));
   const cliDesired = yield* CliState.readCliDesiredCloudLink;
@@ -102,20 +114,25 @@ const readConnectSetup = Effect.fn("cli.up.read_connect_setup")(function* () {
     managedTunnel: Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)),
     revoked: connectRevoked,
   });
-  const accountMismatch = connect
-    ? yield* readAccountMismatch().pipe(
+  const account = connect
+    ? yield* readAccountCheck().pipe(
         // An unreadable sign-in names no account to compare.
-        Effect.catchTags({ CloudCliCredentialReadError: () => Effect.succeed(null) }),
+        Effect.catchTags({
+          CloudCliCredentialReadError: () =>
+            Effect.succeed({ linkedTo: null, token: null, mismatch: null }),
+        }),
       )
-    : null;
-  return { connect, connectRevoked, accountMismatch, cliDesired };
+    : NO_ACCOUNT_CHECK;
+  const accountCommand =
+    account.mismatch === false ? null : yield* resolveHostCliHint("connect status", baseDir);
+  return { connect, connectRevoked, account, accountCommand, cliDesired };
 });
 
-const readSetup = Effect.fn("cli.up.read_setup")(function* () {
+const readSetup = Effect.fn("cli.up.read_setup")(function* (baseDirFlag: Option.Option<string>) {
   const { baseDir } = yield* ServerConfig.ServerConfig;
   // Together, because the service check runs a process and the link is a few small files.
   const [service, connectSetup] = yield* Effect.all(
-    [(yield* BootService.BootService).status, readConnectSetup()],
+    [(yield* BootService.BootService).status, readConnectSetup(baseDirFlag)],
     { concurrency: "unbounded" },
   );
   const { entries } = yield* CliService.readServiceEnv(baseDir);
@@ -185,7 +202,6 @@ const resolveHints = Effect.fn("cli.up.resolve_hints")(function* (baseDir: Optio
     up: yield* command("up"),
     upNoLan: yield* command("up", ["--no-lan"]),
     connect: yield* command("connect"),
-    connectStatus: yield* command("connect status"),
   };
 });
 type Hints = Effect.Success<ReturnType<typeof resolveHints>>;
@@ -215,9 +231,9 @@ const formatSetup = (setup: Setup, hints: Hints) => {
           [
             "T3 Connect",
             setup.connect
-              ? setup.accountMismatch
-                ? `on · linked to a different T3 account. Run \`${hints.connectStatus}\`.`
-                : "on · your T3 account"
+              ? setup.account.mismatch === false
+                ? "on · your T3 account"
+                : `on · ${setup.account.mismatch ? "linked to a different T3 account" : "account not confirmed"}. Run \`${setup.accountCommand}\`.`
               : setup.connectRevoked
                 ? `off · link revoked. Run \`${hints.connect}\`.`
                 : "off",
@@ -282,7 +298,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     onSome: (dir) => ["--base-dir", dir],
   });
   const hints = yield* resolveHints(flags.baseDir);
-  const before = yield* readSetup();
+  const before = yield* readSetup(flags.baseDir);
   // Before any question or write: install would refuse only after both.
   if (before.service.otherBaseDir !== undefined) {
     return yield* new BootService.BootServiceOtherBaseDirError({
@@ -333,8 +349,9 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     });
   }
   if (routes.connect && !current.connect) yield* requireConnectAllowed;
-  if (before.accountMismatch && before.cliDesired && Option.getOrElse(flags.connect, () => false)) {
-    return yield* yield* accountMismatchError(flags.baseDir, false, before.accountMismatch);
+  const { linkedTo, mismatch, token } = before.account;
+  if (mismatch === true && before.cliDesired && Option.getOrElse(flags.connect, () => false)) {
+    return yield* yield* accountMismatchError(flags.baseDir, false, linkedTo, token);
   }
   if (routes.lan && !current.lan) {
     const policy = yield* ManagedPolicy.ManagedPolicy;
@@ -506,7 +523,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   }
   if (started && routes.connect && !current.connect) yield* waitForReachability();
 
-  const after = yield* readSetup();
+  const after = yield* readSetup(flags.baseDir);
   yield* Console.log(
     // From what took effect: a failed service step can undo a choice.
     `\nThis machine\n${formatSetup(after, hints)}\n\n${formatNextSteps(
@@ -616,7 +633,7 @@ const setupJson = (setup: Setup) =>
           : {
               enabled: setup.connect,
               revoked: setup.connectRevoked,
-              accountMismatch: setup.accountMismatch !== null,
+              accountMismatch: setup.account.mismatch,
             },
       lan: {
         enabled: setup.lan,
@@ -646,7 +663,7 @@ export const statusCommand = Command.make("status", {
         quietLogs: flags.json,
       });
       // Only what readSetup reads: no database, unlike the T3 Connect commands.
-      const setup = yield* readSetup().pipe(
+      const setup = yield* readSetup(flags.baseDir).pipe(
         Effect.provide(
           Layer.merge(CliService.layer(config), ServerSecretStore.layer).pipe(
             Layer.provideMerge(ServerConfig.layer(config)),

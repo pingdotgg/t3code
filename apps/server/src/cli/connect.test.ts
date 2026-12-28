@@ -15,6 +15,8 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Option from "effect/Option";
 import * as TestConsole from "effect/testing/TestConsole";
 
@@ -76,6 +78,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       command: "unlink" | "status" | "link" = "unlink",
       secrets: Readonly<Record<string, string>> = {},
       flags: ReadonlyArray<string> = [],
+      env: Readonly<Record<string, string>> = {},
+      layerHttp: Layer.Layer<HttpClient.HttpClient> = FetchHttpClient.layer,
     ) =>
       Effect.gen(function* () {
         const requests: Array<string> = [];
@@ -157,9 +161,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
             Layer.fresh(TestConsole.layer),
-            FetchHttpClient.layer,
+            layerHttp,
           ),
         ),
       );
@@ -312,6 +316,73 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           assert.isFalse(publishing.desired);
           assert.isFalse(publishing.publishing);
           assert.include(String(publishing.exit.cause), "--publish-only");
+        }),
+    );
+
+    it.effect(
+      "treats a sign-in that names no account as unknown and confirms it before linking",
+      () =>
+        Effect.gen(function* () {
+          const secrets = {
+            [CLOUD_LINKED_USER_ID]: "user_old",
+            "cloud-cli-oauth-token": JSON.stringify({
+              accessToken: "oat_opaque",
+              refreshToken: "refresh-token",
+              expiresAtEpochMs: (yield* Clock.currentTimeMillis) + 3_600_000,
+              identity: "new@example.test",
+            }),
+          };
+          const status = yield* runConnect(deadPid, "status", secrets, ["--json"]);
+          assert.isNull(JSON.parse(status.printed).accountMismatch);
+
+          const linkAs = (sub: string) =>
+            runConnect(
+              deadPid,
+              "link",
+              secrets,
+              ["--publish-only", "--headless"],
+              {
+                T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
+                T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth-client",
+              },
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) =>
+                  Effect.succeed(
+                    HttpClientResponse.fromWeb(
+                      request,
+                      Response.json(
+                        request.url.endsWith("/oauth/device_authorization")
+                          ? {
+                              device_code: "device-code",
+                              user_code: "BCDF-GHJK",
+                              verification_uri: "https://accounts.example.test/device",
+                              expires_in: 600,
+                              interval: 0,
+                            }
+                          : {
+                              access_token: "oat_fresh",
+                              refresh_token: "refresh-token-2",
+                              id_token: makeAccessToken(sub),
+                              expires_in: 3600,
+                              token_type: "bearer",
+                            },
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+
+          const other = yield* linkAs("user_new");
+          if (!Exit.isFailure(other.exit)) return assert.fail("Expected connect link to fail");
+          assert.include(String(other.exit.cause), "you are signed in as user_new");
+          assert.isFalse(other.desired);
+          assert.isFalse(other.publishing);
+
+          const same = yield* linkAs("user_old");
+          assert.isTrue(Exit.isSuccess(same.exit));
+          assert.isTrue(same.desired);
         }),
     );
   },
