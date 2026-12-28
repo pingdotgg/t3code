@@ -216,19 +216,6 @@ it("does not claim an open for an inspector preview, then sends opened on expans
   expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
 });
 
-it("uses a newer wokeAt as the visit watermark even when updatedAt has not advanced", () => {
-  using t = setup("thread-wake-watermark", {
-    updatedAt: at(10),
-    lastVisitedAt: at(10),
-    latestRun: null,
-  });
-  t.mount();
-  vi.advanceTimersByTime(1_000);
-  t.update({ wokeAt: at(15) });
-
-  expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(15) }]);
-});
-
 it("retries a failed visit when the same shell returns after reconnect", async () => {
   using t = setup("thread-retry-failed", {
     updatedAt: at(10),

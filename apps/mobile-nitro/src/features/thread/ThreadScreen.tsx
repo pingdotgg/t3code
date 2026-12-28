@@ -102,7 +102,6 @@ import {
 
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { useAppActive, useIsFocused } from "../../lib/screenState.ts";
-import { mountThreadViewingFlag } from "../../lib/screenState.logic.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import {
   SplitInspector,
@@ -508,11 +507,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const [threadVisitTracker] = useState(() => createNitroThreadVisitTracker(viewingAtom));
   useLayoutEffect(() => {
     // Mount before the write: an unmounted node is removed on a later task.
-    return mountThreadViewingFlag(
-      appAtomRegistry,
-      viewingAtom,
-      focused && active && inspectorPreview === undefined,
-    );
+    const release = appAtomRegistry.mount(viewingAtom);
+    appAtomRegistry.set(viewingAtom, focused && active && inspectorPreview === undefined);
+    return release;
   }, [focused, active, inspectorPreview, viewingAtom]);
   useAtomMount(
     inspectorPreview === undefined ? threadVisitTracker(threadRef) : threadVisitTracker(null),

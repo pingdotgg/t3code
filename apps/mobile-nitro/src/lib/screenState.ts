@@ -3,7 +3,6 @@ import { useNavigation } from "nitro-ui-navigation";
 
 import { useOptionalSplitView, useSplitRole } from "../navigation/splitView.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
-import { isAppActive } from "./screenState.logic.ts";
 
 /**
  * Whether the screen is focused or visibly active as a sidebar beside a detail column in an
@@ -47,5 +46,5 @@ export function useAppForeground(): boolean {
 
 /** Whether the app is active and able to present the screen to the user. */
 export function useAppActive(): boolean {
-  return useSyncExternalStore(onAppStateChange, () => isAppActive(currentAppState()));
+  return useSyncExternalStore(onAppStateChange, () => currentAppState() === "active");
 }
