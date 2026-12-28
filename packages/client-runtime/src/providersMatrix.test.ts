@@ -211,4 +211,34 @@ describe("provider accounts across environments", () => {
     expect(visit(unread)).toEqual(["mac"]);
     expect(visit(mac)).toBeNull();
   });
+
+  it("tells a local ACP command from a registry agent or built-in provider with its name", () => {
+    const base = environment("mac", [{ auth: maya }]);
+    const acp = (displayName: string, config: object) => ({
+      driver: "acpRegistry",
+      enabled: true,
+      displayName,
+      config,
+    });
+    const mac = {
+      ...base,
+      config: {
+        ...base.config,
+        settings: {
+          ...base.config!.settings,
+          providerInstances: {
+            ...base.config!.settings.providerInstances,
+            acp_local: acp("Cline", { source: "local", commandPath: "cline" }),
+            acp_registry: acp("Cline", { agentId: "cline" }),
+            acp_claude: acp("Claude", { source: "local", commandPath: "claude-acp" }),
+          },
+        },
+      },
+    } as unknown as ProvidersEnvironment;
+    const shown = buildProviderRows([mac], [], null).map(({ name, detail }) =>
+      [name, detail].filter(Boolean).join(" | "),
+    );
+    expect(shown.filter((text) => text === "Cline").length).toBeLessThan(2);
+    expect(shown.filter((text) => text === "Claude").length).toBeLessThan(2);
+  });
 });
