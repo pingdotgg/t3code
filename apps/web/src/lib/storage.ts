@@ -161,7 +161,8 @@ export function createTabMergedStorage(options?: {
   let lastWrite: { text: string; value: StorageValue<SavedFields> } | null = null;
   /** Stored text without entries from other tabs. While it is still stored there is nothing to merge. */
   let ownText: string | null = null;
-  const claimed = new Map<string, string | undefined>();
+  /** Claimed keys by the record field they were claimed for; `undefined` holds those for every field. */
+  const claimed = new Map<string | undefined, Set<string>>();
 
   const readStored = (text: unknown) => {
     if (text === lastWrite?.text) return lastWrite?.value;
@@ -196,7 +197,7 @@ export function createTabMergedStorage(options?: {
         if (stored && merges) {
           for (const [field, local] of Object.entries(value.state)) {
             if (typeof local === "string") {
-              if (!claimed.has(field)) state[field] = stored.state[field] ?? local;
+              if (!claimed.get(undefined)?.has(field)) state[field] = stored.state[field] ?? local;
               continue;
             }
             const entries = mergeTabRecord(
@@ -204,10 +205,11 @@ export function createTabMergedStorage(options?: {
               local,
               recordOf(baseline?.state[field]),
             );
-            for (const [key, recordField] of claimed) {
-              if (recordField !== undefined && recordField !== field) continue;
-              if (key in local) entries[key] = local[key];
-              else delete entries[key];
+            for (const keys of [claimed.get(undefined), claimed.get(field)]) {
+              for (const key of keys ?? []) {
+                if (key in local) entries[key] = local[key];
+                else delete entries[key];
+              }
             }
             state[field] = entries;
           }
@@ -246,6 +248,10 @@ export function createTabMergedStorage(options?: {
         storage().removeItem(name);
       } catch {}
     },
-    claim: (key, recordField) => void claimed.set(key, recordField),
+    claim: (key, recordField) => {
+      const keys = claimed.get(recordField);
+      if (keys) keys.add(key);
+      else claimed.set(recordField, new Set([key]));
+    },
   };
 }
