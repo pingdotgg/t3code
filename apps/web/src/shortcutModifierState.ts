@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { useOwnerWindow } from "./lib/ownerWindow";
 import { isEditableFocused } from "./lib/editableFocus";
 
 interface ShortcutModifierState {
@@ -27,7 +28,7 @@ function areShortcutModifierStatesEqual(
   );
 }
 
-function createShortcutModifierStore(ignoreEditable: boolean) {
+function createShortcutModifierStore(ignoreEditable: boolean, view: Window = globalThis.window) {
   let state = EMPTY_SHORTCUT_MODIFIER_STATE;
   const listeners = new Set<() => void>();
   let stopTracking: (() => void) | null = null;
@@ -37,8 +38,8 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
     if (areShortcutModifierStatesEqual(state, next)) return;
     if (ignoreEditable && next.shiftKey !== state.shiftKey) {
       if (next.shiftKey) {
-        window.addEventListener("pointermove", onPointer, true);
-        window.addEventListener("pointerdown", onPointer, true);
+        view.addEventListener("pointermove", onPointer, true);
+        view.addEventListener("pointerdown", onPointer, true);
       } else {
         stopTrackingPointer();
       }
@@ -56,8 +57,8 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
     if (!event.shiftKey) syncModifiers(event, null);
   };
   const stopTrackingPointer = () => {
-    window.removeEventListener("pointermove", onPointer, true);
-    window.removeEventListener("pointerdown", onPointer, true);
+    view.removeEventListener("pointermove", onPointer, true);
+    view.removeEventListener("pointerdown", onPointer, true);
   };
   const onKeyboardEvent = (event: KeyboardEvent) => {
     const modifier = normalizeModifierKey(event.key);
@@ -88,17 +89,17 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
     if (ignoreEditable && isEditableFocused(event.target)) onResetEvent();
   };
   const startTracking = () => {
-    window.addEventListener("focusin", onFocus);
-    window.addEventListener("keydown", onKeyboardEvent, true);
-    window.addEventListener("keyup", onKeyboardEvent, true);
-    window.addEventListener("paste", onResetEvent, true);
-    window.addEventListener("blur", onResetEvent);
+    view.addEventListener("focusin", onFocus);
+    view.addEventListener("keydown", onKeyboardEvent, true);
+    view.addEventListener("keyup", onKeyboardEvent, true);
+    view.addEventListener("paste", onResetEvent, true);
+    view.addEventListener("blur", onResetEvent);
     return () => {
-      window.removeEventListener("focusin", onFocus);
-      window.removeEventListener("keydown", onKeyboardEvent, true);
-      window.removeEventListener("keyup", onKeyboardEvent, true);
-      window.removeEventListener("paste", onResetEvent, true);
-      window.removeEventListener("blur", onResetEvent);
+      view.removeEventListener("focusin", onFocus);
+      view.removeEventListener("keydown", onKeyboardEvent, true);
+      view.removeEventListener("keyup", onKeyboardEvent, true);
+      view.removeEventListener("paste", onResetEvent, true);
+      view.removeEventListener("blur", onResetEvent);
       stopTrackingPointer();
       heldModifierCodes.clear();
       state = EMPTY_SHORTCUT_MODIFIER_STATE;
@@ -123,6 +124,23 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
 /** Shared by every subscriber; read it from a snapshot to re-render only when a derived value changes. */
 export const shortcutModifierStore = createShortcutModifierStore(false);
 const editableIgnoringShortcutModifierStore = createShortcutModifierStore(true);
+
+const popoutStores = new WeakMap<Window, typeof shortcutModifierStore>();
+
+function modifierStoreFor(view: Window) {
+  if (view === window) return shortcutModifierStore;
+  let store = popoutStores.get(view);
+  if (!store) {
+    store = createShortcutModifierStore(false, view);
+    popoutStores.set(view, store);
+  }
+  return store;
+}
+
+export function useShiftHeld(enabled: boolean) {
+  const store = modifierStoreFor(useOwnerWindow());
+  return useSyncExternalStore(store.subscribe, () => enabled && store.getSnapshot().shiftKey);
+}
 
 export function useShortcutModifierState(ignoreEditable = false): ShortcutModifierState {
   const store = ignoreEditable ? editableIgnoringShortcutModifierStore : shortcutModifierStore;

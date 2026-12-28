@@ -1,8 +1,12 @@
-import { EVENT_CODE_SHORTCUT_KEYS, shiftedBracketKey } from "../keybindingMatching.ts";
+import {
+  EVENT_CODE_SHORTCUT_KEYS,
+  normalizeEventKey,
+  shiftedBracketKey,
+} from "../keybindingMatching.ts";
 import { KEY_DOWN_METHOD, SHORTCUTS_METHOD } from "./protocol.ts";
 
 function candidateKeys(event) {
-  const key = event.key.toLowerCase();
+  const key = normalizeEventKey(event.key);
   if (/^[a-z]$/.test(key)) return [key];
   const code = event.code || "";
   const keys = [key];

@@ -36,7 +36,10 @@ export function isRunFoldLoadFailed(
 export interface RunFoldExpansionController {
   readonly getState: () => RunFoldExpansionState;
   readonly toggle: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
-  /** Applies client-runtime's fold rules for the pass presenting them, so it notifies nobody. */
+  /**
+   * Applies client-runtime's fold rules for the pass presenting them, so it notifies only when a
+   * closed fold drops its load failure.
+   */
   readonly updateFolds: (update: (folds: RunFolds) => RunFolds) => RunFolds;
   readonly syncPresentedFolds: (presented: ReadonlyArray<ThreadFeedEntry>) => void;
   readonly activate: () => void;
@@ -56,6 +59,18 @@ export function createRunFoldExpansionController(input: {
   const setState = (next: RunFoldExpansionState) => {
     state = next;
     input.onStateChange(state);
+  };
+
+  /** Drops the load records of folds that just closed, so opening one again loads its work again. */
+  const withFolds = (runFolds: RunFolds): RunFoldExpansionState => {
+    const failedAnchorsByRun = new Map(state.failedAnchorsByRun);
+    for (const runId of state.runFolds.expandedRunIds) {
+      if (runFolds.expandedRunIds.has(runId)) continue;
+      failedAnchorsByRun.delete(runId);
+      inFlight.delete(runId);
+      attemptedByRun.delete(runId);
+    }
+    return { runFolds, failedAnchorsByRun };
   };
 
   const loadAnchors = (runId: RunId, anchors: ReadonlyArray<string>, force: boolean) => {
@@ -101,11 +116,7 @@ export function createRunFoldExpansionController(input: {
           loadAnchors(runId, anchors, true);
           return;
         }
-        const failedAnchorsByRun = new Map(state.failedAnchorsByRun);
-        failedAnchorsByRun.delete(runId);
-        inFlight.delete(runId);
-        attemptedByRun.delete(runId);
-        setState({ runFolds: toggleRunFold(state.runFolds, runId), failedAnchorsByRun });
+        setState(withFolds(toggleRunFold(state.runFolds, runId)));
         return;
       }
       const failedAnchorsByRun = new Map(state.failedAnchorsByRun);
@@ -117,7 +128,11 @@ export function createRunFoldExpansionController(input: {
     },
     updateFolds: (update) => {
       const runFolds = update(state.runFolds);
-      if (runFolds !== state.runFolds) state = { ...state, runFolds };
+      if (runFolds !== state.runFolds) {
+        const next = withFolds(runFolds);
+        if (next.failedAnchorsByRun.size < state.failedAnchorsByRun.size) setState(next);
+        else state = next;
+      }
       return runFolds;
     },
     syncPresentedFolds: (presented) => {

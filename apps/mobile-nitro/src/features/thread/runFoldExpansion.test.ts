@@ -1,3 +1,4 @@
+import { runFoldsAfterLatestTurnChange } from "@t3tools/client-runtime/work-log/run-folds";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -250,6 +251,49 @@ describe("runFoldExpansion", () => {
     pending[1]!(false);
     await drainPromises();
     expect([...controller.getState().failedAnchorsByRun.keys()]).toEqual([runId]);
+    controller.dispose();
+  });
+
+  it("loads a fold's work again when the timeline reopens a fold it closed", async () => {
+    const runId = RunId.make("run-stopped");
+    const readerRunId = RunId.make("run-reader");
+    const requested: string[] = [];
+    const controller = createRunFoldExpansionController({
+      loadAnchor: async (workAnchorId) => {
+        requested.push(workAnchorId);
+        return false;
+      },
+      onStateChange: () => {},
+    });
+    const latestTurnChanged = (
+      previous: Parameters<typeof runFoldsAfterLatestTurnChange>[1],
+      latest: Parameters<typeof runFoldsAfterLatestTurnChange>[2],
+    ) =>
+      controller.updateFolds((folds) =>
+        runFoldsAfterLatestTurnChange(folds, previous, latest, {
+          followsEnd: true,
+          endedRunFoldIds: (id) => [id],
+        }),
+      );
+    const running = { runId, status: "running" } as const;
+    const stopped = { runId, status: "interrupted" } as const;
+    const fold = makeFoldEntry(runId, { expanded: true, deferredWorkItemIds: ["anchor"] });
+
+    controller.toggle(readerRunId);
+    latestTurnChanged(running, stopped);
+    expect([...controller.getState().runFolds.expandedRunIds]).toEqual([readerRunId, runId]);
+    controller.syncPresentedFolds([fold]);
+    await drainPromises();
+    expect(isRunFoldLoadFailed(fold, controller.getState().failedAnchorsByRun)).toBe(true);
+
+    // Only the fold the timeline opened closes, and its failed load goes with it.
+    latestTurnChanged(stopped, { runId: RunId.make("run-next"), status: "running" });
+    expect([...controller.getState().runFolds.expandedRunIds]).toEqual([readerRunId]);
+    expect(controller.getState().failedAnchorsByRun.size).toBe(0);
+
+    latestTurnChanged(running, stopped);
+    controller.syncPresentedFolds([fold]);
+    expect(requested).toEqual(["anchor", "anchor"]);
     controller.dispose();
   });
 });

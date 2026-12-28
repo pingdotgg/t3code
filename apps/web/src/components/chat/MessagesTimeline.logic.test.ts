@@ -29,6 +29,7 @@ import {
   withStreamedText,
 } from "../../test-fixtures";
 import type { TurnDiffSummary } from "../../types";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 import {
   computeStableMessagesTimelineRows,
@@ -36,6 +37,7 @@ import {
   liveAnswerPreview,
   deriveMessagesTimelineRowsWithState,
   type MessagesTimelineRow,
+  timelineRunFoldIds,
   workEntryDisplayLabel,
   workEntryIsVisibleInGroup,
 } from "./MessagesTimeline.logic";
@@ -3134,8 +3136,9 @@ it.each([false, true])(
         streaming: false,
       },
     });
-    const present = (intervening: TimelineEntry[] = []) =>
+    const present = (intervening: TimelineEntry[] = [], foldBackgroundUpdates = false) =>
       deriveMessagesTimelineRows({
+        foldBackgroundUpdates,
         timelineEntries: [
           work("launch-tools", "initial", 1),
           ...["wake-a", "wake-b"].map((subagentId) => ({
@@ -3193,10 +3196,101 @@ it.each([false, true])(
       expect(separated).toContain("unrelated");
       expect(separated).toContain("summary");
     }
+
+    const watch = [work("watch", "watch", 28, "monitor"), answer("watch-update", "watch", 29)];
+    expect(present(watch).map((row) => row.id)).toEqual(
+      expect.arrayContaining(["watch", "watch-update"]),
+    );
+    // With the Labs toggle on, pull request updates join too, and only replaced ones fold.
+    const folded = present(watch, true).map((row) => row.id);
+    expect(folded.filter((id) => id.startsWith("turn-fold:"))).toEqual(["turn-fold:initial"]);
+    expect(folded).toContain("launched");
+    expect(folded).toContain(isWorking ? "watch-update" : "summary");
+    for (const hidden of ["ack-a", "watch", ...(isWorking ? [] : ["watch-update"])]) {
+      expect(folded).not.toContain(hidden);
+    }
   },
 );
 
-it("keeps a long answer visible when a delegated task wakes the thread after it", () => {
+it("finds an ended run's folds in turns above its own prompt", () => {
+  const createdAt = "2026-01-01T00:00:00Z";
+  const ended = RunId.make("ended");
+  const message = (id: string, run: string, role: "user" | "assistant"): TimelineEntry => ({
+    kind: "message",
+    id,
+    createdAt,
+    message: {
+      id: MessageId.make(id),
+      role,
+      text: id,
+      runId: RunId.make(run),
+      createdAt,
+      updatedAt: createdAt,
+      streaming: false,
+    },
+  });
+  const work = (id: string, run: string, item?: object): TimelineEntry => ({
+    kind: "work",
+    id,
+    createdAt,
+    entry: {
+      id,
+      runId: RunId.make(run),
+      createdAt,
+      label: id,
+      tone: "info",
+      ...(item ? { itemType: "notification" as const, projectedItem: { item } as never } : {}),
+    },
+  });
+  const resumedSubagent: TimelineEntry = {
+    kind: "event",
+    id: "resumed",
+    createdAt,
+    projectedItem: {
+      item: { type: "subagent", runId: ended, subagentId: "review", status: "completed" },
+    } as never,
+  };
+  const monitorNotice = work("notice", "ended", {
+    type: "notification",
+    source: { kind: "monitor" },
+    outcome: "updated",
+  });
+  const foldIds = (above: TimelineEntry, foldBackgroundUpdates: boolean) =>
+    timelineRunFoldIds(
+      {
+        timelineEntries: [
+          message("first-prompt", "first", "user"),
+          work("first-work", "first"),
+          ...(above === resumedSubagent ? [above] : []),
+          message("first-answer", "first", "assistant"),
+          ...(above === resumedSubagent ? [] : [above]),
+          message("prompt", "ended", "user"),
+          work("ended-work", "ended"),
+          message("answer", "ended", "assistant"),
+        ],
+        latestRun: {
+          runId: ended,
+          status: "completed",
+          startedAt: createdAt,
+          completedAt: createdAt,
+        },
+        isWorking: false,
+        toolCallVisibility: "showAll",
+        foldBackgroundUpdates,
+      },
+      ended,
+      mSource,
+    );
+
+  expect(foldIds(resumedSubagent, false)).toEqual(["first", "ended"]);
+  // The Labs toggle folds the whole run into the turn above it.
+  expect(foldIds(monitorNotice, true)).toEqual(["first"]);
+});
+
+it.each([
+  ["before", 2],
+  ["after", 10],
+])("keeps a long answer visible when a delegated task's row lands %s it", (_, childSecond) => {
   const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
   const work = (id: string, run: string, second: number, wake = false): TimelineEntry => ({
     kind: "work",
@@ -3236,23 +3330,25 @@ it("keeps a long answer visible when a delegated task wakes the thread after it"
       streaming: false,
     },
   });
+  const child: TimelineEntry = {
+    kind: "event",
+    id: "child-review",
+    createdAt: time(childSecond),
+    projectedItem: {
+      item: { type: "subagent", runId: "initial", subagentId: "review", status: "completed" },
+    } as never,
+  };
   const ids = deriveMessagesTimelineRows({
     timelineEntries: [
       work("delegate", "initial", 1),
-      {
-        kind: "event",
-        id: "child-review",
-        createdAt: time(2),
-        projectedItem: {
-          item: { type: "subagent", runId: "initial", subagentId: "review", status: "completed" },
-        } as never,
-      },
+      ...(childSecond < 5 ? [child] : []),
       answer(
         "summary",
         "initial",
         5,
         "### What changes for US tenants\n\n- Calling hours now have a default window.\n- Launches refuse to start without a valid timezone.\n- Sports drops the old regional copy.",
       ),
+      ...(childSecond > 5 ? [child] : []),
       work("review", "wake", 20, true),
       work("check-size", "wake", 21),
       work("read-logs", "wake", 22),
