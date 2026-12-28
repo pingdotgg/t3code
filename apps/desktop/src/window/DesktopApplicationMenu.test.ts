@@ -70,6 +70,7 @@ interface MenuServices {
 const layerElectronDialog = ({ showMessageBox }: MenuServices) =>
   Layer.succeed(ElectronDialog.ElectronDialog, {
     pickFolder: () => Effect.succeedNone,
+    pickFolders: () => Effect.succeed([]),
     pickFiles: () => Effect.succeed([]),
     showMessageBox: (options) =>
       (showMessageBox?.(options) ?? Effect.succeed(options.cancelId ?? 0)).pipe(

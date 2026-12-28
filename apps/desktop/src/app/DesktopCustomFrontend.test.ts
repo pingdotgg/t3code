@@ -51,6 +51,7 @@ describe("DesktopCustomFrontend", () => {
             DesktopAppSettings.layerTest(),
             Layer.succeed(ElectronDialog.ElectronDialog, {
               pickFolder: () => unused,
+              pickFolders: () => unused,
               pickFiles: () => unused,
               showMessageBox: () => unused,
               showMessageBoxSync: () => unused,
