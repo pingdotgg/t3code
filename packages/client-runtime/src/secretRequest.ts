@@ -17,11 +17,16 @@ import {
   markdownLinkExclusionRanges,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
-import { textDirection, type TextDirection } from "@t3tools/shared/textDirection";
+import {
+  hasRightToLeftLetter,
+  textDirection,
+  type TextDirection,
+} from "@t3tools/shared/textDirection";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import { parseInlineMarkdownPieces, type RichTextMark } from "./composerEditor/richText.ts";
 
 export type SecretRequestItem = Extract<
   OrchestrationV2TurnItem,
@@ -147,7 +152,8 @@ function reasonLinks(reason: string) {
       }
     }
     const end = start + (bare === undefined ? match[0].length : link.length);
-    return { start, end, href: secretRequestPageUrl(link)?.href ?? link, target };
+    const ticks = ticked === undefined ? 0 : 1;
+    return { start, end, href: secretRequestPageUrl(link)?.href ?? link, target, ticks };
   });
 }
 
@@ -170,8 +176,8 @@ export function secretRequestReasonParts(item: Pick<SecretRequestItem, "url" | "
   if (link === null) return { before: reason, link, after: "" };
   const span = links.find(({ href, end }) => href === link.href && !reason.startsWith("](", end));
   if (span === undefined) return { before: reason === "" ? "" : reason + " ", link, after: "" };
-  const after = reason.slice(span.end);
-  const before = reason.slice(0, span.start);
+  const after = reason.slice(span.end - span.ticks);
+  const before = reason.slice(0, span.start + span.ticks);
   if (span.target !== undefined) {
     const open = before.lastIndexOf("[");
     if (open !== -1) {
@@ -185,6 +191,93 @@ export function secretRequestReasonParts(item: Pick<SecretRequestItem, "url" | "
     }
   }
   return { before, link, after };
+}
+
+type ReasonParts = ReturnType<typeof secretRequestReasonParts>;
+
+interface SecretRequestReasonSpan {
+  /** Offset in the parsed text; unique, so it can key the rendered span. */
+  readonly start: number;
+  readonly text: string;
+  readonly marks: readonly RichTextMark[];
+  readonly link: ReasonParts["link"];
+}
+
+/** Mobile keeps the URL in the text and opens it separately. Web embeds only the validated host. */
+export function secretRequestReasonSpans(reason: string | ReasonParts) {
+  const { before, link, after } =
+    typeof reason === "string" ? { before: reason, link: null, after: "" } : reason;
+  // Parse across the host as one object so **Open https://example.org** closes its emphasis.
+  const text = before + (link ? "\uFFFC" : "") + after;
+  const at = before.length;
+  const spans: SecretRequestReasonSpan[] = [];
+  // Most reasons have no markup, so they skip the URL scan and the parse.
+  if (!/[*_`]/.test(text)) {
+    if (before) spans.push({ start: 0, text: before, marks: [], link: null });
+    if (link) spans.push({ start: at, text: link.host, marks: [], link });
+    if (after) spans.push({ start: at + 1, text: after, marks: [], link: null });
+    return spans;
+  }
+  // A URL still shown as text may itself contain Markdown delimiters. Mask its UTF-16
+  // units for parsing only, then take the visible text from the original offsets.
+  // Keep strikethrough literal so no part of a secret instruction is obscured.
+  const source = text.replaceAll("~", "\uFFFC").split("");
+  for (const { start, end, ticks } of reasonLinks(text)) {
+    source.fill("\uFFFC", start + ticks, end - ticks);
+  }
+  for (const { start, end, marks } of parseInlineMarkdownPieces(source.join(""))) {
+    if (link !== null && start <= at && at < end) {
+      if (start < at) spans.push({ start, text: text.slice(start, at), marks, link: null });
+      spans.push({ start: at, text: link.host, marks, link });
+      if (at + 1 < end)
+        spans.push({ start: at + 1, text: text.slice(at + 1, end), marks, link: null });
+    } else {
+      spans.push({ start, text: text.slice(start, end), marks, link: null });
+    }
+  }
+  return spans;
+}
+
+// Chinese and Japanese wrap between characters, not at spaces.
+const WRAPS_BEFORE = /^[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]/u;
+const WORD_START = /(?<=\s)(?=\S)|(?=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])/u;
+
+/**
+ * The reason as lines of words of spans, for a renderer that cannot style part of a label and
+ * lays out each word itself. A line in one style stays whole, so its label wraps it.
+ * Plain text when one label can show it all: a reason without styles, or one with right-to-left
+ * text, whose words only the platform's own text layout puts in reading order.
+ */
+export function secretRequestReasonLines(reason: string) {
+  const reasonSpans = secretRequestReasonSpans(reason);
+  if (reasonSpans.every((span) => span.marks.length === 0) || hasRightToLeftLetter(reason)) {
+    return reasonSpans.map((span) => span.text).join("");
+  }
+  const lines: { start: number; spans: SecretRequestReasonSpan[] }[] = [{ start: 0, spans: [] }];
+  for (const span of reasonSpans) {
+    let start = span.start;
+    for (const [index, text] of span.text.split("\n").entries()) {
+      if (index > 0) lines.push({ start, spans: [] });
+      if (text !== "") lines.at(-1)!.spans.push({ ...span, start, text });
+      start += text.length + 1;
+    }
+  }
+  return lines.map(({ start: lineStart, spans }) => {
+    if (spans.length < 2) return { start: lineStart, words: [spans] };
+    const words: SecretRequestReasonSpan[][] = [];
+    let previous = " ";
+    for (const span of spans) {
+      let start = span.start;
+      for (const text of span.text.split(WORD_START)) {
+        const piece = { ...span, start, text };
+        if (/\s$/.test(previous) || WRAPS_BEFORE.test(text)) words.push([piece]);
+        else words.at(-1)!.push(piece);
+        previous = text;
+        start += text.length;
+      }
+    }
+    return { start: lineStart, words };
+  });
 }
 
 export type SecretRequestDisplay =

@@ -17,6 +17,7 @@ import {
   secretRequestLink,
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
+  secretRequestReasonLines,
   secretRequestReference,
   configuredSecretSources,
   type SecretRequestItem,
@@ -51,6 +52,7 @@ import { msg } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
+import monoFont from "../../assets/fonts/MesloLGS-NF-Regular.ttf";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -231,6 +233,7 @@ function PendingSecretRequest(props: {
   const privacyLabel = secretRequestPrivacyLabel(item, m);
   const privacyNote = secretRequestPrivacyNote(item, m);
   const link = secretRequestLink(item);
+  const reason = secretRequestReasonLines(item.reason.replaceAll("\r\n", "\n"));
   const alertTitle = withTextDirectionMark(item.label);
 
   const send = async (reply: SecretRequestReply) => {
@@ -326,7 +329,44 @@ function PendingSecretRequest(props: {
 
   return (
     <Card>
-      <RequestTitle title={item.label} detail={item.reason} singleLine />
+      <View layout={{ gap: 4 }}>
+        <RequestTitle
+          title={item.label}
+          detail={typeof reason === "string" ? reason : undefined}
+          singleLine
+        />
+        {typeof reason !== "string" ? (
+          <View>
+            {reason.map(({ start: line, words }) => (
+              <View key={line} layout={{ flexDirection: "row", flexWrap: "wrap", minHeight: 20 }}>
+                {words.map((word) => (
+                  <View key={word[0]?.start} layout={{ flexDirection: "row", flexWrap: "wrap" }}>
+                    {word.map(({ start, text, marks }) => (
+                      <Text
+                        key={start}
+                        fontSize={14}
+                        lineHeight={20}
+                        // Nitro labels have no italic, so medium weight carries that emphasis.
+                        fontWeight={
+                          marks.includes("bold")
+                            ? "bold"
+                            : marks.includes("italic")
+                              ? "medium"
+                              : "regular"
+                        }
+                        font={marks.includes("code") ? monoFont : undefined}
+                        color={marks.includes("code") ? theme.foreground : theme.muted}
+                      >
+                        {text}
+                      </Text>
+                    ))}
+                  </View>
+                ))}
+              </View>
+            ))}
+          </View>
+        ) : null}
+      </View>
       {link !== null ? (
         <View layout={{ gap: 6 }}>
           <Button
