@@ -468,6 +468,7 @@ export default function FileBrowserPanel({
   const manuallyOpenedPathsRef = useRef(new Set<string>());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the Pierre tree model to load directories as they are expanded
   useEffect(() => {
+    const controller = new AbortController();
     const currentPaths = new Set(directoryPaths);
     for (const path of expandedPathsRef.current) {
       if (!currentPaths.has(path)) expandedPathsRef.current.delete(path);
@@ -496,7 +497,9 @@ export default function FileBrowserPanel({
       if (!childItem || !("expand" in childItem)) return;
       openingPathsRef.current.delete(path);
       if (childItem.isExpanded()) return;
-      openingPathsRef.current.set(treePath(child), remaining - 1);
+      const childPath = treePath(child);
+      openingPathsRef.current.set(childPath, remaining - 1);
+      if (model.isSearchOpen()) manuallyOpenedPathsRef.current.add(childPath.replace(/\/$/, ""));
       childItem.expand();
     };
     // Restoring calls item.expand(), which notifies subscribers synchronously.
@@ -505,11 +508,11 @@ export default function FileBrowserPanel({
       if (searchOpen && manuallyOpenedPathsRef.current.size === 0) return;
       let changed = false;
       for (const path of directoryPaths) {
-        if (searchOpen && !manuallyOpenedPathsRef.current.has(path.replace(/\/$/, ""))) continue;
+        const directoryPath = path.replace(/\/$/, "");
+        if (searchOpen && !manuallyOpenedPathsRef.current.has(directoryPath)) continue;
         const item = model.getItem(path);
         if (searchOpen && (!item || !("isExpanded" in item) || !item.isExpanded())) {
-          manuallyOpenedPathsRef.current.delete(path.replace(/\/$/, ""));
-          continue;
+          manuallyOpenedPathsRef.current.delete(directoryPath);
         }
         const restored = item?.isDirectory() && pendingExpandedPaths.delete(path);
         if (restored && item && "expand" in item) item.expand();
@@ -520,8 +523,16 @@ export default function FileBrowserPanel({
             if (!restored && !openingPathsRef.current.has(path)) {
               openingPathsRef.current.set(path, MAX_FOLDERS_OPENED_WITH_PARENT);
             }
-            void load(path.replace(/\/$/, ""));
-            manuallyOpenedPathsRef.current.delete(path.replace(/\/$/, ""));
+            if (searchOpen && directoryPath.includes("/")) {
+              void loadFileAncestors(directoryPath, load, { signal: controller.signal }).then(
+                () => {
+                  if (!controller.signal.aborted) void load(directoryPath);
+                },
+              );
+            } else {
+              void load(directoryPath);
+            }
+            manuallyOpenedPathsRef.current.delete(directoryPath);
           }
           openOnlyChild(path);
         } else {
@@ -538,7 +549,11 @@ export default function FileBrowserPanel({
       }
     });
     loadExpanded();
-    return model.subscribe(loadExpanded);
+    const unsubscribe = model.subscribe(loadExpanded);
+    return () => {
+      controller.abort();
+      unsubscribe();
+    };
   }, [directoryEntries, directoryPaths, expansionRoot, load, model, pendingExpandedPaths]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes ignored-file status into the imperative Pierre tree model
   useEffect(() => {
@@ -586,6 +601,29 @@ export default function FileBrowserPanel({
     },
     resourceKey: `files:${environmentId}:${cwd}`,
   });
+
+  const trackManuallyOpenedDirectory = (path: string, togglesExpansion: boolean) => {
+    const directoryPath = path.replace(/\/$/, "");
+    const treePath = `${directoryPath}/`;
+    const item = model.getItem(treePath);
+    const isExpanded =
+      item !== null &&
+      typeof item === "object" &&
+      "isExpanded" in item &&
+      typeof item.isExpanded === "function" &&
+      item.isExpanded();
+    if (model.isSearchOpen() && togglesExpansion && isExpanded) {
+      manuallyOpenedPathsRef.current.delete(directoryPath);
+      if (expandedPathsRef.current.delete(treePath)) {
+        writeExpandedDirectories(expansionRoot, [
+          ...expandedPathsRef.current,
+          ...pendingExpandedPaths,
+        ]);
+      }
+      return;
+    }
+    manuallyOpenedPathsRef.current.add(directoryPath);
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies tree path changes to the imperative Pierre tree model as a reset or batch update
   useEffect(() => {
@@ -801,7 +839,7 @@ export default function FileBrowserPanel({
               directoryPath &&
               entryKindsRef.current.get(directoryPath.replace(/\/$/, "")) === "directory"
             ) {
-              manuallyOpenedPathsRef.current.add(directoryPath.replace(/\/$/, ""));
+              trackManuallyOpenedDirectory(directoryPath, true);
             }
             if (
               event.defaultPrevented ||
@@ -835,7 +873,7 @@ export default function FileBrowserPanel({
               .find((node) => node instanceof HTMLElement && node.hasAttribute("data-item-path"));
             const path = row instanceof HTMLElement ? row.getAttribute("data-item-path") : null;
             if (path && entryKindsRef.current.get(path.replace(/\/$/, "")) === "directory") {
-              manuallyOpenedPathsRef.current.add(path.replace(/\/$/, ""));
+              trackManuallyOpenedDirectory(path, event.key !== "ArrowRight");
             }
           }}
           style={pierreTreeStyle(resolvedTheme)}

@@ -35,7 +35,13 @@ const directory: {
   isPending: false,
   loadingDirectories,
 };
-const pathSearch = {
+const pathSearch: {
+  entries: readonly ProjectEntry[];
+  isPending: boolean;
+  error: null;
+  truncated: boolean;
+  refresh: () => void;
+} = {
   entries: [],
   isPending: false,
   error: null,
@@ -80,6 +86,39 @@ function withDirectoryListing(listing: readonly ProjectEntry[]): Disposable {
       directory.ready = true;
     },
   };
+}
+
+function withPathSearchListing(listing: readonly ProjectEntry[]): Disposable {
+  const previous = pathSearch.entries;
+  pathSearch.entries = listing;
+  return {
+    [Symbol.dispose]: () => {
+      pathSearch.entries = previous;
+    },
+  };
+}
+
+function storedExpansionPaths(root: string): readonly string[] {
+  const stored = JSON.parse(
+    localStorage.getItem("t3code.fileTreeExpandedDirectories") ?? "[]",
+  ) as Array<{
+    root: string;
+    paths: string[];
+  }>;
+  return stored.find((entry) => entry.root === root)?.paths ?? [];
+}
+
+function clearStoredExpansion(root: string): void {
+  const stored = JSON.parse(
+    localStorage.getItem("t3code.fileTreeExpandedDirectories") ?? "[]",
+  ) as Array<{
+    root: string;
+    paths: string[];
+  }>;
+  localStorage.setItem(
+    "t3code.fileTreeExpandedDirectories",
+    JSON.stringify(stored.filter((entry) => entry.root !== root)),
+  );
 }
 
 function chooseContextMenuItem(id: string): Disposable {
@@ -273,6 +312,7 @@ describe("FileBrowserPanel", () => {
   });
 
   it("loads an ignored folder when it is opened by hand during search", async () => {
+    clearStoredExpansion("env-files-ignored-folder:/repo-ignored-folder");
     using _listing = withDirectoryListing([
       { path: "dist", kind: "directory", ignored: true },
       { path: "README.md", kind: "file" },
@@ -304,12 +344,108 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() => expect(findTreeRow("dist/")).not.toBeNull());
     expect(load).not.toHaveBeenCalled();
 
+    if (findTreeRow("dist/")?.getAttribute("aria-expanded") !== "true") {
+      findTreeRow("dist/")!.click();
+      await Promise.resolve();
+      await vi.waitFor(() => expect(load).toHaveBeenCalledWith("dist"));
+      await vi.waitFor(() =>
+        expect(findTreeRow("dist/")?.getAttribute("aria-expanded")).toBe("true"),
+      );
+    }
     findTreeRow("dist/")!.click();
+    await Promise.resolve();
+    await vi.waitFor(() =>
+      expect(findTreeRow("dist/")?.getAttribute("aria-expanded")).toBe("false"),
+    );
+    load.mockClear();
+
+    findTreeRow("dist/")!.click();
+    await Promise.resolve();
+    await vi.waitFor(() =>
+      expect(findTreeRow("dist/")?.getAttribute("aria-expanded")).toBe("true"),
+    );
     await vi.waitFor(() => expect(load).toHaveBeenCalledWith("dist"));
     await screen.rerender(renderPanel());
 
+    await vi.waitFor(() => expect(findTreeRow("dist/output.js")).not.toBeNull());
     expect(load).toHaveBeenCalledTimes(1);
     await expect.element(search).toHaveValue("dist");
+
+    await vi.waitFor(() =>
+      expect(storedExpansionPaths("env-files-ignored-folder:/repo-ignored-folder")).toContain(
+        "dist/",
+      ),
+    );
+    findTreeRow("dist/")!.click();
+    await vi.waitFor(() =>
+      expect(findTreeRow("dist/")?.getAttribute("aria-expanded")).toBe("false"),
+    );
+    await vi.waitFor(() =>
+      expect(storedExpansionPaths("env-files-ignored-folder:/repo-ignored-folder")).not.toContain(
+        "dist/",
+      ),
+    );
+  });
+
+  it("loads unlisted ancestors before opening a nested folder during search", async () => {
+    clearStoredExpansion("env-files-nested-ignored-folder:/repo-nested-ignored-folder");
+    using _listing = withDirectoryListing([{ path: "README.md", kind: "file" }]);
+    using _searchListing = withPathSearchListing([
+      { path: "src/nested", kind: "directory", ignored: true },
+      { path: "src/nested/output.js", kind: "file", ignored: true },
+    ]);
+    const load = vi.fn(async (path: string) => {
+      if (path === "src") {
+        directory.entries = [
+          { path: "src", kind: "directory" },
+          { path: "src/nested", kind: "directory", ignored: true },
+        ];
+      } else if (path === "src/nested") {
+        directory.entries = [
+          { path: "src", kind: "directory" },
+          { path: "src/nested", kind: "directory", ignored: true },
+          { path: "src/nested/output.js", kind: "file", ignored: true },
+        ];
+      }
+    });
+    directory.load = load;
+    const renderPanel = () => (
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files-nested-ignored-folder")}
+        cwd="/repo-nested-ignored-folder"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />
+    );
+    await using screen = await render(renderPanel());
+    const search = page.getByRole("searchbox", { name: "Search repo files" });
+    await userEvent.fill(search, "nested");
+    await vi.waitFor(() => expect(findTreeRow("src/nested/")).not.toBeNull());
+
+    if (findTreeRow("src/nested/")?.getAttribute("aria-expanded") !== "true") {
+      findTreeRow("src/nested/")!.click();
+      await Promise.resolve();
+      await vi.waitFor(() => expect(load).toHaveBeenCalledWith("src/nested"));
+      await vi.waitFor(() =>
+        expect(findTreeRow("src/nested/")?.getAttribute("aria-expanded")).toBe("true"),
+      );
+    }
+    findTreeRow("src/nested/")!.click();
+    await Promise.resolve();
+    await vi.waitFor(() =>
+      expect(findTreeRow("src/nested/")?.getAttribute("aria-expanded")).toBe("false"),
+    );
+    load.mockClear();
+    findTreeRow("src/nested/")!.click();
+    await Promise.resolve();
+    await vi.waitFor(() => expect(load).toHaveBeenCalledWith("src/nested"));
+    await screen.rerender(renderPanel());
+
+    await vi.waitFor(() => expect(findTreeRow("src/nested/output.js")).not.toBeNull());
+    expect(load.mock.calls.map(([path]) => path)).toEqual(["", "src", "src/nested"]);
   });
 
   it("keeps an open search accurate when a very large folder listing arrives", async () => {
