@@ -299,6 +299,8 @@ export const NotebookPreview = Html.component({
                             findText: false,
                             // apps/web draws a notebook cell with no thread, so no mention chips.
                             mentionKinds: "none",
+                            // Saved notebooks must not load URLs or turn authored links into app actions.
+                            inert: true,
                             ...(cell.images === undefined ? {} : { attachedImages: cell.images }),
                           },
                         })
