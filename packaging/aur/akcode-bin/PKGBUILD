@@ -1,8 +1,8 @@
 # Maintainer: Akshay CM <akshaycm@hotmail.com>
 pkgname=akcode-bin
-_upstream_ver=1.0.1
+_upstream_ver=1.0.2
 _tag="personal-${_upstream_ver}"
-pkgver=1.0.1
+pkgver=1.0.2
 pkgrel=1
 pkgdesc="AK Code — unofficial, backwards-compatible personal fork of T3 Code (Desktop AppImage)"
 arch=('x86_64')
@@ -26,7 +26,7 @@ source=(
 )
 noextract=("AK-Code-${_upstream_ver}-x86_64.AppImage")
 sha256sums=(
-  '070e006f66dfb93e842ae32e010d3e078e12d0f799c2f49b39de04a00a3abcde'
+  'ac2e28e9a91ab9766a4b8b275c601a1c7ccaf030d19f2c53f0cabbfbec126f41'
   'SKIP'
   'SKIP'
   'SKIP'
