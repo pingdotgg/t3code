@@ -22,7 +22,11 @@ import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contrac
 import type { ChatAttachment as ContractChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
 import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import {
+  queuedVoiceRecordings,
+  resolveUserMessagePresentation,
+  withoutVoiceReferences,
+} from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowUpIcon,
@@ -45,7 +49,13 @@ import { useQuietThreadProjection } from "../../state/entities";
 import { useThreadTitle } from "../../state/threadTitles";
 import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
+import {
+  isImageAttachment,
+  type ChatAttachment,
+  type ChatImageAttachment,
+  type ChatMessage,
+} from "../../types";
+import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -101,7 +111,7 @@ export function QueuedRunsControl({
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly optimisticMessages: ReadonlyArray<
-    Pick<ChatMessage, "id" | "inputIntent" | "text" | "attachments">
+    Pick<ChatMessage, "id" | "inputIntent" | "text" | "attachments" | "context">
   >;
   readonly editingRunId: RunId | null;
   readonly isSavingEdit?: boolean;
@@ -168,6 +178,7 @@ export function QueuedRunsControl({
       text,
       // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
       editable: context?.guest === undefined,
+      context,
       attachments,
       thumbnails: attachments.filter(isImageAttachment).map<ChatImageAttachment>((attachment) => {
         const previewUrl = queuedImageUrlById.get(attachment.id);
@@ -189,7 +200,8 @@ export function QueuedRunsControl({
       serverIndex: null,
       text: message.text,
       editable: true,
-      attachments: [] as ReadonlyArray<ContractChatAttachment>,
+      context: message.context,
+      attachments: message.attachments ?? [],
       thumbnails: (message.attachments ?? []).filter(isImageAttachment),
       pending: true,
     })),
@@ -325,11 +337,27 @@ export function QueuedRunsControl({
       </span>
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {
-          const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
+          const recordings = queuedVoiceRecordings<ChatAttachment>(item.attachments).flatMap(
+            ({ file, duration }) => {
+              const attachmentId =
+                file.downloadable !== false
+                  ? file.id
+                  : file.voiceUpload?.environmentId === props.environmentId
+                    ? file.voiceUpload.attachmentId
+                    : undefined;
+              return file.voiceFile || attachmentId ? [{ file, duration, attachmentId }] : [];
+            },
+          );
+          const text = withoutVoiceReferences(
+            item.text,
+            item.context,
+            recordings.map(({ file }) => file),
+          );
+          const previewText = isAttachmentOnlyBootstrapPrompt(text)
             ? ""
             : trimMessageText(
                 composerFileLinksToPlainText(
-                  replaceComposerContextReferences(item.text, (reference) => reference.label),
+                  replaceComposerContextReferences(text, (reference) => reference.label),
                 ),
               );
           const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
@@ -350,6 +378,26 @@ export function QueuedRunsControl({
                 environmentId={props.environmentId}
                 message={item.message}
                 previewText={previewText}
+                recordings={recordings.map(({ file, duration, attachmentId }) => (
+                  <InlineAudioPreview
+                    key={file.id}
+                    name={file.name}
+                    voiceDuration={duration}
+                    file={file.voiceFile ?? null}
+                    environmentId={props.environmentId}
+                    resource={
+                      !attachmentId
+                        ? undefined
+                        : {
+                            _tag: "attachment",
+                            attachmentId,
+                            fileName: file.name,
+                            mimeType: file.mimeType,
+                            disposition: "inline",
+                          }
+                    }
+                  />
+                ))}
                 thumbnails={item.thumbnails}
                 isEditing={isEditing}
                 timestampFormat={props.timestampFormat}
@@ -605,6 +653,7 @@ function QueuedMessage(props: {
   readonly environmentId: EnvironmentId;
   readonly message: QueuedRunMessage | undefined;
   readonly previewText: string;
+  readonly recordings: ReactNode;
   readonly thumbnails: ReadonlyArray<ChatImageAttachment>;
   readonly isEditing: boolean;
   readonly timestampFormat: TimestampFormat;
@@ -719,6 +768,7 @@ function QueuedMessage(props: {
                 ))}
               </span>
             ) : null}
+            {props.recordings}
             {/* In full, like a sent turn: a queued message is read before it is sent. */}
             {props.previewText ? (
               <QueuedMessageText text={props.previewText} environmentId={props.environmentId} />

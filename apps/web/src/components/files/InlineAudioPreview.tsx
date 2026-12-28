@@ -2,7 +2,7 @@ import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { use, useEffect, useRef, useState } from "react";
 
-import { useAssetUrlState } from "~/assets/assetUrls";
+import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 
 import { WorkspaceMutationIdContext } from "../chat/ChatMarkdownMedia";
 
@@ -28,6 +28,7 @@ export function InlineAudioPreview(props: {
   const threadWorkspaceMutationId = use(WorkspaceMutationIdContext);
   const workspaceMutationId = props.workspaceMutationId ?? threadWorkspaceMutationId;
   const resource = props.resource;
+  const refresh = useAssetUrlRefresh(props.environmentId ?? null, resource ?? null);
   const asset = useAssetUrlState(
     visible ? (props.environmentId ?? null) : null,
     visible ? (resource ?? null) : null,
@@ -90,7 +91,10 @@ export function InlineAudioPreview(props: {
         }
         failed={failed}
         onOpen={props.onOpen}
-        onRetry={() => setFailedSrc(null)}
+        onRetry={() => {
+          setFailedSrc(null);
+          if (asset._tag === "Failure") void refresh().catch(() => undefined);
+        }}
         onError={() => setFailedSrc(source.url ?? null)}
       />
     </span>
