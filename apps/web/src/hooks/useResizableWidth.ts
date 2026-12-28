@@ -39,6 +39,8 @@ export interface ResizableWidthHandlers {
 export function useResizableWidth(options: UseResizableWidthOptions): {
   readonly width: number;
   readonly setWidth: (width: number) => void;
+  /** Saves the width on screen, so a wider saved one does not return when space grows. */
+  readonly keepWidth: () => void;
   readonly handlers: ResizableWidthHandlers;
 } {
   const { storageKey, defaultWidth, minWidth, maxWidth, softMaxWidth = Infinity, edge } = options;
@@ -67,6 +69,13 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
     writeLocalStorageValue(nextStorageKey, nextStored, null, StoredWidthSchema, {
       keepRejected: true,
     });
+  });
+
+  const keepWidth = useStableCallback(() => {
+    if (storedWidth === null) return;
+    // A window too small for even the default must not leave the panel that narrow.
+    const keptWidth = Math.max(clampedWidth, defaultWidth);
+    if (keptWidth < storedWidth) commitWidth(storageKey, keptWidth);
   });
 
   const drag = useResizeDrag<HTMLElement>((event) => {
@@ -105,6 +114,7 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
   return {
     width: clampedWidth,
     setWidth: (value) => commitWidth(storageKey, clamp(value)),
+    keepWidth,
     handlers: {
       ref: drag.ref,
       onPointerDown: drag.onPointerDown,

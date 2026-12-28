@@ -32,8 +32,11 @@ export function usePreviewPanelInlineSize(
     getPreviewPanelMaxWidth(typeof window === "undefined" ? 1280 : window.innerWidth),
   );
   const [comfortableWidth, setComfortableWidth] = useState(Infinity);
-  const defaultWidth = options.defaultWidth ?? PREVIEW_PANEL_DEFAULT_WIDTH;
-  const { width, handlers } = useResizableWidth({
+  // A default that follows the window may shrink with it, but not grow.
+  const nextDefaultWidth = options.defaultWidth ?? PREVIEW_PANEL_DEFAULT_WIDTH;
+  const [defaultWidth, setDefaultWidth] = useState(nextDefaultWidth);
+  if (nextDefaultWidth < defaultWidth) setDefaultWidth(nextDefaultWidth);
+  const { width, keepWidth, handlers } = useResizableWidth({
     storageKey: options.widthStorageKey ?? PREVIEW_PANEL_WIDTH_STORAGE_KEY,
     defaultWidth,
     minWidth: PREVIEW_PANEL_MIN_WIDTH,
@@ -49,8 +52,10 @@ export function usePreviewPanelInlineSize(
     // Only the derived caps are stored: the row resizes every frame of a sidebar
     // drag, but unchanged caps skip re-rendering the owner.
     let rowWidth: number | undefined;
+    let viewportWidth = Infinity;
     const updateMaxWidth = () => {
-      const nextMaxWidth = getPreviewPanelMaxWidth(view.innerWidth, rowWidth);
+      viewportWidth = view.innerWidth;
+      const nextMaxWidth = getPreviewPanelMaxWidth(viewportWidth, rowWidth);
       setMaxWidth(nextMaxWidth);
       if (rowWidth === undefined) return;
       // Past the hard cap it changes nothing.
@@ -60,6 +65,8 @@ export function usePreviewPanelInlineSize(
     };
     let frame = 0;
     const onResize = () => {
+      // Runs before the wider row is measured, while the old width is still rendered.
+      if (view.innerWidth > viewportWidth) keepWidth();
       if (frame !== 0) return;
       frame = view.requestAnimationFrame(() => {
         frame = 0;
