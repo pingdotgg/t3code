@@ -460,7 +460,10 @@ export function NavigationBar(props: {
 export interface SearchField {
   readonly attach: (view: NavigationBarItems) => void;
   readonly detach: (view: NavigationBarItems) => void;
-  /** Fills the open search field, which then reports the text like typing would. */
+  /**
+   * Fills the search field, which then reports the text like typing would. A closed Android field
+   * takes and reports it on opening.
+   */
   readonly setText: (text: string) => void;
 }
 
