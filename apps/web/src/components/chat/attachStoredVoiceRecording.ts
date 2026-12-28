@@ -1,5 +1,8 @@
 import type { AttachmentAddition } from "@t3tools/client-runtime/state/attachments";
-import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  firstLaterAttachmentPosition,
+  insertInlineContextReference,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import {
   composerTargetKey,
@@ -8,10 +11,7 @@ import {
   type ComposerThreadTarget,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import {
-  fileContextReference,
-  firstLaterAttachmentPosition,
-} from "../../lib/composerContextRecords";
+import { fileContextReference } from "../../lib/composerContextRecords";
 import { randomUUID } from "../../lib/utils";
 import { saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { recordingFile } from "../files/voiceWaveform";
@@ -22,12 +22,13 @@ export function attachStoredVoiceRecording(input: {
   readonly target: ComposerThreadTarget;
   readonly wav: Uint8Array<ArrayBuffer>;
   readonly addition: AttachmentAddition;
-  readonly fileStagingLimit: number | null;
+  readonly readFileStagingLimit: () => number | null;
   readonly pendingImports: ReadonlyMap<string, number>;
 }) {
   const live = resolveLiveComposerDraftTarget(input.target);
-  if (!live || input.fileStagingLimit === null || input.wav.byteLength > input.fileStagingLimit)
-    return false;
+  if (!live) return false;
+  const limit = input.readFileStagingLimit();
+  if (limit === null || input.wav.byteLength > limit) return false;
   const store = useComposerDraftStore.getState();
   const key = composerTargetKey(live);
   const draft = store.getComposerDraft(live);

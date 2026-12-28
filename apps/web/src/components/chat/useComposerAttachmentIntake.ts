@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import {
   type ComposerContextReference,
+  firstLaterAttachmentPosition,
   stripInlineContextReferences,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
@@ -45,11 +46,7 @@ import {
   formatAttachmentSize,
   uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
-import {
-  fileContextReference,
-  firstLaterAttachmentPosition,
-  imageContextReference,
-} from "~/lib/composerContextRecords";
+import { fileContextReference, imageContextReference } from "~/lib/composerContextRecords";
 import { isMacPlatform, randomUUID } from "~/lib/utils";
 import type { IndirectUploadRoute } from "@t3tools/client-runtime/connection";
 import {

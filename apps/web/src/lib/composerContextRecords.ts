@@ -547,19 +547,6 @@ export function imageContextReference(image: ComposerImageAttachment): ComposerC
   };
 }
 
-/** A later attachment's chip marks the insertion point even after the editor has remounted. */
-export function firstLaterAttachmentPosition(prompt: string, ids: ReadonlySet<string>) {
-  if (ids.size === 0) return undefined;
-  const contextIds = new Set(
-    [...ids].flatMap((id) => [
-      toKindScopedComposerContextId("file", id),
-      toKindScopedComposerContextId("image", id),
-    ]),
-  );
-  return collectComposerContextReferences(prompt).find(({ contextId }) => contextIds.has(contextId))
-    ?.start;
-}
-
 export function fileContextReference(file: ComposerFileAttachment): ComposerContextReference {
   return {
     kind: "file",

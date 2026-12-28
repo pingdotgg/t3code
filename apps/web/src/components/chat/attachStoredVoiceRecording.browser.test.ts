@@ -51,7 +51,7 @@ it("places the recording before a later file in both the stored prompt and the f
       wav: encodeSpeechWav(Float32Array.of(0.5)),
       addition,
       pendingImports: new Map(),
-      fileStagingLimit: 1024,
+      readFileStagingLimit: () => 1024,
     }),
   ).toBe(true);
   const draft = store.getComposerDraft(target)!;
@@ -67,8 +67,15 @@ it("keeps the original prompt and recoverable WAV without taking a reserved slot
   const wav = encodeSpeechWav(Float32Array.of(0.5, -0.5));
   const addition = beginAttachmentAddition();
   const pendingImports = new Map([[target, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1]]);
-  const attach = (fileStagingLimit = wav.length) =>
-    attachStoredVoiceRecording({ target, wav, addition, fileStagingLimit, pendingImports });
+  let limit: number | null = wav.length;
+  const attach = () =>
+    attachStoredVoiceRecording({
+      target,
+      wav,
+      addition,
+      readFileStagingLimit: () => limit,
+      pendingImports,
+    });
   using _cleanup = {
     [Symbol.dispose]() {
       endAttachmentAddition(addition);
@@ -85,7 +92,12 @@ it("keeps the original prompt and recoverable WAV without taking a reserved slot
   ]);
   expect(attach()).toBe(false);
   pendingImports.clear();
-  expect(attach(wav.length - 1)).toBe(false);
+  limit = null;
+  expect(attach()).toBe(false);
+  limit = wav.length - 1;
+  expect(attach()).toBe(false);
+  expect(store.getComposerDraft(target)?.files).toHaveLength(0);
+  limit = wav.length;
   expect(attach()).toBe(true);
   const draft = store.getComposerDraft(target)!;
   expect(draft.prompt).toContain("Keep this");

@@ -188,6 +188,7 @@ import {
   attachmentsToReleaseOnUploadCapabilityLoss,
   classifyComposerAttachmentFile,
   composerOtherFilesForPresentation,
+  environmentFileUploadLimit,
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
   fileFitsUploadLimit,
@@ -2455,7 +2456,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 target: composerDraftTarget,
                 wav,
                 addition,
-                fileStagingLimit,
+                readFileStagingLimit: () => {
+                  // The route may change after the recording's original editor unmounts.
+                  const config = appAtomRegistry.get(
+                    serverEnvironment.configValueAtom(environmentId),
+                  );
+                  return fileAttachmentStagingLimit({
+                    attachmentUploadsCapabilityKnown: config !== null,
+                    supportsAttachmentUploads: config !== null,
+                    ...environmentFileUploadLimit(config, readPreparedConnection(environmentId)),
+                  });
+                },
                 pendingImports: pendingThreadImportsRef.current,
               })
             )
