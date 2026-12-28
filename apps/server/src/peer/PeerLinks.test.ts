@@ -595,6 +595,25 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("accepts shared .ts.net machines alongside the active MagicDNS suffix", () =>
+  Effect.gen(function* () {
+    const unexpectedLookup = Effect.die("unexpected Tailscale status lookup");
+    const shared = "http://box.other-tailnet.ts.net:3773";
+    const ipv6 = "http://[fd7a:115c:a1e0::1]:3773";
+    expect(yield* PeerLinks.peerOrigin(ipv6, unexpectedLookup)).toBe(ipv6);
+    expect(yield* PeerLinks.peerOrigin(shared, unexpectedLookup)).toBe(shared);
+    const suffix = Effect.succeed("head.example.org");
+    const url = "http://box.head.example.org:3773";
+    expect(yield* PeerLinks.peerOrigin(url, suffix)).toBe(url);
+    for (const host of ["head.example.org", "nothead.example.org", "box.head.example.org.evil"]) {
+      const error = yield* PeerLinks.peerOrigin(`http://${host}`, suffix).pipe(Effect.flip);
+      expect(error.message).toContain("plain http");
+    }
+    const unavailable = yield* PeerLinks.peerOrigin(url, Effect.succeed(null)).pipe(Effect.flip);
+    expect(unavailable.message).toContain("plain http");
+  }),
+);
+
 it.effect(
   "refuses to link itself, plain http that could leave the private network, or a peer that cannot hold a linked agent to its limits",
   () =>

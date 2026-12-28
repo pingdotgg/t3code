@@ -154,6 +154,14 @@ const TailscaleStatusSelf = Schema.Struct({
 
 const TailscaleStatusJson = Schema.Struct({
   BackendState: Schema.optional(Schema.Unknown),
+  CurrentTailnet: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        MagicDNSEnabled: Schema.optional(Schema.Unknown),
+        MagicDNSSuffix: Schema.optional(Schema.Unknown),
+      }),
+    ),
+  ),
   Self: Schema.optional(TailscaleStatusSelf),
 });
 
@@ -168,6 +176,7 @@ export interface TailscaleStatus {
   /** Narrower than `running === false`: `tailscale serve` still works while Tailscale is starting. */
   readonly stopped: boolean;
   readonly magicDnsName: string | null;
+  readonly activeMagicDnsSuffix: string | null;
   readonly tailnetIpv4Addresses: readonly string[];
   /**
    * `tailscale serve --https` needs the `https` capability, which the control
@@ -198,6 +207,17 @@ function normalizeMagicDnsName(status: TailscaleStatusJson): string | null {
 
   const normalized = dnsName.trim().replace(/\.$/u, "");
   return normalized.length > 0 ? normalized : null;
+}
+
+function activeMagicDnsSuffix(status: TailscaleStatusJson): string | null {
+  const tailnet = status.CurrentTailnet;
+  if (status.BackendState !== "Running" || tailnet?.MagicDNSEnabled !== true) return null;
+  if (typeof tailnet.MagicDNSSuffix !== "string") return null;
+  const suffix = tailnet.MagicDNSSuffix.trim().toLowerCase().replace(/\.$/u, "");
+  return suffix.includes(".") &&
+    suffix.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
+    ? suffix
+    : null;
 }
 
 export function isTailscaleIpv4Address(address: string): boolean {
@@ -239,6 +259,7 @@ export const parseTailscaleStatus = (
         running: parsed.BackendState === undefined ? null : parsed.BackendState === "Running",
         stopped: parsed.BackendState === "Stopped",
         magicDnsName: normalizeMagicDnsName(parsed),
+        activeMagicDnsSuffix: activeMagicDnsSuffix(parsed),
         tailnetIpv4Addresses,
         httpsServeEnabled:
           typeof capMap === "object" && capMap !== null && !Array.isArray(capMap)
