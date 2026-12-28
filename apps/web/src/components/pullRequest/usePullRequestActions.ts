@@ -349,6 +349,7 @@ export function usePullRequestCloseBatch(
       }),
     );
     const closed = outcomes.filter(Boolean).length;
+    // English counts the requests attempted. Translations can also use `closed` for verb agreement.
     toastManager.add({
       type: failures.length > 0 ? "error" : "success",
       title:
