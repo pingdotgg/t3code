@@ -1206,7 +1206,7 @@ export const layer: Layer.Layer<
               (other.ordinal < source.ordinal &&
                 other.status === "rolled_back" &&
                 other.completedAt !== null &&
-                other.completedAt.epochMilliseconds === rewoundAt.epochMilliseconds &&
+                other.completedAt.epochMilliseconds >= rewoundAt.epochMilliseconds &&
                 !projection.runs.some(
                   (between) =>
                     between.ordinal > other.ordinal &&

@@ -359,7 +359,8 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         ...rewindTo(3),
         ...parentTurn("replacement edit", /SIDE_RESULT[\s\S]*replacement edit$/),
 
-        // Rewinding before the replacement that received the merge drops that result.
+        // Rewinding twice before the replacement that received the merge still drops that result.
+        ...rewindTo(3),
         ...rewindTo(1),
         ...parentTurn("before merge", "before merge"),
       );
@@ -446,11 +447,13 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
       Story.emit(Provider.turnCompleted(parent)),
 
       Story.advance("1 second"),
-      Story.when(Thread.rollback(parent, 0, { restoreFiles: false })),
+      Story.when(Thread.rollback(parent, 1, { restoreFiles: false })),
       Story.call(Provider.rollbackThread, { threadId: parent }),
       Story.succeed(Provider.rollbackThread),
       Story.when(Thread.fork(parent, secondSide, { sideChat: true })),
       Story.when(Thread.send(secondSide, "second cache?")),
+      Story.call(Provider.forkThread, { threadId: secondSide }),
+      Story.succeed(Provider.forkThread),
       Story.turnStarts(secondSide, /second cache\?$/),
       Story.emit(Provider.assistantMessage(secondSide, "SECOND_RESULT")),
       Story.emit(Provider.turnCompleted(secondSide)),
