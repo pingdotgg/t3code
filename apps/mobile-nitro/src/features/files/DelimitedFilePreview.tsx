@@ -6,6 +6,8 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
 
+const COLUMN_WIDTH = 180;
+
 /** apps/mobile's DelimitedFilePreview: horizontally and vertically scrollable CSV/TSV table. */
 export function DelimitedFilePreview(props: {
   readonly table: ReturnType<typeof parseDelimitedPreview>;
@@ -13,6 +15,8 @@ export function DelimitedFilePreview(props: {
   const theme = useTheme();
   const m = useMessages();
   const bottomPadding = useListBottomPadding(28);
+  // Without a width of its own, Starlight caps the content at the viewport and the rest cannot be reached.
+  const tableWidth = Math.max(0, ...props.table.rows.map((row) => row.length)) * COLUMN_WIDTH;
   return (
     <ScrollView layout={{ flex: 1 }}>
       <ScrollViewContent layout={{ paddingBottom: bottomPadding }}>
@@ -27,7 +31,7 @@ export function DelimitedFilePreview(props: {
           </View>
         ) : null}
         <ScrollView layout={{ flex: undefined, flexDirection: "row" }}>
-          <ScrollViewContent layout={{ flexDirection: "column" }}>
+          <ScrollViewContent layout={{ flexDirection: "column", width: tableWidth }}>
             {props.table.rows
               .map((row, rowIndex) => ({
                 key: `r${rowIndex}`,
@@ -47,7 +51,7 @@ export function DelimitedFilePreview(props: {
                     <View
                       key={cell.key}
                       layout={{
-                        width: 180,
+                        width: COLUMN_WIDTH,
                         paddingLeft: 12,
                         paddingRight: 12,
                         paddingTop: 8,
