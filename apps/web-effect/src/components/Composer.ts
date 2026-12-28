@@ -4776,8 +4776,10 @@ const listboxLabelOf = (kind: string | undefined) =>
         : msg("Commands");
 
 // The composer's subscriptions run on every update; these streams take nothing from it.
-const otherTabStashMessages = ComposerApi.otherTabStash.pipe(
-  Stream.map((entries) => ComposerMessage.StoredStash({ entries: [...entries] })),
+const stashMessages = Stream.unwrap(
+  Effect.map(ComposerApi.ComposerApi, (api) =>
+    api.stash.pipe(Stream.map((entries) => ComposerMessage.StoredStash({ entries: [...entries] }))),
+  ),
 );
 /**
  * apps/web reads the device's voice choice, and its environment's connection, capabilities and
@@ -11449,7 +11451,12 @@ export const ComposerNoDeps = ComposerDef.make({
         ? step.evolve({ panel: "none", stashHighlight: null })
         : step;
     },
-    StoredStash: ($, { entries }) => $.evolve({ stash: entries }),
+    // apps/web: a stash emptied from another composer or thread closes here too.
+    StoredStash: ($, { entries }) =>
+      $.evolve({
+        stash: entries,
+        ...(entries.length === 0 && $.model.panel === "stash" ? { panel: "none" as const } : {}),
+      }),
     PressedVoice: ($) =>
       $.model.voice === "idle" && (questionBlocksVoice($) || $.model.voiceBusyElsewhere)
         ? $.model
@@ -12342,7 +12349,7 @@ export const ComposerNoDeps = ComposerDef.make({
             ),
           ),
       ),
-      Subscription.make("other-tab-stash", otherTabStashMessages),
+      Subscription.make("prompt-stash", stashMessages),
       // apps/web's SnapShotCoordinator: desktop window captures land in the active main draft.
       onScreen && props.sideChat !== true && Subscription.make("snap-shots", snapShotMessages),
       props.threadId !== undefined &&
