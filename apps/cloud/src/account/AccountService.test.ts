@@ -1,8 +1,18 @@
+// oxlint-disable effecttsgo/node-builtin-import -- plays the CLI outside the server.
+import * as NodeCrypto from "node:crypto";
+
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
-import { member, organization, session, user } from "../persistence/auth-schema.ts";
+import {
+  member,
+  oauthRefreshToken,
+  organization,
+  session,
+  user,
+} from "../persistence/auth-schema.ts";
 import { auditLogs, environmentGrants } from "../persistence/schema.ts";
+import { CLI_LOOPBACK_REDIRECT_URI, CLI_OAUTH_CLIENT_ID } from "../auth/auth.ts";
 import { utcNow } from "../db.ts";
 import { type Cloud, type CloudUser, startCloud } from "../testkit/cloudServer.ts";
 
@@ -48,6 +58,7 @@ it("answers to a session alone", async () => {
 it("replaces the endpoints of Better Auth that skip its checks", async () => {
   for (const [method, path] of [
     ["POST", "change-password"],
+    ["POST", "verify-password"],
     ["GET", "list-sessions"],
     ["POST", "revoke-session"],
     ["POST", "revoke-sessions"],
@@ -215,6 +226,71 @@ describe("changing the password", () => {
 });
 
 describe("sessions", () => {
+  /** Signs the CLI in through the browser that has `who`'s session. */
+  const cliOf = async (who: CloudUser) => {
+    const verifier = NodeCrypto.randomBytes(32).toString("base64url");
+    const authorize = new URLSearchParams({
+      client_id: CLI_OAUTH_CLIENT_ID,
+      redirect_uri: CLI_LOOPBACK_REDIRECT_URI,
+      response_type: "code",
+      scope: "openid offline_access",
+      state: "state",
+      code_challenge: NodeCrypto.createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256",
+    });
+    const asked = await who.auth("GET", `/api/auth/oauth2/authorize?${authorize}`);
+    let answered = new URL(asked.headers.location!);
+    // Asked of each person once.
+    if (answered.pathname === "/oauth/consent") {
+      const consent = await who.auth("POST", "/api/auth/oauth2/consent", {
+        accept: true,
+        oauth_query: answered.search.slice(1),
+      });
+      expect(consent.status, consent.text).toBe(200);
+      answered = new URL(consent.json.url);
+    }
+    const token = (fields: Record<string, string>) =>
+      cloud.client({ "content-type": "application/x-www-form-urlencoded" })(
+        "POST",
+        "/api/auth/oauth2/token",
+        new URLSearchParams({ client_id: CLI_OAUTH_CLIENT_ID, ...fields }).toString(),
+      );
+    const minted = await token({
+      grant_type: "authorization_code",
+      code: answered.searchParams.get("code")!,
+      redirect_uri: CLI_LOOPBACK_REDIRECT_URI,
+      code_verifier: verifier,
+    });
+    expect(minted.status, minted.text).toBe(200);
+    const { access_token, refresh_token } = minted.json;
+    return {
+      list: async () =>
+        (await cloud.client({ authorization: `Bearer ${access_token}` })("GET", "/v1/environments"))
+          .status,
+      refresh: async () => (await token({ grant_type: "refresh_token", refresh_token })).status,
+    };
+  };
+
+  it("take the CLI that signed in through them along when they end", async () => {
+    const who = await cloud.signUp("Terminal");
+    const other = await signIn(who);
+    const [kept, ended] = [await cliOf(who), await cliOf(other)];
+    expect(await ended.list()).toBe(200);
+    const { sessions } = (await who.api("GET", "/v1/account/sessions")).json;
+    const { id } = sessions.find(({ current }: { current: boolean }) => !current);
+    expect((await who.api("DELETE", `/v1/account/sessions/${id}`)).status).toBe(200);
+    expect(await ended.list()).toBe(401);
+    expect(await ended.refresh()).toBe(400);
+    // Kept without its session, a refresh token could be brought back by anything that trusts it.
+    const tokens = await cloud.db
+      .select({ sessionId: oauthRefreshToken.sessionId })
+      .from(oauthRefreshToken)
+      .where(eq(oauthRefreshToken.userId, who.id));
+    expect(tokens).toEqual([{ sessionId: expect.any(String) }]);
+    expect(await kept.list()).toBe(200);
+    expect(await kept.refresh()).toBe(200);
+  });
+
   it("are listed without their tokens, and ended one by one by their owner", async () => {
     const who = await cloud.signUp("Lister");
     const other = await signIn(who);

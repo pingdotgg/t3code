@@ -147,7 +147,7 @@ export const layer = Layer.effect(
       yield* links.markConnected(endpointKey);
       while (socket.readyState === socket.OPEN) {
         tunnel.send({ type: "ping" });
-        // The sweep on connecting is only waited for. What names a person keeps visitors out.
+        // The sweep on connecting is only waited for. Access that ended keeps visitors out.
         if (yield* sessions.retryPending(link, tunnel)) tunnel.admitVisitors();
         yield* Effect.sleep(HEARTBEAT);
         if (!tunnel.checkAlive()) return tunnel.terminate();

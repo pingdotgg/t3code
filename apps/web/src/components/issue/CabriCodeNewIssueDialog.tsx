@@ -24,6 +24,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { DialogWindow } from "../DialogWindow";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -341,6 +342,20 @@ function NewIssueDialog({ onClose }: { readonly onClose: () => void }) {
                       >
                         {label}
                       </Toggle>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+              {draft.assignees.length > 0 && scope?.capabilities.assignees ? (
+                <div className="space-y-1.5" role="group" aria-labelledby={`${id}-assignees`}>
+                  <Label id={`${id}-assignees`}>
+                    <T>Assigned by this template</T>
+                  </Label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {draft.assignees.map((login) => (
+                      <Badge key={login} variant="outline">
+                        {login}
+                      </Badge>
                     ))}
                   </div>
                 </div>

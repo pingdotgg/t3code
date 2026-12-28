@@ -67,10 +67,25 @@ const linked = <P>(plugin: P) => plugin as P & Omit<BetterAuthPlugin, "endpoints
 /**
  * Better Auth's own endpoints that `/v1/admin` and `/v1/account` replace. They skip the locks
  * behind the last owner and superadmin, leave tunnels and grants open, and some write no audit
- * entry. Some also hand out session tokens, or leave API keys and machines signed in.
+ * entry. Some also hand out session tokens, or leave API keys and machines signed in, and
+ * `verify-password` tells whether a guess is right, past our limit and without an audit entry.
  */
 const REPLACED_PATH =
-  /^\/api\/auth\/(admin|organization\/(update-member-role|remove-member|delete|leave)|change-password|list-sessions|revoke-session|revoke-sessions|revoke-other-sessions)(\/|$)/;
+  /^\/api\/auth\/(admin|organization\/(update-member-role|remove-member|delete|leave)|change-password|verify-password|list-sessions|revoke-session|revoke-sessions|revoke-other-sessions)(\/|$)/;
+
+/** Shared by every path that is no route, or each would get a count, and a row, of its own. */
+const UNKNOWN_ROUTE_LIMIT = { max: 30, windowSeconds: 60 };
+
+/** Finds the route a path belongs to, such as `/callback/:id` for `/callback/acme`. */
+const matchRoutes = (endpoints: ReadonlyArray<{ readonly path?: string | undefined }>) => {
+  const routes = [...new Set(endpoints.flatMap(({ path }) => path ?? []))];
+  const fixed = new Set(routes.filter((route) => !route.includes(":")));
+  const patterns = routes
+    .filter((route) => route.includes(":"))
+    .map((route) => ({ route, pattern: new RegExp(`^${route.replace(/:\w+/g, "[^/]+")}$`) }));
+  return (path: string) =>
+    fixed.has(path) ? path : patterns.find(({ pattern }) => pattern.test(path))?.route;
+};
 
 const isSuperadmin = (role: string | null | undefined) => parseRoles(role ?? "").has("superadmin");
 
@@ -271,6 +286,8 @@ export const makeAuth = (
       )) satisfies CloudDatabase["transaction"],
   });
 
+  /** Set below, once Better Auth has said which routes there are. */
+  let routeOf: (path: string) => string | undefined = () => undefined;
   const auth = betterAuth({
     appName: "CabriCode",
     baseURL: config.publicOrigin,
@@ -317,12 +334,14 @@ export const makeAuth = (
       // Its own counting in the database blocks a client until it has been quiet for a window.
       customStorage: {
         consume: async (key, { max, window }) => {
+          // `address|path`; a path may hold another bar.
+          const split = key.indexOf("|");
+          const route = routeOf(key.slice(split + 1));
           const { allowed, retryAfterSeconds } = await consumeRateLimit(db, {
             bucket: "auth",
-            // The key holds the client's address.
-            subject: hashSubject(config, key),
-            max,
-            windowSeconds: window,
+            // Starts with the client's address.
+            subject: hashSubject(config, `${key.slice(0, split)}|${route ?? "unknown"}`),
+            ...(route === undefined ? UNKNOWN_ROUTE_LIMIT : { max, windowSeconds: window }),
           });
           return { allowed, retryAfter: allowed ? null : retryAfterSeconds };
         },
@@ -656,6 +675,7 @@ export const makeAuth = (
       expo(),
     ],
   });
+  routeOf = matchRoutes(Object.values(auth.api));
   return {
     ...auth,
     handler: async (request: Request) => {

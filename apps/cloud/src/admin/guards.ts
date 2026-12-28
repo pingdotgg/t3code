@@ -92,7 +92,10 @@ export const lockCaller = async (
 export const lockSuperadmin = (tx: CloudDb.CloudDatabase, caller: AdminCaller) =>
   lockCaller(tx, caller, isSuperadmin);
 
-/** One at a time, so two superadmins cannot demote or ban each other and leave nobody. */
+/**
+ * One at a time, so two superadmins cannot demote or ban each other and leave nobody. Take it
+ * first. TRD.md, "Lock order", says what comes after it, or two changes could wait for each other.
+ */
 export const lockSuperadmins = (tx: CloudDb.CloudDatabase) =>
   tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('superadmins', 4))`);
 

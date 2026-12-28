@@ -96,6 +96,26 @@ export type ActiveLink = Awaited<ReturnType<typeof selectActiveLinks>>[number];
 export const forOwner = (userId: string, environmentId: string) =>
   and(eq(environmentLinks.ownerUserId, userId), eq(environmentLinks.environmentId, environmentId))!;
 
+/** In one order for everyone, so two that end several grants cannot wait for each other. */
+export const revokeGrants = async (tx: CloudDb.CloudDatabase, match: SQL | undefined) => {
+  const held = await tx
+    .select({ id: environmentGrants.id })
+    .from(environmentGrants)
+    .where(and(match, isNull(environmentGrants.revokedAt)))
+    .orderBy(asc(environmentGrants.id))
+    .for("update");
+  await tx
+    .update(environmentGrants)
+    .set({ revokedAt: sql`now()` })
+    .where(
+      inArray(
+        environmentGrants.id,
+        held.map(({ id }) => id),
+      ),
+    );
+  return held.length;
+};
+
 /**
  * Ends the grants on a machine that leaves the org or its owner. They name an environment id, so
  * they would otherwise hold for whichever machine is linked under it next.
@@ -104,19 +124,12 @@ export const revokeGrantsOn = async (
   tx: CloudDb.CloudDatabase,
   { orgId, environmentId }: { readonly orgId: string; readonly environmentId: string },
 ) => {
-  const revoked = await tx
-    .update(environmentGrants)
-    .set({ revokedAt: sql`now()` })
-    .where(
-      and(
-        eq(environmentGrants.orgId, orgId),
-        eq(environmentGrants.environmentId, environmentId),
-        isNull(environmentGrants.revokedAt),
-      ),
-    )
-    .returning({ id: environmentGrants.id });
+  const revokedGrants = await revokeGrants(
+    tx,
+    and(eq(environmentGrants.orgId, orgId), eq(environmentGrants.environmentId, environmentId)),
+  );
   // For the audit entry of whatever ended them.
-  return revoked.length > 0 ? { revokedGrants: revoked.length } : {};
+  return revokedGrants > 0 ? { revokedGrants } : {};
 };
 
 /** With a tunnel or without one, unlike the machines whose sessions the cloud can end. */

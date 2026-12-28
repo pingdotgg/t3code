@@ -8,6 +8,8 @@ import { exportJWK, generateKeyPair, type JWTPayload, SignJWT } from "jose";
 
 export type Forgery = "key" | "nonce" | "audience" | "issuer";
 
+const DISCOVERY_PATH = "/.well-known/openid-configuration";
+
 interface Grant {
   readonly claims: JWTPayload;
   readonly query: URLSearchParams;
@@ -20,17 +22,27 @@ export const startOidcProvider = async () => {
   const strangers = await generateKeyPair("RS256");
   const jwk = { ...(await exportJWK(keys.publicKey)), kid: "key-1", alg: "RS256", use: "sig" };
   const grants = new Map<string, Grant>();
-  const state = { discoveredIssuer: undefined as string | undefined, tokenRequests: 0 };
+  const state = {
+    /** Replaces parts of the discovery document. */
+    discovery: {} as object,
+    /** Answers for the discovery document with a redirect to it. */
+    moved: false,
+    discoveryRequests: 0,
+    tokenRequests: 0,
+  };
 
   const answer = async (request: NodeHttp.IncomingMessage): Promise<object | undefined> => {
     switch (request.url) {
-      case "/.well-known/openid-configuration":
+      case DISCOVERY_PATH:
+      case "/moved":
+        state.discoveryRequests++;
         return {
-          issuer: state.discoveredIssuer ?? issuer,
+          issuer,
           authorization_endpoint: `${issuer}/authorize`,
           token_endpoint: `${issuer}/token`,
           jwks_uri: `${issuer}/jwks`,
           id_token_signing_alg_values_supported: ["RS256"],
+          ...state.discovery,
         };
       case "/jwks":
         return { keys: [jwk] };
@@ -59,6 +71,10 @@ export const startOidcProvider = async () => {
     return undefined;
   };
   const server = NodeHttp.createServer((request, response) => {
+    if (state.moved && request.url === DISCOVERY_PATH) {
+      response.writeHead(302, { location: "/moved" }).end();
+      return;
+    }
     void answer(request).then((body) => {
       response.writeHead(body ? 200 : 400, { "content-type": "application/json" });
       response.end(JSON.stringify(body ?? { error: "invalid_grant" }));

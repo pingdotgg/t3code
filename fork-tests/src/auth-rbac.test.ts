@@ -320,6 +320,7 @@ describe("an open instance", () => {
     const token = other.sessionToken.split(".")[0]!;
     const calls: ReadonlyArray<readonly [string, string, object?]> = [
       ["POST", "change-password", { currentPassword: PASSWORD, newPassword: "another password" }],
+      ["POST", "verify-password", { password: PASSWORD }],
       ["GET", "list-sessions"],
       ["POST", "revoke-session", { token }],
       ["POST", "revoke-sessions", {}],

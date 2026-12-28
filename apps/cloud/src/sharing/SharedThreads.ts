@@ -165,16 +165,18 @@ export const listActive = Effect.fn("SharedThreads.listActive")(function* (
   };
 });
 
-/** The snapshot to revoke, locked until the transaction ends. */
-export const lockUnrevoked = async (tx: CloudDb.CloudDatabase, snapshotId: string) => {
-  if (!isUuid(snapshotId)) return undefined;
-  const [row] = await tx
+const selectUnrevoked = (tx: CloudDb.CloudDatabase, snapshotId: string) =>
+  tx
     .select(metadataColumns)
     .from(sharedThreadSnapshots)
-    .where(and(eq(sharedThreadSnapshots.id, snapshotId), isNull(sharedThreadSnapshots.revokedAt)))
-    .for("update");
-  return row;
-};
+    .where(and(eq(sharedThreadSnapshots.id, snapshotId), isNull(sharedThreadSnapshots.revokedAt)));
+
+export const findUnrevoked = async (tx: CloudDb.CloudDatabase, snapshotId: string) =>
+  isUuid(snapshotId) ? (await selectUnrevoked(tx, snapshotId))[0] : undefined;
+
+/** The snapshot to revoke, locked until the transaction ends. */
+export const lockUnrevoked = async (tx: CloudDb.CloudDatabase, snapshotId: string) =>
+  isUuid(snapshotId) ? (await selectUnrevoked(tx, snapshotId).for("update"))[0] : undefined;
 
 /** Deletes the content and keeps the row, which says who had published what. */
 export const revokeLocked = async (

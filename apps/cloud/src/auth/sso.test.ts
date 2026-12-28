@@ -10,6 +10,7 @@ import { account, member, organization, user } from "../persistence/auth-schema.
 import { auditLogs, ssoProviders } from "../persistence/schema.ts";
 import { type Cloud, type CloudUser, startCloud } from "../testkit/cloudServer.ts";
 import { type Forgery, startOidcProvider } from "../testkit/oidcProvider.ts";
+import { discover } from "./sso.ts";
 
 const PASSWORD = "correct horse battery";
 const CLIENT_SECRET = "the-client-secret";
@@ -60,6 +61,7 @@ const update = async (input: object) => {
   return reply;
 };
 beforeEach(async () => {
+  Object.assign(idp.state, { discovery: {}, moved: false });
   providerId = `acme-${++providers}`;
   const created = await configure();
   expect(created.status, created.text).toBe(200);
@@ -314,16 +316,80 @@ describe("a provider", () => {
     expect((await configure({ providerId: "nowhere", issuer: `${idp.issuer}/x` })).status).toBe(
       400,
     );
-    idp.state.discoveredIssuer = "http://evil.test";
-    try {
-      const refusal = await configure({ providerId: "evil" });
-      expect(refusal.status).toBe(400);
-      expect(refusal.json.detail).toContain("http://evil.test");
-    } finally {
-      idp.state.discoveredIssuer = undefined;
-    }
+    idp.state.discovery = { issuer: "http://evil.test" };
+    const refusal = await configure({ providerId: "evil" });
+    expect(refusal.status).toBe(400);
+    expect(refusal.json.detail).toContain("http://evil.test");
     expect((await root.api("PATCH", `${PATH}/nope`, { enabled: true })).status).toBe(404);
     expect((await root.api("PATCH", `${PATH}/${providerId}`, {})).status).toBe(400);
+  });
+
+  it.each([
+    ["is too large", { discovery: { padding: "x".repeat(256 * 1024) } }, "discovery document"],
+    ["is a redirect", { moved: true }, "could not be reached"],
+  ])("is refused when its discovery document %s", async (_, state, detail) => {
+    Object.assign(idp.state, state);
+    const refusal = await configure({ providerId: "odd" });
+    expect(refusal.status).toBe(400);
+    expect(refusal.json.detail).toContain(detail);
+    // Nor does one that turned so later sign anyone in.
+    expect((await start()).reply.status).not.toBe(200);
+  });
+
+  it("is refused when it sends this server into the network behind it", async () => {
+    for (const address of [
+      "http://169.254.169.254/latest/meta-data",
+      "https://169.254.169.254/token",
+      "https://10.0.0.1/token",
+      "https://[::ffff:10.0.0.1]/token",
+      "https://[fd00:ec2::254]/token",
+      "https://0x0a000001/token",
+      "http://idp.example.com/token",
+      "file:///etc/passwd",
+    ]) {
+      for (const name of [
+        "authorization_endpoint",
+        "token_endpoint",
+        "userinfo_endpoint",
+        "jwks_uri",
+      ]) {
+        idp.state.discovery = { [name]: address };
+        const refusal = await configure({ providerId: "inside" });
+        expect(refusal.status, `${name} ${address}`).toBe(400);
+        expect(refusal.json.detail).toContain(name);
+      }
+      if (address.startsWith("https:")) {
+        const refusal = await configure({ providerId: "inside", issuer: new URL(address).origin });
+        expect(refusal.json.detail, address).toContain("not allowed");
+      }
+    }
+    idp.state.discovery = { token_endpoint: "https://10.0.0.1/token" };
+    expect((await start()).reply.status).not.toBe(200);
+    expect(await cloud.db.select().from(ssoProviders)).not.toContainEqual(
+      expect.objectContaining({ providerId: "inside" }),
+    );
+  });
+
+  it("on this machine is for an issuer on this machine", async () => {
+    const answer = (issuer: string) => async () =>
+      Response.json({
+        issuer,
+        authorization_endpoint: "https://idp.example.com/authorize",
+        token_endpoint: "http://127.0.0.1:5432/token",
+        jwks_uri: "https://idp.example.com/jwks",
+        id_token_signing_alg_values_supported: ["RS256"],
+      });
+    const discoverAt = (issuer: string) => discover(issuer, answer(issuer) as typeof fetch);
+    await expect(discoverAt("https://idp.example.com")).rejects.toThrow("token_endpoint");
+    await expect(discoverAt("http://localhost:8080")).resolves.toMatchObject({
+      issuer: "http://localhost:8080",
+    });
+  });
+
+  it("has its discovery document read once for a sign-in", async () => {
+    const { discoveryRequests } = idp.state;
+    expect((await start()).reply.status).toBe(200);
+    expect(idp.state.discoveryRequests).toBe(discoveryRequests + 1);
   });
 
   it("takes its links along when deleted, so its id opens no account later", async () => {

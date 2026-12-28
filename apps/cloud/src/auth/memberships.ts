@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 
 import type { CloudDatabase } from "../db.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
@@ -59,20 +59,9 @@ export const cancelInvitationsFrom = async (tx: CloudDatabase, inviterId: string
   return pending.length > 0 ? { canceledInvitations: pending.length } : {};
 };
 
-/** Ends the grants someone holds by name, in one org or in all. */
-export const revokeGrantsTo = async (tx: CloudDatabase, userId: string, orgId?: string) => {
-  await tx
-    .update(environmentGrants)
-    .set({ revokedAt: sql`now()` })
-    .where(
-      and(
-        orgId === undefined ? undefined : eq(environmentGrants.orgId, orgId),
-        eq(environmentGrants.subjectType, "user"),
-        eq(environmentGrants.subjectId, userId),
-        isNull(environmentGrants.revokedAt),
-      ),
-    );
-};
+/** The grants someone holds by name. */
+export const grantsTo = (userId: string) =>
+  and(eq(environmentGrants.subjectType, "user"), eq(environmentGrants.subjectId, userId))!;
 
 /**
  * Takes a member `lockMembers` returned out of the org, with everything that was theirs there.
@@ -88,18 +77,17 @@ export const endMembership = async (
   },
 ) => {
   await tx.delete(member).where(eq(member.id, id));
-  await revokeGrantsTo(tx, userId, orgId);
-  const departure = await EnvironmentSessions.queueDeparture(tx, {
-    userId,
-    orgId,
-    reason: by.action,
-  });
-  // Their machines stop working here, so the ids are free for someone else's.
-  for (const environmentId of await EnvironmentLinks.selectOwnedIds(tx, { userId, orgId })) {
-    await EnvironmentLinks.revokeGrantsOn(tx, { orgId, environmentId });
-  }
   const ended = await cancelInvitationsFrom(tx, userId, eq(invitation.organizationId, orgId));
   await resetActiveOrg(tx, { orgId, userId });
+  const owned = await EnvironmentLinks.selectOwnedIds(tx, { userId, orgId });
+  await EnvironmentLinks.revokeGrants(
+    tx,
+    and(
+      eq(environmentGrants.orgId, orgId),
+      // Their machines stop working here, so the ids are free for someone else's.
+      or(grantsTo(userId), inArray(environmentGrants.environmentId, [...owned])),
+    ),
+  );
   await recordAudit(tx, {
     ...by,
     orgId,
@@ -107,5 +95,5 @@ export const endMembership = async (
     targetId: userId,
     metadata: ended,
   });
-  return departure;
+  return EnvironmentSessions.queueDeparture(tx, { userId, orgId, reason: by.action });
 };

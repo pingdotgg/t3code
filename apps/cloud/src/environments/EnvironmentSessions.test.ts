@@ -273,12 +273,16 @@ describe("the end of a grant", () => {
     }
   });
 
-  it("turns visitors away while the machine refuses to confirm it", async () => {
+  it.each([
+    ["a person", () => ["user", guest.id]],
+    ["a role", () => ["role", "member"]],
+  ] as const)("given to %s keeps visitors out until it is confirmed", async (_, subject) => {
     const away = makeMachine();
     const linked = await cloud.link(owner, away);
+    const [subjectType, subjectId] = subject();
     const reply = await owner.api("POST", grantsPath(away), {
-      subjectType: "user",
-      subjectId: guest.id,
+      subjectType,
+      subjectId,
       accessLevel: "connect",
     });
     await owner.api("DELETE", `${grantsPath(away)}/${reply.json.id}`);

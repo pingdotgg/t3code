@@ -248,6 +248,15 @@ export function AccountSecurity() {
           </Text>
         </ProfileCell>
       ) : null}
+      <ProfileCell>
+        <Text fontSize={13} color={theme.muted} numberOfLines={0}>
+          {m(
+            msg(
+              "Revoking a session signs it out of the web, mobile and CLI at once. API keys, and CLIs signed in with a device code, belong to your account. They work until you change your password or an administrator revokes them.",
+            ),
+          )}
+        </Text>
+      </ProfileCell>
     </View>
   );
 }

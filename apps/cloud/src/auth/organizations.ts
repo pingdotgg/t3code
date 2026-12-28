@@ -7,6 +7,7 @@ import { and, asc, eq, isNull, type SQL, sql, type SQLWrapper } from "drizzle-or
 import { type CloudDatabase, utcNow } from "../db.ts";
 import { member, organization, session, user } from "../persistence/auth-schema.ts";
 import { issueScopes } from "../persistence/schema.ts";
+import { lockSessions } from "./credentials.ts";
 
 /** Better Auth stores several roles comma-separated. */
 export const parseRoles = (role: string): ReadonlySet<string> =>
@@ -114,15 +115,15 @@ export const resetActiveOrg = async (
   tx: CloudDatabase,
   { orgId, userId }: { readonly orgId: string; readonly userId?: string },
 ): Promise<void> => {
+  const match = and(
+    eq(session.activeOrganizationId, orgId),
+    userId === undefined ? undefined : eq(session.userId, userId),
+  );
+  await lockSessions(tx, match);
   await tx
     .update(session)
     .set({ activeOrganizationId: sql`(${selectDefaultOrg(tx, session.userId)})` })
-    .where(
-      and(
-        eq(session.activeOrganizationId, orgId),
-        userId === undefined ? undefined : eq(session.userId, userId),
-      ),
-    );
+    .where(match);
 };
 
 export async function ensureDefaultOrg(

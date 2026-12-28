@@ -62,32 +62,25 @@ interface QueuedRevocation {
 
 const pending = pendingActorRevocations;
 
-/**
- * Stores whose sessions these machines have to end: one person's, or every grantee's without
- * `actorUserId`. Call it in the transaction that ends the access, and `deliver` once it committed.
- */
-export const queueRevocations = async (
+type Revocation = Pick<QueuedRevocation, "host" | "actor">;
+const pendingKey = ({ host, actor }: Revocation) => `${host.endpointKey} ${actor}`;
+
+const store = async (
   tx: CloudDb.CloudDatabase,
-  {
-    hosts,
-    actorUserId: actor = ALL_GRANTEES,
-    reason,
-  }: {
-    readonly hosts: ReadonlyArray<SessionHost>;
-    readonly actorUserId?: string | undefined;
-    readonly reason: string;
-  },
+  revocations: ReadonlyArray<Revocation>,
+  reason: string,
 ): Promise<ReadonlyArray<QueuedRevocation>> => {
-  // In one order for everyone, so two changes to one person cannot wait for each other.
-  const byKey = new Map(hosts.map((host) => [host.endpointKey, host]));
+  // In one order for everyone, so two changes that share machines cannot wait for each other.
+  const byKey = new Map(revocations.map((revocation) => [pendingKey(revocation), revocation]));
   const sorted = [...byKey.keys()].sort();
   const queued: Array<QueuedRevocation> = [];
   for (let start = 0; start < sorted.length; start += 1_000) {
     const rows = await tx
       .insert(pending)
       .values(
-        sorted.slice(start, start + 1_000).map((endpointKey) => {
-          const { orgId, environmentId, ownerUserId } = byKey.get(endpointKey)!;
+        sorted.slice(start, start + 1_000).map((key) => {
+          const { host, actor } = byKey.get(key)!;
+          const { endpointKey, orgId, environmentId, ownerUserId } = host;
           return { endpointKey, actor, orgId, environmentId, ownerUserId, reason };
         }),
       )
@@ -103,13 +96,41 @@ export const queueRevocations = async (
           lastError: null,
         },
       })
-      .returning({ endpointKey: pending.endpointKey, requestId: pending.requestId });
-    for (const { endpointKey, requestId } of rows) {
-      queued.push({ host: byKey.get(endpointKey)!, actor, requestId, reported: true });
+      .returning({
+        endpointKey: pending.endpointKey,
+        actor: pending.actor,
+        requestId: pending.requestId,
+      });
+    for (const { endpointKey, actor, requestId } of rows) {
+      const { host } = byKey.get(`${endpointKey} ${actor}`)!;
+      queued.push({ host, actor, requestId, reported: true });
     }
   }
   return queued;
 };
+
+/**
+ * Stores whose sessions these machines have to end: one person's, or every grantee's without
+ * `actorUserId`. Call it last in the transaction that ends the access, because of what it locks,
+ * and `deliver` once it committed.
+ */
+export const queueRevocations = (
+  tx: CloudDb.CloudDatabase,
+  {
+    hosts,
+    actorUserId: actor = ALL_GRANTEES,
+    reason,
+  }: {
+    readonly hosts: ReadonlyArray<SessionHost>;
+    readonly actorUserId?: string | undefined;
+    readonly reason: string;
+  },
+) =>
+  store(
+    tx,
+    hosts.map((host) => ({ host, actor })),
+    reason,
+  );
 
 export const selectHosts = (tx: CloudDb.CloudDatabase, match: SQL | undefined) =>
   tx
@@ -160,19 +181,22 @@ export const queueDeparture = async (
   input: { readonly userId: string; readonly orgId?: string; readonly reason: string },
 ) => {
   const { userId, orgId, reason } = input;
-  const machines = await selectHosts(
+  const hosts = await selectHosts(
     tx,
-    and(
-      eq(environmentLinks.ownerUserId, userId),
-      orgId === undefined ? undefined : eq(environmentLinks.orgId, orgId),
-    ),
+    orgId === undefined ? undefined : eq(environmentLinks.orgId, orgId),
+  );
+  const queued = await store(
+    tx,
+    hosts.map((host) => ({ host, actor: host.ownerUserId === userId ? ALL_GRANTEES : userId })),
+    reason,
   );
   return {
-    queued: [
-      ...(await queueRevocationsEverywhere(tx, { actorUserId: userId, orgId, reason })),
-      ...(await queueRevocations(tx, { hosts: machines, reason })),
-    ],
-    closing: machines,
+    // Most of the others' machines, and their orgs' logs, never knew this person.
+    queued: queued.map((revocation) => ({
+      ...revocation,
+      reported: revocation.actor === ALL_GRANTEES,
+    })),
+    closing: hosts.filter(({ ownerUserId }) => ownerUserId === userId),
   };
 };
 
@@ -215,8 +239,8 @@ export class EnvironmentSessions extends Context.Service<
       },
     ) => Effect.Effect<void>;
     /**
-     * Sends what the machine has not confirmed yet. True once visitors may use it: nobody whose
-     * access ended has a session left there, as far as the cloud knows.
+     * Sends what the machine has not confirmed yet. True once visitors may use it: nothing stored
+     * is left, by name or for every grantee. The sweep on connecting is only waited for.
      */
     readonly retryPending: (host: SessionHost, tunnel: Tunnel) => Effect.Effect<boolean>;
   }
@@ -373,7 +397,7 @@ export const layer = Layer.effect(
             }),
             { concurrency: MAX_CONCURRENT_MACHINES, discard: true },
           );
-          return (yield* load).every(({ actor }) => actor === ALL_GRANTEES);
+          return (yield* load).length === 0;
         },
         Effect.catch((error) =>
           Effect.logError("Pending revocations were not read", error).pipe(Effect.as(false)),

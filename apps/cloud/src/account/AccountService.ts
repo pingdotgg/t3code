@@ -21,7 +21,7 @@ import * as Redacted from "effect/Redacted";
 
 import { conflict, makeTransaction, notFound } from "../admin/guards.ts";
 import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
-import { deleteCredentials, PASSWORD_PROVIDER } from "../auth/credentials.ts";
+import { deleteCredentials, deleteSession, PASSWORD_PROVIDER } from "../auth/credentials.ts";
 import { endMembership, isLastOwner, lockMembers } from "../auth/memberships.ts";
 import { highestOrgRole } from "../auth/organizations.ts";
 import * as CloudDb from "../db.ts";
@@ -72,7 +72,10 @@ export class AccountService extends Context.Service<
     readonly listSessions: (
       caller: AccountCaller,
     ) => Effect.Effect<ReadonlyArray<CabriCodeAccountSession>, CloudDb.CloudDbError>;
-    /** Someone else's session is not found. */
+    /**
+     * Ends the CLI sign-ins it approved too, but no API key: those belong to the account. Someone
+     * else's session is not found.
+     */
     readonly revokeSession: (
       caller: AccountCaller,
       sessionId: string,
@@ -284,17 +287,14 @@ export const layer = Layer.effect(
       revokeSession: Effect.fn("AccountService.revokeSession")(function* (caller, sessionId) {
         const { userId, headers } = caller;
         const queued = yield* transaction("account-revoke-session", async (tx) => {
-          const deleted = await tx
-            .delete(session)
-            .where(ownSession({ ...caller, sessionId }))
-            .returning({ id: session.id });
-          if (deleted.length === 0) return notFound("Session");
+          const ended = await deleteSession(tx, ownSession({ ...caller, sessionId }));
+          if (!ended) return notFound("Session");
           await recordAudit(tx, {
             action: "session.revoked",
             actorUserId: userId,
             targetType: "session",
             targetId: sessionId,
-            metadata: { userId },
+            metadata: { userId, ...ended },
             headers,
           });
           // A machine does not know which of the person's sessions one of its own came from.

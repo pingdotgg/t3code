@@ -219,7 +219,11 @@ function ActiveSessions() {
   const loaded = Option.getOrNull(AsyncResult.value(sessions));
   const failed = AsyncResult.isFailure(sessions) && !sessions.waiting;
   return (
-    <ListSection title={gt`Active sessions`} separated>
+    <ListSection
+      title={gt`Active sessions`}
+      footer={gt`Revoking a session signs it out of the web, mobile and CLI at once. API keys, and CLIs signed in with a device code, belong to your account. They work until you change your password or an administrator revokes them.`}
+      separated
+    >
       {loaded?.map((session) => (
         <SessionRow key={session.id} session={session} />
       ))}

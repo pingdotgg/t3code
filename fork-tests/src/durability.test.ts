@@ -41,22 +41,21 @@ describe("access that ended while the machine was away", () => {
     );
   const revokedOn = (host: HostConnection) =>
     host.revocations.map(({ actorUserId }) => actorUserId ?? "every grantee");
-  const giveAndTake = async (environmentId: string) => {
+  const toGuest = () => ({ subjectType: "user", subjectId: guest.id });
+  const giveAndTake = async (environmentId: string, subject: object = toGuest()) => {
     const path = `/v1/admin/orgs/${owner.orgId}/environments/${environmentId}/grants`;
-    const input = { subjectType: "user", subjectId: guest.id, accessLevel: "operate" };
+    const input = { ...subject, accessLevel: "operate" };
     const { id } = (await done(owner.api("POST", path, input))).json;
     return () => done(owner.api("DELETE", `${path}/${id}`));
   };
-  /** A linked machine that was offline when the guest lost their grant. */
-  const awayMachine = async () => {
+  /** A linked machine that was offline when the guest, or `subject`, lost their grant. */
+  const awayMachine = async (subject?: object, actor = guest.id) => {
     const machine = makeMachine();
     const linked = await cloud.link(owner, machine);
     await (
-      await giveAndTake(machine.environmentId)
+      await giveAndTake(machine.environmentId, subject)
     )();
-    expect(await pendingOn(machine.environmentId)).toMatchObject([
-      { actor: guest.id, attempt_count: 0 },
-    ]);
+    expect(await pendingOn(machine.environmentId)).toMatchObject([{ actor, attempt_count: 0 }]);
     return {
       machine,
       connect: (to: Cloud) =>
@@ -107,8 +106,15 @@ describe("access that ended while the machine was away", () => {
     host.disconnect();
   });
 
-  it("keeps visitors out for as long as the machine does not confirm it", async () => {
-    const { machine, connect } = await awayMachine();
+  it.each([
+    ["one person's", () => ({ subject: toGuest(), actor: guest.id })],
+    [
+      "a whole role's",
+      () => ({ subject: { subjectType: "role", subjectId: "member" }, actor: "all-grantees" }),
+    ],
+  ] as const)("keeps visitors out until the machine confirms the end of %s", async (_, ended) => {
+    const { subject, actor } = ended();
+    const { machine, connect } = await awayMachine(subject, actor);
     const host = connect(restarted);
     host.onRevoke = { status: 500 };
     const { hostname } = await host.next("welcome");
@@ -118,7 +124,7 @@ describe("access that ended while the machine was away", () => {
       expect(Number(refused.headers["retry-after"])).toBeGreaterThan(0);
     }
     expect(host.take("http.open")).toBeUndefined();
-    expect(await pendingOn(machine.environmentId)).toMatchObject([{ actor: guest.id }]);
+    expect(await pendingOn(machine.environmentId)).toMatchObject([{ actor }]);
     host.disconnect();
   });
 });

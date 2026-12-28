@@ -67,11 +67,11 @@ import {
   cancelInvitations,
   cancelInvitationsFrom,
   endMembership,
+  grantsTo,
   isLastOwner,
   isOwner,
   lockMembers,
   lockPendingInvitations,
-  revokeGrantsTo,
 } from "../auth/memberships.ts";
 import {
   createOrganization,
@@ -978,13 +978,15 @@ export const layer = Layer.effect(
         const { queued, revokedSessions } = yield* transaction(
           "admin-reset-password",
           async (tx) => {
+            // Two superadmins who reset each other would wait for the other's account.
+            await lockSuperadmins(tx);
             const allowed = await lockSuperadmin(tx, caller);
             if (isForbidden(allowed)) return allowed;
             const [target] = await tx
               .select({ id: user.id })
               .from(user)
               .where(eq(user.id, userId))
-              .for("update");
+              .for("no key update");
             if (!target) return notFound("User");
             const replaced = await tx
               .update(account)
@@ -1071,10 +1073,7 @@ export const layer = Layer.effect(
             );
           }
 
-          const departed = await EnvironmentSessions.queueDeparture(tx, {
-            userId,
-            reason: "user.deleted",
-          });
+          const ended = await deleteCredentials(tx, userId);
           // Read before the account goes, which takes the links with it.
           const linked = await tx
             .select({
@@ -1084,13 +1083,9 @@ export const layer = Layer.effect(
             })
             .from(environmentLinks)
             .where(ownLinks);
-          for (const link of linked) {
-            await releaseTunnel(tx, link.endpointKey);
-            await EnvironmentLinks.revokeGrantsOn(tx, link);
-          }
-          await revokeGrantsTo(tx, userId);
+          for (const { endpointKey } of linked) await releaseTunnel(tx, endpointKey);
+          await EnvironmentLinks.revokeGrants(tx, or(grantsTo(userId), ...linked.map(grantsOf)));
           await SharedThreads.revokeLinksOf(tx, userId);
-          const ended = await deleteCredentials(tx, userId);
           const by = { actorUserId: caller.principal.userId, headers: caller.headers };
           for (const { orgId } of lastIn) {
             const reason = "Its only member was deleted.";
@@ -1110,6 +1105,10 @@ export const layer = Layer.effect(
               metadata: { reason },
             });
           }
+          const departed = await EnvironmentSessions.queueDeparture(tx, {
+            userId,
+            reason: "user.deleted",
+          });
           await tx.delete(user).where(eq(user.id, userId));
           await recordAudit(tx, {
             ...by,
@@ -1182,8 +1181,8 @@ export const layer = Layer.effect(
             .set({ banned: true, banReason: reason ?? null, banExpires: null })
             .where(eq(user.id, userId));
           const ended = {
-            ...(await deleteCredentials(tx, userId)),
             ...(await cancelInvitationsFrom(tx, userId)),
+            ...(await deleteCredentials(tx, userId)),
           };
           await recordAudit(tx, {
             action: "user.banned",
@@ -1201,6 +1200,7 @@ export const layer = Layer.effect(
       unbanUser: Effect.fn("AdminService.unbanUser")(function* (caller, userId) {
         yield* requireSuperadmin(caller);
         yield* transaction("admin-unban-user", async (tx) => {
+          await lockSuperadmins(tx);
           const allowed = await lockSuperadmin(tx, caller);
           if (isForbidden(allowed)) return allowed;
           const unbanned = await tx
@@ -1541,10 +1541,14 @@ export const layer = Layer.effect(
       revokeSharedThread: Effect.fn("AdminService.revokeSharedThread")(
         function* (caller, snapshotId) {
           yield* transaction("admin-revoke-shared-thread", async (tx) => {
-            const row = await SharedThreads.lockUnrevoked(tx, snapshotId);
-            if (!row || !managesOrg(row.orgId)(caller.principal)) return SharedThreads.notFound();
-            const current = await lockManager(tx, caller, row.orgId);
+            const found = await SharedThreads.findUnrevoked(tx, snapshotId);
+            if (!found || !managesOrg(found.orgId)(caller.principal)) {
+              return SharedThreads.notFound();
+            }
+            const current = await lockManager(tx, caller, found.orgId);
             if (isForbidden(current)) return current;
+            const row = await SharedThreads.lockUnrevoked(tx, snapshotId);
+            if (!row) return SharedThreads.notFound();
             await SharedThreads.revokeLocked(tx, row, {
               userId: caller.principal.userId,
               headers: caller.headers,
@@ -1588,17 +1592,23 @@ const parseAddress = (email: string) => {
 /** The org to suspend or bring back, locked until the transaction ends. */
 const lockSuspension = async (tx: CloudDb.CloudDatabase, caller: AdminCaller, orgId: string) => {
   await lockSuperadmins(tx);
-  const allowed = await lockSuperadmin(tx, caller);
-  if (isForbidden(allowed)) return allowed;
   const [org] = await tx
     .select({ suspendedAt: organization.suspendedAt })
     .from(organization)
     .where(eq(organization.id, orgId))
-    .for("update");
+    // `update` would also wait for everyone who stores a row that refers to the org.
+    .for("no key update");
+  const allowed = await lockSuperadmin(tx, caller);
+  if (isForbidden(allowed)) return allowed;
   return org ?? notFound("Organization");
 };
 
 const lastSuperadmin = () => conflict("This server needs at least one superadmin.");
 
-const grantsOf = ({ orgId, environmentId }: GrantTarget) =>
-  and(eq(environmentGrants.orgId, orgId), eq(environmentGrants.environmentId, environmentId));
+const grantsOf = ({
+  orgId,
+  environmentId,
+}: {
+  readonly orgId: string;
+  readonly environmentId: string;
+}) => and(eq(environmentGrants.orgId, orgId), eq(environmentGrants.environmentId, environmentId));

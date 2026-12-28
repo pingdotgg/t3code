@@ -230,6 +230,26 @@ describe("credentials", () => {
     expect((await invite(22)).status).toBe(200);
   });
 
+  it("counts all paths of a client that are no route as one, and routes by their pattern", async () => {
+    const statuses = async (paths: ReadonlyArray<string>) => {
+      const client = cloud.client();
+      const seen: Array<number> = [];
+      for (const path of paths) seen.push((await client("GET", `/api/auth/${path}`)).status);
+      return seen;
+    };
+    const { length: before } = await cloud.db.select().from(rateLimits);
+    const probes = Array.from({ length: 50 }, (_, index) =>
+      index % 2 ? `probe-${index}` : `probe-${index}|/get-session`,
+    );
+    expect(await statuses(probes)).toEqual([
+      ...Array.from({ length: 30 }, () => 404),
+      ...Array.from({ length: 20 }, () => 429),
+    ]);
+    expect(await cloud.db.select().from(rateLimits)).toHaveLength(before + 1);
+    await statuses(Array.from({ length: 5 }, (_, index) => `callback/provider-${index}`));
+    expect(await cloud.db.select().from(rateLimits)).toHaveLength(before + 2);
+  });
+
   it("keeps cookies on this host and refuses them from other origins", async () => {
     const reply = await cloud.client({ origin: "http://app.test" })(
       "POST",

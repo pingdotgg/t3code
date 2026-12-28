@@ -267,6 +267,14 @@ export function NewIssueScreen() {
           </View>
         </View>
       ) : null}
+      {draft.assignees.length > 0 && scope?.capabilities.assignees ? (
+        <View accessible className="gap-1">
+          <Text className="text-sm font-t3-medium text-foreground-muted">
+            {gt`Assigned by this template`}
+          </Text>
+          <Text className="text-sm text-foreground">{draft.assignees.join(", ")}</Text>
+        </View>
+      ) : null}
       {failure === null ? null : (
         <Text selectable accessibilityRole="alert" className="text-sm text-danger-foreground">
           {failure}

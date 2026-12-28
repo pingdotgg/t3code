@@ -303,6 +303,16 @@ export function NewIssueScreen() {
             </View>
           </View>
         ) : null}
+        {draft.assignees.length > 0 && scope?.capabilities.assignees ? (
+          <View key="assignees" layout={{ gap: 4 }}>
+            <Text fontSize={13} fontWeight="medium" color={theme.secondary}>
+              {m(msg("Assigned by this template"))}
+            </Text>
+            <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
+              {draft.assignees.join(", ")}
+            </Text>
+          </View>
+        ) : null}
         {failure === null ? null : (
           <Text key="error" fontSize={14} color={theme.danger} numberOfLines={0}>
             {failure}

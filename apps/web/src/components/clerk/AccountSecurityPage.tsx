@@ -41,6 +41,13 @@ export function AccountSecurityPage() {
         <h3 className="text-sm leading-4.5 font-medium">
           <T>Active sessions</T>
         </h3>
+        <p className="mt-1 text-xs text-muted-foreground">
+          <T>
+            Revoking a session signs it out of the web, mobile and CLI at once. API keys, and CLIs
+            signed in with a device code, belong to your account. They work until you change your
+            password or an administrator revokes them.
+          </T>
+        </p>
         {AsyncResult.isFailure(sessions) && !sessions.waiting ? (
           <p className="mt-2 text-xs text-destructive" role="alert">
             <T>Could not load your sessions. Check your connection, then refresh.</T>
