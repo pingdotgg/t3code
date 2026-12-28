@@ -85,9 +85,9 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 const NEARBY_ROUTE_GRACE_MS = 100;
 
 const TICKET_ADDRESS_TTL_NANOS = Duration.toNanosUnsafe("1 hour");
-// How long a socket with headers has for itself before the ticket path starts beside it. This and
-// a second look at the address are the most that a host which does not open one adds to a connect.
-const HEADER_SOCKET_HEAD_START = "1 second";
+// How long a socket with headers has to open, and then to become ready, before the ticket path
+// starts beside it. A host that cannot handle one adds little more than this to a connect.
+const HEADER_SOCKET_PATIENCE = "1 second";
 
 export interface ConnectionConnectOptions {
   /** Cooled-down routes attempted only after every non-cooled route fails. */
@@ -423,7 +423,7 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  // Addresses where a DPoP upgrade with headers did not open, such as behind a proxy that drops
+  // Addresses where a DPoP upgrade with headers did not connect, such as behind a proxy that drops
   // them. Later connects use a ticket, so one that is never answered, which Android cannot cancel,
   // is not sent again and again. The reason can pass, so each address expires.
   const ticketAddresses = new Map<string, bigint>();
@@ -503,14 +503,6 @@ export const make = Effect.gen(function* () {
           yield* reportProgress({ stage: "synchronizing", prepared, session });
           return { prepared, session };
         });
-        const openWithHeaders = Effect.gen(function* () {
-          // Counts as not opened until it does, so an interruption at any point is remembered.
-          if (address !== null) ticketAddresses.set(address, yield* Clock.monotonicTimeNanos);
-          const opened = yield* open(first);
-          yield* opened.session.socketOpened;
-          if (address !== null) ticketAddresses.delete(address);
-          return opened;
-        }).pipe(Effect.tapError(() => reportProgress({ stage: "preparing" })));
         const openWithTicket = Effect.fnUntraced(function* (
           ticketed: Effect.Effect<PreparedConnection, ConnectionAttemptError>,
         ) {
@@ -524,36 +516,44 @@ export const make = Effect.gen(function* () {
           return { prepared, session };
         });
         // No request has shown that the host accepts a DPoP credential before an upgrade carries
-        // it, and a refused upgrade does not say why. So whatever keeps it from opening, the ticket
-        // path goes on from the same preparation and decides how the connect ends.
+        // it, and a refused upgrade does not say why. So whatever keeps it from connecting, the
+        // ticket path goes on from the same preparation and decides how the connect ends.
         const openDpop = Effect.fnUntraced(function* (
           ticketed: Effect.Effect<PreparedConnection, ConnectionAttemptError>,
         ) {
           const scope = yield* Scope.Scope;
           const headerScope = yield* Scope.fork(scope);
           const ticketScope = yield* Scope.fork(scope);
-          const withHeaders = yield* openWithHeaders.pipe(
-            Scope.provide(headerScope),
-            Effect.forkIn(headerScope),
-          );
-          const headersFailed = Fiber.await(withHeaders).pipe(
-            Effect.flatMap((exit) => (Exit.isSuccess(exit) ? Effect.never : Effect.void)),
+          // Counts as failed until it is ready, so an interruption at any point is remembered.
+          if (address !== null) ticketAddresses.set(address, yield* Clock.monotonicTimeNanos);
+          const withHeaders = yield* open(first).pipe(Scope.provide(headerScope));
+          const inTime = Effect.timeoutOption(HEADER_SOCKET_PATIENCE);
+          const failedOrSlow = withHeaders.session.socketOpened.pipe(
+            inTime,
+            Effect.flatMap((opened) =>
+              Option.isNone(opened) ? Effect.succeedNone : withHeaders.session.ready.pipe(inTime),
+            ),
+            Effect.catch(() => Effect.succeedNone),
+            Effect.flatMap((ready) => (Option.isNone(ready) ? Effect.void : Effect.never)),
           );
           const { opened, loser } = yield* Effect.raceFirst(
-            Fiber.join(withHeaders).pipe(
-              Effect.catchCause(() => Effect.never),
-              Effect.map((opened) => ({ opened, loser: ticketScope })),
+            withHeaders.session.ready.pipe(
+              Effect.catch(() => Effect.never),
+              Effect.as({ opened: withHeaders, loser: ticketScope }),
             ),
-            headersFailed.pipe(
-              Effect.timeoutOption(HEADER_SOCKET_HEAD_START),
+            failedOrSlow.pipe(
               Effect.andThen(openWithTicket(ticketed)),
               Scope.provide(ticketScope),
               Effect.map((opened) => ({ opened, loser: headerScope })),
             ),
           );
           yield* Scope.close(loser, Exit.void);
-          // Not before it has won: until then the session with headers is the one that is opening.
-          if (loser === headerScope) yield* reportProgress({ stage: "synchronizing", ...opened });
+          if (loser === ticketScope) {
+            if (address !== null) ticketAddresses.delete(address);
+          } else {
+            // Not before it has won: until then the session with headers is the one that is opening.
+            yield* reportProgress({ stage: "synchronizing", ...opened });
+          }
           return opened;
         });
         const { prepared, session } = yield* Effect.gen(function* () {

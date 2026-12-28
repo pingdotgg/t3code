@@ -258,10 +258,12 @@ export interface HostEndpointBehavior {
   descriptorOverride: ExecutionEnvironmentDescriptor | null;
   /** Fail WebSocket open immediately with a close/error before entering OPEN. */
   failSocketOpen: boolean;
-  /** Fail the handshake of sockets that authenticate with upgrade headers, as a proxy that drops them does. */
-  rejectSocketHeaders: boolean;
-  /** Never answer the handshake of sockets with upgrade headers. */
-  ignoreSocketHeaders: boolean;
+  /**
+   * What becomes of sockets that authenticate with upgrade headers, such as behind a proxy that
+   * drops them: the handshake fails or is never answered, or the socket opens and then closes or
+   * stays silent.
+   */
+  headerSockets: "ok" | "refused" | "ignored" | "closed" | "silent";
   /** Hold WebSocket open silently (never fires `open`). */
   socketOpenSilent: boolean;
   /** Delay before firing `open` on new sockets. */
@@ -281,8 +283,7 @@ const defaultEndpointBehavior = (): HostEndpointBehavior => ({
   descriptorStatus: null,
   descriptorOverride: null,
   failSocketOpen: false,
-  rejectSocketHeaders: false,
-  ignoreSocketHeaders: false,
+  headerSockets: "ok",
   socketOpenSilent: false,
   socketOpenDelay: null,
   socketSilent: false,
@@ -816,6 +817,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
   const handleRpcFrame = (socket: FakeWebSocket, raw: string) => {
     const behavior = getBehavior(socket.origin);
     if (behavior.socketSilent) return;
+    if (behavior.headerSockets !== "ok" && socket.headers !== undefined) return;
     let frame: unknown;
     try {
       frame = decodeJson(raw);
@@ -984,10 +986,11 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     sockets.push(socket);
     Queue.offerUnsafe(socketChanges, undefined);
 
-    if (behavior.socketOpenSilent || (behavior.ignoreSocketHeaders && headers !== undefined)) {
+    const headerSocket = headers === undefined ? "ok" : behavior.headerSockets;
+    if (behavior.socketOpenSilent || headerSocket === "ignored") {
       return socket;
     }
-    if (behavior.failSocketOpen || (behavior.rejectSocketHeaders && headers !== undefined)) {
+    if (behavior.failSocketOpen || headerSocket === "refused") {
       Effect.runForkWith(services)(
         Effect.yieldNow.pipe(
           Effect.andThen(Effect.sync(() => socket.failHandshake())),
@@ -996,12 +999,13 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       );
       return socket;
     }
-    const openEffect =
-      behavior.socketOpenDelay !== null
-        ? Effect.sleep(behavior.socketOpenDelay).pipe(
-            Effect.andThen(Effect.sync(() => socket.open())),
-          )
-        : Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => socket.open())));
+    const open = Effect.sync(() => {
+      socket.open();
+      if (headerSocket === "closed") socket.serverClose(1008, "unauthorized");
+    });
+    const openEffect = (
+      behavior.socketOpenDelay !== null ? Effect.sleep(behavior.socketOpenDelay) : Effect.yieldNow
+    ).pipe(Effect.andThen(open));
     Effect.runForkWith(services)(openEffect.pipe(Effect.forkIn(scope)));
     return socket;
   };
