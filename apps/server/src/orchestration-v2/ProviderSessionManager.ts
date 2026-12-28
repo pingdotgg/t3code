@@ -2782,12 +2782,18 @@ export const layerWithOptions = (
             runStatuses: [],
             includeLatestRun: true,
           });
+          const parentThreadId = thread.lineage.parentThreadId;
+          if (parentThreadId === null) {
+            // A linked environment owns the remote parent's task and delivery record.
+            return thread.delegatedFrom != null && thread.settledOverride === "settled"
+              ? "ready"
+              : undefined;
+          }
           // Follow-up tasks name their run; the initial task is the node the child forked from.
           const taskId =
             runs.at(-1)?.delegatedTaskId ??
             (thread.forkedFrom?.type === "node" ? thread.forkedFrom.nodeId : undefined);
-          const parentThreadId = thread.lineage.parentThreadId;
-          if (parentThreadId === null || taskId === undefined) return undefined;
+          if (taskId === undefined) return undefined;
           const task = (yield* projectionStore.getThreadRecords(parentThreadId, ["subagents"], {
             subagentIds: [taskId],
           })).subagents[0];

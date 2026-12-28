@@ -3581,6 +3581,85 @@ it.effect(
 );
 
 it.effect(
+  "ProviderSessionManagerV2 archives only settled delegations from a linked environment",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const unloads = yield* Queue.unbounded<string>();
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        for (const { name, remote, settled, action } of [
+          { name: "ordinary", remote: false, settled: true, action: "unload" },
+          { name: "remote-active", remote: true, settled: false, action: "unload" },
+          { name: "remote-settled", remote: true, settled: true, action: "archive" },
+        ]) {
+          const threadId = ThreadId.make(`thread-delegated-archive-${name}`);
+          const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+          const nativeThreadId = `native-delegated-archive-${name}`;
+          const providerThread = makeProviderThread({
+            idAllocator,
+            threadId,
+            providerSessionId,
+            now,
+            nativeThreadId,
+          });
+          const threadCreated = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
+          yield* eventSink.write({
+            events: [
+              {
+                ...threadCreated,
+                payload: {
+                  ...threadCreated.payload,
+                  activeProviderThreadId: providerThread.id,
+                  ...(remote
+                    ? {
+                        createdBy: "agent",
+                        creationSource: "mcp",
+                        linkOrigin: { sessionId: "link", label: "Laptop" },
+                        delegatedFrom: {
+                          environmentId: EnvironmentId.make("remote"),
+                          threadId: ThreadId.make("remote-parent"),
+                          title: "Parent",
+                        },
+                      }
+                    : {}),
+                  settledOverride: settled ? "settled" : null,
+                  settledAt: settled ? now : null,
+                },
+              },
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "provider-thread.updated",
+                threadId,
+                occurredAt: now,
+                payload: providerThread,
+              },
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "run.created",
+                threadId,
+                runId,
+                driver: CODEX_DRIVER,
+                occurredAt: now,
+                payload: makeRun(threadId, runId, now, { providerThreadId: providerThread.id }),
+              },
+            ],
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          yield* manager.detach({ threadId, providerSessionId });
+          assert.deepEqual(yield* Queue.clear(unloads), [`${action}:${nativeThreadId}`]);
+        }
+      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1000, unloads })), Effect.scoped);
+    }),
+);
+
+it.effect(
   "ProviderSessionManagerV2 marks a shared session stopped after its last thread idle-unloads",
   () =>
     Effect.gen(function* () {
