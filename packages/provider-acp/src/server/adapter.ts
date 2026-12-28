@@ -6899,8 +6899,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               .map(([id]) => id),
           });
 
-        // Counts reconciles applied under the permit, so a read taken off it can tell it is stale.
-        let outlivingReconcileSeq = 0;
+        // Lets a read taken off the permit tell that a reconcile under it finished meanwhile, and
+        // whether one that began after the read was asked for already checked every candidate.
+        let outlivingReconcileClock = 0;
+        let outlivingReconcilesEnded = 0;
+        let lastFullOutlivingReconcileBegan = 0;
         reconcileOutlivingSubagents = Effect.fn("AcpAdapter.reconcileOutlivingSubagents")(
           function* (
             context: ActiveAcpTurn,
@@ -6912,7 +6915,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (flavor.subagentsOutlivingPrompt === undefined) return;
             const isTurnActive = isOutlivingTurnActive(context);
             if (!(yield* isTurnActive)) return;
-            outlivingReconcileSeq += 1;
+            const began = ++outlivingReconcileClock;
             const allowIdle = reconcileOptions?.allowIdle !== false;
             const hadDeferredWork =
               reconcileOptions?.rearmOnClear === true && hasDeferredBackgroundWork(context);
@@ -6930,18 +6933,27 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               flavor.subagentsOutlivingPrompt,
             );
             yield* applyOutlivingSubagentsReport(context, candidates, reported, allowIdle);
+            if (allowIdle) lastFullOutlivingReconcileBegan = began;
             yield* watchParkedSubagents;
             if (hadDeferredWork && (yield* isTurnActive) && !hasDeferredBackgroundWork(context)) {
               yield* rearmDeferredFinalize(context);
             }
           },
+          // Also on an early return: a read that overlapped any part of this one is stale.
+          (effect) =>
+            Effect.ensuring(
+              effect,
+              Effect.sync(() => {
+                outlivingReconcilesEnded += 1;
+              }),
+            ),
         );
 
         /**
-         * A transcript follower's reconcile. It reads the roster off the callback permit, where
-         * a permission reply would wait for the disk, and applies the read under it. True asks
-         * for another pass: a reconcile under the permit made this read stale, or a child that
-         * rejoined has yet to be checked.
+         * A follower's reconcile: reads the roster off the callback permit, where a permission
+         * reply would wait for the disk, and applies it under the permit unless a reconcile there
+         * finished meanwhile. True asks for another pass, needed only when that reconcile was
+         * already running when this pass was asked for, so its reads can predate the follower's.
          */
         const reconcileForFollowers = Effect.fn(
           "AcpAdapter.reconcileOutlivingSubagentsForFollowers",
@@ -6957,7 +6969,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             return false;
           }
-          const seq = outlivingReconcileSeq;
+          const began = ++outlivingReconcileClock;
+          const ended = outlivingReconcilesEnded;
           const hadDeferredWork = hasDeferredBackgroundWork(context);
           const atWork =
             flavor.outlivingSubagentsAtWork === undefined
@@ -6976,12 +6989,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ) {
                 return false;
               }
-              if (outlivingReconcileSeq !== seq) return true;
-              outlivingReconcileSeq += 1;
+              if (outlivingReconcilesEnded !== ended) {
+                return lastFullOutlivingReconcileBegan < began;
+              }
               const adopted = yield* adoptOutlivingSubagents(context, atWork);
               if (adopted === undefined) return false;
-              if (reported === undefined) return adopted;
-              yield* applyOutlivingSubagentsReport(context, candidates, reported, true);
+              // A child that rejoined is in no report yet. Rare, so read again here, as before.
+              const checked = adopted ? outlivingSubagentCandidates(context, true) : candidates;
+              const report =
+                adopted && checked.size > 0
+                  ? yield* readOutlivingSubagentsReport(context, checked, readSubagents)
+                  : reported;
+              if (report === undefined) return false;
+              yield* applyOutlivingSubagentsReport(context, checked, report, true);
               yield* watchParkedSubagents;
               if (
                 hadDeferredWork &&
@@ -6990,7 +7010,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ) {
                 yield* rearmDeferredFinalize(context);
               }
-              return adopted;
+              return false;
             }),
           );
         });

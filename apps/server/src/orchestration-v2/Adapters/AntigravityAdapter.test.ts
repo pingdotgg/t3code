@@ -3245,6 +3245,65 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("drops a follower's roster read that a reconcile under the permit outdated", () =>
+    Effect.gen(function* () {
+      const heldScan = yield* Deferred.make<void>();
+      const scanHeld = yield* Deferred.make<void>();
+      const reports = yield* Queue.unbounded<boolean>();
+      let holdNextScan = false;
+      let working = true;
+      const agy = yield* openAgyHarness({
+        flavorOverrides: {
+          outlivingSubagentsAtWork: () =>
+            Effect.suspend(() => {
+              if (!holdNextScan) return Effect.void;
+              holdNextScan = false;
+              return Deferred.succeed(scanHeld, undefined).pipe(
+                Effect.andThen(Deferred.await(heldScan)),
+              );
+            }).pipe(
+              Effect.as([
+                {
+                  nativeTaskId: "call_a",
+                  childSessionId: "session-call_a",
+                  title: "call_a",
+                  prompt: "Work",
+                  parked: false,
+                },
+              ]),
+            ),
+          subagentsOutlivingPrompt: () =>
+            Effect.suspend(() =>
+              Queue.offer(reports, working).pipe(
+                Effect.as({ atWork: working ? ["call_a"] : [], parked: [], ended: [] }),
+              ),
+            ),
+          readSubagentTranscript: () => Effect.succeed({ entries: [] }),
+        },
+      });
+      yield* agy.thread.startTurn("work");
+      yield* Queue.take(agy.promptSettledWithBackgroundWork);
+      yield* Queue.clear(reports);
+      yield* Queue.clear(agy.scheduledFinalizes);
+
+      // A usage update's reconcile is held in its first scan, under the permit.
+      holdNextScan = true;
+      yield* agy.send(AGY_USAGE).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.await(scanHeld);
+      // The follower's poll overtakes it and reads the worker as done.
+      working = false;
+      yield* TestClock.adjust("5 seconds");
+      assert.isFalse(yield* Queue.take(reports));
+      // The worker resumes before the held reconcile reads its report.
+      working = true;
+      yield* Deferred.succeed(heldScan, undefined);
+      assert.deepEqual(yield* Queue.takeN(reports, 2), [true, true]);
+      yield* TestClock.adjust("1 millis");
+      assert.equal(agy.harness.subagents().at(-1)?.status, "running");
+      assert.equal(yield* Queue.size(agy.scheduledFinalizes), 0);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect(
     "releases a post-settle held turn when a reactivated swarm worker parks without another root update",
     () =>
