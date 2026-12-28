@@ -108,11 +108,11 @@ Traps that have broken multiple adapters:
   continuations when needed, and report pending background work so idle cleanup does not kill the
   session. A detached server the agent started, such as a dev server or a database, also ends with the
   provider process, and no provider reports it. Check for a listening one before any optional
-  process replacement. An adapter that can see such processes returns them from
-  `detachedBackgroundTasks`, and the session manager stores them shortly after a turn ends and at
-  its idle check, so a restart that kills them tells the agent. Such a process was last seen
-  running, never seen ending: say so, and never report it as cancelled. Look for them off the
-  turn's path and only after a shell ran.
+  process replacement. An adapter that can see such processes reports them as
+  `detachedProcesses` on its provider session, which only restart recovery reads, so a restart
+  that kills them tells the agent. Never put them in `pendingBackgroundTasks`: they were last seen
+  running, never seen ending, and everything else reads that list as live work. Look for them off
+  the turn's path and only after a shell ran.
 - **Terminal settlement.** Every terminal path (completion, Stop, provider error, process exit) must
   settle open tool calls, subagents, and pending requests.
 - **Usage limits.** Classify quota/rate-limit errors as `usage_limit` (with reset time when

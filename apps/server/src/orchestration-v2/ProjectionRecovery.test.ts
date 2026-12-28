@@ -2109,3 +2109,60 @@ it.effect("a parent resumes its cut turn before it gets a delegated result after
     ),
   );
 });
+
+it.effect(
+  "tells each thread of a shared session which detached process was last seen running",
+  () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+      const now = yield* DateTime.now;
+      const providerSessionId = ProviderSessionId.make("session:recovery:last-seen");
+      const threads = [];
+      for (const [index, name] of ["last-seen-a", "last-seen-b"].entries()) {
+        const threadId = yield* createThread(name);
+        const providerThreadId = ProviderThreadId.make(`provider-thread:${threadId}`);
+        yield* createRun(threadId, "completed", { providerThreadId });
+        threads.push({ threadId, providerThreadId, pid: 41 + index, name: "python.exe" });
+      }
+      for (const { threadId } of threads) {
+        yield* projections.apply({
+          id: EventId.make(`event:${threadId}:session`),
+          type: "provider-session.attached",
+          threadId,
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: providerSessionId,
+            driver,
+            providerInstanceId,
+            status: "ready",
+            cwd: "/workspace",
+            model: modelSelection.model,
+            capabilities: CodexProviderCapabilities,
+            detachedProcesses: threads,
+            createdAt: now,
+            updatedAt: now,
+            lastError: null,
+          },
+        });
+      }
+
+      yield* recovery.reconcile("startup");
+
+      for (const { threadId, pid } of threads) {
+        const projection = yield* projections.getThreadProjection(threadId);
+        assert.deepEqual(projection.runs[0]?.restartCancelledBackgroundWork, [
+          { kind: "shell", label: `python.exe (process ${pid})`, id: `detached-process:${pid}` },
+        ]);
+        // Nothing treats a last-seen process as live work, before or after the restart.
+        assert.isEmpty(projection.providerThreads.flatMap((t) => t.pendingBackgroundTasks ?? []));
+        assert.isUndefined(projection.providerSessions[0]?.detachedProcesses);
+      }
+      yield* recovery.reconcile("startup");
+      const [first] = threads;
+      const again = yield* projections.getThreadProjection(first!.threadId);
+      assert.lengthOf(again.runs[0]?.restartCancelledBackgroundWork ?? [], 1);
+    }).pipe(Effect.provide(layerRecoveryTest)),
+);

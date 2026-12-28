@@ -71,6 +71,7 @@ import {
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRetry,
   type OrchestrationV2ProviderSession,
+  type OrchestrationV2DetachedProcess,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2PlanStep,
@@ -241,7 +242,7 @@ import {
   type CodexAppServerClientFactoryShape,
   type CodexAppServerClientOpenInput,
   type CodexWindowsShellProcess,
-  detachedWindowsWorkerTasks,
+  detachedWindowsWorkers,
   enabledSkillNames,
 } from "./CodexAdapterSupport.ts";
 
@@ -3334,14 +3335,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }
           return undefined;
         };
-        const withStartupPhase = (record: OrchestrationV2ProviderSession) =>
-          reportedStartupPhase === undefined
-            ? record
+        let reportedDetachedProcesses: ReadonlyArray<OrchestrationV2DetachedProcess> = [];
+        const withStartupPhase = (record: OrchestrationV2ProviderSession) => ({
+          ...record,
+          ...(reportedStartupPhase === undefined
+            ? {}
             : {
-                ...record,
                 startupPhase: reportedStartupPhase.phase,
                 startupPhaseThreadId: reportedStartupPhase.threadId,
-              };
+              }),
+          ...(reportedDetachedProcesses.length === 0
+            ? {}
+            : { detachedProcesses: reportedDetachedProcesses }),
+        });
         const reportStartupPhase = Effect.fn("CodexAdapter.reportStartupPhase")(function* () {
           const next = currentStartupPhase();
           if (
@@ -3741,11 +3747,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             return context === undefined ? undefined : ({ context, settled: false } as const);
           });
 
-        // Only a shell can leave a detached process behind, so a turn without one needs no scan.
-        let commandRanSinceWorkerScan = false;
+        // Only a shell can leave a detached process behind, so only the root threads that ran
+        // one since the last scan are worth another. null stands for a turn that is not known.
+        const shellRanInThreads = new Set<ProviderThreadId | null>();
         const trackRunningCommandItem = (nativeTurnId: string, item: TrackedRunningCommandItem) =>
           Ref.update(runningCommandItemsByTurn, (current) => {
-            commandRanSinceWorkerScan = true;
+            const context = Ref.getUnsafe(activeTurns).get(nativeTurnId);
+            shellRanInThreads.add(
+              context === undefined ? null : rootCodexTurn(context).owner.providerThread.id,
+            );
             const updated = new Map(current);
             const items = new Map(updated.get(nativeTurnId) ?? []);
             items.set(item.id, item);
@@ -10201,14 +10211,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }
         });
 
-        // By root provider thread id: what the last scan found, and what the store was told.
+        // A running turn or tracked command has live shells, which are not detached.
+        const busyRootThreads = Effect.gen(function* () {
+          const busy = new Set<ProviderThreadId>();
+          const active = yield* Ref.get(activeTurns);
+          for (const context of [...active.values(), ...(yield* Ref.get(settledTurns)).values()]) {
+            if (
+              active.has(context.nativeTurnId) ||
+              (yield* turnHasRetainedBackgroundWork(context.nativeTurnId))
+            ) {
+              busy.add(rootCodexTurn(context).owner.providerThread.id);
+            }
+          }
+          return busy;
+        });
         let detachedWorkers = new Map<
           ProviderThreadId,
-          ProviderAdapter.DetachedBackgroundTaskReport
-        >();
-        const storedDetachedWorkers = new Map<
-          ProviderThreadId,
-          ProviderAdapter.DetachedBackgroundTaskReport
+          ReadonlyArray<OrchestrationV2DetachedProcess>
         >();
         const readWindowsShellProcesses = client.windowsShellProcesses;
         const scanDetachedWorkers =
@@ -10217,22 +10236,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             : Effect.gen(function* () {
                 const processes = yield* readWindowsShellProcesses;
                 const registeredSubagents = yield* Ref.get(subagentThreads);
-                // A running turn or tracked command has live shells, which are not detached.
-                const busy = new Set<ProviderThreadId>();
-                const active = yield* Ref.get(activeTurns);
-                for (const context of [
-                  ...active.values(),
-                  ...(yield* Ref.get(settledTurns)).values(),
-                ]) {
-                  if (
-                    active.has(context.nativeTurnId) ||
-                    (yield* turnHasRetainedBackgroundWork(context.nativeTurnId))
-                  ) {
-                    busy.add(rootCodexTurn(context).owner.providerThread.id);
-                  }
+                const busy = yield* busyRootThreads;
+                // A skipped thread's shell may still leave a process behind, so it stays marked.
+                for (const id of shellRanInThreads) {
+                  if (id === null || !busy.has(id)) shellRanInThreads.delete(id);
                 }
-                // A skipped thread's shell may still leave a process behind, so it is read again.
-                commandRanSinceWorkerScan = busy.size > 0;
                 const found = new Map<
                   ProviderThreadId,
                   {
@@ -10262,26 +10270,48 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }
                 const next = new Map<
                   ProviderThreadId,
-                  ProviderAdapter.DetachedBackgroundTaskReport
+                  ReadonlyArray<OrchestrationV2DetachedProcess>
                 >();
                 for (const providerThreadId of busy) {
                   const kept = detachedWorkers.get(providerThreadId);
                   if (kept !== undefined) next.set(providerThreadId, kept);
                 }
                 for (const [providerThreadId, { threadId, processes }] of found) {
-                  const tasks = detachedWindowsWorkerTasks(processes);
-                  const previous = detachedWorkers.get(providerThreadId);
-                  const unchanged =
-                    previous?.tasks.length === tasks.length &&
-                    tasks.every(
-                      (task, index) => task.description === previous.tasks[index]?.description,
-                    );
                   next.set(
                     providerThreadId,
-                    unchanged ? previous : { threadId, providerThreadId, tasks },
+                    detachedWindowsWorkers(processes).map((worker) => ({
+                      threadId,
+                      providerThreadId,
+                      ...worker,
+                    })),
                   );
                 }
                 detachedWorkers = next;
+                const listed = [...next.values()]
+                  .flat()
+                  .toSorted((a, b) => a.pid - b.pid)
+                  .slice(0, 64);
+                if (
+                  listed.length !== reportedDetachedProcesses.length ||
+                  listed.some((process, index) => {
+                    const reported = reportedDetachedProcesses[index];
+                    return (
+                      process.pid !== reported?.pid ||
+                      process.name !== reported.name ||
+                      process.providerThreadId !== reported.providerThreadId
+                    );
+                  })
+                ) {
+                  reportedDetachedProcesses = listed;
+                  yield* emitProviderEvent({
+                    type: "provider_session.updated",
+                    driver: CODEX_PROVIDER,
+                    providerSession: withStartupPhase({
+                      ...session,
+                      updatedAt: yield* DateTime.now,
+                    }),
+                  });
+                }
                 return owned;
               });
         const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
@@ -10332,33 +10362,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ...(scanDetachedWorkers === undefined
             ? {}
             : {
-                refreshDetachedBackgroundTasks: Effect.suspend(() =>
-                  commandRanSinceWorkerScan ? Effect.asVoid(scanDetachedWorkers) : Effect.void,
-                ),
-                detachedBackgroundTasks: Effect.sync(() => {
-                  const changed = [];
-                  for (const [id, report] of storedDetachedWorkers) {
-                    if (detachedWorkers.has(id)) continue;
-                    storedDetachedWorkers.delete(id);
-                    changed.push({ ...report, tasks: [] });
+                refreshDetachedProcesses: Effect.gen(function* () {
+                  if (shellRanInThreads.size === 0) return;
+                  const busy = yield* busyRootThreads;
+                  for (const id of shellRanInThreads) {
+                    if (id === null || !busy.has(id))
+                      return yield* Effect.asVoid(scanDetachedWorkers);
                   }
-                  for (const [id, report] of detachedWorkers) {
-                    if (storedDetachedWorkers.get(id) === report) continue;
-                    storedDetachedWorkers.set(id, report);
-                    changed.push(report);
-                  }
-                  return changed;
                 }),
-                // Stop cannot end a detached process, so its entry stays listed.
-                backgroundTaskProbeAfterStop: (providerThread) =>
-                  Effect.sync(() => {
-                    const listed = new Set(
-                      storedDetachedWorkers
-                        .get(providerThread.id)
-                        ?.tasks.map((task) => task.taskId),
-                    );
-                    return (taskId) => listed.has(taskId);
-                  }),
               }),
           // Untraced: the run's event stream calls this once per provider event.
           hasPendingBackgroundWorkForThread: Effect.fnUntraced(function* (providerThread) {

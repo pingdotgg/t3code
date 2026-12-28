@@ -461,8 +461,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
       readonly initialProviderItemIdentityVersion?: 2;
     }) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
-    readonly detachedBackgroundTasks?: ProviderAdapter.ProviderAdapterSessionRuntime["detachedBackgroundTasks"];
-    readonly refreshDetachedBackgroundTasks?: Effect.Effect<void>;
+    readonly refreshDetachedProcesses?: Effect.Effect<void>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
     readonly canResumeAfterRestart?: boolean;
@@ -604,12 +603,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           ...(options.hasPendingBackgroundWork === undefined
             ? {}
             : { hasPendingBackgroundWork: options.hasPendingBackgroundWork }),
-          ...(options.detachedBackgroundTasks === undefined
+          ...(options.refreshDetachedProcesses === undefined
             ? {}
-            : { detachedBackgroundTasks: options.detachedBackgroundTasks }),
-          ...(options.refreshDetachedBackgroundTasks === undefined
-            ? {}
-            : { refreshDetachedBackgroundTasks: options.refreshDetachedBackgroundTasks }),
+            : { refreshDetachedProcesses: options.refreshDetachedProcesses }),
           ...(options.hasPendingBackgroundWorkForThread === undefined
             ? {}
             : {
@@ -730,8 +726,7 @@ function layerTest(input: {
     readonly paused: Deferred.Deferred<void>;
   };
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
-  readonly detachedBackgroundTasks?: ProviderAdapter.ProviderAdapterSessionRuntime["detachedBackgroundTasks"];
-  readonly refreshDetachedBackgroundTasks?: Effect.Effect<void>;
+  readonly refreshDetachedProcesses?: Effect.Effect<void>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly backgroundTasksEndWithProcess?: boolean;
   readonly canResumeAfterRestart?: boolean;
@@ -796,12 +791,9 @@ function layerTest(input: {
       ...(input.hasPendingBackgroundWork === undefined
         ? {}
         : { hasPendingBackgroundWork: input.hasPendingBackgroundWork }),
-      ...(input.detachedBackgroundTasks === undefined
+      ...(input.refreshDetachedProcesses === undefined
         ? {}
-        : { detachedBackgroundTasks: input.detachedBackgroundTasks }),
-      ...(input.refreshDetachedBackgroundTasks === undefined
-        ? {}
-        : { refreshDetachedBackgroundTasks: input.refreshDetachedBackgroundTasks }),
+        : { refreshDetachedProcesses: input.refreshDetachedProcesses }),
       ...(input.hasPendingBackgroundWorkForThread === undefined
         ? {}
         : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
@@ -1436,91 +1428,58 @@ it.effect("an update waits for a busy shared runtime to close before replacing i
   }).pipe(Effect.provide(ProviderInstallationGate.layer)),
 );
 
-it.effect("a session's detached processes are stored right after a turn, not at idle", () =>
+it.effect("looks for detached processes once, right after a turn, without an idle check", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
-    const reports = yield* Ref.make<ReadonlyArray<ProviderAdapter.DetachedBackgroundTaskReport>>(
-      [],
-    );
     const refreshes = yield* Ref.make(0);
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const now = yield* DateTime.now;
-      const threadId = ThreadId.make("thread-detached-background-tasks");
+      const threadId = ThreadId.make("thread-detached-process-refresh");
       const providerSessionId = idAllocator.derive.providerSession({
         providerInstanceId: modelSelection.instanceId,
       });
       const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
-      const watch = { taskId: "pull-request-watch:1", kind: "monitor" as const };
-      const worker = {
-        taskId: `${ProviderAdapter.DETACHED_PROCESS_TASK_ID_PREFIX}41`,
-        kind: "command" as const,
-        description: "python.exe (process 41)",
-      };
-      const storedTasks = projectionStore
-        .getThreadRecords(threadId, ["providerThreads"])
-        .pipe(
-          Effect.map(({ providerThreads }) =>
-            (providerThreads[0]?.pendingBackgroundTasks ?? []).map(
-              (task) => task.description ?? task.taskId,
-            ),
-          ),
-        );
       yield* eventSink.write({
-        events: [
-          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
-          {
-            id: yield* idAllocator.allocate.event({ threadId }),
-            type: "provider-thread.updated",
-            threadId,
-            occurredAt: now,
-            payload: { ...providerThread, pendingBackgroundTasks: [watch] },
-          },
-        ],
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
       });
       yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
       // A viewer puts the first idle check many minutes away.
       yield* (yield* ThreadViewers.ThreadViewers).view(threadId);
       const adapterEvents = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
-      const endTurn = (runOrdinal: number, tasks: ReadonlyArray<typeof worker>) =>
-        Ref.set(reports, [{ threadId, providerThreadId: providerThread.id, tasks }]).pipe(
-          Effect.andThen(
-            Queue.offer(adapterEvents, {
-              type: "turn.terminal",
-              driver: CODEX_DRIVER,
-              providerThreadId: providerThread.id,
-              providerTurnId: idAllocator.derive.providerTurn({
-                driver: CODEX_DRIVER,
-                nativeTurnId: `detached-worker-turn-${runOrdinal}`,
-              }),
-              runOrdinal,
-              status: "completed",
-              failure: null,
-              threadDisposition: "reusable",
-            }),
-          ),
-          Effect.andThen(TestClock.adjust("1 second")),
-        );
+      const endTurn = (runOrdinal: number) =>
+        Queue.offer(adapterEvents, {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
+          providerThreadId: providerThread.id,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: CODEX_DRIVER,
+            nativeTurnId: `detached-process-turn-${runOrdinal}`,
+          }),
+          runOrdinal,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
 
-      yield* endTurn(1, [worker]);
+      // Turns ending within the same second share one look.
+      yield* endTurn(1);
+      yield* endTurn(2);
+      yield* TestClock.adjust("999 millis");
+      assert.equal(yield* Ref.get(refreshes), 0);
+      yield* TestClock.adjust("1 millis");
       assert.equal(yield* Ref.get(refreshes), 1);
-      assert.deepEqual(yield* storedTasks, [watch.taskId, worker.description]);
 
-      // Windows gave the ended worker's PID to another process.
-      yield* endTurn(2, [{ ...worker, description: "node.exe (process 41)" }]);
-      assert.deepEqual(yield* storedTasks, [watch.taskId, "node.exe (process 41)"]);
-
-      yield* endTurn(3, []);
-      assert.deepEqual(yield* storedTasks, [watch.taskId]);
+      yield* endTurn(3);
+      yield* TestClock.adjust("1 second");
+      assert.equal(yield* Ref.get(refreshes), 2);
     }).pipe(
       Effect.provide(
         layerTest({
           state,
-          refreshDetachedBackgroundTasks: Ref.update(refreshes, (count) => count + 1),
-          detachedBackgroundTasks: Ref.getAndSet(reports, []),
+          refreshDetachedProcesses: Ref.update(refreshes, (count) => count + 1),
         }),
       ),
     );

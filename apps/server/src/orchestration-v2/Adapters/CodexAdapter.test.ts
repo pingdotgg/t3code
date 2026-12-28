@@ -78,7 +78,7 @@ import {
   CODEX_DEFAULT_INSTANCE_ID,
   CODEX_DRIVER_KIND,
   type CodexWindowsShellProcess,
-  detachedWindowsWorkerTasks,
+  detachedWindowsWorkers,
 } from "./CodexAdapterSupport.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
 import {
@@ -810,16 +810,8 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       const scans = yield* Ref.make(0);
       let runCommand = false;
       let session: ProviderAdapter.ProviderAdapterSessionRuntime | undefined;
-      const refresh = () => session!.refreshDetachedBackgroundTasks!;
-      const changedTasks = () =>
-        session!.detachedBackgroundTasks!.pipe(
-          Effect.map((reports) =>
-            reports.map(({ providerThreadId, tasks }) => ({
-              providerThreadId,
-              descriptions: tasks.map((task) => task.description),
-            })),
-          ),
-        );
+      const refresh = () => session!.refreshDetachedProcesses!;
+      const lastSeen = () => session!.providerSession.detachedProcesses ?? [];
       const { harness, thread, nativeThreadId, hasPendingBackgroundWork } = yield* openCodexHarness(
         {
           windowsShellProcesses: Ref.update(scans, (count) => count + 1).pipe(
@@ -838,7 +830,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
                   });
                   // A scan during the turn sees its live shell, which is not a detached process.
                   yield* refresh();
-                  assert.isEmpty(yield* changedTasks());
+                  assert.isEmpty(lastSeen());
                 }
                 yield* controller.completeTurn({ threadId, turnId, status: "completed" });
               }),
@@ -863,35 +855,43 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       runCommand = true;
       yield* thread.turn("start a worker");
       const providerThread = thread.currentProviderThread();
-      const listed = [
-        { providerThreadId: providerThread.id, descriptions: ["python.exe (process 41)"] },
-      ];
       yield* refresh();
-      assert.equal(yield* Ref.get(scans), 3);
-      assert.deepEqual(yield* changedTasks(), listed);
-      const stillRunning = yield* harness.session.backgroundTaskProbeAfterStop!(providerThread);
-      assert.isTrue(stillRunning(`${ProviderAdapter.DETACHED_PROCESS_TASK_ID_PREFIX}41`));
+      assert.equal(yield* Ref.get(scans), 1);
+      assert.deepEqual(lastSeen(), [
+        {
+          threadId: providerThread.appThreadId!,
+          providerThreadId: providerThread.id,
+          pid: 41,
+          name: "python.exe",
+        },
+      ]);
+      // A last-seen process is not live work: nothing on the thread lists it.
+      assert.isEmpty(providerThread.pendingBackgroundTasks ?? []);
+      const sessionUpdates = Effect.yieldNow.pipe(
+        Effect.map(() => harness.eventsOf("provider_session.updated").length),
+      );
+      const reported = yield* sessionUpdates;
 
       // An unchanged list is not reported again.
       assert.isTrue(yield* hasPendingBackgroundWork);
-      assert.isEmpty(yield* changedTasks());
+      assert.equal(yield* sessionUpdates, reported);
       yield* Ref.set(workers, [worker("another-runtime", 7, 1)]);
       assert.isFalse(yield* hasPendingBackgroundWork);
-      assert.deepEqual(yield* changedTasks(), [
-        { providerThreadId: providerThread.id, descriptions: [] },
-      ]);
-      assert.isEmpty(yield* changedTasks());
+      assert.isEmpty(lastSeen());
+      assert.equal(yield* sessionUpdates, reported + 1);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it("lists every process when a reused PID makes each look like another's child", () => {
-    const tasks = detachedWindowsWorkerTasks([
-      { threadId: "thread", pid: 41, parentPid: 42, commandLine: "C:\\tools\\node.exe a.js" },
-      { threadId: "thread", pid: 42, parentPid: 41, commandLine: "" },
-    ]);
     assert.deepEqual(
-      tasks.map((task) => task.description),
-      ["node.exe (process 41)", "process (process 42)"],
+      detachedWindowsWorkers([
+        { threadId: "thread", pid: 41, parentPid: 42, commandLine: "C:\\tools\\node.exe a.js" },
+        { threadId: "thread", pid: 42, parentPid: 41, commandLine: "" },
+      ]),
+      [
+        { pid: 41, name: "node.exe" },
+        { pid: 42, name: "process" },
+      ],
     );
   });
 

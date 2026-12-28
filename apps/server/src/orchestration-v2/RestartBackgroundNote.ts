@@ -6,6 +6,7 @@ import {
   ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2DetachedProcess,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
@@ -17,7 +18,6 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import { DETACHED_PROCESS_TASK_ID_PREFIX } from "@t3tools/provider-core/server/ProviderAdapter";
 import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentProjection";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
@@ -148,6 +148,19 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
   };
 }
 
+const LAST_SEEN_PROCESS_ID_PREFIX = "detached-process:";
+
+/** A process that was running when last seen, which the loss ended unless it had finished. */
+export function lastSeenProcessWork(
+  process: Pick<OrchestrationV2DetachedProcess, "pid" | "name">,
+): Work {
+  return {
+    kind: "shell",
+    label: `${compactLabel(process.name) ?? "process"} (process ${process.pid})`,
+    id: `${LAST_SEEN_PROCESS_ID_PREFIX}${process.pid}`,
+  };
+}
+
 const MAX_NOTE_ENTRIES = 10;
 
 /** Why background work stopped: a T3 server restart, or the provider process exiting under a live server. */
@@ -163,7 +176,7 @@ export function restartCancelledBackgroundWorkNote(
 ): string {
   const shown = work.slice(0, MAX_NOTE_ENTRIES);
   const omitted = work.length - shown.length;
-  const lastSeen = shown.filter((entry) => entry.id?.startsWith(DETACHED_PROCESS_TASK_ID_PREFIX));
+  const lastSeen = shown.filter((entry) => entry.id?.startsWith(LAST_SEEN_PROCESS_ID_PREFIX));
   const cancelled = shown.filter((entry) => !lastSeen.includes(entry));
   const event =
     cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted";

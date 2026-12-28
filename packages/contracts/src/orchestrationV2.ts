@@ -1308,6 +1308,15 @@ export const OrchestrationV2CheckpointScope = Schema.Struct({
 });
 export type OrchestrationV2CheckpointScope = typeof OrchestrationV2CheckpointScope.Type;
 
+export const OrchestrationV2DetachedProcess = Schema.Struct({
+  threadId: ThreadId,
+  providerThreadId: ProviderThreadId,
+  pid: NonNegativeInt,
+  /** The executable's file name only: its arguments can hold a secret. */
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+});
+export type OrchestrationV2DetachedProcess = typeof OrchestrationV2DetachedProcess.Type;
+
 export const OrchestrationV2ProviderSession = Schema.Struct({
   id: ProviderSessionId,
   driver: ProviderDriverKind,
@@ -1331,6 +1340,14 @@ export const OrchestrationV2ProviderSession = Schema.Struct({
   startupPhase: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
   /** Set by a session that serves several threads: the one thread whose start the phase describes. */
   startupPhaseThreadId: Schema.optionalKey(ThreadId),
+  /**
+   * Processes that outlived the shell that started them, as the provider last saw them. They are
+   * not live work and nothing reports their end: only restart recovery reads them, to tell the
+   * agent what the restart may have ended.
+   */
+  detachedProcesses: Schema.optionalKey(
+    Schema.Array(OrchestrationV2DetachedProcess).check(Schema.isMaxLength(64)),
+  ),
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,
   lastError: Schema.NullOr(Schema.String),

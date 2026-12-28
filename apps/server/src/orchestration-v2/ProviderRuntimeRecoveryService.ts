@@ -11,6 +11,7 @@ import {
   isProviderNativeSubagentThread,
   isOrchestrationV2WorkActive,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2DetachedProcess,
   type OrchestrationV2RestartCancelledBackgroundWork,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
@@ -52,6 +53,7 @@ import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
+  lastSeenProcessWork,
   mergeRestartCancelledBackgroundWork,
   latestStartedRun,
   neverStarted,
@@ -420,6 +422,13 @@ export const make = Effect.gen(function* () {
         Array<OrchestrationV2RestartCancelledBackgroundWork>
       >();
       const cancelledBackgroundNativeIds = new Set<string>();
+      const siblingLastSeenWork = new Map<
+        string,
+        {
+          readonly process: OrchestrationV2DetachedProcess;
+          readonly work: Array<OrchestrationV2RestartCancelledBackgroundWork>;
+        }
+      >();
       const recordCancelledBackgroundWork = (
         providerThreadId: ProviderThreadId | null | undefined,
         work: OrchestrationV2RestartCancelledBackgroundWork,
@@ -1187,6 +1196,18 @@ export const make = Effect.gen(function* () {
           (candidate.status !== "stopped" && candidate.status !== "error") ||
           (candidate.status === "error" && (candidate.extensionStatuses?.length ?? 0) > 0),
       )) {
+        const { detachedProcesses = [], ...stopped } = session;
+        for (const process of session.status === "error" ? [] : detachedProcesses) {
+          const work = lastSeenProcessWork(process);
+          if (process.threadId === projection.thread.id) {
+            recordCancelledBackgroundWork(process.providerThreadId, work);
+          } else {
+            const key = `${process.threadId}\n${process.providerThreadId}`;
+            const sibling = siblingLastSeenWork.get(key);
+            if (sibling === undefined) siblingLastSeenWork.set(key, { process, work: [work] });
+            else sibling.work.push(work);
+          }
+        }
         events.push({
           id: yield* allocateEventId(),
           type: "provider-session.updated",
@@ -1195,11 +1216,41 @@ export const make = Effect.gen(function* () {
           providerInstanceId: session.providerInstanceId,
           occurredAt: now,
           payload: {
-            ...session,
+            ...stopped,
             status: session.status === "error" ? "error" : "stopped",
             ...(session.extensionStatuses === undefined ? {} : { extensionStatuses: [] }),
             updatedAt: now,
             lastError: session.status === "error" ? session.lastError : null,
+          },
+        });
+      }
+      // Only one thread of a shared session is recovered for it; its idle siblings are not read.
+      for (const { process, work } of siblingLastSeenWork.values()) {
+        const { runs } = yield* projections.getThreadRecords(process.threadId, ["runs"]).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderRuntimeRecoveryError({
+                operation: "read-projections",
+                threadId: projection.thread.id,
+                cause,
+              }),
+          ),
+        );
+        const noteRun = latestStartedRun(runs, process.providerThreadId);
+        if (noteRun === undefined) continue;
+        events.push({
+          id: yield* allocateEventId(),
+          type: "run.background-work-cancelled",
+          threadId: process.threadId,
+          runId: noteRun.id,
+          providerInstanceId: noteRun.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            runId: noteRun.id,
+            restartCancelledBackgroundWork: mergeRestartCancelledBackgroundWork(
+              noteRun.restartCancelledBackgroundWork ?? [],
+              work,
+            ),
           },
         });
       }

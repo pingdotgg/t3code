@@ -916,15 +916,6 @@ export type ProviderAdapterSubagentOutcome = {
   readonly result: OrchestrationV2Subagent["result"];
 };
 
-/** Task ids of detached processes start with this, so their stored entries can be replaced. */
-export const DETACHED_PROCESS_TASK_ID_PREFIX = "detached-process:";
-
-export interface DetachedBackgroundTaskReport {
-  readonly threadId: ThreadId;
-  readonly providerThreadId: OrchestrationV2ProviderThread["id"];
-  readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
-}
-
 export interface ProviderAdapterSessionRuntime {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
@@ -945,13 +936,11 @@ export interface ProviderAdapterSessionRuntime {
   ) => Effect.Effect<ProviderAdapterEventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   /**
-   * Processes that outlived the shell that started them, for the threads whose list changed
-   * since this was last read. Nothing reports them, so the session manager stores them on their
-   * thread for restart recovery. A thread whose last one ended comes with no tasks.
+   * Looks for processes that outlived the shell that started them and reports a changed list as
+   * `detachedProcesses` on the provider session. The manager runs it shortly after a turn ends,
+   * off the turn's path.
    */
-  readonly detachedBackgroundTasks?: Effect.Effect<ReadonlyArray<DetachedBackgroundTaskReport>>;
-  /** Looks for them again. The manager runs it shortly after a turn ends, off the turn's path. */
-  readonly refreshDetachedBackgroundTasks?: Effect.Effect<void>;
+  readonly refreshDetachedProcesses?: Effect.Effect<void>;
   /**
    * Whether the process holds hooks of a skill, which a resume does not restore. Only the idle
    * release waits for them: they are not work, so a thread can still settle or detach.

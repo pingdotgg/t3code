@@ -1,6 +1,5 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderSession,
 } from "@t3tools/contracts/orchestrationV2";
@@ -156,19 +155,16 @@ const executableName = (commandLine: string) => {
 };
 
 /**
- * The roster entries for one thread's detached processes. A process started by another listed
- * one is covered by it. Only the executable's name is kept: arguments can hold a secret.
+ * One thread's detached processes. A process started by another listed one is covered by it.
+ * Only the executable's name is kept: arguments can hold a secret.
  */
-export const detachedWindowsWorkerTasks = (
-  processes: ReadonlyArray<CodexWindowsShellProcess>,
-): ReadonlyArray<OrchestrationV2PendingBackgroundTask> => {
+export const detachedWindowsWorkers = (processes: ReadonlyArray<CodexWindowsShellProcess>) => {
   const pids = new Set(processes.map((process) => process.pid));
   const roots = processes.filter((process) => !pids.has(process.parentPid));
   // Windows reuses PIDs, so a dead parent's PID can belong to another listed process.
   return (roots.length > 0 ? roots : processes).map((process) => ({
-    taskId: `${ProviderAdapter.DETACHED_PROCESS_TASK_ID_PREFIX}${process.pid}`,
-    kind: "command" as const,
-    description: `${executableName(process.commandLine)} (process ${process.pid})`,
+    pid: process.pid,
+    name: executableName(process.commandLine),
   }));
 };
 

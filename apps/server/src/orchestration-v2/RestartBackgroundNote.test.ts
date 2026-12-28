@@ -20,11 +20,11 @@ import type {
 import * as DateTime from "effect/DateTime";
 
 import {
-  cancelledRosterTaskWork,
   cancelledTurnItemWork,
   delegatedDeliveryFailedBeforePrompt,
   delegatedDeliveryStartRetry,
   isRestartNoteContinuation,
+  lastSeenProcessWork,
   pendingRestartCancelledBackgroundWork,
   pendingStoppedDelegatedTasks,
   pendingStoppedPullRequestWatches,
@@ -513,11 +513,7 @@ it("computes per-task bounded backoff for delegated completion wakes that fail b
 });
 
 it("does not call a process it only saw running earlier cancelled", () => {
-  const worker = cancelledRosterTaskWork({
-    taskId: "detached-process:41",
-    kind: "command",
-    description: "python.exe (process 41)",
-  });
+  const worker = lastSeenProcessWork({ pid: 41, name: "python.exe" });
   const shell = { kind: "shell" as const, label: "vp run dev", id: "turn-item-1" };
 
   const alone = restartCancelledBackgroundWorkNote([worker]);
