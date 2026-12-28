@@ -42,7 +42,7 @@ import { useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts"
 import type { DetailRoutes } from "../../routes.ts";
 import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentProjects } from "../../state/threads.ts";
+import { appReturningAtom, environmentProjects } from "../../state/threads.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
@@ -324,6 +324,7 @@ export function PullRequestsScreen() {
 
   // Show cached entries immediately even before an environment finishes reconnecting; only show
   // offline or skeleton states when there are no cached entries to display.
+  const returning = useAtomValue(appReturningAtom);
   const emptyMessage = useMemo(
     () =>
       environments.length === 0
@@ -332,7 +333,8 @@ export function PullRequestsScreen() {
             title: m(msg("Connect an environment")),
             detail: m(msg("Add an environment in Settings to browse its pull requests.")),
           }
-        : list.waiting && listing === null
+        : listing === null &&
+            (list.waiting || (returning && serving.length > 0 && connectedIds.size === 0))
           ? null
           : serving.length === 0 || (listing === null && connectedIds.size === 0)
             ? {
@@ -361,6 +363,7 @@ export function PullRequestsScreen() {
       listing,
       m,
       query,
+      returning,
       serving.length,
     ],
   );
