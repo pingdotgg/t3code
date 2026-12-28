@@ -57,6 +57,81 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
     },
   );
 
+  it.effect("brings back the task list that a rolled back turn replaced", () => {
+    const t1 = Thread.ref("rollback-restores-tasks");
+    const statuses = (expected: Record<string, string>) =>
+      Story.projection(t1, (p) => {
+        assert.deepStrictEqual(
+          Object.fromEntries(p.plans.map((plan) => [plan.id, plan.status])),
+          expected,
+        );
+      });
+    const rollbackTo = (ordinal: number) => [
+      Story.when(Thread.rollback(t1, ordinal, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, { threadId: t1 }),
+      Story.succeed(Provider.rollbackThread),
+    ];
+    const first = { id: "step-1", text: "First", status: "pending" } as const;
+    const firstDone = { ...first, status: "completed" } as const;
+    return story(
+      Story.runningTurn(t1, "turn 1"),
+      Story.emit(Provider.plan(t1, { id: "tasks-1", kind: "todo_list", steps: [first] })),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      Story.when(Thread.send(t1, "turn 2")),
+      Story.turnStarts(t1, "turn 2"),
+      Story.emit(
+        Provider.plan(t1, {
+          id: "tasks-2",
+          kind: "todo_list",
+          replaces: { id: "tasks-1", steps: [first] },
+          steps: [firstDone],
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      Story.when(Thread.send(t1, "turn 3")),
+      Story.turnStarts(t1, "turn 3"),
+      Story.emit(
+        Provider.plan(t1, {
+          id: "tasks-3",
+          kind: "todo_list",
+          replaces: { id: "tasks-2", steps: [firstDone] },
+          steps: [{ id: "step-2", text: "Second", status: "pending" }],
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+      statuses({ "tasks-1": "superseded", "tasks-2": "superseded", "tasks-3": "active" }),
+
+      ...rollbackTo(2),
+      // Turn 2's list is current again; turn 1's stays replaced by the kept turn 2.
+      statuses({ "tasks-1": "superseded", "tasks-2": "completed", "tasks-3": "superseded" }),
+
+      ...rollbackTo(1),
+      statuses({ "tasks-1": "active", "tasks-2": "superseded", "tasks-3": "superseded" }),
+
+      // Claude's session still remembers the discarded list and retires it again.
+      Story.when(Thread.send(t1, "turn 4")),
+      Story.turnStarts(t1, "turn 4"),
+      Story.emit(
+        Provider.plan(t1, {
+          id: "tasks-4",
+          kind: "todo_list",
+          replaces: { id: "tasks-3", steps: [] },
+          steps: [{ id: "step-3", text: "Third", status: "pending" }],
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+      ...rollbackTo(1),
+      statuses({
+        "tasks-1": "active",
+        "tasks-2": "superseded",
+        "tasks-3": "superseded",
+        "tasks-4": "superseded",
+      }),
+    );
+  });
+
   it.effect("shows, protects and stops background work that a rewind kept running", () => {
     const keeps = Story.make({
       name: "rollback-kept-work",
