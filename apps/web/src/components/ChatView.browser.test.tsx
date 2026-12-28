@@ -620,6 +620,55 @@ it("a file picked after the phone composer collapses still attaches", async () =
   await expect.element(page.getByRole("img", { name: "picked.png" })).toBeVisible();
 });
 
+it("types inside a code block when the composer is unfocused", async () => {
+  const thread = threadWithHistory("unfocused-code-block-typing", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  useComposerDraftStore.getState().setPrompt(threadRef, "```js\nfoo()\n```");
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  await userEvent.click(page.getByText(`Answer 0 for ${thread.id}.`));
+  await userEvent.keyboard("please");
+
+  await vi.waitFor(() =>
+    expect(readComposerDraftPrompt(threadRef)).toBe("```js\nfoo()please\n```"),
+  );
+  await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe("```js\nfoo()\n```"));
+});
+
+it("keeps a file chip after a trailing code block", async () => {
+  const thread = threadWithHistory("unfocused-code-block-file", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  useComposerDraftStore.getState().setPrompt(threadRef, "```js\nfoo()\n```");
+  using _uploads = acceptAttachmentUploads();
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  useComposerDraftStore.getState().addFiles(
+    threadRef,
+    [
+      {
+        type: "file",
+        id: "code-block-file-1",
+        name: "build.log",
+        mimeType: "text/plain",
+        sizeBytes: 15,
+        file: null,
+        uploadedAttachmentId: "upload-1",
+        uploadEnvironmentId: ENVIRONMENT_ID,
+      },
+    ],
+    { appendReference: true },
+  );
+
+  await vi.waitFor(() => {
+    const prompt = readComposerDraftPrompt(threadRef);
+    expect(prompt).toMatch(/^```js\nfoo\(\)\n```\n\[build\.log\]\(t3-context:\/\/v1\/file\//);
+  });
+});
+
 it("a stashed prompt ending in a file chip restores with the chip", async () => {
   using _environment = installFakeEnvironment([]);
   const draftId = DraftId.make("draft-28338");
