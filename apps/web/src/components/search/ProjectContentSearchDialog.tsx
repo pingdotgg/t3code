@@ -3,7 +3,7 @@ import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import type { ProjectContentMatch } from "@t3tools/contracts/project";
 
 import { plural, T, useGT, useMessages } from "gt-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createStore, useStore } from "zustand";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -97,6 +97,7 @@ function ContentSearchMatchRow(props: {
   readonly theme: ReturnType<typeof useRenderedAppearance>;
   readonly canOpenMatches: boolean;
   readonly selection: SearchSelection;
+  readonly resultId: string;
   readonly onOpenMatch: (match: ProjectContentMatch) => void;
 }) {
   const isSelected = useStore(props.selection, ({ index }) => index === props.resultIndex);
@@ -107,6 +108,10 @@ function ContentSearchMatchRow(props: {
   return (
     <button
       type="button"
+      id={props.resultId}
+      role="option"
+      aria-selected={isSelected}
+      tabIndex={-1}
       ref={shouldScroll ? scrollSelectedRowIntoView : undefined}
       className={cn(
         "flex h-7 w-full min-w-0 scroll-mt-2 items-center gap-3 px-3 text-left font-mono text-xs hover:bg-accent/60 disabled:pointer-events-none",
@@ -140,6 +145,9 @@ function OpenContentSearchDialog(props: {
   const gt = useGT();
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const messages = useMessages();
+  const resultsId = useId();
+  const inputId = useId();
+  const resultsRef = useRef<HTMLDivElement>(null);
   const { resolvedTheme } = useTheme();
   const renderedAppearance = useRenderedAppearance();
   const [query, setQuery] = useState("");
@@ -169,6 +177,7 @@ function OpenContentSearchDialog(props: {
     setVisibleCount(VISIBLE_MATCH_WINDOW);
   }
   const { selection } = results;
+  const selectedIndex = selection.getState().index;
   const visibleMatches = matches.slice(0, visibleCount);
   const groups = groupContentMatches(visibleMatches);
   // Widen the line number column past five digits so numbers from 100,000 up stay inside it.
@@ -202,6 +211,22 @@ function OpenContentSearchDialog(props: {
     if (index >= visibleCount) setVisibleCount(index + VISIBLE_MATCH_WINDOW);
     selection.setState({ index, scrollIntoView: true });
   };
+  const resultElementId = (resultIndex: number) => `${resultsId}-${resultIndex}`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the combobox's DOM active descendant in sync with the external selection store without rerendering the dialog
+  useEffect(() => {
+    const input = resultsRef.current?.ownerDocument.getElementById(inputId);
+    if (!input) return;
+    const updateActiveDescendant = ({ index }: { readonly index: number }) => {
+      const result = matches[index];
+      if (result) {
+        input.setAttribute("aria-activedescendant", `${resultsId}-${index}`);
+      } else {
+        input.removeAttribute("aria-activedescendant");
+      }
+    };
+    updateActiveDescendant(selection.getState());
+    return selection.subscribe(updateActiveDescendant);
+  }, [inputId, matches, resultsId, selection]);
   const fileCount = contentSearchFileCount(matches);
   const showSearchStatus =
     search.canReadFiles &&
@@ -242,6 +267,11 @@ function OpenContentSearchDialog(props: {
         </div>
       }
       inputProps={{
+        id: inputId,
+        "aria-activedescendant": matches[selectedIndex]
+          ? resultElementId(selectedIndex)
+          : undefined,
+        "aria-controls": matches.length > 0 ? resultsId : undefined,
         className: "pe-30",
         disabled: !search.canReadFiles,
         placeholder: gt`Search in ${{ project: target.projectName }}`,
@@ -310,9 +340,15 @@ function OpenContentSearchDialog(props: {
         </div>
       ) : (
         <ScrollArea className="min-h-0 flex-1" scrollFade>
-          <div className="py-2">
+          <div
+            ref={resultsRef}
+            id={resultsId}
+            role="listbox"
+            aria-label={gt`Search project contents`}
+            className="py-2"
+          >
             {groups.map((group) => (
-              <section className="pb-2" key={group.path}>
+              <section role="group" aria-label={group.path} className="pb-2" key={group.path}>
                 <div className="sticky top-0 z-10 flex h-8 items-center gap-2 bg-popover/95 px-3 text-xs backdrop-blur-sm">
                   <PierreEntryIcon
                     pathValue={group.path}
@@ -332,6 +368,7 @@ function OpenContentSearchDialog(props: {
                 </div>
                 {group.matches.map(({ match, resultIndex }) => (
                   <ContentSearchMatchRow
+                    resultId={resultElementId(resultIndex)}
                     key={`${match.path}:${match.lineNumber}:${resultIndex}`}
                     match={match}
                     resultIndex={resultIndex}
