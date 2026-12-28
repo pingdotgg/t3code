@@ -455,7 +455,12 @@ export function ThemeEditorPanel({
   // A merge keeps the target's CSS when this draft has none.
   const cssForSave = css.trim() ? css : (mergeTarget?.css ?? "");
   const editableAppearances = editingTheme ? getThemeModes(editingTheme) : null;
-  const sourceAppearances = sourceTheme ? getThemeModes(sourceTheme) : [];
+  // A duplicate of the standard theme has a seed name but no definition; it has both palettes.
+  const sourceAppearances: ReadonlyArray<ThemeAppearance> = sourceTheme
+    ? getThemeModes(sourceTheme)
+    : seedName
+      ? ["light", "dark"]
+      : [];
   const appearancesToSave = (["light", "dark"] as const).filter(
     (appearance) =>
       appearance === activeAppearance ||

@@ -9,14 +9,17 @@ test(
     await t3.project("demo");
     await t3.open("/settings/appearance");
 
-    await screen.getByRole("button", "Duplicate Grove", { exact: true }).tap();
-    await browser
-      .locator("[data-theme-editor-panel]")
-      .getByRole("button", "Create theme", { exact: true })
-      .tap();
+    // The standard theme has no stored definition, so its copy takes its palettes another way.
+    for (const name of ["Grove", "T3 Code"]) {
+      await screen.getByRole("button", `Duplicate ${name}`, { exact: true }).tap();
+      await browser
+        .locator("[data-theme-editor-panel]")
+        .getByRole("button", "Create theme", { exact: true })
+        .tap();
 
-    await expect(screen.getByRole("button", "Use Grove copy light mode")).toBeVisible();
-    await app.screenshot("duplicated-theme-card");
-    await expect(screen.getByRole("button", "Use Grove copy dark mode")).toBeVisible();
+      await expect(screen.getByRole("button", `Use ${name} copy light mode`)).toBeVisible();
+      await app.screenshot(`duplicated-${name}`);
+      await expect(screen.getByRole("button", `Use ${name} copy dark mode`)).toBeVisible();
+    }
   },
 );
