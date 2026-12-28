@@ -669,7 +669,7 @@ export function useThreadActions() {
           : [shell];
       });
     const findOrphanedWorktreePath = async (
-      candidates: ReadonlyArray<Pick<typeof thread, "id" | "worktreePath">>,
+      candidates: ReadonlyArray<Pick<typeof thread, "id" | "worktreePath" | "sharedCheckoutPath">>,
     ) => {
       const liveProjects = readProjects().filter(
         (project) => project.environmentId === threadRef.environmentId,

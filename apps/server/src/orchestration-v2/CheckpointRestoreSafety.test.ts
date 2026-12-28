@@ -84,7 +84,11 @@ const makeIsolationStoreLayer = () => {
 };
 
 const checkIsolated = (
-  thread: { readonly id: ThreadId; readonly worktreePath: string | null },
+  thread: {
+    readonly id: ThreadId;
+    readonly worktreePath: string | null;
+    readonly sharedCheckoutPath?: string;
+  },
   scope: { readonly cwd: string },
   taskFolder: {
     readonly repositories: ReadonlyArray<{
@@ -616,6 +620,22 @@ it.effect("lets rollback recreate a worktree storage cleanup removed", () =>
       { cwd: worktreePath },
     );
     assert.isTrue(isolated);
+  }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
+);
+
+it.effect("refuses to restore files in the user's own checkout an import runs in", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const checkout = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-own-" });
+    const isolated = yield* checkIsolated(
+      {
+        id: ThreadId.make("restore-shared-checkout"),
+        worktreePath: checkout,
+        sharedCheckoutPath: checkout,
+      },
+      { cwd: checkout },
+    );
+    assert.equal(isolated, false);
   }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
 );
 

@@ -57,7 +57,7 @@ import {
 } from "@t3tools/client-runtime/thread-row-layout";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import { ownedWorktreePath, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
@@ -1335,8 +1335,16 @@ function ThreadListRowView(props: ThreadRowData) {
         updateNewChat({
           environmentId: thread.environmentId,
           projectId: thread.projectId,
-          workspaceMode: thread.worktreePath == null ? "local" : "worktree",
-          baseBranch: thread.branch,
+          ...(thread.worktreePath !== null && ownedWorktreePath(thread) === null
+            ? {
+                workspaceMode: "local",
+                baseBranch: null,
+                checkout: { path: thread.worktreePath, branch: thread.branch },
+              }
+            : {
+                workspaceMode: thread.worktreePath == null ? "local" : "worktree",
+                baseBranch: thread.branch,
+              }),
         });
         selectSplitDetail<DetailRoutes, "NewChat">(navigation, splitRole, "NewChat", undefined);
         return;

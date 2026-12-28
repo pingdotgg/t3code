@@ -418,7 +418,11 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     worktree && draft.pullRequestReference
       ? sourceControlClients.parseChangeRequestUrl(draft.pullRequestReference)
       : null;
-  const shownBranch = worktree ? baseBranch : currentBranch;
+  const shownBranch = worktree
+    ? baseBranch
+    : draft.checkout
+      ? draft.checkout.branch
+      : currentBranch;
   const branchLabel =
     pullRequest !== null
       ? m(

@@ -404,6 +404,9 @@ const make = Effect.gen(function* () {
             interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
             branch: outcome.worktree?.branch ?? null,
             worktreePath: outcome.worktree?.path ?? null,
+            ...(outcome.worktree?.shared === true
+              ? { sharedCheckoutPath: outcome.worktree.path }
+              : {}),
             linkedPullRequest: null,
             branchPullRequest: null,
             activeProviderThreadId: providerThreadId,

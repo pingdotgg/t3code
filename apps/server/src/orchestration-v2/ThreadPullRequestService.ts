@@ -1,8 +1,9 @@
 import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import type {
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ThreadShell,
+import {
+  ownedWorktreePath,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
@@ -289,9 +290,10 @@ export const make = Effect.gen(function* () {
           const project = projects.get(thread.projectId);
           const cwd =
             thread.worktreePath !== null &&
-            (yield* fileSystem
-              .exists(path.join(thread.worktreePath, ".git"))
-              .pipe(Effect.orElseSucceed(() => true)))
+            (ownedWorktreePath(thread) === null ||
+              (yield* fileSystem
+                .exists(path.join(thread.worktreePath, ".git"))
+                .pipe(Effect.orElseSucceed(() => true))))
               ? thread.worktreePath
               : (project?.workspaceRoot ?? null);
           lookupCwds.set(thread.id, cwd);

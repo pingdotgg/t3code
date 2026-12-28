@@ -203,12 +203,14 @@ export interface CheckpointServiceV2Shape {
     readonly rootScope: OrchestrationV2CheckpointScope;
     readonly projectId: ProjectId;
     readonly worktreePath: string | null;
+    readonly sharedCheckoutPath?: string | undefined;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2CheckpointScope>>;
   /** As `repositoryScopes`, but null when the folders cannot be read: a rewind must not guess. */
   readonly repositoryScopesIfReadable: (input: {
     readonly rootScope: OrchestrationV2CheckpointScope;
     readonly projectId: ProjectId;
     readonly worktreePath: string | null;
+    readonly sharedCheckoutPath?: string | undefined;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2CheckpointScope> | null>;
   readonly nestedScopePaths: (
     scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>,
@@ -223,7 +225,10 @@ export interface CheckpointServiceV2Shape {
      * one budget, so many repositories delay a turn no longer than one. A repository that misses
      * the budget has no baseline this turn.
      */
-    readonly thread?: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">;
+    readonly thread?: Pick<
+      OrchestrationV2AppThread,
+      "projectId" | "worktreePath" | "sharedCheckoutPath"
+    >;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   readonly materializeBaselineCheckpoint: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
@@ -302,7 +307,10 @@ export interface CheckpointServiceV2Shape {
    */
   readonly discardRepositorySnapshots: (input: {
     readonly rootScope: OrchestrationV2CheckpointScope;
-    readonly thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">;
+    readonly thread: Pick<
+      OrchestrationV2AppThread,
+      "projectId" | "worktreePath" | "sharedCheckoutPath"
+    >;
     readonly ordinals: ReadonlyArray<number>;
   }) => Effect.Effect<void>;
 }

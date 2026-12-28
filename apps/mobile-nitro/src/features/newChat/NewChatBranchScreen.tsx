@@ -208,6 +208,7 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
       return;
     }
     if (branch.current) {
+      updateNewChat({ baseBranch: null });
       navigation.goBack();
       return;
     }
@@ -223,6 +224,7 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
     );
     setSwitching(null);
     if (result._tag === "Success") {
+      updateNewChat({ baseBranch: null });
       navigation.goBack();
       return;
     }

@@ -239,6 +239,20 @@ it("keeps the pull request when the draft switches back to a new worktree", asyn
   });
 });
 
+it("runs in the picked existing folder until the user picks another workspace", async () => {
+  const checkout = { path: "/code/server", branch: "feature" };
+  updateNewChat({ workspaceMode: "local", baseBranch: null, checkout });
+  await send();
+  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({
+    workspaceMode: "local",
+    branch: "feature",
+    worktreePath: "/code/server",
+  });
+  updateNewChat({ workspaceMode: "worktree" });
+  await send();
+  expect(enqueueNewChat.mock.calls[1]?.[0].worktreePath).toBeUndefined();
+});
+
 it("drops the pull request when the project cannot take a worktree", async () => {
   await send({ isGitRepo: false });
   expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({ workspaceMode: "local" });

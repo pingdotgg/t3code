@@ -99,6 +99,7 @@ import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   missingWorkspacePath,
+  ownedWorktreePath,
   WORKSPACE_MISSING_ERROR_CODE,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -4196,6 +4197,7 @@ export default function ChatView(props: ChatViewProps) {
     id: detailsThreadId,
     projectId: detailsProjectId,
     worktreePath: detailsWorktreePath,
+    sharedCheckoutPath: detailsSharedCheckoutPath,
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
 
@@ -4844,6 +4846,7 @@ export default function ChatView(props: ChatViewProps) {
                   threadId={detailsThreadId}
                   projectId={detailsProjectId}
                   worktreePath={detailsWorktreePath}
+                  sharedCheckoutPath={detailsSharedCheckoutPath}
                   isServerThread={isServerThread}
                   {...(draftId ? { draftId } : {})}
                   composerDraftTarget={composerDraftTarget}
@@ -5029,7 +5032,7 @@ export default function ChatView(props: ChatViewProps) {
         environmentId={environmentId}
         taskFolderPath={activeThreadWorktreePath}
         projection={checkpoints && checkpointScopes ? { checkpoints, checkpointScopes } : null}
-        worktreePath={activeThread?.worktreePath ?? null}
+        worktreePath={activeThread ? ownedWorktreePath(activeThread) : null}
         onConfirm={onConfirmRevertStable}
       />
       {embedded ? null : <LinkPullRequestDialogHost />}

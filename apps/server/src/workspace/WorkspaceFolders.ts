@@ -1,3 +1,4 @@
+import { ownedWorktreePath } from "@t3tools/contracts/orchestrationV2";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -65,6 +66,7 @@ export class WorkspaceFolders extends Context.Service<
     readonly forThread: (input: {
       readonly projectId: ProjectId;
       readonly worktreePath: string | null;
+      readonly sharedCheckoutPath?: string | undefined;
     }) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
     /**
      * Submodules checked out inside the thread's cwd or its folders. Their repository owns how
@@ -736,6 +738,8 @@ const make = Effect.gen(function* () {
     "WorkspaceFolders.forThread",
   )(function* (input) {
     if (input.worktreePath !== null) {
+      // The user's own checkout is never a task folder, so a turn there skips the lookup.
+      if (ownedWorktreePath(input) === null) return EMPTY_WORKSPACE;
       const taskFolder = yield* taskFolders
         .findContaining(input.worktreePath)
         .pipe(

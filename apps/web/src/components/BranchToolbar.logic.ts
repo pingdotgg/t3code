@@ -1,6 +1,7 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, WorktreeSubmodules } from "@t3tools/contracts/environment";
 import type { VcsRef } from "@t3tools/contracts/git";
+import { ownedWorktreePath } from "@t3tools/contracts/orchestrationV2";
 import { gitCommandErrorDetail, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
@@ -151,6 +152,7 @@ export function resolvePreviousWorktreeSeed(input: {
   threads: ReadonlyArray<{
     branch: string | null;
     worktreePath: string | null;
+    sharedCheckoutPath?: string | undefined;
     updatedAt: string;
     archivedAt?: string | null;
   }>;
@@ -158,9 +160,10 @@ export function resolvePreviousWorktreeSeed(input: {
 }): PreviousWorktreeSeed | null {
   let latest: { branch: string | null; worktreePath: string; updatedAt: number } | null = null;
   for (const thread of input.threads) {
+    const worktreePath = ownedWorktreePath(thread);
     if (
-      !thread.worktreePath ||
-      thread.worktreePath === input.currentWorktreePath ||
+      !worktreePath ||
+      worktreePath === input.currentWorktreePath ||
       (thread.archivedAt ?? null) !== null
     ) {
       continue;
@@ -172,7 +175,7 @@ export function resolvePreviousWorktreeSeed(input: {
     if (latest === null || updatedAt > latest.updatedAt) {
       latest = {
         branch: thread.branch,
-        worktreePath: thread.worktreePath,
+        worktreePath,
         updatedAt,
       };
     }

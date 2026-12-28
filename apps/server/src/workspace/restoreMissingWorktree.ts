@@ -1,5 +1,8 @@
 import { ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2LinkOrigin } from "@t3tools/contracts/orchestrationV2";
+import {
+  ownedWorktreePath,
+  type OrchestrationV2LinkOrigin,
+} from "@t3tools/contracts/orchestrationV2";
 import type { Project } from "@t3tools/contracts/project";
 import type { TerminalCwdNotFoundError } from "@t3tools/contracts/terminal";
 import * as Context from "effect/Context";
@@ -63,6 +66,7 @@ interface WorktreeThread {
   readonly id: ThreadId;
   readonly projectId: ProjectId;
   readonly worktreePath: string | null;
+  readonly sharedCheckoutPath?: string | undefined;
   readonly branch: string | null;
   readonly linkOrigin?: OrchestrationV2LinkOrigin | undefined;
 }
@@ -113,9 +117,9 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const isRemoved = (worktreePath: string) => isRemovedWorktree(fileSystem, path, worktreePath);
   return Effect.fn("findRemovedWorktree")(function* (
-    thread: Pick<WorktreeThread, "worktreePath" | "branch">,
+    thread: Pick<WorktreeThread, "worktreePath" | "sharedCheckoutPath" | "branch">,
   ) {
-    const { worktreePath } = thread;
+    const worktreePath = ownedWorktreePath(thread);
     if (worktreePath === null || thread.branch === null) return Option.none<string>();
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder === null) {
@@ -334,7 +338,8 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
   });
 
   return Effect.fn("restoreMissingWorktree")(function* (thread: WorktreeThread) {
-    const { worktreePath, branch } = thread;
+    const worktreePath = ownedWorktreePath(thread);
+    const { branch } = thread;
     if (worktreePath === null) return;
     if (branch === null) return yield* recreateScratchFolder(thread, worktreePath);
     // A task folder can miss one repository's worktree while the thread's own folder is there.
@@ -472,7 +477,7 @@ export class ThreadWorktreeRestore extends Context.Service<
     readonly markSetupPending: (worktreePath: string) => Effect.Effect<void>;
     /** A checkout this service recreated whose setup has not succeeded yet. */
     readonly pendingSetup: (
-      thread: Pick<WorktreeThread, "projectId" | "worktreePath">,
+      thread: Pick<WorktreeThread, "projectId" | "worktreePath" | "sharedCheckoutPath">,
     ) => Effect.Effect<RecreatedWorktree | undefined>;
     readonly setupDone: (worktreePath: string) => Effect.Effect<void, PlatformError.PlatformError>;
     /**
@@ -549,14 +554,14 @@ export const layerThreadWorktreeRestore = Layer.effect(
       ),
       restoreLeased,
       markSetupPending,
-      pendingSetup: Effect.fn("ThreadWorktreeRestore.pendingSetup")(function* ({
-        projectId,
-        worktreePath,
-      }: Pick<WorktreeThread, "projectId" | "worktreePath">) {
+      pendingSetup: Effect.fn("ThreadWorktreeRestore.pendingSetup")(function* (
+        thread: Pick<WorktreeThread, "projectId" | "worktreePath" | "sharedCheckoutPath">,
+      ) {
+        const worktreePath = ownedWorktreePath(thread);
         if (worktreePath === null || setupRunning.has(path.resolve(worktreePath))) return undefined;
         if (!(yield* hasPendingSetup(worktreePath))) return undefined;
         // A failed lookup leaves the marker, so setup runs on the next turn.
-        const project = yield* projects.getById(projectId).pipe(
+        const project = yield* projects.getById(thread.projectId).pipe(
           Effect.map(Option.getOrUndefined),
           Effect.orElseSucceed(() => undefined),
         );
