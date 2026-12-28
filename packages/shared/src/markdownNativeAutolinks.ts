@@ -2,6 +2,7 @@ import type { Link, Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import {
   isBareLink,
   mayEndAutolinksEarly,
@@ -19,7 +20,7 @@ const autolinkParser = unified()
   .use(remarkKeepWindowsProsePaths)
   .use(remarkEndAutolinksAtScriptPunctuation);
 
-/** Ending URLs at CJK punctuation rewrites the tree, so such text needs `markdownWithNativeAutolinks`' own parse. */
+/** Ending URLs early rewrites the tree, so such text needs `markdownWithNativeAutolinks`' own parse. */
 export const needsOwnAutolinkParse = mayEndAutolinksEarly;
 
 // md4c's `$` math rule: a run of one or two `$` opens after a line start, whitespace or punctuation
@@ -179,7 +180,7 @@ export function createNativeAutolinker(): (markdown: string) => string {
   const documents: Settled[] = [];
   return (markdown) => {
     if (!HTTP_SCHEME.test(markdown)) return markdown;
-    if (UNSETTLED.test(markdown) || needsOwnAutolinkParse(markdown))
+    if (UNSETTLED.test(markdown) || SCRIPT_PUNCTUATION.test(markdown))
       return wholeNativeAutolinks(markdown);
     let index = -1;
     documents.forEach((document, at) => {

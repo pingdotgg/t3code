@@ -17,6 +17,7 @@ import {
   markdownLinkExclusionRanges,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import { urlBeforeParenSuffix } from "@t3tools/shared/markdownScriptPunctuationAutolinks";
 import { textDirection, type TextDirection } from "@t3tools/shared/textDirection";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -137,7 +138,7 @@ function reasonLinks(reason: string) {
     let link = ticked ?? angled ?? target ?? "";
     if (bare !== undefined) {
       const before = reason.slice(0, start);
-      link = trimPunctuation(bare);
+      link = trimPunctuation(urlBeforeParenSuffix(bare));
       for (
         let next = trimEmphasis(link, before);
         next !== link;

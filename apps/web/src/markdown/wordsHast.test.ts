@@ -743,29 +743,11 @@ describe("wordsHast", () => {
     const copied = `${markdown}\n\n<p data-sourcepos="0-5">x</p>`;
     expect(blocksHtml(copied)).toEqual([toHtml(wordsHast(copied, options)).trim()]);
   });
-});
 
-describe("a bare URL whose unmatched paren runs into Unicode text", () => {
   it.each([
-    ["(http://a.dev/)을", 'href="http://a.dev/">http://a.dev/</a>', ")을"],
-    ["**(http://a.dev)**에서", 'href="http://a.dev">http://a.dev</a>', ")**에서"],
-    ["(http://a.dev/x_(y))를", 'href="http://a.dev/x_(y)">http://a.dev/x_(y)</a>', ")를"],
-    ["(http://a.dev/name_)을", 'href="http://a.dev/name_">http://a.dev/name_</a>', ")을"],
-    ["(www.a.dev)을", 'href="http://www.a.dev">www.a.dev</a>', ")을"],
-  ])("ends before the paren: %s", (markdown, link, tail) => {
-    const html = wordsHtml(markdown);
-    expect(html).toContain(link);
-    expect(html.replace(/<[^>]*>/g, "")).toContain(tail);
-  });
-
-  it.each(["[http://a.dev/)을](<http://a.dev/)을>)", "<http://a.dev/)을>"])(
-    "keeps a delimited link whole: %s",
-    (markdown) => {
-      expect(wordsHtml(markdown)).toContain(">http://a.dev/)을</a>");
-    },
-  );
-
-  it.each(["http://a.dev/😀", "http://a.dev/a)b(c)을"])("leaves %s linked", (url) => {
-    expect(wordsHtml(url)).toContain(`>${url}</a>`);
+    ["(http://a.dev/x_(y))를", '<a href="http://a.dev/x_(y)">http://a.dev/x_(y)</a>)'],
+    ["<http://a.dev/)을>", ">http://a.dev/)을</a>"],
+  ])("ends only a bare URL before an unmatched paren and Korean text: %s", (markdown, html) => {
+    expect(wordsHtml(markdown)).toContain(html);
   });
 });

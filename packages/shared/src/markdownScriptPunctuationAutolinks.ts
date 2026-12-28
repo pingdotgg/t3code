@@ -2,41 +2,32 @@ import type { Heading, Link, Paragraph, Root, RootContent, TableCell, Text } fro
 import type { Processor, Transformer } from "unified";
 import { SCRIPT_PUNCTUATION, scriptPunctuationAfterAscii } from "./markdownLinks.ts";
 
-const ASCII_RUN = /[!-~]+/g;
-
 // A URL whose `)`, maybe closing emphasis too, has non-ASCII right after it, as in Korean
-// `(http://a.dev/)을`. Narrow, so prose like `f(x)를` doesn't cost a streaming reply a full reparse.
-// Each run is scanned once: one regex from every URL prefix is quadratic on minified JSON.
-function hasUrlParenThenUnicode(text: string): boolean {
-  for (const { 0: run, index } of text.matchAll(ASCII_RUN)) {
-    if (
-      text.charCodeAt(index + run.length) > 0x7f &&
-      /\)[*_~]*$/.test(run) &&
-      /https?:\/\/|www\./i.test(run)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
+// `(http://a.dev/)을`. The lookbehind comes last so only such a `)` looks back for its URL; matching
+// from every URL prefix instead is quadratic on minified JSON.
+const URL_PAREN_THEN_UNICODE =
+  /\)[*_~]*[^\0-\x7f](?<=(?:https?:\/\/|www\.)[!-~]*\)[*_~]*[^\0-\x7f])/i;
 
 /** Whether a bare URL in this text may need to end before GFM ends it. */
 export const mayEndAutolinksEarly = (text: string): boolean =>
-  SCRIPT_PUNCTUATION.test(text) || hasUrlParenThenUnicode(text);
+  SCRIPT_PUNCTUATION.test(text) || URL_PAREN_THEN_UNICODE.test(text);
+
+/** How many `(` are still open at the end. Parens pair in order, so in `a)b(c` one is. */
+function openParens(text: string): number {
+  let open = 0;
+  for (const character of text) {
+    if (character === "(") open++;
+    else if (character === ")" && open > 0) open--;
+  }
+  return open;
+}
 
 /** Where a `)` that closes nothing in an ASCII URL runs into Unicode text, or -1. */
 function textAfterUnmatchedParen(url: string): number {
   const index = url.search(/[^!-~]/u);
   if (index < 1) return -1;
   const head = url.slice(0, index).replace(/[*_~]+$/, "");
-  if (!head.endsWith(")")) return -1;
-  // Parens pair in order, so in `a)b(c)` the last one is matched despite the stray before it.
-  let depth = 0;
-  for (const character of head.slice(0, -1)) {
-    if (character === "(") depth++;
-    else if (character === ")" && depth > 0) depth--;
-  }
-  return depth === 0 ? index : -1;
+  return head.endsWith(")") && openParens(head.slice(0, -1)) === 0 ? index : -1;
 }
 
 // GFM drops trailing punctuation from a URL except `)`s that open the run and close an earlier
@@ -44,31 +35,29 @@ function textAfterUnmatchedParen(url: string): number {
 function urlLengthBefore(label: string, at: number): number {
   const text = label.slice(0, at);
   let length = text.search(/[!"'),*.:;?_~]*$/);
-  const opens = text.split("(").length - 1;
-  let closes = text.slice(0, length).split(")").length - 1;
-  while (text[length] === ")" && closes < opens) {
+  for (let open = openParens(text.slice(0, length)); open > 0 && text[length] === ")"; open--) {
     length++;
-    closes++;
   }
   return length;
 }
 
 /**
- * How much of a bare URL's text to keep where its unmatched `)` runs into Unicode text, or -1. For
- * renderers that end URLs at script punctuation themselves, as the web's does.
+ * The bare URL without an unmatched `)` that runs into Unicode text, and what follows it. For code
+ * that finds or ends URLs without the remark plugin below.
  */
-export function urlLengthBeforeParenSuffix(label: string): number {
-  const at = textAfterUnmatchedParen(label);
-  if (at < 0) return -1;
-  const length = urlLengthBefore(label, at);
+export function urlBeforeParenSuffix(url: string): string {
+  const at = textAfterUnmatchedParen(url);
+  if (at < 0) return url;
+  const length = urlLengthBefore(url, at);
   // Keep `_` and `~`, which remarkKeepAutolinkSuffixes restores for the remark pipeline.
-  return length + /^[_~]*/.exec(label.slice(length))![0].length;
+  return url.slice(0, length) + /^[_~]*/.exec(url.slice(length))![0];
 }
 
 /**
  * GFM runs a bare URL on until whitespace, so Chinese, Japanese, and Arabic punctuation joins it,
  * along with the rest of the sentence and any `**` that should have closed around it. A URL that is
- * ASCII up to such a mark ends there, as does one whose unmatched `)` runs into a Korean particle. Unicode earlier in the URL means the mark may belong to it, so it stays.
+ * ASCII up to such a mark ends there, as does one whose unmatched `)` runs into a Korean particle.
+ * Unicode earlier in the URL means the mark may belong to it, so it stays.
  */
 function scriptPunctuationIndex(link: Link): number {
   const label = link.children.length === 1 ? link.children[0] : undefined;
