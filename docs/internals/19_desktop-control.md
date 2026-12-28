@@ -64,8 +64,10 @@ on screen with a `callout` beside it, and only a short title under the pill. As 
 words sit on a Liquid Glass card. The agent gives only the box of the thing asked about; the helper
 sizes the card to the words and places it beside that box (right, left, below, above), never over
 it, because models guessed platter sizes and empty space badly. Words go in the glass's content
-view, and platters sit at `zPosition` -1: platters are AppKit subviews whose layers stack above
-hand-added ink, so a label drawn on one rendered under the glass and blurred. Unboxed words with
+view, and each platter or callout owns its own card-sized panel: standalone platters sit one
+window level below the full-display ink panel so labels and arrows draw on top of them, while the
+full-display ink panel stays `ignoresMouseEvents = true` so clicks outside a card always reach the
+app underneath. Unboxed words with
 the default soft shadow blend into text behind them; `outline` is the option for those.
 
 ## Memory
