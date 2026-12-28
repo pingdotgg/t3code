@@ -1097,7 +1097,7 @@ export function workflowOneLine(text: string): string {
         if (
           /^\s*$/.test(content) ||
           /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ||
-          /^[ \t]*\|/.test(candidate)
+          /^[ \t]*\|/.test(content)
         )
           return false;
         if (!/^(?: {4}| {0,3}\t)/.test(content)) return true;
