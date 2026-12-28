@@ -2,8 +2,10 @@ import {
   pullRequestConversationThreads,
   type PullRequestActivity,
   type PullRequestActor,
+  type PullRequestComment,
   type PullRequestConversationThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 export interface ActivityFilter {
   readonly kind: "all" | "comments" | "commits";
@@ -23,13 +25,32 @@ function isBot(actor: PullRequestActor | null) {
   return actor?.isBot === true;
 }
 
-// A bot's approval or change request is a verdict, not chatter.
-function isVerdict(reviewState: string | null) {
-  const state = reviewState?.trim().toUpperCase().replaceAll("-", "_");
-  return state === "APPROVED" || state === "CHANGES_REQUESTED";
+// GitLab records withdrawal as a separate event. Hiding it leaves the earlier approval visible.
+export function isGitLabApprovalWithdrawal(
+  comment: PullRequestComment,
+  provider: SourceControlProviderKind | undefined,
+) {
+  return provider === "gitlab" && comment.kind === "review" && comment.reviewState === "DISMISSED";
 }
 
-export function filterPullRequestActivity(activity: PullRequestActivity, filter: ActivityFilter) {
+export function matchesPullRequestCommentFilter(
+  comment: PullRequestComment,
+  filter: Pick<ActivityFilter, "bots" | "resolved">,
+  provider: SourceControlProviderKind | undefined,
+) {
+  if (isGitLabApprovalWithdrawal(comment, provider)) return true;
+  const state = comment.reviewState?.trim().toUpperCase().replaceAll("-", "_");
+  if (!filter.resolved && state === "DISMISSED") return false;
+  return (
+    filter.bots || !isBot(comment.author) || state === "APPROVED" || state === "CHANGES_REQUESTED"
+  );
+}
+
+export function filterPullRequestActivity(
+  activity: PullRequestActivity,
+  filter: ActivityFilter,
+  provider?: SourceControlProviderKind,
+) {
   const shown = (thread: PullRequestConversationThread) =>
     filter.kind !== "commits" &&
     (filter.resolved || !thread.isResolved) &&
@@ -50,8 +71,7 @@ export function filterPullRequestActivity(activity: PullRequestActivity, filter:
       : activity.comments.filter(
           (comment) =>
             !allDiscussionIds.has(comment.id) &&
-            (filter.bots || !isBot(comment.author) || isVerdict(comment.reviewState)) &&
-            (filter.resolved || comment.reviewState?.trim().toLowerCase() !== "dismissed"),
+            matchesPullRequestCommentFilter(comment, filter, provider),
         );
   const filtered = {
     ...activity,

@@ -74,7 +74,7 @@
     "vite-plus": "catalog:"
   },
   "engines": {
-    "node": "26.14.0"
+    "node": "26.15.1"
   },
   "packageManager": "pnpm@12.26.0"
 }

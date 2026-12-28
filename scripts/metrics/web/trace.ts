@@ -286,10 +286,11 @@ export function analyzeTrace(
       if (samples[middle]![0] < start) low = middle + 1;
       else high = middle;
     }
-    for (let index = low; index < samples.length - 1; index++) {
+    for (let index = Math.max(0, low - 1); index < samples.length - 1; index++) {
       const [ts, id] = samples[index]!;
-      if (ts > end) break;
-      out.push([id, Math.min(samples[index + 1]![0] - ts, 2_000) / 1_000]);
+      if (ts >= end) break;
+      const overlap = Math.min(end, samples[index + 1]![0], ts + 2_000) - Math.max(start, ts);
+      if (overlap > 0) out.push([id, overlap / 1_000]);
     }
     return out;
   };
