@@ -60,14 +60,14 @@ export function useLogicalProjectEnvironments(
     const logicalKey = deriveLogicalProjectKeyFromSettings(activeProject, projectGroupingSettings);
     const matches = new Map<EnvironmentId, EnvironmentProject>();
     for (const p of allProjects) {
-      if (deriveLogicalProjectKeyFromSettings(p, projectGroupingSettings) !== logicalKey) continue;
       const current = matches.get(p.environmentId);
       if (
-        !current ||
-        (!sameRepositoryFolder(activeProject, current) && sameRepositoryFolder(activeProject, p))
-      ) {
-        matches.set(p.environmentId, p);
-      }
+        current &&
+        (sameRepositoryFolder(activeProject, current) || !sameRepositoryFolder(activeProject, p))
+      )
+        continue;
+      if (deriveLogicalProjectKeyFromSettings(p, projectGroupingSettings) !== logicalKey) continue;
+      matches.set(p.environmentId, p);
     }
     for (const p of matches.values()) pushEnvironment(p.environmentId, p.id);
   }

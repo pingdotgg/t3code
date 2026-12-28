@@ -81,6 +81,7 @@ function deriveRepositoryRelativeProjectPath(
   return separator === "\\" ? relativePath.replaceAll("\\", "/") : relativePath;
 }
 
+/** Both projects are the same folder of the same repository, on any machines. */
 export function sameRepositoryFolder(
   source: EnvironmentProject | null,
   target: EnvironmentProject,

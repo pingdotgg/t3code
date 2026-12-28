@@ -327,6 +327,27 @@ describe("buildProjectGroups", () => {
     expect(opensOn(checked)).toBe("remote");
     expect(opensOn({ ...checked, models: [model] })).toBe("remote");
     expect(opensOn({ ...checked, models: [model], modelsRetained: true })).toBe("local");
+
+    // It stays in the same folder of the repository, whichever case Windows reports.
+    const identityAt = (rootPath: string) => ({ ...repositoryIdentity, rootPath });
+    const windows = {
+      environmentId: EnvironmentId.make("remote"),
+      repositoryIdentity: identityAt("C:/demo"),
+    };
+    const localApp = makeProject("local-app", "/work/demo/apps/Web", {
+      repositoryIdentity: identityAt("/work/demo"),
+    });
+    const remoteRoot = makeProject("remote-root", "C:\\demo", windows);
+    const remoteApp = makeProject("remote-app", "C:\\demo\\apps\\Web", windows);
+    const movesTo = (...remotes: EnvironmentProject[]) =>
+      resolveNewThreadProject({
+        project: localApp,
+        projects: [localApp, ...remotes],
+        settings: settings("repository"),
+        hasReadyProvider: (project) => project !== localApp,
+      }).id;
+    expect(movesTo(remoteRoot, remoteApp)).toBe("remote-app");
+    expect(movesTo(remoteRoot)).toBe("remote-root");
   });
 
   it("groups UNC checkouts against git's forward-slash UNC repository root", () => {

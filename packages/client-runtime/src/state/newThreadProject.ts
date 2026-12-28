@@ -8,6 +8,7 @@ import type { EnvironmentProject } from "./models.ts";
 import {
   deriveLogicalProjectKeyFromSettings,
   isPickableProjectMember,
+  sameRepositoryFolder,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
@@ -66,15 +67,16 @@ export function selectProjectWithProvider<TProject extends EnvironmentProject>(
   hasReadyProvider: (project: TProject) => boolean | null,
 ): TProject {
   if (hasReadyProvider(project) !== false) return project;
+  const ready = members.filter(
+    (member) =>
+      member.environmentId !== project.environmentId &&
+      isPickableProjectMember(member) &&
+      hasReadyProvider(member) === true,
+  );
   return (
-    selectGroupDefaultProject(
-      members.filter(
-        (member) =>
-          member.environmentId !== project.environmentId &&
-          isPickableProjectMember(member) &&
-          hasReadyProvider(member) === true,
-      ),
-    ) ?? project
+    ready.find((member) => sameRepositoryFolder(project, member)) ??
+    selectGroupDefaultProject(ready) ??
+    project
   );
 }
 
