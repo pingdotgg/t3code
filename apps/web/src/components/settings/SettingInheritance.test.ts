@@ -1,9 +1,14 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isEnvironmentSettingCustomized, settingInheritanceLayers } from "./SettingInheritance";
+import {
+  isEnvironmentSettingCustomized,
+  sameSettingValues,
+  settingInheritanceLayers,
+} from "./SettingInheritance";
 
 const environmentId = EnvironmentId.make("laptop");
 const projectId = ProjectId.make("project");
@@ -148,4 +153,33 @@ describe("settingInheritanceLayers agent feedback", () => {
       ["built-in", "When I ask", false],
     ]);
   });
+});
+
+// regression: #30270 the layers menu listed one account's model as a separate value per machine
+it("reads a shared account's model as the same value on machines with different IDs", () => {
+  const auth = { status: "authenticated", email: "me@example.test", workspaceId: "work" } as const;
+  const machine = (name: string, id: string, model: string) => {
+    const instanceId = ProviderInstanceId.make(id);
+    return {
+      target: {
+        environmentId: EnvironmentId.make(name),
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          textGenerationModelSelection: { instanceId, model },
+        },
+      },
+      providers: [{ instanceId, driver: ProviderDriverKind.make("codex"), auth }],
+    };
+  };
+  const same = (...machines: ReturnType<typeof machine>[]) =>
+    sameSettingValues(
+      ["textGenerationModelSelection"],
+      undefined,
+      machines[0]!.target,
+      machines[1]!.target,
+      new Map(machines.map(({ target, providers }) => [target.environmentId, providers])) as never,
+    );
+  const laptop = machine("laptop", "codex_laptop", "gpt-6-luna");
+  expect(same(laptop, machine("server", "codex_server", "gpt-6-luna"))).toBe(true);
+  expect(same(laptop, machine("server", "codex_server", "gpt-6-sol"))).toBe(false);
 });

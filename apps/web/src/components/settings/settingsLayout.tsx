@@ -39,6 +39,7 @@ import {
   scopedSettingsSource,
   type SettingField,
 } from "./scopedSettings";
+import { useScopedModelProviders } from "./useScopedModelAvailability";
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
 import {
   isEnvironmentSettingCustomized,
@@ -387,8 +388,10 @@ export function SettingsRow({
   });
   const clearOverrides = useClearScopedSettings();
   const clearProjectOverrides = useClearProjectOverrides();
+  const modelProviders = useScopedModelProviders(context?.targets ?? [], settingKeys);
   const mixed =
-    mixedOverride ?? (context !== null && scopedSettingsAreMixed(context.targets, settingKeys));
+    mixedOverride ??
+    (context !== null && scopedSettingsAreMixed(context.targets, settingKeys, modelProviders));
   const environmentSettingsById = new Map(
     (context?.connectedEnvironments ?? []).flatMap((environment) =>
       environment.serverConfig

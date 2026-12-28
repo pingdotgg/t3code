@@ -936,6 +936,21 @@ describe("model selections for an account with a different ID on each machine", 
     ]);
   });
 
+  it("leaves out an environment that has no instance for the account", () => {
+    for (const scope of [all, project]) {
+      const plan = planScopedSettingsPatch(
+        scope,
+        environments,
+        { defaultModelSelection: selection },
+        {
+          forEnvironment: (environmentId, patch) =>
+            environmentId === server.environmentId ? null : patch,
+        },
+      );
+      expect(plan.serverWrites.map((write) => write.environmentId)).toEqual([laptop.environmentId]);
+    }
+  });
+
   it("saves each checkout's override with its environment's ID", () => {
     const plan = planScopedSettingsPatch(
       project,
@@ -956,25 +971,26 @@ describe("model selections for an account with a different ID on each machine", 
   });
 
   it("shows the saved result as one value, and a different model as mixed", () => {
-    const targets = (serverModel: string) => [
-      {
-        settings: { ...DEFAULT_SERVER_SETTINGS, textGenerationModelSelection: selection },
-        providers: providers.get(laptop.environmentId) as never,
-      },
-      {
-        settings: {
-          ...DEFAULT_SERVER_SETTINGS,
-          textGenerationModelSelection: { instanceId: serverCodex, model: serverModel },
-        },
-        providers: providers.get(server.environmentId) as never,
-      },
-    ];
-    expect(scopedSettingsAreMixed(targets("gpt-6-luna"), ["textGenerationModelSelection"])).toBe(
-      false,
-    );
-    expect(scopedSettingsAreMixed(targets("gpt-6-sol"), ["textGenerationModelSelection"])).toBe(
-      true,
-    );
+    const mixed = (serverModel: string) =>
+      scopedSettingsAreMixed(
+        [
+          {
+            environmentId: laptop.environmentId,
+            settings: { ...DEFAULT_SERVER_SETTINGS, textGenerationModelSelection: selection },
+          },
+          {
+            environmentId: server.environmentId,
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              textGenerationModelSelection: { instanceId: serverCodex, model: serverModel },
+            },
+          },
+        ],
+        ["textGenerationModelSelection"],
+        providers as never,
+      );
+    expect(mixed("gpt-6-luna")).toBe(false);
+    expect(mixed("gpt-6-sol")).toBe(true);
   });
 });
 

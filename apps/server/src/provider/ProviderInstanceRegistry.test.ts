@@ -743,7 +743,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  const makeClaudeResetRegistry = (usageAccess: "allowed" | undefined) =>
+  const makeClaudeResetRegistry = (usageAccess: "allowed" | undefined, externalToken = false) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -785,7 +785,12 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         driver: ProviderDriverKind.make("claudeAgent"),
         enabled: true,
         ...(usageAccess === undefined ? {} : { usageAccess }),
-        environment: [{ name: "T3_CLAUDE_RESET_MARKER", value: marker, sensitive: false }],
+        environment: [
+          { name: "T3_CLAUDE_RESET_MARKER", value: marker, sensitive: false },
+          ...(externalToken
+            ? [{ name: "CLAUDE_CODE_OAUTH_TOKEN", value: "fake-token", sensitive: true }]
+            : []),
+        ],
         config: makeClaudeConfig({
           enabled: true,
           binaryPath: fixtures.claudeBinaryPath,
@@ -825,6 +830,18 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         const after = yield* instance!.snapshot.refresh;
         expect(after.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
         expect(after.auth.workspaceId).toBe("fake-org");
+      }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
+  );
+
+  it.live.skipIf(windowsHost)(
+    "does not report the saved organization for a login token from the environment",
+    () =>
+      Effect.gen(function* () {
+        const { registry, instanceId } = yield* makeClaudeResetRegistry("allowed", true);
+        const instance = yield* registry.getInstance(instanceId);
+        const snapshot = yield* instance!.snapshot.refresh;
+        expect(snapshot.auth.status).toBe("authenticated");
+        expect(snapshot.auth.workspaceId).toBeUndefined();
       }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
   );
 

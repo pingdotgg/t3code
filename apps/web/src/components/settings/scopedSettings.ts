@@ -164,8 +164,6 @@ export interface ScopedSettingsTarget {
   readonly projectId: ProjectId | null;
   readonly settings: ServerSettings;
   readonly sources: Readonly<Record<ProjectScopedServerSettingKey, ProjectSettingSource>>;
-  /** The environment's provider instances, which say what a model selection's ID means there. */
-  readonly providers?: readonly ServerProvider[] | undefined;
 }
 
 export function resolveScopedSettingsTargets(
@@ -173,7 +171,6 @@ export function resolveScopedSettingsTargets(
   connectedEnvironments: readonly ScopedSettingsEnvironment[],
   // A member absent here has no file tier yet; null is a missing or invalid file.
   projectFiles?: ReadonlyMap<string, T3ProjectFile | null>,
-  providers?: ReadonlyMap<EnvironmentId, readonly ServerProvider[]>,
 ): readonly ScopedSettingsTarget[] {
   const byId = new Map(
     connectedEnvironments.map((environment) => [environment.environmentId, environment]),
@@ -194,7 +191,6 @@ export function resolveScopedSettingsTargets(
           projectId: member.id,
           settings: resolved.settings,
           sources: resolved.sources,
-          providers: providers?.get(member.environmentId),
         },
       ];
     });
@@ -208,7 +204,6 @@ export function resolveScopedSettingsTargets(
             projectId: null,
             settings: environment.serverConfig.settings,
             sources: resolveProjectSettings(environment.serverConfig.settings, null).sources,
-            providers: providers?.get(environment.environmentId),
           },
         ]
       : [],
@@ -242,8 +237,10 @@ export const narrowSettingsScope = (
 });
 
 export function scopedSettingsAreMixed(
-  targets: readonly Pick<ScopedSettingsTarget, "settings" | "providers">[],
+  targets: readonly Pick<ScopedSettingsTarget, "settings" | "environmentId">[],
   keys: readonly (keyof ServerSettings)[],
+  /** Each environment's provider instances, which say whose account a model selection's ID is. */
+  providers?: ReadonlyMap<EnvironmentId, readonly ServerProvider[]>,
 ): boolean {
   const first = targets[0];
   return (
@@ -251,7 +248,10 @@ export function scopedSettingsAreMixed(
     keys.some((key) =>
       isModelSelectionKey(key)
         ? modelSelectionsAreMixed(
-            targets.map(({ settings, providers }) => ({ selection: settings[key], providers })),
+            targets.map(({ settings, environmentId }) => ({
+              selection: settings[key],
+              providers: providers?.get(environmentId),
+            })),
           )
         : targets.some((candidate) => !Equal.equals(first.settings[key], candidate.settings[key])),
     )
@@ -292,7 +292,7 @@ function projectOverrideWrites(
     settings: ServerSettings,
     projectId: ProjectId,
     environmentId: EnvironmentId,
-  ) => ProjectSettingsOverrides | null,
+  ) => ProjectSettingsOverrides | null | undefined,
 ): ScopedServerWrite[] {
   const byId = new Map(environments.map((environment) => [environment.environmentId, environment]));
   const writes = new Map<EnvironmentId, ScopedServerWrite>();
@@ -308,6 +308,7 @@ function projectOverrideWrites(
       member.id,
       member.environmentId,
     );
+    if (entry === undefined) continue;
     const existing = writes.get(member.environmentId);
     writes.set(member.environmentId, {
       environmentId: member.environmentId,
@@ -338,11 +339,14 @@ export function planScopedSettingsPatch(
   patch: ScopedSettingsPatch,
   options?: {
     readonly deviceOnly?: boolean;
-    /** Rewrites what one environment receives, such as a model's provider instance ID there. */
+    /**
+     * Rewrites what one environment receives, such as a model's provider instance ID there. Null
+     * leaves that environment out.
+     */
     readonly forEnvironment?: (
       environmentId: EnvironmentId,
       patch: ServerSettingsPatch,
-    ) => ServerSettingsPatch;
+    ) => ServerSettingsPatch | null;
   },
   m: M = mSource,
 ) {
@@ -375,6 +379,7 @@ export function planScopedSettingsPatch(
           ? []
           : projectOverrideWrites(scope, environments, (current, settings, projectId, id) => {
               const serverPatch = forEnvironment(id, sharedPatch);
+              if (serverPatch === null) return undefined;
               // Override entries store whole objects; complete partial patches from each target's effective
               // value.
               const effective = resolveProjectSettings(settings, projectId).settings;
@@ -425,6 +430,7 @@ export function planScopedSettingsPatch(
               const previous = environment.serverConfig?.settings;
               if (!previous) return [];
               const serverPatch = forEnvironment(environment.environmentId, sharedPatch);
+              if (serverPatch === null) return [];
               return [
                 {
                   environmentId: environment.environmentId,

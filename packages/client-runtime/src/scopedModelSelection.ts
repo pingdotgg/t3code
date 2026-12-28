@@ -35,25 +35,44 @@ function sharedAccount({ driver, auth }: AccountProvider): string | undefined {
     : undefined;
 }
 
+/** The same ID is not the same account when the destination says who is signed in and it differs. */
+function contradicts(slot: AccountProvider, source: AccountProvider): boolean {
+  if (slot.driver !== source.driver) return true;
+  const { auth } = slot;
+  if (auth.status !== "authenticated") return false;
+  return (
+    auth.type === "apiKey" ||
+    auth.endpoint !== undefined ||
+    auth.email?.trim().toLowerCase() !== source.auth.email?.trim().toLowerCase() ||
+    (auth.workspaceId !== undefined && auth.workspaceId !== source.auth.workspaceId)
+  );
+}
+
 /**
- * The instance on another machine that `instanceId` names there. Machines give an account they
- * each added their own ID, so an ID the destination lacks resolves to its only instance signed in
- * to the same account. An ID the destination has keeps meaning that instance.
+ * The instance on another machine that `instanceId` names there, or null when it has none. A
+ * signed-in account is found by who it is, since machines reuse default IDs for different accounts.
+ * The ID alone counts while the destination reports no other account, or the source's is unknown.
  */
 export function localProviderInstanceId(
   instanceId: ProviderInstanceId,
   from: readonly AccountProvider[] | undefined,
   to: readonly AccountProvider[] | undefined,
-): ProviderInstanceId {
-  if (!from || !to || to.some((provider) => provider.instanceId === instanceId)) return instanceId;
-  const source = from.find((provider) => provider.instanceId === instanceId);
+): ProviderInstanceId | null {
+  const source = from?.find((provider) => provider.instanceId === instanceId);
   const account = source && sharedAccount(source);
-  if (!account) return instanceId;
-  const [match, ...others] = to.filter((provider) => sharedAccount(provider) === account);
-  return match && others.length === 0 ? match.instanceId : instanceId;
+  if (!to || !source || !account) return instanceId;
+  const matches = to.filter((provider) => sharedAccount(provider) === account);
+  const [match] = matches;
+  if (matches.some((provider) => provider.instanceId === instanceId)) return instanceId;
+  if (match) return matches.length === 1 ? match.instanceId : null;
+  const slot = to.find((provider) => provider.instanceId === instanceId);
+  return slot && !contradicts(slot, source) ? instanceId : null;
 }
 
-/** `patch` with its model selections naming the destination's own provider instances. */
+/**
+ * `patch` with its model selections naming the destination's own provider instances, or null when
+ * the destination has no instance for one of them.
+ */
 export function localModelSelectionPatch(
   patch: ServerSettingsPatch,
   source: {
@@ -61,17 +80,19 @@ export function localModelSelectionPatch(
     readonly providers: readonly AccountProvider[] | undefined;
   },
   to: readonly AccountProvider[] | undefined,
-): ServerSettingsPatch {
-  const local = MODEL_SELECTION_KEYS.flatMap((key) => {
+): ServerSettingsPatch | null {
+  const local: Array<readonly [ModelSelectionKey, unknown]> = [];
+  for (const key of MODEL_SELECTION_KEYS) {
     const selection = patch[key];
     const instanceId = selection?.instanceId;
     // A text generator is configured per machine under its own ID and has no account.
     if (instanceId === undefined || textGeneratorForSelection(source.settings, instanceId)) {
-      return [];
+      continue;
     }
     const localId = localProviderInstanceId(instanceId, source.providers, to);
-    return localId === instanceId ? [] : [[key, { ...selection, instanceId: localId }] as const];
-  });
+    if (localId === null) return null;
+    if (localId !== instanceId) local.push([key, { ...selection, instanceId: localId }]);
+  }
   return local.length === 0 ? patch : { ...patch, ...Object.fromEntries(local) };
 }
 
@@ -85,19 +106,13 @@ export function modelSelectionsAreMixed(
   const [first, ...others] = targets;
   if (first === undefined) return false;
   const { selection } = first;
-  return others.some((other) =>
-    selection === null || other.selection === null
-      ? selection !== other.selection
-      : !Equal.equals(
-          {
-            ...selection,
-            instanceId: localProviderInstanceId(
-              selection.instanceId,
-              first.providers,
-              other.providers,
-            ),
-          },
-          other.selection,
-        ),
-  );
+  return others.some((other) => {
+    if (selection === null || other.selection === null) return selection !== other.selection;
+    const instanceId = localProviderInstanceId(
+      selection.instanceId,
+      first.providers,
+      other.providers,
+    );
+    return instanceId === null || !Equal.equals({ ...selection, instanceId }, other.selection);
+  });
 }

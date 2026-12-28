@@ -1,5 +1,8 @@
 import { chooseSeparateModel } from "@t3tools/client-runtime/provider-instance-settings";
-import { localProviderInstanceId } from "@t3tools/client-runtime/scoped-model-selection";
+import {
+  isModelSelectionKey,
+  localProviderInstanceId,
+} from "@t3tools/client-runtime/scoped-model-selection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -68,6 +71,7 @@ function lacksModel(
   }
   if (!providers) return false;
   const instanceId = localProviderInstanceId(sourceInstanceId, source.providers, providers);
+  if (instanceId === null) return true;
   const eligibleProviders =
     key === "reviewGuideModelSelection"
       ? providers.filter(isProviderCheckoutInvestigationCapable)
@@ -89,6 +93,20 @@ function lacksModel(
     !entry.isAvailable ||
     (source.driver !== undefined && entry.driverKind !== source.driver) ||
     !options?.some((option) => option.slug === model && !option.isUnavailable)
+  );
+}
+
+/**
+ * Provider instances for telling whether `keys` differ across `targets`. Only a model selection
+ * on more than one environment needs them, so every other row gets an empty map and no updates.
+ */
+export function useScopedModelProviders(
+  targets: readonly Pick<ScopedSettingsTarget, "environmentId">[],
+  keys: readonly (keyof ServerSettings)[],
+) {
+  return useEnvironmentProvidersIgnoringCheckedAt(
+    keys.some(isModelSelectionKey) &&
+      targets.some((target) => target.environmentId !== targets[0]?.environmentId),
   );
 }
 

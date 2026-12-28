@@ -1,6 +1,11 @@
+import {
+  isModelSelectionKey,
+  modelSelectionsAreMixed,
+} from "@t3tools/client-runtime/scoped-model-selection";
 import { idleCompactionModeLabel } from "@t3tools/client-runtime/contract-labels";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { resolveEnvironmentMachineKind, type ServerProvider } from "@t3tools/contracts/server";
 import {
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
@@ -33,6 +38,7 @@ import {
   pickSettingField,
 } from "./scopedSettings";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
+import { useScopedModelProviders } from "./useScopedModelAvailability";
 import { useUpdateScopedSettings } from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { textDirection } from "../../textDirection";
@@ -242,6 +248,29 @@ export function settingInheritanceLayers(
   return layers;
 }
 
+/** Whether two machines hold the same value for a row, whatever ID each gave a shared account. */
+export function sameSettingValues(
+  keys: readonly (keyof ServerSettings)[],
+  field: SettingField | undefined,
+  a: Pick<ScopedSettingsTarget, "environmentId" | "settings">,
+  b: Pick<ScopedSettingsTarget, "environmentId" | "settings">,
+  providers: ReadonlyMap<EnvironmentId, readonly ServerProvider[]>,
+): boolean {
+  return keys.every((key) =>
+    isModelSelectionKey(key) && field === undefined
+      ? !modelSelectionsAreMixed(
+          [a, b].map(({ environmentId, settings }) => ({
+            selection: settings[key],
+            providers: providers.get(environmentId),
+          })),
+        )
+      : Equal.equals(
+          pickSettingField(settingValueForLayer(a.settings, key), field),
+          pickSettingField(settingValueForLayer(b.settings, key), field),
+        ),
+  );
+}
+
 function isProjectFileBackedSettingKey(
   key: keyof ServerSettings,
 ): key is ProjectFileBackedSettingKey {
@@ -308,6 +337,7 @@ export function SettingInheritance({
   const messages = useMessages();
   const gt = useGT();
   const scopeContext = useOptionalSettingsScope();
+  const modelProviders = useScopedModelProviders(targets, keys);
   const key = keys[0];
   if (!key || targets.length === 0) return null;
   const hasMultipleEnvironments = new Set(targets.map((target) => target.environmentId)).size > 1;
@@ -355,13 +385,12 @@ export function SettingInheritance({
         resolution: {
           winner: winningLayer?.key,
           layers: layers.map(({ key, value }) => [key, value]),
-          settings: keys.map((settingKey) =>
-            pickSettingField(settingValueForLayer(target.settings, settingKey), field),
-          ),
         },
       },
     ];
   });
+  const sameSettings = (a: (typeof chains)[number], b: (typeof chains)[number]) =>
+    sameSettingValues(keys, field, a.target, b.target, modelProviders);
   const primary =
     chains.find(
       ({ target }) =>
@@ -376,7 +405,10 @@ export function SettingInheritance({
     : chains) {
     const group =
       hasMultipleEnvironments &&
-      groups.find(([first]) => first && Equal.equals(first.resolution, chain.resolution));
+      groups.find(
+        ([first]) =>
+          first && Equal.equals(first.resolution, chain.resolution) && sameSettings(first, chain),
+      );
     if (group) group.push(chain);
     else groups.push([chain]);
   }
@@ -529,9 +561,7 @@ export function SettingInheritance({
                 )}
                 {canApplyToAll &&
                 chains.some(
-                  (other) =>
-                    other.source !== first.source ||
-                    !Equal.equals(other.resolution.settings, first.resolution.settings),
+                  (other) => other.source !== first.source || !sameSettings(other, first),
                 ) &&
                 winningLayer?.key === (target.projectId === null ? "environment" : "project") ? (
                   <div className="px-2.5 pt-1.5">

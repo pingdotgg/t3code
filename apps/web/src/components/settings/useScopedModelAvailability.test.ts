@@ -11,7 +11,7 @@ import { targetsLackingModel } from "./useScopedModelAvailability";
 const providers = new Map<EnvironmentId, readonly ServerProvider[]>();
 const providersFor = (environmentId: EnvironmentId) => providers.get(environmentId);
 
-function codex(instanceId: string, workspaceId: string): ServerProvider {
+function codex(instanceId: string, workspaceId: string | null): ServerProvider {
   return {
     instanceId: ProviderInstanceId.make(instanceId),
     driver: ProviderDriverKind.make("codex"),
@@ -19,7 +19,10 @@ function codex(instanceId: string, workspaceId: string): ServerProvider {
     installed: true,
     version: null,
     status: "ready",
-    auth: { status: "authenticated", email: "me@example.test", workspaceId },
+    auth:
+      workspaceId === null
+        ? { status: "authenticated", type: "apiKey" }
+        : { status: "authenticated", email: "me@example.test", workspaceId },
     checkedAt: "2026-01-01T00:00:00.000Z",
     models: [{ slug: "gpt-6-luna", name: "Luna", isCustom: false, capabilities: {} }],
     slashCommands: [],
@@ -27,16 +30,18 @@ function codex(instanceId: string, workspaceId: string): ServerProvider {
   };
 }
 
-function target(label: string, provider: ServerProvider): ScopedSettingsTarget {
+function target(label: string, ...instances: ServerProvider[]): ScopedSettingsTarget {
   const environmentId = EnvironmentId.make(label);
-  providers.set(environmentId, [provider]);
+  providers.set(environmentId, instances);
   return {
     environmentId,
     label,
     projectId: null,
     settings: {
       ...DEFAULT_SERVER_SETTINGS,
-      providerInstances: { [provider.instanceId]: { driver: provider.driver, enabled: true } },
+      providerInstances: Object.fromEntries(
+        instances.map(({ instanceId, driver }) => [instanceId, { driver, enabled: true }]),
+      ),
     },
     sources: resolveProjectSettings(DEFAULT_SERVER_SETTINGS, null).sources,
   };
@@ -66,4 +71,17 @@ it("still reports a machine signed in to another workspace", () => {
     server,
     server,
   ]);
+});
+
+it("does not offer the same ID where it is another account or an API key", () => {
+  const work = target("Work laptop", codex("codex", "work"));
+  const model = {
+    defaultModelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-luna" },
+  };
+  const shared = target("Server", codex("codex", "personal"), codex("codex_work", "work"));
+  expect(targetsLackingModel([work, shared], work, model, providersFor)).toEqual([]);
+  const other = target("Server", codex("codex", "personal"));
+  expect(targetsLackingModel([work, other], work, model, providersFor)).toEqual([other]);
+  const keyed = target("Server", codex("codex", null));
+  expect(targetsLackingModel([work, keyed], work, model, providersFor)).toEqual([keyed]);
 });

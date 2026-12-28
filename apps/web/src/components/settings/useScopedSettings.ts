@@ -37,7 +37,7 @@ import {
   type ScopedSettingsTarget,
   type SettingField,
 } from "./scopedSettings";
-import { targetsLackingModel } from "./useScopedModelAvailability";
+import { targetsLackingModel, useScopedModelProviders } from "./useScopedModelAvailability";
 
 const readSettings = (environmentId: EnvironmentId) =>
   readEnvironment(environmentId)?.serverConfig?.settings ?? null;
@@ -52,7 +52,7 @@ export function useScopedSettings<T = UnifiedSettings>(
 
 export function useScopedSettingsMixed(keys: readonly (keyof ServerSettings)[]): boolean {
   const { targets } = useSettingsScope();
-  return scopedSettingsAreMixed(targets, keys);
+  return scopedSettingsAreMixed(targets, keys, useScopedModelProviders(targets, keys));
 }
 
 export function useScopedSettingSource(keys: readonly (keyof ServerSettings)[]) {
