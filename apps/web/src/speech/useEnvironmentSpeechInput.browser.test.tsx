@@ -806,7 +806,16 @@ it("cancels a persistent recording immediately on owner switch when the stored d
   expect(mocks.transcribeCalls).toEqual([]);
 });
 
-it.each(["off screen", "save fails", "limit drops", "remounted", "remounted while saving"])(
+const rawRecordingCases = [
+  "off screen",
+  "save fails",
+  "limit drops",
+  "remount before stop",
+  "remount during read",
+  "remount during save",
+] as const;
+
+it.each(rawRecordingCases)(
   "finishes a raw recording for its original draft (%s)",
   async (where) => {
     setup({ destination: "env-a" });
@@ -814,6 +823,7 @@ it.each(["off screen", "save fails", "limit drops", "remounted", "remounted whil
     localStorage.setItem(key, "true");
     const target = DraftId.make("original");
     const needsRecovery = where === "save fails" || where === "limit drops";
+    const stored = where === "off screen" || where === "remount during save" || needsRecovery;
     const recovery: File[] = [];
     const store = useComposerDraftStore.getState();
     store.setPrompt(target, "Keep this");
@@ -847,24 +857,37 @@ it.each(["off screen", "save fails", "limit drops", "remounted", "remounted whil
       await act(() => mocks.voice.start());
       const read = Promise.withResolvers<Response>();
       using _fetch = stubGlobal("fetch", () => read.promise);
-      if (where === "off screen" || needsRecovery) {
+      if (stored) {
         await screen.rerender(view("other", 1));
         await page.getByRole("button", { name: "Stop voice input" }).click();
       } else {
-        if (where === "remounted") await screen.rerender(view("original", 2));
+        if (where === "remount before stop") await screen.rerender(view("original", 2));
         await act(() => {
           void mocks.voice.stop();
         });
-        if (where === "remounted while saving") await screen.rerender(view("original", 2));
+        if (where === "remount during read") await screen.rerender(view("original", 2));
       }
       const samples = Float32Array.of(0.5, -0.5);
+      const writeStarted = Promise.withResolvers<void>();
+      const originalPut = IDBObjectStore.prototype.put;
       using put = vi.spyOn(IDBObjectStore.prototype, "put");
       if (where === "save fails") {
         put.mockImplementationOnce(() => {
           throw new DOMException("Storage full", "QuotaExceededError");
         });
+      } else if (where === "remount during save") {
+        put.mockImplementationOnce(function (this: IDBObjectStore, ...args) {
+          const request = originalPut.apply(this, args);
+          writeStarted.resolve();
+          return request;
+        });
       }
       read.resolve(new Response(samples.buffer));
+      if (where === "remount during save") {
+        await writeStarted.promise;
+        expect(store.getComposerDraft(target)?.files).toHaveLength(0);
+        await screen.rerender(view("original", 2));
+      }
       if (needsRecovery) {
         await vi.waitFor(() => expect(recovery).toHaveLength(1));
         const file = recovery[0]!;
@@ -872,7 +895,7 @@ it.each(["off screen", "save fails", "limit drops", "remounted", "remounted whil
         expect(await readVoiceRecording({ name: file.name, sizeBytes: file.size })).toBeNull();
         expect(store.getComposerDraft(target)?.files).toHaveLength(0);
         expect(store.getComposerDraft(target)?.prompt).toBe("Keep this");
-      } else if (where === "off screen") {
+      } else if (stored) {
         await vi.waitFor(async () => {
           const draft = store.getComposerDraft(target)!;
           expect(draft.files).toHaveLength(1);
