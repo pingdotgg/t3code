@@ -75,7 +75,9 @@ private class ContextMenuHostView(context: Context) : NitroViewGroup(context) {
   private var downX = 0f
   private var downY = 0f
   private var longPressed = false
+  private var awaitingLongPress = false
   private val triggerLongPress = Runnable {
+    awaitingLongPress = false
     if (onLongPress?.invoke() == true) {
       longPressed = true
       val now = android.os.SystemClock.uptimeMillis()
@@ -89,6 +91,7 @@ private class ContextMenuHostView(context: Context) : NitroViewGroup(context) {
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         longPressed = false
+        awaitingLongPress = true
         downX = event.x
         downY = event.y
         handler.removeCallbacks(triggerLongPress)
@@ -96,11 +99,21 @@ private class ContextMenuHostView(context: Context) : NitroViewGroup(context) {
       }
       MotionEvent.ACTION_MOVE -> {
         if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) {
+          awaitingLongPress = false
           handler.removeCallbacks(triggerLongPress)
         }
       }
       MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
         handler.removeCallbacks(triggerLongPress)
+        // JavaScript shares the main thread, so a busy app can take the release before the timer.
+        if (
+          awaitingLongPress &&
+            event.actionMasked == MotionEvent.ACTION_UP &&
+            event.eventTime - event.downTime >= longPressTimeout
+        ) {
+          triggerLongPress.run()
+        }
+        awaitingLongPress = false
         if (longPressed) {
           longPressed = false
           return true

@@ -1,10 +1,12 @@
+import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
 import { msg } from "gt-i18n";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
@@ -19,6 +21,7 @@ import { VideoPlayerView } from "../../ui/VideoPlayerView.tsx";
 import {
   inferMediaMimeType,
   MediaMenu,
+  openElsewhereHint,
   saveMediaUrlToLibrary,
   shareMediaUrl,
   type UrlMediaInfo,
@@ -27,6 +30,10 @@ import {
 const SAVED_STATE_MS = 2_000;
 // Enough for a full-width inline frame at 3x.
 const POSTER_EDGE = 960;
+const LONE_VIDEO_MAX_HEIGHT = 360;
+const PLAY_BUTTON_SIZE = 48;
+/** Room for the name under the play button. */
+const NAMED_VIDEO_MIN_HEIGHT = 112;
 const ON_MEDIA = "#ffffff";
 const MEDIA_SCRIM = "rgba(0, 0, 0, 0.6)";
 
@@ -48,24 +55,26 @@ function posterLoader(url: string): ImageLoader {
 function VideoPoster(props: {
   readonly url: string;
   readonly name: string | undefined;
-  readonly onAspect: (aspect: number) => void;
+  /** The picture's size when the frame is larger than it. */
+  readonly picture: { readonly width: number; readonly height: number } | undefined;
+  readonly onSize: (width: number, height: number) => void;
   readonly onPlay: () => void;
 }) {
-  const { url, onAspect } = props;
+  const { url, onSize } = props;
   useEffect(() => {
     let live = true;
     posterLoader(url)
       .loadImage()
       .then(
         (frame) => {
-          if (live && frame.width > 0 && frame.height > 0) onAspect(frame.width / frame.height);
+          if (live && frame.width > 0 && frame.height > 0) onSize(frame.width, frame.height);
         },
         () => undefined,
       );
     return () => {
       live = false;
     };
-  }, [onAspect, url]);
+  }, [onSize, url]);
   return (
     <Pressable
       onPress={props.onPlay}
@@ -74,11 +83,20 @@ function VideoPoster(props: {
       <Image
         image={posterLoader(url)}
         resizeMode="contain"
-        layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+        layout={
+          props.picture === undefined
+            ? { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }
+            : { position: "absolute", ...props.picture }
+        }
       />
       <View
         isUserInteractionEnabled={false}
-        layout={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }}
+        layout={{
+          width: PLAY_BUTTON_SIZE,
+          height: PLAY_BUTTON_SIZE,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
         style={{ background: MEDIA_SCRIM, cornerRadius: 24 }}
       >
         <Icon name="play.fill" size={22} color={ON_MEDIA} />
@@ -241,6 +259,7 @@ function VideoActionBar(props: {
       {canSaveToLibrary ? (
         <Pressable
           onPress={handleShare}
+          accessibilityTitle={m(msg("Save or share video"))}
           layout={{
             width: 44,
             height: 44,
@@ -290,22 +309,41 @@ export function VideoPreviewScreen() {
   );
 }
 
-/** Native video player for workspace files, attachments, and inline markdown/forge videos. */
-export function VideoFilePreview(props: {
+interface VideoFilePreviewProps {
   readonly url: string | null;
   readonly inline?: boolean;
   readonly autoplay?: boolean;
   readonly media?: UrlMediaInfo;
   /** The inline frame's corners; apps/mobile rounds a sent video like its other media. */
   readonly cornerRadius?: number;
-}) {
+  /** A message's only video: the frame takes the video's own shape, up to this width. */
+  readonly loneMaxWidth?: number;
+}
+
+/** Native video player for workspace files, attachments, and inline markdown/forge videos. */
+export function VideoFilePreview(props: VideoFilePreviewProps) {
+  return props.inline ? <VideoFile {...props} /> : <OpenVideoFile {...props} />;
+}
+
+function OpenVideoFile(props: VideoFilePreviewProps) {
+  const file = useUnloadedAssetUrl(props.url);
+  return <VideoFile key={file.url} {...props} url={file.url} onLoaded={file.setLoaded} />;
+}
+
+function VideoFile(
+  props: VideoFilePreviewProps & { readonly onLoaded?: (loaded: boolean) => void },
+) {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right");
   const controlsBottom = useFloatingBottom(12);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [aspect, setAspect] = useState<number>(16 / 9);
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  const measured = useCallback((width: number, height: number) => {
+    // The poster measures first; the player's size must not move a frame that is already placed.
+    if (width > 0 && height > 0) setSize((current) => current ?? { width, height });
+  }, []);
   const [playing, setPlaying] = useState(props.autoplay ?? false);
   const radius = props.cornerRadius ?? 12;
 
@@ -325,7 +363,17 @@ export function VideoFilePreview(props: {
   }
 
   if (props.inline) {
-    const height = Math.round(Math.max(160, Math.min(360, 320 / Math.max(aspect, 0.5))));
+    const aspect = size === null ? 16 / 9 : size.width / size.height;
+    const lone =
+      props.loneMaxWidth !== undefined && size !== null
+        ? loneVideoFrame(size, {
+            maxWidth: props.loneMaxWidth,
+            maxHeight: LONE_VIDEO_MAX_HEIGHT,
+            minSide: PLAY_BUTTON_SIZE,
+          })
+        : null;
+    const height =
+      lone?.height ?? Math.round(Math.max(160, Math.min(360, 320 / Math.max(aspect, 0.5))));
     return (
       // Long press keeps Save, Share and Open in Safari reachable when playback fails too.
       <MaybeMediaMenu url={props.url} media={props.media}>
@@ -356,8 +404,16 @@ export function VideoFilePreview(props: {
             </View>
           ) : (
             <View
-              layout={{ width: "100%", height, overflow: "hidden" }}
-              style={{ background: "#000000", cornerRadius: radius }}
+              layout={{
+                width: lone?.width ?? "100%",
+                height,
+                alignSelf: "flex-end",
+                overflow: "hidden",
+              }}
+              style={{
+                background: lone !== null && !playing ? "transparent" : "#000000",
+                cornerRadius: radius,
+              }}
             >
               {playing ? (
                 <VideoPlayerView
@@ -366,18 +422,19 @@ export function VideoFilePreview(props: {
                   autoplay
                   showsControls
                   layout={{ flex: 1 }}
-                  onReady={(width, heightPx) => {
-                    if (width > 0 && heightPx > 0) setAspect(width / heightPx);
-                  }}
-                  onError={(message) =>
-                    setError(message || m(msg("Open it in Safari or share it to another app.")))
-                  }
+                  onReady={measured}
+                  onError={(message) => setError(message || openElsewhereHint(m))}
                 />
               ) : (
                 <VideoPoster
                   url={props.url}
-                  name={props.media?.name}
-                  onAspect={setAspect}
+                  name={
+                    lone !== null && lone.height < NAMED_VIDEO_MIN_HEIGHT
+                      ? undefined
+                      : props.media?.name
+                  }
+                  picture={lone?.picture}
+                  onSize={measured}
                   onPlay={() => setPlaying(true)}
                 />
               )}
@@ -420,12 +477,11 @@ export function VideoFilePreview(props: {
           autoplay={props.autoplay ?? false}
           showsControls
           layout={{ flex: 1 }}
-          onReady={(width, heightPx) => {
-            if (width > 0 && heightPx > 0) setAspect(width / heightPx);
+          onReady={() => props.onLoaded?.(true)}
+          onError={(message) => {
+            props.onLoaded?.(false);
+            setError(message || openElsewhereHint(m));
           }}
-          onError={(message) =>
-            setError(message || m(msg("Open it in Safari or share it to another app.")))
-          }
         />
       )}
       {props.media ? (

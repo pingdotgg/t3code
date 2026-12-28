@@ -1,10 +1,11 @@
-import type { ServerProviderModel } from "@t3tools/contracts";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { parseSemver } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest } from "effect/http";
-import { mapCodexModelCapabilities } from "./CodexProvider.ts";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import { applyConfiguredCodexReasoningEffort, mapCodexModelCapabilities } from "./CodexProvider.ts";
 
 const CHATGPT_MODELS_URL = "https://api.openai.com/v1/models";
 
@@ -91,11 +92,12 @@ export function stripAudioFromModelCatalog(raw: unknown): Record<string, unknown
 export const chatGptModels = Effect.fn("chatGptModels")(function* (
   accessToken: string,
   nativeModels: ReadonlyArray<ServerProviderModel>,
+  configuredEffort: string | undefined,
 ) {
   const catalog = yield* fetchChatGptCatalog(accessToken).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Catalog)),
   );
-  return catalog.models
+  const models = catalog.models
     .filter((model) => model.visibility === "list")
     .map((model): ServerProviderModel => {
       const native = nativeModels.find((candidate) => candidate.slug === model.slug);
@@ -125,4 +127,5 @@ export const chatGptModels = Effect.fn("chatGptModels")(function* (
         isCustom: false,
       };
     });
+  return applyConfiguredCodexReasoningEffort(models, configuredEffort);
 });
