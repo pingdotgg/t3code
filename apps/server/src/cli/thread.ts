@@ -1,6 +1,7 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
+  EnvironmentId,
   NonBlankString,
   NonNegativeInt,
   ProjectId,
@@ -228,7 +229,12 @@ const rpcErrorDetail = (error: { readonly code: number; readonly message: string
     : `The server refused the request: ${message}`;
 };
 
-const makeThreadTools = (session: McpToolSession, origin: string) => {
+const makeThreadTools = (
+  session: McpToolSession,
+  origin: string,
+  environment: Option.Option<EnvironmentId> = Option.none(),
+) => {
+  const target = Option.isSome(environment) ? { environmentId: environment.value } : {};
   const unexpected = (tool: string) =>
     new ThreadToolFailedError({
       tool,
@@ -243,7 +249,7 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
       S["Type"],
       ThreadServerUnreachableError | ThreadToolFailedError | ThreadToolMissingError
     > {
-      const raw = yield* session.call(tool, args).pipe(
+      const raw = yield* session.call(tool, { ...args, ...target }).pipe(
         Effect.mapError((cause) =>
           cause.rpcError === undefined
             ? new ThreadServerUnreachableError({ origin, cause })
@@ -282,6 +288,8 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     readonly baseDir: Option.Option<string>;
     readonly json: boolean;
     readonly clientLabel?: string;
+    /** A linked environment that every tool call acts in. */
+    readonly environment?: Option.Option<EnvironmentId>;
   },
   run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
 ) {
@@ -317,7 +325,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
       authorization: `Bearer ${issued.token}`,
       clientName: "t3-thread-cli",
     }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
-    return yield* run(makeThreadTools(session, origin));
+    return yield* run(makeThreadTools(session, origin, flags.environment));
   }).pipe(
     Effect.scoped,
     Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
@@ -434,10 +442,18 @@ const PROJECT_ID_PATTERN =
 export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   tools: ThreadTools,
   identifier: string,
+  environment: Option.Option<EnvironmentId> = Option.none(),
 ) {
   const projects = yield* listAllProjects(tools);
   const byId = projects.find((project) => project.id === identifier);
   if (byId !== undefined) return byId;
+  // A path names a folder on this machine, so it must never match a linked one's roots.
+  if (Option.isSome(environment)) {
+    const names = projects.map((project) => `${project.title} (${project.id})`);
+    return yield* new ThreadUsageError({
+      detail: `'${identifier}' is not a project id in environment ${environment.value}. Its projects: ${names.join(", ") || "none"}.`,
+    });
+  }
 
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -1092,7 +1108,16 @@ const readOutputSchema = Effect.fn("cli.thread.readOutputSchema")(function* (
 const messageArgument = Argument.String("message").pipe(
   Argument.withDescription("Message for the agent, or - to read it from stdin."),
 );
-const threadArgument = Argument.String("thread").pipe(Argument.withDescription("Thread id."));
+const threadArgument = Argument.String("thread").pipe(
+  Argument.withDescription("Thread id or link."),
+);
+const environmentFlag = Flag.String("environment").pipe(
+  Flag.withSchema(EnvironmentId),
+  Flag.withDescription(
+    "Linked environment to act in. `t3 environment list` shows ids. Projects then need an id, not a path.",
+  ),
+  Flag.optional,
+);
 
 const providerFlag = Flag.String("provider").pipe(
   Flag.withDescription("Provider instance id. Pass with --model."),
@@ -1114,6 +1139,31 @@ const decodeThreadId = (value: string) =>
     ),
   );
 
+const resolveThread = Effect.fn("cli.thread.resolveThread")(function* (flags: {
+  readonly thread: string;
+  readonly environment: Option.Option<EnvironmentId>;
+}) {
+  const { thread, environment } = flags;
+  if (!thread.includes("://")) return { threadId: yield* decodeThreadId(thread), environment };
+  // Loads the Markdown parser, which a plain id never needs.
+  const { parseThreadLinkHref } = yield* Effect.promise(
+    () => import("@t3tools/shared/threadLinks"),
+  );
+  const link = parseThreadLinkHref(thread.trim());
+  if (link === null) {
+    return yield* new ThreadUsageError({ detail: `'${thread}' is not a thread link.` });
+  }
+  const { threadId, environmentId } = link;
+  // A v1 link names no environment.
+  if (environmentId === null) return { threadId, environment };
+  if (Option.isSome(environment) && environment.value !== environmentId) {
+    return yield* new ThreadUsageError({
+      detail: `The link names environment ${environmentId}, not ${environment.value}.`,
+    });
+  }
+  return { threadId, environment: Option.some(environmentId) };
+});
+
 // Older servers refuse arguments they do not know, naming them in quotes.
 const refusesExcludeLocalSubagents = (error: { readonly _tag: string; readonly message: string }) =>
   error._tag === "ThreadToolFailedError" && error.message.includes('"excludeLocalSubagents"');
@@ -1125,6 +1175,7 @@ const threadListCommand = Command.make("list", {
     Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
     Flag.withDefault("."),
   ),
+  environment: environmentFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription("List a project's threads, newest first."),
@@ -1132,7 +1183,7 @@ const threadListCommand = Command.make("list", {
     withThreadTools(
       flags,
       Effect.fn("cli.thread.list")(function* (tools) {
-        const project = yield* resolveProject(tools, flags.project);
+        const project = yield* resolveProject(tools, flags.project, flags.environment);
         const threads: Array<OrchestratorMcpThreadListRow> = [];
         const listPage = (cursor: number, excludeLocalSubagents: boolean) =>
           tools.call(
@@ -1186,6 +1237,7 @@ const threadStartCommand = Command.make("start", {
     Argument.withDescription("Project id or a path inside the project, such as ."),
   ),
   message: messageArgument,
+  environment: environmentFlag,
   title: Flag.String("title").pipe(
     Flag.withDescription("Thread title. Defaults to the message's first line."),
     Flag.optional,
@@ -1234,7 +1286,7 @@ const threadStartCommand = Command.make("start", {
       yield* withThreadTools(
         flags,
         Effect.fn("cli.thread.start")(function* (tools) {
-          const project = yield* resolveProject(tools, flags.project);
+          const project = yield* resolveProject(tools, flags.project, flags.environment);
           const launched = yield* tools.call(
             "t3_thread_launch",
             {
@@ -1364,6 +1416,7 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
 const threadSendCommand = Command.make("send", {
   ...projectLocationFlags,
   thread: threadArgument,
+  environment: environmentFlag,
   message: messageArgument,
   fresh: Flag.Boolean("fresh").pipe(
     Flag.withDescription(
@@ -1380,11 +1433,11 @@ const threadSendCommand = Command.make("send", {
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
-      const threadId = yield* decodeThreadId(flags.thread);
+      const { threadId, environment } = yield* resolveThread(flags);
       const message = yield* readMessageArgument(flags.message);
       const output = yield* readOutputSchema(flags.outputSchema);
       yield* withThreadTools(
-        flags,
+        { ...flags, environment },
         Effect.fn("cli.thread.send")(function* (tools) {
           // Work already running when this is sent is not this message's to wait for.
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
@@ -1436,6 +1489,7 @@ const threadSendCommand = Command.make("send", {
 const threadShowCommand = Command.make("show", {
   ...projectLocationFlags,
   thread: threadArgument,
+  environment: environmentFlag,
   messages: Flag.Int("messages").pipe(
     Flag.withSchema(NonNegativeInt),
     Flag.withDescription("How many of the latest messages to print."),
@@ -1446,9 +1500,9 @@ const threadShowCommand = Command.make("show", {
   Command.withDescription("Show a thread's state and its latest messages."),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
-      const threadId = yield* decodeThreadId(flags.thread);
+      const { threadId, environment } = yield* resolveThread(flags);
       yield* withThreadTools(
-        flags,
+        { ...flags, environment },
         Effect.fn("cli.thread.show")(function* (tools) {
           const { thread, messages: latest } = yield* readLatestMessages(
             tools,
@@ -1510,6 +1564,7 @@ const ThreadConfigured = Schema.Struct({ sequence: NonNegativeInt });
 const threadConfigureCommand = Command.make("configure", {
   ...projectLocationFlags,
   thread: threadArgument,
+  environment: environmentFlag,
   provider: providerFlag,
   model: Flag.String("model").pipe(
     Flag.withDescription("Model slug. Pass with --provider."),
@@ -1523,10 +1578,10 @@ const threadConfigureCommand = Command.make("configure", {
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
-      const threadId = yield* decodeThreadId(flags.thread);
+      const { threadId, environment } = yield* resolveThread(flags);
       const modelSelection = yield* launchModelSelection(flags);
       yield* withThreadTools(
-        flags,
+        { ...flags, environment },
         Effect.fn("cli.thread.configure")(function* (tools) {
           if (modelSelection !== undefined) {
             yield* tools.call(
@@ -1565,6 +1620,7 @@ const makeSettlementCommand = (action: "settle" | "unsettle") =>
   Command.make(action, {
     ...projectLocationFlags,
     thread: threadArgument,
+    environment: environmentFlag,
     json: jsonFlag,
   }).pipe(
     Command.withDescription(
@@ -1574,9 +1630,9 @@ const makeSettlementCommand = (action: "settle" | "unsettle") =>
     ),
     Command.withHandler((flags) =>
       Effect.gen(function* () {
-        const threadId = yield* decodeThreadId(flags.thread);
+        const { threadId, environment } = yield* resolveThread(flags);
         yield* withThreadTools(
-          flags,
+          { ...flags, environment },
           Effect.fn("cli.thread.organize")(function* (tools) {
             yield* tools.call("t3_thread_organize", { threadId, action }, ThreadOrganized);
             yield* flags.json
