@@ -155,6 +155,17 @@ const reportProgress = Effect.fnUntraced(function* <A, E, R>(copy: Effect.Effect
   );
 });
 
+/** Cuts an old file that is still usable because an earlier start stopped after the rename. */
+const finishEarlierRewrite = Effect.fnUntraced(function* (dbPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const info = (path: string) => attempt(() => NodeFSP.stat(path, { bigint: true }));
+  const oldPath = oldPathOf(dbPath);
+  // Before the rename, both names are links to the one database, which must not be cut.
+  const replaced =
+    (yield* fs.exists(oldPath)) && (yield* info(oldPath)).ino !== (yield* info(dbPath)).ino;
+  yield* replaced ? reportProgress(cutOldFile(dbPath)) : removeLeftovers(dbPath);
+});
+
 /**
  * Replaces the database with a copy in a new file, which btrfs can mark No_COW while it is empty.
  * A failure before the rename leaves the original in place. After it, the old file stays locked
@@ -187,7 +198,7 @@ export const rewriteNoCopyOnWrite = Effect.fn("rewriteNoCopyOnWrite")(
     if (!(yield* Effect.promise(() => onBtrfs(directory))) || !(yield* fs.exists(dbPath))) return;
     // The trial's backup keeps the old blocks in use, and a rollback could not clone it back.
     if (yield* isUpdateTrial()) return;
-    yield* removeLeftovers(dbPath);
+    yield* finishEarlierRewrite(dbPath);
     if (!(yield* Effect.promise(() => isNoCopyOnWrite(dbPath)))) {
       // Renaming over a symlink would replace the link.
       if (!(yield* attempt(() => NodeFSP.lstat(dbPath))).isFile()) return;
