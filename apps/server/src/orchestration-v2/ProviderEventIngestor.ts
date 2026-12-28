@@ -100,17 +100,21 @@ function withPlanStepDurations(
   plan: TodoListPlan,
   previous: TodoListPlan | undefined,
   occurredAt: DateTime.Utc,
-  runStartedAt?: string,
+  runStartedAt: string | null,
 ): TodoListPlan {
   const occurredAtIso = DateTime.formatIso(occurredAt);
   const occurredAtMs = DateTime.toEpochMillis(occurredAt);
   // Provider step IDs may be positional. Only tasks that share a text are told apart by ID.
+  const previousById = new Map(previous?.steps.map((step) => [step.id, step]));
+  const previousByText = Map.groupBy(previous?.steps ?? [], (step) => step.text);
+  const stepsByText = Map.groupBy(plan.steps, (step) => step.text);
   const previousStep = (step: TodoListPlan["steps"][number]) => {
-    const sameText = ({ text }: typeof step) => text === step.text;
-    const isUnique = [plan, previous].every((list) => list?.steps.filter(sameText).length === 1);
-    const prior = previous?.steps.find((s) => sameText(s) && (isUnique || s.id === step.id));
+    const sameText = previousByText.get(step.text);
+    const isUnique = sameText?.length === 1 && stepsByText.get(step.text)?.length === 1;
+    const candidate = isUnique ? sameText[0] : previousById.get(step.id);
+    const prior = candidate?.text === step.text ? candidate : undefined;
     // A list can continue an earlier turn's; the time between the turns is not work.
-    return runStartedAt !== undefined &&
+    return runStartedAt !== null &&
       prior?.durationAnchorAt !== undefined &&
       prior.durationAnchorAt < runStartedAt
       ? { ...prior, durationAnchorAt: runStartedAt }
@@ -899,26 +903,31 @@ export const layer: Layer.Layer<
             case "plan.updated": {
               const occurredAt = yield* DateTime.now;
               const plan = input.event.plan;
-              const previous =
+              const last =
                 plan.kind === "todo_list"
-                  ? ((yield* projections.getPlan(plan.threadId, plan.id)) ??
-                    (yield* projections.getLastTaskList(plan.threadId)))
+                  ? yield* projections.getPreviousTaskList({
+                      threadId: plan.threadId,
+                      planId: plan.id,
+                      runId: input.runId,
+                    })
                   : undefined;
-              // Only a turn's first update can continue timers from an earlier turn.
-              const run =
-                previous?.kind === "todo_list" &&
-                input.runId !== undefined &&
-                previous.reportedByRunId !== input.runId
-                  ? yield* projections.getRun(plan.threadId, input.runId)
+              // An agent can keep several lists in one turn. A new list continues another one
+              // only when that one is from an earlier turn or was retired.
+              const previous =
+                last?.plan.kind === "todo_list" &&
+                (last.plan.id === plan.id ||
+                  last.plan.status === "superseded" ||
+                  last.plan.reportedByRunId !== input.runId)
+                  ? last.plan
                   : undefined;
               const payload =
                 plan.kind === "todo_list"
                   ? {
                       ...withPlanStepDurations(
                         plan,
-                        previous?.kind === "todo_list" ? previous : undefined,
+                        previous,
                         occurredAt,
-                        run?.startedAt ? DateTime.formatIso(run.startedAt) : undefined,
+                        last?.runStartedAt ?? null,
                       ),
                       ...(input.runId === undefined ? {} : { reportedByRunId: input.runId }),
                     }

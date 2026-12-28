@@ -1995,7 +1995,11 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
         }) {
           const nativeItemId = `todos:${input.callId}`;
           const now = yield* DateTime.now;
-          const planId = yield* resolvePlanId(input.context, nativeItemId);
+          // Every call rewrites the turn's one list, so its tasks keep their times.
+          const planId = yield* resolvePlanId(
+            input.context,
+            `todos:${input.context.providerTurnId}`,
+          );
           const ordinal = yield* resolveItemOrdinal(input.context, nativeItemId);
           const nodeId = idAllocator.derive.nodeFromProviderItem({
             driver: CursorAgentSdk.CURSOR_PROVIDER,

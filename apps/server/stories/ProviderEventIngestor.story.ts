@@ -121,6 +121,17 @@ describe("Spec: Provider Event Ingestion", () => {
         Story.advance("5 seconds"),
         tasks("list-3", [["Fix", "completed"]]),
         times("list-3", [["Fix", 10_000]]),
+
+        // A second list next to a live one times its own tasks; one that replaces it carries on.
+        tasks("list-3", [["Test", "running"]]),
+        Story.advance("60 seconds"),
+        tasks("list-4", [["Test", "running"]]),
+        Story.advance("10 seconds"),
+        tasks("list-4", [["Test", "completed"]]),
+        times("list-4", [["Test", 10_000]]),
+        Story.emit(Provider.supersedePlan(t1, "list-4")),
+        tasks("list-5", [["Test", "completed"]]),
+        times("list-5", [["Test", 10_000]]),
       );
     },
   );

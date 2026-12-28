@@ -1242,8 +1242,19 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     planId: PlanId,
   ) => Effect.Effect<OrchestrationV2PlanArtifact | undefined, ProjectionStoreV2Error>;
-  /** The newest task list of the runs that were not rewound, also when superseded. */
-  readonly getLastTaskList: (threadId: ThreadId) => ReturnType<ProjectionStoreV2Shape["getPlan"]>;
+  /**
+   * The stored list with this id, else the thread's newest one from a run that was not rewound.
+   * `runStartedAt` is set when another run reported that list last.
+   */
+  readonly getPreviousTaskList: (input: {
+    readonly threadId: ThreadId;
+    readonly planId: PlanId;
+    readonly runId: RunId | undefined;
+  }) => Effect.Effect<
+    | { readonly plan: OrchestrationV2PlanArtifact; readonly runStartedAt: string | null }
+    | undefined,
+    ProjectionStoreV2Error
+  >;
   readonly hasUnpairedRunInterruptRequest: (
     threadId: ThreadId,
     requestId: TurnItemId,
@@ -9488,14 +9499,35 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
-    const getLastTaskList: ProjectionStoreV2Shape["getLastTaskList"] = (threadId) =>
-      sql<PayloadRow>`SELECT plan.payload_json FROM orchestration_v2_projection_plans AS plan
-        CROSS JOIN orchestration_v2_projection_runs AS run USING (run_id)
-        WHERE plan.thread_id = ${threadId} AND plan.kind = 'todo_list'
-          AND run.status <> 'rolled_back' ORDER BY plan.rowid DESC LIMIT 1`.pipe(
-        Effect.flatMap(([row]) => (row ? decodePlanJson(row.payload_json) : Effect.undefined)),
-        Effect.mapError(controlReadError(threadId)),
-      );
+    // One statement: this runs on every task list update of a streaming turn.
+    const getPreviousTaskList: ProjectionStoreV2Shape["getPreviousTaskList"] = Effect.fn(
+      "ProjectionStore.getPreviousTaskList",
+    )(
+      function* ({ threadId, planId, runId }) {
+        const [row] = yield* sql<PayloadRow & { readonly run_started_at: string | null }>`
+        SELECT payload_json,
+          CASE WHEN json_extract(payload_json, '$.reportedByRunId') IS NOT ${runId ?? null} THEN (
+            SELECT json_extract(payload_json, '$.startedAt') FROM orchestration_v2_projection_runs
+            WHERE run_id = ${runId ?? null} AND thread_id = ${threadId}
+          ) END AS run_started_at
+        FROM orchestration_v2_projection_plans
+        WHERE rowid = COALESCE(
+          (SELECT rowid FROM orchestration_v2_projection_plans
+            WHERE plan_id = ${planId} AND thread_id = ${threadId}),
+          (SELECT plan.rowid FROM orchestration_v2_projection_plans AS plan
+            CROSS JOIN orchestration_v2_projection_runs AS run USING (run_id)
+            WHERE plan.thread_id = ${threadId} AND plan.kind = 'todo_list'
+              AND run.status <> 'rolled_back' ORDER BY plan.rowid DESC LIMIT 1)
+        )`;
+        return row === undefined
+          ? undefined
+          : {
+              plan: yield* decodePlanJson(row.payload_json),
+              runStartedAt: row.run_started_at,
+            };
+      },
+      (effect, { threadId }) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+    );
 
     const hasUnpairedRunInterruptRequest: ProjectionStoreV2Shape["hasUnpairedRunInterruptRequest"] =
       Effect.fn("ProjectionStore.hasUnpairedRunInterruptRequest")(
@@ -15446,7 +15478,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly),
       getRuntimeRequest: readOnReader(getRuntimeRequest),
       getPlan: readOnReader(getPlan),
-      getLastTaskList: readOnReader(getLastTaskList),
+      getPreviousTaskList: readOnReader(getPreviousTaskList),
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
