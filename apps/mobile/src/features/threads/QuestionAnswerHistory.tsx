@@ -7,6 +7,7 @@ import type { getQuestionAnswerHistory } from "@t3tools/client-runtime/work-log/
 import { AppText as Text } from "../../components/ui/AppText";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { useAttachmentImageState } from "../../lib/useAttachmentImageState";
+import { useAssetUrl } from "../../state/assets";
 
 function AnswerFile(props: {
   environmentId: EnvironmentId;
@@ -14,10 +15,8 @@ function AnswerFile(props: {
 }) {
   const resource = { _tag: "attachment", attachmentId: props.attachment.id } as const;
   const isImage = props.attachment.type === "image";
-  const { state, uri: imageUri } = useAttachmentImageState(props.environmentId, resource, {
-    diskCache: isImage,
-  });
-  const remoteUrl = state._tag === "Success" ? state.url : null;
+  const remoteUrl = useAssetUrl(props.environmentId, resource);
+  const { uri: imageUri } = useAttachmentImageState(props.environmentId, isImage ? resource : null);
   return (
     <Pressable
       accessibilityRole="link"

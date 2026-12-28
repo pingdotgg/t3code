@@ -112,7 +112,7 @@ export function createAssetImageCache<Loader extends DisposableImageLoader>(
     const known = imageByKey.get(key);
     // As by URL, what is not here yet, or is no image, is asked for again with its next URL.
     if (known !== undefined && (known.source.isImage || known.source.url === url)) {
-      if (url !== "") known.source.url = url;
+      known.source.url = url;
       return known;
     }
     const source = { url, loading: false, bytes: 0, isImage: false };
@@ -122,10 +122,7 @@ export function createAssetImageCache<Loader extends DisposableImageLoader>(
         const bytes = await backend.loadStored(
           environmentId,
           key,
-          () =>
-            source.url === ""
-              ? Promise.reject(new Error("Image is not cached offline"))
-              : backend.downloadImage(source.url),
+          () => backend.downloadImage(source.url),
           () => backend.isRegistered(environmentId),
         );
         source.bytes = bytes.byteLength + DECODED_BYTES;
@@ -197,5 +194,5 @@ export function createAssetImageCache<Loader extends DisposableImageLoader>(
     };
   }
 
-  return { clearEnvironment, getLoaded, getOrCreate, getOrCreateCached, resolve, hold };
+  return { clearEnvironment, getLoaded, resolve, hold };
 }

@@ -129,7 +129,6 @@ describe("offlineAssetImageCacheKey & createAssetImageCache", () => {
     const { cache, diskFiles, downloadImage } = setup();
     const resource: AssetResource = { _tag: "attachment", attachmentId: "preserve-url" };
     const signedUrl = "https://host.example/api/assets/preserve-url.png";
-    const cacheKey = assetImageCacheKey(envId, resource)!;
 
     const onlineEntry = cache.resolve({
       environmentId: envId,
@@ -141,7 +140,7 @@ describe("offlineAssetImageCacheKey & createAssetImageCache", () => {
     await onlineEntry!.loader.loadImage();
     expect(downloadImage).toHaveBeenCalledWith(signedUrl);
 
-    // Another view mounts offline and also tries getOrCreate(..., "") directly: URL stays intact.
+    // Another view mounts offline: URL stays intact.
     const offlineEntry = cache.resolve({
       environmentId: envId,
       resource,
@@ -149,7 +148,6 @@ describe("offlineAssetImageCacheKey & createAssetImageCache", () => {
       connectionPhase: "offline",
     });
     expect(offlineEntry).toBe(onlineEntry);
-    expect(cache.getOrCreate(envId, cacheKey, "")).toBe(onlineEntry);
     expect(onlineEntry!.source.url).toBe(signedUrl);
 
     // If re-invoked after disk eviction, the loader still has the real URL, never "".

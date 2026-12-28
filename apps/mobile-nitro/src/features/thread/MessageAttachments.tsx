@@ -9,7 +9,7 @@ import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
-import type { ImageLoader, View as NativeView } from "nitro-ui-renderer/hybrids";
+import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -96,33 +96,25 @@ export function AttachmentImage(props: {
   const serverDimensions = state._tag === "Success" ? state.imageDimensions : undefined;
   rememberImageDimensions(cacheKey, serverDimensions);
   const [measured, setMeasured] = useState<{ width: number; height: number } | undefined>();
-  const [failedLoader, setFailedLoader] = useState<ImageLoader | null>(null);
   const dimensions = serverDimensions ?? measured ?? cachedImageDimensions(cacheKey);
   const fit = props.fitWidth;
 
-  // Older servers send no dimensions; offline disk loaders also need to report a cache miss.
+  // Older servers send no dimensions; the decoded image gives them.
   useEffect(() => {
-    if (loader === null || (url !== null && (fit === undefined || dimensions !== undefined))) {
-      return;
-    }
+    if (fit === undefined || loader === null || dimensions !== undefined) return;
     let live = true;
     loader.loadImage().then(
       (loaded) => {
-        if (!live) return;
-        if (fit !== undefined && dimensions === undefined) {
-          const next = { width: loaded.width, height: loaded.height };
-          rememberImageDimensions(cacheKey, next);
-          setMeasured(next);
-        }
+        const next = { width: loaded.width, height: loaded.height };
+        rememberImageDimensions(cacheKey, next);
+        if (live) setMeasured(next);
       },
-      () => {
-        if (live) setFailedLoader(loader);
-      },
+      () => undefined,
     );
     return () => {
       live = false;
     };
-  }, [cacheKey, dimensions, fit, loader, url]);
+  }, [cacheKey, dimensions, fit, loader]);
 
   const layout =
     fit === undefined
@@ -131,7 +123,7 @@ export function AttachmentImage(props: {
         ? { width: Math.min(fit, 480), height: Math.round(Math.min(fit, 480) / 1.3) }
         : displaySize(fit, dimensions);
   const style = { background: props.background, cornerRadius: props.cornerRadius };
-  if (loader === null || failedLoader === loader) {
+  if (loader === null) {
     return (
       <View layout={{ ...layout, alignItems: "center", justifyContent: "center" }} style={style}>
         {state._tag === "Failure" ? null : <ActivityIndicator />}

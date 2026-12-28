@@ -88,7 +88,10 @@ export function useShownAssetUrl(
   const refused = isAssetUrlRefused(state, connectionPhase, waiting);
   const next = retainShownAssetUrl(shown, key, state, refused);
   if (next !== shown) setShown(next);
-  const liveState = state._tag === "Failure" && waiting ? ({ _tag: "Loading" } as const) : state;
+  const liveState =
+    state._tag === "Failure" && waiting && connectionPhase === "connected"
+      ? ({ _tag: "Loading" } as const)
+      : state;
   return { state: state._tag === "Success" ? state : (next?.state ?? liveState), refused };
 }
 
