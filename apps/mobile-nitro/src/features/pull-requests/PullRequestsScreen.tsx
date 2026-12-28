@@ -42,7 +42,7 @@ import { useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts"
 import type { DetailRoutes } from "../../routes.ts";
 import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentProjects } from "../../state/threads.ts";
+import { appReturningAtom, environmentProjects } from "../../state/threads.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
@@ -79,7 +79,6 @@ type Rows = {
   filters: Record<string, never>;
   pullRequest: {
     readonly entry: EnvironmentPullRequestListEntry;
-    readonly nowMs: number;
     readonly selected: boolean;
   };
   notice: { readonly message: string };
@@ -112,7 +111,6 @@ const PullRequestRow = memo(function PullRequestRow(props: Rows["pullRequest"]) 
     >
       <PullRequestListRow
         entry={entry}
-        nowMs={props.nowMs}
         selected={props.selected}
         onPress={() => selectPullRequestRowAction(navigation, entry, "open", splitRole)}
       />
@@ -124,8 +122,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   filters: () => true,
   pullRequest: (left, right) =>
     left.data.selected === right.data.selected &&
-    pullRequestListRowsAreEqual(left.data.entry, right.data.entry) &&
-    Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
+    pullRequestListRowsAreEqual(left.data.entry, right.data.entry),
   notice: (left, right) => left.data.message === right.data.message,
   message: (left, right) =>
     left.data.icon === right.data.icon &&
@@ -169,7 +166,7 @@ function MoreRow(props: Rows["more"]) {
 const renderers: ListRenderers<Rows> = {
   filters: () => <FiltersRow />,
   pullRequest: ({ item }) => (
-    <PullRequestRow entry={item.data.entry} nowMs={item.data.nowMs} selected={item.data.selected} />
+    <PullRequestRow entry={item.data.entry} selected={item.data.selected} />
   ),
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
   message: ({ item }) => (
@@ -327,6 +324,7 @@ export function PullRequestsScreen() {
 
   // Show cached entries immediately even before an environment finishes reconnecting; only show
   // offline or skeleton states when there are no cached entries to display.
+  const returning = useAtomValue(appReturningAtom);
   const emptyMessage = useMemo(
     () =>
       environments.length === 0
@@ -335,7 +333,8 @@ export function PullRequestsScreen() {
             title: m(msg("Connect an environment")),
             detail: m(msg("Add an environment in Settings to browse its pull requests.")),
           }
-        : list.waiting && listing === null
+        : listing === null &&
+            (list.waiting || (returning && serving.length > 0 && connectedIds.size === 0))
           ? null
           : serving.length === 0 || (listing === null && connectedIds.size === 0)
             ? {
@@ -364,11 +363,12 @@ export function PullRequestsScreen() {
       listing,
       m,
       query,
+      returning,
       serving.length,
     ],
   );
-  // The notices name the projects that refused the search, so an empty list is not "No results".
-  const searchFailed = query !== "" && connectedIds.size > 0 && (listing?.errors.length ?? 0) > 0;
+  // The notices name the projects that could not be read, so an empty list is not "no matches".
+  const readFailed = connectedIds.size > 0 && (listing?.errors.length ?? 0) > 0;
   const notices = useMemo(
     () =>
       pullRequestListNotices(
@@ -382,7 +382,6 @@ export function PullRequestsScreen() {
 
   // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
-    const nowMinuteMs = Math.floor(Date.now() / 60_000) * 60_000;
     const next: Array<ListItem<Rows>> = [
       { type: "filters" as const, key: "filters", data: {} },
       ...notices.map((message) => ({
@@ -393,7 +392,7 @@ export function PullRequestsScreen() {
       ...(entries.length === 0
         ? emptyMessage === null
           ? FORGE_LIST_SKELETON_ROWS
-          : searchFailed
+          : readFailed
             ? []
             : [{ type: "message" as const, key: "message", data: emptyMessage }]
         : entries.map((entry) => ({
@@ -401,7 +400,6 @@ export function PullRequestsScreen() {
             key: `${entry.environmentId}:${pullRequestListKey(entry)}`,
             data: {
               entry,
-              nowMs: nowMinuteMs,
               selected:
                 selectedPrKey === `${entry.environmentId}:${entry.repository}:${entry.number}`,
             },
@@ -441,7 +439,7 @@ export function PullRequestsScreen() {
     listing,
     notices,
     rows,
-    searchFailed,
+    readFailed,
     selectedPrKey,
   ]);
 
