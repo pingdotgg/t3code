@@ -1169,7 +1169,7 @@ function isBlankSettledReply(message: ChatMessage): boolean {
   );
 }
 
-/** A settled empty reply says nothing once its run has a real one. */
+/** A settled empty reply says nothing once its run has a real one or a PR watch's wake row. */
 function withoutSupersededBlankReplies(
   timelineEntries: ReadonlyArray<TimelineEntry>,
 ): ReadonlyArray<TimelineEntry> {
@@ -1185,6 +1185,13 @@ function withoutSupersededBlankReplies(
       !isBlank(entry)
     ) {
       answeredRunIds.add(entry.message.runId);
+    }
+    if (
+      entry.kind === "work" &&
+      entry.entry.runId != null &&
+      isMonitorWake(entry.entry.projectedItem?.item)
+    ) {
+      answeredRunIds.add(entry.entry.runId);
     }
   }
   const kept = timelineEntries.filter(
