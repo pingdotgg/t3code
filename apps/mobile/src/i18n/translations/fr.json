@@ -3824,6 +3824,7 @@
   "b4fec19564e34b1e": "Statut du fournisseur indisponible. Ouvrez les paramètres Gestion de versions et relancez l’analyse.",
   "0511908e0194c518": [["provider"], " n’est pas authentifié. Ouvrez les paramètres Gestion de versions pour savoir comment le configurer."],
   "34edf13e0fbde802": "Saisissez le chemin d’un projet.",
+  "49bebc42afdc9546": "Le nom de ce dossier se termine par un caractère d’espacement, que les chemins de projet ne peuvent pas conserver. Renommez le dossier, puis sélectionnez-le de nouveau.",
   "4959f93cc44b0b17": "Les chemins de style Windows ne sont pris en charge que dans les environnements Windows.",
   "f1d1686e9329c118": "Les chemins relatifs nécessitent un projet actif dans cet environnement.",
   "52e0f2acd8eefc92": "Image jointe",
