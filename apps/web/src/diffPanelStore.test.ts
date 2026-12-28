@@ -20,7 +20,6 @@ describe("diffPanelStore", () => {
     useDiffPanelStore.setState({
       byThreadKey: {},
       defaultScope: "branch",
-      revealRequestSequence: 0,
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
     });
@@ -79,7 +78,7 @@ describe("diffPanelStore", () => {
     });
   });
 
-  it("keeps reveal request IDs unique across scope switches and reload state", () => {
+  it("uses a fresh reveal identity across scope switches and reload state", () => {
     const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
     const other = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("other") };
     const store = useDiffPanelStore.getState();
@@ -92,13 +91,80 @@ describe("diffPanelStore", () => {
     store.selectTurn(ref, latestTurnId, "src/index.ts");
     const second = useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)];
     if (second?.kind !== "turn") throw new Error("Expected a turn selection");
-    expect(second.revealRequestId).toBeGreaterThan(first.revealRequestId);
+    expect(second.revealRequestId).not.toBe(first.revealRequestId);
+    expect(typeof second.revealRequestId).toBe("string");
 
-    useDiffPanelStore.setState({ revealRequestSequence: 100 });
     store.selectTurn(other, latestTurnId, "src/other.ts");
     const third = useDiffPanelStore.getState().byThreadKey[scopedThreadKey(other)];
     if (third?.kind !== "turn") throw new Error("Expected a turn selection");
-    expect(third.revealRequestId).toBe(101);
+    expect(third.revealRequestId).not.toBe(second.revealRequestId);
+  });
+
+  it("keeps legacy persisted reveal identities and allocates a new one", async () => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const { storage, name, version } = useDiffPanelStore.persist.getOptions();
+    await storage!.setItem(name!, {
+      version: version!,
+      state: {
+        byThreadKey: {
+          [scopedThreadKey(ref)]: {
+            kind: "turn",
+            turnId: previousTurnId,
+            filePath: "src/app.ts",
+            revealRequestId: 41,
+          },
+        },
+        defaultScope: "branch",
+        branchBaseRefByThreadKey: {},
+        gitRepositoryPathByThreadKey: {},
+      },
+    });
+
+    await useDiffPanelStore.persist.rehydrate();
+    const restored = useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)];
+    expect(restored).toMatchObject({
+      kind: "turn",
+      turnId: previousTurnId,
+      filePath: "src/app.ts",
+      revealRequestId: 41,
+    });
+    const store = useDiffPanelStore.getState();
+    store.selectGitScope(ref, "branch");
+    store.selectTurn(ref, latestTurnId, "src/index.ts");
+
+    const selection = useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)];
+    if (selection?.kind !== "turn") throw new Error("Expected a turn selection");
+    expect(selection.revealRequestId).not.toBe(
+      restored?.kind === "turn" ? restored.revealRequestId : null,
+    );
+  });
+
+  it("keeps reveal identities distinct when tabs select from the same baseline", async () => {
+    vi.stubGlobal("window", { localStorage: createMemoryStorage() });
+    const openTab = async () => {
+      vi.resetModules();
+      return (await import("./diffPanelStore")).useDiffPanelStore;
+    };
+    const environmentId = EnvironmentId.make("env");
+    const refA = { environmentId, threadId: ThreadId.make("thread-a") };
+    const refB = { environmentId, threadId: ThreadId.make("thread-b") };
+    try {
+      const first = await openTab();
+      const second = await openTab();
+      first.getState().selectTurn(refA, previousTurnId, "src/a.ts");
+      second.getState().selectTurn(refB, latestTurnId, "src/b.ts");
+
+      const combined = (await openTab()).getState().byThreadKey;
+      const firstSelection = combined[scopedThreadKey(refA)];
+      const secondSelection = combined[scopedThreadKey(refB)];
+      if (firstSelection?.kind !== "turn" || secondSelection?.kind !== "turn") {
+        throw new Error("Expected both tab selections to persist");
+      }
+      expect(firstSelection.revealRequestId).not.toBe(secondSelection.revealRequestId);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 
   it("refreshes a live tool-call target when its source item completes", () => {

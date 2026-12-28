@@ -676,7 +676,8 @@ it("reveals a linked file once, then keeps the panel state on remount", async ()
   const secondSelection =
     useDiffPanelStore.getState().byThreadKey[scopedThreadKey(context.threadRef)];
   if (secondSelection?.kind !== "turn") throw new Error("Expected a turn selection");
-  expect(secondSelection.revealRequestId).toBeGreaterThan(firstRevealRequestId);
+  expect(secondSelection.revealRequestId).not.toBe(firstRevealRequestId);
+  expect(typeof secondSelection.revealRequestId).toBe("string");
   await vi.waitFor(() => expect(state.scrollDiscards).toBe(2));
 });
 
