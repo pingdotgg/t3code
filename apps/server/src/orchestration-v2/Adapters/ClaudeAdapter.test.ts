@@ -3624,13 +3624,13 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     },
     {
       name: "segment-only",
-      version: "2.1.111",
-      resumesAtThinking: false,
+      version: "2.1.326",
+      resumesAtThinking: true,
       segmentOnly: true,
       prepareDeclines: false,
       sourceSegmentOnly: false,
-      shapeRejects: true,
-      tailCase: "thinking",
+      shapeRejects: false,
+      tailCase: "text",
     },
     {
       name: "source segment-only",
@@ -3659,28 +3659,18 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       segmentOnly: false,
       prepareDeclines: false,
       sourceSegmentOnly: false,
-      shapeRejects: true,
+      shapeRejects: false,
       tailCase: "missing-ids",
     },
     {
-      name: "current empty tail",
+      name: "current both preservation forms",
       version: "2.1.326",
       resumesAtThinking: true,
       segmentOnly: false,
       prepareDeclines: false,
       sourceSegmentOnly: false,
-      shapeRejects: true,
-      tailCase: "empty",
-    },
-    {
-      name: "current post-cut sibling",
-      version: "2.1.326",
-      resumesAtThinking: true,
-      segmentOnly: false,
-      prepareDeclines: false,
-      sourceSegmentOnly: false,
-      shapeRejects: true,
-      tailCase: "post-cut",
+      shapeRejects: false,
+      tailCase: "both-forms",
     },
     {
       name: "retained-only thinking reply",
@@ -3841,18 +3831,23 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
                       logicalParentUuid: uuid(100),
                       compactMetadata:
                         tailCase === "missing-ids"
-                          ? { preservedMessages: { uuids: ["missing-id"] } }
-                          : tailCase === "retained-only"
-                            ? { preservedMessages: { uuids: [retainedThinkingUuid] } }
-                            : segmentOnly
-                              ? {
-                                  preservedSegment: {
-                                    headUuid: uuid(1),
-                                    anchorUuid: uuid(2),
-                                    tailUuid: uuid(3),
-                                  },
-                                }
-                              : {},
+                          ? { preservedMessages: { allUuids: ["missing-id"] } }
+                          : tailCase === "both-forms"
+                            ? {
+                                preserved_messages: { uuids: [] },
+                                preservedSegment: null,
+                              }
+                            : tailCase === "retained-only"
+                              ? { preservedMessages: { uuids: [retainedThinkingUuid] } }
+                              : segmentOnly
+                                ? {
+                                    preservedSegment: {
+                                      headUuid: uuid(1),
+                                      anchorUuid: uuid(2),
+                                      tailUuid: uuid(3),
+                                    },
+                                  }
+                                : {},
                       sessionId: copyId,
                     },
                     {
@@ -3928,13 +3923,11 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
                 entry(
                   8,
                   "assistant",
-                  tailCase === "empty"
-                    ? []
-                    : tailCase === "post-cut"
-                      ? [{ type: "text", text: "A sibling after the cut." }]
-                      : [{ type: "thinking", thinking: "A thought after the prepared cut." }],
+                  tailCase === "text" || tailCase === "both-forms"
+                    ? [{ type: "text", text: "A normal tail answer." }]
+                    : [{ type: "thinking", thinking: "A thought after the prepared cut." }],
                   "end_turn",
-                  tailCase === "post-cut" ? "msg-cut" : "msg-thinking-tail",
+                  "msg-thinking-tail",
                 ),
               ];
         if (resumesAtThinking) {
