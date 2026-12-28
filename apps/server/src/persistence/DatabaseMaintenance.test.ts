@@ -14,6 +14,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
+import { replaceWithNoCopyOnWriteCopy } from "./noCopyOnWriteConversion.ts";
 import * as Sqlite from "./Sqlite.ts";
 
 it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
@@ -113,45 +114,50 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
       }),
     );
 
-    it.effect("refuses startup and offline repair without checkpointing an incompatible WAL", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
-        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-incompatible-" });
-        const dbPath = path.join(directory, "statev2.sqlite");
-        const paths = {
-          dbPath,
-          serverRuntimeStatePath: path.join(directory, "server-runtime.json"),
-        };
-        yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
-        const target = yield* maintenance.inspect(dbPath);
+    it.effect(
+      "refuses startup, file conversion and offline repair without checkpointing an incompatible WAL",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
+          const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-incompatible-" });
+          const dbPath = path.join(directory, "statev2.sqlite");
+          const paths = {
+            dbPath,
+            serverRuntimeStatePath: path.join(directory, "server-runtime.json"),
+          };
+          yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
+          const target = yield* maintenance.inspect(dbPath);
 
-        // Restore a crash snapshot with the new migration committed only in the WAL.
-        const main = yield* fs.readFile(dbPath);
-        const wal = yield* Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
+          // Restore a crash snapshot with the new migration committed only in the WAL.
+          const main = yield* fs.readFile(dbPath);
+          const wal = yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
             VALUES (${BUILD_MIGRATION_HEAD + 1}, 'FutureLayout')`;
-          return yield* fs.readFile(`${dbPath}-wal`);
-        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
-        yield* fs.writeFile(dbPath, main);
-        yield* fs.writeFile(`${dbPath}-wal`, wal);
+            return yield* fs.readFile(`${dbPath}-wal`);
+          }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+          yield* fs.writeFile(dbPath, main);
+          yield* fs.writeFile(`${dbPath}-wal`, wal);
 
-        yield* fs.writeFileString(path.join(directory, "reclaim-requested"), "0");
-        const startup = yield* DatabaseMaintenance.withReclaimOnExit(
-          paths,
-          Layer.launch(Sqlite.layerFromPath(dbPath)),
-        ).pipe(Effect.flip);
-        assert.equal(startup._tag, "MigrationError");
-        assert.isFalse(yield* fs.exists(DatabaseMaintenance.reclaimFailurePath(path, dbPath)));
+          yield* fs.writeFileString(path.join(directory, "reclaim-requested"), "0");
+          const startup = yield* DatabaseMaintenance.withReclaimOnExit(
+            paths,
+            Layer.launch(Sqlite.layerFromPath(dbPath)),
+          ).pipe(Effect.flip);
+          assert.equal(startup._tag, "MigrationError");
+          assert.isFalse(yield* fs.exists(DatabaseMaintenance.reclaimFailurePath(path, dbPath)));
 
-        const refused = yield* maintenance.compact(dbPath, target).pipe(Effect.flip);
-        assert.equal(refused._tag, "MigrationError");
-        assert.include(refused.message, "FutureLayout");
-        assert.deepEqual(yield* fs.readFile(dbPath), main);
-        assert.deepEqual(yield* fs.readFile(`${dbPath}-wal`), wal);
-      }),
+          const conversion = yield* replaceWithNoCopyOnWriteCopy(dbPath).pipe(Effect.flip);
+          assert.equal(conversion._tag, "MigrationError");
+
+          const refused = yield* maintenance.compact(dbPath, target).pipe(Effect.flip);
+          assert.equal(refused._tag, "MigrationError");
+          assert.include(refused.message, "FutureLayout");
+          assert.deepEqual(yield* fs.readFile(dbPath), main);
+          assert.deepEqual(yield* fs.readFile(`${dbPath}-wal`), wal);
+        }),
     );
 
     it.effect("runs a repair requested from Settings once and keeps its failure for Settings", () =>

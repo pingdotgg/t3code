@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import { isUpdateTrial } from "../cloud/serviceLauncherClient.ts";
 import { isNoCopyOnWrite, markNoCopyOnWrite, onBtrfs, setNoCopyOnWrite } from "../noCopyOnWrite.ts";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
+import { checkDatabaseFile } from "./Migrations.ts";
 
 class NoCopyOnWriteConversionError extends Schema.TaggedError<NoCopyOnWriteConversionError>()(
   "NoCopyOnWriteConversionError",
@@ -131,6 +132,9 @@ export const replaceWithNoCopyOnWriteCopy = Effect.fn("NoCopyOnWriteConversion.r
   const path = yield* Path.Path;
   const directory = path.dirname(dbPath);
   const copyPath = copyPathOf(dbPath);
+  // Read-only and first: the lock below checkpoints the WAL, which must not happen to a database
+  // from a newer build that this start then refuses to open.
+  yield* checkDatabaseFile(dbPath);
   yield* fs.remove(copyPath, { force: true });
   yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(copyPath, { force: true })));
   const info = yield* attempt("open", dbPath, () => NodeFSP.stat(dbPath));
