@@ -907,7 +907,7 @@ function DiagnosticsSettingsBody() {
         return;
       }
     }
-    // The server rejects a pid whose start time no longer matches, so a process that exited
+    // The server rejects a pid whose start time no longer matches, so a process that became stale
     // during confirmation is never signaled by mistake.
     if (!readEnvironmentScope(targetEnvironmentId, AuthEnvironmentMaintainScope)) {
       clearSignaling();
@@ -939,8 +939,8 @@ function DiagnosticsSettingsBody() {
       if (isStaleProcessSignalMessage(message)) {
         toastManager.add({
           type: "info",
-          title: gt`Process already exited`,
-          description: gt`The process is not a child of the T3 Server. It might already have exited.`,
+          title: gt`Process is no longer available for signaling`,
+          description: gt`The process is no longer a live descendant of the T3 Server and cannot be signaled.`,
         });
         return;
       }
