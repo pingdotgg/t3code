@@ -1113,9 +1113,18 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
           ? error.message
           : (parameterValidationMessage(error) ?? "Device screenshot failed.");
       }
-      return error._tag === "DeviceOperationError" && error.reason === "hub_rejected"
-        ? `${error.message} Call device_list to check the device state, and device_open if it needs to be reopened.`
-        : error.message;
+      if (error._tag !== "DeviceOperationError" || error.operation !== "screenshot") {
+        return error.message;
+      }
+      return [
+        error.message,
+        ...(error.reason === "hub_rejected"
+          ? [
+              "Call device_list to check the device state, and device_open if it needs to be reopened.",
+            ]
+          : []),
+        "If the device is still open, try once with the agent-device command device_open returned: screenshot <path> (after open <app>), then read the file. If that fails too, report both failures and stop.",
+      ].join(" ");
     },
   );
 });

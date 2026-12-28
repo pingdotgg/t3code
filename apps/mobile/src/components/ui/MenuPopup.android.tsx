@@ -66,6 +66,8 @@ export function MenuPopupItems(
   const muted = colors["--color-foreground-muted"];
   // A fixed native item height clips wrapped labels; a minimum lets each row grow.
   const itemModifiers = [width(props.menuWidth), defaultMinSize({ minHeight: menuItemHeight })];
+  // Compose does not redraw a mounted row when a slot is added, only when a slot's content changes.
+  const staysOpen = props.actions.some((action) => action.attributes?.keepsMenuPresented);
   return (
     <>
       {props.parent ? (
@@ -137,13 +139,15 @@ export function MenuPopupItems(
                 disabled={action.attributes?.disabled}
               />
             </DropdownMenuItem.TrailingIcon>
-          ) : action.state === "on" ? (
+          ) : action.state === "on" || staysOpen ? (
             <DropdownMenuItem.TrailingIcon>
-              <MenuIcon
-                name="checkmark"
-                onPress={() => props.onPress(action)}
-                disabled={action.attributes?.disabled}
-              />
+              {action.state === "on" ? (
+                <MenuIcon
+                  name="checkmark"
+                  onPress={() => props.onPress(action)}
+                  disabled={action.attributes?.disabled}
+                />
+              ) : null}
             </DropdownMenuItem.TrailingIcon>
           ) : null}
         </DropdownMenuItem>

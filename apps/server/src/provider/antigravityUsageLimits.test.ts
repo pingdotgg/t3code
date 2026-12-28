@@ -313,6 +313,37 @@ describe("Antigravity usage limits", () => {
 
     it.effect.each([
       {
+        name: "a managed account whose CLI directs the user to their administrator",
+        script: `printf '%s' ${shellQuote(
+          JSON.stringify({
+            status: "SUCCESS",
+            command: {
+              name: "usage",
+              data: {
+                groups: [
+                  {
+                    name: "Gemini Models",
+                    description: "Contact your administrator for usage details.",
+                    buckets: [],
+                  },
+                  { name: "Third-Party Models", buckets: [] },
+                ],
+              },
+            },
+          }),
+        )}`,
+        expected: { reason: "unsupported", message: expect.stringContaining("administrator") },
+        externalUsage: {
+          label: "Antigravity quota",
+          url: "https://docs.cloud.google.com/gemini-enterprise/client/team/admin/manage-antigravity",
+        },
+      },
+      {
+        name: "an unexplained empty quota response",
+        script: `echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}}'`,
+        expected: { reason: "probeFailed" },
+      },
+      {
         name: "a runtime older than 1.5.22",
         version: "1.5.21",
         script: "exit 9",
@@ -339,13 +370,14 @@ describe("Antigravity usage limits", () => {
         script: `echo '{"status":"SUCCESS","command":{"name":"usage","data":{}}}'`,
         expected: { reason: "probeFailed" },
       },
-    ])("reports $name as unavailable", ({ script, version, expected }) =>
+    ])("reports $name as unavailable", ({ script, version, expected, externalUsage }) =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const usage = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
         const limits = yield* usage.probe;
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toMatchObject(expected);
+        expect(limits.externalUsage).toEqual(externalUsage);
       }).pipe(Effect.scoped),
     );
 

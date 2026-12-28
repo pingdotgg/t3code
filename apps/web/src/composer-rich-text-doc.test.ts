@@ -5,6 +5,7 @@ import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { collapseExpandedComposerCursor, pastedPathQueryLength } from "./composer-logic";
 
 import {
@@ -19,6 +20,7 @@ import {
   ComposerItalicExtension,
   ComposerStrikeExtension,
   ComposerTaskItemExtension,
+  endsWithDividerOrClosedCodeBlock,
   flatToMarkdown,
   flatToPm,
   markdownToFlat,
@@ -265,6 +267,7 @@ describe("composer rich text document model", () => {
     "para\n- [ ] task\n\npara",
     '@"docs/My File.md" and $my-skill please',
     "snake_case stays literal",
+    "@@ -20,3 +20,3 @@\n function cn() {\n-  return a;\n+  return b;\n }",
     "**bold** then @README.md then *italic*",
   ])("round-trips %s through a real ProseMirror document", (value) => {
     expect(roundTrip(value).value).toBe(value);
@@ -399,6 +402,11 @@ describe("composer rich text document model", () => {
     });
   });
 
+  it("resumes Markdown list separation immediately after a unified diff hunk", () => {
+    const hunk = "@@ -1 +1 @@\n-  before\n+  after";
+    expect(roundTrip(hunk + "\n- item\nprose").value).toBe(hunk + "\n- item\n\nprose");
+  });
+
   describe("a paragraph after a list", () => {
     const skillLabelFor = (name: string) => ({ label: name, description: null });
     it.each([
@@ -432,6 +440,30 @@ describe("composer rich text document model", () => {
       expect(roundTrip(value).value).toBe(value);
     },
   );
+
+  it("keeps a rule when a chip is inserted on the empty line below it", () => {
+    const skillLabelFor = (name: string) => ({ label: name, description: null });
+    const doc = ProseMirrorNode.fromJSON(schema, buildDocJson("---", skillLabelFor));
+    const map = serializeEditorDoc(doc);
+    const caret = flatToMarkdown(map, pmToFlat(map, TextSelection.atEnd(doc).from));
+    const { prompt } = insertInlineContextReference(map.value, caret, {
+      kind: "image",
+      contextId: "image_1",
+      label: "shot.png",
+    });
+    const blocks = buildDocJson(prompt, skillLabelFor).content.map((node) => node.type);
+    expect(blocks).toEqual(["horizontalRule", "paragraph"]);
+  });
+
+  it.each([
+    ["a divider", "text\n---", true],
+    ["a closed code block", "```ts\nx\n```", true],
+    ["a deleted line in a diff", "@@ -1 +1 @@\n---", false],
+    ["an indented fence, which is code", "```ts\nx\n  ```", false],
+    ["an opening fence", "text\n```", false],
+  ])("knows whether text appended after %s needs a new line", (_ending, value, expected) => {
+    expect(endsWithDividerOrClosedCodeBlock(value)).toBe(expected);
+  });
 
   it.each([
     "# Heading",
