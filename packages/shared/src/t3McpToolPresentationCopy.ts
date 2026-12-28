@@ -78,7 +78,6 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Close a device", msg("Close a device")],
   ["Run a scheduled task", msg("Run a scheduled task")],
   ["Manage queued messages", msg("Manage queued messages")],
-  ["Continue a thread in the project folder", msg("Continue a thread in the project folder")],
   ["Handle pending questions", msg("Handle pending questions")],
   ["List queued messages", msg("List queued messages")],
   ["Read a queued message", msg("Read a queued message")],
