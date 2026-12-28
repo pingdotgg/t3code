@@ -13,10 +13,11 @@ import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useState, type ReactNode } from "react";
-import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
+import { HorizontalChipList } from "../../ui/HorizontalChipList.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -104,25 +105,17 @@ export function ThreadWorkflowGroup(props: {
       />
 
       {rail.length > 0 ? (
-        <ScrollView layout={{ flex: undefined, flexDirection: "row", height: 42 }}>
-          <ScrollViewContent
-            layout={{
-              flexDirection: "row",
-              gap: 8,
-              paddingLeft: TREE_TEXT_INSET,
-              paddingRight: 16,
-              paddingBottom: 12,
-            }}
-          >
-            {rail.map((item) => {
-              const count =
-                item.tone === "working" || item.tone === "failed"
-                  ? `${item.completedCount}/${item.members.length}`
-                  : null;
-              const isSelected = item.key === selected;
-              return (
+        <HorizontalChipList
+          items={rail.map((item) => {
+            const count =
+              item.tone === "working" || item.tone === "failed"
+                ? `${item.completedCount}/${item.members.length}`
+                : null;
+            const isSelected = item.key === selected;
+            return {
+              key: item.key,
+              node: (
                 <Pressable
-                  key={item.key}
                   onPress={() => setSelected(nextWorkflowSelection(rail, selected, item.key))}
                   layout={{
                     height: 30,
@@ -154,10 +147,14 @@ export function ThreadWorkflowGroup(props: {
                     {count ? `${count} ${item.title}` : item.title}
                   </Text>
                 </Pressable>
-              );
-            })}
-          </ScrollViewContent>
-        </ScrollView>
+              ),
+            };
+          })}
+          gap={8}
+          estimatedItemSize={110}
+          contentPadding={{ left: TREE_TEXT_INSET, right: 16 }}
+          layout={{ height: 30, marginBottom: 12 }}
+        />
       ) : null}
 
       {open === undefined ? null : open.members.length === 0 ? (

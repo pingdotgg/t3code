@@ -3,7 +3,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { msg } from "gt-i18n";
-import { Image, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
+import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -15,6 +15,7 @@ import {
   useAttachmentUploadStatus,
 } from "../../state/composerAttachments.ts";
 import { useAssetImageLoader } from "../../ui/assetImages.ts";
+import { HorizontalChipList } from "../../ui/HorizontalChipList.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -351,11 +352,12 @@ export function AttachmentStrip(props: {
   )
     ? VOICE_HEIGHT
     : TILE;
-  return (
-    <ScrollView layout={{ flex: undefined, flexDirection: "row", height }}>
-      <ScrollViewContent layout={{ flexDirection: "row", gap: 10 }}>
-        {props.queued.map((attachment) => (
-          <View key={attachment.id} layout={tileLayout(attachment)}>
+  const items = [
+    ...props.queued.map((attachment) => ({
+      key: `queued:${attachment.id}`,
+      node: (
+        <View layout={{ height }}>
+          <View layout={tileLayout(attachment)}>
             <Pressable onPress={() => props.onPreviewQueued(attachment)}>
               <QueuedTile environmentId={props.environmentId} attachment={attachment} />
             </Pressable>
@@ -366,9 +368,14 @@ export function AttachmentStrip(props: {
               />
             ) : null}
           </View>
-        ))}
-        {props.attachments.map((attachment) => (
-          <View key={attachment.id} layout={tileLayout(attachment)}>
+        </View>
+      ),
+    })),
+    ...props.attachments.map((attachment) => ({
+      key: `draft:${attachment.id}`,
+      node: (
+        <View layout={{ height }}>
+          <View layout={tileLayout(attachment)}>
             <Pressable onPress={() => props.onPreview(attachment.id)}>
               <DraftTile environmentId={props.environmentId} attachment={attachment} />
             </Pressable>
@@ -377,10 +384,11 @@ export function AttachmentStrip(props: {
               <RemoveButton name={attachment.name} onPress={() => props.onRemove(attachment.id)} />
             ) : null}
           </View>
-        ))}
-      </ScrollViewContent>
-    </ScrollView>
-  );
+        </View>
+      ),
+    })),
+  ];
+  return <HorizontalChipList items={items} gap={10} estimatedItemSize={TILE} layout={{ height }} />;
 }
 
 const COMPACT_TILE = 30;
