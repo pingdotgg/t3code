@@ -197,13 +197,15 @@ it.live.each([
         }).pipe(
           Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make(() =>
+            ChildProcessSpawner.make((command) =>
               hostSpawner.spawn(
                 ChildProcess.make(process.execPath, [
                   "-e",
-                  rejectCatalog
-                    ? "console.error('failed to parse model_catalog_json');process.exit(1)"
-                    : "",
+                  command._tag === "StandardCommand" && command.args.includes("--bundled")
+                    ? `console.log('{"models":[{"slug":"bundled","input_modalities":["text","audio"]}]}')`
+                    : rejectCatalog
+                      ? "process.exit(1)"
+                      : "",
                 ]),
               ),
             ),
@@ -297,9 +299,10 @@ it.live.each([
             );
             assert.equal((yield* runtime.resolve).revision, effective.revision);
             const catalogFlag = args.find((arg) => arg.startsWith("model_catalog_json="))!;
+            const catalogPath = JSON.parse(catalogFlag.slice("model_catalog_json=".length));
             // A recent catalog is reused without another request.
             assert.equal(catalogRequests, 1);
-            yield* fs.utimes(JSON.parse(catalogFlag.slice("model_catalog_json=".length)), 0, 0);
+            yield* fs.utimes(catalogPath, 0, 0);
             failCatalog = true;
             const fallback = yield* runtime.resolve;
             failCatalog = false;
@@ -310,13 +313,24 @@ it.live.each([
             // It is not retried on the next session open.
             yield* runtime.resolve;
             assert.equal(catalogRequests, 2);
-            yield* fs.utimes(JSON.parse(catalogFlag.slice("model_catalog_json=".length)), 0, 0);
+            yield* fs.utimes(catalogPath, 0, 0);
             rejectCatalog = true;
             const rejected = yield* runtime.resolve;
             rejectCatalog = false;
             assert.equal(catalogRequests, 3);
             // A catalog Codex cannot load never replaces the last usable one (version 2 below).
             assert.include(codexAppServerArgs(rejected.config.launchArgs), catalogFlag);
+            const lastUsable = yield* fs.readFileString(catalogPath);
+            yield* fs.remove(catalogPath);
+            failCatalog = true;
+            const bundled = yield* runtime.resolve;
+            failCatalog = false;
+            // With no catalog yet, a failed fetch starts from the one built into Codex, without audio.
+            assert.include(codexAppServerArgs(bundled.config.launchArgs), catalogFlag);
+            assert.deepEqual(JSON.parse(yield* fs.readFileString(catalogPath)), {
+              models: [{ slug: "bundled", input_modalities: ["text"] }],
+            });
+            yield* fs.writeFileString(catalogPath, lastUsable);
             const replaced = yield* encodeJson({ ...saved, subject: "replacement-user" });
             yield* store.set(new TextEncoder().encode(replaced));
             const refused = yield* runHelper;

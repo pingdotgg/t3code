@@ -33,6 +33,7 @@ export interface CodexEffectiveRuntime {
 }
 const decodeSettings = Schema.decodeSync(CodexSettings);
 const encodeCatalogJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeCatalogJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 const MODEL_CATALOG_MAX_AGE_MS = 5 * 60_000;
 const MODEL_CATALOG_CHECK_TIMEOUT_MS = 10_000;
 const modelCatalogOverride = (catalogPath: string) =>
@@ -88,14 +89,13 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
     options.config,
   );
   const homePath = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
-  // Codex refuses to start on a static catalog it cannot parse, so it vets each new one first.
-  const checkCatalog = Effect.fn("CodexManagedRuntime.checkCatalog")(
-    function* (executablePath: string, environment: NodeJS.ProcessEnv, catalogPath: string) {
-      const resolved = yield* resolveSpawnCommand(
-        executablePath,
-        ["-c", modelCatalogOverride(catalogPath), "features", "list"],
-        { env: environment },
-      );
+  const runCodex = Effect.fn("CodexManagedRuntime.runCodex")(
+    function* (
+      executablePath: string,
+      environment: NodeJS.ProcessEnv,
+      args: ReadonlyArray<string>,
+    ) {
+      const resolved = yield* resolveSpawnCommand(executablePath, args, { env: environment });
       const child = yield* spawner.spawn(
         ChildProcess.make(resolved.command, resolved.args, {
           env: environment,
@@ -105,24 +105,22 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
           forceKillAfter: "1 second",
         }),
       );
-      const [, stderr, exitCode] = yield* Effect.all(
+      const [stdout, , exitCode] = yield* Effect.all(
         [
-          child.stdout.pipe(Stream.runDrain),
-          child.stderr.pipe(Stream.decodeText(), Stream.mkString),
+          child.stdout.pipe(Stream.decodeText(), Stream.mkString),
+          child.stderr.pipe(Stream.runDrain),
           child.exitCode,
         ],
         { concurrency: "unbounded" },
       );
-      return Number(exitCode) !== 0 && stderr.includes("model_catalog_json")
-        ? ("rejected" as const)
-        : ("accepted" as const);
+      return Number(exitCode) === 0 ? Option.some(stdout) : Option.none<string>();
     },
     Effect.scoped,
     (effect) =>
       effect.pipe(
         Effect.timeoutOption(MODEL_CATALOG_CHECK_TIMEOUT_MS),
-        Effect.map(Option.getOrElse(() => "unknown" as const)),
-        Effect.orElseSucceed(() => "unknown" as const),
+        Effect.map(Option.flatten),
+        Effect.orElseSucceed(() => Option.none<string>()),
       ),
   );
   const prepareModelCatalog = Effect.fn("CodexManagedRuntime.prepareModelCatalog")(
@@ -161,11 +159,14 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
         );
         const candidatePath = path.join(candidateDirectory, "catalog.json");
         yield* fs.writeFileString(candidatePath, contents);
-        const verdict = yield* checkCatalog(executable.executablePath, environment, candidatePath);
-        // A check that could not finish never replaces a catalog Codex already loaded.
-        if (verdict === "rejected" || (verdict === "unknown" && checkedAt !== undefined)) {
-          return false;
-        }
+        // Codex refuses to start on a static catalog it cannot parse, so it loads each new one first.
+        const loaded = yield* runCodex(executable.executablePath, environment, [
+          "-c",
+          modelCatalogOverride(candidatePath),
+          "features",
+          "list",
+        ]);
+        if (Option.isNone(loaded)) return false;
         yield* writeFileStringAtomically({ filePath: catalogPath, contents });
         return true;
       }, Effect.scoped);
@@ -180,9 +181,25 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
         Effect.orElseSucceed(() => false),
       );
       if (refreshed) return catalogPath;
-      // Without a catalog Codex fetches its own, which brings audio back; reuse the last one.
+      // Without a catalog Codex fetches its own, which brings audio back. Keep the last one, or
+      // start from the one built into this Codex.
       if (!(yield* fs.exists(catalogPath).pipe(Effect.orElseSucceed(() => false)))) {
-        return undefined;
+        const bundled = yield* runCodex(executable.executablePath, environment, [
+          "debug",
+          "models",
+          "--bundled",
+        ]);
+        return yield* Effect.fromOption(bundled).pipe(
+          Effect.flatMap(decodeCatalogJson),
+          Effect.map(stripAudioFromModelCatalog),
+          Effect.flatMap(Effect.fromNullishOr),
+          Effect.flatMap(encodeCatalogJson),
+          Effect.flatMap((contents) =>
+            writeFileStringAtomically({ filePath: catalogPath, contents }),
+          ),
+          Effect.as(catalogPath),
+          Effect.orElseSucceed(() => undefined),
+        );
       }
       const retriedAt = (yield* Clock.currentTimeMillis) / 1000;
       yield* fs.utimes(catalogPath, retriedAt, retriedAt).pipe(Effect.ignore);
