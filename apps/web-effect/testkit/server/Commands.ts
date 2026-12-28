@@ -63,6 +63,8 @@ export interface CommandsOptions {
     command: OrchestrationV2Command,
     attempt: number,
   ) => "request" | "reply" | undefined;
+  /** Whether the server applies a command but its reply is still on its way when the story ends. */
+  readonly lateReply?: (command: OrchestrationV2Command) => boolean;
 }
 
 /**
@@ -264,10 +266,10 @@ export const install = (
       ]);
     }
     const text = guestSend === undefined ? command.text : guestSend.success.text;
+    const itemOrdinal = Math.max(-1, ...projection.turnItems.map((item) => item.ordinal)) + 1;
     const queued = projection.runs.some(isActivityRunForShell);
     const ordinal = nextRunOrdinal(projection.runs);
     const runId = RunId.make(`${command.threadId}-run-${ordinal}`);
-    const itemOrdinal = Math.max(-1, ...projection.turnItems.map((item) => item.ordinal)) + 1;
     const run = Timeline.run(
       command.threadId,
       runId,
@@ -594,7 +596,11 @@ export const install = (
       return drop;
     }
     const answered = (at: number) =>
-      dropped === "reply" ? drop : Effect.succeed({ sequence: at });
+      dropped === "reply"
+        ? drop
+        : options.lateReply?.(command) === true
+          ? Effect.never
+          : Effect.succeed({ sequence: at });
     const receipt = receipts.get(command.commandId);
     if (receipt !== undefined) return answered(receipt);
     return (options.decide?.(command) ?? Effect.void).pipe(

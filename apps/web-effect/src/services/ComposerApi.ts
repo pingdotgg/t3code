@@ -1588,16 +1588,24 @@ const make = Effect.gen(function* () {
     const commandId = turn?.commandId ?? (yield* nextCommandId);
     const messageId = turn?.messageId ?? (yield* nextMessageId);
     const environmentId = yield* rpc.environmentId;
-    // The host can finish a message's run before its dispatch reply arrives. An ended run proves
-    // the host took the message, so the send settles instead of holding the composer and queue.
-    const runEnded = Option.match(threads, {
+    const queued = input.dispatchMode === "queue" || input.compactFirst;
+    // The host can finish a message's run, or queue it, before its dispatch reply arrives. Either
+    // proves the host took the message, so the send settles instead of holding the composer and
+    // queue. Auto and Steer can restart a turn, so only a queued run confirms them.
+    const hostTookIt = Option.match(threads, {
       onNone: () => Effect.never,
       onSome: (environmentThreads) =>
         environmentThreads.changes({ environmentId, threadId: input.threadId }).pipe(
           Stream.filter((state) =>
             Option.exists(state.data, (thread) =>
               thread.runs.some(
-                (run) => run.userMessageId === messageId && run.completedAt !== null,
+                (run) =>
+                  run.userMessageId === messageId &&
+                  (run.completedAt !== null ||
+                    ((queued || run.status === "queued") &&
+                      thread.messages.some(
+                        (message) => message.id === messageId && message.runId === run.id,
+                      ))),
               ),
             ),
           ),
@@ -1627,15 +1635,12 @@ const make = Effect.gen(function* () {
       ...(input.freshContext ? { freshContext: true } : {}),
       ...(input.dispatchMode === "steer" ? { deliveryIntent: "steer" as const } : {}),
       // After a compaction the message waits for it instead of steering it.
-      dispatchMode:
-        input.dispatchMode === "queue" || input.compactFirst
-          ? { type: "queue_after_active" }
-          : { type: "start_immediately" },
+      dispatchMode: queued ? { type: "queue_after_active" } : { type: "start_immediately" },
     }).pipe(
       Effect.onError((cause) => turn?.failed(cause) ?? Effect.void),
       Effect.mapError((cause) => new ComposerRequestError({ operation: "sendPrompt", cause })),
     );
-    yield* Effect.raceFirst(dispatched, runEnded);
+    yield* Effect.raceFirst(dispatched, hostTookIt);
     yield* uploads.claim(input.attachments.map((attachment) => attachment.id));
     yield* recordPromptSent(environmentId);
   });
