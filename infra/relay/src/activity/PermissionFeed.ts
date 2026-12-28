@@ -23,7 +23,7 @@ export const deliverRound = Effect.gen(function* () {
       ({ userId, copy }) =>
         objects.applyCopy({ userId, copy }).pipe(
           Effect.timeout("3 seconds"),
-          Effect.flatMap((generation) => outbox.markDelivered({ userId, generation })),
+          Effect.flatMap(({ generation }) => outbox.markDelivered({ userId, generation })),
           Effect.as(1),
           Effect.catchCause((cause) =>
             Effect.logWarning("Could not update an account's activity object", { cause }).pipe(

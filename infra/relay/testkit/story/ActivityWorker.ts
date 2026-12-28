@@ -74,7 +74,7 @@ export const makeFakeActivityWorker = Effect.gen(function* () {
             claim: (digest, claim) => tokenOwners.run(digest, PushTokenOwnerStore.claim(claim)),
           });
           if (refused > 0) refusedTokens.push({ userId, refused });
-          return generation;
+          return { generation };
         }),
       ),
     observePublish: ({ userId, observation }) =>

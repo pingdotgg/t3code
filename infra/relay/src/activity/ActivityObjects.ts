@@ -2,7 +2,7 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import type { AccountCopy, Watermark } from "./accountCopy.ts";
+import type { AccountCopy, AppliedCopy, Watermark } from "./accountCopy.ts";
 import type { PublishComparison, PublishObservation } from "./shadowPublish.ts";
 
 export class ActivityObjectError extends Schema.TaggedError<ActivityObjectError>()(
@@ -21,11 +21,10 @@ export class ActivityObjectError extends Schema.TaggedError<ActivityObjectError>
 export class ActivityObjects extends Context.Service<
   ActivityObjects,
   {
-    /** Returns the generation the account's object holds afterwards. */
     readonly applyCopy: (input: {
       readonly userId: string;
       readonly copy: AccountCopy;
-    }) => Effect.Effect<number, ActivityObjectError>;
+    }) => Effect.Effect<AppliedCopy, ActivityObjectError>;
     readonly observePublish: (input: {
       readonly userId: string;
       readonly observation: PublishObservation;

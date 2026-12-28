@@ -4,7 +4,7 @@ import type * as Alchemy from "alchemy";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 
-import type { AccountCopy } from "./accountCopy.ts";
+import type { AccountCopy, AppliedCopy } from "./accountCopy.ts";
 import * as ActivityAccountStore from "./ActivityAccountStore.ts";
 import * as PushTokenOwnerObject from "./PushTokenOwnerObject.ts";
 import {
@@ -22,8 +22,7 @@ type Call<A> = Effect.Effect<A, never, Alchemy.RuntimeContext>;
 export class ActivityAccountObject extends Cloudflare.DurableObject<
   ActivityAccountObject,
   {
-    /** Returns the generation held afterwards. */
-    readonly applyCopy: (userId: string, copy: AccountCopy) => Call<number>;
+    readonly applyCopy: (userId: string, copy: AccountCopy) => Call<AppliedCopy>;
     readonly observePublish: (observation: PublishObservation) => Call<PublishComparison>;
   }
 >()("ActivityAccountObject") {}
@@ -56,7 +55,7 @@ export const layer = ActivityAccountObject.make(
             claim: (digest, claim) => owners.getByName(digest).claim(claim),
           });
           if (copy.state !== null) yield* schedulePrune;
-          return generation;
+          return { generation };
         }),
         observePublish: Effect.fn("relay.activity_account.observe_publish")(function* (
           observation: PublishObservation,
