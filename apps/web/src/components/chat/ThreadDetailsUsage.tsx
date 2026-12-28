@@ -20,6 +20,7 @@ import {
   formatDuration,
   formatStaleLimitsNotice,
   limitsNotice,
+  poolStaleLimitsNotices,
 } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import * as Arr from "effect/Array";
@@ -118,18 +119,31 @@ export function ThreadDetailsUsage({
   const notice = limits && limitsNotice(limits, m);
   const windows =
     resolved?.kind === "pool" ? resolved.windows : notice ? [] : (limits?.windows ?? []);
-  const shownLimits =
+  const instanceStaleNotice = limits ? formatStaleLimitsNotice(limits, now, m) : null;
+  const staleNotices =
     resolved?.kind === "pool"
-      ? resolved.windows.flatMap((window) => window.members.map(({ account }) => account.limits))
-      : limits
-        ? [limits]
+      ? poolStaleLimitsNotices(
+          {
+            accounts: Arr.dedupeWith(
+              resolved.windows.flatMap((window) => window.members.map(({ account }) => account)),
+              (left, right) => left.key === right.key,
+            ),
+          },
+          now,
+          (account) =>
+            account.displayName ??
+            (account.email ? accountInitials(account.email) : String(account.driver)),
+          m,
+        )
+      : instanceStaleNotice
+        ? [
+            {
+              key: "instance",
+              text: instanceStaleNotice,
+              failed: limits?.lastRefreshFailedAt !== undefined,
+            },
+          ]
         : [];
-  const staleNotices = new Map(
-    shownLimits.flatMap((entry) => {
-      const text = formatStaleLimitsNotice(entry, now, m);
-      return text === null ? [] : [[text, entry.lastRefreshFailedAt !== undefined] as const];
-    }),
-  );
   const rows = [
     ...windows.map((window) => ({
       key: `${window.kind}:${window.id}`,
@@ -304,9 +318,9 @@ export function ThreadDetailsUsage({
                     ));
                   })}
                   {accountLabel === undefined
-                    ? [...staleNotices].map(([text, failed]) => (
+                    ? staleNotices.map(({ key, text, failed }) => (
                         <p
-                          key={text}
+                          key={key}
                           className={cn(
                             "w-full text-2xs",
                             failed ? "text-warning-foreground" : "text-muted-foreground",

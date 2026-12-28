@@ -228,7 +228,13 @@ export function UsagePage() {
     shown,
     isPartial,
     refresh,
-  } = useUsage(window, selectedEnvironmentIds, hiddenProviders, !showingLimits || accessPending);
+  } = useUsage(
+    window,
+    selectedEnvironmentIds,
+    hiddenProviders,
+    // Model prices suggests the models that usage names, and it opens from Limits too.
+    !showingLimits || accessPending || priceDialog !== null,
+  );
   const merged = shown?.merged ?? answeredUsage;
   const shownWindow = shown?.window ?? window;
   const shownHourly = shownWindow.resolution === "hour";

@@ -210,8 +210,13 @@ export function resolveUsageLimitsAfterProbe(input: {
     probed &&
     !probed.unavailable &&
     !probed.needsUsageAccess &&
-    Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
+    (Date.parse(published.checkedAt) > Date.parse(probed.checkedAt) ||
+      published.windows.some((window) => (updateTimes.get(window) ?? "") > probed.checkedAt))
   ) {
+    const checkedAt =
+      Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
+        ? published.checkedAt
+        : probed.checkedAt;
     // A tick during a probe only supersedes the windows it updated.
     if (
       previous !== undefined &&
@@ -223,9 +228,9 @@ export function resolveUsageLimitsAfterProbe(input: {
       }
       const windows = sortWindows(merged.values());
       probes.set(windows, probed);
-      return { ...probed, checkedAt: published.checkedAt, windows };
+      return { ...probed, checkedAt, windows };
     }
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    return { ...probed, checkedAt, windows: published.windows };
   }
   return probed;
 }

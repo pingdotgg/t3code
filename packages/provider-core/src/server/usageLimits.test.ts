@@ -170,5 +170,9 @@ it("keeps an expired window due for a refresh when an update only names another 
     checkedAt: "2026-09-03T12:31:00.000Z",
   });
   expect(after?.checkedAt).toBe(checkedAt);
-  expect(after?.windows.find((window) => window.id === weekly.id)?.usedPercent).toBe(77);
+  const merged = resolveUsageLimitsAfterProbe({
+    published: after,
+    probed: { checkedAt: "2026-09-03T12:30:30.000Z", windows: [session, weekly] },
+  });
+  expect(merged?.windows.find((window) => window.id === weekly.id)?.usedPercent).toBe(77);
 });

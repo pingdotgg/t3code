@@ -5,6 +5,7 @@ import { formatStaleLimitsNotice, limitsNotice } from "@t3tools/shared/usageLimi
 import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { GaugeIcon } from "lucide-react";
 
+import { useNowMinute } from "../../hooks/useNowMinute";
 import type { MessageResolver } from "../../i18n/messages";
 import { ensureLocalApi } from "../../localApi";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -138,7 +139,8 @@ function UsageLimitsBannerBody({
   readonly environmentId: EnvironmentId;
 }) {
   const messages = useMessages();
-  const now = Date.parse(report.createdAt);
+  const nowMinute = useNowMinute();
+  const now = Math.max(Date.parse(report.createdAt), Date.parse(`${nowMinute}:00Z`));
   return (
     <ComposerBanner.Scroll>
       <ComposerBanner.Body className="flex flex-col gap-2 pt-1 pb-1.5 pe-2">

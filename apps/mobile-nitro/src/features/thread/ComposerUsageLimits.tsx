@@ -28,6 +28,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { paceTickFraction, resetLabels } from "../usage/limitLabels.ts";
 import { ResetCredits } from "../usage/UsageAccountScreen.tsx";
+import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { useProviderColors } from "../usage/usageColors.ts";
 import { usageProviderKind } from "../usage/usageProviders.ts";
 
@@ -62,7 +63,7 @@ export function ComposerUsageLimits(props: {
           picks.selection.model,
         )
       : null;
-  const now = report ? Date.parse(report.createdAt) : props.openedAt;
+  const now = Math.max(props.openedAt, useNowMinuteMs());
   const close = (
     <Pressable
       onPress={props.onClose}
