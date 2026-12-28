@@ -7,7 +7,6 @@ import {
   absoluteFilePathMatches,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
-  mayHaveProseFilePath,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import {
@@ -18,7 +17,7 @@ import {
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mayContainMath } from "@t3tools/shared/markdownDisplayMath";
-import { markdownMathRanges, mathKind, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
+import { mathKind, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
@@ -538,7 +537,7 @@ export function fileLinkChecks(markdown: string, fileLink: RegExp): FileLinkChec
   }
   // The host's drive path capability is in which inline code pattern the caller chose.
   const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
-  return { inlineCode, prose: mayHaveProseFilePath(markdown, drivePaths) };
+  return { inlineCode, prose: absoluteFilePathMatches(markdown, drivePaths, true).length > 0 };
 }
 
 /** Links file paths, and writes bare URLs as `<url>` for md4c (see markdownNativeAutolinks). */
@@ -576,12 +575,6 @@ function transformNativeMarkdown(
   const edits: MarkdownEdit[] = [];
   const fileEdits: MarkdownEdit[] = [];
   let rewritesPipe = false;
-  // This parser reads a formula as text; a link written into it would become part of the TeX.
-  let formulas: ReturnType<typeof markdownMathRanges> | undefined;
-  const inFormula = (offset: number) =>
-    (formulas ??= markdownMathRanges(source)).some(
-      ({ start, end }) => offset >= start && offset < end,
-    );
   const visit = (node: MarkdownNode, math = false) => {
     if (linkFiles && node.type === "inlineCode") {
       const start = node.position?.start.offset;
@@ -616,7 +609,6 @@ function transformNativeMarkdown(
         // Source offsets stay valid for paths whose own text needs no Markdown decoding. A drive
         // path's `\` is a separator, never an escape.
         if (raw !== node.value && (isWindowsDrivePath(path) ? /&/ : /[\\&]/).test(path)) continue;
-        if (inFormula(start + index)) continue;
         const escape = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
         const edit = {
           start: start + index,

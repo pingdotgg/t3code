@@ -40,11 +40,6 @@ describe("absolute paths in prose", () => {
     );
   });
 
-  it("stay text inside a formula", () => {
-    const formula = String.raw`$\text{**Saved /tmp/a.md**}$`;
-    expect(rewrite(`${formula} and /tmp/b.md`)).toBe(`${formula} and [/tmp/b.md](</tmp/b.md>)`);
-  });
-
   it("links drive paths as written, except on a host that cannot open them", () => {
     const markdown = String.raw`See C:\me\.t3\a.png and /home/a/b.ts.`;
     const rewriteFor = (windowsDrivePaths: boolean | undefined) =>

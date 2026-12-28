@@ -394,6 +394,9 @@ describe("markdownLinksJson", () => {
     expect(preparedMarkdown("Saved **/tmp/my_report.md**.", false, false)).toBe(
       "Saved **[/tmp/my_report.md](</tmp/my_report.md>)**.",
     );
+    expect(preparedMarkdown("__file:///tmp/a.md__", false, false)).toBe(
+      "__[file:///tmp/a.md](<file:///tmp/a.md>)__",
+    );
     expect(preparedMarkdown("**Saved /tmp/a.md**", false, false)).toBe(
       "**Saved [/tmp/a.md](</tmp/a.md>)**",
     );
