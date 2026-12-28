@@ -41,6 +41,7 @@ import {
 } from "./voiceConsent";
 import { getMessages, msg, useMessages } from "gt-react";
 import { translatableError } from "@t3tools/client-runtime/errors";
+import { readAloudController } from "./readAloud";
 
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 
@@ -107,7 +108,6 @@ const SILENT_ACTIVITY: VoiceInputSessionActivity = { level: 0, levels: 0, previe
 /** More levels than any meter draws at once, newest last. */
 const VOICE_LEVEL_HISTORY = 512;
 export const SILENT_LEVEL_HISTORY: Float32Array = new Float32Array(VOICE_LEVEL_HISTORY);
-
 function cleanupContext({ text, selection }: DraftInput): DraftInput {
   const limit = 1_024;
   const start = Math.max(0, Math.min(selection.start, text.length));
@@ -312,9 +312,7 @@ export class VoiceInputSession {
           recordingStartedAt,
           sendPending: voiceInputBlocksSubmission(state) && this.pendingSubmission !== null,
         });
-        if (this.target?.attachRecording) {
-          for (const listener of registryListeners) listener();
-        }
+        for (const listener of registryListeners) listener();
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
         if (state.phase === "error") {
@@ -362,7 +360,7 @@ export class VoiceInputSession {
   readonly getLevelHistory = (): Float32Array => this.levelHistory;
 
   /** Starts recording into `target`, or does nothing while another draft holds the microphone. */
-  start(
+  async start(
     target: VoiceInputTarget,
     onSpeechStatus?: (status: EnvironmentSpeechStatus) => void,
   ): Promise<void> {
@@ -379,7 +377,12 @@ export class VoiceInputSession {
     this.publishActivity(SILENT_ACTIVITY);
     const draftHadText = (target.readDraft()?.text.trim().length ?? 0) > 0;
     this.publish({ ...this.snapshot, target, draftHadText });
-    return this.controller.start();
+    const readAloud = readAloudController.getSnapshot();
+    const wasReading = readAloud.status === "loading" || readAloud.status === "playing";
+    if (wasReading) readAloudController.pause();
+    await this.controller.start();
+    if (wasReading && this.controller.currentState.phase !== "recording")
+      await readAloudController.resume();
   }
 
   /** A newly mounted editor for the recording's draft replaces the target that started it. */
@@ -512,6 +515,15 @@ function retainVoiceInputSession(key: SessionKey): () => void {
 function subscribeRegistry(listener: () => void): () => void {
   registryListeners.add(listener);
   return () => registryListeners.delete(listener);
+}
+
+function recordingInProgress(): boolean {
+  for (const session of sessions.keys()) if (session.state.phase === "recording") return true;
+  return false;
+}
+
+export function useVoiceInputRecording(): boolean {
+  return useSyncExternalStore(subscribeRegistry, recordingInProgress);
 }
 
 // A raw recording and its error belong to the draft until it finishes or is dismissed.

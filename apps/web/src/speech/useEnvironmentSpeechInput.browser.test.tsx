@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import type {
   EnvironmentSpeechModel,
   SpeechCustomWords,
@@ -15,6 +16,7 @@ import type {
 
 import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
+import { ReadAloudButton } from "../components/chat/ReadAloudButton";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
@@ -45,6 +47,7 @@ const mocks = vi.hoisted(() => ({
   download: vi.fn<(modelId: string) => Promise<boolean | void>>(),
   selected: [] as string[],
   selectionFails: false,
+  prepareFails: false,
   platforms: [] as string[],
   microphoneRequests: [] as string[],
   transcribeCalls: [] as string[],
@@ -58,6 +61,11 @@ const mocks = vi.hoisted(() => ({
   draft: "",
   appleSpeech: false,
   storedDraft: "" as string | null,
+  readAloud: {
+    state: { id: null as string | null, status: "idle" as "idle" | "playing" | "paused" },
+    pause: vi.fn(),
+    resume: vi.fn(),
+  },
   renders: 0,
   onLevel: undefined as ((level: number) => void) | undefined,
 }));
@@ -65,6 +73,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../components/sidebar/mainAppLocation", () => ({
   useCloseAppModal: () => () => Promise.resolve(),
 }));
+vi.mock("../components/chat/MarkdownThreadLink", () => ({ threadLinkOrigins: () => [] }));
 vi.mock("../state/session", () => ({
   useEnvironmentScope: (id: string) => mocks.canDictate.has(id),
   usePreparedConnection: (environmentId: string | null) => {
@@ -137,6 +146,22 @@ vi.mock("../hooks/useSettings", () => ({
     }),
 }));
 vi.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: Effect.runPromise }));
+vi.mock("./readAloud", () => ({
+  warmReadAloud: vi.fn(),
+  readAloudController: {
+    subscribe: () => () => {},
+    getSnapshot: () => mocks.readAloud.state,
+    toggle: vi.fn(),
+    pause: () => {
+      mocks.readAloud.pause();
+      mocks.readAloud.state = { ...mocks.readAloud.state, status: "paused" };
+    },
+    resume: () => {
+      mocks.readAloud.resume();
+      mocks.readAloud.state = { ...mocks.readAloud.state, status: "playing" };
+    },
+  },
+}));
 vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/voice-input")>()),
@@ -214,6 +239,7 @@ function mockPlatform(
     recorder: {
       uri: `blob:${environmentId}`,
       prepareToRecordAsync: async () => {
+        if (mocks.prepareFails) throw new Error("recording failed");
         mocks.microphoneRequests.push(environmentId);
       },
       record() {},
@@ -265,6 +291,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.download.mockReset();
   mocks.selected = [];
   mocks.selectionFails = false;
+  mocks.prepareFails = false;
   mocks.platforms = [];
   mocks.microphoneRequests = [];
   mocks.transcribeCalls = [];
@@ -278,6 +305,9 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.draft = "";
   mocks.appleSpeech = false;
   mocks.storedDraft = "";
+  mocks.readAloud.state = { id: null, status: "idle" };
+  mocks.readAloud.pause.mockClear();
+  mocks.readAloud.resume.mockClear();
 }
 
 function setDestination(environmentId: string | null) {
@@ -743,6 +773,53 @@ it("does not re-render the recording editor for microphone levels", async () => 
     for (let tick = 0; tick < 5; tick++) mocks.onLevel?.(tick / 5);
   });
   expect(mocks.renders).toBe(renders);
+});
+
+it("pauses read aloud when dictation starts and leaves it paused", async () => {
+  setup({ destination: THREAD_ENV });
+  mocks.readAloud.state = { id: "reply", status: "playing" };
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  expect(mocks.readAloud.pause).toHaveBeenCalledOnce();
+  expect(mocks.readAloud.state.status).toBe("paused");
+  await act(() => mocks.voice.stop());
+  expect(mocks.readAloud.resume).not.toHaveBeenCalled();
+});
+
+it("resumes read aloud when dictation cannot start", async () => {
+  setup({ destination: THREAD_ENV });
+  mocks.readAloud.state = { id: "reply", status: "playing" };
+  mocks.prepareFails = true;
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("error");
+  expect(mocks.readAloud.pause).toHaveBeenCalledOnce();
+  expect(mocks.readAloud.resume).toHaveBeenCalledOnce();
+  expect(mocks.readAloud.state.status).toBe("playing");
+});
+
+it("disables read aloud while dictation is recording", async () => {
+  setup({ destination: THREAD_ENV });
+  mocks.settings = {
+    readAloud: { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" },
+  };
+  await using _screen = await render(
+    <>
+      <Probe />
+      <ReadAloudButton
+        id="reply"
+        text="A reply."
+        environmentId={THREAD_ENV as EnvironmentId}
+        windowsDrivePaths={undefined}
+      />
+    </>,
+  );
+  await act(() => mocks.voice.start());
+  const button = _screen.getByRole("button", { name: "Read aloud" });
+  expect(button).toBeDisabled();
+  await act(() => mocks.voice.stop());
+  expect(button).not.toBeDisabled();
 });
 
 it("retries the saved dictation after switching to an audio model", async () => {

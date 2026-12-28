@@ -6,6 +6,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { readAloudController } from "../../speech/readAloud";
+import { useVoiceInputRecording } from "../../speech/voiceInputSession";
 import {
   readAloudAway,
   returnToReadAloud,
@@ -29,6 +30,7 @@ export function ReadAloudBar() {
   );
   const away = useSyncExternalStore(subscribeReadAloudAway, readAloudAway);
   const settings = useClientSettings((value) => value.readAloud);
+  const voiceInputRecording = useVoiceInputRecording();
   const shown =
     state.status === "loading" || state.status === "playing" || state.status === "paused";
   const [level, setLevel] = useState(0);
@@ -53,9 +55,11 @@ export function ReadAloudBar() {
           <ComposerBanner.Content className="gap-1.5">
             <BarButton
               label={toggle}
-              onClick={() =>
-                paused ? void readAloudController.resume() : readAloudController.pause()
-              }
+              disabled={paused && voiceInputRecording}
+              onClick={() => {
+                if (paused) void readAloudController.resume();
+                else readAloudController.pause();
+              }}
             >
               {paused ? (
                 <PlayIcon className="fill-current" />
@@ -121,6 +125,7 @@ export function ReadAloudBar() {
 function BarButton(props: {
   readonly label: string;
   readonly onClick: () => void;
+  readonly disabled?: boolean;
   readonly children: React.ReactNode;
 }) {
   return (
@@ -132,6 +137,7 @@ function BarButton(props: {
             size="icon-xs"
             variant="ghost"
             aria-label={props.label}
+            disabled={props.disabled}
             onClick={props.onClick}
           >
             {props.children}
