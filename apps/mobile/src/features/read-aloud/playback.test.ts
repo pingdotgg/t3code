@@ -251,24 +251,25 @@ it("keeps a paused reply on system controls through a dictation that fails to st
     environmentId: EnvironmentId.make("host"),
     backgroundPlayback: true,
   });
+  let release: ReturnType<typeof readAloudController.hold> | undefined;
   try {
     await playing.promise;
     const nativePlay = () =>
       player.addListener.mock.calls[0]![1]({ playing: true, isLoaded: true });
     readAloudController.pause();
 
-    const failedStart = readAloudController.hold();
+    release = readAloudController.hold();
     player.pause.mockClear();
     nativePlay();
     expect(player.pause).toHaveBeenCalledOnce();
-    failedStart(true);
+    release(true);
     expect(readAloudController.getSnapshot().status).toBe("paused");
     expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(true, expect.anything());
     nativePlay();
     await resumed.promise;
 
     // Recording takes the session from a reply that only the hold paused, then fails.
-    const release = readAloudController.hold();
+    release = readAloudController.hold();
     const recorder = acquireAudioSession("recording");
     expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(false);
     await releaseAudioSession(recorder);
@@ -276,6 +277,7 @@ it("keeps a paused reply on system controls through a dictation that fails to st
     await resumedAgain.promise;
     expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(true, expect.anything());
   } finally {
+    release?.(false);
     readAloudController.stop();
     await run;
     unsubscribe();
