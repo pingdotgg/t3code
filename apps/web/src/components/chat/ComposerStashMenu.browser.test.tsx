@@ -141,20 +141,18 @@ it("ignores Shift and Alt on Mod+Backspace while still deleting on plain Mod+Bac
   await expect.element(stash()).not.toBeInTheDocument();
 });
 
-it("keeps the next row highlighted after deleting a middle row", async () => {
+it("keeps deleting forward from a middle row instead of jumping back to the first", async () => {
   await using _screen = await render(<Composer entryIds={["first", "middle", "next", "last"]} />);
   await focus(editor().element());
 
   await press("{ArrowDown}");
-  await stash()
-    .getByRole("listitem")
-    .nth(1)
-    .getByRole("button", { name: "Delete stashed prompt" })
-    .click();
+  await press("{Control>}{Backspace}{/Control}");
   await expect.element(stash().getByText("middle prompt")).not.toBeInTheDocument();
-  await expect
-    .element(stash().getByText("next prompt").element().closest<HTMLElement>("[data-stash-entry]")!)
-    .toHaveAttribute("data-highlighted");
+
+  await press("{Control>}{Backspace}{/Control}");
+  await expect.element(stash().getByText("next prompt")).not.toBeInTheDocument();
+  await expect.element(stash().getByText("first prompt")).toBeVisible();
+  await expect.element(stash().getByText("last prompt")).toBeVisible();
 });
 
 it("keeps a stashed Arabic prompt right-to-left when it holds a tilde-fenced code block", () => {
