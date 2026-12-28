@@ -220,6 +220,7 @@ import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
+import { RightPanelSheet } from "../RightPanelSheet";
 import FilePreviewPanel from "./FilePreviewPanel";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
@@ -535,6 +536,72 @@ describe("source file focus", () => {
     await expect
       .element(screen.getByRole("textbox", { name: "Comment on lines L1" }))
       .toBeInTheDocument();
+  });
+
+  it("Escape from Find/Replace closes the search box without closing RightPanelSheet", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    state.file = {
+      relativePath: "server.ts",
+      contents: "const server = 1;\n",
+      byteLength: 18,
+      truncated: false,
+    };
+    const onCloseSheet = vi.fn();
+    await using _screen = await render(
+      <RightPanelSheet animationDurationMs={0} open onClose={onCloseSheet}>
+        {filePreview("server.ts")}
+      </RightPanelSheet>,
+    );
+
+    const diffsRoot = await vi.waitFor(() => {
+      const shadowRoot = document.querySelector("diffs-container")?.shadowRoot;
+      expect(shadowRoot?.querySelector("[data-content]")).not.toBeNull();
+      return shadowRoot!;
+    });
+    const content = diffsRoot.querySelector<HTMLElement>("[data-content]")!;
+    const modFind = isMacPlatform(navigator.platform) ? "{Meta>}f{/Meta}" : "{Control>}f{/Control}";
+
+    // Open Find and press Escape: closes search without closing RightPanelSheet.
+    await userEvent.click(content);
+    await vi.waitFor(() => expect(deepActiveElement()?.matches("[data-content]")).toBe(true));
+    await userEvent.keyboard(modFind);
+    await vi.waitFor(() => expect(deepActiveElement()).toBeInstanceOf(HTMLInputElement));
+    expect(diffsRoot.querySelector("[data-search-panel]")).not.toBeNull();
+
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(diffsRoot.querySelector("[data-search-panel]")).toBeNull());
+    expect(onCloseSheet).not.toHaveBeenCalled();
+
+    // Re-open, switch to Replace, and press Escape: closes search without closing RightPanelSheet.
+    await userEvent.click(content);
+    await vi.waitFor(() => expect(deepActiveElement()?.matches("[data-content]")).toBe(true));
+    await userEvent.keyboard(modFind);
+    const searchPanel = await vi.waitFor(() => {
+      const el = diffsRoot.querySelector("[data-search-panel]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const toggleReplace =
+      searchPanel.shadowRoot!.querySelector<HTMLButtonElement>("[data-replace-toggle]")!;
+    await userEvent.click(toggleReplace);
+    await vi.waitFor(() => {
+      const active = deepActiveElement();
+      expect(active).toBeInstanceOf(HTMLInputElement);
+      expect(active?.hasAttribute("data-replace")).toBe(true);
+    });
+
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(diffsRoot.querySelector("[data-search-panel]")).toBeNull());
+    expect(onCloseSheet).not.toHaveBeenCalled();
+
+    // A subsequent Escape with Find/Replace closed dismisses RightPanelSheet.
+    await userEvent.keyboard("{Escape}");
+    expect(onCloseSheet).toHaveBeenCalledOnce();
   });
 });
 
