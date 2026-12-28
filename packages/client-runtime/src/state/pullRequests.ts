@@ -2053,7 +2053,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       tag: WS_METHODS.pullRequestsDiffFileContents,
       // A read is safe to resend, and the viewer keeps a failed load, so a line link would stop.
       execute: (input) =>
-        resendAfterSocketLoss(routedRequest(WS_METHODS.pullRequestsDiffFileContents, input)),
+        resendAfterSocketLoss(
+          routedRequest(WS_METHODS.pullRequestsDiffFileContents, input),
+          "read",
+        ),
       scheduler: commandScheduler,
       concurrency: {
         mode: "singleFlight",
