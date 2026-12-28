@@ -4,12 +4,12 @@ import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/ser
 import type { SandboxEntry } from "@t3tools/contracts/sandbox";
 import type { VcsRef } from "@t3tools/contracts/git";
 import { matchSandboxModel } from "@t3tools/client-runtime/multiple-models";
+import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/state/vcs";
 import { createModelSelection } from "@t3tools/shared/model";
 import { msg, mSource } from "gt-react";
 
 import type { DraftSandboxTarget } from "../../composerDraftStore";
 import type { MessageResolver } from "../../i18n/messages";
-import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { formatOutgoingPrompt } from "../ChatView.logic";
 import { providerNeedsSignInBeforeSend } from "./providerSignIn.logic";
 
