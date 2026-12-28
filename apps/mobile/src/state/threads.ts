@@ -3,6 +3,7 @@ import { useAtomMount } from "@effect/atom-react";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
+  createThreadOpeningHoldAtom,
   createEnvironmentThreadStateAtoms,
   startIdleThreadPageSaver,
   createOlderSettledThreadAtoms,
@@ -66,6 +67,12 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+});
+/** Whether the open timeline still waits for its latest messages. Only the timeline may read it. */
+export const threadOpeningHoldAtom = createThreadOpeningHoldAtom({
+  stateAtom: environmentThreadDetails.stateAtom,
+  threadShellAtom: environmentThreadShells.threadShellAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
 });
 /** Counts the app's returns from the background; `App.tsx` adds them. */
 export const foregroundReturnsAtom = Atom.make(0).pipe(

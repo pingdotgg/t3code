@@ -362,6 +362,7 @@ import {
   useThreadLastVisitedAt,
   useQuietThreadVisibleTurnItems,
   useThreadError,
+  useThreadOpeningHeld,
   useThreadStatus,
   useThreadHistory,
   useDescendantSubagentShells,
@@ -752,10 +753,11 @@ export default function ChatView(props: ChatViewProps) {
     : null;
   const threadStatus = useThreadStatus(routeThreadDetailRef);
   const threadSyncError = useThreadError(routeThreadDetailRef);
+  const openingHeld = useThreadOpeningHeld(routeThreadDetailRef);
   const threadSyncPhase = resolveThreadSyncPhase({
     detailExists: serverProjection !== null,
     shellExists: serverThread !== null,
-    status: threadStatus,
+    status: openingHeld ? "synchronizing" : threadStatus,
     hasError: threadSyncError !== null,
   });
   const syncingPrimaryThread =
@@ -4340,6 +4342,7 @@ export default function ChatView(props: ChatViewProps) {
                   draftEntries={isServerThread ? null : draftTimelineEntries}
                   activeThreadKey={activeThreadKey}
                   syncing={threadSyncPhase !== null}
+                  openingHeld={openingHeld}
                   detailLoading={threadDetailLoading}
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}

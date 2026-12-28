@@ -8,6 +8,7 @@ import { arrayElementsEqual } from "@t3tools/client-runtime/state/entities";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
+  createThreadOpeningHoldAtom,
   createEnvironmentThreadStateAtoms,
   startIdleThreadPageSaver,
   EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -94,6 +95,12 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+});
+/** Whether the open timeline still waits for its latest messages. Only the timeline may read it. */
+export const threadOpeningHoldAtom = createThreadOpeningHoldAtom({
+  stateAtom: environmentThreadDetails.stateAtom,
+  threadShellAtom: environmentThreadShells.threadShellAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
 });
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,

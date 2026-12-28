@@ -198,6 +198,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   threadEnvironment,
+  threadOpeningHoldAtom,
 } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadStreamHaptics } from "./threadStreamHaptics";
@@ -476,6 +477,13 @@ const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
 const EMPTY_TIMELINE_SEQUENCE_ATOM = Atom.make(0).pipe(
   Atom.withLabel("mobile-thread-timeline-sequence:empty"),
 );
+const NO_OPENING_HOLD_ATOM = Atom.make(false).pipe(
+  Atom.withLabel("mobile-thread-opening-hold:empty"),
+);
+const OPENING_HELD_FEED = {
+  feed: [] as ReadonlyArray<ThreadFeedEntry>,
+  contentPresentation: { kind: "loading" } as const,
+};
 
 const selectHasCompactableMessage = (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) =>
   rows.some(
@@ -500,6 +508,11 @@ function ThreadTimelineFeed(
   const locale = useLocale();
   const timelineVisibleTurnItems = useTimelineVisibleTurnItems(feedProps.detailRef);
   const structure = useQuietThreadStructure(feedProps.detailRef);
+  const openingHeld = useAtomValue(
+    feedProps.detailRef === null
+      ? NO_OPENING_HOLD_ATOM
+      : threadOpeningHoldAtom(feedProps.detailRef),
+  );
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
   const threadKey = scopedThreadKey(feedProps.environmentId, feedProps.threadId);
   const hasAcknowledgedForThread = acknowledgedMessages.some(
@@ -545,7 +558,8 @@ function ThreadTimelineFeed(
   return (
     <ThreadFeed
       {...feedProps}
-      feed={feed}
+      // Held rows open like ones still loading, so the list first positions itself on the latest.
+      {...(openingHeld ? OPENING_HELD_FEED : { feed })}
       cutOffRun={cutOffRun(
         feedProps.historyControls?.hasMoreHistory ? timelineVisibleTurnItems[0]?.item : undefined,
         structure?.projection.runs ?? [],

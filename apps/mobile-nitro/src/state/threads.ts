@@ -15,6 +15,7 @@ import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/th
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
+  createThreadOpeningHoldAtom,
   createEnvironmentThreadStateAtoms,
   startIdleThreadPageSaver,
   createOlderSettledThreadAtoms,
@@ -145,6 +146,12 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+});
+/** Whether the open timeline still waits for its latest messages. Only the timeline may read it. */
+export const threadOpeningHoldAtom = createThreadOpeningHoldAtom({
+  stateAtom: environmentThreadDetails.stateAtom,
+  threadShellAtom: environmentThreadShells.threadShellAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
 });
 
 // Kept outside the atom, so a rebuild of it does not look like a return to the steady rows.

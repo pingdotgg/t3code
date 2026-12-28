@@ -132,6 +132,7 @@ import {
   environmentThreadShells,
   projectAtomOrNone,
   threadEnvironment,
+  threadOpeningHoldAtom,
   threadStateAtom,
   unconfirmedEnvironmentAtom,
   visitThread,
@@ -461,12 +462,15 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
     return Option.isSome(state.error) ? null : state.status;
   });
   const unconfirmed = useAtomValue(unconfirmedEnvironmentAtom(environmentId));
+  const openingHeld = useAtomValue(threadOpeningHoldAtom(threadRef));
   const connected =
     useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
   const checkingIn =
     hasDetail &&
     connected &&
-    (status === "cached" || status === "synchronizing" || (unconfirmed && status === "live"));
+    (status === "cached" ||
+      status === "synchronizing" ||
+      ((unconfirmed || openingHeld) && status === "live"));
   const [shown, setShown] = useState(false);
   if (!checkingIn && shown) setShown(false);
   useEffect(() => {
@@ -1754,8 +1758,11 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     readonly entries: ReadonlyMap<string, string>;
   } | null>(null);
 
+  const openingHeld = useAtomValue(threadOpeningHoldAtom(threadRef));
   // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.
   useEffect(() => {
+    // The list lands at the end of its first rows, so those wait for the latest messages.
+    if (openingHeld) return;
     const feed = buildThreadFeed(items, {
       ...(projection ? { attempts: projection.attempts, nodes: projection.nodes } : {}),
       cache: feedCache,
@@ -2106,6 +2113,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     jumpId,
     openAnchorKey,
     openAtLastUserMessage,
+    openingHeld,
     latestRun,
     lifecycle,
     loadError,
