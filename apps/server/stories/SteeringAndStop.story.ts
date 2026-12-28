@@ -1013,6 +1013,56 @@ describe("Regressions: Steering & Stop Safety", () => {
     },
   );
 
+  it.effect.each([
+    { effort: "persistent", joins: true },
+    { effort: "high", joins: false },
+  ])(
+    "a pull request update joins a running turn at $effort effort: $joins",
+    ({ effort, joins }) => {
+      const t = Thread.ref("watched-pull-request");
+      return story(
+        Story.when(Thread.create(t)),
+        Story.when(
+          Thread.send(t, "work through the list", {
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "gpt-6.3-astra",
+              options: [{ id: "reasoningEffort", value: effort }],
+            },
+          }),
+        ),
+        Story.turnStarts(t, "work through the list"),
+        Story.when(
+          Thread.queue(t, "Checks passed", {
+            createdBy: "agent",
+            creationSource: "server",
+            notification: {
+              source: {
+                kind: "monitor",
+                pullRequest: {
+                  host: "github.com",
+                  repository: "pingdotgg/t3code",
+                  number: 42,
+                  watchStartedAt: "2026-01-01T00:00:00.000Z",
+                  headSha: null,
+                },
+              },
+              outcome: "updated",
+              summary: "Checks passed",
+            },
+          }),
+        ),
+        ...(joins
+          ? [
+              Story.call(Provider.steerTurn, { threadId: t, text: /Checks passed/ }),
+              Story.succeed(Provider.steerTurn),
+            ]
+          : []),
+        Story.runs(t, joins ? ["running"] : ["running", "queued"]),
+      );
+    },
+  );
+
   it.effect("[#58176] agent auto sends stop overtaking a turn queued for too long", () => {
     const target = Thread.ref("queued-turn-fairness");
     const agent = { createdBy: "agent", creationSource: "mcp", deliveryIntent: "auto" } as const;

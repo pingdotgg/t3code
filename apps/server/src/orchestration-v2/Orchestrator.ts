@@ -119,7 +119,7 @@ import {
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
@@ -9990,7 +9990,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         active !== undefined &&
         activeTurn !== undefined &&
         providerThread?.providerSessionId != null &&
-        (!goalNotice || providerThread.goal?.status === "active") &&
+        // Ordinary turns end soon enough for these to wait. A goal or Persistent can run for hours.
+        (!goalNotice ||
+          providerThread.goal?.status === "active" ||
+          getModelSelectionStringOptionValue(active.modelSelection, "reasoningEffort") ===
+            "persistent") &&
         (!launchNotice ||
           unattendedSteerAllowed(
             projection,
