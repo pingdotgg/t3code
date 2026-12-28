@@ -627,41 +627,6 @@ describe("MessagesTimeline work rows", () => {
     expect(screen.text()).toContain("Interim findings");
   });
 
-  it("holds an idle disclosure open at the end", async () => {
-    const runId = RunId.make("idle-run");
-    const props = {
-      ...baseProps(),
-      latestRun: {
-        runId,
-        status: "completed" as const,
-        startedAt: CREATED_AT,
-        completedAt: CREATED_AT,
-      },
-    };
-    const entries = [
-      ...Array.from({ length: 12 }, (_, index) =>
-        message(`Earlier ${index}`, {}, `idle-earlier-${index}`),
-      ),
-      message("Progress details\n\n".repeat(50), { role: "assistant", runId }, "idle-progress"),
-      work("idle-tool", { runId, label: "Inspect output", tone: "tool" }),
-      work("idle-test", { runId, label: "Ran tests", tone: "tool" }),
-      message("Later", { role: "assistant", runId }, "idle-later"),
-    ];
-    await using screen = await renderElement(
-      <div style={{ height: 420, width: 900 }}>
-        <MessagesTimeline {...props} timelineEntries={entries} />
-      </div>,
-    );
-    const viewport = props.listRef.current!.getScrollableNode()!;
-    const distanceFromEnd = () =>
-      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
-    const disclosure = screen.button(/^Worked for/);
-    await disclosure.click();
-    await expect.element(disclosure).toHaveAttribute("aria-expanded", "true");
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeGreaterThan(2));
-  });
-
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");

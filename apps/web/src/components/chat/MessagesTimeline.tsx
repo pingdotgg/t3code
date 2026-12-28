@@ -658,7 +658,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
     const state = list.getState();
     if (!pauseLiveFollow && isWorking && state.isFollowingEnd) {
-      releaseSettledHeldRow(true);
+      releaseHeldRow();
       return;
     }
     if (state.indexByKey(anchorKey) === undefined) {
@@ -681,13 +681,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     holdOpenedRow(anchorKey, true);
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the local disclosure hold when the timeline identity changes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the disclosure hold and its LegendList anchor when the timeline identity changes
   useLayoutEffect(() => {
     const identity = listIdentityKey;
     return () => {
-      if (heldRowRef.current?.identity === identity) releaseHeldRow();
+      if (heldRowRef.current?.identity !== identity) return;
+      listRef.current?.cancelScroll();
+      releaseHeldRow();
     };
-  }, [listIdentityKey, releaseHeldRow]);
+  }, [listIdentityKey, listRef, releaseHeldRow]);
 
   // Turn and attempt folds reveal later rows rather than growing their own row.
   const onToggleTurnFold = (runId: RunId) => {
@@ -1802,8 +1804,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
         })
       : undefined;
     const stopListeningToViewportNavigation = viewport?.subscribe((navigation) => {
-      if (!(navigation.source === "pointer" && !navigation.onScrollbar)) {
-        if (heldRowRef.current !== null) releaseHeldRow();
+      if (
+        heldRowRef.current !== null &&
+        !(navigation.source === "pointer" && !navigation.onScrollbar)
+      ) {
+        if (navigation.source === "command") {
+          releaseHeldRow();
+        } else {
+          releaseSettledHeldRow();
+        }
       }
       if (
         (navigation.source === "wheel" || navigation.source === "key") &&
