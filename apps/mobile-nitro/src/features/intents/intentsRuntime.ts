@@ -116,15 +116,15 @@ function waitForValue<A>(atom: Atom.Atom<A | null>, timeoutMs = 15_000): Promise
 const threadTitle = (ref: ThreadRef) =>
   appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref))?.title ?? "";
 
+// A shortcut or a widget button may send text the user did not write.
+const notTypedMessageId = () => MessageId.make(`${NOT_TYPED_MESSAGE_ID_PREFIX}${randomUUID()}`);
+
 // Waiting on a thread or project can outlast the system's patience; a late mutation would run
 // after Siri or Shortcuts reported failure, and a retry would run it twice.
 const expiredReply = (): Reply => ({
   ok: false,
   message: m(msg("That took too long, so T3 Code didn't do it. Try again.")),
 });
-
-// A shortcut or a widget button may send text the user did not write.
-const notTypedMessageId = () => MessageId.make(`${NOT_TYPED_MESSAGE_ID_PREFIX}${randomUUID()}`);
 
 async function perform(request: IntentRequest, expiresAt: number | undefined): Promise<Reply> {
   const expired = () => expiresAt !== undefined && Date.now() >= expiresAt;
