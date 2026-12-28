@@ -348,6 +348,27 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("composes macOS Korean names in file search results", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) !== "darwin") return;
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-korean-names-" });
+        const nfdName = "시안".normalize("NFD");
+        yield* writeTextFile(cwd, `${nfdName}/보고서.md`);
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+
+        const result = yield* searchWorkspaceEntries({
+          cwd,
+          query: "시안 보고서",
+          limit: 10,
+          kind: "file",
+        });
+
+        expect(result.entries).toEqual([{ path: "시안/보고서.md", kind: "file" }]);
+        const listed = yield* workspaceEntries.list({ cwd });
+        expect(listed.entries).toContainEqual({ path: "시안/보고서.md", kind: "file" });
+      }),
+    );
+
     it.effect("excludes gitignored paths for git repositories", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-gitignore-", git: true });

@@ -173,6 +173,7 @@ const PASSIVE_REFRESH_ACTIVE_WINDOW = Duration.minutes(2);
 /** @public */
 export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
+  const hostPlatform = yield* HostProcess.Platform;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const workspaceSearchIndexes = yield* WorkspaceSearchIndex.WorkspaceSearchIndexMap;
   let pendingSymlinkTargetStats = 0;
@@ -191,6 +192,32 @@ export const make = Effect.gen(function* () {
       });
   };
   const vcsProcess = yield* VcsProcess.VcsProcess;
+
+  // macOS stores many file names in NFD, while the UI and keyboard input use NFC.
+  const normalizeProjectEntriesResult = <
+    T extends { readonly entries: ReadonlyArray<ProjectEntry> },
+  >(
+    result: T,
+  ): T =>
+    hostPlatform === "darwin"
+      ? {
+          ...result,
+          entries: result.entries.map((entry) => ({
+            ...entry,
+            path: entry.path.normalize("NFC"),
+          })),
+        }
+      : result;
+  const normalizeProjectSearchContentsResult = (result: ProjectSearchContentsResult) =>
+    hostPlatform === "darwin"
+      ? {
+          ...result,
+          matches: result.matches.map((match) => ({
+            ...match,
+            path: match.path.normalize("NFC"),
+          })),
+        }
+      : result;
 
   // Git uses `cwd/.git` once it holds HEAD, objects and refs. `worktree list` then lists cwd
   // itself plus registrations under `.git/worktrees`, so with neither that nor a `commondir`
@@ -387,18 +414,20 @@ export const make = Effect.gen(function* () {
         const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
         return yield* searchIndex.search(normalizedQuery, input.limit, input.kind, input.imageOnly);
       }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
-      if (input.kind === "directory" || input.imageOnly) return result;
+      if (input.kind === "directory" || input.imageOnly) {
+        return normalizeProjectEntriesResult(result);
+      }
       const worktreeFiles = yield* findNestedWorktreeFiles(
         normalizedCwd,
         input.query,
         result.entries,
       );
-      if (worktreeFiles.length === 0) return result;
+      if (worktreeFiles.length === 0) return normalizeProjectEntriesResult(result);
       const entries = [...worktreeFiles, ...result.entries];
-      return {
+      return normalizeProjectEntriesResult({
         entries: entries.slice(0, input.limit),
         truncated: result.truncated || entries.length > input.limit,
-      };
+      });
     },
   );
 
@@ -413,11 +442,18 @@ export const make = Effect.gen(function* () {
     const trimmed = query.trim();
     const hostPath = (yield* HostProcess.isWindows) ? trimmed.replaceAll("\\", "/") : trimmed;
     const relativePath = hostPath.replace(/^(?:\.\/)+/, "");
-    const isIndexed = (filePath: string) =>
-      indexed.some(
-        (entry) =>
-          entry.kind === "file" && (entry.path === filePath || entry.path.endsWith(`/${filePath}`)),
-      );
+    const comparablePath = (filePath: string) =>
+      hostPlatform === "darwin" ? filePath.normalize("NFC") : filePath;
+    const isIndexed = (filePath: string) => {
+      const comparable = comparablePath(filePath);
+      return indexed.some((entry) => {
+        const indexedPath = comparablePath(entry.path);
+        return (
+          entry.kind === "file" &&
+          (indexedPath === comparable || indexedPath.endsWith(`/${comparable}`))
+        );
+      });
+    };
     if (
       !relativePath.includes("/") ||
       relativePath.endsWith("/") ||
@@ -506,7 +542,7 @@ export const make = Effect.gen(function* () {
     markSearched(indexKey, yield* Clock.currentTimeMillis);
     return yield* Effect.gen(function* () {
       const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
-      return yield* searchIndex.searchContents(input);
+      return normalizeProjectSearchContentsResult(yield* searchIndex.searchContents(input));
     }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
   });
 
@@ -787,18 +823,18 @@ export const make = Effect.gen(function* () {
             }
           }
         }
-        return {
+        return normalizeProjectEntriesResult({
           entries: entries.map((entry) =>
             ignored.has(entry.path) ? { ...entry, ignored: true } : entry,
           ),
           truncated: false,
-        };
+        });
       }
       const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
       markSearched(indexKey, yield* Clock.currentTimeMillis);
       return yield* Effect.gen(function* () {
         const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
-        return yield* searchIndex.list();
+        return normalizeProjectEntriesResult(yield* searchIndex.list());
       }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
     },
   );
