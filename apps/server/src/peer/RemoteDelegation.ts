@@ -539,6 +539,7 @@ const make = Effect.gen(function* () {
             threadId: sent.threadId,
             label: finished.remoteChild.label,
             runId: sent.runId,
+            messageId: sent.messageId,
           },
           completionWake: "always",
           ...(sent.delivery === "queued" ? { queued: true } : {}),

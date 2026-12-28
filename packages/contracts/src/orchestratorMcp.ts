@@ -741,8 +741,7 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
   notifyOnCompletion: Schema.optional(
     Schema.Boolean.annotate({
-      description:
-        "Wake you once when the run that takes this message ends, only to act on its result. Best effort.",
+      description: "Wake once when this message's run ends; act on its result quickly.",
     }),
   ),
 });
@@ -782,6 +781,8 @@ export const OrchestratorMcpThreadWaitInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   runId: Schema.optional(RunId),
+  /** Message to follow when a run was steered by this send. */
+  messageId: Schema.optional(MessageId),
   timeoutMs: Schema.optional(Schema.Finite).annotate({
     description: "Default 30000, max 45000.",
   }),

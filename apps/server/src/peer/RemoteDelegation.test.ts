@@ -2221,12 +2221,14 @@ it.effect("a follow-up sent after the parent's own run ended is still a task", (
         message: "Now run the slow suite too.",
       });
       expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
-      const followUp = sent.structuredContent as { taskId?: NodeId };
+      const followUp = sent.structuredContent as { taskId?: NodeId; messageId?: MessageId };
       expect(followUp.taskId, JSON.stringify(followUp)).toBeDefined();
+      expect(followUp.messageId, JSON.stringify(followUp)).toBeDefined();
       const tasks = (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents;
       expect(tasks.find((task) => task.id === followUp.taskId)).toMatchObject({
         runId: parentRunId,
         status: "running",
+        remoteChild: { messageId: followUp.messageId },
       });
 
       // Its run there ends with its own reply, and the parent wakes for it.

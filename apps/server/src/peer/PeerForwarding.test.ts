@@ -820,7 +820,7 @@ it.effect(
 it.effect("keeps a forwarded wait short and its retries scoped to the caller", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { a, seen } = yield* setupLinked("auto");
+      const { a, b, seen } = yield* setupLinked("auto");
 
       const overCap = yield* a.call("thread:laptop-full", "t3_thread_wait", {
         environmentId: box.environmentId,
@@ -843,6 +843,30 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
         timedOut: false,
       });
       expect((yield* Ref.get(seen)).waits.map(({ timeoutMs }) => timeoutMs)).toEqual([45_000]);
+
+      const messageId = MessageId.make("message:linked-wait");
+      yield* a.call("thread:laptop-full", "t3_thread_wait", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        runId: boxRun,
+        messageId,
+        timeoutMs: 45_000,
+      });
+      expect((yield* Ref.get(seen)).waits.at(-1)).not.toHaveProperty("messageId");
+
+      // A peer advertising the new field receives the identity needed to follow a steered message.
+      yield* Ref.set(b.descriptor, {
+        ...box,
+        capabilities: { ...box.capabilities, messageAwareThreadWait: true },
+      });
+      yield* a.call("thread:laptop-full", "t3_thread_wait", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        runId: boxRun,
+        messageId,
+        timeoutMs: 45_000,
+      });
+      expect((yield* Ref.get(seen)).waits.at(-1)?.messageId).toBe(messageId);
 
       const send = (caller: string, clientRequestId: string) =>
         a.call(caller, "t3_thread_send", {

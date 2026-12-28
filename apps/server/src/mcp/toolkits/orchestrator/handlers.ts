@@ -52,7 +52,8 @@ const notifySender = Effect.fn("mcp.notifySender")(
             ? task.childThreadId === threadId
             : task.remoteChild?.environmentId === environmentId &&
               task.remoteChild.threadId === threadId &&
-              task.remoteChild.runId === sent.runId)),
+              task.remoteChild.runId === sent.runId &&
+              task.remoteChild.messageId === sent.messageId)),
     );
     if (wakesAsTask) return;
     const target = environmentId === null ? yield* threads.getThreadShell(threadId) : null;

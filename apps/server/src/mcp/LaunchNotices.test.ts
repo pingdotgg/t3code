@@ -1,8 +1,16 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, EventId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  EventId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   OrchestratorMcpFailure,
+  type OrchestratorMcpThreadWaitInput,
   type OrchestratorMcpThreadWaitResult,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -11,6 +19,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -41,6 +50,7 @@ it.effect(
       const threadsSql = yield* SqlClient.SqlClient;
       const pendingReadFailed = yield* Deferred.make<void>();
       const dispatchFailed = yield* Deferred.make<void>();
+      const waitedInputs = yield* Ref.make<ReadonlyArray<OrchestratorMcpThreadWaitInput>>([]);
       /** The service as one server run has it, with what the linked machine answers to a wait. */
       const server = (
         answer: Effect.Effect<OrchestratorMcpThreadWaitResult, OrchestratorMcpFailure>,
@@ -50,7 +60,13 @@ it.effect(
             Layer.effect(
               PeerForwarding.PeerForwarding,
               Effect.map(PeerForwarding.PeerForwarding, (real) =>
-                PeerForwarding.PeerForwarding.of({ ...real, waitForThread: () => answer }),
+                PeerForwarding.PeerForwarding.of({
+                  ...real,
+                  waitForThread: (_scope, _environmentId, input) =>
+                    Ref.update(waitedInputs, (current) => [...current, input]).pipe(
+                      Effect.andThen(answer),
+                    ),
+                }),
               ),
             ),
           ),
@@ -115,6 +131,7 @@ it.effect(
           threadId,
           projectId: ProjectId.make("project:linked"),
           runId,
+          messageId: MessageId.make("message:linked-notice"),
           link: null,
         });
         yield* Deferred.await(waiting);
@@ -145,6 +162,9 @@ it.effect(
         expect(messages.map(({ text }) => text)).toEqual([
           expect.stringContaining("ended: completed"),
         ]);
+        expect(yield* Ref.get(waitedInputs)).toContainEqual(
+          expect.objectContaining({ messageId: MessageId.make("message:linked-notice") }),
+        );
       }).pipe(
         Effect.provide(
           server(

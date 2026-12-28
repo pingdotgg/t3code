@@ -238,20 +238,19 @@ const make = Effect.gen(function* () {
       input,
     );
 
-  const waitForThread: PeerForwarding["Service"]["waitForThread"] = (
-    scope,
-    environmentId,
-    input,
-    questionCursor,
-  ) =>
-    forward<OrchestratorMcpThreadWaitResult>(
+  const waitForThread: PeerForwarding["Service"]["waitForThread"] = Effect.fn(
+    "PeerForwarding.waitForThread",
+  )(function* (scope, environmentId, input, questionCursor) {
+    const peer = yield* links.resolve(environmentId).pipe(Effect.mapError(linkStorageFailure));
+    const { messageId: _messageId, ...legacyInput } = input;
+    return yield* forward<OrchestratorMcpThreadWaitResult>(
       scope,
       "t3_thread_wait",
       OrchestratorMcpThreadWaitInput,
       OrchestratorMcpThreadWaitResult,
       environmentId,
       {
-        ...input,
+        ...(peer.capabilities.messageAwareThreadWait === true ? input : legacyInput),
         timeoutMs: Math.min(
           MAX_WAIT_TIMEOUT_MS,
           Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
@@ -259,6 +258,7 @@ const make = Effect.gen(function* () {
       },
       questionCursor,
     );
+  });
 
   // While a policy turns links off, agents start nothing over them. Tasks already running there
   // keep following through readThread, waitForThread and interruptThread, so they still finish.

@@ -129,7 +129,11 @@ const make = Effect.gen(function* () {
           issuedAt: 0,
         },
         notice.environmentId,
-        { ...wait, timeoutMs: REMOTE_WAIT_MS },
+        {
+          ...wait,
+          ...(notice.messageId == null ? {} : { messageId: notice.messageId }),
+          timeoutMs: REMOTE_WAIT_MS,
+        },
       )
       .pipe(
         Effect.repeat({
@@ -158,8 +162,12 @@ const make = Effect.gen(function* () {
     if (ended === undefined || (yield* readCaller(notice.callerId)) === undefined) return;
     const { status } = ended;
     const { callerId, environmentId, threadId } = notice;
-    // Stable ids make a second delivery a replay, also of another notice for the same run.
-    const key = `${callerId}:${environmentId ?? "here"}:${threadId}:${ended.runId}`;
+    // Legacy rows must keep their old command id so a restart after receipt does not replay them.
+    // Message notices use the run that actually ended the wait, allowing retries to coalesce.
+    const key =
+      notice.messageId == null
+        ? noticeKey(notice)
+        : `${callerId}:${environmentId ?? "here"}:${threadId}:${ended.runId}`;
     const [asked, label] =
       notice.messageId == null ? ["launched", "Launched"] : ["messaged", "Messaged"];
     const where = environmentId === null ? "" : ` environmentId ${environmentId}`;
