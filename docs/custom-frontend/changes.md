@@ -1,8 +1,17 @@
 # What's changed in Better T3
 
-The newest change first, one line each. These lines appear in the sidebar's update popup for everyone
-who installed Better T3, so write what a person will notice, in a few plain words. Leave out changes
-nobody sees. Don't reword a line once it is published: it would show up as new again.
+The newest release first, one line for each change. This is the only place to write them. The lines
+appear in the sidebar's update popup, in the GitHub release and on
+[better-t3.paolo.sh/releases](https://better-t3.paolo.sh/releases), so write what a person will
+notice, in a few plain words. Leave out changes nobody sees.
+
+Start each release with `## Month day, year: Title`. A picture or a short text can come before its lines.
+Don't reword a line once it is published: it would show up as new again. Add missing ones as text.
+Updates that only keep up with T3 Code don't need an entry.
+
+## December 28, 2026: Usage opens on bars, and a new font
+
+![The Usage page, with a bar for each day split between Claude Code and Codex](../../.github/readme/better-t3/usage-dark.webp)
 
 - Finished steps in a chat show only their small shape, without the faint grid around it
 - Choose squares or icons for finished steps in Settings → Chat → Finished step marks
@@ -13,6 +22,9 @@ nobody sees. Don't reword a line once it is published: it would show up as new a
 - Long model names slide into view when you point at them or reach them with the arrow keys
 - The Usage page opens on bars of the amounts you used. Switch to shares with the % button
 - Compare every transcription model by accuracy, speed and size in Settings → Voice
+
+## December 27, 2026: Choose your layout
+
 - Choose rounded or edge-to-edge pages in Settings → Appearance → Layout
 - Put the page links left of the sidebar or at its bottom
 - Read usage charts with the keyboard or by touch
@@ -22,11 +34,22 @@ nobody sees. Don't reword a line once it is published: it would show up as new a
 - Horizon tells titles and details apart more clearly
 - Every setting says what it does
 - Dialogs are tidier and more alike
+
+## December 27, 2026: Pages in a rounded card
+
 - Turn automatic updates on or off in Settings → About
 - Every page sits in a rounded card beside the sidebar
 - Horizon has stronger text and lines
 - Task lists use the same dot marks as the rest of the chat
 - Keyboard shortcuts use the same raised keys throughout the app
+
+## December 26, 2026: The first release
+
+A sidebar sorted by what needs you, subagents that open beside the chat, and one answer at a time.
+Point at a part of a picture, or drag anything into your message.
+
+![A chat in Better T3 with one of its subagents open on the right](../../.github/readme/better-t3/side-dark.webp)
+
 - Your account menu matches the rest of the app
 - Settings is a full page
 - The Usage page has a new design

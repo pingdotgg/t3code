@@ -198,12 +198,13 @@ jobs:
         run: |
           set -eu
           tag="better-t3-$VERSION"
+          node apps/web/scripts/custom-frontend/frontendPublish.ts notes "$VERSION" > "$RUNNER_TEMP/notes.md"
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --target "$CANDIDATE" --latest=false --title "Better T3 for $VERSION" --notes "Unofficial Better T3 compatibility update."
+            gh release create "$tag" --target "$CANDIDATE" --latest=false --title "Better T3 for $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
           fi
           gh release upload "$tag" "$RUNNER_TEMP/pack/"*.tar.xz --clobber
           gh release upload "$tag" "$RUNNER_TEMP/pack/latest.json" --clobber
-          gh release edit "$tag" --latest
+          gh release edit "$tag" --latest --notes-file "$RUNNER_TEMP/notes.md"
           gh release download "$tag" -p latest.json -O - | cmp - "$RUNNER_TEMP/pack/latest.json"
 
   record-failure:

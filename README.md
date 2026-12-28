@@ -9,7 +9,7 @@
 <p align="center">
   <a href="#install"><strong>Install</strong></a> ·
   <a href="#whats-different">What's different</a> ·
-  <a href="./docs/custom-frontend/changes.md">What's new</a> ·
+  <a href="https://better-t3.paolo.sh/releases">What's new</a> ·
   <a href="#credits">Credits</a>
 </p>
 
@@ -65,7 +65,7 @@ On a Mac, Better T3 updates itself. After a T3 Code update it downloads the buil
 
 Every build is signed, and one that isn't from this repo's maintainer is refused. Still, automatic updates mean that you trust future versions of this code too. Turn them off in **Settings → About** if you would rather decide each time.
 
-[What's changed](./docs/custom-frontend/changes.md) lists every change, newest first.
+[The releases page](https://better-t3.paolo.sh/releases) lists every change, newest first.
 
 ## What's different
 

@@ -15,7 +15,7 @@ const published = NodePath.join(root, "published");
 process.env.T3CODE_CUSTOM_FRONTEND_STATE = state;
 process.env.T3CODE_CUSTOM_FRONTEND_SIGNING_KEY = NodePath.join(root, "key/signing-key.pem");
 
-const { keygen, pack, readChanges } = await import("./frontendPublish.ts");
+const { keygen, pack, readChanges, releaseNotes } = await import("./frontendPublish.ts");
 const { compareVersions, releaseTag } = await import("./frontendRelease.ts");
 const frontend = await import("./frontendSwitch.ts");
 const { installNow, setAutoUpdate, update, updateStatus } = await import("./frontendDownload.ts");
@@ -324,11 +324,11 @@ NodeTest.test("says whether Better T3 is out for the T3 Code update on offer", a
   NodeAssert.equal((await updateStatus(offered)).next, null);
 });
 
-NodeTest.test("changes.md holds one change per line", () => {
-  NodeAssert.deepEqual(readChanges("# Changes\n\nText\n\n- Newest\n- Older one\n"), [
-    "Newest",
-    "Older one",
-  ]);
+NodeTest.test("changes.md feeds the popup and the GitHub release", () => {
+  const markdown =
+    "# Changes\n\nText\n\n## New\n\n![Picture](a.webp)\n\n- Newest\n\n## First\n\n- Older one\n";
+  NodeAssert.deepEqual(readChanges(markdown), ["Newest", "Older one"]);
+  NodeAssert.match(releaseNotes("1.2.3", markdown), /1\.2\.3.*\n\n## New\n\n- Newest\n\n\[All/);
 });
 
 NodeTest.test("installing waits for a check that is already running", async () => {

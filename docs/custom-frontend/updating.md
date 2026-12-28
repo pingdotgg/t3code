@@ -8,7 +8,7 @@ is temporary and should keep a copy of the previous build for rollback.
 ## Ship a feature
 
 1. Check the diff against main and include only approved work. Add the user-visible changes to
-   [changes.md](./changes.md). Merge to main and push to the fork after approval.
+   [changes.md](./changes.md), under a heading with the date and a short title. Merge to main and push to the fork after approval.
 2. Run **Better T3 compatibility** on main. Leave **Publish** off for a rehearsal. This builds,
    signs, and tests the push without changing the branch or publishing a download.
 3. For an approved release, run it with **Publish** on. This works even for the current Nightly.
@@ -55,7 +55,9 @@ option must stay off while GitHub publishes. Ordinary downloads use `get.sh`.
 - A release also holds a complete build of about 65 MB. The release marked **Latest** on GitHub gives
   it to new installs whose T3 Code is newer than any build. Don't mark another one by hand.
 - The update popup in the sidebar lists the lines of [changes.md](./changes.md) that a person doesn't
-  have yet. Without a new line it only says that an update is ready.
+  have yet. Without a new line it only says that an update is ready. The GitHub release gets the newest
+  section, and https://better-t3.paolo.sh/releases reads the file at the commit named in the latest
+  signed `latest.json`, so it shows a release only once people can install it.
 - Builds are signed with `~/Library/Application Support/Better T3 Publisher/signing-key.pem`. **Back it
   up and never commit it.** Installed copies trust only `release-key.pub`, so with the key lost,
   everyone has to install again, and with it stolen, someone else can publish to them.

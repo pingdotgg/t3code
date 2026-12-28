@@ -2,6 +2,7 @@
 /**
  * Publishes a build for frontendDownload.ts, called by update.sh when PUBLISH names a git remote.
  * CLI: keygen <public key file> | pack <build> <out> <version> <commit> | upload <out> <owner/repo>
+ *      | notes <version>
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -60,6 +61,18 @@ export function keygen(publicKeyFile: string) {
 export const readChanges = (markdown: string) =>
   [...markdown.matchAll(/^- (.+)$/gm)].map((match) => match[1]!.trim()).slice(0, MAX_CHANGES);
 
+/** The text of a GitHub release: the newest section of changes.md, without its picture. */
+export function releaseNotes(appVersion: string, markdown: string): string {
+  const newest = markdown.split(/^## /m)[1]?.replace(/^!\[.*\n\n?/gm, "") ?? "";
+  return [
+    `For T3 Code ${appVersion}. Better T3 updates itself to this build. It is unofficial.`,
+    `## ${newest.trim()}`,
+    "[All releases](https://better-t3.paolo.sh/releases)",
+  ].join("\n\n");
+}
+
+const changesFile = () => NodeFS.readFileSync(NodePath.join(REPO, CHANGES_FILE), "utf8");
+
 function assertNothingPersonal(path: string, bytes: Buffer) {
   const text = bytes.toString("latin1");
   if (text.includes(NodeOS.homedir()) || /\bgh[opsu]_[A-Za-z0-9]{36}\b/.test(text)) {
@@ -72,9 +85,7 @@ export function pack(
   out: string,
   appVersion: string,
   commit: string,
-  changes: ReadonlyArray<string> = readChanges(
-    NodeFS.readFileSync(NodePath.join(REPO, CHANGES_FILE), "utf8"),
-  ),
+  changes: ReadonlyArray<string> = readChanges(changesFile()),
 ): Release {
   // First, so a pack that fails can't leave an older one to be uploaded under this commit.
   NodeFS.rmSync(out, { recursive: true, force: true });
@@ -169,12 +180,12 @@ function upload(out: string, repository: string) {
       env: { ...process.env, GH_TOKEN: token },
       timeout: 10 * 60_000,
     });
+  const notes = releaseNotes(release.appVersion, changesFile());
   const tags = JSON.parse(gh("release", "list", "--limit", "200", "--json", "tagName")) as Array<{
     tagName: string;
   }>;
   if (!tags.some((entry) => entry.tagName === tag)) {
     const title = `Better T3 for ${release.appVersion}`;
-    const notes = "Unofficial build, installed by Better T3's own updater. See the README.";
     const target = ["--target", release.commit, "--latest=false"];
     gh("release", "create", tag, ...target, "--title", title, "--notes", notes);
   }
@@ -184,7 +195,7 @@ function upload(out: string, repository: string) {
   }
   gh("release", "upload", tag, descriptor, "--clobber");
   // New installs without a build for their version read /releases/latest/download.
-  gh("release", "edit", tag, "--latest");
+  gh("release", "edit", tag, "--latest", "--notes", notes);
 }
 
 if (import.meta.main) {
@@ -195,9 +206,10 @@ if (import.meta.main) {
     const { archive } = pack(first, second, third, fourth);
     console.log(`Packed ${archive.name} (${(archive.size / 1e6).toFixed(1)} MB)`);
   } else if (command === "upload" && first && second) upload(first, second);
+  else if (command === "notes" && first) console.log(releaseNotes(first, changesFile()));
   else {
     console.error(
-      "Usage: keygen <file> | pack <build> <out> <version> <commit> | upload <out> <owner/repo>",
+      "Usage: keygen <file> | pack <build> <out> <version> <commit> | upload <out> <owner/repo> | notes <version>",
     );
     process.exit(1);
   }
