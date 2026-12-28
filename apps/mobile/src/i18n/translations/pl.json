@@ -8709,7 +8709,7 @@
   "90078c14e75a9abf": "Przywróć ustawienia domyślne",
   "7471dec1deaa688e": "Usuń dostawcę",
   "3e5dfaef8d5cc08a": "Nadpisane dla tego projektu",
-  "7a011c17a2c1423b": "Tryb szybki",
+  "81e89c2eba640b1c": "Obsługuje tryb szybki",
   "5d6fbee1bb17357c": "Bez rozumowania",
   "0b22b1c734847fe6": [["count", "plural", { "few": [["count"], " modele"], "many": [["count"], " modeli"], "one": [["count"], " model"], "other": [["count"], " modeli"] }]],
   "d418eea30fe3a72c": [["count", "plural", { "few": [["count"], " ulubione"], "many": [["count"], " ulubionych"], "one": [["count"], " ulubiony"], "other": [["count"], " ulubionych"] }]],

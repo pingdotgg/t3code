@@ -8074,7 +8074,7 @@
   "90078c14e75a9abf": "Restablecer valores predeterminados",
   "7471dec1deaa688e": "Quitar proveedor",
   "3e5dfaef8d5cc08a": "Anulado para este proyecto",
-  "7a011c17a2c1423b": "Modo rápido",
+  "81e89c2eba640b1c": "Admite el modo rápido",
   "5d6fbee1bb17357c": "Sin razonamiento",
   "0b22b1c734847fe6": [["count", "plural", { "one": [["count"], " modelo"], "other": [["count"], " modelos"] }]],
   "d418eea30fe3a72c": [["count", "plural", { "one": [["count"], " favorito"], "other": [["count"], " favoritos"] }]],
