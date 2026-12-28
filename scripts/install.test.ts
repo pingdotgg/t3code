@@ -252,9 +252,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
         env: { HOME: root, T3CODE_HOME: "~/t3-data" },
       });
       expect(installed.code, installed.output).toBe(0);
-      expect(await NodeFSP.readFile(NodePath.join(binDir, "t3"), "utf8")).toBe(
-        launcherScript(NodePath.join(installed.target, "t3")),
-      );
+      expect(
+        await NodeFSP.readFile(NodePath.join(binDir, INSTALL_IDENTITY.cliBinName), "utf8"),
+      ).toBe(launcherScript(NodePath.join(installed.target, "t3")));
       expect(await NodeFSP.readdir(cwd)).toEqual([]);
     } finally {
       await NodeFSP.rm(root, { recursive: true, force: true });
@@ -344,9 +344,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3
         env: { T3CODE_HOME: `~/${NodePath.basename(root)}/t3-data` },
       });
       expect(installed.code, installed.output).toBe(0);
-      expect(await NodeFSP.readFile(NodePath.join(binDir, "t3.cmd"), "utf8")).toContain(
-        `"${NodePath.join(installed.target, "t3.exe")}"`,
-      );
+      expect(
+        await NodeFSP.readFile(NodePath.join(binDir, `${INSTALL_IDENTITY.cliBinName}.cmd`), "utf8"),
+      ).toContain(`"${NodePath.join(installed.target, "t3.exe")}"`);
       expect(await NodeFSP.readdir(cwd)).toEqual([]);
     } finally {
       await NodeFSP.rm(root, { recursive: true, force: true });

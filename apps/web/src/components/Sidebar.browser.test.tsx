@@ -935,7 +935,8 @@ describe("sidebar rename", () => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    // The Hub defaults to folders (boring mode), which has no Working shelf for the run to move to.
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
     const proj = project("t3code");
     const idle = threadShell(proj.id, 0);
     const other = threadShell(proj.id, 1);
