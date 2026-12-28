@@ -1560,15 +1560,21 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.include(red[3]!.text, "/job/1");
       assert.include(red[3]!.text, "/job/2");
 
-      checks = [failure("Lint", "3"), failure("Test", "2"), { ...pendingJob, status: "success" }];
+      const others = Array.from({ length: 10 }, (_, i) => failure(`Job ${i}`, String(60 + i)));
+      checks = [...others, failure("Lint", "3"), failure("Test", "2"), pendingJob];
       yield* reactor.sweep;
-      checks = [failure("Lint", "4"), ...checks.slice(1)];
+      checks = [...others, failure("Lint", "4"), failure("Test", "2"), pendingJob];
+      yield* reactor.sweep;
+      // The final read must keep the recent retry above the cutoff even in host order.
+      checks = [...others, failure("Lint", "4"), { ...pendingJob, status: "success" }];
       yield* reactor.sweep;
       const retried = yield* notices;
       assert.lengthOf(retried, 4);
-      assert.include(retried[3]!.text, "1 passed, 2 still failing");
+      assert.include(retried[3]!.text, "1 passed, 11 still failing");
       assert.include(retried[3]!.text, "/job/4");
+      assert.include(retried[3]!.text, "and 1 more");
       assert.notInclude(retried[3]!.text, "/job/3");
+      assert.notInclude(retried[3]!.text, "/job/2");
 
       headSha = "cccccccccc";
       checks = [failure("Deploy", "5")];

@@ -54,6 +54,41 @@ export interface PullRequestWatchReport {
 const isFailedCheck = (check: PullRequestCheck) =>
   check.status === "failure" || check.status === "cancelled";
 
+// The watch stores failures newest first. A later checks-finished notice can replace a
+// queued retry, so keep that order across reads even when the host lists the retry last.
+function orderedFailures(
+  checks: ReadonlyArray<PullRequestCheck>,
+  names: readonly string[],
+  attemptIds: ReadonlyArray<string | null> | undefined,
+) {
+  const previous = new Map<string, { index: number; attempts: Map<string, number> }>();
+  names.forEach((name, index) => {
+    let entry = previous.get(name);
+    if (!entry) {
+      entry = { index, attempts: new Map() };
+      previous.set(name, entry);
+    }
+    const id = attemptIds?.[index];
+    if (id != null) entry.attempts.set(id, index);
+  });
+
+  const newlyFailed: PullRequestCheck[] = [];
+  const retained: Array<{ check: PullRequestCheck; index: number }> = [];
+  for (const check of checks) {
+    if (!isFailedCheck(check)) continue;
+    const prior = previous.get(check.name);
+    // Older watches and some hosts identify failures by name alone.
+    const index =
+      prior && check.attemptId !== undefined && prior.attempts.size > 0
+        ? prior.attempts.get(check.attemptId)
+        : prior?.index;
+    if (index === undefined) newlyFailed.push(check);
+    else retained.push({ check, index });
+  }
+  retained.sort((a, b) => a.index - b.index);
+  return { newlyFailed, failed: [...newlyFailed, ...retained.map(({ check }) => check)] };
+}
+
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
 const isRunJob = (check: PullRequestCheck) => /\/actions\/runs\/\d+\/job/.test(check.url ?? "");
@@ -231,20 +266,13 @@ export function evaluatePullRequestWatch(
   // An unavailable approval read cannot establish success or that no checks exist.
   const unread = detail.checks.some((check) => check.placeholder === true);
   const checks = detail.checks.filter((check) => check.placeholder !== true);
-  const failed = checks.filter(isFailedCheck);
+  const { failed, newlyFailed } = orderedFailures(checks, failedChecks, failedAttemptIds);
   const held = checks.filter((check) => check.status === "action-required");
   const unfinished = checks.filter((check) => check.status === "pending" || held.includes(check));
   const newlyAwaiting: PullRequestCheck[] = [];
   // What passed before a hold is not news on the first read, or when an older version saw it.
   let passedEarlier = watch.headSha === null && held.length > 0;
   const failedBefore = failedChecks;
-  // A retry can finish between sweeps. Older watches and some hosts know only the name.
-  const newlyFailed = failed.filter(({ name, attemptId }) => {
-    if (!failedBefore.includes(name)) return true;
-    if (attemptId === undefined || !failedAttemptIds) return false;
-    const prior = failedAttemptIds.filter((id, i) => id !== null && failedBefore[i] === name);
-    return prior.length > 0 && !prior.includes(attemptId);
-  });
   let toldFailed = false;
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
@@ -857,19 +885,10 @@ export function pullRequestWatchMessage(input: {
   const failureBatch = changes.every(
     (change) => change.kind === "checks-failed" || change.kind === "checks-finished",
   );
-  // A finished report already lists every failure. While checks run, keep earlier failures
-  // visible when replacing a queued notice, with the newest ones above the list cutoff.
-  let lines: string[];
-  if (only?.kind === "checks-failed") {
-    const fresh = new Set(only.failed);
-    const failed = [
-      ...only.failed,
-      ...input.report.currentFailures.filter((check) => !fresh.has(check)),
-    ];
-    lines = changeLines({ kind: "checks-failed", failed }, context);
-  } else {
-    lines = changes.flatMap((change) => changeLines(change, context));
-  }
+  const lines =
+    only?.kind === "checks-failed"
+      ? changeLines({ kind: "checks-failed", failed: input.report.currentFailures }, context)
+      : changes.flatMap((change) => changeLines(change, context));
   const failed = changes.some(
     (change) =>
       change.kind === "checks-failed" ||

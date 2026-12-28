@@ -222,7 +222,7 @@ describe("evaluatePullRequestWatch", () => {
       {
         kind: "checks-finished",
         passed: 0,
-        failing: [check("lint", "failure"), check("test", "failure")],
+        failing: [check("test", "failure"), check("lint", "failure")],
       },
     ]);
     const clean = evaluatePullRequestWatch(
