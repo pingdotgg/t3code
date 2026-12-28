@@ -241,13 +241,13 @@ function knownTerminalSessionsFromMetadata(
     );
 }
 
-/** Reads terminal metadata for archive confirmation without warning on a cold-start snapshot. */
+/** Reads terminal metadata for archive confirmation, preserving unavailable cold-start state. */
 export function knownTerminalSessionsFromMetadataResult(
   metadata: AsyncResult.AsyncResult<ReadonlyArray<TerminalSummary>, unknown>,
   environmentId: EnvironmentId,
   threadId: ThreadId,
 ): ReadonlyArray<KnownTerminalSession> | null {
-  if (metadata._tag === "Initial") return [];
+  if (metadata._tag === "Initial") return null;
   return metadata._tag === "Success"
     ? knownTerminalSessionsFromMetadata(metadata.value, environmentId, threadId)
     : null;

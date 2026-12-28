@@ -57,14 +57,14 @@ const knownSession = (hasRunningSubprocess: boolean) => ({
 });
 
 describe("terminal session reducers", () => {
-  it("treats initial metadata as a clean cold start and failures as unavailable", () => {
+  it("treats initial and failed metadata as unavailable", () => {
     expect(
       knownTerminalSessionsFromMetadataResult(
         AsyncResult.initial(),
         TARGET.environmentId,
         TARGET.threadId,
       ),
-    ).toEqual([]);
+    ).toBeNull();
     expect(
       knownTerminalSessionsFromMetadataResult(
         AsyncResult.failure(Cause.fail(new Error("unavailable"))),

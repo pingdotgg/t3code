@@ -545,11 +545,15 @@ describe("thread archive guard", () => {
     ]);
   });
 
-  it("treats initial terminal metadata as a clean cold start", async () => {
+  it("shows an unavailable confirmation for initial terminal metadata", async () => {
     state.terminalMetadataResult = AsyncResult.initial();
 
-    expect(await useThreadListActions().archiveThread(makeThread())).toBe(true);
-    expect(state.dialogs).toHaveLength(0);
+    const pending = useThreadListActions().archiveThread(makeThread());
+    expect(state.dialogs).toHaveLength(1);
+    expect(state.dialogs[0]?.message).toBeUndefined();
+    state.dialogs[0]!.onConfirm();
+
+    expect(await pending).toBe(true);
     expect(state.requests).toEqual([
       expect.objectContaining({ action: "archive", input: { threadId: "thread" } }),
     ]);
