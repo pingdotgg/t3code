@@ -521,11 +521,11 @@ export function UsagePage() {
               if (chartView === "share" || chartView === "daily") updatePreferences({ chartView });
             }}
           >
-            <Toggle value="share" aria-label={gt`Share`} title={gt`Share`}>
-              <PercentIcon aria-hidden />
-            </Toggle>
             <Toggle value="daily" aria-label={gt`Amount`} title={gt`Amount`}>
               <ChartNoAxesColumnIcon aria-hidden />
+            </Toggle>
+            <Toggle value="share" aria-label={gt`Share`} title={gt`Share`}>
+              <PercentIcon aria-hidden />
             </Toggle>
           </ToggleGroup>
         ) : null}

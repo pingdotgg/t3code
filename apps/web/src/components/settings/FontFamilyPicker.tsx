@@ -124,9 +124,9 @@ export function FontFamilyPicker({
 
   const installed = enumeration.status === "granted" ? enumeration.families : [];
   const offered = (requireMonospace ? OFFERED_MONO_FONTS : OFFERED_FONTS).filter(
-    (family) => family !== defaultFamily && !installed.includes(family),
+    (family) => !installed.includes(family),
   );
-  const families = [...offered, ...installed];
+  const families = [...offered, ...installed].filter((family) => family !== defaultFamily);
 
   const defaultLabel = gt({ context: "marks the default font" })`default`;
   const items = (() => {
@@ -141,7 +141,10 @@ export function FontFamilyPicker({
     return result;
   })();
 
-  const selectedValue = selectedFamily.length === 0 ? DEFAULT_FONT_VALUE : selectedFamily;
+  const selectedValue =
+    selectedFamily.length === 0 || selectedFamily === defaultFamily
+      ? DEFAULT_FONT_VALUE
+      : selectedFamily;
 
   const handlePick = (value: string) => {
     setOpen(false);
