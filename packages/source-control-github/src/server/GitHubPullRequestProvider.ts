@@ -208,8 +208,20 @@ function withWorkflowApprovals(
 // GitHub adds a run's check runs only as its jobs start, so a queued run can have none yet.
 function withUnfinishedWorkflowRuns(
   checks: ReadonlyArray<PullRequestCheck>,
-  runs: ReadonlyArray<GitHubUnfinishedWorkflowRun>,
+  runs: ReadonlyArray<GitHubUnfinishedWorkflowRun> | undefined,
 ): ReadonlyArray<PullRequestCheck> {
+  if (runs === undefined) {
+    return [
+      ...checks,
+      {
+        name: "Workflow status",
+        status: "pending",
+        description: "GitHub could not determine whether workflows are still running.",
+        url: null,
+        placeholder: true,
+      },
+    ];
+  }
   const runningRunIds = new Set<number>();
   for (const check of checks) {
     if (check.status !== "pending" && check.status !== "action-required") continue;
@@ -426,7 +438,7 @@ export const make = Effect.gen(function* () {
           .pipe(
             Effect.catchIf(
               (error) => !isRateLimited(error),
-              () => Effect.succeed([]),
+              () => Effect.undefined,
             ),
           );
 

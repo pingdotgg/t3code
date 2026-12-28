@@ -93,6 +93,9 @@ function orderedFailures(
 
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
+// One wake covers all runs. Escape the reserved prefix in ordinary check names.
+const pendingWorkflow = "@workflow:pending";
+const owedName = (name: string) => (name.startsWith("@") ? `@${name}` : name);
 const isRunJob = (check: PullRequestCheck) => /\/actions\/runs\/\d+\/job/.test(check.url ?? "");
 // A fork approval holds a whole run. An environment holds one job, and a run can have several.
 // Older versions saved the bare run URL for both.
@@ -361,8 +364,8 @@ export function evaluatePullRequestWatch(
       !gateFailed && told.length > 0
         ? owedChecks.filter(
             (key) =>
-              workflowRunOf(key) === key ||
-              checks.some((check) => check.required !== true && check.name === key),
+              key === pendingWorkflow ||
+              checks.some((check) => check.required !== true && key === owedName(check.name)),
           )
         : [];
     const settled =
@@ -388,9 +391,9 @@ export function evaluatePullRequestWatch(
               // GitHub removes a pending workflow from the rollup when it finishes
               // or its jobs appear. Keep the wake even if no job shares its name.
               .map((check) =>
-                check.status === "pending" && !isRunJob(check)
-                  ? (workflowRunOf(check.url) ?? check.name)
-                  : check.name,
+                check.status === "pending" && !isRunJob(check) && workflowRunOf(check.url) !== null
+                  ? pendingWorkflow
+                  : owedName(check.name),
               )
           : [];
     } else if (settled && owed.length > 0) {
@@ -407,7 +410,8 @@ export function evaluatePullRequestWatch(
         awaitingApproval.length > 0 ||
         checks.some((check) => check.status === "pending" || check.status === "action-required");
       if (running) {
-        if (owedBefore.length > 0 || rerun || newlyFailed.length > 0) owedChecks = failedChecks;
+        if (owedBefore.length > 0 || rerun || newlyFailed.length > 0)
+          owedChecks = failedChecks.map(owedName);
       } else if (owedBefore.length > 0 || rerun || (toldFailed && failed.length < checks.length)) {
         changes.push({
           kind: "checks-finished",

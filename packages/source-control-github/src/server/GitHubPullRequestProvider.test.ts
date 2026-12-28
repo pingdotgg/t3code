@@ -470,6 +470,38 @@ const sameRepositoryChecks = [
   },
 ];
 
+it.effect("marks checks incomplete when the unfinished workflow read fails", () =>
+  Effect.gen(function* () {
+    const provider = yield* make;
+    const result = yield* provider.getChangeRequestChecks!({
+      cwd: "/w",
+      repository: "acme/web",
+      host: "github.com",
+      number: 7,
+    });
+    expect(result.workflowApprovalsRequired).toBe(0);
+    expect(result.checks).toContainEqual(
+      expect.objectContaining({ placeholder: true, status: "pending" }),
+    );
+  }).pipe(
+    Effect.provide(
+      mockApi({
+        revalidateChecks: (_input, read) => read,
+        getPullRequestChecks: () => Effect.succeed(openDetail),
+        listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
+        listUnfinishedWorkflowRuns: () =>
+          Effect.fail(
+            new GitHubRequestPolicy.GitHubApiResponseError({
+              host: "github.com",
+              operation: "listUnfinishedWorkflowRuns",
+              status: 500,
+            }),
+          ),
+      }),
+    ),
+  ),
+);
+
 it.effect("shows deployment reviewer holds without adding fork workflow approvals", () =>
   Effect.gen(function* () {
     const provider = yield* make;

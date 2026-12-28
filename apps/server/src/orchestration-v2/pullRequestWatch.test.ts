@@ -733,9 +733,27 @@ describe("evaluatePullRequestWatch", () => {
       noRemarks,
     );
     const onlyGate = detail({ checks: [gate] });
-    const finished = evaluatePullRequestWatch(queued.next, onlyGate, noRemarks);
+    const incomplete = evaluatePullRequestWatch(
+      queued.next,
+      detail({ checks: [gate, { ...check("Workflow status", "pending"), placeholder: true }] }),
+      noRemarks,
+    );
+    assert.deepEqual(incomplete.changes, []);
+    const finished = evaluatePullRequestWatch(incomplete.next, onlyGate, noRemarks);
     assert.deepEqual(finished.changes, [{ kind: "checks-passed", count: 1, required: false }]);
     assert.deepEqual(evaluatePullRequestWatch(finished.next, onlyGate, noRemarks).changes, []);
+
+    for (const name of [run(42), "@workflow:pending"]) {
+      const namedLikeRun = evaluatePullRequestWatch(
+        watch(),
+        detail({ checks: [gate, { ...check(name, "pending"), url: null }] }),
+        noRemarks,
+      );
+      assert.deepEqual(
+        evaluatePullRequestWatch(namedLikeRun.next, onlyGate, noRemarks).changes,
+        [],
+      );
+    }
 
     // A pending check that turns required on the next read still finishes with one wake.
     const promoted = detail({
