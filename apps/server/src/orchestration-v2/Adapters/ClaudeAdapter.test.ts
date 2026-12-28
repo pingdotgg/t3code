@@ -12330,10 +12330,11 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         const updates = () => h.harness.eventsOf("subagent.updated").map((e) => e.subagent);
 
         yield* h.startTurn("Launch a background agent.");
-        yield* h.claude.emitAndWait(
-          subagentStarted({ taskId: TASK_ID, toolUseId: LAUNCH, runId: "run-1" }),
-        );
+        const started = subagentStarted({ taskId: TASK_ID, toolUseId: LAUNCH, runId: "run-1" });
+        // A start that arrives after the turn ended is replayed by the wake, after the notice.
+        if (end !== "loses its process") yield* h.claude.emitAndWait(started);
         yield* h.finishTurn("LAUNCHED");
+        if (end === "loses its process") yield* h.claude.emitAndWait(started);
         for (const frame of [
           F.taskStarted({
             ...SHELL,
