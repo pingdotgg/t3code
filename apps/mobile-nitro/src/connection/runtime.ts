@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import * as Layer from "effect/Layer";
 import * as Atom from "effect/reactivity/Atom";
+import { Platform } from "nitro-ui-core";
 
 import { RELAY_URL } from "../cloud/config.ts";
 import * as Crypto from "../platform/crypto.ts";
@@ -242,7 +243,7 @@ const layerConnection = layerClientState.pipe(
   ),
   Layer.provideMerge(
     Connection.layerWithOptions({
-      routeOrder: "responsive",
+      routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       ...serverConfigOptions,
       directWebSocketHeaders: true,
       pingInterval: "10 seconds",

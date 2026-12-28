@@ -9,16 +9,19 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 - The [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) is the sole owner of
   transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
   failures use jittered, capped exponential backoff that a short-lived connection does not reset;
-  offline and auth failures wait for an explicit wakeup.
+  offline and auth failures wait for an explicit wakeup. The first loss of a live session retries
+  at once, and a network change cuts one wait or stalled attempt short per outage, so an interface
+  that flaps still backs off.
 - A better route connects beside the live session, which ends only once the new one is ready. That
   is what makes it safe to reconnect over the last working route first, whatever the saved order:
   otherwise a LAN address the device has left delays every reconnect.
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
-  one exception: a socket that died during suspension can give no close event. On mobile resume
-  or desktop system wake, a slow probe races a replacement connection. A successful probe keeps
-  the existing subscriptions because the socket has delivered all earlier updates. Desktop uses
+  one exception: a socket that died during suspension can give no close event. After a long
+  suspension or a system wake, the probe races a replacement connection from the start; after a
+  brief app switch, only once the probe is slow. A successful probe keeps the existing
+  subscriptions because the socket has delivered all earlier updates. Desktop uses
   Electron's resume event because the window can stay visible across sleep. Ordinary visibility
   changes still give a busy host time to answer.
 - On phones, reconnects stop soon after the app goes to the background and resume when it is
@@ -44,7 +47,13 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 ## HTTP authorization vs. socket lifetime
 
 RPC sockets authenticate at upgrade, while HTTP requests pull current credentials from the
-[authorization service](../../packages/client-runtime/src/authorization/service.ts). Never tear down
+[authorization service](../../packages/client-runtime/src/authorization/service.ts). A
+reconnect may skip the requests before the upgrade: it reuses a short-lived socket ticket held only
+in memory, or signs the upgrade itself, and trusts the last verified descriptor only on a route that
+cannot change hosts (HTTPS, or the page's own origin). Any other route proves its environment again
+before it is sent a credential. When such a shortcut fails before the socket opens, the driver drops
+what it reused and checks the descriptor before it asks for a ticket, so an incompatible server is
+reported as one and not as a refused credential. Never tear down
 a healthy socket because an HTTP refresh failed—renewal failure belongs to the HTTP operation. Live
 sockets whose access token nears expiry renew in place on the same session so open conversations are
 not interrupted. Session listings retain unrevoked connected sessions after credential expiry so
@@ -104,5 +113,7 @@ active connections stay manageable without extending the credential's lifetime.
 - Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
   on a link that drops often, an upload that starts over each time never finishes. Only its start
   needs the connection.
+- Subscriptions may be sent on a socket that is still opening, but nothing they deliver is applied or
+  saved until the initial configuration confirms the environment and its protocol version.
 - Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
   mutations—retry and idempotency belong to each operation.

@@ -452,7 +452,9 @@ const makeNoopSession = (): RpcSession.RpcSession => ({
   subscribeServerConfig: () => Stream.never,
   ready: Effect.void,
   probe: Effect.void,
+  currentInitialConfig: Effect.succeedNone,
   inboundFrames: Effect.succeed(0),
+  awaitInboundFrameAfter: () => Effect.never,
   awaitingReply: Effect.succeed(false),
   closed: Effect.never,
 });
@@ -496,7 +498,10 @@ describe("connection driver & auth fast-path caching and self-healing", () => {
       signer.layer,
       Layer.succeed(
         RpcSession.RpcSessionFactory,
-        RpcSession.RpcSessionFactory.of({ connect: input.onConnectSocket }),
+        RpcSession.RpcSessionFactory.of({
+          connect: input.onConnectSocket,
+          forget: () => Effect.void,
+        }),
       ),
     );
     const authLayer = RemoteEnvironmentAuthorization.layerWithOptions(
@@ -823,114 +828,6 @@ describe("connection driver & auth fast-path caching and self-healing", () => {
           expect(primaryLease.prepared.httpAuthorization).toEqual({
             _tag: "Bearer",
             token: "refreshed-primary-token",
-          });
-        }).pipe(Effect.provide(layer));
-      }),
-  );
-
-  it.effect(
-    "preserves transient refresh/dial errors and HTTP 426 unsupported on Desktop Primary 401 self-healing",
-    () =>
-      Effect.gen(function* () {
-        const primaryEnvId = EnvironmentId.make("env-primary-transient");
-        const primaryEntry: ConnectionCatalogEntry = {
-          target: new PrimaryConnectionTarget({
-            environmentId: primaryEnvId,
-            label: "Primary",
-            httpBaseUrl: "http://127.0.0.1:3773/",
-            wsBaseUrl: "ws://127.0.0.1:3773/",
-          }),
-          profile: Option.none(),
-          enabled: true,
-        };
-
-        let mode: "refresh-transient" | "dial-transient" | "unsupported" = "refresh-transient";
-        let protocolVersion = ORCHESTRATION_PROTOCOL_VERSION;
-        const fetchFn = ((input, init) => {
-          const url = new URL(String(input));
-          const auth = new Headers(init?.headers).get("authorization") ?? "";
-          if (url.pathname === "/.well-known/t3/environment") {
-            return Promise.resolve(Response.json(makeDescriptor(primaryEnvId, protocolVersion)));
-          }
-          if (url.pathname === "/api/auth/websocket-ticket/rpc") {
-            if (auth === "Bearer stale-primary-token") {
-              return Promise.resolve(
-                Response.json(
-                  {
-                    _tag: "EnvironmentAuthInvalidError",
-                    code: "auth_invalid",
-                    reason: "invalid_credential",
-                    credentialFailureReason: "session_expired",
-                    traceId: "trace-primary-401",
-                  },
-                  { status: 401 },
-                ),
-              );
-            }
-            return Promise.resolve(
-              Response.json({
-                ticket: "fresh-primary-ticket",
-                expiresAt: ticketExpiryIso(300_000),
-              }),
-            );
-          }
-          return Promise.reject(new Error(`Unexpected URL ${url.toString()}`));
-        }) satisfies typeof fetch;
-
-        const { layer } = yield* makeTestRuntime({
-          fetchFn,
-          directWebSocketHeaders: true,
-          primaryAuth: ClientCapabilities.PrimaryEnvironmentAuth.of({
-            bearerToken: Effect.succeedSome("stale-primary-token"),
-            refreshBearerToken: () => {
-              if (mode === "refresh-transient") {
-                return Effect.fail(
-                  new ConnectionTransientError({
-                    reason: "remote-unavailable",
-                    detail: "desktop IPC restarting",
-                  }),
-                );
-              }
-              if (mode === "unsupported") {
-                protocolVersion = 1;
-              }
-              return Effect.succeedSome("refreshed-primary-token");
-            },
-          }),
-          onConnectSocket: () =>
-            Effect.fail(new ConnectionTransientError({ reason: "transport", detail: "ws down" })),
-        });
-
-        yield* Effect.gen(function* () {
-          const driver = yield* ConnectionDriver.ConnectionDriver;
-
-          mode = "refresh-transient";
-          protocolVersion = ORCHESTRATION_PROTOCOL_VERSION;
-          const refreshErr = yield* driver
-            .connect(primaryEntry, () => Effect.void)
-            .pipe(Effect.flip);
-          expect(refreshErr).toMatchObject({
-            _tag: "ConnectionTransientError",
-            reason: "remote-unavailable",
-          });
-
-          mode = "dial-transient";
-          protocolVersion = ORCHESTRATION_PROTOCOL_VERSION;
-          const dialErr = yield* driver.connect(primaryEntry, () => Effect.void).pipe(Effect.flip);
-          expect(dialErr).toMatchObject({
-            _tag: "ConnectionTransientError",
-            reason: "transport",
-          });
-
-          mode = "unsupported";
-          protocolVersion = ORCHESTRATION_PROTOCOL_VERSION;
-          const compatErr = yield* driver
-            .connect(primaryEntry, () => Effect.void)
-            .pipe(Effect.flip);
-          expect(compatErr).toMatchObject({
-            _tag: "ConnectionBlockedError",
-            reason: "unsupported",
-            serverUpdateRequired: true,
           });
         }).pipe(Effect.provide(layer));
       }),

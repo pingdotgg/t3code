@@ -81,7 +81,6 @@ const RESUME_REPLACEMENT_AFTER_NEARBY = "40 millis";
 const RESUME_REPLACEMENT_AFTER_REMOTE = "150 millis";
 const ESTABLISHMENT_NETWORK_CHANGE_FLOOR_NANOS = Duration.toNanosUnsafe("50 millis");
 const SILENT_SOCKET_RECHECK_EVERY = "1 second";
-const FRAME_CHECK_EVERY = "100 millis";
 // A request no frame has followed for this long checks the socket, which the
 // ping timeout would otherwise leave stalled for 15 seconds or more.
 const UNANSWERED_REQUEST_CHECK_NANOS = Duration.toNanosUnsafe("1 second");
@@ -1397,22 +1396,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const socketSilent = lease.session.inboundFrames.pipe(
       Effect.map((frames) => frames === framesBefore),
     );
-    const awaitInboundFrameAfter = lease.session.awaitInboundFrameAfter;
     // The session only counts frames, so a host check slower than the probe
     // deadline would otherwise hide a frame until after the socket is replaced.
-    const frameArrives =
-      awaitInboundFrameAfter !== undefined
-        ? Effect.gen(function* () {
-            while (yield* socketSilent) {
-              yield* awaitInboundFrameAfter(framesBefore);
-            }
-            return "alive" as const;
-          })
-        : Effect.sleep(FRAME_CHECK_EVERY).pipe(
-            Effect.andThen(socketSilent),
-            Effect.repeat({ while: (silent) => silent }),
-            Effect.as("alive" as const),
-          );
+    const frameArrives = lease.session
+      .awaitInboundFrameAfter(framesBefore)
+      .pipe(Effect.as("alive" as const));
     const hostAnswersWhileSilent = Effect.gen(function* () {
       // A radio still waking up or a stale pooled connection can fail one check.
       let checkedAt = yield* Clock.monotonicTimeNanos;

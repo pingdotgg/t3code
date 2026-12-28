@@ -388,6 +388,7 @@ export function stepSteadyShells(
           caughtUp,
           unconfirmed,
           session: input.session,
+          shellSession,
           answered,
           confirmedResumes: input.confirmedResumes,
         });

@@ -134,7 +134,7 @@ export class ConnectionDriver extends Context.Service<
     /** Asks the host behind a live session to answer a fresh request on the session's own origin. */
     readonly checkHost: (prepared: PreparedConnection) => Effect.Effect<RouteCheck>;
     /** Clears in-memory session state (such as config digests) when an environment is removed. */
-    readonly forgetEnvironment?: (environmentId: EnvironmentId) => Effect.Effect<void>;
+    readonly forgetEnvironment: (environmentId: EnvironmentId) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/connection/driver/ConnectionDriver") {}
 
@@ -611,12 +611,10 @@ export const make = Effect.gen(function* () {
                 fastPath.usedCachedDescriptor),
             (dialError) =>
               Effect.gen(function* () {
-                yield* (
-                  remote.evictConnectionCaches?.({
-                    environmentId: prepared.environmentId,
-                    httpBaseUrl: prepared.httpBaseUrl,
-                  }) ?? Effect.void
-                );
+                yield* remote.evictConnectionCaches({
+                  environmentId: prepared.environmentId,
+                  httpBaseUrl: prepared.httpBaseUrl,
+                });
                 let verifiedDescriptor: ExecutionEnvironmentDescriptor | undefined;
                 if (fastPath.usedCachedDescriptor) {
                   // Probe descriptor compatibility before any ws-ticket request so a downgraded
@@ -674,16 +672,14 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
-        const liveConfig = yield* session.currentInitialConfig ?? Effect.succeedNone;
+        const liveConfig = yield* session.currentInitialConfig;
         if (Option.isSome(liveConfig)) {
           const liveDescriptor = liveConfig.value.environment;
           if (liveDescriptor.environmentId !== prepared.environmentId) {
-            yield* (
-              remote.evictConnectionCaches?.({
-                environmentId: prepared.environmentId,
-                httpBaseUrl: prepared.httpBaseUrl,
-              }) ?? Effect.void
-            );
+            yield* remote.evictConnectionCaches({
+              environmentId: prepared.environmentId,
+              httpBaseUrl: prepared.httpBaseUrl,
+            });
             return yield* environmentMismatchError({
               expected: prepared.environmentId,
               actual: liveDescriptor.environmentId,
@@ -691,12 +687,10 @@ export const make = Effect.gen(function* () {
           }
           const compatibilityError = orchestrationProtocolCompatibilityError(liveDescriptor);
           if (compatibilityError !== null) {
-            yield* (
-              remote.evictConnectionCaches?.({
-                environmentId: prepared.environmentId,
-                httpBaseUrl: prepared.httpBaseUrl,
-              }) ?? Effect.void
-            );
+            yield* remote.evictConnectionCaches({
+              environmentId: prepared.environmentId,
+              httpBaseUrl: prepared.httpBaseUrl,
+            });
             return yield* compatibilityError;
           }
           prepared = { ...prepared, descriptor: liveDescriptor };
@@ -704,14 +698,12 @@ export const make = Effect.gen(function* () {
             prepared.target._tag === "PrimaryConnectionTarget" &&
             (prepared.httpAuthorization === null || prepared.httpAuthorization === undefined);
           if (prepared.httpBaseUrl.startsWith("https:") || isSameOriginCookiePrimary) {
-            yield* (
-              remote.refreshVerifiedHttpsDescriptor?.({
-                expectedEnvironmentId: prepared.environmentId,
-                httpBaseUrl: prepared.httpBaseUrl,
-                descriptor: liveDescriptor,
-                ...(isSameOriginCookiePrimary ? { allowSameOriginCookiePrimary: true } : {}),
-              }) ?? Effect.void
-            );
+            yield* remote.refreshVerifiedHttpsDescriptor({
+              expectedEnvironmentId: prepared.environmentId,
+              httpBaseUrl: prepared.httpBaseUrl,
+              descriptor: liveDescriptor,
+              ...(isSameOriginCookiePrimary ? { allowSameOriginCookiePrimary: true } : {}),
+            });
           }
         }
         // The server closes a socket when its session expires, unless the same key renewed it.
@@ -754,8 +746,7 @@ export const make = Effect.gen(function* () {
         }),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
-  const forgetEnvironment = (environmentId: EnvironmentId) =>
-    sessions.forget?.(environmentId) ?? Effect.void;
+  const forgetEnvironment = (environmentId: EnvironmentId) => sessions.forget(environmentId);
 
   return ConnectionDriver.of({ connect, preflight, checkHost, forgetEnvironment });
 });

@@ -1512,7 +1512,7 @@ function ThreadRouteContent(
   const retryConnectionError = useDelayedStatus(
     `${environmentId}:${connectionRetrying && routeConnectionError !== null}`,
     connectionRetrying ? routeConnectionError : null,
-    { showDelayMs: RECONNECT_ERROR_DELAY_MS, minVisibleMs: 0 },
+    RECONNECT_ERROR_DELAY_MS,
   );
   const connectionStatusLabel = connectionRetryLabel(
     {
@@ -1545,13 +1545,8 @@ function ThreadRouteContent(
   // Transient states go in the header subtitle so the composer's status slot doesn't jump.
   const statusKey =
     selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
-  const delayedConnectionLabel = useDelayedStatus(statusKey, connectionStatusLabel, {
-    minVisibleMs: 0,
-  });
-  const delayedSyncLabel = useDelayedStatus(statusKey, threadSyncLabel, {
-    showDelayMs: SYNCING_SHOW_DELAY_MS,
-    minVisibleMs: 0,
-  });
+  const delayedConnectionLabel = useDelayedStatus(statusKey, connectionStatusLabel);
+  const delayedSyncLabel = useDelayedStatus(statusKey, threadSyncLabel, SYNCING_SHOW_DELAY_MS);
   const threadStatusLabel = delayedConnectionLabel ?? delayedSyncLabel;
   const syncingMessages =
     delayedConnectionLabel === null &&

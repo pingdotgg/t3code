@@ -300,7 +300,7 @@ function withIdleOnlyClientPings(
 export interface RpcSession {
   readonly client: WsRpcProtocolClient;
   readonly initialConfig: Effect.Effect<ServerConfig, ConnectionAttemptError>;
-  readonly currentInitialConfig?: Effect.Effect<Option.Option<ServerConfig>>;
+  readonly currentInitialConfig: Effect.Effect<Option.Option<ServerConfig>>;
   readonly subscribeServerConfig: (
     input?: ServerConfigSubscriptionInput,
   ) => ServerConfigSubscription;
@@ -309,7 +309,7 @@ export interface RpcSession {
   /** Frames received so far: proof the socket is alive that needs no reply. */
   readonly inboundFrames: Effect.Effect<number>;
   /** Resolves once `inboundFrames > afterFrame` (immediately if a frame already arrived). */
-  readonly awaitInboundFrameAfter?: (afterFrame: number) => Effect.Effect<void>;
+  readonly awaitInboundFrameAfter: (afterFrame: number) => Effect.Effect<void>;
   /** Whether a request went out after the last frame came in. */
   readonly awaitingReply: Effect.Effect<boolean>;
   /** Wakes the supervisor on the first request after a frame, including one already sent. */
@@ -353,7 +353,7 @@ export class RpcSessionFactory extends Context.Service<
       connection: PreparedConnection,
     ) => Effect.Effect<RpcSession, ConnectionAttemptError, Scope.Scope>;
     /** Clears cached in-memory config baseline for a removed environment. */
-    readonly forget?: (environmentId: EnvironmentId) => Effect.Effect<void>;
+    readonly forget: (environmentId: EnvironmentId) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/rpc/session/RpcSessionFactory") {}
 

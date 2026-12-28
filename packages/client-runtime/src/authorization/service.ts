@@ -155,25 +155,25 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       keepsItsHost: boolean,
     ) => Effect.Effect<void>;
     /** Clears RAM-only wsTicket, verified HTTPS descriptor, and checked-descriptor caches. */
-    readonly evictConnectionCaches?: (input?: {
+    readonly evictConnectionCaches: (input?: {
       readonly environmentId?: EnvironmentId;
       readonly httpBaseUrl?: string;
       readonly kind?: "bearer" | "dpop";
     }) => Effect.Effect<void>;
-    readonly lookupVerifiedHttpsDescriptor?: (input: {
+    readonly lookupVerifiedHttpsDescriptor: (input: {
       readonly expectedEnvironmentId: EnvironmentId;
       readonly httpBaseUrl: string;
       readonly credentialHash?: string;
       readonly allowSameOriginCookiePrimary?: boolean;
     }) => Effect.Effect<Option.Option<ExecutionEnvironmentDescriptor>>;
-    readonly rememberVerifiedHttpsDescriptor?: (input: {
+    readonly rememberVerifiedHttpsDescriptor: (input: {
       readonly expectedEnvironmentId: EnvironmentId;
       readonly httpBaseUrl: string;
       readonly descriptor: ExecutionEnvironmentDescriptor;
       readonly credentialHash?: string;
       readonly allowSameOriginCookiePrimary?: boolean;
     }) => Effect.Effect<void>;
-    readonly refreshVerifiedHttpsDescriptor?: (input: {
+    readonly refreshVerifiedHttpsDescriptor: (input: {
       readonly expectedEnvironmentId: EnvironmentId;
       readonly httpBaseUrl: string;
       readonly descriptor: ExecutionEnvironmentDescriptor;

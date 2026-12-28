@@ -142,7 +142,7 @@ export function createWebVisibilityWakeupTracker(input: {
       syncClockOffset();
       return "application-active-long";
     },
-    onVisibilityChange(): Wakeups.ApplicationActiveWakeup | null {
+    onVisibilityChange(): "application-active" | "application-active-long" | null {
       const nextInView = input.isInView();
       if (nextInView === inView) return null;
       inView = nextInView;
@@ -152,7 +152,7 @@ export function createWebVisibilityWakeupTracker(input: {
       }
       // Hidden tabs are not suspended; promote to a long-resume replacement only when the wall
       // clock jumped ahead of the monotonic clock (actual OS sleep while hidden).
-      return consumeSleepDriftMs() >= Wakeups.DEFAULT_LONG_BACKGROUND_THRESHOLD_MS
+      return consumeSleepDriftMs() >= Wakeups.LONG_BACKGROUND_AFTER_MS
         ? "application-active-long"
         : "application-active";
     },
@@ -169,14 +169,14 @@ export function createWebVisibilityWakeupTracker(input: {
     },
     onFocus(): "application-active-long" | "application-focused" | null {
       if (!input.isInView()) return null;
-      return consumeSleepDriftMs() >= Wakeups.DEFAULT_LONG_BACKGROUND_THRESHOLD_MS
+      return consumeSleepDriftMs() >= Wakeups.LONG_BACKGROUND_AFTER_MS
         ? "application-active-long"
         : "application-focused";
     },
   };
 }
 
-export function createOnlinePathChangeTracker(initiallyOnline: boolean) {
+function createOnlinePathChangeTracker(initiallyOnline: boolean) {
   let wasOnline = initiallyOnline;
   return {
     onOffline(): void {
@@ -238,47 +238,48 @@ const layerWakeups = Layer.effect(
   Wakeups.ConnectionWakeups,
   Stream.mergeAll(
     [
-      Stream.callback<Wakeups.ApplicationActiveWakeup | "application-focused">((queue) =>
-        Effect.acquireRelease(
-          Effect.sync(() => {
-            const tracker = createWebVisibilityWakeupTracker({
-              isInView: () => isPageInView(window),
-            });
-            // A lid wake can leave the window visible and the old socket open but silent.
-            const unsubscribeResume = window.desktopBridge?.onSystemResume?.(() => {
-              Queue.offerUnsafe(queue, tracker.onSystemResume());
-            });
-            // Use page visibility (same as subscribePageReturn) so hiding the main desktop window
-            // while a popped-out thread window stays active does not trigger application-active-long.
-            const unsubscribeVisibility = subscribePageInView(() => {
-              const wakeup = tracker.onVisibilityChange();
-              if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
-            }, window);
-            const onPageShow = (event: PageTransitionEvent) => {
-              const wakeup = tracker.onPageShow(event.persisted);
-              if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
-            };
-            const onDocumentResume = () => {
-              Queue.offerUnsafe(queue, tracker.onDocumentResume());
-            };
-            // A window left visible beside another app never fires visibilitychange when refocused.
-            const onFocus = () => {
-              const wakeup = tracker.onFocus();
-              if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
-            };
-            window.addEventListener("pageshow", onPageShow);
-            document.addEventListener("resume", onDocumentResume);
-            window.addEventListener("focus", onFocus);
-            return () => {
-              unsubscribeResume?.();
-              unsubscribeVisibility();
-              window.removeEventListener("pageshow", onPageShow);
-              document.removeEventListener("resume", onDocumentResume);
-              window.removeEventListener("focus", onFocus);
-            };
-          }),
-          (unsubscribe) => Effect.sync(() => unsubscribe()),
-        ).pipe(Effect.asVoid),
+      Stream.callback<"application-active" | "application-active-long" | "application-focused">(
+        (queue) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              const tracker = createWebVisibilityWakeupTracker({
+                isInView: () => isPageInView(window),
+              });
+              // A lid wake can leave the window visible and the old socket open but silent.
+              const unsubscribeResume = window.desktopBridge?.onSystemResume?.(() => {
+                Queue.offerUnsafe(queue, tracker.onSystemResume());
+              });
+              // Use page visibility (same as subscribePageReturn) so hiding the main desktop window
+              // while a popped-out thread window stays active does not trigger application-active-long.
+              const unsubscribeVisibility = subscribePageInView(() => {
+                const wakeup = tracker.onVisibilityChange();
+                if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
+              }, window);
+              const onPageShow = (event: PageTransitionEvent) => {
+                const wakeup = tracker.onPageShow(event.persisted);
+                if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
+              };
+              const onDocumentResume = () => {
+                Queue.offerUnsafe(queue, tracker.onDocumentResume());
+              };
+              // A window left visible beside another app never fires visibilitychange when refocused.
+              const onFocus = () => {
+                const wakeup = tracker.onFocus();
+                if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
+              };
+              window.addEventListener("pageshow", onPageShow);
+              document.addEventListener("resume", onDocumentResume);
+              window.addEventListener("focus", onFocus);
+              return () => {
+                unsubscribeResume?.();
+                unsubscribeVisibility();
+                window.removeEventListener("pageshow", onPageShow);
+                document.removeEventListener("resume", onDocumentResume);
+                window.removeEventListener("focus", onFocus);
+              };
+            }),
+            (unsubscribe) => Effect.sync(() => unsubscribe()),
+          ).pipe(Effect.asVoid),
       ),
       managedRelayAccountChanges(appAtomRegistry).pipe(
         Stream.map(() => "credentials-changed" as const),
@@ -681,14 +682,12 @@ const seedCheckedDescriptor = Effect.fnUntraced(function* (
   const isSameOriginCookiePrimary =
     route.target._tag === "PrimaryConnectionTarget" && window.desktopBridge === undefined;
   if (httpBaseUrl.startsWith("https:") || isSameOriginCookiePrimary) {
-    yield* (
-      remote.value.rememberVerifiedHttpsDescriptor?.({
-        expectedEnvironmentId: descriptor.environmentId,
-        httpBaseUrl,
-        descriptor,
-        ...(isSameOriginCookiePrimary ? { allowSameOriginCookiePrimary: true } : {}),
-      }) ?? Effect.void
-    );
+    yield* remote.value.rememberVerifiedHttpsDescriptor({
+      expectedEnvironmentId: descriptor.environmentId,
+      httpBaseUrl,
+      descriptor,
+      ...(isSameOriginCookiePrimary ? { allowSameOriginCookiePrimary: true } : {}),
+    });
   }
 });
 

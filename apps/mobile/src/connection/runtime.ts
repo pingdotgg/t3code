@@ -7,6 +7,7 @@ import {
   BoundedThreadSnapshotLoader,
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
+import { Platform } from "react-native";
 import * as Layer from "effect/Layer";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -57,7 +58,7 @@ const layerProvidedClientConnection = layerClientState.pipe(
   Layer.provideMerge(layerSnapshotLoader),
   Layer.provideMerge(
     Connection.layerWithOptions({
-      routeOrder: "responsive",
+      routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       ...serverConfigOptions,
       // Halves idle pings.
       pingInterval: "10 seconds",

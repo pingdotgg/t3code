@@ -1875,9 +1875,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     );
   });
 
-  const verifiedPagination = new WeakMap<RpcSession, boolean>();
+  const verifiedSessions = new WeakSet<RpcSession>();
   const recordPagination = (session: RpcSession, value: boolean) => {
-    verifiedPagination.set(session, value);
+    verifiedSessions.add(session);
     knownPagination = value;
     if (value) paginationCache?.add(environmentId);
     else paginationCache?.delete(environmentId);
@@ -1930,14 +1930,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const isOpening =
           supervisor.openingSession !== undefined &&
           readySession !== session &&
-          !verifiedPagination.has(session);
+          !verifiedSessions.has(session);
         let verification: Deferred.Deferred<ThreadOpeningVerification> | undefined;
         let hasPagination: boolean;
         let socketOnly = false;
 
-        if (verifiedPagination.has(session)) {
-          hasPagination = verifiedPagination.get(session) === true;
-        } else if (isOpening) {
+        if (isOpening) {
           const canPipelineWarm = Option.isSome(current.data);
           const canPipelineCold =
             !recheckDeletion &&

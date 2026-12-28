@@ -33,14 +33,19 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
       self.preconnected = reused
       try super.init()
       if let state = reused.attach(owner: self) {
-        if state.opened {
-          queue.async {
-            guard !self.isClosed, !self.isOpened else { return }
-            self.isOpened = true
-            self.onOpened?.callAndForget(())
+        if state.completed {
+          let message = state.error?.localizedDescription
+          queue.async { self.finish(errorMessage: message) }
+        } else {
+          if state.opened {
+            queue.async {
+              guard !self.isClosed, !self.isOpened else { return }
+              self.isOpened = true
+              self.onOpened?.callAndForget(())
+            }
           }
+          queue.async { self.startReceiving() }
         }
-        queue.async { self.startReceiving() }
       } else {
         queue.async { self.finish(errorMessage: "Preconnected WebSocket expired") }
       }
@@ -82,6 +87,7 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
 
   func close() throws {
     queue.async { self.finish(errorMessage: nil) }
+    task.cancel(with: .normalClosure, reason: nil)
   }
 
   func setOnOpened(listener: (any Callback<(), Void>)?) throws {
@@ -130,19 +136,11 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
     }
   }
 
-  func didClose(closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
-    let failure = Self.closeFailureMessage(closeCode: closeCode, reason: reason)
-    queue.async {
-      self.finish(errorMessage: failure)
-    }
-  }
-
   func didComplete(error: Error?) {
-    let failure =
-      error?.localizedDescription
-      ?? Self.closeFailureMessage(closeCode: task.closeCode, reason: task.closeReason)
     queue.async {
-      self.finish(errorMessage: failure)
+      if self.receiveTask == nil {
+        self.finish(errorMessage: error?.localizedDescription)
+      }
     }
   }
 
@@ -155,36 +153,12 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
           self?.didReceive(message)
         }
       } catch {
-        let closeCode = task.closeCode
-        let failure: String?
-        if closeCode == .normalClosure || closeCode == .goingAway {
-          failure = nil
-        } else if closeCode == .invalid || closeCode == .abnormalClosure {
-          failure = error.localizedDescription
-        } else {
-          failure =
-            Self.closeFailureMessage(closeCode: closeCode, reason: task.closeReason)
-            ?? error.localizedDescription
-        }
+        let failure =
+          task.closeCode == .invalid || task.closeCode == .abnormalClosure
+          ? error.localizedDescription : nil
         self?.queue.async { [weak self] in self?.finish(errorMessage: failure) }
       }
     }
-  }
-
-  private static func closeFailureMessage(
-    closeCode: URLSessionWebSocketTask.CloseCode,
-    reason: Data?
-  ) -> String? {
-    if closeCode == .normalClosure || closeCode == .goingAway {
-      return nil
-    }
-    if let reason, !reason.isEmpty,
-      let text = String(data: reason, encoding: .utf8),
-      !text.isEmpty
-    {
-      return text
-    }
-    return "WebSocket closed (\(closeCode.rawValue))"
   }
 
   private func didReceive(_ message: URLSessionWebSocketTask.Message) {
@@ -277,7 +251,7 @@ private final class T3WebSocketDelegate: NSObject, URLSessionWebSocketDelegate, 
     didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
     reason: Data?
   ) {
-    socket?.didClose(closeCode: closeCode, reason: reason)
+    socket?.didComplete(error: nil)
   }
 
   func urlSession(

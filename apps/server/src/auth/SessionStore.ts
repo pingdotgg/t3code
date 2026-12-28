@@ -496,8 +496,6 @@ export class SessionStore extends Context.Service<
 const SIGNING_SECRET_NAME = "server-signing-key";
 const DEFAULT_SESSION_TTL = Duration.days(30);
 const DEFAULT_WEBSOCKET_TOKEN_TTL = Duration.minutes(5);
-const LAST_CONNECTED_AT_WRITE_COALESCE_MS = Duration.toMillis(Duration.seconds(30));
-const LAST_CONNECTED_AT_CACHE_SWEEP_THRESHOLD = 4_096;
 
 const SessionClaims = Schema.Struct({
   v: Schema.Literals([1, 2]),
@@ -573,7 +571,6 @@ const make = Effect.gen(function* () {
   );
   const scope = yield* Effect.scope;
   const connectedSessionsRef = yield* Ref.make(new Map<AuthSessionId, number>());
-  const lastConnectedAtWrittenMs = new Map<AuthSessionId, number>();
   let nextLifecycleSeq = 0;
   const sessionLifecycleSeq = new Map<AuthSessionId, number>();
   const advanceSessionLifecycleSeq = (sessionId: AuthSessionId): number => {
@@ -670,7 +667,6 @@ const make = Effect.gen(function* () {
           const next = new Map(current);
           for (const sessionId of sessionIds) {
             next.delete(sessionId);
-            lastConnectedAtWrittenMs.delete(sessionId);
             invalidateSessionLifecycle(sessionId);
           }
           return next;
@@ -696,39 +692,12 @@ const make = Effect.gen(function* () {
       next.set(sessionId, (next.get(sessionId) ?? 0) + 1);
       return [[disconnected, advanceSessionLifecycleSeq(sessionId)] as const, next] as const;
     });
-    const now = yield* DateTime.now;
-    const nowMs = now.epochMilliseconds;
-    const lastWrittenMs = lastConnectedAtWrittenMs.get(sessionId);
-    const shouldWriteLastConnectedAt =
-      wasDisconnected &&
-      (lastWrittenMs === undefined || nowMs - lastWrittenMs >= LAST_CONNECTED_AT_WRITE_COALESCE_MS);
-    if (shouldWriteLastConnectedAt) {
-      if (lastConnectedAtWrittenMs.size >= LAST_CONNECTED_AT_CACHE_SWEEP_THRESHOLD) {
-        for (const [id, writtenMs] of lastConnectedAtWrittenMs) {
-          if (nowMs - writtenMs >= LAST_CONNECTED_AT_WRITE_COALESCE_MS) {
-            lastConnectedAtWrittenMs.delete(id);
-          }
-        }
-      }
-      lastConnectedAtWrittenMs.set(sessionId, nowMs);
-    }
-    // Keep SQLite writes and PubSub fan-out off the WebSocket 101 upgrade critical path.
+    const lastConnectedAt = yield* DateTime.now;
+    // The upgrade must not wait for SQLite or listeners. The sequence keeps a late update from
+    // reporting a session connected after it disconnected or was revoked.
     yield* (
-      shouldWriteLastConnectedAt
-        ? authSessions
-            .setLastConnectedAt({
-              sessionId,
-              lastConnectedAt: now,
-            })
-            .pipe(
-              Effect.tapCause(() =>
-                Effect.sync(() => {
-                  if (lastConnectedAtWrittenMs.get(sessionId) === nowMs) {
-                    lastConnectedAtWrittenMs.delete(sessionId);
-                  }
-                }),
-              ),
-            )
+      wasDisconnected
+        ? authSessions.setLastConnectedAt({ sessionId, lastConnectedAt })
         : Effect.void
     ).pipe(
       Effect.flatMap(() =>

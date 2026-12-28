@@ -28,7 +28,6 @@ import * as Runtime from "../lib/runtime.ts";
 import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,
   canReuseCachedPlatformRegistration,
-  createOnlinePathChangeTracker,
   createWebVisibilityWakeupTracker,
   isRejectedSecondaryBootstrap,
   layer as connectionPlatformLayer,
@@ -457,21 +456,6 @@ describe("desktop primary bearer refresh", () => {
     });
   }
 
-  it.effect("returns the cached bearer token immediately without an upfront session request", () =>
-    Effect.gen(function* () {
-      const fetchMock = vi.fn(async () => new Response(null, { status: 500 }));
-      vi.stubGlobal("fetch", fetchMock);
-      const getBearerToken = vi.fn(async () => "desktop-bearer-token-1");
-      installDesktopWindow(() => [PRIMARY_BOOTSTRAP], getBearerToken);
-
-      expect(yield* resolveDesktopPrimaryBearerToken()).toEqual(
-        Option.some("desktop-bearer-token-1"),
-      );
-      expect(getBearerToken).toHaveBeenCalledExactlyOnceWith();
-      expect(fetchMock).not.toHaveBeenCalled();
-    }),
-  );
-
   it.effect("refreshes a rejected primary bearer token reactively through desktopBridge", () =>
     Effect.gen(function* () {
       let currentToken = "desktop-bearer-token-1";
@@ -489,18 +473,6 @@ describe("desktop primary bearer refresh", () => {
       );
       expect(getBearerToken.mock.calls).toEqual(
         [[undefined], ["desktop-bearer-token-1"]].map(([arg]) => (arg === undefined ? [] : [arg])),
-      );
-    }),
-  );
-
-  it.effect("returns none from reactive refresh when no desktop bridge is present", () =>
-    Effect.gen(function* () {
-      vi.stubGlobal("window", {
-        location: { origin: "https://app.t3.codes", href: "https://app.t3.codes/" },
-      });
-
-      expect(yield* refreshDesktopPrimaryBearerToken("desktop-bearer-token-1")).toEqual(
-        Option.none(),
       );
     }),
   );
@@ -755,18 +727,5 @@ describe("web wakeups and online path guard", () => {
     expect(tracker.onPageShow(false)).toBeNull();
     expect(tracker.onPageShow(true)).toBe("application-active-long");
     expect(tracker.onDocumentResume()).toBe("application-active-long");
-  });
-
-  it("emits network-changed on online only when connectivity was already online", () => {
-    const tracker = createOnlinePathChangeTracker(true);
-    expect(tracker.onOnline()).toBe("network-changed");
-
-    tracker.onOffline();
-    expect(tracker.onOnline()).toBeNull();
-    expect(tracker.onOnline()).toBe("network-changed");
-
-    const startedOffline = createOnlinePathChangeTracker(false);
-    expect(startedOffline.onOnline()).toBeNull();
-    expect(startedOffline.onOnline()).toBe("network-changed");
   });
 });

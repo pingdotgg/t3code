@@ -271,15 +271,12 @@ export const make = Effect.gen(function* () {
   }) =>
     Option.match(remoteAuthorization, {
       onNone: () => Effect.void,
-      onSome: (service) => service.evictConnectionCaches?.(input) ?? Effect.void,
+      onSome: (service) => service.evictConnectionCaches(input),
     });
 
   const evictEnvironmentCaches = (environmentId: EnvironmentId) =>
     Effect.all(
-      [
-        evictConnectionCaches({ environmentId }),
-        driver.forgetEnvironment?.(environmentId) ?? Effect.void,
-      ],
+      [evictConnectionCaches({ environmentId }), driver.forgetEnvironment(environmentId)],
       { concurrency: "unbounded", discard: true },
     );
 

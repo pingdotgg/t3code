@@ -161,12 +161,10 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
           (error.reason === "authentication" || error.reason === "permission"),
         (authError) =>
           Effect.gen(function* () {
-            yield* (
-              remote.evictConnectionCaches?.({
-                environmentId: target.environmentId,
-                httpBaseUrl: target.httpBaseUrl,
-              }) ?? Effect.void
-            );
+            yield* remote.evictConnectionCaches({
+              environmentId: target.environmentId,
+              httpBaseUrl: target.httpBaseUrl,
+            });
             const refreshed = yield* auth.refreshBearerToken!(bearerToken.value);
             if (Option.isNone(refreshed) || refreshed.value === bearerToken.value) {
               return yield* authError;
@@ -392,13 +390,11 @@ export const make = Effect.gen(function* () {
       ) {
         descriptor = options.verifiedDescriptor;
       } else if (options?.bypassFastPath !== true && canReuseVerifiedDescriptor) {
-        const cached = yield* (
-          remote.lookupVerifiedHttpsDescriptor?.({
-            expectedEnvironmentId: target.environmentId,
-            httpBaseUrl: prepared.httpBaseUrl,
-            ...(isSameOriginCookiePrimary ? { allowSameOriginCookiePrimary: true } : {}),
-          }) ?? Effect.succeedNone
-        );
+        const cached = yield* remote.lookupVerifiedHttpsDescriptor({
+          expectedEnvironmentId: target.environmentId,
+          httpBaseUrl: prepared.httpBaseUrl,
+          ...(isSameOriginCookiePrimary ? { allowSameOriginCookiePrimary: true } : {}),
+        });
         if (Option.isSome(cached)) {
           descriptor = cached.value;
           options?.onFastPath?.({
@@ -423,14 +419,12 @@ export const make = Effect.gen(function* () {
         });
       }
       if (canReuseVerifiedDescriptor) {
-        yield* (
-          remote.rememberVerifiedHttpsDescriptor?.({
-            expectedEnvironmentId: target.environmentId,
-            httpBaseUrl: prepared.httpBaseUrl,
-            descriptor,
-            ...(isSameOriginCookiePrimary ? { allowSameOriginCookiePrimary: true } : {}),
-          }) ?? Effect.void
-        );
+        yield* remote.rememberVerifiedHttpsDescriptor({
+          expectedEnvironmentId: target.environmentId,
+          httpBaseUrl: prepared.httpBaseUrl,
+          descriptor,
+          ...(isSameOriginCookiePrimary ? { allowSameOriginCookiePrimary: true } : {}),
+        });
       }
     } else if (descriptor.environmentId !== target.environmentId) {
       return yield* environmentMismatchError({

@@ -7,31 +7,12 @@ import { useState } from "react";
 
 import { useDeadlinePassed } from "./useDeadline";
 
-export interface UseDelayedStatusOptions {
-  readonly showDelayMs?: number | undefined;
-  readonly minVisibleMs?: number | undefined;
-}
-
-export function useDelayedStatus<A>(
-  key: string,
-  value: A | null,
-  options?: number | UseDelayedStatusOptions,
-): A | null {
-  const showDelayMs = typeof options === "number" ? options : options?.showDelayMs;
-  const minVisibleMs = typeof options === "number" ? undefined : options?.minVisibleMs;
+export function useDelayedStatus<A>(key: string, value: A | null, showDelayMs?: number): A | null {
   const [state, setState] = useState(() =>
-    stepDelayedStatus<A>(
-      null,
-      { key, value, deadlinePassed: false, showDelayMs, minVisibleMs },
-      Date.now,
-    ),
+    stepDelayedStatus<A>(null, { key, value, deadlinePassed: false, showDelayMs }, Date.now),
   );
   const deadlinePassed = useDeadlinePassed(delayedStatusDeadline(state));
-  const next = stepDelayedStatus(
-    state,
-    { key, value, deadlinePassed, showDelayMs, minVisibleMs },
-    Date.now,
-  );
+  const next = stepDelayedStatus(state, { key, value, deadlinePassed, showDelayMs }, Date.now);
   if (next !== state) setState(next);
   return shownDelayedStatus(next, key);
 }

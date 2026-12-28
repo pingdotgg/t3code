@@ -1,7 +1,6 @@
 internal import CoreMotion
 internal import CoreText
 internal import CryptoKit
-internal import Darwin
 internal import Foundation
 internal import Network
 internal import NitroModules
@@ -573,31 +572,19 @@ private final class DeviceSignals: @unchecked Sendable {
 
   private let lock = NSLock()
   private var state = "active"
-  private var backgroundedAtTicks: UInt64?
+  private var backgroundedAtMs: Double?
   private var completedBackgroundDurationMs: Double?
   private var path = NetworkPath(status: "unknown", kind: "none")
   private var onAppState: (any Callback<(String), Void>)?
   private var onNetworkPath: (any Callback<(NetworkPath), Void>)?
   private let monitor = NWPathMonitor()
 
-  private static let continuousTimeMsScale: Double = {
-    var info = mach_timebase_info_data_t()
-    mach_timebase_info(&info)
-    guard info.denom != 0 else { return 1.0 / 1_000_000.0 }
-    return Double(info.numer) / Double(info.denom) / 1_000_000.0
-  }()
-
-  private static func elapsedMs(since startTicks: UInt64, now nowTicks: UInt64) -> Double {
-    guard nowTicks >= startTicks else { return 0 }
-    return Double(nowTicks - startTicks) * continuousTimeMsScale
-  }
-
   private init() {
     if Thread.isMainThread {
       let initial = MainActor.assumeIsolated { Self.describe(UIApplication.shared.applicationState) }
       self.state = initial
       if initial == "background" {
-        self.backgroundedAtTicks = mach_continuous_time()
+        self.backgroundedAtMs = Date().timeIntervalSince1970 * 1_000
       }
     } else {
       DispatchQueue.main.async {
@@ -641,17 +628,17 @@ private final class DeviceSignals: @unchecked Sendable {
   }
 
   private func update(state next: String) {
-    let nowTicks = mach_continuous_time()
+    let nowMs = Date().timeIntervalSince1970 * 1_000
     let listener: (any Callback<(String), Void>)? = lock.withLock {
       guard state != next else { return nil }
       state = next
       if next == "background" {
-        backgroundedAtTicks = nowTicks
+        backgroundedAtMs = nowMs
         completedBackgroundDurationMs = nil
       } else if next == "active" {
-        if let started = backgroundedAtTicks {
-          completedBackgroundDurationMs = Self.elapsedMs(since: started, now: nowTicks)
-          backgroundedAtTicks = nil
+        if let started = backgroundedAtMs {
+          completedBackgroundDurationMs = max(0, nowMs - started)
+          backgroundedAtMs = nil
         } else {
           completedBackgroundDurationMs = nil
         }

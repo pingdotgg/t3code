@@ -111,7 +111,9 @@ function testSession(
     subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
     ready: Effect.void,
     probe: Effect.void,
+    currentInitialConfig: Effect.succeedNone,
     inboundFrames: Effect.succeed(0),
+    awaitInboundFrameAfter: () => Effect.never,
     awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };

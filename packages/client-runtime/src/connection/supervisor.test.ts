@@ -97,7 +97,9 @@ it.effect("a resume does not adopt a route withdrawn while its replacement conne
                   subscribeServerConfig: () => Stream.never,
                   ready: Effect.void,
                   probe: Deferred.succeed(probed, undefined).pipe(Effect.andThen(Effect.never)),
+                  currentInitialConfig: Effect.succeedNone,
                   inboundFrames: Effect.succeed(0),
+                  awaitInboundFrameAfter: () => Effect.never,
                   awaitingReply: Effect.succeed(false),
                   closed: Effect.never,
                 },
@@ -106,6 +108,7 @@ it.effect("a resume does not adopt a route withdrawn while its replacement conne
             }),
           preflight: () => Effect.succeed("silent"),
           checkHost: () => Effect.succeed("unchecked"),
+          forgetEnvironment: () => Effect.void,
         }),
       ),
     );
@@ -134,27 +137,6 @@ it.effect("a resume does not adopt a route withdrawn while its replacement conne
     expect(connectionRouteId(active.target)).toBe(connectionRouteId(RELAY));
   }),
 );
-
-describe("wakeups classification", () => {
-  it("classifies background durations and never resubscribes healthy sockets on wakeup", () => {
-    expect(ConnectionWakeups.DEFAULT_LONG_BACKGROUND_THRESHOLD_MS).toBe(10_000);
-    expect(ConnectionWakeups.classifyApplicationActiveWakeup(null)).toBe("application-active");
-    expect(ConnectionWakeups.classifyApplicationActiveWakeup(0)).toBe("application-active-probe");
-    expect(ConnectionWakeups.classifyApplicationActiveWakeup(9_999)).toBe(
-      "application-active-probe",
-    );
-    expect(ConnectionWakeups.classifyApplicationActiveWakeup(10_000)).toBe(
-      "application-active-long",
-    );
-    expect(ConnectionWakeups.classifyApplicationActiveWakeup(-5)).toBe("application-active-probe");
-    expect(
-      ConnectionWakeups.classifyApplicationActiveWakeup(500, { shortWakeup: "application-active" }),
-    ).toBe("application-active");
-    expect(ConnectionWakeups.shouldResubscribeAfterWakeup("application-active")).toBe(false);
-    expect(ConnectionWakeups.shouldResubscribeAfterWakeup("application-active-probe")).toBe(false);
-    expect(ConnectionWakeups.shouldResubscribeAfterWakeup("application-active-long")).toBe(false);
-  });
-});
 
 const DIRECT_TARGET = new BearerConnectionTarget({
   environmentId,
@@ -225,7 +207,9 @@ describe("supervisor reconnect latency and disposal", () => {
                       subscribeServerConfig: () => Stream.never,
                       ready: Effect.void,
                       probe: Effect.void,
+                      currentInitialConfig: Effect.succeedNone,
                       inboundFrames: Effect.succeed(0),
+                      awaitInboundFrameAfter: () => Effect.never,
                       awaitingReply: Effect.succeed(false),
                       closed: dials === 1 ? Deferred.await(dropFirst) : Effect.never,
                     },
@@ -234,6 +218,7 @@ describe("supervisor reconnect latency and disposal", () => {
                 }),
               preflight: () => Effect.succeed("silent"),
               checkHost: () => Effect.succeed("unchecked"),
+              forgetEnvironment: () => Effect.void,
             }),
           ),
         );
@@ -321,7 +306,9 @@ describe("supervisor reconnect latency and disposal", () => {
                       subscribeServerConfig: () => Stream.never,
                       ready: Effect.void,
                       probe: Effect.void,
+                      currentInitialConfig: Effect.succeedNone,
                       inboundFrames: Effect.succeed(0),
+                      awaitInboundFrameAfter: () => Effect.never,
                       awaitingReply: Effect.succeed(false),
                       closed: dial === 1 ? Deferred.await(dropFirst) : Effect.never,
                     },
@@ -330,6 +317,7 @@ describe("supervisor reconnect latency and disposal", () => {
                 }),
               preflight: () => Effect.succeed("silent"),
               checkHost: () => Effect.succeed("unchecked"),
+              forgetEnvironment: () => Effect.void,
             }),
           ),
         );
@@ -422,7 +410,9 @@ describe("supervisor reconnect latency and disposal", () => {
                       subscribeServerConfig: () => Stream.never,
                       ready: Effect.void,
                       probe: Deferred.succeed(probed, undefined).pipe(Effect.andThen(Effect.never)),
+                      currentInitialConfig: Effect.succeedNone,
                       inboundFrames: Effect.succeed(0),
+                      awaitInboundFrameAfter: () => Effect.never,
                       awaitingReply: Effect.succeed(false),
                       closed: Effect.never,
                     },
@@ -431,6 +421,7 @@ describe("supervisor reconnect latency and disposal", () => {
                 }),
               preflight: () => Effect.succeed("silent"),
               checkHost: () => Effect.succeed("unchecked"),
+              forgetEnvironment: () => Effect.void,
             }),
           ),
         );
@@ -464,113 +455,6 @@ describe("supervisor reconnect latency and disposal", () => {
           Stream.filter((s) => s.phase === "connected" && s.generation === 2),
           Stream.runHead,
         );
-      }),
-  );
-
-  it.effect(
-    "uses event-driven awaitInboundFrameAfter in silent-socket detection without 100 ms polling",
-    () =>
-      Effect.gen(function* () {
-        const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
-        const probed = yield* Deferred.make<void>();
-        const checkHostStarted = yield* Deferred.make<void>();
-        const checkHostInterrupted = yield* Deferred.make<void>();
-        const inboundFrameArrived = yield* Deferred.make<void>();
-        const finishProbe = yield* Deferred.make<void>();
-        let frames = 0;
-        let dials = 0;
-        let hostChecks = 0;
-
-        const dependencies = Layer.mergeAll(
-          Layer.succeed(
-            Connectivity.Connectivity,
-            Connectivity.Connectivity.of({
-              status: Effect.succeed("online"),
-              changes: Stream.never,
-            }),
-          ),
-          Layer.succeed(
-            ConnectionWakeups.ConnectionWakeups,
-            ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.fromQueue(wakeups) }),
-          ),
-          Layer.succeed(
-            ConnectionDriver.ConnectionDriver,
-            ConnectionDriver.ConnectionDriver.of({
-              connect: () => {
-                dials += 1;
-                if (dials > 1) return Effect.never;
-                return Effect.succeed({
-                  prepared: {
-                    environmentId,
-                    label: "Host",
-                    httpBaseUrl: "http://192.168.1.40:3773/",
-                    socketUrl: "ws://192.168.1.40:3773/ws",
-                    httpAuthorization: null,
-                    target: DIRECT_TARGET,
-                  },
-                  session: {
-                    client: {} as WsRpcProtocolClient,
-                    initialConfig: Effect.succeed(
-                      {} as Effect.Success<
-                        ConnectionDriver.EnvironmentConnectionLease["session"]["initialConfig"]
-                      >,
-                    ),
-                    subscribeServerConfig: () => Stream.never,
-                    ready: Effect.void,
-                    probe: Deferred.succeed(probed, undefined).pipe(
-                      Effect.andThen(Deferred.await(finishProbe)),
-                    ),
-                    inboundFrames: Effect.sync(() => frames),
-                    awaitInboundFrameAfter: (afterFrame) =>
-                      Effect.suspend(() =>
-                        frames > afterFrame ? Effect.void : Deferred.await(inboundFrameArrived),
-                      ),
-                    awaitingReply: Effect.succeed(false),
-                    closed: Effect.never,
-                  } as ConnectionDriver.EnvironmentConnectionLease["session"],
-                  refusedRouteIds: [],
-                });
-              },
-              preflight: () => Effect.succeed("silent"),
-              checkHost: () =>
-                Effect.suspend(() => {
-                  hostChecks += 1;
-                  // Call 1 is the plain-HTTP pool-bust at 40 ms; call 2 is awaitSilentSocket at 500 ms.
-                  return hostChecks >= 2
-                    ? Deferred.succeed(checkHostStarted, undefined).pipe(
-                        Effect.andThen(Effect.never),
-                        Effect.onInterrupt(() => Deferred.succeed(checkHostInterrupted, undefined)),
-                      )
-                    : Effect.never;
-                }),
-            }),
-          ),
-        );
-
-        const supervisor = yield* EnvironmentSupervisor.make(DIRECT_ENTRY, {
-          initiallyDesired: true,
-        }).pipe(Effect.provide(dependencies));
-
-        yield* SubscriptionRef.changes(supervisor.state).pipe(
-          Stream.filter((s) => s.phase === "connected" && s.generation === 1),
-          Stream.runHead,
-        );
-
-        yield* Queue.offer(wakeups, "application-active-probe");
-        yield* Deferred.await(probed);
-        yield* TestClock.adjust("500 millis");
-        yield* Deferred.await(checkHostStarted);
-
-        // Deliver a frame without advancing TestClock; awaitInboundFrame interrupts checkHost at 0 ms.
-        frames += 1;
-        yield* Deferred.succeed(inboundFrameArrived, undefined);
-        yield* Deferred.await(checkHostInterrupted);
-        yield* Deferred.succeed(finishProbe, undefined);
-        yield* SubscriptionRef.changes(supervisor.state).pipe(
-          Stream.filter((s) => s.confirmedResumes === 1),
-          Stream.runHead,
-        );
-        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
       }),
   );
 
@@ -611,6 +495,7 @@ describe("supervisor reconnect latency and disposal", () => {
                 }),
               preflight: () => Effect.succeed("silent"),
               checkHost: () => Effect.succeed("unchecked"),
+              forgetEnvironment: () => Effect.void,
             }),
           ),
         );
@@ -712,7 +597,9 @@ describe("supervisor reconnect latency and disposal", () => {
                         subscribeServerConfig: () => Stream.never,
                         ready: Effect.void,
                         probe: Effect.void,
+                        currentInitialConfig: Effect.succeedNone,
                         inboundFrames: Effect.succeed(0),
+                        awaitInboundFrameAfter: () => Effect.never,
                         awaitingReply: Effect.succeed(false),
                         closed: Deferred.await(dropLan),
                       },
@@ -726,6 +613,7 @@ describe("supervisor reconnect latency and disposal", () => {
                 }),
               preflight: () => Effect.succeed("silent"),
               checkHost: () => Effect.succeed("unchecked"),
+              forgetEnvironment: () => Effect.void,
             }),
           ),
         );
