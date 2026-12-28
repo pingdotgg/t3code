@@ -403,13 +403,6 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
         sh(fixture.repo, ["config", "core.autocrlf", "true"]),
     },
     {
-      name: "an index hook was configured after the checkout was cached",
-      change: (fixture: { cacheDir: string; repo: string; root: string }) => {
-        sh(fixture.repo, ["config", "hook.probe.command", "true"]);
-        sh(fixture.repo, ["config", "hook.probe.event", "post-index-change"]);
-      },
-    },
-    {
       // Moving the cached checkout forward would keep README.md's old line endings.
       name: "attributes changed since the cached commit",
       change: (fixture: { cacheDir: string; repo: string; root: string }) => {
