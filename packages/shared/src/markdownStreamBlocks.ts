@@ -1,3 +1,5 @@
+import { INSIGHT_OPENING } from "./assistantInsights.ts";
+
 // GitHub keeps Ruby's \p{Word} (UTS #18 \w), spaces and hyphens.
 export function githubHeadingSlug(text: string): string {
   return text
@@ -25,7 +27,6 @@ const BLANK_LINE_PATTERN = /^[ \t]*$/;
 const LIST_ITEM_PATTERN = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
 const continuesBlock = (line: string) => /^[ \t]/.test(line) || LIST_ITEM_PATTERN.test(line);
 // Claude insight fences render as one callout, so they stay in one block until the closing rule.
-const INSIGHT_OPEN_PATTERN = /^( {0,3})(`?)★ Insight[ \t]+─{3,}\2[ \t]*$/u;
 const INSIGHT_CLOSE_PATTERN = /^( {0,3})(`?)─{3,}\2[ \t]*$/u;
 const isSpaceOrTab = (line: string, index: number) => line[index] === " " || line[index] === "\t";
 const isDigit = (line: string, index: number) => line[index]! >= "0" && line[index]! <= "9";
@@ -320,7 +321,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       }
       afterContentLine = opener === undefined;
       afterBlankLine = false;
-      const insightOpener = INSIGHT_OPEN_PATTERN.exec(line)?.[1];
+      const insightOpener = INSIGHT_OPENING.exec(line)?.[1];
       if (insightIndent === null) insightIndent = insightOpener ?? null;
       // The renderer skips an opener that isn't a quote's first line and may open this one instead.
       else if (insightOpener !== undefined && insightOpener !== insightIndent) return null;

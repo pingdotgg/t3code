@@ -124,7 +124,7 @@ interface TextTree {
 // whitespace, a colon, a dash or a pipe followed by optional spaces and a colon or dash.
 // Inline links need `](`.
 const PLAIN_TEXT_DISQUALIFIER =
-  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*~<\\@★\p{Sc}]|&(?:#|[a-z][a-z0-9]*;)|(?:^|\n)(?: |[#>=:]|\| *[:-]|[+-](?!\d)|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|\]\(|\bwww\.|\b(?:mailto|xmpp):/iu;
+  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*~<\\@★✶\p{Sc}]|&(?:#|[a-z][a-z0-9]*;)|(?:^|\n)(?: |[#>=:]|\| *[:-]|[+-](?!\d)|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|\]\(|\bwww\.|\b(?:mailto|xmpp):/iu;
 
 // A slash after a letter or digit (src/app.ts, 1/5) cannot start a bare absolute path.
 const UNSAFE_SLASH = /(?<![a-z0-9])\//i;

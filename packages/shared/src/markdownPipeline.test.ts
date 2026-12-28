@@ -191,14 +191,17 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
 );
 
 const insightRule = "─".repeat(20);
-const insightFence = (body: string, wrap = "") =>
-  [`${wrap}★ Insight ${insightRule}${wrap}`, body, `${wrap}${insightRule}${wrap}`].join("\n");
+const insightFence = (body: string, wrap = "", star = "★") =>
+  [`${wrap}${star} Insight ${insightRule}${wrap}`, body, `${wrap}${insightRule}${wrap}`].join("\n");
 
-it.each(["`"])("groups %j insight fences while preserving surrounding markdown", (wrap) => {
+it.each([
+  ["`", "★"],
+  ["`", "✶"],
+])("groups %j %s insight fences while preserving surrounding markdown", (wrap, star) => {
   const markdown = [
     "Before **bold** and [reference][src].",
     "",
-    insightFence("- Also [reference][src].", wrap),
+    insightFence("- Also [reference][src].", wrap, star),
     "",
     "After.",
     "",

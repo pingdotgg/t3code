@@ -95,6 +95,7 @@ import React, {
   useState,
   type ReactNode,
 } from "react";
+import { mayContainInsight } from "@t3tools/shared/assistantInsights";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
@@ -599,7 +600,7 @@ function getPrefixTextFlags(finishedBlocks: ReadonlyArray<string>): PrefixTextFl
   let mayHaveIssueLink = false;
   for (let index = 0; index < finishedBlocks.length; index += 1) {
     const block = finishedBlocks[index]!;
-    if (!hasInsight && block.includes("★ Insight")) hasInsight = true;
+    if (!hasInsight && mayContainInsight(block)) hasInsight = true;
     if (!mayHaveIssueLink && mayContainStandaloneIssueLink(block)) mayHaveIssueLink = true;
     if (hasInsight && mayHaveIssueLink) break;
   }
@@ -2701,8 +2702,8 @@ function ChatMarkdown({
       renderInsights &&
       (streamingBlocks !== null
         ? getPrefixTextFlags(streamingBlocks.finished).hasInsight ||
-          streamingBlocks.tail.includes("★ Insight")
-        : text.includes("★ Insight")),
+          mayContainInsight(streamingBlocks.tail)
+        : mayContainInsight(text)),
   });
   const sources = tree ? (
     <ChatMarkdownTextContext value={text}>
