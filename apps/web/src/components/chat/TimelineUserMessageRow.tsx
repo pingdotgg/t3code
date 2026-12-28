@@ -12,7 +12,6 @@ import {
   type ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import type { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
@@ -38,7 +37,6 @@ import {
 } from "../../session-logic";
 import {
   type ChatFileAttachment,
-  type ChatImageAttachment,
   isFileAttachment,
   isImageAttachment,
   isVideoAttachment,
@@ -62,9 +60,8 @@ import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
 import {
   useAssetUrlRefresh,
-  useAssetUrls,
   useAssetUrlState,
-  useShownImageAssetUrlState,
+  useShownImageAssetUrls,
 } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
@@ -435,82 +432,6 @@ function UserVideoAttachment({
   );
 }
 
-function UserMessageImage({
-  image,
-  resource,
-  environmentId,
-  loneImage,
-  standaloneMedia,
-  collage,
-  onPreview,
-  onCopySnapshot,
-}: {
-  readonly image: ChatImageAttachment;
-  readonly resource: AssetResource | null;
-  readonly environmentId: EnvironmentId;
-  readonly loneImage: boolean;
-  readonly standaloneMedia: boolean;
-  readonly collage: boolean;
-  readonly onPreview: () => void;
-  readonly onCopySnapshot: () => Promise<void>;
-}) {
-  const gt = useGT();
-  const liveAssetUrl = useAssetUrlState(environmentId, resource);
-  const shownAssetUrl = useShownImageAssetUrlState(environmentId, resource, liveAssetUrl);
-  const previewUrl =
-    shownAssetUrl._tag === "Success"
-      ? shownAssetUrl.url
-      : liveAssetUrl._tag === "Loading" || resource === null
-        ? (image.previewUrl ?? null)
-        : null;
-
-  return (
-    <>
-      {previewUrl ? (
-        <button
-          type="button"
-          className="block h-full w-full cursor-zoom-in"
-          aria-label={gt`Preview ${{ label: image.name }}`}
-          onClick={onPreview}
-        >
-          {/* Isolate the thumbnail raster from nearby activity repaints in Chromium. */}
-          {loneImage && image.source?.kind !== "snap-shot" ? (
-            <LoneMessageImage name={image.name} mimeType={image.mimeType} src={previewUrl} />
-          ) : (
-            <AttachmentImage
-              name={image.name}
-              mimeType={image.mimeType}
-              src={previewUrl}
-              alt={image.name}
-              decoding="async"
-              loading="lazy"
-              className={cn(
-                "block transform-gpu",
-                standaloneMedia && image.source?.kind === "snap-shot"
-                  ? "h-auto max-h-48 w-auto min-w-24 max-w-full object-contain"
-                  : "size-full object-cover",
-              )}
-            />
-          )}
-        </button>
-      ) : (
-        <div
-          className={cn(
-            "flex min-h-[72px] items-center justify-center px-2 py-3 text-center text-2xs text-muted-foreground/70",
-            loneImage && "h-48 w-64 max-w-full",
-            collage && "h-full",
-          )}
-        >
-          {image.name}
-        </div>
-      )}
-      {previewUrl && image.source?.kind === "snap-shot" ? (
-        <SnapShotAttachmentDetails source={image.source} onCopySnapshot={onCopySnapshot} />
-      ) : null}
-    </>
-  );
-}
-
 export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const item = row.projectedItem?.item;
@@ -802,16 +723,13 @@ function UserTimelineRow({
   const senderRef =
     sender === null ? null : threadReferenceRef(sender, ctx.activeThreadEnvironmentId);
   const resources = selectMessageImageResources(row.message.attachments);
-  const previewUrls = useAssetUrls(ctx.activeThreadEnvironmentId, resources);
+  const previewUrls = useShownImageAssetUrls(ctx.activeThreadEnvironmentId, resources);
   const [projectPreviews] = useState(createMessageAttachmentPreviewProjector);
   const previewUrlsById = new Map(
     resources.flatMap((resource, index) => {
       const url = previewUrls[index];
       return url ? [[resource.attachmentId, url] as const] : [];
     }),
-  );
-  const resourcesByAttachmentId = new Map(
-    resources.map((resource) => [resource.attachmentId, resource] as const),
   );
   const messageWithPreviews = projectPreviews(row.message, (attachment) =>
     previewUrlsById.get(attachment.id),
@@ -1143,19 +1061,58 @@ function UserTimelineRow({
                       : "aspect-[4/3] overflow-hidden rounded-lg border border-border/80",
             )}
           >
-            <UserMessageImage
-              image={image}
-              resource={resourcesByAttachmentId.get(image.id) ?? null}
-              environmentId={ctx.activeThreadEnvironmentId}
-              loneImage={loneImage}
-              standaloneMedia={standaloneMedia}
-              collage={collage}
-              onPreview={() => {
-                const preview = buildExpandedImagePreview(regularImages, image.id, copySnapshot);
-                if (preview) ctx.onImageExpand(preview);
-              }}
-              onCopySnapshot={() => copySnapshot(image.id)}
-            />
+            {image.previewUrl ? (
+              <button
+                type="button"
+                className="block h-full w-full cursor-zoom-in"
+                aria-label={gt`Preview ${{ label: image.name }}`}
+                onClick={() => {
+                  const preview = buildExpandedImagePreview(regularImages, image.id, copySnapshot);
+                  if (!preview) return;
+                  ctx.onImageExpand(preview);
+                }}
+              >
+                {/* Isolate the thumbnail raster from nearby activity repaints in Chromium. */}
+                {loneImage && image.source?.kind !== "snap-shot" ? (
+                  <LoneMessageImage
+                    name={image.name}
+                    mimeType={image.mimeType}
+                    src={image.previewUrl}
+                  />
+                ) : (
+                  <AttachmentImage
+                    name={image.name}
+                    mimeType={image.mimeType}
+                    src={image.previewUrl}
+                    alt={image.name}
+                    decoding="async"
+                    loading="lazy"
+                    className={cn(
+                      "block transform-gpu",
+                      standaloneMedia && image.source?.kind === "snap-shot"
+                        ? "h-auto max-h-48 w-auto min-w-24 max-w-full object-contain"
+                        : "size-full object-cover",
+                    )}
+                  />
+                )}
+              </button>
+            ) : (
+              <div
+                className={cn(
+                  "flex min-h-[72px] items-center justify-center px-2 py-3 text-center text-2xs text-muted-foreground/70",
+                  loneImage && "h-48 w-64 max-w-full",
+                  collage && "h-full",
+                )}
+              >
+                {image.name}
+              </div>
+            )}
+            {image.previewUrl && image.source?.kind === "snap-shot" ? (
+              <SnapShotAttachmentDetails
+                source={image.source}
+                onCopySnapshot={() => copySnapshot(image.id)}
+              />
+            ) : null}
           </div>
         ))}
         {userVideos.map((file) => (

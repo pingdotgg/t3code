@@ -58,6 +58,9 @@ export function createImageStore(files: ImageStoreBackend) {
   };
 
   return {
+    /** The stored file of `key` on disk, or undefined when absent or invalid. */
+    read: (environmentId: EnvironmentId, key: string): Promise<ArrayBuffer | undefined> =>
+      read(environmentId, files.fileName(key)),
     /**
      * The stored file of `key`, or what `download` gets, which is then stored if it `mayStay` and
      * nothing was cleared meanwhile.

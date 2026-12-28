@@ -6,28 +6,31 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type { getQuestionAnswerHistory } from "@t3tools/client-runtime/work-log/user-input";
 import { AppText as Text } from "../../components/ui/AppText";
 import { assetImageSource } from "../../lib/assetImageSource";
-import { useImageAssetUrlState } from "../../state/assets";
+import { useAttachmentImageState } from "../../lib/useAttachmentImageState";
 
 function AnswerFile(props: {
   environmentId: EnvironmentId;
   attachment: UserInputAttachments[string][number];
 }) {
   const resource = { _tag: "attachment", attachmentId: props.attachment.id } as const;
-  const state = useImageAssetUrlState(props.environmentId, resource);
-  const url = state._tag === "Success" ? state.url : null;
+  const isImage = props.attachment.type === "image";
+  const { state, uri: imageUri } = useAttachmentImageState(props.environmentId, resource, {
+    diskCache: isImage,
+  });
+  const remoteUrl = state._tag === "Success" ? state.url : null;
   return (
     <Pressable
       accessibilityRole="link"
       accessibilityLabel={props.attachment.name}
-      disabled={!url}
+      disabled={!remoteUrl}
       onPress={() => {
-        if (url) void tryOpenExternalUrl(url);
+        if (remoteUrl) void tryOpenExternalUrl(remoteUrl);
       }}
       className="gap-1"
     >
-      {props.attachment.type === "image" && url ? (
+      {isImage && imageUri ? (
         <Image
-          source={assetImageSource(props.environmentId, resource, url)}
+          source={assetImageSource(props.environmentId, resource, imageUri)}
           cachePolicy="memory-disk"
           style={{ width: 160, height: 96 }}
           contentFit="contain"

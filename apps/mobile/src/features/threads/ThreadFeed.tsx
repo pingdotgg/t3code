@@ -205,7 +205,8 @@ import { Image as ExpoImage } from "expo-image";
 import { useResolveClassNames } from "uniwind";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useFilePreviewGallery, FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
-import { assetImageSource, useCachedAssetImageUri } from "../../lib/assetImageSource";
+import { assetImageSource } from "../../lib/assetImageSource";
+import { useAttachmentImageState } from "../../lib/useAttachmentImageState";
 import {
   filePreviewSourceIdentifier,
   remoteAttachmentImageSource,
@@ -368,7 +369,7 @@ import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
-import { assetEnvironment, useImageAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import { assetEnvironment, useRefreshAssetUrl } from "../../state/assets";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
   environmentSession,
@@ -775,15 +776,7 @@ function MessageAttachmentImage(props: {
   const previewSource = remoteAttachmentImageSource(props.environmentId, props.attachmentId, props);
   const { resource } = previewSource;
   const sourceIdentifier = filePreviewSourceIdentifier(previewSource);
-  const imageState = useImageAssetUrlState(props.environmentId, resource);
-  const presentation = useEnvironmentPresentation(props.environmentId).presentation;
-  const cachedUri = useCachedAssetImageUri(
-    props.environmentId,
-    resource,
-    imageState._tag !== "Success" && presentation?.connection.phase !== "connected",
-    ExpoImage.getCachePathAsync,
-  );
-  const uri = imageState._tag === "Success" ? imageState.url : cachedUri;
+  const { uri } = useAttachmentImageState(props.environmentId, resource);
   const refreshAssetUrl = useRefreshAssetUrl(props.environmentId, resource);
   const retriedImage = useRef(false);
   const { handoff } = props;

@@ -18,7 +18,8 @@ import {
 } from "../lib/localAttachmentPreview";
 import { downloadAndShareAttachment } from "../lib/attachmentDownload";
 import { assetImageSource } from "../lib/assetImageSource";
-import { useImageAssetUrlState, useRefreshAssetUrl } from "../state/assets";
+import { useAttachmentImageState } from "../lib/useAttachmentImageState";
+import { useRefreshAssetUrl } from "../state/assets";
 import { AppText as Text } from "./ui/AppText";
 import { FilePreviewModal } from "./ui/FilePreviewModal";
 import { PresentationSource } from "./ui/NativePresentation";
@@ -43,7 +44,9 @@ export function ComposerContextAttachment(props: {
     : undefined;
   const inlineUri = composerAttachmentInlineUri(attachment);
   const remoteEnvironmentId = local || inlineUri ? null : (props.environmentId ?? null);
-  const asset = useImageAssetUrlState(remoteEnvironmentId, resource);
+  const { state: asset, uri: remoteUri } = useAttachmentImageState(remoteEnvironmentId, resource, {
+    diskCache: record.kind === "image",
+  });
   const refresh = useRefreshAssetUrl(remoteEnvironmentId, resource);
   const localPreview = useLocalAttachmentPreview(local ?? null);
   const error = localPreview.error ? gt`The local file is unavailable. Attach it again.` : null;
@@ -56,9 +59,7 @@ export function ComposerContextAttachment(props: {
     if (!sheetOpen) shareRequest.current?.abort();
     return () => shareRequest.current?.abort();
   }, [sheetOpen]);
-  const uri = local
-    ? localPreview.uri
-    : (inlineUri ?? (asset._tag === "Success" ? asset.url : null));
+  const uri = local ? localPreview.uri : (inlineUri ?? remoteUri);
   const share = async () => {
     if (shareRequest.current) return;
     setSharing(true);
@@ -115,7 +116,7 @@ export function ComposerContextAttachment(props: {
           />
         </Pressable>
       ) : null}
-      {error || (!local && asset._tag === "Failure") ? (
+      {error || (!local && !uri && asset._tag === "Failure") ? (
         <Text className="text-foreground-muted">
           {error ?? <T>Attachment unavailable. Reconnect and try again.</T>}
         </Text>

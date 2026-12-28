@@ -41,7 +41,6 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { useImageAssetUrlState } from "../../state/assets";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useQuietThreadShell } from "../../state/entities";
@@ -50,6 +49,7 @@ import { environmentServerConfigsAtom, serverEnvironment } from "../../state/ser
 import { useEnvironmentScope } from "../../state/session";
 import { useModelMentions } from "../../state/model-mentions";
 import { assetImageSource } from "../../lib/assetImageSource";
+import { useAttachmentImageState } from "../../lib/useAttachmentImageState";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   beginQueuedRunEdit,
@@ -598,8 +598,7 @@ function QueueAttachmentThumbnail(props: {
   readonly onPress: () => void;
 }) {
   const resource = queueAttachmentResource(props.attachment);
-  const imageState = useImageAssetUrlState(props.environmentId, resource);
-  const url = imageState._tag === "Success" ? imageState.url : null;
+  const { uri: url } = useAttachmentImageState(props.environmentId, resource);
   const gt = useGT();
   return (
     // Its own press target, so tapping an image previews it instead of editing the message.

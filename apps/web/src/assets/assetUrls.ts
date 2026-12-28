@@ -142,10 +142,10 @@ export function useAssetUrls(
   return urls;
 }
 
-/** Image URLs stay through a dropped connection and clear when the host refuses them. */
+/** Image attachment URLs stay through a dropped connection and clear when the host refuses them. */
 export function useShownImageAssetUrls(
   environmentId: EnvironmentId,
-  resources: ReadonlyArray<AssetResource>,
+  resources: ReadonlyArray<Extract<AssetResource, { readonly _tag: "attachment" }>>,
 ): ReadonlyArray<string | null> {
   const preparedConnection = usePreparedConnection(environmentId);
   const results = useAtomValue(assetEnvironment.createUrls({ environmentId, resources }));

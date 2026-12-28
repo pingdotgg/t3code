@@ -58,7 +58,7 @@ import {
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { Button, InlineButton } from "../ui/button";
 import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
-import { useAssetUrls } from "../../assets/assetUrls";
+import { useShownImageAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
 import { useThreadTitle } from "../../state/threadTitles";
 import { useAtomValue } from "@effect/atom-react";
@@ -1002,7 +1002,7 @@ function QuestionAnswerHistory({
     _tag: "attachment" as const,
     attachmentId: attachment.id,
   }));
-  const urls = useAssetUrls(activeThreadEnvironmentId, resources);
+  const urls = useShownImageAssetUrls(activeThreadEnvironmentId, resources);
   return (
     // Mounted while find is open so a collapsed card's matches exist; `beforematch` does not bubble.
     <div

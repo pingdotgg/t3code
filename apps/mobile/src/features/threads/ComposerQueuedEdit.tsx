@@ -9,8 +9,8 @@ import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { useImageAssetUrlState } from "../../state/assets";
 import { assetImageSource } from "../../lib/assetImageSource";
+import { useAttachmentImageState } from "../../lib/useAttachmentImageState";
 
 export function ComposerQueuedEditBanner(props: {
   readonly saving: boolean;
@@ -80,8 +80,7 @@ function QueuedEditAttachmentChip(props: {
     mimeType: attachment.mimeType,
     disposition: "inline",
   } as const;
-  const imageState = useImageAssetUrlState(props.environmentId, isImage ? resource : null);
-  const url = imageState._tag === "Success" ? imageState.url : null;
+  const { uri: url } = useAttachmentImageState(props.environmentId, isImage ? resource : null);
 
   return (
     <View

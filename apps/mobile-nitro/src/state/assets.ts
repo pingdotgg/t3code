@@ -27,7 +27,9 @@ import { environmentSession } from "./server.ts";
 export type { AssetUrlState };
 
 const IDLE_RESULT_ATOM = Atom.make(AsyncResult.initial());
-const NO_CONNECTION_PHASE_ATOM = Atom.make<EnvironmentConnectionPhase | undefined>(undefined);
+export const NO_CONNECTION_PHASE_ATOM = Atom.make<EnvironmentConnectionPhase | undefined>(
+  undefined,
+);
 const NONE_CONNECTION_ATOM = Atom.make(Option.none<{ readonly httpBaseUrl: string }>());
 
 /** Signed URLs for a host's files and message attachments, as apps/mobile mints them. */
@@ -86,7 +88,8 @@ export function useShownAssetUrl(
   const refused = isAssetUrlRefused(state, connectionPhase, waiting);
   const next = retainShownAssetUrl(shown, key, state, refused);
   if (next !== shown) setShown(next);
-  return { state: state._tag === "Success" ? state : (next?.state ?? state), refused };
+  const liveState = state._tag === "Failure" && waiting ? ({ _tag: "Loading" } as const) : state;
+  return { state: state._tag === "Success" ? state : (next?.state ?? liveState), refused };
 }
 
 /** {@link useShownAssetUrl} for an image, which draws its own failure. */
