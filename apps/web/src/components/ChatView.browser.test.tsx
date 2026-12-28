@@ -1817,6 +1817,20 @@ it.each(["typed", "pasted"] as const)(
   },
 );
 
+it("text typed while the composer is not focused continues a diff's deleted line", async () => {
+  const thread = threadWithHistory("diff-deletion", 1);
+  using _environment = installFakeEnvironment([thread]);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  useComposerDraftStore.getState().setPrompt(threadRef, "@@ -1 +1 @@\n---");
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toHaveTextContent("@@ -1 +1 @@---");
+  (editor.element() as HTMLElement).blur();
+  await userEvent.keyboard("hello");
+  await expect.element(editor).toHaveTextContent("@@ -1 +1 @@---hello");
+  expect(readComposerDraftPrompt(threadRef)).toBe("@@ -1 +1 @@\n---hello");
+});
+
 // ChatView calls this once per render, so its calls count the screen's renders.
 vi.mock(import("~/components/ChatView.logic"), async (original) => {
   const logic = await original();

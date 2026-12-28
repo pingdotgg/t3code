@@ -253,6 +253,7 @@ import {
   inlineContextReferenceReplacement,
   leadingBoundary,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { buildTiptapContent } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
   attachmentContextRecord,
   copyableAttachmentContextRecord,
@@ -3716,9 +3717,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const separator = leadingBoundary(prompt, cursor);
     // Text added as is still starts a new line after a divider or a code block's closing fence.
     const needsNewLine =
-      settings.composerRichTextEnabled && !isLiteralPendingAnswer && !text.startsWith("\n");
-    const boundary =
-      options?.ensureLeadingBoundary || (needsNewLine && separator === "\n") ? separator : "";
+      separator === "\n" &&
+      settings.composerRichTextEnabled &&
+      !isLiteralPendingAnswer &&
+      !text.startsWith("\n") &&
+      // A `---` that deletes a line in a diff is drawn as plain text, so typing continues it.
+      buildTiptapContent(prompt, () => null).at(-1)?.type !== "paragraph";
+    const boundary = options?.ensureLeadingBoundary || needsNewLine ? separator : "";
     const rangeEnd = extendReplacementRangeForTrailingSpace(prompt, cursor, text);
     return applyPromptReplacement(
       cursor,
