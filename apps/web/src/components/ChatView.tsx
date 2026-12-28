@@ -5117,6 +5117,7 @@ export default function ChatView(props: ChatViewProps) {
                     onAddProjectScript={saveProjectScriptStable}
                     onUpdateProjectScript={updateProjectScriptStable}
                     onDeleteProjectScript={deleteProjectScriptStable}
+                    onCompactContext={compactDisabled ? undefined : onComposerCompactContextStable}
                     usage={{
                       providerInstanceId: activeProviderInstanceId,
                       model: activeUsageModel,
