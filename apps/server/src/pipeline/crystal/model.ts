@@ -91,8 +91,15 @@ export function normalizeTerm(raw: string): string | null {
   return size < 2 || size > 24 || /^\p{Number}+$/u.test(term) || generic.has(term) ? null : term;
 }
 
+export function stripSecretNotes(text: string): string {
+  return text.replace(
+    /\b[A-Za-z_][A-Za-z0-9_]{0,63} \((?:saved in `[^`\r\n]+`; read it inside commands and never print it|use `bws:\/\/[^`\r\n]+` with provider `[^`\r\n]+` in bws_http_request)\)\s*/g,
+    "",
+  );
+}
+
 export function stripToUserProse(text: string): string {
-  const stripped = replaceReferenceTokens(text, () => " ")
+  const stripped = replaceReferenceTokens(stripSecretNotes(text), () => " ")
     .replace(
       /(?:^|\n)[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:\n[ \t]*\1[`~ \t]*(?=\n|$)|$)|$)/g,
       "\n",
@@ -103,7 +110,7 @@ export function stripToUserProse(text: string): string {
     .replace(/\[[^\]\n]+\]\([^)\n]*\)/g, " ");
   return stripped
     .split("\n")
-    .filter((line) => line.length <= 240 && !/^\s*>/.test(line) && !/^(?:\t| {4})\S/.test(line))
+    .filter((line) => line.length <= 1200 && !/^\s*>/.test(line) && !/^(?:\t| {4})\S/.test(line))
     .join("\n")
     .trim()
     .slice(0, 1500);

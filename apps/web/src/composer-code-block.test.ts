@@ -14,6 +14,7 @@ import StarterKit from "@tiptap/starter-kit";
 
 import {
   buildTiptapContent,
+  ComposerPipelineReferenceExtension,
   ComposerCodeBlockExtension,
   ComposerListExtensions,
   serializeEditorDoc,
@@ -23,6 +24,7 @@ const extensions = [
   StarterKit.configure({ codeBlock: false, trailingNode: false }),
   ComposerCodeBlockExtension,
   ...ComposerListExtensions,
+  ComposerPipelineReferenceExtension,
   Node.create({
     name: "composer-mention",
     group: "inline",
@@ -51,6 +53,18 @@ function codeEditor(code: string, at?: { from: number; to?: number }) {
 
 const textOf = (editor: Editor) => editor.state.doc.textContent;
 
+it("leaves Pipeline token examples literal in a fenced code block", () => {
+  const source = "```md\n@[优惠券账本](pipeline://crystal/cry_123)\n```";
+  const editor = new Editor({
+    extensions,
+    content: { type: "doc", content: buildTiptapContent(source, () => null) },
+  });
+  expect(editor.state.doc.firstChild?.textContent).toBe(
+    "@[优惠券账本](pipeline://crystal/cry_123)",
+  );
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(source);
+  editor.destroy();
+});
 describe("indentedNewlineInCodeBlock", () => {
   it("carries the current indentation onto the new line", () => {
     const editor = codeEditor("function f() {\n  body()");

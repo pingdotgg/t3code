@@ -258,6 +258,8 @@ import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import { markdownFileChips, type MarkdownLinkBase } from "./chat/markdownFileChips";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
+import { parseReferenceUri } from "@t3tools/shared/pipelineReferences";
+import { PipelineReferenceChip } from "./knowledge/PipelineReferenceChip";
 import { markdownUrlTransform } from "./chat/markdownUrlTransform";
 import { hastHasText, hastPlainTextDeep, hastUrls, plainHastText } from "./chat/markdownHast.logic";
 import {
@@ -1653,6 +1655,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
       windowsDrivePaths,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
+    const reference = node?.properties.dataPipelineReference;
+    const pipeline = typeof reference === "string" ? parseReferenceUri(reference) : null;
+    if (pipeline)
+      return <PipelineReferenceChip kind={pipeline.kind} label={hastPlainTextDeep(node)} />;
     const citation = href ? parseAssistantCitationHref(href) : null;
     const before = node?.position?.start.offset;
     const after = node?.position?.end.offset;

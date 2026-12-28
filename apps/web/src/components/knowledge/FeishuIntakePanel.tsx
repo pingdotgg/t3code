@@ -47,11 +47,17 @@ export function FeishuTicketCard(props: {
   const gt = useGT();
   const { ticket } = props;
   const uri = formatReferenceUri("feishu", ticket.id);
+  const shortId = ticket.id.replace(/^(fsh_[a-f0-9]{6})[a-f0-9]{26}$/i, "$1");
   return (
     <article className="space-y-3 rounded-lg border border-border px-3 py-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span dir="ltr" className="truncate font-mono text-xs text-secondary-label">
-          #{ticket.id}
+        <span
+          // oxlint-disable-next-line t3code/no-native-title-tooltip -- Preserve the full ticket identifier on hover for the abbreviated Feishu ID.
+          title={`#${ticket.id}`}
+          dir="ltr"
+          className="truncate font-mono text-xs text-secondary-label"
+        >
+          #{shortId}
         </span>
         <Badge variant={ticket.status === "pending" ? "outline" : "secondary"}>
           {m(ticketStates[ticket.status])}
@@ -65,7 +71,7 @@ export function FeishuTicketCard(props: {
           <p className="text-xs font-medium text-secondary-label">
             <T>Read-only reply</T>
           </p>
-          <p dir="auto" className="line-clamp-5 text-sm wrap-anywhere whitespace-pre-wrap">
+          <p dir="auto" className="line-clamp-12 text-sm wrap-anywhere whitespace-pre-wrap">
             {ticket.replyText}
           </p>
         </div>
@@ -95,7 +101,7 @@ export function FeishuTicketCard(props: {
         <Button
           size="xs"
           variant="outline"
-          onClick={() => props.onInsert(gt`Feishu #${{ id: ticket.id }}`, uri)}
+          onClick={() => props.onInsert(gt`Feishu #${{ id: shortId }}`, uri)}
         >
           <AtSign aria-hidden className="size-3.5" /> <T>Reference</T>
         </Button>
@@ -231,6 +237,7 @@ export function FeishuIntakePanel(props: KnowledgeViewProps) {
       </div>
       {settingsOpen && config.data && canManage && canWriteSettings ? (
         <FeishuRelaySettings
+          environmentId={environmentId}
           key={JSON.stringify(config.data)}
           config={config.data}
           projects={projects}

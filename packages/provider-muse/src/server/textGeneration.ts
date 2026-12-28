@@ -24,6 +24,7 @@ import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalo
 import { isMuseUsageLimitFailure } from "./usageLimits.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import {
+  type Operation,
   generatedThreadTitle,
   investigationUnsupported,
   timeoutResponse,
@@ -87,7 +88,6 @@ const isMuseSdkError = Schema.is(MuseSdkError);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-type Operation = keyof ProviderTextGeneration;
 class MuseTurnFailure extends Schema.TaggedError<MuseTurnFailure>()("MuseTurnFailure", {
   turnError: TurnError,
 }) {
@@ -401,6 +401,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
+    generateStructured: runMuseJson,
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

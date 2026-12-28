@@ -27,6 +27,7 @@ import type {
 import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { ContextChipShell } from "../contextChipParts";
 import { PierreEntryIcon } from "./PierreEntryIcon";
+import { PipelineReferenceChip } from "../knowledge/PipelineReferenceChip";
 import { SavedSecretChip } from "./SavedSecretChip";
 import { SkillChipIcon } from "./SkillInlineText";
 
@@ -85,6 +86,8 @@ function renderSegments(
       // The editor's model chip is a popover trigger, which cannot nest in the row's button.
       case "model":
         return segment.source;
+      case "pipeline-reference":
+        return <PipelineReferenceChip key={key} kind={segment.kind} label={segment.label} />;
       case "secret":
         return <SavedSecretChip key={key} name={segment.name} />;
       case "citation":

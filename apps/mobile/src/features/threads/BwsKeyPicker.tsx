@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { bwsPickerKey } from "@t3tools/client-runtime/state/bws";
+import { bwsPickerKey, showBwsVerification } from "@t3tools/client-runtime/state/bws";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -52,6 +52,7 @@ export function BwsKeyPicker(props: {
     pending.current = null;
     setVerifying(false);
     if (response._tag === "Success" && response.value.exists) {
+      setQuery("");
       props.onSelect(response.value.reference, response.value.key);
       setGuidance("");
     } else {
@@ -62,6 +63,15 @@ export function BwsKeyPicker(props: {
       );
     }
   };
+  if (props.reference)
+    return (
+      <View className="flex-row items-center gap-2">
+        <Text className="flex-1 font-t3-mono text-sm" numberOfLines={1}>
+          {props.reference}
+        </Text>
+        <Button label={gt`Edit`} disabled={disabled} onPress={() => props.onSelect("", "")} />
+      </View>
+    );
   return (
     <View className="gap-2">
       <TextInput
@@ -78,7 +88,6 @@ export function BwsKeyPicker(props: {
         autoCorrect={false}
         autoComplete="off"
       />
-      {props.reference ? <Text className="font-t3-mono text-sm">{props.reference}</Text> : null}
       {data?.keys.length ? (
         data.keys.slice(0, 8).map((item) => (
           <Pressable
@@ -89,6 +98,7 @@ export function BwsKeyPicker(props: {
             className="min-h-11 justify-center rounded-md border border-border px-3 py-2"
             onPress={() => {
               setGuidance("");
+              setQuery("");
               props.onSelect(item.reference, item.key);
             }}
           >
@@ -108,7 +118,7 @@ export function BwsKeyPicker(props: {
       )}
       {key !== undefined &&
       props.reference !== `bws://${key}` &&
-      (guidance !== "" || (!loading && data?.keys.some((item) => item.key === key) !== true)) ? (
+      showBwsVerification(guidance, loading, data?.keys.length) ? (
         <View className="gap-2 rounded-md border border-border p-3">
           <Text className="text-sm text-foreground-muted" accessibilityLiveRegion="polite">
             {guidance || gt`Create ${{ key }} in Bitwarden Secrets Manager, then verify it here.`}

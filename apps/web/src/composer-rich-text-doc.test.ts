@@ -11,6 +11,7 @@ import { collapseExpandedComposerCursor, pastedPathQueryLength } from "./compose
 import {
   buildDocJson,
   buildTiptapContent,
+  ComposerPipelineReferenceExtension,
   caretTakesMarksBefore,
   ComposerBlockExtensions,
   ComposerCodeBlockExtension,
@@ -57,6 +58,7 @@ const schema = getSchemaByResolvedExtensions(
       code: false,
     }),
     ComposerCodeExtension,
+    ComposerPipelineReferenceExtension,
     stubAtom("composer-mention", { path: { default: "" }, source: { default: "" } }),
     stubAtom("composer-skill", {
       skillName: { default: "" },
@@ -95,6 +97,21 @@ function roundTrip(value: string) {
   return serializeEditorDoc(doc);
 }
 
+it.each([
+  "@[优惠券账本](pipeline://crystal/cry_123)",
+  "@[web · src/a.ts:1-4](alma://review/branch%3Aweb%40a)",
+])("round trips %s as one atomic reference", (source) => {
+  for (const map of [roundTrip(source), roundTripPlain(source)]) {
+    expect(map.value).toBe(source);
+    expect(map.runs).toContainEqual(
+      expect.objectContaining({
+        nodeName: "composer-pipeline-reference",
+        docLen: 1,
+        mdLen: source.length,
+      }),
+    );
+  }
+});
 describe("editable math source", () => {
   it.each(["Area $x_i^2$ after"])("keeps TeX editable and round trips its source: %s", (source) => {
     const map = roundTrip(source);
@@ -127,6 +144,7 @@ const plainSchema = getSchemaByResolvedExtensions(
       strike: false,
       code: false,
     }),
+    ComposerPipelineReferenceExtension,
     stubAtom("composer-mention", { path: { default: "" }, source: { default: "" } }),
     stubAtom("composer-skill", {
       skillName: { default: "" },
@@ -677,6 +695,7 @@ describe("inline code entry", () => {
         ComposerStrikeExtension,
         ComposerCodeExtension,
         ComposerCodeBlockExtension,
+        ComposerPipelineReferenceExtension,
         stubAtom("composer-mention", { path: { default: "" }, source: { default: "" } }),
       ],
       content: { type: "doc", content: [{ type: block }] },
@@ -698,6 +717,17 @@ describe("inline code entry", () => {
       if (!handled) editor.view.dispatch(insert());
     }
   }
+
+  it("turns a typed Pipeline reference into an atom outside code only", () => {
+    const source = "@[优惠券账本](pipeline://crystal/cry_123)";
+    const editor = editorFor();
+    type(editor, source);
+    expect(editor.state.doc.firstChild?.firstChild?.type.name).toBe("composer-pipeline-reference");
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(source);
+    const code = editorFor("codeBlock");
+    type(code, source);
+    expect(code.state.doc.textContent).toBe(source);
+  });
 
   it.each(["prefix "])(
     "formats a filled pair after %j, leaves following text plain, and keeps the normal input rule",

@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { messageRows, type KnowledgeMessage } from "../messages.ts";
-import { extractLocalTerms, stripToUserProse } from "./model.ts";
+import { extractLocalTerms, stripSecretNotes, stripToUserProse } from "./model.ts";
 import * as Crystals from "./service.ts";
 
 const MAX_TURNS_PER_RUN = 3;
@@ -57,8 +57,8 @@ export const extractForThread = Effect.fn("Crystal.extractForThread")(function* 
         WHERE thread_id = ${threadId} AND deleted_at IS NULL
         RETURNING anchor_id
       `;
-        if (!claimed || !prose) return [];
-        const seeds = yield* crystals.scanSeedsForTurn(prose, occurrence);
+        if (!claimed) return [];
+        const seeds = yield* crystals.scanSeedsForTurn(stripSecretNotes(message.text), occurrence);
         const events = yield* crystals.recordTermOccurrences(
           [...local, ...extra.slice(0, 16)],
           occurrence,

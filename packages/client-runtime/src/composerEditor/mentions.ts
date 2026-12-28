@@ -1,5 +1,7 @@
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { pastedSecretReferences } from "@t3tools/client-runtime/secret-request";
+import { extractReferences } from "@t3tools/shared/pipelineReferences";
+import type { PipelineReferenceKind } from "@t3tools/contracts/pipelineKnowledge";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import {
@@ -15,6 +17,13 @@ import {
 import { markdownMathRanges } from "./markdownMath.ts";
 
 export type ComposerPromptSegment =
+  | {
+      type: "pipeline-reference";
+      label: string;
+      uri: string;
+      kind: PipelineReferenceKind;
+      source: string;
+    }
   | {
       type: "text";
       text: string;
@@ -149,10 +158,20 @@ export function collectComposerPromptInlineTokens(
       ? inlineTokens
       : [...inlineTokens, ...models].sort((left, right) => left.start - right.start);
   const citations = collectAssistantCitations(text);
-  if (citations.length === 0 && references.length === 0) return tokens;
+  const pipeline = extractReferences(text);
+  if (citations.length === 0 && references.length === 0 && pipeline.length === 0) return tokens;
 
   // An unfinished @ mention can otherwise consume the start of a link label.
   const links = [
+    ...pipeline.map(({ label, ref, start, end }) => ({
+      type: "pipeline-reference" as const,
+      label,
+      kind: ref.kind,
+      uri: ref.uri,
+      start,
+      end,
+      source: text.slice(start, end),
+    })),
     ...citations.map((match) => ({ ...match, type: "citation" as const })),
     ...references.map((match) => ({ ...match, type: "context-reference" as const })),
   ];
@@ -181,7 +200,10 @@ function splitPromptTextIntoComposerSegments(
       pushTextSegment(segments, text.slice(cursor, match.start));
     }
 
-    if (match.type === "citation") {
+    if (match.type === "pipeline-reference") {
+      const { type, kind, label, source, uri } = match;
+      segments.push({ type, kind, label, source, uri });
+    } else if (match.type === "citation") {
       segments.push({ type: "citation", citation: match.citation, source: match.source });
     } else if (match.type === "context-reference") {
       segments.push({

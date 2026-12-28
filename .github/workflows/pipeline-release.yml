@@ -8,8 +8,8 @@ on:
       tag:
         type: string
         required: true
-        default: "v0.1.0"
-        description: "Release tag (e.g. v0.1.0)"
+        default: "v0.1.1"
+        description: "Release tag (e.g. v0.1.1)"
       prerelease:
         type: boolean
         required: false
@@ -287,9 +287,11 @@ jobs:
             "![Pipeline Workspace]($tour/01-pipeline-workspace.png)" \
             "" \
             "### 2. Bitwarden Blind-Proxy Key Picker / BWS 盲代理密钥卡" \
+            "![BWS Secret Search]($tour/02a-bws-secret-search.png)" \
             "![BWS Secret Picker]($tour/02-bws-secret-picker.png)" \
             "" \
-            "### 3. Alma-Parity Seed Slots & Formal Crystals / 种子槽与正式结晶清单" \
+            "### 3. Alma-Parity AI Prefill & Formal Crystal Knowledge Card / AI 预填与正式结晶知识卡" \
+            "![Crystal AI Prefilled]($tour/03a-crystal-ai-prefilled.png)" \
             "![Crystals]($tour/03-crystal-formal.png)" \
             "" \
             "### 4. Bi-Directional Reference Graph & ±90-Char Backlinks / 双链图谱与反向链接上下文高亮" \

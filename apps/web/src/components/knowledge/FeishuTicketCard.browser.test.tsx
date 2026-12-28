@@ -39,6 +39,7 @@ it("offers the Feishu reference, screenshot, and thread conversion from a ticket
       onOpen={onOpen}
     />,
   );
+  await expect.element(screen.getByText("#fsh_123456")).toHaveAttribute("title", "#" + id);
   await expect
     .element(screen.getByText("The checkout service uses the payment ledger."))
     .toBeVisible();
@@ -46,7 +47,7 @@ it("offers the Feishu reference, screenshot, and thread conversion from a ticket
     .element(screen.getByRole("link", { name: "Checkout.png" }))
     .toHaveAttribute("href", "https://example.test/checkout.png");
   await userEvent.click(screen.getByRole("button", { name: "Reference" }));
-  expect(onInsert).toHaveBeenCalledExactlyOnceWith("Feishu #" + id, "pipeline://feishu/" + id);
+  expect(onInsert).toHaveBeenCalledExactlyOnceWith("Feishu #fsh_123456", "pipeline://feishu/" + id);
   await userEvent.click(screen.getByRole("button", { name: "Start multi-repo thread" }));
   expect(onOpen).toHaveBeenCalledTimes(1);
 });

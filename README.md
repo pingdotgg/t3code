@@ -37,49 +37,53 @@ Extract the CLI archive and run `./pipeline --help`. For the Feishu relay, follo
 
 ## Visual Tour / 功能实测界面截图
 
-These Retina screenshots come from an isolated Pipeline server, two Git repositories, and a local Feishu relay. 截图来自独立运行的 Pipeline 服务端、两个 Git 仓库及本地飞书哨兵。
+These screenshots come from a live Pipeline server, two Git repositories (`miniapp-client` + `backend-api`) with a linked `feat/coupon-ledger` worktree, real authenticated `Codex` (`GPT-6.3-Astra`) turns, and a live local Feishu relay. 截图均采集自真实运行的 Pipeline 服务端、双 Git 仓库与独立 Worktree、真实 `Codex` (`GPT-6.3-Astra`) 多轮对话及本地飞书哨兵。
 
-### Workspace / 多仓工作台
+### Workspace / 多仓工作台与自动结晶材料捕获
 
-The coupon-ledger thread runs in a linked Git worktree with a live diff summary. 优惠券账本会话使用独立 worktree，右侧显示实际变更统计。
+Both `miniapp-client` and `backend-api` run in the same workspace; a real `Codex` cross-repo inspection turn automatically attaches as seed material for `优惠券账本`. 同一工作台同时挂载 `miniapp-client` 与 `backend-api`，真实 `Codex` 跨仓分析对话自动捕获为种子结晶材料。
 
-![Pipeline workspace with a linked worktree and diff summary](docs/screenshots/01-pipeline-workspace.png)
+![Pipeline multi-repo workspace with real Codex turn and auto-captured seed material](docs/screenshots/01-pipeline-workspace.png)
 
-### Bitwarden key picker / Bitwarden 密钥选择
+### Bitwarden key picker / Bitwarden 盲代理密钥选择
 
-The picker resolves `bws://WECHAT_PAY_MCH_KEY` and displays the key name and note. 选择器解析 BWS 引用，卡片显示键名与备注。
+The picker searches metadata (`WECHAT_PAY_MCH_KEY` and its note) and collapses to a clean `bws://WECHAT_PAY_MCH_KEY` handle without exposing secret plaintext. 选择器按元数据检索键名与备注，选中后收敛为 `bws://WECHAT_PAY_MCH_KEY` 句柄，全程零明文暴露。
 
-![Bitwarden key resolution in the Add a secret dialog](docs/screenshots/02-bws-secret-picker.png)
+![Bitwarden key search in Add a secret](docs/screenshots/02a-bws-secret-search.png)
 
-### Seed slots and Formal Crystals / 种子槽与正式结晶
+![Bitwarden key selected in Add a secret](docs/screenshots/02-bws-secret-picker.png)
 
-An active seed shows its checklist and evidence beside the confirmed coupon-ledger definition. 待整理种子展示清单与证据，已确认的优惠券账本结晶同时展示定义。
+### Alma-style AI Prefill & Formal Crystal Knowledge Card / AI 自动预填与正式结晶知识卡
 
-![An active seed slot and the confirmed coupon-ledger Crystal](docs/screenshots/03-crystal-formal.png)
+`✨ AI prefill` synthesizes all 5 `Concept` fields (`Definition`, `Includes`, `Excludes`, `Examples`, `Source`) with human-readable turn provenance chips; confirming promotes it to a read-only Formal `Knowledge card` alongside active seed slots. `✨ AI prefill` 基于真实对话材料自动填满全部 5 个概念字段并附带可读出处胶囊，一键 `Confirm Formal` 升格为只读正式结晶卡片。
 
-### Reference graph and backlinks / 引用图谱与反向链接
+![Crystal checklist automatically prefilled across all 5 Concept fields by Codex](docs/screenshots/03a-crystal-ai-prefilled.png)
 
-The graph connects the Crystal, a kept snippet, and a BWS key, with the incoming reference highlighted in context. 图谱连接结晶、已保留片段和 BWS 键，同时高亮反向引用的上下文。
+![Active seed slot, Formal Crystals list, and read-only Formal Knowledge card](docs/screenshots/03-crystal-formal.png)
 
-![Coupon-ledger reference graph with a highlighted backlink and Bitwarden outlink](docs/screenshots/04-reference-graph-backlinks.png)
+### Reference graph and backlinks / 双链图谱与反向链接上下文高亮
+
+The graph connects the incoming thread turn, the `优惠券账本` Crystal, and `WECHAT_PAY_MCH_KEY`, with ±90-character backlink excerpts and inline `@优惠券账本` chips in chat messages. 双链图谱连接会话入链、正式结晶与 BWS 密钥，展示前后 ±90 字符反向引用高亮，并在聊天消息气泡内渲染 `@优惠券账本` 内联引用胶囊。
+
+![Coupon-ledger reference graph with highlighted backlink and Bitwarden outlink](docs/screenshots/04-reference-graph-backlinks.png)
 
 ### 30-minute Scratch tray / 30 分钟暂存托盘
 
-A live capture and a kept snippet sit beside the composer's secret chip and `@crystal:` suggestions. 暂存托盘同时显示倒计时与已保留片段，输入框展示密钥标签和结晶补全。
+An expiring `30m` capture and a permanent `Kept` snippet sit beside the composer's inline `@优惠券账本` reference chip. 暂存托盘同时展示 `30m` 倒计时摘录与已固化（`Kept`，不再过期）的永久片段，输入框内渲染 `@优惠券账本` 原子引用胶囊。
 
-![Scratch tray countdown and kept item beside reference autocomplete](docs/screenshots/05-scratch-30m-tray.png)
+![Scratch tray 30m countdown and kept snippet beside inline Crystal chip](docs/screenshots/05-scratch-30m-tray.png)
 
-### Reading Path / 阅读路径
+### Reading Path / 阅读链路分支与 PR 评审
 
-The branch review shows a cross-file call tree, linked tests, outside changes, read progress, and a quoted diff. 分支评审显示跨文件调用链、关联测试、链外变更、已读进度与引用的差异片段。
+The worktree review opens directly on the first AST call-chain slice (`checkout.ts#prepareOrder` → `coupon.ts#computeCouponDiscount`, tested by `checkout.test.ts#verifyCheckout`), tracks read progress, renders a syntax-highlighted diff, and quotes `@miniapp-client · src/checkout.ts:10-12` as an inline chip. 阅读链路默认定位首个跨文件 AST 调用链切片，关联测试与链外变更，渲染语法高亮 Diff 并一键插入代码行引用胶囊。
 
-![Reading Path with file progress, linked tests, and a quoted checkout diff](docs/screenshots/06-reading-path-review.png)
+![Reading Path with AST call tree, syntax-highlighted diff, and inline code chip](docs/screenshots/06-reading-path-review.png)
 
-### Feishu intake / 飞书工单
+### Feishu intake / 飞书薄哨兵与本地只读沙箱桥
 
-The Mac drains a queued question, replies with Crystal and source evidence, and offers to start a multi-repo thread. Mac 上线后处理离线工单，引用结晶和源码答复，并提供多仓会话入口。
+The Mac drains a queued offline Feishu question, replies from the read-only sandbox citing `结晶「优惠券账本」` and repository source files, and offers one-click `Start multi-repo thread`. Mac 上线后自动排空离线飞书工单，只读沙箱引用正式结晶「优惠券账本」与仓库源码作答，并支持一键拉起多仓会话。
 
-![Feishu relay connected with an answered ticket and a multi-repo thread action](docs/screenshots/07-feishu-relay-intake.png)
+![Feishu relay connected with an answered ticket citing Formal Crystal and source files](docs/screenshots/07-feishu-relay-intake.png)
 
 ## Run from source
 

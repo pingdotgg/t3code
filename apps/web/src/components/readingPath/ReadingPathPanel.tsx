@@ -250,6 +250,27 @@ export function ReadingPathPanel(props: PanelProps) {
   );
 }
 
+function initialNodeId(snapshot: ReadingPathSnapshot | null, firstUnreadFileNode?: string) {
+  if (!snapshot) return null;
+  const { version, read } = snapshot;
+
+  function visit(nodes: readonly TreeSpec[]): string | undefined {
+    for (const { n, c } of nodes) {
+      if (statusOf(version, read, n) !== "read") return n;
+      const child = visit(c);
+      if (child !== undefined) return child;
+    }
+  }
+
+  for (const slice of version.slices) {
+    const id = visit(slice.roots);
+    if (id !== undefined) return id;
+  }
+  return (
+    firstUnreadFileNode ?? version.slices[0]?.roots[0]?.n ?? version.files[0]?.nodeIds[0] ?? null
+  );
+}
+
 function ReadingReview(
   props: PanelProps & { readonly target: ReadingTarget; readonly canWrite: boolean },
 ) {
@@ -272,9 +293,7 @@ function ReadingReview(
   const read = snapshot?.read;
   const queue = version && read ? unreadFileQueue(version, read) : [];
   const nodeId =
-    selected && version?.nodes[selected]
-      ? selected
-      : (queue[0]?.nodeId ?? version?.files[0]?.nodeIds[0] ?? null);
+    selected && version?.nodes[selected] ? selected : initialNodeId(snapshot, queue[0]?.nodeId);
   const node = nodeId ? version?.nodes[nodeId] : undefined;
   const file = node ? version?.files.find(({ path }) => path === node.path) : undefined;
   const progress = version && read ? fileProgress(version, read) : null;
@@ -378,7 +397,8 @@ function ReadingReview(
     if (quote && node) {
       const path = node.side === "base" ? (file?.oldPath ?? node.path) : node.path;
       const location = path + ":" + node.line + (node.line === node.end ? "" : "-" + node.end);
-      if (props.onInsert?.(token + " " + location)) return;
+      const repo = snapshot.title.split(" · ")[0];
+      if (props.onInsert?.(formatReferenceToken(`${repo} · ${location}`, uri))) return;
       toastManager.add({
         type: "warning",
         title: gt`Open an editable composer to insert a reference.`,
@@ -598,7 +618,9 @@ function ReadingNavigation(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- jump to the selected navigation row even inside a collapsed slice
   useEffect(() => {
     if (selected === null) return;
-    const button = nav.current?.querySelector("[data-reading-selected]");
+    const container = nav.current;
+    if (!container) return;
+    const button = container.querySelector("[data-reading-selected]");
     if (!button) return;
     for (
       let parent = button.closest("details");
@@ -606,7 +628,11 @@ function ReadingNavigation(props: {
       parent = parent.parentElement?.closest("details") ?? null
     )
       parent.open = true;
-    button.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const bounds = container.getBoundingClientRect();
+    const buttonBounds = button.getBoundingClientRect();
+    if (buttonBounds.top < bounds.top || buttonBounds.bottom > bounds.bottom) {
+      button.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
   }, [selected]);
 
   function row(id: string, relation?: TreeSpec["relation"], reason?: OutsideReason) {

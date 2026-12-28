@@ -181,15 +181,26 @@ it.effect(
       const links = yield* Links.ReferenceLinks;
       const registry = yield* Registry.ReferenceRegistry;
       yield* addThread("t", "Billing changes");
+      const note = "BILLING_KEY (use `bws://BILLING_KEY` with provider `bws` in bws_http_request)";
+      const text = `Review @[Key](${key}) and @[Intake](${ticket})`;
       yield* saveMessage({
         threadId: "t",
         id: "message",
-        text: `@[Key](${key}) and @[Intake](${ticket})`,
+        text: `${note} ${text}`,
       });
       yield* links.drain();
       const message = formatMessageUri("t", "message");
       const one = yield* registry.graph(key, 1, { canReadBws: true });
       expect(one.nodes.map(({ uri }) => uri)).toEqual([key, message]);
+      expect(one.nodes[1]?.summary).toBe(text);
+      expect(one.backlinks[0]?.excerpt?.before).toBe("Review ");
+      expect((yield* registry.resolve(message, true, {})).body).toBe(text);
+      expect(yield* registry.search({ q: "message:review", threadId: "t" }, {})).toMatchObject([
+        { uri: message, title: text },
+      ]);
+      expect(yield* registry.search({ q: "message:bws_http_request", threadId: "t" }, {})).toEqual(
+        [],
+      );
       const two = yield* registry.graph("alma://bws/BILLING_KEY", 2, { canReadBws: true });
       expect(two.nodes.map(({ uri }) => uri)).toEqual([key, message, ticket]);
       expect(two.edges.map(({ fromUri, toUri }) => [fromUri, toUri])).toEqual([
@@ -238,7 +249,7 @@ it.effect("expires and purges uncited Scratch at 30 minutes and preserves cited 
     expect((yield* scratch.get(uncited.id))?.status).toBe("expiring_soon");
     yield* TestClock.adjust("3 minutes");
     yield* scratch.sweep();
-    expect(yield* scratch.list("t")).toEqual([]);
+    expect(yield* scratch.list("t")).toMatchObject([{ id: cited.id, isCited: true }]);
     expect(yield* scratch.get(uncited.id)).toBeNull();
     expect(yield* scratch.get(cited.id)).toMatchObject({ status: "expired", isCited: true });
     expect((yield* registry.resolve(cited.uri, true, {})).body).toBe(cited.content);
@@ -283,6 +294,14 @@ it.effect(
       yield* crystals.act({ action: "setSlot", id: slots[0]!.id, slot: null });
       const promoted = yield* scratch.promote(seed.id, { target: "seed" });
       expect(promoted.uri).toMatch(/^pipeline:\/\/crystal\//);
+      yield* TestClock.adjust("31 minutes");
+      yield* scratch.sweep();
+      expect(yield* scratch.list("t")).toHaveLength(2);
+      expect((yield* registry.resolve(seed.uri, true, {})).body).toBe(seed.content);
+      yield* scratch.remove(passage.id);
+      yield* scratch.remove(seed.id);
+      expect(yield* scratch.list("t")).toEqual([]);
+      expect((yield* registry.resolve(a.uri, true, {})).body).toBe(passage.content);
       const created = (yield* crystals.overview()).slots.find(({ name }) => name === "A seed");
       expect(created).toBeDefined();
       expect((yield* crystals.detail(created!.id)).materials[0]?.ref).toEqual({

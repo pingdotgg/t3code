@@ -92,7 +92,7 @@ export function SecretSourceSelect(props: {
       <SharedTooltipTrigger
         render={
           <SelectTrigger
-            size="sm"
+            size={selected?.kind === "bws" ? "default" : "sm"}
             className="w-auto min-w-0 shrink-0"
             aria-label={gt`${{ label: props.label }} source`}
           >
@@ -288,11 +288,13 @@ export function SecretSourceInput({
       />
     );
 
+  const bws = providerSource?.kind === "bws" && environmentId !== undefined;
   const valueField =
     provider === null ? (
       <SecretInput {...input} />
-    ) : providerSource?.kind === "bws" && environmentId !== undefined ? (
+    ) : bws ? (
       <BwsKeyPicker
+        leadingAddon={children ? null : source}
         key={provider}
         {...(input.id === undefined ? {} : { id: input.id })}
         label={label}
@@ -373,7 +375,7 @@ export function SecretSourceInput({
     );
 
   if (children !== undefined) return children({ source, value: valueField });
-  if (source === null) return valueField;
+  if (source === null || bws) return valueField;
   return (
     <div className="flex min-w-0 flex-1 items-start gap-1.5">
       {source}

@@ -101,6 +101,7 @@ import {
   ComposerCodeBlockExtension,
   ComposerListExtensions,
   buildTiptapContent,
+  ComposerPipelineReferenceExtension,
   convertBulletItemToTask,
   ComposerCodeExtension,
   ComposerBoldExtension,
@@ -168,6 +169,7 @@ import {
   isTimelineScrollKey,
   type TimelineScrollKey,
 } from "./chat/pageScrollController";
+import { PipelineReferenceChip } from "./knowledge/PipelineReferenceChip";
 import { ContextChip } from "./ContextChip";
 import {
   ComposerContextActionsContext,
@@ -377,6 +379,20 @@ function resolvedThemeFromDocument(): "light" | "dark" {
 
 const CHIP_NODE_SELECTION_CLASS_NAME =
   "relative inline-flex min-w-0 max-w-full select-none items-baseline data-[composer-chip-selected]:after:pointer-events-none data-[composer-chip-selected]:after:absolute data-[composer-chip-selected]:after:inset-0 data-[composer-chip-selected]:after:rounded-sm data-[composer-chip-selected]:after:bg-[Highlight] data-[composer-chip-selected]:after:opacity-30 data-[composer-chip-selected]:after:content-['']";
+
+const PipelineReferenceNode = ComposerPipelineReferenceExtension.extend({
+  addNodeView() {
+    return ReactNodeViewRenderer(PipelineReferenceNodeView);
+  },
+});
+
+function PipelineReferenceNodeView({ node }: NodeViewProps) {
+  return (
+    <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
+      <PipelineReferenceChip kind={node.attrs.kind} label={node.attrs.label} />
+    </NodeViewWrapper>
+  );
+}
 
 const ComposerSecretExtension = Node.create({
   name: "composer-secret",
@@ -1306,6 +1322,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerTextDirectionExtension,
     ComposerMentionExtension,
     ComposerSecretExtension,
+    PipelineReferenceNode,
     ComposerSkillExtension,
     ComposerModelExtension,
     ComposerCitationExtension,
@@ -1663,6 +1680,7 @@ function ComposerPromptEditorTiptapInner(
     let text = importPastedComposerText(paste, readCallbacks().importContextFragment);
     const tokens = literalText ? [] : collectComposerPromptInlineTokens(`${text}\n`);
     const isChip = (token: (typeof tokens)[number] | undefined) =>
+      token?.type === "pipeline-reference" ||
       token?.type === "secret" ||
       token?.type === "mention" ||
       (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
@@ -1772,6 +1790,7 @@ function ComposerPromptEditorTiptapInner(
       editable: !disabled,
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
       enablePasteRules: false,
+      enableInputRules: !literalText,
       editorProps: {
         attributes: editorAttributes,
         handleDOMEvents: {

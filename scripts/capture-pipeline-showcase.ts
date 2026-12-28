@@ -635,26 +635,27 @@ const capture = Effect.fn("showcase.capture")(function* (outputDir: string) {
       await page.getByRole("option", { name: "Bitwarden Secrets Manager (BWS)" }).click();
     }
     await search.fill(secretKey);
+    await keyDialog.getByText(secretNote, { exact: true }).waitFor();
     await keyDialog.getByRole("button", { name: new RegExp(secretNote) }).click();
     await keyDialog.getByText(secretUri, { exact: true }).waitFor();
-    await keyDialog.getByText(secretNote, { exact: true }).waitFor();
   });
   yield* shot("02-bws-secret-picker.png");
 
   const knowledge = page.getByRole("region", { name: "Knowledge" });
   const view = (name: string) => knowledge.getByRole("button", { name, exact: true });
-  const { formalUri } = yield* browserStep("Create, confirm, and link real knowledge", async () => {
+  yield* browserStep("Create, confirm, and link real knowledge", async () => {
     await keyDialog.getByRole("button", { name: "Add to message", exact: true }).click();
     return seedKnowledge(api, thread.threadId);
   });
   yield* browserStep("Verify the seed slot and Formal Crystal", async () => {
     await addPanel(page, "Knowledge");
     await knowledge.getByRole("button", { name: refundSeed, exact: true }).click();
-    await knowledge.getByRole("button", { name: formalUri, exact: true }).first().waitFor();
+    await knowledge.getByText("Crystal", { exact: true }).first().waitFor();
     const definition = knowledge
-      .locator("label")
+      .locator("section,div")
       .filter({ hasText: /^Definition/ })
-      .getByRole("textbox");
+      .getByRole("textbox")
+      .first();
     if ((await definition.inputValue()) !== refundDefinition)
       throw new Error("Unexpected seed definition");
     await knowledge.getByRole("heading", { name: "Formal crystals" }).waitFor();
@@ -671,7 +672,7 @@ const capture = Effect.fn("showcase.capture")(function* (outputDir: string) {
       for (const title of [ledgerName, secretKey, keptTitle]) {
         await graph.getByRole("button", { name: title, exact: true }).waitFor();
       }
-      if ((await graph.locator("line").count()) < 2)
+      if ((await graph.locator("path,line").count()) < 2)
         throw new Error("The reference graph is missing edges");
       await knowledge.getByRole("heading", { name: "Backlinks" }).waitFor();
       const excerpt = knowledge
@@ -732,7 +733,7 @@ const capture = Effect.fn("showcase.capture")(function* (outputDir: string) {
     await diff.getByText(/wechat-v3-ledger/).waitFor();
     await diff.locator("code span[style*='color']").first().waitFor();
     await reading.getByRole("button", { name: "Quote to composer" }).click();
-    await editor.getByText(reviewTitle, { exact: false }).waitFor();
+    await editor.getByText("src/checkout.ts", { exact: false }).waitFor();
   });
   yield* shot("06-reading-path-review.png");
 
@@ -753,7 +754,8 @@ const capture = Effect.fn("showcase.capture")(function* (outputDir: string) {
     await view("Feishu intake").click();
     await knowledge.getByText("Relay connected · Mac online", { exact: true }).waitFor();
     await knowledge.getByText("0 queued at relay", { exact: true }).waitFor();
-    const ticket = knowledge.locator("article").filter({ hasText: `#${relay.queued}` });
+    const shortQueued = relay.queued.replace(/^(fsh_[a-f0-9]{6})[a-f0-9]{26}$/i, "$1");
+    const ticket = knowledge.locator("article").filter({ hasText: `#${shortQueued}` });
     await ticket.getByText("Answered", { exact: true }).waitFor();
     await ticket.getByText(question, { exact: true }).waitFor();
     await ticket.getByText("Read-only reply", { exact: true }).waitFor();

@@ -258,6 +258,20 @@ function PendingSecretRequestForm(props: {
       ? bwsReferencePrivacyNote(messages)
       : secretRequestPrivacyNote(item, messages);
   const prefix = !multiple && VARIABLE_NAME.test(item.label) ? item.label : null;
+  const sourceSelect =
+    sources.length > 0 ? (
+      <SecretSourceSelect
+        value={source?.id ?? null}
+        sources={sources}
+        label={item.label}
+        disabled={submitting}
+        onValueChange={(next) => {
+          setSourceId(next);
+          setReference("");
+          setError(null);
+        }}
+      />
+    ) : null;
   const field = (input: SecretRequestInput, index: number) => (
     <SecretRequestField
       key={input.key}
@@ -357,25 +371,23 @@ function PendingSecretRequestForm(props: {
         ) : null}
         {multiple ? <div className="flex min-w-0 flex-col gap-2">{inputs.map(field)}</div> : null}
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {sources.length > 0 ? (
-            <SecretSourceSelect
-              value={source?.id ?? null}
-              sources={sources}
-              label={item.label}
-              disabled={submitting}
-              onValueChange={(next) => {
-                setSourceId(next);
-                setReference("");
-                setError(null);
-              }}
-            />
-          ) : null}
+          {source?.kind === "bws" ? null : sourceSelect}
           {multiple ? null : (
-            <div className={prefix ? "min-w-0 grow basis-72" : "min-w-40 flex-1"}>
+            <div
+              className={
+                source?.kind === "bws"
+                  ? "min-w-0 basis-full"
+                  : prefix
+                    ? "min-w-0 grow basis-72"
+                    : "min-w-40 flex-1"
+              }
+            >
               {source === null ? (
                 inputs.map(field)
               ) : source.kind === "bws" ? (
                 <BwsKeyPicker
+                  leadingAddon={sourceSelect}
+                  onClear={() => setReference("")}
                   key={source.id}
                   id={inputId(0)}
                   label={item.label}

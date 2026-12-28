@@ -2009,13 +2009,18 @@ it("attaches a newly verified Bitwarden key without sending its value or a file 
   await page.getByRole("button", { name: /^(Attach|Attach files or a secret)$/ }).click();
   await page.getByRole("menuitem", { name: "Secret…" }).click();
   const dialog = page.getByRole("dialog", { name: "Add a secret" });
-  const search = dialog.getByRole("textbox", { name: "Bitwarden key" });
+  const search = dialog.getByRole("combobox", { name: "Bitwarden key" });
   await userEvent.fill(search, "Billing");
   await expect.element(dialog.getByText("Billing integration")).toBeVisible();
+  await expect
+    .element(dialog.getByRole("button", { name: "Verify in BWS" }))
+    .not.toBeInTheDocument();
   await userEvent.fill(search, "NEW_KEY");
   await expect.element(dialog.getByText(/Create NEW_KEY in Bitwarden/)).toBeVisible();
   await dialog.getByRole("button", { name: "Verify in BWS" }).click();
   await expect.element(dialog.getByText("bws://NEW_KEY")).toBeVisible();
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(dialog.getByRole("listbox")).not.toBeInTheDocument();
   const name = dialog.getByRole("textbox", { name: "Name" });
   await expect.element(name).toHaveValue("NEW_KEY");
   (name.element() as HTMLInputElement).focus();
@@ -2169,8 +2174,9 @@ it("opens Reading Path from the thread panel launcher and reviews a branch in th
   await panel.getByRole("button", { name: "Quote to composer" }).click();
   const draft = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   expect(readComposerDraftPrompt(draft)).toContain(
-    `@[web · feature](${formatReferenceUri("review", branch.targetKey)}) b.ts:4-5`,
+    `@[web · b.ts:4-5](${formatReferenceUri("review", branch.targetKey)})`,
   );
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("@web · b.ts:4-5");
   await panel.getByRole("button", { name: "New commits · Refresh reading path" }).click();
   await expect.element(panel.getByRole("button", { name: "Check for changes" })).toBeVisible();
   await expect.element(panel.getByText("Read 1 / 3 files")).toBeVisible();
@@ -2312,6 +2318,8 @@ describe("Wave B Knowledge", () => {
                 crystal = { ...crystal, type: action.type, updatedAt };
               if (action.action === "saveChecklist")
                 crystal = { ...crystal, checklist: action.checklist, updatedAt };
+              if (action.action === "prefill" && crystal.checklist.definition)
+                return json({ id: crystal.id, filled: [] });
               if (action.action === "prefill")
                 crystal = {
                   ...crystal,
@@ -2321,7 +2329,7 @@ describe("Wave B Knowledge", () => {
                       field,
                       {
                         value: field === "definition" ? "Quartz index" : field,
-                        sources: ["turn:user-1"],
+                        sources: [`pipeline://message/${thread.id}/user-1`],
                       },
                     ]),
                   ),
@@ -2356,33 +2364,53 @@ describe("Wave B Knowledge", () => {
     await page.getByRole("button", { name: "Move Quartz to backpack" }).click();
     await expect.element(page.getByText("Dormant", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Activate", exact: true }).click();
-    const type = page.getByRole("combobox", { name: "Checklist type" });
-    await type.click();
-    await page.getByRole("option", { name: "Concept", exact: true }).click();
+    await page.getByRole("button", { name: "Concept", exact: true }).click();
     const confirm = page.getByRole("button", { name: "Confirm Formal" });
     await expect.element(confirm).toBeDisabled();
-    await page.getByRole("button", { name: "Prefill", exact: true }).click();
+    await page.getByRole("button", { name: "AI prefill", exact: true }).click();
     await expect
       .element(page.getByRole("textbox", { name: "Definition", exact: true }))
       .toHaveValue("Quartz index");
-    await expect.element(page.getByText("turn:user-1", { exact: true }).first()).toBeVisible();
-    await page.getByRole("textbox", { name: "Sources for Definition", exact: true }).click();
-    await userEvent.keyboard("{Tab} ");
+    await expect
+      .element(page.getByRole("link", { name: "definition: Quartz index", exact: true }).first())
+      .toBeVisible();
+    await page.getByRole("button", { name: "AI prefill", exact: true }).click();
+    await expect
+      .element(page.getByText("No empty fields could be filled from these materials."))
+      .toBeVisible();
+    await page.getByRole("button", { name: "Mark conflict" }).first().click();
     await expect.element(confirm).toBeDisabled();
     await expect
       .element(page.getByText("Resolve flagged conflicts before confirming."))
       .toBeVisible();
-    await userEvent.keyboard(" ");
+    await page.getByRole("button", { name: "Clear conflict" }).click();
     await page
       .getByRole("textbox", { name: "Definition", exact: true })
       .fill("Quartz index and pointers");
     await confirm.click();
     await expect.element(page.getByRole("button", { name: "Insert @", exact: true })).toBeVisible();
     expect(confirmation).toMatchObject({
-      checklist: { definition: { value: "Quartz index and pointers", sources: ["turn:user-1"] } },
+      checklist: {
+        definition: {
+          value: "Quartz index and pointers",
+          sources: [`pipeline://message/${thread.id}/user-1`],
+        },
+      },
     });
     await expect
       .element(page.getByRole("button", { name: /Related Quartz.*1 shared/ }))
+      .toBeVisible();
+    const inspector = page.getByRole("region", { name: "Knowledge", exact: true });
+    const definition = inspector.getByRole("textbox", { name: "Definition", exact: true });
+    await expect.element(definition).not.toBeInTheDocument();
+    await expect.element(inspector).not.toHaveTextContent("pipeline://");
+    await inspector.getByRole("button", { name: "Edit", exact: true }).click();
+    await definition.fill("");
+    await definition.fill("My own description");
+    await expect.element(inspector.getByText("Manually edited")).toBeVisible();
+    await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect
+      .element(inspector.getByText("Quartz index and pointers", { exact: true }).first())
       .toBeVisible();
     await page.getByRole("button", { name: "Insert @", exact: true }).click();
     expect(readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id))).toContain(
@@ -2520,6 +2548,7 @@ describe("Wave B Knowledge", () => {
     const draftId = DraftId.make("draft-knowledge-scratch");
     const threadId = ThreadId.make("knowledge-scratch");
     let item: ScratchItem | null = null;
+    let isCited = false;
     let captureInput: unknown;
     let promoteInput: unknown;
     const uri = "pipeline://scratch/scr_fixture";
@@ -2532,7 +2561,7 @@ describe("Wave B Knowledge", () => {
         if (pathname === "/api/pipeline/crystal/overview")
           return json({ contourCount: 0, slots: [], backpack: [], formal: [] });
         if (pathname === "/api/pipeline/references/scratch") {
-          if (request.method === "GET") return json(item ? [item] : []);
+          if (request.method === "GET") return json(item ? [{ ...item, isCited }] : []);
           return (async () => {
             captureInput = await request.json();
             const capture = decodeCapture(captureInput);
@@ -2547,7 +2576,7 @@ describe("Wave B Knowledge", () => {
               promotedUri: null,
               createdAt: "2026-12-27T23:32:00.000Z",
               expiresAt: "2026-12-28T00:02:00.000Z",
-              isCited: true,
+              isCited,
               status: "expiring_soon",
             };
             return json(item);
@@ -2573,14 +2602,17 @@ describe("Wave B Knowledge", () => {
     await page.getByRole("button", { name: "Scratch tray", exact: true }).click();
     await page.getByRole("textbox", { name: "Scratch content" }).fill("Evidence for the meeting");
     await page.getByRole("button", { name: "Capture", exact: true }).click();
-    await expect.element(page.getByText("Cited", { exact: true })).toBeVisible();
-    expect(captureInput).toEqual({ content: "Evidence for the meeting" });
     const expiry = page.getByText("2m", { exact: true });
     await expect.element(expiry).toHaveClass(/text-warning-foreground/);
+    expect(captureInput).toEqual({ content: "Evidence for the meeting" });
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     await expect.element(page.getByText("1m", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Insert @", exact: true }).click();
     expect(readComposerDraftPrompt(draftId)).toContain(`@[Scratch proof](${uri})`);
+    isCited = true;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    await expect.element(page.getByText("Cited", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("0m", { exact: true })).not.toBeInTheDocument();
     await page.getByRole("button", { name: "Promote to snippet", exact: true }).click();
     await expect.element(page.getByText("Kept", { exact: true })).toBeVisible();
     expect(promoteInput).toEqual({ target: "snippet" });

@@ -1,5 +1,6 @@
 import {
   PIPELINE_REFERENCE_KINDS,
+  type CrystalMaterialRef,
   type PipelineReferenceKind,
 } from "@t3tools/contracts/pipelineKnowledge";
 
@@ -41,6 +42,12 @@ export function formatReferenceUri(kind: PipelineReferenceKind, ...segments: str
   const path = segments.map(encodeSegment);
   if (kind === "message") return `pipeline://thread/${path[0]}/message/${path[1]}`;
   return `pipeline://${kind}/${path.join("/")}`;
+}
+
+export function crystalMaterialSource(id: number, ref: CrystalMaterialRef): string {
+  if (ref.kind === "note") return `note:${id}`;
+  if (ref.kind === "bundle") return formatReferenceUri("bundle", ref.bundleId);
+  return `pipeline://message/${encodeSegment(ref.threadId)}/${encodeSegment(ref.anchorId)}`;
 }
 
 export function formatMessageUri(threadId: string, messageId: string): string {
@@ -113,6 +120,12 @@ export function extractReferences(text: string): InlineReference[] {
     index = end - 2;
   }
   return tokens;
+}
+
+export function readableReferenceText(text: string) {
+  return replaceReferenceTokens(text)
+    .replace(/(?:pipeline|alma):\/\/([a-z]+)\/[\w%./~-]+/gi, "$1")
+    .replace(/\bturn:[\w%-]+/g, "turn");
 }
 
 export function extractReferenceUris(text: string): string[] {

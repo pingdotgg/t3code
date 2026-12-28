@@ -590,6 +590,19 @@ function setup() {
   filesystemMetadata.mockReset().mockResolvedValue(AsyncResult.success({ entries: [null] }));
 }
 
+it.each([true, false])(
+  "renders Pipeline and Alma chips without navigation links (user message %s)",
+  async (userMessage) => {
+    await using screen = await renderText(
+      "See @[优惠券账本](pipeline://crystal/cry_123) and @[client · src/a.ts:7-9](alma://review/branch%3Aclient%40main)",
+      { extensions: { userMessage } },
+    );
+    await expect.element(screen.getByText("@优惠券账本", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("@client · src/a.ts:7-9", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("link")).not.toBeInTheDocument();
+  },
+);
+
 function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>[0]> = {}) {
   return render(<ChatMarkdown cwd="/tmp/project" text={text} {...props} />);
 }

@@ -88,6 +88,19 @@ export function AddSecretDialog(props: {
     (source === null ? trimmedValue !== "" : reference.trim() !== "") &&
     trimmedName !== "" &&
     problem === null;
+  const sourceSelect =
+    sources.length > 0 ? (
+      <SecretSourceSelect
+        value={source?.id ?? null}
+        sources={sources}
+        label={gt({ context: "noun, the secret's value" })`Value`}
+        onValueChange={(next) => {
+          setSourceId(next);
+          setReference("");
+          setReferenceError(null);
+        }}
+      />
+    ) : null;
   const submit = () => {
     if (!canAdd) return;
     if (source === null) {
@@ -130,18 +143,7 @@ export function AddSecretDialog(props: {
                 <T>Value</T>
               </Label>
               <div className="flex min-w-0 items-center gap-1.5">
-                {sources.length > 0 ? (
-                  <SecretSourceSelect
-                    value={source?.id ?? null}
-                    sources={sources}
-                    label={gt({ context: "noun, the secret's value" })`Value`}
-                    onValueChange={(next) => {
-                      setSourceId(next);
-                      setReference("");
-                      setReferenceError(null);
-                    }}
-                  />
-                ) : null}
+                {source?.kind === "bws" ? null : sourceSelect}
                 <div className="min-w-0 flex-1">
                   {source === null ? (
                     <SecretInput
@@ -159,6 +161,8 @@ export function AddSecretDialog(props: {
                     />
                   ) : source.kind === "bws" ? (
                     <BwsKeyPicker
+                      leadingAddon={sourceSelect}
+                      onClear={() => setReference("")}
                       key={source.id}
                       id={`${formId}-value`}
                       label={gt`Bitwarden key`}

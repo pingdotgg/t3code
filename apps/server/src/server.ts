@@ -906,7 +906,10 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   FeishuThreads.layer,
 ).pipe(
   Layer.provideMerge(
-    layerOrchestrationApplication.pipe(Layer.provideMerge(PipelineKnowledge.layerLive)),
+    layerOrchestrationApplication.pipe(
+      Layer.provideMerge(PipelineKnowledge.layerLive),
+      Layer.provideMerge(CrystalClerk.layer),
+    ),
   ),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
   Layer.provideMerge(
@@ -1542,7 +1545,7 @@ export const layerApplication = Layer.unwrap(
     const layerServerApplication = Layer.mergeAll(
       // Discard unused forks before runtime shutdown closes the provider connections.
       layerBackgroundCompactionWorker,
-      PipelineKnowledgeReactor.layer.pipe(Layer.provide(CrystalClerk.layer)),
+      PipelineKnowledgeReactor.layer,
       FeishuNotifications.layer,
       layerRoutes,
       layerHttpListening,

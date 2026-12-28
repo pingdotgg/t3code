@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { bwsPickerKey } from "@t3tools/client-runtime/state/bws";
+import { bwsPickerKey, showBwsVerification } from "@t3tools/client-runtime/state/bws";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SecretProviderId } from "@t3tools/contracts/secretReference";
@@ -56,6 +56,7 @@ export function BwsKeyPicker(props: {
     pending.current = null;
     setVerifying(false);
     if (response._tag === "Success" && response.value.exists) {
+      setQuery("");
       props.onSelect(response.value.reference, response.value.key);
       setGuidance("");
     } else {
@@ -66,6 +67,20 @@ export function BwsKeyPicker(props: {
       );
     }
   };
+  if (props.reference)
+    return (
+      <View layout={{ gap: 6 }}>
+        <Text fontSize={13} color={theme.foreground}>
+          {props.reference}
+        </Text>
+        <Button
+          compact
+          label={m(msg("Edit"))}
+          disabled={disabled}
+          onPress={() => props.onSelect("", "")}
+        />
+      </View>
+    );
   return (
     <View layout={{ gap: 6 }}>
       <RequestField
@@ -76,11 +91,6 @@ export function BwsKeyPicker(props: {
           setGuidance("");
         }}
       />
-      {props.reference ? (
-        <Text fontSize={13} color={theme.foreground}>
-          {props.reference}
-        </Text>
-      ) : null}
       {data?.keys.length ? (
         data.keys.slice(0, 8).map((item) => (
           <View key={item.reference} layout={{ gap: 2 }}>
@@ -91,6 +101,7 @@ export function BwsKeyPicker(props: {
               disabled={disabled}
               onPress={() => {
                 setGuidance("");
+                setQuery("");
                 props.onSelect(item.reference, item.key);
               }}
             />
@@ -113,7 +124,7 @@ export function BwsKeyPicker(props: {
       )}
       {key !== undefined &&
       props.reference !== `bws://${key}` &&
-      (guidance !== "" || (!loading && data?.keys.some((item) => item.key === key) !== true)) ? (
+      showBwsVerification(guidance, loading, data?.keys.length) ? (
         <View layout={{ gap: 6 }}>
           <Text fontSize={13} color={theme.muted}>
             {guidance ||

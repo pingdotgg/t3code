@@ -28,6 +28,7 @@ import type * as SqlError from "effect/sql/SqlError";
 import { BwsMetadata } from "./bwsMetadata.ts";
 import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
+import { stripSecretNotes } from "../crystal/model.ts";
 import { crystalColumns, decodeBundleAnchors, decodeCrystal } from "../crystal/rows.ts";
 import { getKnowledgeMessage, messageRows, type KnowledgeMessage } from "../messages.ts";
 import * as Links from "./links.ts";
@@ -213,13 +214,16 @@ const make = Effect.gen(function* () {
           ${messageRows(sql)} AND m.thread_id = ${scope.threadId}
           ORDER BY instr(lower(text), lower(${query})) > 0 DESC, m.created_at DESC LIMIT 100
         `;
-        return rows.map((message) => ({
-          uri: formatMessageUri(message.threadId, message.id),
-          kind,
-          title: squashText(message.text).slice(0, 90),
-          terms: message.text.slice(0, 1600),
-          updatedAt: message.createdAt,
-        }));
+        return rows.map((message) => {
+          const text = stripSecretNotes(message.text);
+          return {
+            uri: formatMessageUri(message.threadId, message.id),
+            kind,
+            title: squashText(text).slice(0, 90),
+            terms: text.slice(0, 1600),
+            updatedAt: message.createdAt,
+          };
+        });
       }
       case "snippet": {
         const rows = yield* sql<{ id: string; title: string; text: string; updatedAt: string }>`
@@ -416,13 +420,14 @@ const make = Effect.gen(function* () {
         const [threadId = "", messageId = ""] = ref.segments;
         const message = yield* getKnowledgeMessage(sql, threadId, messageId);
         if (!message) return null;
+        const text = stripSecretNotes(message.text);
         const [thread] = yield* threadById(threadId);
         return {
           title: thread?.title ? `${thread.title} · ${message.role}` : message.role,
-          summary: squashText(message.text),
+          summary: squashText(text),
           threadId,
           messageId,
-          ...(full ? { body: message.text.slice(0, extractFullLimit) } : {}),
+          ...(full ? { body: text.slice(0, extractFullLimit) } : {}),
         };
       }
       case "thread": {
@@ -432,11 +437,11 @@ const make = Effect.gen(function* () {
           ${messageRows(sql)} AND m.thread_id = ${ref.id}
           ORDER BY m.created_at DESC, m.message_id DESC LIMIT ${full ? 100 : 1}
         `;
-        const summary = squashText(messages[0]?.text ?? "");
+        const summary = squashText(stripSecretNotes(messages[0]?.text ?? ""));
         const body = full
           ? messages
               .toReversed()
-              .map((message) => `${message.role}: ${message.text.slice(0, 8000)}`)
+              .map((message) => `${message.role}: ${stripSecretNotes(message.text).slice(0, 8000)}`)
               .join("\n\n")
               .slice(-extractFullLimit)
           : undefined;
@@ -482,7 +487,7 @@ const make = Effect.gen(function* () {
       }
       case "scratch": {
         const item = yield* scratch.get(ref.id);
-        if (!item || (item.status === "expired" && !item.isCited)) return null;
+        if (!item || (item.status === "expired" && !item.promotedUri && !item.isCited)) return null;
         const content = [item.content, item.sourceUri].filter(Boolean).join("\n");
         return {
           title: item.label,

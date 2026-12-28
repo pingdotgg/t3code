@@ -2,7 +2,7 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { FeishuInbound } from "@t3tools/contracts/pipelineFeishuProtocol";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { crystalBody } from "@t3tools/shared/crystalChecklist";
-import { formatReferenceUri } from "@t3tools/shared/pipelineReferences";
+import { replaceReferenceTokens } from "@t3tools/shared/pipelineReferences";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,6 +15,8 @@ import type * as SqlError from "effect/sql/SqlError";
 import * as Projects from "../../orchestration-v2/ProjectStore.ts";
 import { crystalColumns, decodeCrystal } from "../crystal/rows.ts";
 
+const readable = (value: string) =>
+  replaceReferenceTokens(value).replace(/(?:pipeline|alma):\/\/crystal\/[\w%-]+/gi, "结晶");
 interface Excerpt {
   readonly source: string;
   readonly text: string;
@@ -188,7 +190,7 @@ const make = Effect.gen(function* () {
     `.pipe(NodeSqliteClient.readOnly);
     return [
       ...crystals.map(decodeCrystal).map((crystal) => ({
-        source: `${crystal.name} (${formatReferenceUri("crystal", crystal.id)})`,
+        source: `结晶「${crystal.name}」`,
         text: crystalBody(crystal),
         weight: 3,
       })),
@@ -293,12 +295,16 @@ const make = Effect.gen(function* () {
       .sort((left, right) => right.score - left.score || left.source.localeCompare(right.source))
       .slice(0, 4);
     if (excerpts.length === 0) return fallback;
-    const evidence = excerpts.map(({ source, text }) => ({ source, text }));
+    const evidence = excerpts.map(({ source, text }) => ({
+      source: readable(source),
+      text: readable(text),
+    }));
     if (Option.isSome(model)) {
       const answer = yield* model
         .value({ question: item.text, excerpts: evidence })
         .pipe(Effect.timeoutOption("4 seconds"));
-      if (Option.isSome(answer) && answer.value?.trim()) return answer.value.trim().slice(0, 8000);
+      if (Option.isSome(answer) && answer.value?.trim())
+        return readable(answer.value.trim()).slice(0, 8000);
     }
     return [
       chinese ? "找到以下相关依据" : "I found these relevant sources",

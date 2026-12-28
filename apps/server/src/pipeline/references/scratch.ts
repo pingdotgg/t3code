@@ -95,7 +95,8 @@ const make = Effect.gen(function* () {
     const thread =
       threadId === undefined ? sql`` : sql`AND (s.thread_id = ${threadId} OR s.thread_id IS NULL)`;
     const rows = yield* sql<ScratchRow>`
-      SELECT ${columns} FROM pipeline_scratch_refs s WHERE s.expires_at > ${DateTime.formatIso(now)} ${thread}
+      SELECT ${columns} FROM pipeline_scratch_refs s
+      WHERE (s.expires_at > ${DateTime.formatIso(now)} OR s.promoted_uri IS NOT NULL OR ${cited}) ${thread}
       ORDER BY s.created_at DESC, s.id LIMIT 100
     `;
     return rows.map((row) => scratchItem(row, DateTime.toEpochMillis(now)));
@@ -230,14 +231,14 @@ const make = Effect.gen(function* () {
   });
 
   const remove = Effect.fn("ScratchReferences.remove")(function* (id: string) {
-    const at = DateTime.formatIso(yield* DateTime.now);
-    yield* sql`UPDATE pipeline_scratch_refs SET expires_at = min(expires_at, ${at}) WHERE id = ${id}`;
+    yield* sql`DELETE FROM pipeline_scratch_refs WHERE id = ${id}`;
   });
 
   const sweep = Effect.fn("ScratchReferences.sweep")(function* () {
     const now = DateTime.formatIso(yield* DateTime.now);
     yield* sql`
-      DELETE FROM pipeline_scratch_refs AS s WHERE s.expires_at <= ${now} AND NOT ${cited}
+      DELETE FROM pipeline_scratch_refs AS s
+      WHERE s.expires_at <= ${now} AND s.promoted_uri IS NULL AND NOT ${cited}
         AND NOT EXISTS (SELECT 1 FROM pipeline_reference_index_queue)
     `;
   });

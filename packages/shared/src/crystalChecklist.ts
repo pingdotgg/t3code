@@ -12,14 +12,14 @@ export const CHECKLIST_SPECS = {
 export const FIELD_HINTS: Readonly<Record<(typeof CHECKLIST_SPECS)[CrystalType][number], string>> =
   {
     identity: "身份：它是谁或是什么：名称与识别特征",
-    time: "时间：发生或存在的时间、时间段，材料没写明时，用材料前面括号里的记录时间",
+    time: "时间：发生或存在的时间、时间段；材料没写明时，用材料前面括号里的记录时间",
     participants: "参与者：涉及的人、组织或角色",
     source: "来源：这些信息出自哪里（哪段对话、笔记、文档或哪个人）",
     status: "状态：当前状态或进展（进行中、已完成、待验证等）",
     definition: "定义：一句话说明它是什么",
     includes: "包含范围：属于它的情况、组成部分或典型范围",
     excludes: "排除边界：不属于它的情况、容易混淆但不算它的东西",
-    examples: "实例：材料里出现的具体例子",
+    examples: "实例：材料中明确出现的具体例子、代码调用、键值示例或实际场景",
     statement: "主张：要表达的核心论点",
     scope: "范围：适用或涵盖的范围",
     supporting: "支持材料：支持它的证据或理由",

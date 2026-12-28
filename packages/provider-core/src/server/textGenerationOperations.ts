@@ -29,7 +29,14 @@ export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: 
 const TRANSCRIPTION_JSON_REPLY_INSTRUCTION =
   'Return only a JSON object with a single "transcription" string containing the cleaned transcript. This response format overrides any output-format instructions above. Do not include Markdown fences or commentary.';
 
-export type Operation = keyof ProviderTextGeneration | "extractCrystalTerms";
+type StructuredOperation = "extractCrystalTerms" | "prefillCrystalChecklist";
+export type Operation =
+  | Exclude<keyof ProviderTextGeneration, "generateStructured">
+  | StructuredOperation;
+
+export type StructuredRunner = <S extends Schema.Top & { readonly DecodingServices: never }>(
+  request: Request<S> & { readonly operation: StructuredOperation },
+) => Effect.Effect<S["Type"], TextGenerationError>;
 
 export interface Request<S extends Schema.Top> {
   readonly operation: Operation;
@@ -128,7 +135,7 @@ export function fromRunner(
     /** The runner makes the model reply in `outputSchema`, so prompts need not ask for JSON. */
     readonly enforcesOutputSchema?: boolean;
   },
-): ProviderTextGeneration {
+): Required<ProviderTextGeneration> {
   const run: Runner = options?.timesResponse
     ? runner
     : (request) => runner(request).pipe(timeoutResponse(request));
@@ -248,6 +255,7 @@ export function fromRunner(
   });
 
   return {
+    generateStructured: run,
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

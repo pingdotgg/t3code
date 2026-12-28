@@ -24,6 +24,7 @@ import {
   type Command,
   type Editor,
   InputRule,
+  Node,
   markInputRule,
   mergeAttributes,
 } from "@tiptap/core";
@@ -812,6 +813,40 @@ function listKey(prefix: ListLinePrefix): string {
   return `bullet:${prefix.marker}`;
 }
 
+export const ComposerPipelineReferenceExtension = Node.create({
+  name: "composer-pipeline-reference",
+  group: "inline",
+  inline: true,
+  atom: true,
+  addAttributes: () => ({
+    label: { default: "" },
+    kind: { default: "" },
+    uri: { default: "" },
+    source: { default: "" },
+  }),
+  renderHTML: ({ node }) => ["span", {}, "@" + node.attrs.label],
+  renderText: ({ node }) => node.attrs.source,
+  addInputRules() {
+    return [
+      new InputRule({
+        find(text) {
+          if (!text.endsWith(")")) return null;
+          const index = text.lastIndexOf("@[");
+          if (index < 0) return null;
+          const source = text.slice(index);
+          const [segment] = splitPromptIntoComposerSegments(source);
+          if (segment?.type !== "pipeline-reference" || segment.source !== source) return null;
+          return { index, text: source, data: segment };
+        },
+        handler: ({ state, range, match }) => {
+          if (touchesMarkdownSource(state, range.from, range.to)) return null;
+          state.tr.replaceWith(range.from, range.to, this.type.create(match.data));
+        },
+      }),
+    ];
+  },
+});
+
 type InlineJson = Record<string, unknown>;
 type AtomJson = { type: string; attrs: Record<string, unknown> };
 
@@ -825,6 +860,10 @@ function atomJsonForSegment(
   segment: Exclude<ReturnType<typeof splitPromptIntoComposerSegments>[number], { type: "text" }>,
   chips: ChipResolver,
 ): AtomJson | null {
+  if (segment.type === "pipeline-reference") {
+    const { label, kind, uri, source } = segment;
+    return { type: ComposerPipelineReferenceExtension.name, attrs: { label, kind, uri, source } };
+  }
   if (segment.type === "mention") {
     return {
       type: "composer-mention",
@@ -1245,6 +1284,7 @@ export interface RichDocMap {
 function readAtomSource(node: ProseMirrorNode): string {
   const attrs = node.attrs as Record<string, unknown>;
   switch (node.type.name) {
+    case "composer-pipeline-reference":
     case "composer-secret":
     case "composer-mention":
     case "composer-model":
@@ -1993,7 +2033,12 @@ export function skillChipReplacements(
   for (const segment of splitPromptIntoComposerSegments(map.value, map.contextReferences)) {
     const start = end;
     end += segment.type === "text" ? segment.text.length : segment.source.length;
-    if (segment.type !== "skill" && segment.type !== "model") continue;
+    if (
+      segment.type !== "skill" &&
+      segment.type !== "model" &&
+      segment.type !== "pipeline-reference"
+    )
+      continue;
     const atom = atomJsonForSegment(segment, chips);
     const type = atom && schema.nodes[atom.type];
     if (!atom || !type) continue;

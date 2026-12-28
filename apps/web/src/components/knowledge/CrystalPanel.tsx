@@ -3,11 +3,28 @@ import {
   type CrystalAction,
   type CrystalChecklist,
   type CrystalDetail,
-  type CrystalType,
 } from "@t3tools/contracts/pipelineKnowledge";
-import { CHECKLIST_SPECS, validateChecklist } from "@t3tools/shared/crystalChecklist";
-import { formatReferenceUri, parseReferenceUri } from "@t3tools/shared/pipelineReferences";
-import { Archive, ArrowUp, Gem, GitFork, Plus } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { shortLabel } from "@t3tools/client-runtime/state/pipelineKnowledge";
+import { CHECKLIST_SPECS, FIELD_HINTS, validateChecklist } from "@t3tools/shared/crystalChecklist";
+import {
+  crystalMaterialSource,
+  readableReferenceText,
+  formatReferenceUri,
+  parseReferenceUri,
+} from "@t3tools/shared/pipelineReferences";
+import {
+  Archive,
+  ArrowUp,
+  Gem,
+  GitFork,
+  Plus,
+  Wand,
+  X,
+  MessagesSquare,
+  PenLine,
+  NotebookPen,
+} from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -16,9 +33,9 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Checkbox } from "../ui/checkbox";
+import { Spinner } from "../ui/spinner";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { ReferenceKindBadge } from "./ReferenceKindBadge";
 import { Textarea } from "../ui/textarea";
 import type { KnowledgeViewProps } from "./KnowledgePanel";
 
@@ -98,12 +115,12 @@ export function CrystalPanel(
       if (result._tag === "Success") {
         overview.refresh();
         detail.refresh();
-        return result.value.id;
+        return result.value;
       }
-      setFailed(true);
+      setFailed(input.action !== "prefill");
       return null;
     } catch {
-      setFailed(true);
+      setFailed(input.action !== "prefill");
       return null;
     }
   };
@@ -161,7 +178,7 @@ export function CrystalPanel(
                   aria-pressed={props.selectedId === seed.id}
                   onClick={() => props.onSelect(seed.id)}
                 >
-                  {seed.name}
+                  {readableReferenceText(seed.name)}
                 </button>
               ) : (
                 <span className="block py-1 text-xs text-secondary-label">
@@ -177,7 +194,7 @@ export function CrystalPanel(
           className="flex items-center gap-2"
           onSubmit={async (event) => {
             event.preventDefault();
-            const id = await act({ action: "createSeed", name: seedName });
+            const id = (await act({ action: "createSeed", name: seedName }))?.id;
             if (id) {
               setSeedName("");
               props.onSelect(id);
@@ -222,7 +239,7 @@ export function CrystalPanel(
                   aria-pressed={props.selectedId === item.id}
                   onClick={() => props.onSelect(item.id)}
                 >
-                  {item.name}
+                  {readableReferenceText(item.name)}
                 </Button>
                 <div className="flex items-center gap-1">
                   {item.dormant ? (
@@ -268,7 +285,7 @@ export function CrystalPanel(
                   <Button size="sm" variant="ghost" onClick={() => props.onSelect(item.id)}>
                     <Gem aria-hidden className="size-3.5" />
                     <span className="truncate" dir="auto">
-                      {item.name}
+                      {readableReferenceText(item.name)}
                     </span>
                   </Button>
                 </div>
@@ -287,7 +304,7 @@ export function CrystalPanel(
               </div>
               {summary ? (
                 <p className="line-clamp-2 px-2 pb-1 text-sm text-secondary-label" dir="auto">
-                  {summary}
+                  {readableReferenceText(summary)}
                 </p>
               ) : null}
             </div>
@@ -296,7 +313,7 @@ export function CrystalPanel(
       </section>
       {detail.data ? (
         <CrystalEditor
-          key={`${detail.data.crystal.id}:${detail.data.crystal.updatedAt}`}
+          key={`${detail.data.crystal.id}:${detail.data.crystal.stage}`}
           {...props}
           detail={detail.data}
           busy={busy}
@@ -311,187 +328,443 @@ export function CrystalPanel(
   );
 }
 
+type Detail = typeof CrystalDetail.Type;
+type Material = Detail["materials"][number];
+const materialLabels = { turn: msg("Turn"), bundle: msg("Turn bundle"), note: msg("Note") };
+
+function materialText(material: Material) {
+  return readableReferenceText(
+    material.ref.kind === "note" ? material.ref.text : (material.preview ?? ""),
+  );
+}
+
+function SourcePill({
+  source,
+  materials,
+  environmentId,
+  onGraph,
+}: {
+  source: string;
+  materials: Detail["materials"];
+  environmentId: KnowledgeViewProps["environmentId"];
+  onGraph: (uri: string) => void;
+}) {
+  const uri = parseReferenceUri(source);
+  const material = materials.find(
+    ({ id, ref }) =>
+      source === crystalMaterialSource(id, ref) ||
+      (ref.kind === "turn" &&
+        (source === `turn:${ref.anchorId}` ||
+          (uri?.kind === "message" &&
+            ref.threadId === uri.segments[0] &&
+            ref.anchorId === uri.segments[1]))),
+  );
+  const pill =
+    "inline-flex max-w-full items-center gap-1 rounded-full bg-muted/65 px-2 py-0.5 text-xs text-secondary-label";
+  const thread =
+    material?.ref.kind === "turn"
+      ? material.ref.threadId
+      : uri?.kind === "message" || uri?.kind === "thread"
+        ? uri.segments[0]
+        : null;
+  if (thread) {
+    const preview = material && materialText(material);
+    return (
+      <Link
+        to="/$environmentId/$threadId"
+        params={{ environmentId, threadId: thread }}
+        className={pill + " hover:bg-accent hover:text-foreground"}
+      >
+        <MessagesSquare aria-hidden className="size-3 shrink-0" />
+        <span className="truncate" dir="auto">
+          {preview ? shortLabel(preview, 24) : <T>Turn</T>}
+        </span>
+      </Link>
+    );
+  }
+  if (uri)
+    return (
+      <button
+        type="button"
+        onClick={() => onGraph(uri.uri)}
+        className="rounded-sm hover:ring-1 hover:ring-border"
+      >
+        <ReferenceKindBadge kind={uri.kind} />
+      </button>
+    );
+  return (
+    <span className={pill}>
+      {source === "user:manual" ? (
+        <>
+          <PenLine aria-hidden className="size-3" />
+          <T>Manually edited</T>
+        </>
+      ) : source.startsWith("note:") ? (
+        <>
+          <NotebookPen aria-hidden className="size-3" />
+          <T>Note</T>
+        </>
+      ) : (
+        <>
+          <MessagesSquare aria-hidden className="size-3" />
+          <T>Turn</T>
+        </>
+      )}
+    </span>
+  );
+}
+
 function CrystalEditor(
   props: KnowledgeViewProps & {
-    readonly detail: typeof CrystalDetail.Type;
+    readonly detail: Detail;
     readonly busy: boolean;
-    readonly act: (input: typeof CrystalAction.Type) => Promise<string | null>;
+    readonly act: (
+      input: typeof CrystalAction.Type,
+    ) => Promise<{ id: string; filled?: readonly string[] } | null>;
     readonly refresh: () => void;
     readonly onSelect: (id: string | null) => void;
     readonly onGraph: (uri: string) => void;
   },
 ) {
   const { crystal, materials, related } = props.detail;
+  const { id, type } = crystal;
   const m = useMessages();
   const gt = useGT();
   const confirm = useAtomCommand(pipelineKnowledge.confirm);
-  const [checklist, setChecklist] = useState(crystal.checklist);
-  const [sourceTurn, setSourceTurn] = useState("");
+  const [edits, setEdits] = useState<CrystalChecklist>({});
+  const checklist = { ...crystal.checklist, ...edits };
+  const [editing, setEditing] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [failed, setFailed] = useState(false);
-  const validation = validateChecklist(crystal.type, checklist);
-  const typeItems = CRYSTAL_TYPES.map((value) => ({ value, label: m(typeLabels[value]) }));
-  const canEdit = props.canWrite && !props.busy && !confirming;
-  const isCandidate = crystal.stage === "candidate";
-  const parsedSource = parseReferenceUri(sourceTurn);
-  const changeField = (field: string, patch: Partial<CrystalChecklist[string]>) =>
-    setChecklist((value) => ({
-      ...value,
-      [field]: { value: "", sources: [], ...value[field], ...patch },
-    }));
+  const [prefilling, setPrefilling] = useState(false);
+  const [notice, setNotice] = useState<"empty" | "error" | null>(null);
+  const validation = validateChecklist(type, checklist);
+  const candidate = crystal.stage === "candidate";
+  const editable = props.canWrite && (candidate || editing);
+  const busy = props.busy || confirming || prefilling;
+  const changeField = (field: string, next: CrystalChecklist[string]) => {
+    setNotice(null);
+    setEdits({ ...edits, [field]: next });
+  };
+  async function save() {
+    const result = await props.act({ action: "saveChecklist", id, checklist });
+    if (result) {
+      setEdits({});
+      setEditing(false);
+    }
+    return result;
+  }
+  async function prefill() {
+    setNotice(null);
+    setPrefilling(true);
+    const saved = !Object.keys(edits).length || (await save());
+    const result = saved && (await props.act({ action: "prefill", id }));
+    setPrefilling(false);
+    if (!result) setNotice("error");
+    else if (result.filled?.length === 0) setNotice("empty");
+  }
+  async function formalize() {
+    setConfirming(true);
+    setFailed(false);
+    const result = await confirm({
+      environmentId: props.environmentId,
+      input: { id, payload: { checklist } },
+    }).catch(() => null);
+    setConfirming(false);
+    if (result?._tag === "Success") props.refresh();
+    else setFailed(true);
+  }
 
   return (
-    <section className="space-y-3 rounded-lg border border-border bg-card p-3">
-      <header className="flex items-center gap-2">
-        <h2 className="mr-auto min-w-0 break-words font-semibold text-sm">{crystal.name}</h2>
-        <Badge variant={isCandidate ? "secondary" : "success"}>
-          {isCandidate ? <T>Candidate</T> : <T>Formal</T>}
-        </Badge>
-      </header>
-      {isCandidate && props.canWrite ? (
-        <Select
-          items={typeItems}
-          value={crystal.type}
-          disabled={!canEdit}
-          onValueChange={(type: CrystalType | null) => {
-            if (type) void props.act({ action: "setType", id: crystal.id, type });
-          }}
-        >
-          <SelectTrigger aria-label={m(msg("Checklist type"))} size="sm">
-            <SelectValue placeholder={m(msg("Checklist type"))} />
-          </SelectTrigger>
-          <SelectPopup>
-            {typeItems.map(({ value, label }) => (
-              <SelectItem key={value} value={value}>
-                {label}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-      ) : null}
-      {crystal.type ? (
-        CHECKLIST_SPECS[crystal.type].map((field) => {
-          const row = checklist[field];
-          const label = m(fieldLabels[field]);
-          const sources = row?.sources ?? [];
-          return (
-            <div key={field} className="space-y-1.5">
-              <label className="block font-medium text-xs">
-                <span className="mb-1 block">{label}</span>
-                <Textarea
-                  rows={2}
-                  value={row?.value ?? ""}
-                  readOnly={!props.canWrite}
-                  onChange={(event) => changeField(field, { value: event.currentTarget.value })}
-                />
-              </label>
-              <div className="flex flex-wrap items-center gap-1">
-                {[...new Set(sources)].map((source) => {
-                  const uri = parseReferenceUri(source);
-                  const pill = <Badge variant="outline">{source}</Badge>;
-                  return uri ? (
-                    <button
-                      key={source}
-                      type="button"
-                      className="max-w-full overflow-hidden rounded focus-visible:outline-ring"
-                      onClick={() => props.onGraph(uri.uri)}
-                    >
-                      {pill}
-                    </button>
-                  ) : (
-                    <span key={source} className="max-w-full overflow-hidden">
-                      {pill}
-                    </span>
-                  );
-                })}
-              </div>
-              {props.canWrite ? (
-                <>
-                  <Input
-                    aria-label={gt`Sources for ${{ field: label }}`}
-                    placeholder={m(msg("Source URIs, separated by commas"))}
-                    defaultValue={sources.join(", ")}
-                    onChange={(event) =>
-                      changeField(field, {
-                        sources: event.currentTarget.value
-                          .split(",")
-                          .map((source) => source.trim())
-                          .filter(Boolean),
-                      })
-                    }
-                  />
-                  <label className="flex items-center gap-2 text-xs text-secondary-label">
-                    <Checkbox
-                      checked={row?.conflict ?? false}
-                      onCheckedChange={(conflict) => changeField(field, { conflict })}
-                    />
-                    <T>Unresolved conflict</T>
-                  </label>
-                </>
-              ) : null}
-            </div>
-          );
-        })
-      ) : (
-        <p className="text-sm text-secondary-label">
-          <T>Choose a checklist type to shape this crystal.</T>
-        </p>
-      )}
-      {isCandidate && props.canWrite ? (
-        <div className="flex items-center gap-2">
-          <div className="min-w-0 flex-1">
-            <Input
-              aria-label={m(msg("Material turn URI"))}
-              placeholder={m(msg("Material turn URI"))}
-              value={sourceTurn}
-              onChange={(event) => setSourceTurn(event.currentTarget.value)}
-            />
-          </div>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={!canEdit || parsedSource?.kind !== "message"}
-            onClick={async () => {
-              if (
-                parsedSource?.kind !== "message" ||
-                !parsedSource.segments[0] ||
-                !parsedSource.segments[1]
+    <section className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-3 shadow-xs">
+      <header>
+        <div className="flex flex-wrap items-center gap-2">
+          <Gem aria-hidden className="size-4 shrink-0 text-primary" />
+          <h2 className="mr-auto min-w-0 break-words text-sm font-semibold">
+            {readableReferenceText(crystal.name)}
+          </h2>
+          <Badge variant={candidate ? "secondary" : "success"}>
+            {candidate ? (
+              crystal.origin === "seed" ? (
+                <T>Seed · Candidate</T>
+              ) : (
+                <T>Nucleus · Candidate</T>
               )
-                return;
-              const added = await props.act({
-                action: "attachMaterial",
-                id: crystal.id,
-                ref: {
-                  kind: "turn",
-                  threadId: parsedSource.segments[0],
-                  anchorId: parsedSource.segments[1],
-                },
-              });
-              if (added) setSourceTurn("");
-            }}
-          >
-            <T>Add source turn</T>
-          </Button>
+            ) : (
+              <T>Formal</T>
+            )}
+          </Badge>
+          {!candidate && props.canWrite ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                setEdits({});
+                setEditing(!editing);
+              }}
+            >
+              {editing ? <T>Cancel</T> : <T>Edit</T>}
+            </Button>
+          ) : null}
         </div>
-      ) : null}
-      {materials.length ? (
-        <details className="text-xs text-secondary-label">
-          <summary>{gt`Materials ${{ count: materials.length }}`}</summary>
-          <ul className="space-y-1 pt-2">
-            {materials.map(({ id, ref, preview }) => (
-              <li key={id} className="break-words">
-                {preview ??
-                  (ref.kind === "turn"
-                    ? ref.anchorId
-                    : ref.kind === "bundle"
-                      ? ref.bundleId
-                      : ref.text)}
+        <p className="mt-1 text-xs text-secondary-label">
+          {materials.length === 1 ? (
+            <T>1 material</T>
+          ) : (
+            gt`${{ count: materials.length }} materials`
+          )}
+        </p>
+      </header>
+
+      <div className="space-y-2">
+        <h3 className="text-xs font-medium text-secondary-label">{gt`Materials (${{ count: materials.length }})`}</h3>
+        <ul className="max-h-36 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/70 bg-background/60">
+          {!materials.length ? (
+            <li className="p-2.5 text-xs text-secondary-label">
+              <T>No materials yet.</T>
+            </li>
+          ) : null}
+          {materials.map((material) => {
+            const { ref } = material;
+            const body = (
+              <>
+                <Badge variant="secondary">{m(materialLabels[ref.kind])}</Badge>
+                <span
+                  className="line-clamp-2 min-w-0 text-xs leading-relaxed wrap-anywhere"
+                  dir="auto"
+                >
+                  {materialText(material) || <T>Preview unavailable</T>}
+                </span>
+              </>
+            );
+            const row = "flex min-w-0 flex-1 items-start gap-2 rounded-md p-1";
+            return (
+              <li key={material.id} className="flex items-start gap-1 p-1">
+                {ref.kind === "turn" ? (
+                  <Link
+                    className={row + " hover:bg-accent"}
+                    to="/$environmentId/$threadId"
+                    params={{ environmentId: props.environmentId, threadId: ref.threadId }}
+                  >
+                    {body}
+                  </Link>
+                ) : (
+                  <div className={row}>{body}</div>
+                )}
+                {candidate && editable ? (
+                  <Button
+                    variant="ghost-muted"
+                    size="icon-xs"
+                    disabled={busy}
+                    aria-label={gt`Remove material`}
+                    onClick={() =>
+                      void props.act({ action: "removeMaterial", id, materialId: material.id })
+                    }
+                  >
+                    <X aria-hidden className="size-3.5" />
+                  </Button>
+                ) : null}
               </li>
-            ))}
-          </ul>
-        </details>
+            );
+          })}
+        </ul>
+        {candidate && editable ? (
+          <div className="flex flex-wrap gap-1">
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={busy || !props.threadId}
+              onClick={() => {
+                if (props.threadId)
+                  void props.act({ action: "attachLatestTurn", id, threadId: props.threadId });
+              }}
+            >
+              <Plus aria-hidden className="size-3" />
+              <T>Attach current thread</T>
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={busy}
+              aria-expanded={note !== null}
+              onClick={() => setNote(note === null ? "" : null)}
+            >
+              <Plus aria-hidden className="size-3" />
+              <T>Add note</T>
+            </Button>
+          </div>
+        ) : null}
+        {candidate && editable && note !== null ? (
+          <div className="space-y-1.5">
+            <Textarea
+              rows={2}
+              aria-label={gt`Note`}
+              value={note}
+              disabled={busy}
+              maxLength={50000}
+              onChange={(e) => setNote(e.currentTarget.value)}
+            />
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy || !note.trim()}
+              onClick={async () => {
+                if (
+                  await props.act({
+                    action: "attachMaterial",
+                    id,
+                    ref: { kind: "note", text: note.trim() },
+                  })
+                )
+                  setNote(null);
+              }}
+            >
+              <T>Save note</T>
+            </Button>
+          </div>
+        ) : null}
+      </div>
+      {candidate && editable ? (
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt`Checklist type`}>
+          {CRYSTAL_TYPES.map((item) => (
+            <button
+              type="button"
+              key={item}
+              className="rounded-full border border-border px-2.5 py-1 text-xs text-secondary-label hover:bg-accent aria-pressed:border-primary/45 aria-pressed:bg-primary/10 aria-pressed:text-foreground disabled:opacity-60"
+              aria-pressed={item === type}
+              disabled={busy}
+              onClick={async () => {
+                if (item !== type && (await props.act({ action: "setType", id, type: item }))) {
+                  setNotice(null);
+                  setEdits({});
+                }
+              }}
+            >
+              {m(typeLabels[item])}
+            </button>
+          ))}
+        </div>
+      ) : type ? (
+        <Badge variant="outline">{m(typeLabels[type])}</Badge>
       ) : null}
-      {validation.conflicted.length > 0 ? (
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">
+            {candidate ? <T>Checklist</T> : <T>Knowledge card</T>}
+          </h3>
+          {candidate && editable ? (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy || !type || !materials.length}
+              onClick={() => void prefill()}
+            >
+              {prefilling ? <Spinner size="xs" /> : <Wand aria-hidden className="size-3.5" />}
+              <T>AI prefill</T>
+            </Button>
+          ) : null}
+        </div>
+        {notice === "error" ? (
+          <p
+            role="alert"
+            className="rounded-lg bg-destructive/10 p-2 text-xs text-destructive-foreground"
+          >
+            <T>AI prefill failed. Check the materials and text generation model, then try again.</T>
+          </p>
+        ) : notice === "empty" ? (
+          <p role="status" className="rounded-lg bg-muted p-2 text-xs text-secondary-label">
+            <T>No empty fields could be filled from these materials.</T>
+          </p>
+        ) : null}
+        {!type ? (
+          <p className="text-sm text-secondary-label">
+            <T>Choose a checklist type to shape this crystal.</T>
+          </p>
+        ) : (
+          CHECKLIST_SPECS[type].map((field) => {
+            const row = checklist[field];
+            const label = m(fieldLabels[field]);
+            const sources = row?.sources ?? [];
+            const value = row?.value ?? "";
+            return (
+              <div
+                key={field}
+                className={
+                  editable
+                    ? "space-y-1.5 rounded-lg border border-border/70 bg-background/60 p-2.5"
+                    : "space-y-1.5 border-t border-border/60 py-2"
+                }
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <h4 className="font-medium text-xs">{label}</h4>
+                  {row?.conflict ? (
+                    <Badge variant="warning">
+                      <T>Unresolved conflict</T>
+                    </Badge>
+                  ) : validation.missing.includes(field) ? (
+                    <span className="text-xs text-secondary-label">
+                      <T>Missing</T>
+                    </span>
+                  ) : null}
+                  {editable && row && value.trim() ? (
+                    <div className="ms-auto">
+                      <Button
+                        size="xs"
+                        variant="ghost-muted"
+                        disabled={busy}
+                        onClick={() => changeField(field, { ...row, conflict: !row.conflict })}
+                      >
+                        {row.conflict ? <T>Clear conflict</T> : <T>Mark conflict</T>}
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+                {editable ? (
+                  <Textarea
+                    rows={2}
+                    aria-label={label}
+                    disabled={busy}
+                    placeholder={FIELD_HINTS[field]}
+                    maxLength={50000}
+                    value={readableReferenceText(value)}
+                    onChange={(event) => {
+                      const text = event.currentTarget.value;
+                      changeField(field, {
+                        value: text,
+                        sources: !text.trim() ? [] : sources.length ? sources : ["user:manual"],
+                        conflict: !!text.trim() && !!row?.conflict,
+                      });
+                    }}
+                  />
+                ) : (
+                  <p
+                    className="text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere"
+                    dir="auto"
+                  >
+                    {readableReferenceText(value)}
+                  </p>
+                )}
+                {sources.length ? (
+                  <div className="flex flex-wrap gap-1">
+                    {[...new Set(sources)].map((source) => (
+                      <SourcePill
+                        key={source}
+                        source={source}
+                        materials={materials}
+                        environmentId={props.environmentId}
+                        onGraph={props.onGraph}
+                      />
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })
+        )}
+      </div>
+      {validation.conflicted.length ? (
         <p role="status" className="text-warning-foreground text-xs">
           <T>Resolve flagged conflicts before confirming.</T>
         </p>
@@ -500,58 +773,6 @@ function CrystalEditor(
         <p role="alert" className="text-destructive-foreground text-xs">
           <T>Could not confirm this crystal.</T>
         </p>
-      ) : null}
-      {props.canWrite ? (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={!canEdit || !crystal.type}
-            onClick={() => void props.act({ action: "saveChecklist", id: crystal.id, checklist })}
-          >
-            <T>Save checklist</T>
-          </Button>
-          {isCandidate ? (
-            <>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={!canEdit || !crystal.type || materials.length === 0}
-                onClick={async () => {
-                  const saved = await props.act({
-                    action: "saveChecklist",
-                    id: crystal.id,
-                    checklist,
-                  });
-                  if (saved) await props.act({ action: "prefill", id: crystal.id });
-                }}
-              >
-                <T>Prefill</T>
-              </Button>
-              <Button
-                size="xs"
-                disabled={!canEdit || !validation.ready}
-                onClick={async () => {
-                  setConfirming(true);
-                  setFailed(false);
-                  try {
-                    const result = await confirm({
-                      environmentId: props.environmentId,
-                      input: { id: crystal.id, payload: { checklist } },
-                    }).finally(() => setConfirming(false));
-                    if (result._tag === "Success") props.refresh();
-                    else setFailed(true);
-                  } catch {
-                    setFailed(true);
-                  }
-                }}
-              >
-                <ArrowUp aria-hidden className="size-3.5" />
-                <T>Confirm Formal</T>
-              </Button>
-            </>
-          ) : null}
-        </div>
       ) : null}
       {related.length ? (
         <div className="space-y-1.5">
@@ -566,12 +787,30 @@ function CrystalEditor(
                 variant="outline"
                 onClick={() => props.onSelect(item.id)}
               >
-                <span>{item.name}</span>
+                <span>{readableReferenceText(item.name)}</span>
                 <Badge variant="secondary">{gt`${{ count: item.shared }} shared`}</Badge>
               </Button>
             ))}
           </div>
         </div>
+      ) : null}
+      {editable ? (
+        <footer className="flex flex-wrap justify-end gap-2 border-t border-border/70 pt-3">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || !type || (!candidate && !validation.ready)}
+            onClick={() => void save()}
+          >
+            <T>Save checklist</T>
+          </Button>
+          {candidate ? (
+            <Button size="sm" disabled={busy || !validation.ready} onClick={() => void formalize()}>
+              <ArrowUp aria-hidden className="size-3.5" />
+              <T>Confirm Formal</T>
+            </Button>
+          ) : null}
+        </footer>
       ) : null}
     </section>
   );

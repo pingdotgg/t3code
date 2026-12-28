@@ -946,7 +946,10 @@ class PipelineKnowledgeHttpApi extends HttpApiGroup.make("pipelineKnowledge")
     HttpApiEndpoint.post("crystalAction", "/api/pipeline/crystal/actions", {
       ...pipelineEndpoint,
       payload: Knowledge.CrystalAction,
-      success: pipelineObjectResult,
+      success: Schema.Struct({
+        id: Schema.String,
+        filled: Schema.optionalKey(Schema.Array(Schema.String)),
+      }),
     }),
     HttpApiEndpoint.post("confirm", "/api/pipeline/crystal/:id/confirm", {
       ...pipelineEndpoint,

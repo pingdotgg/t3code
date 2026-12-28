@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
+import { stripSecretNotes } from "../crystal/model.ts";
 import { messageRows, type KnowledgeMessage } from "../messages.ts";
 
 const encodeStrings = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -208,7 +209,10 @@ const make = Effect.gen(function* () {
     `;
     return rows.map(({ text, ...edge }) => ({
       ...edge,
-      excerpt: text === null ? null : excerptAround(text, canonical),
+      excerpt:
+        text === null
+          ? null
+          : excerptAround(edge.source === "message" ? stripSecretNotes(text) : text, canonical),
     }));
   });
 

@@ -25,6 +25,7 @@ const OpenCodeTextGenerationOperation = Schema.Literals([
   "generateThreadTitle",
   "generateReviewGuide",
   "extractCrystalTerms",
+  "prefillCrystalChecklist",
   "generateTranscriptionPostProcessing",
 ]);
 

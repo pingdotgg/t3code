@@ -1,4 +1,4 @@
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { PipelineFeishuConfig } from "@t3tools/contracts/pipelineFeishu";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import * as Option from "effect/Option";
@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import { msg, T, useMessages } from "gt-react";
 import { useId, useState } from "react";
 
+import { BwsKeyPicker } from "../settings/BwsKeyPicker";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -16,6 +17,7 @@ const validToken = Schema.is(PipelineFeishuConfig.fields.relayToken);
 const defaultProvider = SecretProviderId.make("bws");
 
 export function FeishuRelaySettings(props: {
+  readonly environmentId: EnvironmentId;
   readonly config: PipelineFeishuConfig;
   readonly projects: readonly { readonly id: ProjectId; readonly title: string }[];
   readonly providers: readonly { readonly id: SecretProviderId; readonly label: string }[];
@@ -26,9 +28,7 @@ export function FeishuRelaySettings(props: {
   const m = useMessages();
   const id = useId();
   const [draft, setDraft] = useState(props.config);
-  const [reference, setReference] = useState(
-    props.config.relayToken?.reference ?? "bws://PIPELINE_RELAY_TOKEN",
-  );
+  const [reference, setReference] = useState(props.config.relayToken?.reference ?? "");
   const available =
     props.providers.length === 0
       ? [{ id: defaultProvider, label: m(msg("Bitwarden Secrets Manager")) }]
@@ -77,9 +77,12 @@ export function FeishuRelaySettings(props: {
           <Select
             value={provider}
             items={available.map((entry) => ({ value: entry.id, label: entry.label }))}
-            onValueChange={(next) =>
-              next && setDraft({ ...draft, relayToken: { provider: next, reference } })
-            }
+            onValueChange={(next) => {
+              if (next && next !== provider) {
+                setReference("");
+                setDraft({ ...draft, relayToken: { provider: next, reference: "" } });
+              }
+            }}
           >
             <SelectTrigger id={id + "-provider"}>
               <SelectValue />
@@ -98,14 +101,20 @@ export function FeishuRelaySettings(props: {
         <label htmlFor={id + "-token"} className="text-sm font-medium">
           <T>Relay token reference</T>
         </label>
-        <Input
+        <BwsKeyPicker
+          key={provider}
           id={id + "-token"}
-          dir="ltr"
-          autoComplete="off"
-          spellCheck={false}
-          value={reference}
-          onChange={(event) => setReference(event.currentTarget.value)}
-          aria-invalid={error === "reference"}
+          environmentId={props.environmentId}
+          label={m(msg("Relay token reference"))}
+          provider={provider}
+          reference={reference}
+          suggestion="PIPELINE_RELAY_TOKEN"
+          disabled={props.busy}
+          onClear={() => setReference("")}
+          onSelect={(value) => {
+            setReference(value);
+            setError(null);
+          }}
         />
       </div>
       <div className="space-y-1">

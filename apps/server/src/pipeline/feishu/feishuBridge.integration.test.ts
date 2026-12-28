@@ -157,6 +157,8 @@ it.live(
       const drained = yield* Effect.promise(() => offline.promise);
       expect(drained.replyInThread).toBe(true);
       expect(drained.text).toContain("checkout-v2");
+      expect(drained.text).toContain("结晶「Billing checkout」");
+      expect(drained.text).not.toContain("pipeline://crystal/");
       expect(drained.text).toContain("Billing checkout uses the payment ledger");
       expect(drained.text).not.toMatch(/(?:VAULT|OUTSIDE|CANDIDATE)_CANARY/);
       const [ticket] = yield* bridge.tickets();

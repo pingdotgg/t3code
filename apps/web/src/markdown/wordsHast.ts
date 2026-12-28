@@ -10,6 +10,7 @@ import { find, html as htmlSchema, svg as svgSchema } from "property-information
 import { resolveCodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { resolveCodexFileCitationLink } from "@t3tools/shared/codexFileCitations";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
+import { parseReferenceUri } from "@t3tools/shared/pipelineReferences";
 import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
@@ -1110,6 +1111,17 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         children: [{ type: "text", value: "Footnotes" }],
       });
     } else if (tagName === "a" && typeof props.href === "string") {
+      const previous = children[index - 1];
+      if (
+        previous?.type === "text" &&
+        previous.value.endsWith("@") &&
+        parseReferenceUri(props.href)
+      ) {
+        previous.value = previous.value.slice(0, -1);
+        props.dataPipelineReference = props.href;
+        delete props.href;
+        continue;
+      }
       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
       const path = windowsPath(props.href);
       const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;

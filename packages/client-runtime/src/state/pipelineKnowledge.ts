@@ -15,15 +15,23 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { executeConnectedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
 import { createEnvironmentCommand, createEnvironmentQueryAtomFamily } from "./runtime.ts";
 
+export function shortLabel(text: string, limit: number) {
+  const characters = Array.from(text.replace(/\s+/g, " ").trim());
+  return characters.length <= limit
+    ? characters.join("")
+    : characters.slice(0, limit - 1).join("") + "…";
+}
+
 function request<A, E, R>(
   input: Omit<
     Parameters<typeof executeConnectedEnvironmentHttpRequest<"pipelineKnowledge", A, E, R>>[0],
     "group" | "timeoutMs"
   >,
+  timeoutMs = 8_000,
 ) {
   return executeConnectedEnvironmentHttpRequest({
     group: "pipelineKnowledge",
-    timeoutMs: 8_000,
+    timeoutMs,
     ...input,
   });
 }
@@ -81,11 +89,14 @@ export function createPipelineKnowledgeClient<R, E>(
     crystalAction: createEnvironmentCommand(runtime, {
       label: "pipeline-knowledge:crystal-action",
       execute: (payload: typeof CrystalAction.Type) =>
-        request({
-          method: "POST",
-          url: (urls) => urls.crystalAction(),
-          request: ({ client, headers }) => client.crystalAction({ payload, headers }),
-        }),
+        request(
+          {
+            method: "POST",
+            url: (urls) => urls.crystalAction(),
+            request: ({ client, headers }) => client.crystalAction({ payload, headers }),
+          },
+          payload.action === "prefill" ? 55_000 : undefined,
+        ),
     }),
     confirm: createEnvironmentCommand(runtime, {
       label: "pipeline-knowledge:confirm",

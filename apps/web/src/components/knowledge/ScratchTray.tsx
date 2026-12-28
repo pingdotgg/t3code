@@ -61,7 +61,9 @@ export function ScratchTray(props: KnowledgeViewProps & { readonly onSeed: (id: 
     }
   };
 
-  const active = (tray.data ?? []).filter((item) => Date.parse(item.expiresAt) > now);
+  const active = (tray.data ?? []).filter(
+    (item) => item.promotedUri || item.isCited || Date.parse(item.expiresAt) > now,
+  );
   return (
     <div className="space-y-4">
       {props.canWrite ? (
@@ -115,8 +117,15 @@ export function ScratchTray(props: KnowledgeViewProps & { readonly onSeed: (id: 
         </p>
       ) : null}
       {active.map((item) => {
-        const remaining = scratchTimeRemaining(item.expiresAt, now);
         const promoted = parseReferenceUri(item.promotedUri);
+        const remaining =
+          !promoted && !item.isCited ? scratchTimeRemaining(item.expiresAt, now) : null;
+        const body =
+          item.content === item.label ||
+          item.content.startsWith(`${item.label}\n`) ||
+          item.content.startsWith(`${item.label}\r\n`)
+            ? item.content.slice(item.label.length).replace(/^[\r\n]+/, "")
+            : item.content;
         return (
           <article key={item.id} className="space-y-2 rounded-lg border border-border bg-card p-3">
             <header className="flex items-center gap-1.5">
@@ -131,10 +140,12 @@ export function ScratchTray(props: KnowledgeViewProps & { readonly onSeed: (id: 
                   <T>Kept</T>
                 </Badge>
               ) : null}
-              <Badge variant={remaining.status === "expiring_soon" ? "warning" : "secondary"}>
-                <Timer aria-hidden className="size-3" />
-                {gt`${{ minutes: remaining.minutes }}m`}
-              </Badge>
+              {remaining ? (
+                <Badge variant={remaining.status === "expiring_soon" ? "warning" : "secondary"}>
+                  <Timer aria-hidden className="size-3" />
+                  {gt`${{ minutes: remaining.minutes }}m`}
+                </Badge>
+              ) : null}
               {props.canWrite ? (
                 <Button
                   size="icon-xs"
@@ -160,9 +171,9 @@ export function ScratchTray(props: KnowledgeViewProps & { readonly onSeed: (id: 
                 </Button>
               ) : null}
             </header>
-            {item.content !== item.label ? (
+            {body ? (
               <p className="line-clamp-3 whitespace-pre-wrap break-words text-sm text-secondary-label">
-                {item.content}
+                {body}
               </p>
             ) : null}
             <div className="flex flex-wrap items-center gap-1.5">

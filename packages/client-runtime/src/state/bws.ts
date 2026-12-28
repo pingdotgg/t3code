@@ -24,6 +24,10 @@ export function bwsPickerKey(query: string, suggestion = ""): string | undefined
   return isKey(suggested) ? suggested : undefined;
 }
 
+export function showBwsVerification(guidance: string, loading: boolean, matchCount = 0) {
+  return guidance !== "" || (!loading && matchCount === 0);
+}
+
 export function createBwsClient<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
 ) {

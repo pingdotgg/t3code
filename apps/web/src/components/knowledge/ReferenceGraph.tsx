@@ -4,7 +4,12 @@ import type {
   PipelineReferenceLink,
   PipelineResolvedReference,
 } from "@t3tools/contracts/pipelineKnowledge";
-import { formatReferenceUri, parseReferenceUri } from "@t3tools/shared/pipelineReferences";
+import { shortLabel } from "@t3tools/client-runtime/state/pipelineKnowledge";
+import {
+  readableReferenceText,
+  formatReferenceUri,
+  parseReferenceUri,
+} from "@t3tools/shared/pipelineReferences";
 import { ArrowDownLeft, ArrowUpRight, Link2, Plus, Unlink2 } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
@@ -84,7 +89,7 @@ export function ReferenceGraph(
           <div className="flex flex-wrap items-center gap-2">
             {current ? <ReferenceKindBadge kind={current.kind} /> : null}
             <h2 className="mr-auto min-w-0 break-words font-semibold text-sm">
-              {current?.title ?? center}
+              {current ? readableReferenceText(current.title) : <T>Reference</T>}
             </h2>
             <Button
               size="xs"
@@ -138,7 +143,9 @@ export function ReferenceGraph(
               </p>
             ) : null}
             {graph.data.backlinks.map((edge) => {
-              const title = edge.threadTitle ?? cards.get(edge.fromUri)?.title ?? edge.fromUri;
+              const title = readableReferenceText(
+                edge.threadTitle ?? cards.get(edge.fromUri)?.title ?? m(msg("Reference")),
+              );
               return (
                 <article
                   key={`${edge.fromUri}:${edge.source}`}
@@ -210,7 +217,9 @@ export function ReferenceGraph(
                     className="mr-auto min-w-0 truncate text-start text-sm hover:underline"
                     onClick={() => focus(edge.toUri)}
                   >
-                    {cards.get(edge.toUri)?.title ?? edge.label ?? edge.toUri}
+                    {readableReferenceText(
+                      cards.get(edge.toUri)?.title ?? edge.label ?? m(msg("Reference")),
+                    )}
                   </button>
                   <ReferenceKindBadge kind={edge.toKind} />
                   {removeControl(edge)}
@@ -293,7 +302,7 @@ function ReferenceSearch(
                 disabled={props.disabled}
                 onClick={() => pick(item.uri)}
               >
-                <span className="truncate">{item.title}</span>
+                <span className="truncate">{readableReferenceText(item.title)}</span>
                 <ReferenceKindBadge kind={item.kind} />
               </button>
             </li>
@@ -304,20 +313,56 @@ function ReferenceSearch(
   );
 }
 
-const centerPoint = { x: 180, y: 112 };
+const centerPoint = { x: 230, y: 118 };
+type Point = typeof centerPoint;
+const halfWidth = 58;
+
 function nodePoints(nodes: readonly PipelineResolvedReference[], center: string) {
   const surrounding = nodes.filter(({ uri }) => uri !== center).slice(0, 10);
-  return new Map([
-    [center, centerPoint] as const,
-    ...surrounding.map(({ uri }, index) => {
-      const angle = (index * Math.PI * 2) / surrounding.length - Math.PI / 2;
-      return [
-        uri,
-        { x: centerPoint.x + 129 * Math.cos(angle), y: centerPoint.y + 77 * Math.sin(angle) },
-      ] as const;
-    }),
-  ]);
+  const points = new Map([[center, centerPoint]]);
+  for (const [index, node] of surrounding.entries()) {
+    const right = index % 2;
+    const rows = Math.ceil((surrounding.length - right) / 2);
+    const offset = Math.floor(index / 2) - (rows - 1) / 2;
+    points.set(node.uri, {
+      x: right ? 388 : 72,
+      y: 118 + offset * Math.min(72, 184 / Math.max(1, rows - 1)),
+    });
+  }
+  return points;
 }
+
+function edgePath(from: Point, to: Point) {
+  // Route second-hop links through the gutters, outside the labels.
+  if (from.x === to.x) {
+    const side = from.x < centerPoint.x ? -1 : 1;
+    const x = from.x + side * (halfWidth + 2);
+    const bend = x + side * 12;
+    return `M${x} ${from.y} C${bend} ${from.y} ${bend} ${to.y} ${x} ${to.y}`;
+  }
+  const direction = Math.sign(to.x - from.x);
+  const start = from.x + direction * (halfWidth + 2);
+  const end = to.x - direction * (halfWidth + 2);
+  if (from.x !== centerPoint.x && to.x !== centerPoint.x) {
+    const y = (from.y + to.y) / 2 < centerPoint.y ? 90 : 146;
+    return `M${start} ${from.y} H${start + direction * 7} V${y} H${end - direction * 7} V${to.y} H${end}`;
+  }
+  const mid = (start + end) / 2;
+  return `M${start} ${from.y} C${mid} ${from.y} ${mid} ${to.y} ${end} ${to.y}`;
+}
+
+const kindDot = {
+  crystal: "fill-violet-500",
+  review: "fill-indigo-500",
+  feishu: "fill-blue-500",
+  scratch: "fill-amber-500",
+  file: "fill-slate-400",
+  snippet: "fill-teal-500",
+  message: "fill-cyan-500",
+  thread: "fill-sky-500",
+  bws: "fill-emerald-500",
+  bundle: "fill-orange-500",
+};
 
 function GraphCanvas(props: {
   readonly center: string;
@@ -329,7 +374,7 @@ function GraphCanvas(props: {
   const points = nodePoints(props.graph.nodes, props.center);
   return (
     <svg
-      viewBox="0 0 360 224"
+      viewBox="0 0 460 236"
       aria-label={m(msg("Reference neighborhood"))}
       role="group"
       className="w-full rounded-md border border-border bg-muted/40"
@@ -351,18 +396,12 @@ function GraphCanvas(props: {
         const from = points.get(edge.fromUri);
         const to = points.get(edge.toUri);
         if (!from || !to) return null;
-        const dx = to.x - from.x;
-        const dy = to.y - from.y;
-        const length = Math.hypot(dx, dy) || 1;
-        const ux = dx / length;
-        const uy = dy / length;
+        if (from === to) return null;
         return (
-          <line
+          <path
             key={`${edge.fromUri}:${edge.toUri}:${edge.source}`}
-            x1={from.x + ux * 12}
-            y1={from.y + uy * 12}
-            x2={to.x - ux * 13}
-            y2={to.y - uy * 13}
+            d={edgePath(from, to)}
+            fill="none"
             markerEnd={`url(#${arrow})`}
             strokeWidth="1.2"
             strokeDasharray={edge.source === "manual" ? "4 3" : undefined}
@@ -374,15 +413,17 @@ function GraphCanvas(props: {
         const point = points.get(node.uri);
         if (!point) return null;
         const selected = node.uri === props.center;
-        const display = node.title.length > 16 ? node.title.slice(0, 15) + "…" : node.title;
+        const title = readableReferenceText(node.title);
+        const wide = /[^\u0000-\u00ff]/.test(title);
+        const display = shortLabel(title, wide ? 9 : 18);
         return (
           <g
             key={node.uri}
             role="button"
             tabIndex={0}
-            aria-label={node.title}
+            aria-label={title}
             aria-pressed={selected}
-            className="cursor-pointer outline-none focus-visible:[&>circle]:stroke-ring"
+            className="cursor-pointer outline-none focus-visible:[&>rect]:stroke-ring"
             onClick={() => props.onFocus(node.uri)}
             onKeyDown={(event) => {
               if (event.key !== "Enter" && event.key !== " ") return;
@@ -390,20 +431,37 @@ function GraphCanvas(props: {
               props.onFocus(node.uri);
             }}
           >
-            <circle
-              cx={point.x}
-              cy={point.y}
-              r={selected ? 11 : 8}
-              strokeWidth={2}
+            <title>{title}</title>
+            <rect
+              x={point.x - halfWidth}
+              y={point.y - 11}
+              width={2 * halfWidth}
+              height={22}
+              rx={11}
               className={
-                selected ? "fill-primary stroke-primary/30" : "fill-background stroke-primary/70"
+                selected
+                  ? "fill-primary stroke-primary"
+                  : "fill-card stroke-border hover:stroke-primary/60"
               }
             />
+            <circle
+              cx={point.x - halfWidth + 10}
+              cy={point.y}
+              r={3}
+              className={selected ? "fill-primary-foreground" : kindDot[node.kind]}
+            />
             <text
-              x={point.x}
-              y={point.y + 24}
+              x={point.x + 5}
+              y={point.y}
+              dominantBaseline="central"
               textAnchor="middle"
-              className="fill-foreground font-medium text-3xs [paint-order:stroke] stroke-background stroke-2"
+              textLength={Array.from(display).length >= (wide ? 9 : 14) ? 94 : undefined}
+              lengthAdjust="spacingAndGlyphs"
+              className={
+                selected
+                  ? "fill-primary-foreground text-3xs font-semibold"
+                  : "fill-foreground text-3xs font-medium"
+              }
             >
               {display}
             </text>

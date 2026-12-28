@@ -195,6 +195,7 @@ export const CrystalAction = Schema.Union([
     id: Id,
     keepObserving: Schema.optionalKey(Schema.Boolean),
   }),
+  Schema.Struct({ action: Schema.Literal("attachLatestTurn"), id: Id, threadId: Id }),
   Schema.Struct({ action: Schema.Literal("attachMaterial"), id: Id, ref: CrystalMaterialRef }),
   Schema.Struct({ action: Schema.Literal("removeMaterial"), id: Id, materialId: Schema.Number }),
   Schema.Struct({ action: Schema.Literal("delete"), id: Id }),
@@ -261,7 +262,14 @@ export class PipelineKnowledgeMissing extends Schema.TaggedError<PipelineKnowled
 export class PipelineKnowledgeConflict extends Schema.TaggedError<PipelineKnowledgeConflict>()(
   "PipelineKnowledgeConflict",
   {
-    code: Schema.Literals(["slots_full", "not_ready", "no_materials", "expired"]),
+    code: Schema.Literals([
+      "slots_full",
+      "not_ready",
+      "no_materials",
+      "model_unavailable",
+      "invalid_model_answer",
+      "expired",
+    ]),
     validation: Schema.optionalKey(CrystalValidation),
   },
   { httpApiStatus: 409 },

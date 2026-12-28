@@ -14,6 +14,7 @@ import {
   PipelineKnowledgeMissing,
 } from "@t3tools/contracts/pipelineKnowledge";
 import { CHECKLIST_SPECS, FIELD_HINTS, validateChecklist } from "@t3tools/shared/crystalChecklist";
+import { crystalMaterialSource, replaceReferenceTokens } from "@t3tools/shared/pipelineReferences";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -23,18 +24,28 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
-import { getKnowledgeMessage } from "../messages.ts";
+import { getKnowledgeMessage, messageRows, type KnowledgeMessage } from "../messages.ts";
 import * as Links from "../references/links.ts";
-import { DEFAULT_CONFIG, matchesSeed, normalizeConfig, normalizeTerm } from "./model.ts";
+import {
+  DEFAULT_CONFIG,
+  matchesSeed,
+  normalizeConfig,
+  normalizeTerm,
+  stripSecretNotes,
+} from "./model.ts";
+import { completeDraft, mappedDraft, type PrefillInput, type Material } from "./prefill.ts";
 import {
   checklistForType,
   crystalColumns,
-  decodeBundleAnchors,
   decodeCrystal,
   decodeMaterial,
   getCrystal,
   indexCrystalBody,
 } from "./rows.ts";
+
+function materialText(text: string) {
+  return replaceReferenceTokens(stripSecretNotes(text), () => " ").trim();
+}
 
 const encodeConfig = Schema.encodeSync(Schema.fromJsonString(ConfigSchema));
 const encodeMaterial = Schema.encodeSync(Schema.fromJsonString(MaterialSchema));
@@ -69,6 +80,7 @@ type CrystalEvent =
   | { readonly type: "crystal_contour_changed"; readonly contourCount: number };
 
 export const CrystalModels = Context.Reference<{
+  readonly prefillChecklist?: (input: PrefillInput) => Effect.Effect<unknown>;
   readonly generateTerms?: (prose: string) => Effect.Effect<readonly string[]>;
   readonly embed?: (text: string) => Effect.Effect<readonly number[] | null>;
 }>("t3/pipeline/crystal/service/CrystalModels", { defaultValue: () => ({}) });
@@ -83,7 +95,9 @@ export class CrystalService extends Context.Service<
       input: Record<string, unknown>,
     ) => Effect.Effect<CrystalConfig, SqlError.SqlError>;
     readonly createSeed: (name: string, input?: SeedOptions) => Effect.Effect<Crystal, Failure>;
-    readonly act: (input: typeof CrystalAction.Type) => Effect.Effect<{ id: string }, Failure>;
+    readonly act: (
+      input: typeof CrystalAction.Type,
+    ) => Effect.Effect<{ id: string; filled?: readonly string[] }, Failure>;
     readonly recordTermOccurrences: (
       terms: readonly string[],
       occurrence: Occurrence,
@@ -114,16 +128,10 @@ function gateReached(gate: CrystalConfig["contour"], history: readonly Occurrenc
 
 function draftedChecklist(
   type: NonNullable<Crystal["type"]>,
-  checklist: CrystalChecklist,
-  materials: ReadonlyArray<{
-    readonly id: string;
-    readonly text: string;
-    readonly createdAt: string;
-  }>,
+  materials: readonly Material[],
 ): CrystalChecklist {
-  const entries = { ...checklist };
+  const entries: Record<string, CrystalChecklist[string]> = {};
   for (const field of CHECKLIST_SPECS[type]) {
-    if (entries[field]?.value.trim() || entries[field]?.conflict) continue;
     const values = new Map<string, Set<string>>();
     const chinese = FIELD_HINTS[field].split("：", 1)[0];
     for (const material of materials) {
@@ -138,25 +146,16 @@ function draftedChecklist(
         const value = line.slice(colon + 1).trim();
         if (!value || (key !== field && key !== chinese)) continue;
         const sources = values.get(value) ?? new Set<string>();
-        sources.add(`turn:${material.id}`);
+        sources.add(material.source);
         values.set(value, sources);
       }
     }
-    const anchors = materials.map(({ id }) => `turn:${id}`);
     if (values.size > 0) {
       entries[field] = {
         value: [...values.keys()].join("\n"),
         sources: [...new Set([...values.values()].flatMap((sources) => [...sources]))],
         ...(values.size > 1 ? { conflict: true } : {}),
       };
-    } else if (field === "source") {
-      entries[field] = { value: anchors.join(", "), sources: anchors };
-    } else if (field === "time") {
-      const dates = [...new Set(materials.map(({ createdAt }) => createdAt.slice(0, 10)))].sort();
-      const from = dates[0];
-      const to = dates.at(-1);
-      if (from)
-        entries[field] = { value: from === to ? from : `${from} / ${to}`, sources: anchors };
     }
   }
   return entries;
@@ -167,6 +166,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const links = yield* Links.ReferenceLinks;
   const columns = crystalColumns(sql);
+  const liveModels = yield* CrystalModels;
 
   const config = Effect.fn("Crystal.config")(function* () {
     const [row] = yield* sql<{
@@ -270,8 +270,9 @@ const make = Effect.gen(function* () {
         const message =
           ref.kind === "turn" ? yield* getKnowledgeMessage(sql, ref.threadId, ref.anchorId) : null;
         const [bundle] = ref.kind === "bundle" ? yield* bundleById(ref.bundleId) : [];
-        const preview =
-          message?.text.replace(/\s+/g, " ").trim().slice(0, 200) ?? bundle?.name ?? undefined;
+        const preview = message
+          ? materialText(message.text).replace(/\s+/g, " ").slice(0, 200)
+          : bundle?.name;
         return { ...row, ref, ...(preview ? { preview } : {}) };
       }),
     );
@@ -513,35 +514,143 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const prefill = Effect.fn("Crystal.prefill")(function* (crystal: Crystal, at: string) {
-    if (!crystal.type)
-      return yield* new PipelineKnowledgeConflict({
-        code: "not_ready",
-        validation: validateChecklist(null, {}),
-      });
-    const anchors = new Map<string, string>();
-    for (const row of (yield* materialRows(crystal.id)).slice(0, 30)) {
+  const readMaterials = Effect.fn("Crystal.readMaterials")(function* (id: string) {
+    const materials: Material[] = [];
+    for (const row of yield* sql<{ id: number; ref: string; created_at: string }>`
+      SELECT id, ref, created_at FROM pipeline_crystal_materials WHERE crystal_id = ${id} ORDER BY id LIMIT 30
+    `) {
       const ref = decodeMaterial(row.ref);
-      if (ref.kind === "turn") anchors.set(ref.anchorId, ref.threadId);
+      const source = crystalMaterialSource(row.id, ref);
+      if (ref.kind === "note") {
+        if (ref.text.trim())
+          materials.push({ source, text: ref.text.trim().slice(0, 900), at: row.created_at });
+        continue;
+      }
       if (ref.kind === "bundle") {
         const [bundle] = yield* bundleById(ref.bundleId);
-        if (bundle)
-          for (const id of decodeBundleAnchors(bundle.anchor_ids))
-            anchors.set(id, bundle.thread_id);
+        if (!bundle) continue;
+        const anchors = yield* sql<KnowledgeMessage>`
+          ${messageRows(sql)} AND m.thread_id = ${bundle.thread_id}
+          AND m.message_id IN (SELECT value FROM json_each(${bundle.anchor_ids}))
+          ORDER BY m.created_at, m.rowid
+        `;
+        const text = anchors
+          .map((anchor) =>
+            materialText(anchor.text).slice(0, Math.max(100, Math.floor(1800 / anchors.length))),
+          )
+          .join("\n")
+          .trim();
+        if (text)
+          materials.push({
+            source,
+            text: text.slice(0, 1800),
+            at: anchors[0]?.createdAt ?? bundle.created_at,
+          });
+        continue;
       }
+      const anchor = yield* getKnowledgeMessage(sql, ref.threadId, ref.anchorId);
+      if (!anchor) continue;
+      const replies =
+        anchor.role !== "user"
+          ? []
+          : yield* sql<KnowledgeMessage>`
+        WITH anchor AS (
+          SELECT rowid AS pos, created_at, run_id FROM orchestration_v2_projection_messages
+          WHERE thread_id = ${ref.threadId} AND message_id = ${ref.anchorId}
+        )
+        ${messageRows(sql)} AND m.thread_id = ${ref.threadId} AND m.role = 'assistant'
+        AND EXISTS (
+          SELECT 1 FROM anchor a WHERE m.run_id = a.run_id OR (
+            (m.run_id IS NULL OR a.run_id IS NULL)
+            AND (m.created_at, m.rowid) > (a.created_at, a.pos)
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_messages u
+              WHERE u.thread_id = m.thread_id AND u.role = 'user'
+                AND (u.created_at, u.rowid) > (a.created_at, a.pos)
+                AND (u.created_at, u.rowid) < (m.created_at, m.rowid)
+            )
+          )
+        )
+        ORDER BY m.created_at, m.rowid LIMIT 12
+      `;
+      const answer = replies
+        .map((reply) => materialText(reply.text))
+        .filter(Boolean)
+        .join("\n");
+      const text = [
+        materialText(anchor.text).slice(0, answer ? 900 : 2400),
+        answer && `助手：${answer}`,
+      ]
+        .filter(Boolean)
+        .join("\n")
+        .slice(0, 2800);
+      if (text) materials.push({ source, text, at: anchor.createdAt });
     }
-    const material = (yield* Effect.forEach([...anchors].slice(0, 30), ([id, threadId]) =>
-      getKnowledgeMessage(sql, threadId, id),
-    ))
-      .filter((message) => message !== null)
-      .filter((message) => message.text.trim());
-    if (material.length === 0)
-      return yield* new PipelineKnowledgeConflict({ code: "no_materials" });
-    yield* saveChecklist(
-      crystal,
-      crystal.type,
-      draftedChecklist(crystal.type, crystal.checklist, material),
-      at,
+    return materials;
+  });
+
+  const prefill = Effect.fn("Crystal.prefill")(function* (id: string) {
+    const crystal = yield* getCrystal(sql, id);
+    const fields = [
+      ...new Set(
+        crystal.type ? CHECKLIST_SPECS[crystal.type] : Object.values(CHECKLIST_SPECS).flat(),
+      ),
+    ].filter(
+      (field) => !crystal.checklist[field]?.value.trim() && !crystal.checklist[field]?.conflict,
+    );
+    if (!fields.length) return { id, filled: [] };
+    const materials = yield* readMaterials(id);
+    if (!materials.length) return yield* new PipelineKnowledgeConflict({ code: "no_materials" });
+    const input = { crystal, fields, materials };
+    const generate = (yield* CrystalModels).prefillChecklist ?? liveModels.prefillChecklist;
+    let type = crystal.type;
+    let draft: CrystalChecklist;
+    if (generate) {
+      const answer = yield* generate(input);
+      if (!answer) return yield* new PipelineKnowledgeConflict({ code: "model_unavailable" });
+      const mapped = mappedDraft(input, answer);
+      if (!mapped) return yield* new PipelineKnowledgeConflict({ code: "invalid_model_answer" });
+      type = mapped.type;
+      draft = mapped.draft;
+    } else {
+      if (!type) return yield* new PipelineKnowledgeConflict({ code: "not_ready" });
+      draft = draftedChecklist(type, materials);
+    }
+    const selected = type;
+    const proposed = completeDraft(selected, draft, materials);
+    // Inference can take seconds. Recheck the evidence and merge only still-empty fields under the write lock.
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const current = yield* getCrystal(sql, id);
+        const valid = new Set(
+          (yield* materialRows(id)).map((row) =>
+            crystalMaterialSource(row.id, decodeMaterial(row.ref)),
+          ),
+        );
+        if (
+          current.type !== crystal.type ||
+          current.stage !== crystal.stage ||
+          materials.some(({ source }) => !valid.has(source))
+        )
+          return yield* new PipelineKnowledgeConflict({ code: "not_ready" });
+        const checklist = { ...current.checklist };
+        const filled: string[] = [];
+        for (const field of fields) {
+          const entry = proposed[field];
+          if (entry && !checklist[field]?.value.trim() && !checklist[field]?.conflict) {
+            checklist[field] = entry;
+            filled.push(field);
+          }
+        }
+        if (filled.length || !current.type)
+          yield* saveChecklist(
+            current,
+            selected,
+            checklist,
+            DateTime.formatIso(yield* DateTime.now),
+          );
+        return { id, filled };
+      }),
     );
   });
 
@@ -553,6 +662,7 @@ const make = Effect.gen(function* () {
       return { id: seed.id };
     }
     const { id } = input;
+    if (input.action === "prefill") return yield* prefill(id);
     const at = DateTime.formatIso(yield* DateTime.now);
     return yield* sql.withTransaction(
       Effect.gen(function* () {
@@ -587,9 +697,6 @@ const make = Effect.gen(function* () {
           case "saveChecklist":
             yield* saveChecklist(crystal, crystal.type, input.checklist, at);
             break;
-          case "prefill":
-            yield* prefill(crystal, at);
-            break;
           case "cancel": {
             if (crystal.stage !== "candidate")
               return yield* new PipelineKnowledgeInvalid({ code: "invalid_input" });
@@ -599,6 +706,22 @@ const make = Effect.gen(function* () {
             UPDATE pipeline_crystals SET dormant = ${keep ? 0 : 1}, notified = 1,
               slot = ${keep ? crystal.slot : null}, updated_at = ${at} WHERE id = ${id}
           `;
+            break;
+          }
+          case "attachLatestTurn": {
+            const [turn] = yield* sql<KnowledgeMessage>`
+              ${messageRows(sql)} AND m.thread_id = ${input.threadId} AND m.role = 'user'
+                AND json_extract(m.payload_json, '$.notification') IS NULL
+              ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1
+            `;
+            if (!turn) return yield* new PipelineKnowledgeConflict({ code: "no_materials" });
+            yield* addMaterial(
+              id,
+              { kind: "turn", threadId: input.threadId, anchorId: turn.id },
+              "user",
+              at,
+            );
+            yield* sql`UPDATE pipeline_crystals SET updated_at = ${at}, notified = 0 WHERE id = ${id}`;
             break;
           }
           case "attachMaterial":

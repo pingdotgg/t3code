@@ -207,6 +207,18 @@ export const makeLazyProviderTextGeneration = Effect.fn("ProviderTextGeneration.
       );
 
     return {
+      generateStructured: (input) =>
+        Effect.flatMap(
+          resolve(input.operation),
+          (service) =>
+            service.generateStructured?.(input) ??
+            Effect.fail(
+              new TextGenerationError({
+                operation: input.operation,
+                detail: "This provider cannot generate structured text.",
+              }),
+            ),
+        ),
       generateTranscriptionPostProcessing: (input) =>
         Effect.flatMap(resolve("generateTranscriptionPostProcessing"), (service) =>
           service.generateTranscriptionPostProcessing(input),
