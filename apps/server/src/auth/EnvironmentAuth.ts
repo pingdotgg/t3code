@@ -103,12 +103,10 @@ const RENEWABLE_ACCESS_TOKEN_TTL = Duration.hours(1);
 const RENEWABLE_SESSION_WINDOW = Duration.days(30);
 const PAIRING_LINK_SUBJECT = "one-time-token";
 
-/**
- * How long a T3 Connect login lasts: 50 to 60 minutes. Apps ask the relay for the next one just
- * before the end, so with one lifetime for all, apps that signed in together would keep returning
- * together. All logins of one device last equally long, because its newest must end last: the app
- * and `SessionStore.awaitInvalidation` both rely on that.
- */
+// T3 Connect logins last 50 to 60 minutes, so apps that signed in together do not all ask the relay
+// for new ones together. Fixed per device, never random per login: a device can hold two logins, and
+// the app and `SessionStore.awaitInvalidation` rely on the newest ending last. If an older one
+// outlived it, the app would not renew and the host would close the socket.
 const connectSessionTtl = (proofKeyThumbprint: string) =>
   Duration.seconds(3_600 - ((Hash.string(proofKeyThumbprint) >>> 0) % 601));
 
