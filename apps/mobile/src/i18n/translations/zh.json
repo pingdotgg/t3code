@@ -6268,6 +6268,7 @@
   "c090d9a671e29ce6": "重新连接此环境以加载对话。",
   "b93a0fc300745519": "无法同步消息",
   "31bba4f1e8eedc76": "正在同步消息…",
+  "d086d53e4cb7cf8f": "The action could not be completed.",
   "df4264a13829e7f0": "正在加载消息…",
   "ed12ae36a17a12b7": [["count", "plural", { "other": ["再显示 ", ["count"], " 个已搞定的会话"] }]],
   "c28d4acb59f3bc45": "有待发送的排队消息",

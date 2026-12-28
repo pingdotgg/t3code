@@ -6717,6 +6717,7 @@
   "c090d9a671e29ce6": "Reconnect this environment to load the conversation.",
   "b93a0fc300745519": "Could not sync messages",
   "31bba4f1e8eedc76": "Syncing messages…",
+  "d086d53e4cb7cf8f": "The action could not be completed.",
   "df4264a13829e7f0": "Loading messages…",
   "ed12ae36a17a12b7": [["count", "plural", { "one": ["Show ", ["count"], " more settled thread"], "other": ["Show ", ["count"], " more settled threads"] }]],
   "c28d4acb59f3bc45": "messages queued to send",

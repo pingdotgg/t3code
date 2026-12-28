@@ -7709,6 +7709,7 @@
   "c090d9a671e29ce6": "Połącz to środowisko ponownie, aby załadować rozmowę.",
   "b93a0fc300745519": "Nie udało się zsynchronizować wiadomości",
   "31bba4f1e8eedc76": "Synchronizowanie wiadomości…",
+  "d086d53e4cb7cf8f": "The action could not be completed.",
   "df4264a13829e7f0": "Ładowanie wiadomości…",
   "ed12ae36a17a12b7": [["count", "plural", { "few": ["Pokaż jeszcze ", ["count"], " dokończone wątki"], "many": ["Pokaż jeszcze ", ["count"], " dokończonych wątków"], "one": ["Pokaż jeszcze ", ["count"], " dokończony wątek"], "other": ["Pokaż jeszcze ", ["count"], " dokończonych wątków"] }]],
   "c28d4acb59f3bc45": "wiadomości w kolejce do wysłania",
