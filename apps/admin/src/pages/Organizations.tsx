@@ -12,6 +12,7 @@ import { FormDialog } from "../components/FormDialog";
 import { Page } from "../components/Page";
 import { ErrorNotice, QueryState } from "../components/QueryState";
 import { Timestamp } from "../components/Timestamp";
+import { Alert } from "../components/ui/alert";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Field, Input, NameField } from "../components/ui/field";
@@ -219,7 +220,7 @@ function InviteForm({ orgId }: { readonly orgId: CabriCodeOrgId }) {
       ),
   });
   return (
-    <div className="flex flex-col gap-3 rounded-md border border-border bg-panel p-4">
+    <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-xs/5">
       <form
         className="flex flex-wrap items-end gap-3"
         onSubmit={(event) => {
@@ -326,13 +327,10 @@ function OrganizationDetail({ org }: { readonly org: CabriCodeAdminOrg }) {
         {isSuperadmin && <SuspensionButton org={org} />}
       </div>
       {org.suspendedAt !== null && (
-        <p
-          role="note"
-          className="rounded-md border border-danger/30 bg-danger/10 px-3 py-2 wrap-break-word"
-        >
+        <Alert role="note" tone="error">
           Suspended since <Timestamp value={org.suspendedAt} />.{" "}
           {org.suspendedReason ? `Reason: ${org.suspendedReason}` : "No reason was given."}
-        </p>
+        </Alert>
       )}
       <Tabs.Root defaultValue="members">
         <TabList>
@@ -366,7 +364,7 @@ export function OrganizationsPage() {
           <div className="grid items-start gap-6 xl:grid-cols-[20rem_minmax(0,1fr)]">
             <ul
               aria-label="Organizations"
-              className="divide-y divide-border overflow-hidden rounded-md border border-border bg-panel"
+              className="divide-y overflow-hidden rounded-xl border bg-card shadow-xs/5"
             >
               {rows.length === 0 && (
                 <li className="px-3 py-8 text-center text-muted-foreground">
@@ -378,7 +376,7 @@ export function OrganizationsPage() {
                   <Link
                     to="/organizations"
                     search={{ org: org.id }}
-                    className="flex flex-col gap-0.5 px-3 py-2.5 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:bg-accent"
+                    className="flex flex-col gap-0.5 px-4 py-3 transition-colors outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:bg-accent"
                   >
                     <span className="flex items-baseline justify-between gap-3">
                       <span className="flex min-w-0 items-center gap-2">
@@ -401,7 +399,7 @@ export function OrganizationsPage() {
             {selected ? (
               <OrganizationDetail key={selected.id} org={selected} />
             ) : (
-              <p className="rounded-md border border-dashed border-border px-3 py-8 text-center text-muted-foreground">
+              <p className="rounded-xl border border-dashed px-3 py-10 text-center text-muted-foreground">
                 Pick an organization to manage its members and invitations.
               </p>
             )}

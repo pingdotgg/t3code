@@ -2,6 +2,7 @@ import { CircleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { errorMessage } from "../lib/adminApi";
+import { Alert } from "./ui/alert";
 import { Button } from "./ui/button";
 
 export function ErrorNotice({
@@ -12,18 +13,15 @@ export function ErrorNotice({
   readonly onRetry?: () => void;
 }) {
   return (
-    <div
-      role="alert"
-      className="flex items-center gap-2 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-danger"
-    >
+    <Alert role="alert" tone="error" className="flex items-center gap-2">
       <CircleAlertIcon aria-hidden className="size-4 shrink-0" />
-      <p className="min-w-0 flex-1 wrap-break-word">{errorMessage(error)}</p>
+      <p className="min-w-0 flex-1">{errorMessage(error)}</p>
       {onRetry && (
         <Button size="sm" onClick={onRetry}>
           Try again
         </Button>
       )}
-    </div>
+    </Alert>
   );
 }
 

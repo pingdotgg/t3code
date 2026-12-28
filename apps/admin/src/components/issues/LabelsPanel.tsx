@@ -40,7 +40,7 @@ export function LabelSwatch({ color }: { readonly color: string | null }) {
   return (
     <span
       aria-hidden
-      className="size-3 shrink-0 rounded-full border border-border"
+      className="size-3 shrink-0 rounded-full border border-foreground/25"
       style={color === null ? undefined : { backgroundColor: cssColor(color) }}
     />
   );
@@ -52,7 +52,7 @@ function LabelFields({ label }: { readonly label?: CabriCodeAdminIssueLabel }) {
   return (
     <>
       <NameField defaultValue={label?.name} />
-      <div className="flex h-8 items-center gap-3">
+      <div className="flex h-9 items-center gap-3 sm:h-8">
         <Checkbox
           label="Color"
           checked={hasColor}
@@ -64,7 +64,7 @@ function LabelFields({ label }: { readonly label?: CabriCodeAdminIssueLabel }) {
             name="color"
             aria-label="Pick a color"
             defaultValue={cssColor(color ?? "#6b7280")}
-            className="h-8 w-14 cursor-pointer rounded-md border border-border bg-background p-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="h-8 w-14 cursor-pointer rounded-lg border border-input bg-background p-1 shadow-xs/5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset dark:bg-input/32"
           />
         )}
       </div>

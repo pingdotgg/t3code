@@ -21,17 +21,14 @@ const METRICS = [
 function Metrics({ counts }: { readonly counts: CabriCodeAdminOverview["counts"] }) {
   const { isSuperadmin } = useAdmin();
   return (
-    <ul
-      aria-label="Totals"
-      className="grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] overflow-hidden rounded-md border border-border bg-panel"
-    >
+    <ul aria-label="Totals" className="grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] gap-3">
       {METRICS.filter(({ key }) => isSuperadmin || key !== "users").map(({ key, label, to }) => (
-        <li key={key} className="-mr-px -mb-px border-r border-b border-border">
+        <li key={key}>
           <Link
             to={to}
-            className="flex h-full flex-col gap-1 p-4 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            className="flex h-full flex-col gap-2 rounded-xl border bg-card p-4 shadow-xs/5 transition-colors outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           >
-            <span className="text-muted-foreground">{label}</span>
+            <span className="text-xs font-medium text-muted-foreground">{label}</span>
             <span className="flex items-center gap-2 text-2xl font-semibold tabular-nums">
               {counts[key]}
               {key === "onlineTunnels" && (
@@ -65,10 +62,13 @@ export function OverviewPage() {
         {({ counts, recentAuditLogs }) => (
           <>
             <Metrics counts={counts} />
-            <section className="flex flex-col gap-2 pt-2">
+            <section className="flex flex-col gap-3 pt-3">
               <div className="flex items-baseline justify-between">
-                <h2 className="font-semibold">Recent audit events</h2>
-                <Link to="/audit-logs" className="text-muted-foreground underline">
+                <h2 className="text-base font-semibold">Recent audit events</h2>
+                <Link
+                  to="/audit-logs"
+                  className="rounded-sm text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                >
                   All audit logs
                 </Link>
               </div>

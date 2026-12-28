@@ -14,6 +14,7 @@ import { grantsQuery, membersQuery } from "../lib/queries";
 import { ConfirmButton } from "./ConfirmButton";
 import { ErrorNotice, QueryState } from "./QueryState";
 import { Timestamp } from "./Timestamp";
+import { Alert } from "./ui/alert";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
@@ -48,7 +49,7 @@ function GrantForm({ environment }: { readonly environment: Environment }) {
   });
   return (
     <form
-      className="flex flex-col gap-3 rounded-md border border-border bg-background p-3"
+      className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-xs/5 dark:bg-input/32"
       onSubmit={(event) => {
         event.preventDefault();
         if (subjectType === "role") {
@@ -114,14 +115,11 @@ export function GrantsPanel({ environment }: { readonly environment: Environment
         grant.subjectId);
   return (
     <div className="flex flex-col gap-4">
-      <p
-        role="note"
-        className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-pretty"
-      >
+      <Alert role="note" tone="warning" className="text-xs">
         Connect is read-only: it shows this environment&apos;s threads and changes nothing. Operate
         and Admin can run commands on the machine as the OS user that hosts it, so give them only to
         people you trust with that account. {REVOKE_EFFECT}
-      </p>
+      </Alert>
       <GrantForm environment={environment} />
       <QueryState query={grants}>
         {(rows) => (

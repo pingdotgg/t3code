@@ -5,7 +5,7 @@ import { isForbidden } from "../lib/adminApi";
 import { AdminContext } from "../lib/admin";
 import { authClient } from "../lib/auth";
 import { makeQueryClient, overviewQuery } from "../lib/queries";
-import { Attribution, BrandMark } from "./Brand";
+import { CenteredPage } from "./CenteredPage";
 import { ErrorNotice } from "./QueryState";
 import { SignIn } from "./SignIn";
 import { SignOutButton } from "./SignOutButton";
@@ -13,16 +13,6 @@ import { SignOutButton } from "./SignOutButton";
 interface User {
   readonly id: string;
   readonly email: string;
-}
-
-function CenteredPage({ children }: { readonly children: ReactNode }) {
-  return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center gap-6 p-6">
-      <BrandMark />
-      {children}
-      <Attribution />
-    </main>
-  );
 }
 
 function Loading() {
@@ -37,15 +27,15 @@ function AccessDenied({ email }: { readonly email: string }) {
   return (
     <CenteredPage>
       <title>Access denied | CabriCode Admin</title>
-      <div className="flex flex-col items-start gap-4 rounded-lg border border-border bg-panel p-5">
-        <div className="flex flex-col gap-1.5">
-          <h1 className="text-lg font-semibold">Access denied</h1>
-          <p className="text-muted-foreground">
-            <strong className="font-medium text-foreground">{email}</strong> does not administer
-            anything here. The dashboard is for superadmins and for the owners and admins of an
-            organization. Ask one of them for a role, or sign in with another account.
-          </p>
-        </div>
+      <div className="flex flex-col gap-2">
+        <h1 className="text-xl leading-tight font-semibold">Access denied</h1>
+        <p className="text-muted-foreground">
+          <strong className="font-medium text-foreground">{email}</strong> does not administer
+          anything here. The dashboard is for superadmins and for the owners and admins of an
+          organization. Ask one of them for a role, or sign in with another account.
+        </p>
+      </div>
+      <div>
         <SignOutButton />
       </div>
     </CenteredPage>
@@ -67,7 +57,9 @@ export function AdminGate({
     return (
       <CenteredPage>
         <ErrorNotice error={access.error} onRetry={() => void access.refetch()} />
-        <SignOutButton />
+        <div>
+          <SignOutButton />
+        </div>
       </CenteredPage>
     );
   }

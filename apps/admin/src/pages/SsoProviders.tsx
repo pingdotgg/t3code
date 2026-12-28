@@ -8,6 +8,7 @@ import { ConfirmButton } from "../components/ConfirmButton";
 import { FormDialog } from "../components/FormDialog";
 import { Page } from "../components/Page";
 import { ErrorNotice, QueryState } from "../components/QueryState";
+import { Alert } from "../components/ui/alert";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Checkbox, Field, Input, NameField } from "../components/ui/field";
@@ -259,11 +260,11 @@ function ProviderList() {
         </FormDialog>
       }
     >
-      <p role="note" className="rounded-md border border-border bg-panel px-3 py-2 text-pretty">
+      <Alert role="note">
         Single sign-on covers signing in to the web, desktop and mobile apps. This dashboard only
         takes a password, on purpose: it is how you get back in when a provider is down or set up
         wrong. Keep a password on at least one superadmin account.
-      </p>
+      </Alert>
       <QueryState query={providers}>
         {(rows) => (
           <Table label="Single sign-on providers" columns={COLUMNS}>

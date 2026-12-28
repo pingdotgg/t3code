@@ -4,6 +4,16 @@ import { type ReactNode, useState } from "react";
 
 import { ErrorNotice } from "./QueryState";
 import { Button, type ButtonProps } from "./ui/button";
+import {
+  DIALOG_BACKDROP,
+  DIALOG_DESCRIPTION,
+  DIALOG_FOOTER,
+  DIALOG_HEADER,
+  DIALOG_PANEL,
+  DIALOG_POPUP,
+  DIALOG_TITLE,
+  DIALOG_VIEWPORT,
+} from "./ui/dialog-styles";
 
 /** A button that opens a form. It closes once saved; a refusal stays beside what was typed. */
 export function FormDialog<Result>({
@@ -47,38 +57,40 @@ export function FormDialog<Result>({
         {label}
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/50" />
-        <Dialog.Popup className="fixed top-1/2 left-1/2 z-40 max-h-[calc(100dvh-2rem)] w-[min(32rem,calc(100vw-2rem))] -translate-1/2 overflow-y-auto rounded-lg border border-border bg-panel p-5 text-foreground shadow-xl outline-none">
-          <form
-            className="flex flex-col gap-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              save.mutate(new FormData(event.currentTarget), {
-                onSuccess: (result) => {
-                  setOpen(false);
-                  onSaved?.(result);
-                },
-              });
-            }}
-          >
-            <div className="flex flex-col gap-1.5">
-              <Dialog.Title className="text-base font-semibold wrap-break-word">
-                {title}
-              </Dialog.Title>
-              <Dialog.Description className="text-muted-foreground">
-                {description}
-              </Dialog.Description>
-            </div>
-            {children}
-            {save.isError && <ErrorNotice error={save.error} />}
-            <div className="flex justify-end gap-2">
-              <Dialog.Close render={<Button />}>Cancel</Dialog.Close>
-              <Button type="submit" variant="primary" disabled={save.isPending}>
-                {submitLabel}
-              </Button>
-            </div>
-          </form>
-        </Dialog.Popup>
+        <Dialog.Backdrop className={DIALOG_BACKDROP} />
+        <Dialog.Viewport className={DIALOG_VIEWPORT}>
+          <Dialog.Popup className={DIALOG_POPUP}>
+            <form
+              className="flex min-h-0 flex-col"
+              onSubmit={(event) => {
+                event.preventDefault();
+                save.mutate(new FormData(event.currentTarget), {
+                  onSuccess: (result) => {
+                    setOpen(false);
+                    onSaved?.(result);
+                  },
+                });
+              }}
+            >
+              <div className={DIALOG_HEADER}>
+                <Dialog.Title className={DIALOG_TITLE}>{title}</Dialog.Title>
+                <Dialog.Description className={DIALOG_DESCRIPTION}>
+                  {description}
+                </Dialog.Description>
+              </div>
+              <div className={DIALOG_PANEL}>
+                {children}
+                {save.isError && <ErrorNotice error={save.error} />}
+              </div>
+              <div className={DIALOG_FOOTER}>
+                <Dialog.Close render={<Button />}>Cancel</Dialog.Close>
+                <Button type="submit" variant="primary" disabled={save.isPending}>
+                  {submitLabel}
+                </Button>
+              </div>
+            </form>
+          </Dialog.Popup>
+        </Dialog.Viewport>
       </Dialog.Portal>
     </Dialog.Root>
   );

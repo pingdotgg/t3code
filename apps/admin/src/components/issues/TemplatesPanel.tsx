@@ -7,10 +7,11 @@ import { PlusIcon } from "lucide-react";
 import { callAdmin } from "../../lib/adminApi";
 import { rawText, text } from "../../lib/formFields";
 import type { ScopeParams } from "../../lib/queries";
+import { cn } from "../../lib/utils";
 import { ConfirmButton } from "../ConfirmButton";
 import { FormDialog } from "../FormDialog";
 import { Badge } from "../ui/badge";
-import { Checkbox, Field, Input, NameField, Textarea } from "../ui/field";
+import { Checkbox, Field, Input, LABEL, NameField, Textarea } from "../ui/field";
 import { Cell, EmptyRow, Table } from "../ui/table";
 import { LabelSwatch } from "./LabelsPanel";
 
@@ -78,7 +79,7 @@ function TemplateFields({
         />
       </Field>
       <fieldset className="flex flex-col gap-1.5">
-        <legend className="pb-1 text-xs text-muted-foreground">Labels</legend>
+        <legend className={cn(LABEL, "pb-2")}>Labels</legend>
         {labels.length === 0 && (
           <p className="text-muted-foreground">This scope has no labels yet.</p>
         )}

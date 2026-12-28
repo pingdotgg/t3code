@@ -4,7 +4,25 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#fcfcfc" />
+    <!-- Before first paint, as src/lib/theme.ts does later. nginx.conf allows it by its hash. -->
+    <script>
+      (() => {
+        let theme = null;
+        try {
+          theme = localStorage.getItem("cabricode:admin:theme");
+        } catch {}
+        const dark =
+          theme === "dark" ||
+          (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        const background = dark ? "#000000" : "#fcfcfc";
+        const root = document.documentElement;
+        root.classList.toggle("dark", dark);
+        root.style.colorScheme = dark ? "dark" : "light";
+        root.style.backgroundColor = background;
+        document.querySelector('meta[name="theme-color"]').setAttribute("content", background);
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>CabriCode Admin</title>
   </head>

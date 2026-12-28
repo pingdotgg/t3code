@@ -105,7 +105,7 @@ export function ScopeList({
   return (
     <ul
       aria-label="Issue scopes"
-      className="divide-y divide-border overflow-hidden rounded-md border border-border bg-panel"
+      className="divide-y overflow-hidden rounded-xl border bg-card shadow-xs/5"
     >
       {scopes.length === 0 && (
         <li className="px-3 py-8 text-center text-muted-foreground">There is no scope yet.</li>
@@ -115,7 +115,7 @@ export function ScopeList({
           <Link
             to="/issues"
             search={{ scope: scope.key }}
-            className="flex flex-col gap-1 px-3 py-2.5 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:bg-accent"
+            className="flex flex-col gap-1 px-4 py-3 transition-colors outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:bg-accent"
           >
             <span className="flex items-center justify-between gap-3">
               <span className="truncate font-medium">{scope.name}</span>
