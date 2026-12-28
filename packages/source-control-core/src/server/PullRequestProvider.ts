@@ -406,11 +406,11 @@ export interface PullRequestProviderApi {
   readonly capabilities: PullRequestCapabilities;
   /**
    * What a reader is told when this host cannot be read on the server: `missing` for no tool or
-   * credential, `unauthenticated` for one the host refused (absent: the provider error's own
-   * detail). No `unavailableRequirement` at all means a generic sentence.
+   * credential, `unauthenticated` for one the host refused (either absent: the provider error's
+   * own detail). No `unavailableRequirement` at all means a generic sentence.
    */
   readonly unavailableRequirement?: {
-    readonly missing: string;
+    readonly missing?: string;
     readonly unauthenticated?: string;
   };
   /**
