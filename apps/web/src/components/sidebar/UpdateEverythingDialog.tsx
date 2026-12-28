@@ -78,7 +78,6 @@ export function UpdateEverythingDialog({
 }: UpdateEverythingDialogProps) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   return (
-    // AlertDialog's root never closes on an outside press; Dialog's does.
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* Refocusing the trigger after a pointer close shows its focus ring and opens its tooltip. */}
       <AlertDialogPopup

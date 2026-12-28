@@ -55,7 +55,6 @@ export function UpdateTrackSwitchDialog({
   }
   const label = channelSwitchLabel(channel, m);
   return (
-    // AlertDialog's root never closes on an outside press; Dialog's does.
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <AlertDialogPopup role="alertdialog">
         <AlertDialogHeader>
