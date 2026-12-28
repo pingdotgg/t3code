@@ -14,6 +14,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EXACT_PHRASE_GAP, PHRASE_FORMATTING_GAP } from "@t3tools/shared/paletteSearch";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -372,121 +373,25 @@ it.layer(layerTest)("ThreadSearch", (it) => {
     }),
   );
 
-  it.effect("finds a formatted phrase after the server strips inline-code marks", () =>
+  it.effect("finds an exact phrase at the widest formatting the matcher accepts", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const search = yield* ThreadSearch.ThreadSearch;
-      const project = ProjectId.make("project:search-markdown-phrase");
-      const threadId = ThreadId.make("thread:search-markdown-phrase");
+      const project = ProjectId.make("project:search-formatted-phrase");
+      const threadId = ThreadId.make("thread:search-formatted-phrase");
       yield* createProject(project);
       yield* projections.apply(thread(threadId, project));
+      const marks = "*".repeat(PHRASE_FORMATTING_GAP);
+      const gap = `${marks}${" ".repeat(EXACT_PHRASE_GAP)}${marks}`;
       yield* projections.apply(
-        message(threadId, "formatted-phrase", "assistant", "Then run `vp test` before you push"),
+        message(threadId, "formatted-phrase", "assistant", `osprey${gap}nesting`),
       );
 
-      const result = yield* search.search({ query: '"run vp test"' });
-      // The server's first indexing step removes the inline-code delimiters from the snippet.
+      const result = yield* search.search({ query: '"osprey nesting"' });
       assert.deepEqual(
-        result.matches.map((match) => match.snippet),
-        ["Then run vp test before you push"],
-      );
-    }),
-  );
-
-  it.effect("keeps exact phrase search within its whitespace and formatting gaps", () =>
-    Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const search = yield* ThreadSearch.ThreadSearch;
-      const project = ProjectId.make("project:search-phrase-gap");
-      const matching = ThreadId.make("thread:search-phrase-gap-matching");
-      const punctuation = ThreadId.make("thread:search-phrase-gap-punctuation");
-      const distant = ThreadId.make("thread:search-phrase-gap-distant");
-      const formatted = ThreadId.make("thread:search-phrase-gap-formatted");
-      const formattedDistant = ThreadId.make("thread:search-phrase-gap-formatted-distant");
-      const formattedWide = ThreadId.make("thread:search-phrase-gap-formatted-wide");
-      yield* createProject(project);
-      yield* Effect.forEach(
-        [
-          thread(matching, project),
-          message(
-            matching,
-            "phrase-gap-matching",
-            "assistant",
-            `Then alpha${" ".repeat(16)}beta before you push`,
-          ),
-          thread(punctuation, project),
-          message(
-            punctuation,
-            "phrase-gap-punctuation",
-            "assistant",
-            "Then alpha/beta before you push",
-          ),
-          thread(distant, project),
-          message(
-            distant,
-            "phrase-gap-distant",
-            "assistant",
-            `Then alpha${" ".repeat(17)}beta before you push`,
-          ),
-          thread(formatted, project),
-          message(
-            formatted,
-            "phrase-gap-formatted",
-            "assistant",
-            `Then alpha${"*".repeat(16)} beta before you push`,
-          ),
-          thread(formattedDistant, project),
-          message(
-            formattedDistant,
-            "phrase-gap-formatted-distant",
-            "assistant",
-            `Then alpha${"*".repeat(17)} beta before you push`,
-          ),
-          thread(formattedWide, project),
-          message(
-            formattedWide,
-            "phrase-gap-formatted-wide",
-            "assistant",
-            `Then **\`\`\`alpha\`\`\`**${" ".repeat(16)}**\`\`\`beta\`\`\`** before you push`,
-          ),
-        ],
-        projections.apply,
-        { discard: true },
-      );
-
-      const result = yield* search.search({ query: '"alpha beta"' });
-      assert.sameMembers(
         result.matches.map((match) => match.threadId),
-        [matching, formatted, formattedWide],
+        [threadId],
       );
-    }),
-  );
-
-  it.effect("keeps exact phrases apart from literal symbol delimiters", () =>
-    Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const search = yield* ThreadSearch.ThreadSearch;
-      const project = ProjectId.make("project:search-phrase-symbols");
-      yield* createProject(project);
-      const snippets = Effect.fnUntraced(function* (query: string, text: string) {
-        const threadId = ThreadId.make(`thread:search-phrase-symbols:${text}`);
-        yield* projections.apply(thread(threadId, project));
-        yield* projections.apply(message(threadId, `phrase-symbols:${text}`, "assistant", text));
-        return (yield* search.search({ query })).matches.map((match) => match.snippet);
-      });
-
-      assert.deepEqual(
-        yield* snippets('"aaa bbb"', `**\`\`\`aaa\`\`\`**${" ".repeat(16)}**\`\`\`bbb\`\`\`**`),
-        ["aaa bbb"],
-      );
-      for (const [query, text] of [
-        ['"def init"', "def __init__(self)"],
-        ['"call kwargs"', "call **kwargs and f(**opts)"],
-        ['"please run"', "please\n```\nrun it\n```"],
-        ['"alpha bravo"', "**alpha**\n\nbravo"],
-      ] as const) {
-        assert.deepEqual(yield* snippets(query, text), [], text);
-      }
     }),
   );
 

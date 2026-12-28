@@ -825,56 +825,6 @@ describe("findSearchTokenRanges", () => {
     expect(highlighted(findSearchTokenRanges(text, "किताबे"))).toEqual(["किताबें"]);
     expect(highlighted([{ start: 13, end: 15 }])).toEqual(["👍🏽"]);
   });
-
-  it("keeps exact phrase highlights contiguous through markdown and literal symbols", () => {
-    expect(findSearchTokenRanges("**run vp**", '"run vp"')).toEqual([{ start: 2, end: 8 }]);
-    expect(findSearchTokenRanges("_run vp_", '"run vp"')).toEqual([{ start: 1, end: 7 }]);
-    for (const symbol of ["_", "*", "~", "`"]) {
-      const text = `foo${symbol}bar baz`;
-      expect(findSearchTokenRanges(text, `"foo${symbol}bar baz"`), text).toEqual([
-        { start: 0, end: text.length },
-      ]);
-    }
-    expect(findSearchTokenRanges("Then run vp test** before you push", '"run vp test"')).toEqual([
-      { start: 5, end: 16 },
-    ]);
-    expect(findSearchTokenRanges("Then Cafe\u0301** open late", '"cafe open"')).toEqual([
-      { start: 5, end: 10 },
-      { start: 13, end: 17 },
-    ]);
-    const wide = `Then **\`\`\`alpha\`\`\`**${" ".repeat(16)}**\`\`\`beta\`\`\`** before`;
-    const beta = wide.indexOf("beta");
-    expect(findSearchTokenRanges(wide, '"alpha beta"')).toEqual([
-      { start: wide.indexOf("alpha"), end: wide.indexOf("alpha") + 5 },
-      { start: beta, end: beta + 4 },
-    ]);
-    expect(findSearchTokenRanges("Then run foo_bar test", '"run foo bar"')).toEqual([]);
-    expect(findSearchTokenRanges("def __init__(self)", '"def init"')).toEqual([]);
-    expect(findSearchTokenRanges("call **kwargs and f(**opts)", '"call kwargs"')).toEqual([]);
-    expect(findSearchTokenRanges("_foo_ _ bar", '"foo _ bar"')).toEqual([
-      { start: 1, end: 4 },
-      { start: 6, end: 7 },
-      { start: 8, end: 11 },
-    ]);
-    expect(
-      findSearchTokenRanges(
-        `Then run _vp test ${"notes ".repeat(80)}…`,
-        '"run vp test"',
-        false,
-        true,
-      ),
-    ).toEqual([
-      { start: 5, end: 8 },
-      { start: 10, end: 12 },
-      { start: 13, end: 17 },
-    ]);
-    expect(findSearchTokenRanges("alpha *beta gamma…", '"alpha beta"')).toEqual([]);
-    expect(findSearchTokenRanges("foo **`* *bar`**", '"foo * *bar"')).toEqual([
-      { start: 0, end: 3 },
-      { start: 7, end: 8 },
-      { start: 9, end: 13 },
-    ]);
-  });
 });
 
 describe("scoreMessageMatch", () => {
@@ -919,6 +869,12 @@ describe("scoreMessageMatch", () => {
       ["osprey files missing", '"missing osprey files"', null],
       // No further apart than the server's index reads.
       [`missing${" ".repeat(17)}osprey files`, '"missing osprey files"', null],
+      ["Then run **`vp`** _test_ first", '"run vp test"', { quality: 1.25, offset: 5 }],
+      ["Then run foo_bar test", '"run foo bar"', null],
+      ["**alpha**\n\nbravo", '"alpha bravo"', null],
+      ["call **kwargs", '"call **kwargs"', { quality: 1.25, offset: 0 }],
+      // Marks in the query must not multiply the ways to read a run of them.
+      [`needle ${`${"*".repeat(16)} `.repeat(6)}wrong`, '"* * * * * * needle"', null],
       // Whole words by the rule single words follow.
       ["quickFix JSONSchema", '"fix JSON"', { quality: 1.25, offset: 5 }],
       // Past a place where the phrase only starts a longer word, emoji first or not.
@@ -937,85 +893,6 @@ describe("scoreMessageMatch", () => {
     expect(scoreMessageMatch(together, "vp run dev")).toEqual({
       quality: 1.25,
       offset: together.indexOf("vp run dev"),
-    });
-    expect(scoreMessageMatch("Then run `vp test` before you push", '"run vp test"')).toEqual({
-      quality: 1.25,
-      offset: 5,
-    });
-    for (const formatted of [
-      "Then **run** vp test before you push",
-      "Then run **vp** test before you push",
-      "Then run _vp_ test before you push",
-      "Then run ~~vp~~ test before you push",
-    ]) {
-      expect(scoreMessageMatch(formatted, '"run vp test"'), formatted).toMatchObject({
-        quality: 1.25,
-      });
-    }
-    expect(scoreMessageMatch("Then run foo_bar test before you push", '"run foo bar"')).toBeNull();
-    expect(scoreMessageMatch("Then run *.ts test before you push", '"run ts test"')).toBeNull();
-    expect(findSearchTokenRanges("Then run `vp test` before you push", '"run vp test"')).toEqual([
-      { start: 5, end: 8 },
-      { start: 10, end: 12 },
-      { start: 13, end: 17 },
-    ]);
-    expect(findSearchTokenRanges("Then run vp test before you push", '"run vp test"')).toEqual([
-      { start: 5, end: 16 },
-    ]);
-    expect(
-      scoreMessageMatch(`Then run ${"*".repeat(17)} vp test before you push`, '"run vp test"'),
-    ).toBeNull();
-    expect(scoreMessageMatch("Use **`*args`** now", '"use *args"')).toMatchObject({
-      quality: 1.25,
-      offset: 0,
-    });
-    expect(scoreMessageMatch("run __vp__ test", '"run vp test"')).toEqual({
-      quality: 1.25,
-      offset: 0,
-    });
-    expect(scoreMessageMatch("call **kwargs and f(**opts)\n\nother**", '"call kwargs"')).toBeNull();
-    expect(scoreMessageMatch("run *vp test!*", '"run vp test"')).toEqual({
-      quality: 1.25,
-      offset: 0,
-    });
-    expect(scoreMessageMatch("run *vp test * later", '"run vp test"')).toBeNull();
-    expect(scoreMessageMatch("run `vp test``", '"run vp test"')).toBeNull();
-    expect(scoreMessageMatch("run ``vp test`", '"run vp test"')).toBeNull();
-    expect(scoreMessageMatch("run `vp test `", '"run vp test"')).toEqual({
-      quality: 1.25,
-      offset: 0,
-    });
-    expect(scoreMessageMatch("*run **vp*** test", '"run vp test"')).toEqual({
-      quality: 1.25,
-      offset: 1,
-    });
-    expect(scoreMessageMatch(`foo ${"*".repeat(17)}`, '"foo ' + "*".repeat(17) + '"')).toEqual({
-      quality: 1.25,
-      offset: 0,
-    });
-    expect(scoreMessageMatch("run *test ".repeat(8_000), '"run test"')).toBeNull();
-    expect(scoreMessageMatch("run\n*test ".repeat(2_000), '"run test"')).toBeNull();
-    expect(
-      scoreMessageMatch(
-        `needle ${Array(6).fill("*".repeat(16)).join(" ")} wrong`,
-        '"* * * * * * needle"',
-      ),
-    ).toBeNull();
-    expect(scoreMessageMatch("Use __init__ now", '"use __init__"')).toMatchObject({
-      quality: 1.25,
-      offset: 0,
-    });
-    expect(scoreMessageMatch("call **kwargs and f(**opts)", '"call **kwargs"')).toMatchObject({
-      quality: 1.25,
-      offset: 0,
-    });
-    expect(scoreMessageMatch("Then run **vp test now**", '"run vp test"')).toEqual({
-      quality: 1.25,
-      offset: 5,
-    });
-    expect(scoreMessageMatch("alpha *alpha alpha", '"alpha alpha"')).toEqual({
-      quality: 1.25,
-      offset: 7,
     });
     // Find searches each paragraph apart, so a blank line parts the words.
     expect(scoreMessageMatch("The alpha\n\nbravo update", "alpha bravo")?.quality).toBe(1.1);

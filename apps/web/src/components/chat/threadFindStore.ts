@@ -237,8 +237,8 @@ export function useThreadFindOpen(thread: ScopedThreadRef | null, enabled: boole
 /**
  * The find a message search result opens, on the snippet's hit: the whole query
  * when the snippet holds it as typed ("vp run dev"), else its longest word in the snippet
- * ("sidebar" in "fix sidebar"), written as the snippet writes it ("Café"). A phrase split by
- * retained formatting uses its longest range, following the same longest-word rule.
+ * ("sidebar" in "fix sidebar"), written as the snippet writes it ("Café"). Find reads the
+ * rendered text, so a phrase the snippet shows with Markdown marks opens on a word too.
  */
 export function findForMessageMatch(
   match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId" | "quality">,
@@ -251,23 +251,19 @@ export function findForMessageMatch(
   const long = tokens.long.toSorted((a, b) => b.length - a.length);
   const word = long.find((token) => findSearchTokenRanges(snippet, token)[0]) ?? long[0] ?? query;
   const words = findSearchTokenRanges(snippet, word, true);
-  const firstPhrase = findMessagePhrase(snippet, query);
-  const phrase = together ? firstPhrase : null;
-  const phraseRanges = tokens.exact ? findSearchTokenRanges(snippet, query) : [];
-  const firstPhraseRanges = firstPhrase
-    ? phraseRanges.filter(
-        (range) => range.start >= firstPhrase.start && range.end <= firstPhrase.end,
-      )
-    : phraseRanges.slice(0, tokens.words.length);
+  const exactRange = tokens.exact ? findSearchTokenRanges(snippet, query)[0] : undefined;
+  // An unquoted query's words have only whitespace between them.
+  const formatted =
+    exactRange !== undefined &&
+    tokens.words.length > 1 &&
+    findMessagePhrase(snippet.slice(exactRange.start, exactRange.end), tokens.words.join(" ")) ===
+      null;
   const shown =
-    (tokens.exact
-      ? firstPhraseRanges.length > 1
-        ? firstPhraseRanges.reduce((longest, range) =>
-            range.end - range.start > longest.end - longest.start ? range : longest,
-          )
-        : firstPhraseRanges[0]
+    (formatted
+      ? words.find((range) => range.start >= exactRange.start && range.end <= exactRange.end)
       : undefined) ??
-    phrase ??
+    exactRange ??
+    (together ? findMessagePhrase(snippet, query) : null) ??
     // As search ranked it: a whole word ("Café"), then a word start ("Cafeteria"), then "decafe".
     words.find((range) => isMessageWordAt(snippet, range)) ??
     words.find((range) => isMessageWordStartAt(snippet, range)) ??
