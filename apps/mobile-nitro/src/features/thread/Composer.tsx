@@ -1676,9 +1676,9 @@ export const Composer = memo(function Composer(props: {
     );
   }, [offeredPromptSuggestion, suggestionHint, textSize.inlineWidth]);
   const compactAttachmentLimit = splitExpanded ? 3 : 1;
-  // At 200% Android text size, a two-digit count can push Send offscreen. Three thumbnails
-  // or a compaction offer need more room alongside the model badge and microphone.
-  const minInlineCountWidth = splitExpanded || compaction.tokens !== null ? 540 : 360;
+  // At 200% Android text size, leave the editor MIN_MEASURABLE_WIDTH beside a two-digit
+  // count, model badge, mic and Send. Three thumbnails or a compaction offer need more room.
+  const minInlineCountWidth = splitExpanded || compaction.tokens !== null ? 600 : 400;
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
     (expanded && attachments.length > 0) ||
