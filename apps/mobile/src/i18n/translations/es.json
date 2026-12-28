@@ -3594,7 +3594,7 @@
   "1dca9e8cc77db092": "El host de Git está limitando las solicitudes. T3 Code lo intentará de nuevo.",
   "e14e9438815e44a9": "No se pudieron leer los comentarios ni las revisiones. T3 Code lo intentará de nuevo.",
   "a349112367c496d0": "No se pudo leer el pull request. T3 Code lo intentará de nuevo.",
-  "2eb8542fbc10b6fe": "No hay comprobaciones recientes. Este estado puede estar desactualizado.",
+  "2eb8542fbc10b6fe": "No se ha consultado la pull request recientemente. El estado puede estar desactualizado.",
   "5887433c45d03e78": "Hilo copiado",
   "f8dd92a3549f906f": "No se pudo copiar el hilo",
   "86dc00963b0c0848": "Enlace de la PR copiado",

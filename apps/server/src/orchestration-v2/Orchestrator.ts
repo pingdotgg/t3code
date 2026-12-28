@@ -7043,6 +7043,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         conflicting: false,
                         // Watching again must not repeat check or conflict news the last watch told.
                         ...(existing.endedWatch && {
+                          wakeOn: existing.endedWatch.wakeOn,
                           headSha: existing.endedWatch.headSha,
                           failedChecks: existing.endedWatch.failedChecks,
                           failedAttemptIds: existing.endedWatch.failedAttemptIds,

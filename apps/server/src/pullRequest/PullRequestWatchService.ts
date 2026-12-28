@@ -75,6 +75,7 @@ export class PullRequestWatchService extends Context.Service<
       ResolvedTarget & {
         readonly watching: boolean;
         readonly wasWatching: boolean;
+        readonly reviewsOnly?: boolean;
         /** Set when the PR already ended, so no watch was registered. */
         readonly state?: "merged" | "closed";
         /** CI as the start read saw it. Checks that already passed never wake the watch. */
@@ -276,9 +277,11 @@ const make = Effect.gen(function* () {
       !watching && after.snoozedUntil != null && DateTime.isGreaterThan(after.snoozedUntil, now)
         ? DateTime.formatIso(after.snoozedUntil)
         : undefined;
+    const active = watchedLink(after)?.watch;
     return {
       ...target,
-      watching: watchedLink(after)?.watch !== undefined,
+      watching: active !== undefined,
+      ...(active?.wakeOn === "reviews" && { reviewsOnly: true }),
       wasWatching,
       ...(checksStateAtStart !== undefined && { checksState: checksStateAtStart }),
       ...(snoozedUntil !== undefined && { snoozedUntil }),

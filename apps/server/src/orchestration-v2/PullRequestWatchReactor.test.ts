@@ -1586,6 +1586,26 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* comment;
       yield* sweep;
       assert.lengthOf(yield* wakes, 1);
+
+      // Restarting without a scope keeps the last choice. An explicit scope wins.
+      const scope = Effect.map(
+        orchestrator.getThreadShell(threadId),
+        (shell) => shell?.pullRequests?.[0]?.watch?.wakeOn,
+      );
+      yield* watch({ watching: true });
+      assert.equal(yield* scope, "reviews");
+      yield* watch({ watching: false });
+      yield* watch({ watching: true, wakeOn: "checks" });
+      assert.equal(yield* scope, "checks");
+      yield* watch({ watching: false });
+      yield* watch({ watching: true });
+      assert.equal(yield* scope, "checks");
+      yield* sweep;
+      yield* comment;
+      yield* sweep;
+      assert.lengthOf(yield* wakes, 1);
+      yield* watch({ watching: true, wakeOn: "all" });
+      assert.isUndefined(yield* scope);
     }),
   );
 

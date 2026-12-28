@@ -2633,7 +2633,7 @@
   "1dca9e8cc77db092": "El host de Git está limitando las solicitudes. T3 Code lo intentará de nuevo.",
   "e14e9438815e44a9": "No se pudieron leer los comentarios ni las revisiones. T3 Code lo intentará de nuevo.",
   "a349112367c496d0": "No se pudo leer el pull request. T3 Code lo intentará de nuevo.",
-  "2eb8542fbc10b6fe": "No hay comprobaciones recientes. Este estado puede estar desactualizado.",
+  "2eb8542fbc10b6fe": "No se ha consultado la pull request recientemente. El estado puede estar desactualizado.",
   "7a50043b4414337b": "Ordenador",
   "196f10d90dcf0729": "Herramientas",
   "ae6274867c074936": "Cohete",
