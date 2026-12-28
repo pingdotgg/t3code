@@ -102,9 +102,27 @@ export function createReviewEnvironmentAtoms<R, E>(
       emit: (value: ReviewDiffPreviewResult) => Effect.Effect<void>,
       previous: Option.Option<ReviewDiffPreviewResult>,
     ) {
+      const { fileListOnly, ...fullInput } = input;
       const requestInput =
-        input.file === undefined ? { ...input, includeFileFingerprints: true } : input;
+        input.file === undefined ? { ...fullInput, includeFileFingerprints: true } : fullInput;
+      let hasFileListing = false;
       const hasCompletePreview = Option.exists(previous, (preview) => !preview.incomplete);
+      if (
+        fileListOnly &&
+        !hasCompletePreview &&
+        input.metadataOnly &&
+        !input.file &&
+        !input.commitSha
+      ) {
+        const listing = yield* request(WS_METHODS.reviewGetDiffPreview, {
+          ...requestInput,
+          fileListOnly: true,
+        });
+        // Older servers ignore fileListOnly and already return full metadata.
+        if (!listing.sources.some((source) => source.lineStatsDeferred)) return listing;
+        yield* emit(listing);
+        hasFileListing = true;
+      }
       if (
         !hasCompletePreview &&
         input.sourceKind &&
@@ -118,7 +136,7 @@ export function createReviewEnvironmentAtoms<R, E>(
         });
         // Older servers ignore trackedOnly and already return the complete preview.
         if (!tracked.incomplete) return tracked;
-        yield* emit(tracked);
+        if (!hasFileListing) yield* emit(tracked);
         if (tracked.completionToken !== undefined) {
           const completion = yield* request(WS_METHODS.reviewGetDiffPreview, {
             ...requestInput,

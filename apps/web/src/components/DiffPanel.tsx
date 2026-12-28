@@ -308,9 +308,14 @@ export default function DiffPanel({
     useDiffPanelSessionStore((state) => state.ignoreWhitespace) ?? settings.diffIgnoreWhitespace;
   const [fileTreeOpen, setFileTreeOpen] = useLocalStorage(
     DIFF_FILE_TREE_STORAGE_KEY,
-    false,
+    true,
     Schema.Boolean,
   );
+  const [treeSelectedFile, setTreeSelectedFile] = useState<{
+    scope: string;
+    path: string;
+    revealKey: string;
+  } | null>(null);
   const [hideTestFiles, setHideTestFiles] = useHideTestFiles();
   const [baseRefQuery, setBaseRefQuery] = useState("");
   const [baseRefPickerOpen, setBaseRefPickerOpen] = useState(false);
@@ -629,6 +634,7 @@ export default function DiffPanel({
           ...(selectedCommitSha !== null ? { commitSha: selectedCommitSha } : {}),
           ignoreWhitespace: diffIgnoreWhitespace,
           metadataOnly: true,
+          fileListOnly: true,
           ...(selectedCommitSha === null
             ? {
                 sourceKind:
@@ -863,7 +869,9 @@ export default function DiffPanel({
     renderablePatch?.kind === "files"
       ? Math.max(0, recordedToolCallFileCount - renderablePatch.files.length)
       : 0;
-  const fileStats = new Map(lazySource?.files?.map((file) => [file.path, file]));
+  const fileStats = new Map(
+    selectedGitSource?.lineStatsDeferred ? [] : lazySource?.files?.map((file) => [file.path, file]),
+  );
   const sourceLineStat =
     isGitSelection && selectedGitSource?.files
       ? selectedGitSource.files.reduce(
@@ -943,6 +951,11 @@ export default function DiffPanel({
     ...(baseRefQuery.trim().length === 0 ? [AUTOMATIC_BASE_REF] : []),
     ...matchingBaseRefChoices.map(valueForBaseRefChoice),
   ];
+  const treeRevealKey = JSON.stringify([selectedFilePath, selectedFileRevealRequestId]);
+  const selectedTreePath =
+    treeSelectedFile?.scope === codeViewMountKey && treeSelectedFile.revealKey === treeRevealKey
+      ? treeSelectedFile.path
+      : selectedFilePath;
   const {
     isPending: areFilePatchesPending,
     fileStates,
@@ -952,7 +965,8 @@ export default function DiffPanel({
     remainingFileCount,
     loadNextFiles,
   } = useReviewFilePatches({
-    enabled: visible,
+    enabled: visible && !fileTreeOpen,
+    selectedPath: selectedTreePath,
     environmentId: activeThread?.environmentId,
     cwd: preview?.cwd,
     source: lazySource,
@@ -1053,7 +1067,10 @@ export default function DiffPanel({
     remainingFileCount > 0 ? (
       <DiffFileLoadingBoundary load={loadNextFiles} count={remainingFileCount} />
     ) : null;
-  const codeViewFiles = shownFileEntries.map(({ fileDiff, fileKey, fileVersion }) => ({
+  const codeViewEntries = selectedTreePath
+    ? shownFileEntries.filter(({ fileDiff }) => resolveFileDiffPath(fileDiff) === selectedTreePath)
+    : shownFileEntries;
+  const codeViewFiles = codeViewEntries.map(({ fileDiff, fileKey, fileVersion }) => ({
     fileDiff,
     filePath: resolveFileDiffPath(fileDiff),
     fileKey,
@@ -1062,7 +1079,10 @@ export default function DiffPanel({
       collapsedDiffFileKeys.has(fileKey) || fileDiff.cacheKey?.endsWith(":pending") === true,
   }));
   const pendingFiles = renderableFiles.filter(
-    (file) => file.cacheKey?.endsWith(":pending") && isFileShown(file),
+    (file) =>
+      file.cacheKey?.endsWith(":pending") &&
+      isFileShown(file) &&
+      (!selectedTreePath || resolveFileDiffPath(file) === selectedTreePath),
   );
   const allDiffFilesCollapsed = areAllDiffFilesCollapsed(shownFileKeys, collapsedDiffFileKeys);
   const diffLineStat = sourceLineStat ?? getDiffLineStat(renderableFiles);
@@ -1766,7 +1786,8 @@ export default function DiffPanel({
           headerCommitSha !== null && "gap-0",
         )}
       >
-        {codeViewFiles.length > 0 || (isGitSelection && selectedGitSource?.files?.length) ? (
+        {!selectedGitSource?.lineStatsDeferred &&
+        (codeViewFiles.length > 0 || (isGitSelection && selectedGitSource?.files?.length)) ? (
           <span className={cn("contents", narrowHeaderHidden)}>
             <DiffStatLabel
               additions={diffLineStat.additions}
@@ -1938,13 +1959,15 @@ export default function DiffPanel({
       ) : (
         <>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
-            {preview?.incomplete && (selectedPatchError || !isLoadingSelectedPatch) && (
-              <p className="shrink-0 border-b border-border/70 bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
-                {selectedPatchError
-                  ? gt`Showing tracked changes. Untracked changes could not be loaded. Refresh to retry.`
-                  : gt`Showing tracked changes. Checking untracked files...`}
-              </p>
-            )}
+            {preview?.incomplete &&
+              !selectedGitSource?.lineStatsDeferred &&
+              (selectedPatchError || !isLoadingSelectedPatch) && (
+                <p className="shrink-0 border-b border-border/70 bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
+                  {selectedPatchError
+                    ? gt`Showing tracked changes. Untracked changes could not be loaded. Refresh to retry.`
+                    : gt`Showing tracked changes. Checking untracked files...`}
+                </p>
+              )}
             {isSelectedPatchTruncated && !lazySource && (
               <p className="shrink-0 border-b border-border/70 bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
                 {isGitSelection && selectedGitSource?.files && !preview?.incomplete
@@ -2061,7 +2084,7 @@ export default function DiffPanel({
                     className="h-full min-h-0 overflow-auto"
                     files={codeViewFiles}
                     pendingFiles={pendingFiles}
-                    renderCodeViewFooter={renderLoadingBoundary}
+                    renderCodeViewFooter={() => (selectedTreePath ? null : renderLoadingBoundary())}
                     sectionId={reviewSectionId}
                     sectionTitle={reviewSectionTitle}
                     composerDraftTarget={composerDraftTarget}
@@ -2133,10 +2156,18 @@ export default function DiffPanel({
                     <DiffFileTree
                       ariaLabel={gt`${{ section: reviewSectionTitle }} files`}
                       entries={fileTreeEntries}
-                      selectedPath={selectedFilePath}
+                      expansionKey={codeViewMountKey}
+                      selectedPath={selectedTreePath}
                       revealRequestId={selectedFileRevealRequestId}
                       onSelectFile={(filePath) => {
-                        flushSync(() => setFileTreeOpen(false));
+                        flushSync(() => {
+                          setTreeSelectedFile({
+                            scope: codeViewMountKey,
+                            path: filePath,
+                            revealKey: treeRevealKey,
+                          });
+                          setFileTreeOpen(false);
+                        });
                         revealDiffFile(filePath);
                       }}
                     />

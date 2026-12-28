@@ -21,6 +21,7 @@ const INITIAL_FILE_COUNT = 4;
 
 export function useReviewFilePatches({
   enabled = true,
+  selectedPath = null,
   environmentId,
   cwd,
   source,
@@ -31,6 +32,7 @@ export function useReviewFilePatches({
   preview,
 }: {
   enabled?: boolean;
+  selectedPath?: string | null;
   environmentId: EnvironmentId | undefined;
   cwd: string | undefined;
   source: ReviewDiffPreviewSource | null;
@@ -70,6 +72,7 @@ export function useReviewFilePatches({
         previewInput,
         scope,
         requested,
+        selectedPath,
       })
     : [];
   const queriedPatchesAtom = reviewPatchesAtom(
@@ -196,6 +199,7 @@ function reviewFileQueries({
   previewInput,
   scope,
   requested,
+  selectedPath,
 }: {
   files: ReturnType<typeof sortedReviewFiles>;
   environmentId: EnvironmentId | undefined;
@@ -206,11 +210,14 @@ function reviewFileQueries({
   previewInput: ReviewDiffPreviewInput | undefined;
   scope: string;
   requested: { scope: string; paths: string[] };
+  selectedPath: string | null;
 }) {
-  const paths = new Set([
-    ...files.slice(0, INITIAL_FILE_COUNT).map((file) => file.path),
-    ...(requested.scope === scope ? requested.paths : []),
-  ]);
+  const paths = selectedPath
+    ? new Set([selectedPath])
+    : new Set([
+        ...files.slice(0, INITIAL_FILE_COUNT).map((file) => file.path),
+        ...(requested.scope === scope ? requested.paths : []),
+      ]);
   const queries =
     !environmentId || !cwd || !source
       ? []

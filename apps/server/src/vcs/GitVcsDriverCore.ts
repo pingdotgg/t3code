@@ -7775,6 +7775,113 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
 
     const cwd = repository.worktreeRoot;
+    if (input.fileListOnly && input.metadataOnly && !input.file && !input.commitSha) {
+      const review =
+        sourceKind === "working-tree"
+          ? { baseRef: null, mergeBase: "HEAD" }
+          : yield* resolveReviewMergeBase(cwd, repository.currentBranch, input.baseRef);
+      const kinds = input.sourceKind
+        ? [input.sourceKind]
+        : (["working-tree", "branch-range"] as const);
+      const sources = yield* Effect.forEach(
+        kinds,
+        (kind) =>
+          Effect.gen(function* () {
+            const ref = kind === "working-tree" ? "HEAD" : review.mergeBase;
+            let stdout = "";
+            if (ref !== null) {
+              const args = [
+                ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+                "diff-index",
+                "--name-status",
+                "--no-renames",
+                "-z",
+              ];
+              const result = yield* executeGit(
+                "GitVcsDriver.getReviewDiffPreview.fileList",
+                cwd,
+                [...args, ref, "--"],
+                {
+                  allowNonZeroExit: true,
+                  maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+                },
+              );
+              if (result.exitCode === 0) stdout = result.stdout;
+              else if (ref === "HEAD" && isUnbornHeadStderr(result.stderr)) {
+                stdout = yield* runGitStdoutWithOptions(
+                  "GitVcsDriver.getReviewDiffPreview.unbornFileList",
+                  cwd,
+                  [...args, yield* readEmptyTreeHash(cwd), "--"],
+                  { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+                );
+              } else {
+                return yield* new GitCommandError({
+                  operation: "GitVcsDriver.getReviewDiffPreview.fileList",
+                  cwd,
+                  command: "git diff-index --name-status",
+                  detail: "Could not list changed files.",
+                  exitCode: result.exitCode,
+                });
+              }
+            }
+            const fields = stdout.split("\0");
+            const files = new Map<string, ReviewDiffFileStat>();
+            for (let index = 0; index + 1 < fields.length; index += 2) {
+              const path = fields[index + 1]!;
+              files.set(path, {
+                path,
+                previousPath: null,
+                changeType: rawChangeType(fields[index]!),
+                additions: 0,
+                deletions: 0,
+              });
+            }
+            const untracked = yield* runGitStdoutWithOptions(
+              "GitVcsDriver.getReviewDiffPreview.untrackedFileList",
+              cwd,
+              [
+                ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+                "ls-files",
+                "--others",
+                "--exclude-standard",
+                "-z",
+              ],
+              { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+            );
+            for (const path of untracked.split("\0")) {
+              if (path)
+                files.set(path, {
+                  path,
+                  previousPath: null,
+                  changeType: "new",
+                  additions: 0,
+                  deletions: 0,
+                });
+            }
+            return {
+              id: kind,
+              kind,
+              title: kind === "working-tree" ? "Uncommitted" : "Changes",
+              baseRef: kind === "working-tree" ? "HEAD" : review.baseRef,
+              headRef: kind === "working-tree" ? null : (repository.currentBranch ?? "HEAD"),
+              ...(kind === "branch-range" && review.mergeBase
+                ? { mergeBase: review.mergeBase }
+                : {}),
+              diff: "",
+              diffHash: yield* random.uuidV4(),
+              truncated: false,
+              patchesDeferred: true,
+              lineStatsDeferred: true,
+              files: [...files.values()].sort((a, b) =>
+                a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+              ),
+            };
+          }),
+        { concurrency: 2 },
+      );
+      // diff-index deliberately reports stat-dirty paths; the complete read confirms content changes.
+      return { cwd: input.cwd, generatedAt: yield* DateTime.now, sources, incomplete: true };
+    }
     const hashDiff = (diff: string, files: ReadonlyArray<ReviewDiffFileStat>) =>
       digest.digest(Digest.sha256, new TextEncoder().encode(JSON.stringify([diff, files]))).pipe(
         Effect.map(Hex.encode),

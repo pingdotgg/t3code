@@ -186,6 +186,73 @@ const mountEnvironmentQuery = Effect.fn("TestEnvironmentQuery.mount")(function* 
   return registry;
 });
 
+it.effect("shows the file listing while detailed review metadata is still pending", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const rpcSession = {
+      client: {
+        [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
+          Effect.gen(function* () {
+            if (!input.fileListOnly) {
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(release);
+            }
+            return {
+              cwd: input.cwd,
+              generatedAt: DateTime.makeUnsafe(0),
+              ...(input.fileListOnly ? { incomplete: true } : {}),
+              sources: [
+                {
+                  id: "working-tree",
+                  kind: "working-tree" as const,
+                  title: "Uncommitted",
+                  baseRef: "HEAD",
+                  headRef: null,
+                  diff: "",
+                  diffHash: "listing",
+                  truncated: false,
+                  patchesDeferred: true,
+                  ...(input.fileListOnly ? { lineStatsDeferred: true } : {}),
+                  files: [
+                    {
+                      path: "a.ts",
+                      previousPath: null,
+                      additions: input.fileListOnly ? 0 : 3,
+                      deletions: 0,
+                    },
+                  ],
+                },
+              ],
+            };
+          }),
+      },
+    } as unknown as RpcSession.RpcSession;
+    const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+    const atom = createReviewEnvironmentAtoms(harness.runtime).diffPreview({
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      input: {
+        cwd: "/project",
+        sourceKind: "working-tree",
+        metadataOnly: true,
+        fileListOnly: true,
+      },
+    });
+    const registry = yield* mountEnvironmentQuery(atom);
+    yield* Deferred.await(started);
+    yield* Effect.sync(() => {
+      const value = registry.get(atom);
+      expect(value.waiting).toBe(true);
+      const listing = AsyncResult.getOrElse(value, () => null);
+      expect(listing?.sources[0]?.files?.[0]?.path).toBe("a.ts");
+      expect(listing?.sources[0]?.lineStatsDeferred).toBe(true);
+    }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+    const complete = yield* readEnvironmentQuery(registry, atom);
+    expect(complete.sources[0]?.lineStatsDeferred).toBeUndefined();
+    expect(complete.sources[0]?.files?.[0]?.additions).toBe(3);
+  }),
+);
+
 it.effect("keeps complete review metadata visible while a refresh is held", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();

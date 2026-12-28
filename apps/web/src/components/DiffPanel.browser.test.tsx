@@ -236,7 +236,7 @@ function setup(failedBaseRef: string | null) {
     });
   };
   reset();
-  window.localStorage.removeItem("t3code.diffFileTreeOpen");
+  window.localStorage.setItem("t3code.diffFileTreeOpen", "false");
   state.diffFilesCollapsed = false;
   state.project = { workspaceRoot: "/project", repositoryIdentity: null };
   state.statusByCwd.clear();
@@ -509,7 +509,12 @@ it.each([false, true])(
     await using screen = await render(
       <RegistryContext.Provider value={context.registry}>
         <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-          <DiffPanel threadRef={context.threadRef} composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+          <DiffPanel
+            threadRef={context.threadRef}
+            composerDraftTarget={context.threadRef}
+            workspaceMutationId={null}
+            visible
+          />
         </div>
       </RegistryContext.Provider>,
     );
@@ -535,6 +540,9 @@ it.each([false, true])(
       .element(screen.getByRole("button", { name: "Collapse src/target.txt", exact: true }))
       .toBeVisible();
     await expect.element(screen.getByText("target change", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Collapse src/first.txt", exact: true }))
+      .not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Show file tree", exact: true }));
     await userEvent.click(screen.getByRole("button", { name: "Show diffs", exact: true }));
     await expect.element(screen.getByText("target change", { exact: true })).toBeVisible();

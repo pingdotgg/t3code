@@ -2928,6 +2928,61 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("review diff previews", () => {
+    it.effect("lists paths before reading content statistics or preparing an untracked index", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "README.md", "changed\n");
+        yield* writeTextFile(cwd, "staged.txt", "staged\n");
+        yield* git(cwd, ["add", "staged.txt"]);
+        yield* writeTextFile(cwd, "untracked.txt", "untracked\n");
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const commands: ReadonlyArray<string>[] = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command))
+            commands.push(command.args.filter((arg): arg is string => typeof arg === "string"));
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+        const listing = yield* driver.getReviewDiffPreview({
+          cwd,
+          sourceKind: "working-tree",
+          metadataOnly: true,
+          fileListOnly: true,
+        });
+        const source = listing.sources[0]!;
+        assert.isTrue(source.lineStatsDeferred);
+        assert.isTrue(source.patchesDeferred);
+        assert.isEmpty(source.diff);
+        assert.deepStrictEqual(
+          source.files?.map((file) => [file.path, file.changeType]),
+          [
+            ["README.md", "change"],
+            ["staged.txt", "new"],
+            ["untracked.txt", "new"],
+          ],
+        );
+        assert.isFalse(
+          commands.some((args) =>
+            args.some((arg) => ["--numstat", "--patch", "--find-renames", "add"].includes(arg)),
+          ),
+        );
+        const complete = yield* driver.getReviewDiffPreview({
+          cwd,
+          sourceKind: "working-tree",
+          metadataOnly: true,
+        });
+        assert.isUndefined(complete.sources[0]!.lineStatsDeferred);
+        assert.deepStrictEqual(
+          complete.sources[0]!.files?.map((file) => file.path),
+          source.files?.map((file) => file.path),
+        );
+      }),
+    );
+
     it.effect("diffs a root commit against the empty tree but rejects a shallow boundary", () =>
       Effect.gen(function* () {
         const upstream = yield* makeTmpDir();
