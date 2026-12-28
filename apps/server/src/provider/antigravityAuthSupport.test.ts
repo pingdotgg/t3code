@@ -580,18 +580,18 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
           entries: [{ path: configSkills }, { path: cliSkills }],
         })}\n`;
         yield* fs.makeDirectory(path.dirname(profileSkillsJson), { recursive: true });
+
+        // Keep T3's wrapper present while the profile points at the foreign file. Its existence
+        // must not make a customized reference look generated.
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
         yield* fs.writeFileString(profileSkillsJson, customProfileConfig);
 
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
 
         expect(yield* fs.readFileString(profileSkillsJson)).toBe(customProfileConfig);
-
-        yield* fs.writeFileString(
-          foreignSkillsJson,
-          `${JSON.stringify({ entries: [{ path: agentsSkills }] })}\n`,
+        expect(yield* fs.readFileString(foreignSkillsJson)).toBe(
+          `${JSON.stringify({ entries: [{ path: agentsSkills, exclude: ["review"] }] })}\n`,
         );
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.readFileString(profileSkillsJson)).toBe(customProfileConfig);
       }),
     ),
   );

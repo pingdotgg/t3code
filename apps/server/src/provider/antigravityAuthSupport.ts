@@ -478,11 +478,14 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
             const referencePath = path.resolve(path.dirname(profileSkillsJson), reference.path);
             const isGeneratedFile = yield* fs.readFileString(referencePath).pipe(
               Effect.map((contents) => contents === generatedAgentsSkillsContents),
+              // A moved profile loses the old absolute path, so the generated wrapper at the new
+              // path is the surviving proof. Existing files must prove ownership by their contents.
+              Effect.catchReason("PlatformError", "NotFound", () =>
+                Effect.succeed(currentAgentsSkillsAreGenerated),
+              ),
               Effect.orElseSucceed(() => false),
             );
-            return isGeneratedFile || currentAgentsSkillsAreGenerated
-              ? { path: agentsSkillsJson }
-              : reference;
+            return isGeneratedFile ? { path: agentsSkillsJson } : reference;
           }),
         );
         const hasInherits = isOurs(inherited, [userSkillsJson, agentsSkillsJson]);
