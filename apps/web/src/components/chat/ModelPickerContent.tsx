@@ -13,7 +13,10 @@ import {
   formatProviderUpdateRequiredNotice,
   providerUpdateChannelLags,
 } from "@t3tools/client-runtime/providerUpdateRequiredModels";
-import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
+import {
+  groupModelsBySubProvider,
+  modelsNeedingSubProvider,
+} from "@t3tools/client-runtime/providerSubProviders";
 import { useNavigate } from "@tanstack/react-router";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
@@ -792,16 +795,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }),
     };
   })();
-  // Rows show their backend only when another backend offers a model with the same name.
-  const subProvidersByModelName = new Map<string, Set<string | undefined>>();
-  const modelNameKey = (model: ModelPickerItem) =>
-    `${model.instanceId}:${getDisplayModelName(model)}`;
-  for (const model of flatModels) {
-    const key = modelNameKey(model);
-    const subProviders = subProvidersByModelName.get(key);
-    if (subProviders) subProviders.add(model.subProvider);
-    else subProvidersByModelName.set(key, new Set([model.subProvider]));
-  }
+  const ambiguousModels = modelsNeedingSubProvider(flatModels, getDisplayModelName);
   const subProviderSectionByKey = new Map(
     subProviderSections?.sections.map((section) => [section.key, section] as const),
   );
@@ -1255,10 +1249,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     slug={model.slug}
                     name={model.name}
                     subProvider={model.subProvider}
-                    showSubProvider={
-                      !subProviderSections &&
-                      (subProvidersByModelName.get(modelNameKey(model))?.size ?? 0) > 1
-                    }
+                    showSubProvider={!subProviderSections && ambiguousModels.has(model)}
                     instanceId={model.instanceId}
                     driverKind={model.driverKind}
                     providerDisplayName={model.instanceDisplayName}
