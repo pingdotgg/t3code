@@ -14907,6 +14907,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     startsQueuedRun: Ref.Ref<boolean>,
+    releasedEditHold: Ref.Ref<boolean>,
   ) {
     const loadRecords = (recentCommandRuns?: ProjectionRecordFilter["recentCommandRuns"]) =>
       loadProjectionForCommand(
@@ -14954,7 +14955,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     // Send now releases a hold for editing, so the run never stays held after it.
-    const { editHoldId: _editHoldId, ...queuedRun } = storedQueuedRun;
+    const { editHoldId, ...queuedRun } = storedQueuedRun;
+    if (editHoldId !== undefined) yield* Ref.set(releasedEditHold, true);
     const queuedRootNode =
       queuedRun.rootNodeId === null
         ? undefined
@@ -15128,12 +15130,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuedRunsInDeliveryOrder(projection).find(
           (run) => !isAutomaticCompletionRun(projection, run),
         )?.id === queuedRun.id;
-      if (
-        !stops &&
-        alreadyFirst &&
-        queuedRun.queueHeld !== true &&
-        storedQueuedRun.editHoldId === undefined
-      ) {
+      if (!stops && alreadyFirst && queuedRun.queueHeld !== true && editHoldId === undefined) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -19924,6 +19921,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
       readonly updateDelegatedCompletionOnlyRunId?: RunId;
       readonly startsQueuedRun?: boolean;
+      readonly releasedEditHold?: boolean;
     },
     OrchestratorV2Error
   > {
@@ -19944,6 +19942,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       | undefined;
     let updateDelegatedCompletionOnlyRunId: RunId | undefined;
     const startsQueuedRun = yield* Ref.make(false);
+    const releasedEditHold = yield* Ref.make(false);
     switch (command.type) {
       case "thread.create": {
         yield* dispatchThreadCreate(command, events);
@@ -20396,6 +20395,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           events,
           effects,
           startsQueuedRun,
+          releasedEditHold,
         );
         break;
       case "queued-run.start":
@@ -20581,6 +20581,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { updateDelegatedCompletionOnlyRunId }),
       startsQueuedRun: yield* Ref.get(startsQueuedRun),
+      releasedEditHold: yield* Ref.get(releasedEditHold),
     };
   });
 
@@ -21091,9 +21092,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "queued-run.cancel" ||
       // A steer moved ahead of a held one no longer waits for it.
       command.type === "queued-run.reorder" ||
-      // A deferred delivery already walks its target's steers in order.
-      (command.type === "queued-message.promote-to-steer" &&
-        !command.commandId.startsWith("command:deferred-steer:"))
+      // Send now on a message that was not being edited releases nothing.
+      (command.type === "queued-message.promote-to-steer" && plan.releasedEditHold === true)
     ) {
       yield* deliverReleasedSteers(command.threadId, command.commandId);
     }
@@ -21104,7 +21104,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A message moved ahead of one held for editing can start.
       command.type === "queued-run.reorder" ||
       command.type === "queued-run.edit" ||
-      command.type === "queued-message.promote-to-steer" ||
+      (command.type === "queued-message.promote-to-steer" && plan.releasedEditHold === true) ||
       (command.type === "queued-run.cancel" &&
         committed.storedEvents.some(
           ({ event }) =>

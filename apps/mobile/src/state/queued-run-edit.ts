@@ -142,6 +142,8 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   const modelChanged =
     editDraft.modelSelection !== undefined &&
     !Equal.equals(editDraft.modelSelection, edit.modelSelection);
+  const threadDraft = getComposerDraftSnapshot(threadKey);
+  const threadDraftInUse = threadDraft.text.trim().length > 0 || threadDraft.attachments.length > 0;
   const recovery = resolveQueuedEditExit({
     editChanged:
       // Speech becomes text only once it stops, so until then the edit looks unchanged.
@@ -154,11 +156,12 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
     // A cleared edit has nothing to put back, so it can only be discarded.
     fitsThreadDraft:
       editRestorable &&
-      getComposerDraftSnapshot(threadKey).attachments.length + editDraft.attachments.length <=
+      threadDraft.attachments.length + editDraft.attachments.length <=
         PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   });
   if (recovery === "kept") {
-    if (modelChanged)
+    // The model picked in the edit comes along unless a draft in use has a pick of its own.
+    if (modelChanged && (!threadDraftInUse || threadDraft.modelSelection === undefined))
       updateComposerDraftSettings(threadKey, { modelSelection: editDraft.modelSelection });
     // The merge publishes the draft before writing it, so a failed write only delays persistence to the next one.
     mergeComposerDraftContent(threadKey, {

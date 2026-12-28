@@ -26,7 +26,6 @@ function setup(initialRuns: ReadonlyArray<QueuedRunStatus> | null = queued()) {
   });
   const holds: string[] = [];
   const arrives = { current: true };
-  const sentOriginals: boolean[] = [];
   const exits: Array<{ threadKey: string; text: string }> = [];
   const begin = (runId = RUN) =>
     store.begin(
@@ -38,13 +37,10 @@ function setup(initialRuns: ReadonlyArray<QueuedRunStatus> | null = queued()) {
           holds.push(`${held ? "hold" : "release"} ${runId} ${holdId}`);
           return arrives.current;
         },
-        onRunLeftQueue: (threadKey, edit, originalSent) => {
-          exits.push({ threadKey, text: edit.text });
-          sentOriginals.push(originalSent);
-        },
+        onRunLeftQueue: (threadKey, edit) => exits.push({ threadKey, text: edit.text }),
       },
     );
-  return { registry, runs, store, exits, holds, arrives, sentOriginals, begin };
+  return { registry, runs, store, exits, holds, arrives, begin };
 }
 
 describe("resolveQueuedEditExit", () => {
@@ -64,17 +60,6 @@ describe("makeQueuedRunEditStore", () => {
     registry.set(runs, queued("running"));
     registry.set(runs, []);
     expect(exits).toEqual([{ threadKey: "env:thread", text: "changed" }]);
-  });
-
-  it.each([
-    ["starting", true],
-    ["cancelled", false],
-    ["failed", false],
-  ])("tells a sent message from a removed one (%s)", (status, sent) => {
-    const { registry, runs, sentOriginals, begin } = setup();
-    begin();
-    registry.set(runs, queued(status));
-    expect(sentOriginals).toEqual([sent]);
   });
 
   it("waits while the runs are unknown and treats a vanished run as left", () => {

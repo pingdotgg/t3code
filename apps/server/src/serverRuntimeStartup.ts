@@ -658,7 +658,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       recover: runStartupPhase("orchestration-v2.recovery", providerRuntimeRecovery.recover),
       recoverDelegatedTasks: runStartupPhase(
         "orchestration-v2.delegated-tasks.recover",
-        orchestrator.recoverDelegatedTasks.pipe(Effect.andThen(orchestrator.releaseEditHolds)),
+        orchestrator.recoverDelegatedTasks,
       ),
       // Recovery can rebind a thread to the folder it was launched with, and the worker starts turns.
       startEffectWorker: runStartupPhase(
@@ -687,6 +687,10 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       ).pipe(Effect.map((targets): AutoBootstrapWelcomeTargets => targets)),
     });
     yield* Effect.logInfo("V2 orchestration recovery completed", recovery);
+    yield* runStartupPhase(
+      "orchestration-v2.edit-holds.release",
+      orchestrator.releaseEditHolds,
+    ).pipe(forkParked);
     // Runs after activation: the status check fetches every enabled project's
     // remote, and awaiting it here held command readiness for that long.
     const projectStore = yield* ProjectStore.ProjectStoreV2;

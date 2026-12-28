@@ -72,8 +72,10 @@ import {
   threadEnvironment,
 } from "../../state/threads";
 import { randomUUID } from "../../lib/utils";
+import { saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { hasActiveVoiceInput, moveVoiceInputToDraft } from "../../speech/voiceInputSession";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { recordingFile } from "../files/voiceWaveform";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
 import {
@@ -502,6 +504,25 @@ export function useQueuedRunEdit(input: {
             readStoredText: () => readComposerDraftPrompt(threadDraftTarget),
             commitStoredText: (text) =>
               useComposerDraftStore.getState().setPrompt(threadDraftTarget, text),
+            attachRecording: async (wav, addition) => {
+              const file = recordingFile(wav);
+              const { addedIds } = useComposerDraftStore.getState().addFiles(
+                threadDraftTarget,
+                [
+                  {
+                    type: "file",
+                    id: randomUUID(),
+                    name: file.name,
+                    mimeType: file.type,
+                    sizeBytes: file.size,
+                    file,
+                  },
+                ],
+                { addition },
+              );
+              if (addedIds.length === 0) throw new Error("The thread draft has no room left.");
+              saveVoiceRecording(file);
+            },
           });
           if (recovery === "clean") return;
           const title = appAtomRegistry.get(
