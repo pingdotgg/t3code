@@ -1321,6 +1321,8 @@ function ChatsContent() {
         titleQuery: searchQuery,
         rowLayout: threadRowLayout,
         selected: selectedThreadKey === `${environmentId}:${thread.id}`,
+        openThreadKey:
+          selectedThreadKey === `${environmentId}:${thread.id}` ? openSplitThreadKey : null,
         selectionMode,
         multiSelected: selectedThreadKeys?.has(`${environmentId}:${thread.id}`) ?? false,
         onStartMultiSelect: startMultiSelect,
@@ -1350,6 +1352,7 @@ function ChatsContent() {
       threadRowLayout,
       preferences.threadSwipes,
       selectedThreadKey,
+      openSplitThreadKey,
       selectionMode,
       selectedThreadKeys,
       startMultiSelect,

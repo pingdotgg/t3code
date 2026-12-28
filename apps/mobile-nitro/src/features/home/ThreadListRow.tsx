@@ -1,3 +1,5 @@
+import { useAtom, useAtomValue } from "@effect/atom-react";
+import { sideChatRow } from "@t3tools/client-runtime/state/threads";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -401,6 +403,7 @@ export interface ThreadRowContext {
   readonly rowLayout: SidebarRowLayout;
   readonly threadSwipes: ThreadSwipePreferences;
   readonly selected: boolean;
+  readonly openThreadKey: string | null;
   readonly selectionMode: boolean;
   readonly multiSelected: boolean;
   readonly onStartMultiSelect: (thread: EnvironmentThreadShell) => void;
@@ -1268,6 +1271,77 @@ export function threadRowsEqual(left: ThreadRowData, right: ThreadRowData): bool
   );
 }
 
+function SideChatList(props: {
+  readonly parent: EnvironmentThreadShell;
+  readonly chats: ReadonlyArray<EnvironmentThreadShell>;
+  readonly openThreadKey: string | null;
+  readonly sidebar: boolean;
+  readonly onSelect: (thread: EnvironmentThreadShell) => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const [expanded, setExpanded] = useAtom(
+    environmentThreadShells.sideChatsExpandedAtom({
+      environmentId: props.parent.environmentId,
+      threadId: props.parent.id,
+    }),
+  );
+  const tone = props.sidebar ? themeRowStyles(theme).sidebarTone : themeRowStyles(theme).screenTone;
+  const row = {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minHeight: GROUP_ROW_MIN_HEIGHT,
+  } as const;
+  return (
+    <View layout={{ marginLeft: 44, marginRight: 20 }}>
+      <Pressable layout={row} onPress={() => setExpanded(!expanded)}>
+        <Icon name={expanded ? "chevron.down" : "chevron.right"} size={12} color={tone.muted} />
+        <Text fontSize={14} fontWeight="medium" color={tone.muted}>
+          {m(msg("Side chats"))}
+        </Text>
+        <Text fontSize={12} color={tone.muted}>
+          {String(props.chats.length)}
+        </Text>
+      </Pressable>
+      {expanded &&
+        props.chats.map((chat) => {
+          const { needs, label } = sideChatRow(chat);
+          const selected = props.openThreadKey === `${chat.environmentId}:${chat.id}`;
+          return (
+            <Pressable
+              key={chat.id}
+              accessibilityTitle={m(label)}
+              layout={{ ...row, paddingLeft: 20 }}
+              onPress={() => props.onSelect(chat)}
+            >
+              <Icon name="bubble.left.and.bubble.right" size={14} color={tone.muted} />
+              <Text
+                layout={{ flex: 1 }}
+                fontSize={14}
+                fontWeight={selected ? "medium" : "regular"}
+                numberOfLines={1}
+                color={tone.foreground}
+              >
+                {chat.title}
+              </Text>
+              {needs !== null ? (
+                <View
+                  layout={{ width: 6, height: 6 }}
+                  style={{
+                    cornerRadius: 3,
+                    background: needs === "approval" ? theme.warningForeground : theme.input,
+                  }}
+                />
+              ) : null}
+              {selected ? <Icon name="checkmark" size={14} color={tone.muted} /> : null}
+            </Pressable>
+          );
+        })}
+    </View>
+  );
+}
+
 function ThreadListRowView(props: ThreadRowData) {
   const theme = useTheme();
   const rowStyles = themeRowStyles(theme);
@@ -1586,13 +1660,13 @@ function ThreadListRowView(props: ThreadRowData) {
 
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const projectTitle = project?.title ?? "";
-  const openThread = () => {
+  const openThread = (target: EnvironmentThreadShell) => {
     rememberActiveThreadSearch();
-    const release = warmThread({ environmentId: thread.environmentId, threadId: thread.id });
+    const release = warmThread({ environmentId: target.environmentId, threadId: target.id });
     selectSplitDetail<DetailRoutes, "Thread">(navigation, splitRole, "Thread", {
-      environmentId: thread.environmentId,
-      threadId: thread.id,
-      title: thread.title,
+      environmentId: target.environmentId,
+      threadId: target.id,
+      title: target.title,
       subtitle: projectTitle,
     });
     // The thread screen's readers hold the subscription by then.
@@ -1871,6 +1945,18 @@ function ThreadListRowView(props: ThreadRowData) {
     : rowSelected
       ? rowStyles.selectedBg
       : rowStyles.screenBg;
+  const sideChats = useAtomValue(
+    environmentThreadShells.listedSideChatsAtom(
+      selectionMode ? null : { environmentId: thread.environmentId, threadId: thread.id },
+    ),
+  );
+  const showSideChats = sideChats.length > 0;
+  const divider =
+    ((variant === "card" && !grouped) || item.item.groupEnd === true) &&
+    item.showTrailingDivider &&
+    !sidebarPane ? (
+      <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
+    ) : null;
   const rowContent = (
     <>
       {outline?.color ? (
@@ -1889,11 +1975,7 @@ function ThreadListRowView(props: ThreadRowData) {
         />
       ) : null}
       {bodyWithSelection}
-      {((variant === "card" && !grouped) || item.item.groupEnd === true) &&
-      item.showTrailingDivider &&
-      !sidebarPane ? (
-        <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
-      ) : null}
+      {showSideChats ? null : divider}
       {props.jumpHint ? <ThreadJumpHintBadge label={props.jumpHint} /> : null}
     </>
   );
@@ -1915,14 +1997,14 @@ function ThreadListRowView(props: ThreadRowData) {
     );
   }
   const row = (
-    <Pressable onPress={openThread} style={background}>
+    <Pressable onPress={() => openThread(thread)} style={background}>
       {rowContent}
     </Pressable>
   );
 
   // The swipe view stays mounted while the row cannot swipe: swiping becomes available once the
   // host answers, and a row whose root changed then would be built a second time.
-  return (
+  const swipeRow = (
     <SwipeActions
       actions={swipeActionSpecs}
       hasActions={canSwipe}
@@ -1941,6 +2023,20 @@ function ThreadListRowView(props: ThreadRowData) {
         {row}
       </ContextMenu>
     </SwipeActions>
+  );
+  if (!showSideChats) return swipeRow;
+  return (
+    <View>
+      {swipeRow}
+      <SideChatList
+        parent={thread}
+        chats={sideChats}
+        openThreadKey={context.openThreadKey}
+        sidebar={sidebarPane}
+        onSelect={openThread}
+      />
+      {divider}
+    </View>
   );
 }
 

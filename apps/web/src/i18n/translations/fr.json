@@ -1192,6 +1192,9 @@
   "8d962e28492f3fd6": [["minutes"], " min"],
   "410d2dafa1c24692": [["hours"], " h"],
   "82e06f1c9780e8ed": [["days"], " j"],
+  "33b3a991b631fde5": ["Ouvrir la discussion annexe ", ["title"]],
+  "fb66d39aaa1fec32": ["Ouvrir la discussion annexe ", ["title"], ", approbation requise"],
+  "3ed6c4abd72e6b31": ["Ouvrir la discussion annexe ", ["title"], ", réponse requise"],
   "758efd84eae21704": [
     [
       "kind",

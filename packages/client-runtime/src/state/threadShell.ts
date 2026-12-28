@@ -27,6 +27,7 @@ import {
   threadRuntimeIsActive,
 } from "./models.ts";
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
+import { resolveThreadRequest } from "./threadStatus.ts";
 import { hasUnseenPermissionDenial } from "./threadSettled.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
@@ -40,6 +41,20 @@ import {
   threadKey,
   threadRefsEqual,
 } from "./entities.ts";
+
+export function sideChatRow(thread: EnvironmentThreadShell) {
+  const needs = resolveThreadRequest(thread);
+  const title = thread.title;
+  return {
+    needs,
+    label:
+      needs === null
+        ? msg`Open side chat ${{ title }}`
+        : needs === "approval"
+          ? msg`Open side chat ${{ title }}, needs approval`
+          : msg`Open side chat ${{ title }}, needs input`,
+  };
+}
 
 const EMPTY_THREADS: ReadonlyArray<OrchestrationV2ThreadShell> = Object.freeze([]);
 const EMPTY_SCOPED_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
@@ -1111,6 +1126,7 @@ export function createEnvironmentThreadShellAtoms(input: {
           (thread, index) =>
             thread.id === next[index]?.id &&
             thread.title === next[index]?.title &&
+            thread.archivedAt === next[index]?.archivedAt &&
             thread.hasPendingApprovals === next[index]?.hasPendingApprovals &&
             thread.hasPendingUserInput === next[index]?.hasPendingUserInput &&
             thread.pendingGuestMessageCount === next[index]?.pendingGuestMessageCount &&
@@ -1271,6 +1287,22 @@ export function createEnvironmentThreadShellAtoms(input: {
     previousMovedCopyKeys = next;
     return next;
   }).pipe(Atom.withLabel("environment-moved-copy-keys"));
+
+  // A recycled list cell can display a different parent each time it mounts.
+  const sideChatsExpanded = Atom.family((_key: string) => Atom.make(true).pipe(Atom.keepAlive));
+  const noSideChats = Atom.make(EMPTY_THREAD_SHELLS);
+  const listedSideChats = Atom.family((key: string) =>
+    Atom.make((get) => {
+      const chats = get(sideChatsAtomFamily(key));
+      if (chats.length === 0) return EMPTY_THREAD_SHELLS;
+      const hidden = get(hiddenThreadKeysAtom);
+      const moved = get(movedCopyKeysAtom);
+      return chats.filter(
+        (chat) =>
+          chat.archivedAt === null && !hidden.has(shellKey(chat)) && !moved.has(shellKey(chat)),
+      );
+    }).pipe(Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>)),
+  );
 
   const anyEnvironmentHidingAtom = Atom.make((get) =>
     Array.from(enabledEnvironmentIds(get(input.catalogValueAtom))).some(
@@ -1459,6 +1491,9 @@ export function createEnvironmentThreadShellAtoms(input: {
     childThreadInputsAtom: (ref: ScopedThreadRef) => childThreadInputsAtomFamily(threadKey(ref)),
     descendantSubagentsAtom: (ref: ScopedThreadRef) =>
       descendantSubagentsAtomFamily(threadKey(ref)),
+    listedSideChatsAtom: (ref: ScopedThreadRef | null) =>
+      ref === null ? noSideChats : listedSideChats(threadKey(ref)),
+    sideChatsExpandedAtom: (ref: ScopedThreadRef) => sideChatsExpanded(threadKey(ref)),
     sideChatsAtom: (ref: ScopedThreadRef) => sideChatsAtomFamily(threadKey(ref)),
   };
 }

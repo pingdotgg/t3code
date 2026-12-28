@@ -524,6 +524,25 @@ describe("v2 thread shell lists", () => {
     expect(registry.get(parent)?.pendingSubagentRequest).toBeNull();
     expect(registry.get(sideChats).map((thread) => thread.pendingSubagentRequest)).toEqual([null]);
     expect(registry.get(inputs)).toEqual([]);
+
+    const listed = threads.listedSideChatsAtom(parentRef);
+    const disposeListed = registry.mount(listed);
+    expect(registry.get(listed).map((chat) => chat.id)).toEqual([sideChat.id]);
+    const expanded = threads.sideChatsExpandedAtom(parentRef);
+    expect(registry.get(expanded)).toBe(true);
+    registry.set(expanded, false);
+    expect(registry.get(threads.sideChatsExpandedAtom({ ...parentRef }))).toBe(false);
+    expect(
+      registry.get(
+        threads.sideChatsExpandedAtom({ ...parentRef, environmentId: remoteEnvironmentId }),
+      ),
+    ).toBe(true);
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, { ...sideChat, archivedAt: v2Now }],
+    });
+    expect(registry.get(listed)).toEqual([]);
+    disposeListed();
     disposeSideChats();
     disposeNavigation();
     disposeInputs();

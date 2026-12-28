@@ -1095,6 +1095,9 @@
   "8d962e28492f3fd6": [["minutes"], " 分钟"],
   "410d2dafa1c24692": [["hours"], " 小时"],
   "82e06f1c9780e8ed": [["days"], " 天"],
+  "33b3a991b631fde5": ["打开侧聊 ", ["title"]],
+  "fb66d39aaa1fec32": ["打开侧聊 ", ["title"], "，需要批准"],
+  "3ed6c4abd72e6b31": ["打开侧聊 ", ["title"], "，需要输入"],
   "758efd84eae21704": [["kind", "select", { "other": [["need", "select", { "approval": "子智能体需要批准", "input": "子智能体需要输入", "other": "子智能体需要你处理" }]], "sideChat": [["need", "select", { "approval": "侧聊需要批准", "input": "侧聊需要输入", "other": "侧聊需要你处理" }]] }]],
   "7aeb4495850c05f1": [
     [

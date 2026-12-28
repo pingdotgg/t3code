@@ -3,7 +3,8 @@ import {
   type ThreadGroupDestination,
   type ThreadGroupRow,
 } from "@t3tools/client-runtime/state/thread-groups";
-import { useAtomValue } from "@effect/atom-react";
+import { sideChatRow } from "@t3tools/client-runtime/state/threads";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
@@ -23,7 +24,11 @@ import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
-import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";
+import {
+  environmentThreadShells,
+  staleThreadRowEnvironmentIdsAtom,
+  threadEnvironment,
+} from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
@@ -105,6 +110,7 @@ import {
   ProviderInstanceIcon,
   providerInstanceNameLabel,
 } from "../../components/ProviderIcon";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useNowAfter } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -1473,7 +1479,84 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   );
 }, rowPropsEqual);
 
+function SideChatList(props: {
+  readonly parent: EnvironmentThreadShell;
+  readonly chats: ReadonlyArray<EnvironmentThreadShell>;
+  readonly openThreadKey: string | null;
+  readonly sidebar: boolean;
+  readonly onSelect: (thread: EnvironmentThreadShell) => void;
+}) {
+  const m = useMessages();
+  const [expanded, setExpanded] = useAtom(
+    environmentThreadShells.sideChatsExpandedAtom({
+      environmentId: props.parent.environmentId,
+      threadId: props.parent.id,
+    }),
+  );
+  const muted = props.sidebar ? "text-drawer-foreground-muted" : "text-foreground-muted";
+  const tint = props.sidebar ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
+  return (
+    <View className={props.sidebar ? "ml-9 mr-3" : "ml-11 mr-5"}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        className="min-h-[44px] flex-row items-center gap-2 active:opacity-60 android:min-h-[48px]"
+        onPress={() => setExpanded(!expanded)}
+      >
+        <SymbolView
+          name={expanded ? "chevron.down" : "chevron.right"}
+          size={12}
+          tintColorClassName={tint}
+        />
+        <Text className={cn("font-t3-medium text-sm", muted)}>
+          <T>Side chats</T>
+        </Text>
+        <Text className={cn("text-xs tabular-nums", muted)}>{props.chats.length}</Text>
+      </Pressable>
+      {expanded &&
+        props.chats.map((chat) => {
+          const { needs, label } = sideChatRow(chat);
+          const selected = props.openThreadKey === scopedThreadKey(chat.environmentId, chat.id);
+          return (
+            <Pressable
+              key={chat.id}
+              accessibilityRole="button"
+              accessibilityLabel={m(label)}
+              accessibilityState={{ selected }}
+              className="min-h-[44px] flex-row items-center gap-2 pl-5 active:opacity-60 android:min-h-[48px]"
+              onPress={() => props.onSelect(chat)}
+            >
+              <SymbolView name="bubble.left.and.bubble.right" size={14} tintColorClassName={tint} />
+              <Text
+                numberOfLines={1}
+                className={cn(
+                  "min-w-0 flex-1 text-sm",
+                  props.sidebar ? "text-drawer-foreground" : "text-foreground",
+                  selected && "font-t3-medium",
+                )}
+              >
+                {chat.title}
+              </Text>
+              {needs !== null ? (
+                <View
+                  className={cn(
+                    "size-1.5 rounded-full",
+                    needs === "approval" ? "bg-warning-foreground" : "bg-adaptive-indigo-600-300",
+                  )}
+                />
+              ) : null}
+              {selected ? (
+                <SymbolView name="checkmark" size={14} tintColorClassName={tint} />
+              ) : null}
+            </Pressable>
+          );
+        })}
+    </View>
+  );
+}
+
 export const ThreadListRow = memo(function ThreadListRow(props: {
+  readonly openThreadKey?: string | null;
   readonly outline?: ThreadGroupRow | undefined;
   /** The last row under its group's heading: the connector ends here. */
   readonly groupEnd?: boolean;
@@ -1628,6 +1711,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ? { ...rowAppearance.swipeContainerStyle, marginVertical: 0 }
       : rowAppearance.swipeContainerStyle;
 
+  const sideChats = useAtomValue(
+    environmentThreadShells.listedSideChatsAtom(
+      props.preview || selectionMode
+        ? null
+        : { environmentId: thread.environmentId, threadId: thread.id },
+    ),
+  );
+  const showSideChats = sideChats.length > 0;
   const rawStatus = resolveThreadListStatus(thread);
   const status = resolveThreadListRowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
@@ -2662,6 +2753,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       swipe?.onAccessibilityAction(event);
     },
   });
+  const divider =
+    !sidebarPane &&
+    THREAD_LIST_ROW_DIVIDERS &&
+    props.showTrailingDivider !== false &&
+    (grouped ? props.groupEnd : variant === "card") ? (
+      <View className="ml-5 h-px bg-border-subtle" />
+    ) : null;
   const rowContent = (close: () => void, accessibility?: ReturnType<typeof rowAccessibility>) =>
     variant === "card" || props.outline ? (
       <RowPressable
@@ -2697,11 +2795,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         ) : (
           <View>
             <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{selectableCardContent}</View>
-            {THREAD_LIST_ROW_DIVIDERS &&
-            props.showTrailingDivider !== false &&
-            (!grouped || props.groupEnd) ? (
-              <View className="ml-5 h-px bg-border-subtle" />
-            ) : null}
+            {showSideChats ? null : divider}
           </View>
         )}
       </RowPressable>
@@ -2862,11 +2956,27 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       </RowPressable>
     );
 
+  const withSideChats = (row: ReactNode) =>
+    !showSideChats ? (
+      row
+    ) : (
+      <View>
+        {row}
+        <SideChatList
+          parent={thread}
+          chats={sideChats}
+          openThreadKey={props.openThreadKey ?? null}
+          sidebar={sidebarPane}
+          onSelect={onSelectThread}
+        />
+        {divider}
+      </View>
+    );
   if (props.preview || selectionMode || !canUseMenu)
-    return (
+    return withSideChats(
       <View style={swipeContainerStyle}>
         {rowContent(() => {}, selectionMode ? undefined : rowAccessibility())}
-      </View>
+      </View>,
     );
 
   const withMenu = (close: () => void, swipe?: ThreadSwipeAccessibility) => {
@@ -2887,7 +2997,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       </Menu>
     );
   };
-  return (
+  return withSideChats(
     <View collapsable={false} onTouchStart={refreshSnoozeMinute}>
       {customSnoozeOpen && (
         <CustomSnoozeSheet onClose={() => setCustomSnoozeOpen(false)} onSnooze={handleSnooze} />
@@ -2920,7 +3030,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           {withMenu}
         </ThreadSwipeable>
       )}
-    </View>
+    </View>,
   );
 }, rowPropsEqual);
 
