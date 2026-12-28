@@ -277,6 +277,7 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     (left.failedAttemptIds ?? []).join("\n") === (right.failedAttemptIds ?? []).join("\n") &&
     left.passed === right.passed &&
     left.passedChecks.join("\n") === right.passedChecks.join("\n") &&
+    left.owedWorkflow === right.owedWorkflow &&
     (left.owedChecks ?? []).join("\n") === (right.owedChecks ?? []).join("\n") &&
     (left.awaitingApproval ?? []).join("\n") === (right.awaitingApproval ?? []).join("\n") &&
     left.remarksThrough === right.remarksThrough &&

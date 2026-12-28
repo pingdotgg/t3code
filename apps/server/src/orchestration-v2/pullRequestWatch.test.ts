@@ -8,6 +8,7 @@ import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
   evaluatePullRequestWatch as evaluate,
   pullRequestWatchMessage,
+  pullRequestWatchWillWake,
 } from "./pullRequestWatch.ts";
 
 // These cases read the head once or at one moment, so the no-checks notice never comes due.
@@ -695,6 +696,43 @@ describe("evaluatePullRequestWatch", () => {
     },
   );
 
+  it("holds the agent across incomplete workflow reads and wakes once on completion", () => {
+    // GitHub lists an unfinished workflow by run URL until its jobs appear. A
+    // manually dispatched run can finish without ever adding a job to the PR.
+    const gate = { ...check("test", "success"), required: true };
+    const workflow = { ...check("Release", "pending"), url: run(42) };
+    const queued = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [gate, workflow] }),
+      noRemarks,
+    );
+    const onlyGate = detail({ checks: [gate] });
+    const partial = detail({
+      checks: [gate, { ...check("Workflow status", "pending"), placeholder: true }],
+    });
+    const incomplete = evaluatePullRequestWatch(queued.next, partial, noRemarks);
+    assert.isTrue(
+      pullRequestWatchWillWake({ source: "agent", snapshot: null, watch: incomplete.next }),
+    );
+    assert.isFalse(evaluatePullRequestWatch(watch(), partial, noRemarks).next.checksPending);
+    assert.deepEqual(incomplete.changes, []);
+    const finished = evaluatePullRequestWatch(incomplete.next, onlyGate, noRemarks);
+    assert.deepEqual(finished.changes, [{ kind: "checks-passed", count: 1, required: false }]);
+    assert.deepEqual(evaluatePullRequestWatch(finished.next, onlyGate, noRemarks).changes, []);
+
+    for (const name of [run(42), "@workflow:pending"]) {
+      const namedLikeRun = evaluatePullRequestWatch(
+        watch(),
+        detail({ checks: [gate, { ...check(name, "pending"), url: null }] }),
+        noRemarks,
+      );
+      assert.deepEqual(
+        evaluatePullRequestWatch(namedLikeRun.next, onlyGate, noRemarks).changes,
+        [],
+      );
+    }
+  });
+
   // regression: #23712 required checks woke the agent early and the rest finishing never did
   it("wakes again when the other checks finish after the required ones passed", () => {
     const required = (name: string, status: PullRequestCheck["status"]) => ({
@@ -723,37 +761,13 @@ describe("evaluatePullRequestWatch", () => {
     const botDone = detail({ checks: [...done.checks, check("bot", "success")] });
     assert.deepEqual(evaluatePullRequestWatch(churn.next, botDone, noRemarks).changes, []);
 
-    // GitHub lists an unfinished workflow by run URL until its jobs appear. A
-    // manually dispatched run can finish without ever adding a job to the PR.
-    const gate = required("test", "success");
-    const workflow = { ...check("Release", "pending"), url: run(42) };
-    const queued = evaluatePullRequestWatch(
-      watch(),
-      detail({ checks: [gate, workflow] }),
+    // Existing watches store raw check names, including leading @ signs.
+    const legacy = evaluatePullRequestWatch(
+      { ...first.next, owedChecks: ["@ci"] },
+      detail({ checks: [required("test", "success"), check("@ci", "success")] }),
       noRemarks,
     );
-    const onlyGate = detail({ checks: [gate] });
-    const incomplete = evaluatePullRequestWatch(
-      queued.next,
-      detail({ checks: [gate, { ...check("Workflow status", "pending"), placeholder: true }] }),
-      noRemarks,
-    );
-    assert.deepEqual(incomplete.changes, []);
-    const finished = evaluatePullRequestWatch(incomplete.next, onlyGate, noRemarks);
-    assert.deepEqual(finished.changes, [{ kind: "checks-passed", count: 1, required: false }]);
-    assert.deepEqual(evaluatePullRequestWatch(finished.next, onlyGate, noRemarks).changes, []);
-
-    for (const name of [run(42), "@workflow:pending"]) {
-      const namedLikeRun = evaluatePullRequestWatch(
-        watch(),
-        detail({ checks: [gate, { ...check(name, "pending"), url: null }] }),
-        noRemarks,
-      );
-      assert.deepEqual(
-        evaluatePullRequestWatch(namedLikeRun.next, onlyGate, noRemarks).changes,
-        [],
-      );
-    }
+    assert.deepEqual(legacy.changes, [{ kind: "checks-passed", count: 2, required: false }]);
 
     // A pending check that turns required on the next read still finishes with one wake.
     const promoted = detail({

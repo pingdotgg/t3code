@@ -93,9 +93,6 @@ function orderedFailures(
 
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
-// One wake covers all runs. Escape the reserved prefix in ordinary check names.
-const pendingWorkflow = "@workflow:pending";
-const owedName = (name: string) => (name.startsWith("@") ? `@${name}` : name);
 const isRunJob = (check: PullRequestCheck) => /\/actions\/runs\/\d+\/job/.test(check.url ?? "");
 // A fork approval holds a whole run. An environment holds one job, and a run can have several.
 // Older versions saved the bare run URL for both.
@@ -263,7 +260,8 @@ export function evaluatePullRequestWatch(
   let passed = headMoved ? false : watch.passed;
   let passedChecks = headMoved ? [] : watch.passedChecks;
   let owedChecks = headMoved ? [] : (watch.owedChecks ?? []);
-  const owedBefore = owedChecks;
+  let owedWorkflow = !headMoved && watch.owedWorkflow === true;
+  const owedBefore = owedWorkflow || owedChecks.length > 0;
   let awaitingApproval = headMoved ? [] : (watch.awaitingApproval ?? []);
   // A watch with no answer (saved before the field, or since a push) waits only while the clock
   // below runs.
@@ -281,10 +279,10 @@ export function evaluatePullRequestWatch(
   let toldFailed = false;
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
-    // An unfinished baseline read keeps the seed below for the next one.
+    // An incomplete read cannot clear a running check on the same head.
     checksPending =
       checks.some((check) => check.status === "pending") ||
-      (checksBaseline && unread && watch.checksPending === true);
+      (!headMoved && unread && watch.checksPending === true);
     // The baseline hides failures from before the watch, but CI running at the start can fail
     // before the first read.
     toldFailed = newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true);
@@ -360,13 +358,12 @@ export function evaluatePullRequestWatch(
     const gateGrew = gateNames.some((name) => !told.includes(name));
     // Other checks still pending when required ones passed are owed one wake when all settle.
     // Only those are owed, so later advisory churn never wakes. One turned required is gate news.
+    if (gateFailed || told.length === 0) owedWorkflow = false;
     const owed =
       !gateFailed && told.length > 0
-        ? owedChecks.filter(
-            (key) =>
-              key === pendingWorkflow ||
-              checks.some((check) => check.required !== true && key === owedName(check.name)),
-          )
+        ? checks
+            .filter((check) => check.required !== true && owedChecks.includes(check.name))
+            .map((check) => check.name)
         : [];
     const settled =
       failed.length === 0 &&
@@ -386,17 +383,21 @@ export function evaluatePullRequestWatch(
       }
       owedChecks =
         required.length > 0
-          ? unfinished
-              .filter((check) => check.required !== true)
-              // GitHub removes a pending workflow from the rollup when it finishes
-              // or its jobs appear. Keep the wake even if no job shares its name.
-              .map((check) =>
-                check.status === "pending" && !isRunJob(check) && workflowRunOf(check.url) !== null
-                  ? pendingWorkflow
-                  : owedName(check.name),
-              )
+          ? unfinished.filter((check) => check.required !== true).map((check) => check.name)
           : [];
-    } else if (settled && owed.length > 0) {
+      // GitHub removes a queued run once jobs appear or it finishes. Its name
+      // need never appear again, unlike an ordinary optional check.
+      owedWorkflow =
+        required.length > 0 &&
+        unfinished.some(
+          (check) =>
+            check.required !== true &&
+            check.status === "pending" &&
+            !isRunJob(check) &&
+            workflowRunOf(check.url) !== null,
+        );
+    } else if (settled && (owedWorkflow || owed.length > 0)) {
+      owedWorkflow = false;
       changes.push({ kind: "checks-passed", count: checks.length, required: false });
       owedChecks = [];
     } else if (gateFailed) {
@@ -410,9 +411,8 @@ export function evaluatePullRequestWatch(
         awaitingApproval.length > 0 ||
         checks.some((check) => check.status === "pending" || check.status === "action-required");
       if (running) {
-        if (owedBefore.length > 0 || rerun || newlyFailed.length > 0)
-          owedChecks = failedChecks.map(owedName);
-      } else if (owedBefore.length > 0 || rerun || (toldFailed && failed.length < checks.length)) {
+        if (owedBefore || rerun || newlyFailed.length > 0) owedChecks = failedChecks;
+      } else if (owedBefore || rerun || (toldFailed && failed.length < checks.length)) {
         changes.push({
           kind: "checks-finished",
           passed: checks.filter((check) => check.status === "success").length,
@@ -538,6 +538,7 @@ export function evaluatePullRequestWatch(
       passed,
       passedChecks,
       owedChecks,
+      ...(owedWorkflow && { owedWorkflow: true as const }),
       awaitingApproval,
       remarksThrough,
       remarkIds,
@@ -577,7 +578,7 @@ export function pullRequestWatchWillWake(
   if (!pullRequestWatchChecksRunning(watch) || (watch.awaitingApproval ?? []).length > 0) {
     return false;
   }
-  const owed = (watch.owedChecks ?? []).length > 0;
+  const owed = watch.owedWorkflow === true || (watch.owedChecks ?? []).length > 0;
   const failed = watch.failedChecks.length > 0;
   return watch.passed || watch.passedChecks.length > 0 ? owed && !failed : owed || !failed;
 }
