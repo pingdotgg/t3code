@@ -177,9 +177,11 @@ function latestBodies(projection: OrchestrationV2ThreadProjection): DedupedBodyS
 
 function removeVisibleItem(
   rows: OrchestrationV2ThreadProjection["visibleTurnItems"],
-  sourceItemId: OrchestrationV2TurnItem["id"],
+  item: Pick<OrchestrationV2TurnItem, "id" | "threadId">,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
-  const index = rows.findIndex((row) => row.sourceItemId === sourceItemId);
+  const index = rows.findIndex(
+    (row) => row.sourceItemId === item.id && row.sourceThreadId === item.threadId,
+  );
   if (index === -1) return rows;
   return renumberVisibleItems([...rows.slice(0, index), ...rows.slice(index + 1)]);
 }
@@ -298,7 +300,11 @@ function shouldDropMissingPartialTurnItem(
   ) {
     return false;
   }
-  if (projection.visibleTurnItems.some((row) => row.sourceItemId === item.id)) {
+  if (
+    projection.visibleTurnItems.some(
+      (row) => row.sourceItemId === item.id && row.sourceThreadId === item.threadId,
+    )
+  ) {
     return false;
   }
   if (item.runId === null) {
@@ -348,7 +354,7 @@ function upsertVisibleTurnItem(
   let canAppend = true;
   while (index >= 0) {
     const row = rows[index]!;
-    if (row.sourceItemId === item.id) break;
+    if (row.sourceItemId === item.id && row.sourceThreadId === item.threadId) break;
     if (
       row.position !== index ||
       (row.visibility === "local" && row.item.ordinal >= item.ordinal)
@@ -603,7 +609,7 @@ export function applyOrchestrationV2ProjectionEvent(
         ...next,
         visibleTurnItems: shouldShowLocalTurnItem(next, payload)
           ? upsertVisibleTurnItem(visible, payload, partialTimeline, latestLocalTurnOrdinal)
-          : removeVisibleItem(visible.visibleTurnItems, payload.id),
+          : removeVisibleItem(visible.visibleTurnItems, payload),
       };
     }
     case "checkpoint-scope.created":
@@ -717,7 +723,7 @@ function applyTurnItemTextDelta(
     ...next,
     visibleTurnItems: shouldShowLocalTurnItem(next, nextItem)
       ? upsertVisibleTurnItem(next, nextItem, partialTimeline, latestLocalTurnOrdinal)
-      : removeVisibleItem(next.visibleTurnItems, nextItem.id),
+      : removeVisibleItem(next.visibleTurnItems, nextItem),
   };
 }
 
