@@ -29,7 +29,12 @@ const state = vi.hoisted(() => ({
     environmentId: string;
     input: { threadId: string; orderKey?: string; snoozedUntil?: string; reason?: string };
   }[],
-  dialogs: [] as { onConfirm: () => void; onCancel?: () => void; message?: string }[],
+  dialogs: [] as {
+    title: string;
+    onConfirm: () => void;
+    onCancel?: () => void;
+    message?: string;
+  }[],
   alerts: [] as {
     title: string;
     buttons?: { text: string; onPress?: () => void }[];
@@ -63,7 +68,12 @@ vi.mock("expo-haptics", () => ({
 vi.mock("../../components/ui/Dialog", () => ({
   alert: (title: string, _message: string, buttons?: { text: string; onPress?: () => void }[]) =>
     state.alerts.push({ title, buttons }),
-  confirm: (dialog: { onConfirm: () => void; onCancel?: () => void }) => state.dialogs.push(dialog),
+  confirm: (dialog: {
+    title: string;
+    onConfirm: () => void;
+    onCancel?: () => void;
+    message?: string;
+  }) => state.dialogs.push(dialog),
 }));
 vi.mock("../archive/useArchivedThreadSnapshots", () => ({
   refreshArchivedThreadsForEnvironment: (environmentId: string) => {
@@ -535,6 +545,16 @@ describe("thread archive guard", () => {
     ]);
   });
 
+  it("treats initial terminal metadata as a clean cold start", async () => {
+    state.terminalMetadataResult = AsyncResult.initial();
+
+    expect(await useThreadListActions().archiveThread(makeThread())).toBe(true);
+    expect(state.dialogs).toHaveLength(0);
+    expect(state.requests).toEqual([
+      expect.objectContaining({ action: "archive", input: { threadId: "thread" } }),
+    ]);
+  });
+
   it("asks without claiming terminal processes will stop when metadata is unavailable", async () => {
     state.terminalMetadataResult = AsyncResult.failure(Cause.fail(new Error("unavailable")));
 
@@ -585,6 +605,32 @@ describe("thread archive guard", () => {
 });
 
 describe("bulk thread actions", () => {
+  it("keeps one archive confirmation for duplicate calls and aggregates post-confirmation failures", async () => {
+    const actions = useThreadListActions();
+    const first = makeThread({ id: ThreadId.make("first"), title: "First" });
+    const second = makeThread({
+      id: ThreadId.make("second"),
+      environmentId: otherEnvironmentId,
+      title: "Second",
+    });
+    state.scopes.get(otherEnvironmentId)!.add(AuthOrchestrationOperateScope);
+
+    const pending = actions.archiveThreads([first, second]);
+    expect(state.dialogs).toHaveLength(1);
+    expect(state.dialogs[0]?.title).toBe("Archive 2 selected threads?");
+    expect(await actions.archiveThreads([first, second])).toBe(0);
+    expect(state.alerts).toHaveLength(0);
+
+    state.scopes.get(otherEnvironmentId)!.clear();
+    state.dialogs[0]!.onConfirm();
+
+    expect(await pending).toBe(1);
+    expect(state.requests).toEqual([
+      expect.objectContaining({ action: "archive", input: { threadId: first.id } }),
+    ]);
+    expect(state.alerts).toHaveLength(1);
+  });
+
   it("settles multiple threads with one bulk undo notice and only undoes still-current threads", async () => {
     const actions = useThreadListActions();
     const first = makeThread({

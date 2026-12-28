@@ -13,6 +13,7 @@ import {
   resetOutput,
   type TerminalOutputState,
 } from "./terminalOutput.ts";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
 
 export {
   INITIAL_TERMINAL_OUTPUT_CURSOR,
@@ -219,7 +220,7 @@ export function combineTerminalSessionState(
 }
 
 /** Turns a terminal metadata snapshot into the sessions belonging to one thread. */
-export function knownTerminalSessionsFromMetadata(
+function knownTerminalSessionsFromMetadata(
   metadata: ReadonlyArray<TerminalSummary> | null,
   environmentId: EnvironmentId,
   threadId: ThreadId,
@@ -238,6 +239,18 @@ export function knownTerminalSessionsFromMetadata(
     .sort((left, right) =>
       left.target.terminalId.localeCompare(right.target.terminalId, undefined, { numeric: true }),
     );
+}
+
+/** Reads terminal metadata for archive confirmation without warning on a cold-start snapshot. */
+export function knownTerminalSessionsFromMetadataResult(
+  metadata: AsyncResult.AsyncResult<ReadonlyArray<TerminalSummary>, unknown>,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): ReadonlyArray<KnownTerminalSession> | null {
+  if (metadata._tag === "Initial") return [];
+  return metadata._tag === "Success"
+    ? knownTerminalSessionsFromMetadata(metadata.value, environmentId, threadId)
+    : null;
 }
 
 export function applyTerminalAttachStreamEvent(

@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -13,6 +15,7 @@ import {
   combineTerminalSessionState,
   EMPTY_TERMINAL_BUFFER_STATE,
   INITIAL_TERMINAL_OUTPUT_CURSOR,
+  knownTerminalSessionsFromMetadataResult,
   nextTerminalAttachSeedState,
   readTerminalOutputUpdate,
   resolveThreadArchiveConfirmation,
@@ -54,6 +57,23 @@ const knownSession = (hasRunningSubprocess: boolean) => ({
 });
 
 describe("terminal session reducers", () => {
+  it("treats initial metadata as a clean cold start and failures as unavailable", () => {
+    expect(
+      knownTerminalSessionsFromMetadataResult(
+        AsyncResult.initial(),
+        TARGET.environmentId,
+        TARGET.threadId,
+      ),
+    ).toEqual([]);
+    expect(
+      knownTerminalSessionsFromMetadataResult(
+        AsyncResult.failure(Cause.fail(new Error("unavailable"))),
+        TARGET.environmentId,
+        TARGET.threadId,
+      ),
+    ).toBeNull();
+  });
+
   it("requires terminal-aware archive confirmation for running or unavailable sessions", () => {
     expect(
       resolveThreadArchiveConfirmation({
