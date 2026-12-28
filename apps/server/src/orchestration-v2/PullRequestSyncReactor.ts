@@ -83,9 +83,17 @@ const PUSH_COMMAND = new RegExp(
   "u",
 );
 
+const WINDOWS_PATH = String.raw`(?:"[^"]*[\\/]|'[^']*[\\/]|[^\s"']*[\\/])?`;
 // Codex runs each command as `/bin/zsh -lc <script>`, quoting the script in pieces such as
-// `"a "'`b`'" c"`.
-const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+(?=["'])([\s\S]*)$/u;
+// `"a "'`b`'" c"`. On Windows it runs `"C:\...\pwsh.exe" -Command <script>` or `cmd.exe /c <script>`.
+const SHELL_WRAPPER = new RegExp(
+  `^\\s*(?:${[
+    String.raw`(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+`,
+    String.raw`${WINDOWS_PATH}(?:powershell|pwsh)(?:\.exe)?["']?(?:\s+-\w+(?:\s+[^\s"'-]\S*)?)*?\s+-c(?:ommand)?\s+`,
+    String.raw`${WINDOWS_PATH}cmd(?:\.exe)?["']?(?:\s+\/[a-z])*?\s+\/c\s*`,
+  ].join("|")})(?=["'])([\\s\\S]*)$`,
+  "iu",
+);
 const SHELL_WORD_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])|(\S)/gu;
 const HEREDOC_OPENER = /<<-?[ \t]*(['"]?)(\w+)\1/uy;
 const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u;
@@ -95,7 +103,7 @@ const LISTS_CHANGE_REQUESTS =
   /\b(?:gh\s+(?:pr\s+(?:list|status)|search\s+prs|api)|glab\s+(?:mr\s+list|api))\b/u;
 const URL_LINE = /^[ \t]*(https?:\/\/\S+)[ \t]*$/gmu;
 
-/** The script a shell input runs, unwrapped from Codex's `sh -lc`. */
+/** The script a shell input runs, unwrapped from the shell Codex starts for it. */
 function shellScript(input: string): string {
   const [, wrapped] = SHELL_WRAPPER.exec(input) ?? [];
   return wrapped === undefined
@@ -993,7 +1001,10 @@ export const make = Effect.gen(function* () {
   const refreshEditedChangeRequests = (threadId: ThreadId) =>
     engine.getThreadShell(threadId).pipe(
       Effect.flatMap((thread) =>
-        thread === null ? Effect.void : pullRequests.refreshAfterTurn(thread.projectId),
+        thread === null
+          ? Effect.void
+          : // Open clients re-read at turn end; only the agent reads again before that.
+            pullRequests.refreshAfterTurn(thread.projectId, { notifyReaders: false }),
       ),
       Effect.catchCause(
         logSkipped("pull request refresh after an edit command skipped", { threadId }),

@@ -1043,9 +1043,19 @@ describe("PullRequestSyncReactor", () => {
           // A repeated settlement of the same command.
           edit,
           commandRan(MERGING_THREAD, `out="$(gh pr comment 7 --body done)"`, "", "comment"),
+          commandRan(
+            MERGING_THREAD,
+            String.raw`"C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile -Command 'gh pr edit 7 --title x'`,
+            "",
+            "pwsh",
+          ),
+          commandRan(MERGING_THREAD, 'cmd.exe /c "gh pr edit 7 --title x"', "", "cmd"),
         ]);
 
-        assert.deepStrictEqual(yield* Ref.get(refreshed), [PROJECT_ID, PROJECT_ID]);
+        assert.deepStrictEqual(
+          yield* Ref.get(refreshed),
+          Array.from({ length: 4 }, () => PROJECT_ID),
+        );
       }).pipe(Effect.provide(fixture.layer));
     }),
   );

@@ -278,6 +278,8 @@ export class PullRequestService extends Context.Service<
       projectId: ProjectId,
       options?: {
         readonly pushed?: boolean;
+        /** False drops the cached reads without making open clients read again. */
+        readonly notifyReaders?: boolean;
       },
     ) => Effect.Effect<void>;
     /** Project and remote lookups inside `effect` read once per filter, e.g. across one sync sweep. */
@@ -4907,6 +4909,7 @@ const make = Effect.gen(function* () {
     projectId: ProjectId,
     options?: {
       readonly pushed?: boolean;
+      readonly notifyReaders?: boolean;
       readonly knownRepository?: PullRequestRefreshRepository & {
         readonly canonicalKey?: string | null;
       };
@@ -4997,6 +5000,7 @@ const make = Effect.gen(function* () {
         yield* readCache.invalidate(repoScope);
       }
     }
+    if (options?.notifyReaders === false) return;
     // Without confirmed workspace membership, or after a push that can touch any repository, emit
     // an unscoped refresh so every affected reader sees the new epoch without workspace discovery.
     const scope: PullRequestRefreshScope | undefined =
