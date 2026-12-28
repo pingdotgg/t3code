@@ -5,6 +5,7 @@ import {
   makeAppNoteRecord,
   makeParkedAppNotes,
   offerAppNotes,
+  type AppNoteRecord,
 } from "./appNotes.ts";
 
 const noted = (inboxID: string) => {
@@ -15,7 +16,7 @@ const noted = (inboxID: string) => {
 };
 
 it("drops the oldest parked record and leaves a loaded thread's record alone", () => {
-  const parked = makeParkedAppNotes<number>();
+  const parked = makeParkedAppNotes<AppNoteRecord<number>>();
   const stream = {};
   parked.park("loaded", noted("msg_loaded"), stream);
   const loaded = parked.take("loaded", stream);

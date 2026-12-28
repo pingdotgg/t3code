@@ -121,7 +121,7 @@ import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts"
 import {
   acceptAppNotes,
   appNotesText,
-  dropUnsettledAppNotes,
+  dropUnqueuedAppNotes,
   forgetAppNotes,
   makeAppNoteRecord,
   makeParkedAppNotes,
@@ -951,7 +951,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const latestLoads = new Map<string, DateTime.Utc>();
   /** Approvals of left-behind children that have had their decline note, so a repeat sends none. */
   const declineNotes = new Set<string>();
-  const parkedAppNotes = makeParkedAppNotes<DateTime.Utc>();
+  const parkedAppNotes = makeParkedAppNotes<AppNoteRecord<DateTime.Utc>>();
   const mcpServerNameFor = (threadId: string) =>
     t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
   const userMcpPrefixFor = (threadId: string) =>
@@ -5783,8 +5783,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     /**
-     * Gives a thread being loaded again its record. One no stream watched lost its unsettled
-     * prompts, and is forgotten by the returned check if a compaction followed its first note.
+     * Gives a thread being loaded again its record. One no stream watched is settled by the
+     * returned check: it keeps the notes of prompts still in the inbox, and nothing if a compaction
+     * followed its first note.
      */
     const restoreAppNotes = (state: ThreadState) => {
       const parked = parkedAppNotes.take(state.sessionId, appNoteStream);
@@ -5792,27 +5793,32 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const { record } = parked;
       state.appNotes = record;
       if (parked.watched) return undefined;
-      dropUnsettledAppNotes(record);
+      const sessionID = Session.ID.make(state.sessionId);
       const { since } = record;
-      if (record.delivered.size === 0) return undefined;
-      if (since === undefined) return Effect.sync(() => forgetAppNotes(record));
-      return client.message
-        .list({
-          sessionID: Session.ID.make(state.sessionId),
-          type: "compaction",
-          order: "desc",
-          limit: 1,
-        })
-        .pipe(
-          Effect.map((page) =>
-            page.data.every((message) => DateTime.isLessThan(message.time.created, since)),
-          ),
-          Effect.timeout(INVENTORY_TIMEOUT),
-          Effect.orElseSucceed(() => false),
-          Effect.map((intact) => {
-            if (!intact) forgetAppNotes(record);
-          }),
-        );
+      const queued =
+        record.prompts.size === 0
+          ? Effect.succeed<ReadonlyArray<string>>([])
+          : client.session.inbox.list({ sessionID }).pipe(
+              Effect.map((inbox) => inbox.map((item) => item.id)),
+              Effect.timeout(INVENTORY_TIMEOUT),
+              Effect.orElseSucceed(() => []),
+            );
+      const compacted =
+        since === undefined
+          ? Effect.succeed(true)
+          : client.message.list({ sessionID, type: "compaction", order: "desc", limit: 1 }).pipe(
+              Effect.map((page) =>
+                page.data.some((message) => !DateTime.isLessThan(message.time.created, since)),
+              ),
+              Effect.timeout(INVENTORY_TIMEOUT),
+              Effect.orElseSucceed(() => true),
+            );
+      return Effect.all([queued, compacted], { concurrency: "unbounded" }).pipe(
+        Effect.map(([queued, compacted]) => {
+          dropUnqueuedAppNotes(record, new Set(queued));
+          if (compacted) forgetAppNotes(record);
+        }),
+      );
     };
 
     const withAppNotes = (notes: AppNotes, text: string) =>

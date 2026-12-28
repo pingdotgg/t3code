@@ -450,6 +450,7 @@ const openHarness = Effect.fn("openHarness")(function* (
   const push = (...events: ReadonlyArray<unknown>) =>
     Effect.forEach(events, (e) => Effect.promise(() => nativeEvents.push(e)), { discard: true });
   return {
+    adapter,
     harness,
     thread: thread!,
     session: harness.session,
@@ -2948,6 +2949,60 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       assert.deepEqual(
         { agent: steer?.agent, variant: steer?.variant, system: steer?.system },
         { agent: start?.agent, variant: start?.variant, system: start?.system },
+      );
+    }),
+  );
+
+  // regression: #67355
+  it.effect("sends an MCP app note again after a closed session only if history moved on", () =>
+    Effect.gen(function* () {
+      const prompts: Array<{ messageID?: string; parts?: ReadonlyArray<{ text?: string }> }> = [];
+      let newest = "msg-reply";
+      const sessionScope = yield* Scope.make();
+      const first = yield* openHarness({
+        suffix: "notes-reopen",
+        session: {
+          promptAsync: async (input: (typeof prompts)[number]) => (prompts.push(input), ok(true)),
+          messages: async () => ok([nAsst(newest, [])]),
+        },
+      }).pipe(Effect.provideService(Scope.Scope, sessionScope));
+      const appContext = [{ key: "mcp_app_item-1", text: "The user picked BLUE" }];
+      const turn = yield* first.thread.startTurn("one", { appContext });
+      const prompt = prompts[0]!.messageID!;
+      yield* first.push(
+        ev.user(prompt),
+        ev.status("busy"),
+        ev.asst("msg-reply", "root", prompt, 2),
+      );
+      yield* first.push(ev.status("idle"));
+      yield* turn.awaitTerminal();
+      const existingProviderThread = first.thread.currentProviderThread();
+      yield* Scope.close(sessionScope, Exit.void);
+
+      const reopen = Effect.fnUntraced(function* (runOrdinal: number) {
+        const harness = yield* AdapterHarness.open(first.adapter, {
+          threadId: first.threadId,
+          providerSessionId: ProviderSessionId.make(`session-opencode-notes-reopen-${runOrdinal}`),
+          modelSelection: first.modelSelection,
+          runtimePolicy: first.policy,
+          backgroundCompaction: Effect.succeed(false),
+        });
+        const thread = yield* harness.ensureThread({
+          threadId: first.threadId,
+          title: "notes-reopen",
+          modelSelection: first.modelSelection,
+          runtimePolicy: first.policy,
+          existingProviderThread,
+        });
+        yield* thread.startTurn("again", { appContext, runOrdinal });
+      }, Effect.scoped);
+      yield* reopen(2);
+      // Another client's turn, or a compaction, while no session was open.
+      newest = "msg-elsewhere";
+      yield* reopen(3);
+      assert.deepEqual(
+        prompts.map((input) => input.parts?.some((part) => part.text?.includes("picked BLUE"))),
+        [true, false, true],
       );
     }),
   );

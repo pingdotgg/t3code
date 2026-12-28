@@ -99,6 +99,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
   appNotesText,
+  makeParkedAppNotes,
   recordAppNotes,
   unseenAppNotes,
   type AppNotes,
@@ -597,7 +598,9 @@ interface OpenCodeThreadState {
   permission: PermissionRuleset;
   /** Parent rules last written into this child's `permission`; empty for root sessions. */
   inheritedPermission: PermissionRuleset;
-  readonly deliveredAppNotes: DeliveredAppNotes;
+  deliveredAppNotes: DeliveredAppNotes;
+  /** The newest message the event stream has shown for this session. */
+  newestMessageId: string | undefined;
 }
 
 interface OpenCodeRequestOwner {
@@ -1278,6 +1281,11 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const messageIdClock = yield* Ref.make({ epochMillis: -1, counter: 0 });
+  /** What closed sessions were told, with the newest message each had then. */
+  const parkedAppNotes = makeParkedAppNotes<{
+    readonly delivered: DeliveredAppNotes;
+    readonly newestMessageId: string | undefined;
+  }>();
 
   // The user's skill switches ride along, or a turn would drop them. Subagents
   // get their root thread's.
@@ -1431,6 +1439,19 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>();
         let nativeStreamFailure: OrchestrationV2ProviderFailure | null = null;
         const threads = new Map<string, OpenCodeThreadState>();
+        const appNoteStream = {};
+        yield* Scope.addFinalizer(
+          scope,
+          Effect.sync(() => {
+            for (const state of threads.values()) {
+              parkedAppNotes.park(
+                state.nativeSessionId,
+                { delivered: state.deliveredAppNotes, newestMessageId: state.newestMessageId },
+                appNoteStream,
+              );
+            }
+          }),
+        );
         const variantCache: OpenCodeRuntime.OpenCodeVariantCache = new Map();
         // OpenCode reads its config once per server; undefined until read.
         let compactionConfig: { readonly value: OpenCodeCompactionConfig | undefined } | undefined;
@@ -2088,6 +2109,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               permission: childPermission,
               inheritedPermission: parentRules,
               deliveredAppNotes: new Map(),
+              newestMessageId: undefined,
             });
             yield* emitProviderEvent({
               type: "app_thread.created",
@@ -3196,6 +3218,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           const state = threads.get(event.properties.sessionID);
           if (state === undefined) return;
           const message = event.properties.info;
+          if (!state.messageRoles.has(message.id)) state.newestMessageId = message.id;
           state.messageRoles.set(message.id, message.role);
           if (message.role === "assistant") {
             const usage = state.activeTurn?.usage;
@@ -3944,6 +3967,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             permission: nativeSession.permission ?? [],
             inheritedPermission: parentSubagent?.parentState.permission ?? [],
             deliveredAppNotes: new Map(),
+            newestMessageId: undefined,
           };
           threads.set(nativeSession.id, state);
           return state;
@@ -4943,9 +4967,37 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 status: "idle" as const,
                 updatedAt: dateTimeFromEpoch(nativeSession.time.updated, resumedAt),
               };
+              const loaded = threads.has(sessionId);
               const state = registerThread(nativeSession, providerThread, null);
+              const parked = loaded ? undefined : parkedAppNotes.take(sessionId, appNoteStream);
+              // No stream watched the session while it was closed, so the record holds only if
+              // nothing was added to it since: a compaction, like any other turn, adds a message.
+              // Read beside the rest of the load rather than ahead of it.
+              const unchanged =
+                parked?.record.newestMessageId === undefined
+                  ? undefined
+                  : yield* sdkCall("session.messages", { sessionID: sessionId, limit: 1 }, () =>
+                      client.session.messages({ sessionID: sessionId, limit: 1 }),
+                    ).pipe(
+                      Effect.map(
+                        (response) =>
+                          unwrapData("session.messages", response).at(-1)?.info.id ===
+                          parked.record.newestMessageId,
+                      ),
+                      Effect.timeout("5 seconds"),
+                      Effect.orElseSucceed(() => false),
+                      Effect.forkIn(scope, { startImmediately: true }),
+                    );
               if (threadInput.runtimePolicy !== undefined) {
                 yield* applyPermissionRules(state, threadInput.runtimePolicy);
+              }
+              if (
+                parked !== undefined &&
+                unchanged !== undefined &&
+                (yield* Fiber.join(unchanged))
+              ) {
+                state.deliveredAppNotes = parked.record.delivered;
+                state.newestMessageId ??= parked.record.newestMessageId;
               }
               return providerThread;
             },

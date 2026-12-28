@@ -2319,6 +2319,88 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  // regression: #67355
+  it.effect.each([
+    ["keeps the note of a prompt still queued", true, false],
+    ["sends again the note of a prompt gone from the inbox", false, true],
+  ] as const)("%s when its session closed before OpenCode read it", ([, queued, resent]) =>
+    Effect.gen(function* () {
+      const prompts: Array<unknown> = [];
+      const promptId = turnNativeId(1, yield* DateTime.now);
+      const load = [
+        ...opening,
+        ...reqData("session.get", { sessionID: SESSION }, sessionInfo({ permissions: t3Rules })),
+      ];
+      const adapter = yield* openCode2ReplayAdapter(
+        [
+          ...load,
+          ...openRequests(),
+          ...activeSeq(),
+          ...instructionsPut(SESSION),
+          ...promptSeq("<any>", "<any>"),
+          execStart(),
+          ...interruptSeq(),
+          execInt(),
+          ...load,
+          // The checks start beside the load's own requests.
+          ...reqData(
+            "session.inbox.list",
+            { sessionID: SESSION },
+            queued
+              ? [
+                  {
+                    id: promptId,
+                    sessionID: SESSION,
+                    time: { created: 2 },
+                    type: "user",
+                    payload: { text: "Order it" },
+                    delivery: "steer",
+                  },
+                ]
+              : [],
+          ),
+          ...msgList([], { type: "compaction" }),
+          ...openRequests(),
+          ...activeSeq(),
+          ...instructionsPut(SESSION),
+          ...promptSeq("<any>", "<any>"),
+        ],
+        { onPrompt: (input) => prompts.push(input) },
+      );
+      const appContext = [{ key: "mcp_app_item-1", text: "The user picked BLUE" }];
+      const existingProviderThread = baseProviderThread(yield* DateTime.now);
+      for (const runOrdinal of [1, 2]) {
+        yield* Effect.gen(function* () {
+          const harness = yield* AdapterHarness.open(adapter, {
+            threadId,
+            providerSessionId,
+            modelSelection: bigPickle,
+            runtimePolicy: policy(),
+          });
+          const thread = yield* harness.ensureThread({
+            threadId,
+            title: TITLE,
+            modelSelection: bigPickle,
+            runtimePolicy: policy(),
+            existingProviderThread,
+          });
+          const turn = yield* thread.startTurn("Order it", {
+            appContext,
+            runOrdinal,
+            attemptId: RunAttemptId.make(`attempt:${threadId}:${runOrdinal}`),
+          });
+          if (runOrdinal === 2) return;
+          yield* turn.interrupt();
+          assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        }).pipe(Effect.scoped);
+      }
+      assert.deepEqual(
+        prompts.map((prompt) => JSON.stringify(prompt).includes("picked BLUE")),
+        [true, resent],
+      );
+    }),
+  );
+
   it.effect("sends a prompt under a new ID when a restored database repeats its attempt", () =>
     Effect.gen(function* () {
       const prompts: Array<{ readonly id?: unknown }> = [];

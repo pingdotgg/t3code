@@ -72,12 +72,19 @@ export const settleAppNotes = <Time>(
   else dropAppNotes(record, prompt.notes);
 };
 
-/** After a gap in the event stream: a prompt it left unsettled may have been dropped in it. */
-export const dropUnsettledAppNotes = <Time>(record: AppNoteRecord<Time>) => {
-  for (const prompt of record.prompts.values()) {
+/**
+ * After a gap in the event stream. A prompt still in the inbox will deliver its notes; one that
+ * left it unseen may have been dropped.
+ */
+export const dropUnqueuedAppNotes = <Time>(
+  record: AppNoteRecord<Time>,
+  queued: ReadonlySet<string>,
+) => {
+  for (const [inboxID, prompt] of record.prompts) {
+    if (queued.has(inboxID)) continue;
+    record.prompts.delete(inboxID);
     if (prompt.recorded) dropAppNotes(record, prompt.notes);
   }
-  record.prompts.clear();
 };
 
 const MAX_PARKED_APP_NOTE_RECORDS = 128;
@@ -87,14 +94,11 @@ const MAX_PARKED_APP_NOTE_RECORDS = 128;
  * are still in OpenCode's history. `stream` is the event stream that watched a record until it was
  * parked; one taken under another stream may have missed a compaction.
  */
-export const makeParkedAppNotes = <Time>() => {
-  const parked = new Map<
-    string,
-    { readonly record: AppNoteRecord<Time>; readonly stream: object }
-  >();
+export const makeParkedAppNotes = <Record extends { readonly delivered: DeliveredAppNotes }>() => {
+  const parked = new Map<string, { readonly record: Record; readonly stream: object }>();
   return {
-    park: (sessionId: string, record: AppNoteRecord<Time>, stream: object) => {
-      if (record.delivered.size === 0 && record.prompts.size === 0) return;
+    park: (sessionId: string, record: Record, stream: object) => {
+      if (record.delivered.size === 0) return;
       parked.delete(sessionId);
       parked.set(sessionId, { record, stream });
       if (parked.size > MAX_PARKED_APP_NOTE_RECORDS) parked.delete(parked.keys().next().value!);
