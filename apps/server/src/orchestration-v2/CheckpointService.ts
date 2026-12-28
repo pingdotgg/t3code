@@ -1312,10 +1312,45 @@ export const layer: Layer.Layer<
                   Effect.provideService(Digest.Digest, crypto),
                 );
                 // One an earlier failed rewind left is still the only copy of how the folder was.
-                const kept = yield* checkpointStore.hasCheckpointRef({
+                let kept = yield* checkpointStore.hasCheckpointRef({
                   cwd: target.scope.cwd,
                   checkpointRef: preRewindRef,
                 });
+                let migratedLegacyRef: CheckpointRef | undefined;
+                if (!kept) {
+                  const legacyPreRewindRef = yield* scopeRef(target.scope.id, "pre-rewind").pipe(
+                    Effect.provideService(Digest.Digest, crypto),
+                  );
+                  const legacyKept = yield* checkpointStore.hasCheckpointRef({
+                    cwd: target.scope.cwd,
+                    checkpointRef: legacyPreRewindRef,
+                  });
+                  if (legacyKept) {
+                    const origin = yield* checkpointStore
+                      .checkpointOrigin({
+                        cwd: target.scope.cwd,
+                        checkpointRef: legacyPreRewindRef,
+                      })
+                      .pipe(Effect.orElseSucceed(() => "none" as const));
+                    if (origin !== "here") {
+                      return yield* Effect.fail(
+                        "A retained pre-rewind checkpoint could not be verified for this folder.",
+                      );
+                    }
+                    const copied = yield* checkpointStore.copyCheckpointRef({
+                      cwd: target.scope.cwd,
+                      fromCheckpointRef: legacyPreRewindRef,
+                      toCheckpointRef: preRewindRef,
+                    });
+                    if (!copied) {
+                      return yield* Effect.fail(
+                        "A retained pre-rewind checkpoint could not be migrated for recovery.",
+                      );
+                    }
+                    kept = true;
+                    migratedLegacyRef = legacyPreRewindRef;
+                  }
+                }
                 // Next to a kept snapshot, the index may be what the earlier attempt left behind.
                 let putIndexBack: Effect.Effect<void> = Effect.void;
                 let prepared: CheckpointStore.RestoreCheckpointInput["prepared"];
@@ -1353,6 +1388,9 @@ export const layer: Layer.Layer<
                   ...(prepared === undefined ? {} : { prepared }),
                 });
                 if (!restored) return yield* Effect.fail("Checkpoint ref is unavailable.");
+                if (migratedLegacyRef !== undefined) {
+                  preRewindRefs.push({ cwd: folder.cwd, checkpointRef: migratedLegacyRef });
+                }
               }),
             ).pipe(Effect.catch((cause) => Effect.flip(failed(target, cause)))),
           { concurrency: restoreConcurrency, discard: true },
@@ -1521,6 +1559,7 @@ export const layer: Layer.Layer<
           if (
             cleanHead === null &&
             cleanAtStart === null &&
+            !moved &&
             (yield* checkpointStore
               .copyCheckpointRefIfUnchanged({
                 cwd,
@@ -1617,6 +1656,7 @@ export const layer: Layer.Layer<
       // A pull or a commit of what was already there moves the snapshot and lists no file.
       return !start.unknownStart &&
         !summaryFailed &&
+        checkpoint.startRef === undefined &&
         checkpoint.files.length === 0 &&
         (baseline === null || baseline.status === "ready")
         ? Option.none()

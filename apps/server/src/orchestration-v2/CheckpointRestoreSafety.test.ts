@@ -1325,8 +1325,9 @@ it.effect.each([
         assert.isTrue(yield* fs.exists(path.join(second, "new.txt")));
         assert.isTrue(yield* fs.exists(path.join(second, "committed.txt")));
 
-        // Back in the folder the snapshot is from, it still restores unless either could be it.
-        const provable = !twin && (!oldest || recorded);
+        // A legacy snapshot on a branch is ambiguous even in the folder it may have come from.
+        // Only a folder fingerprint or a recorded run makes the original folder provable.
+        const provable = snapshot === "names its folder" || recorded;
         if (!removed) {
           yield* rewindIn(first);
           assert.equal(

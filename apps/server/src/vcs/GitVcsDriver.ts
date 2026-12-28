@@ -839,6 +839,7 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
 );
 
 const HEAD_MOVES_SCAN_LIMIT = 512;
+const LEGACY_REFLOG_BATCH_SIZE = 64;
 const HEAD_MARK_TRAILER = "T3-Head-Moved-At";
 const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d+)$`, "m");
 const FOLDER_TRAILER = "T3-Folder";
@@ -1443,6 +1444,71 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ),
       Effect.orElseSucceed(() => []),
     );
+
+  // Older checkpoints have no folder fingerprint. Read only branch and worktree reflogs, in
+  // bounded batches, so a large repository cannot make one restore check quadratic or exceed the
+  // process output budget before all holders have been considered.
+  const readLegacyReflogHolders = Effect.fnUntraced(function* (
+    cwd: string,
+    head: string,
+    movedAt: string,
+  ) {
+    const refs = yield* execute({
+      operation: "GitVcsDriver.checkpoints.listLegacyReflogRefs",
+      cwd,
+      args: ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/worktree"],
+      maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+      outputMode: "error",
+    });
+    const names = ["HEAD", ...refs.stdout.split("\n").filter((ref) => ref.length > 0)];
+    const holders = new Set<string>();
+    const move = `@{${movedAt}}`;
+    for (let offset = 0; offset < names.length; offset += LEGACY_REFLOG_BATCH_SIZE) {
+      const batch = names.slice(offset, offset + LEGACY_REFLOG_BATCH_SIZE);
+      const result = yield* execute({
+        operation: "GitVcsDriver.checkpoints.readLegacyReflogs",
+        cwd,
+        args: [
+          "-c",
+          "log.showSignature=false",
+          "log",
+          "--walk-reflogs",
+          "--date=unix",
+          "--format=%H %gD",
+          "--stdin",
+        ],
+        stdin: `${batch.join("\n")}\n`,
+        maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+        outputMode: "error",
+      });
+      for (const line of result.stdout.split("\n")) {
+        if (!line.startsWith(`${head} `) || !line.endsWith(move)) continue;
+        holders.add(line.slice(line.indexOf(" ") + 1, -move.length));
+      }
+    }
+    const worktreeHeads = yield* execute({
+      operation: "GitVcsDriver.checkpoints.readLegacyWorktreeReflogs",
+      cwd,
+      args: [
+        "-c",
+        "log.showSignature=false",
+        "log",
+        "--walk-reflogs",
+        "--date=unix",
+        "--format=%H %gD",
+        "--exclude=refs/*",
+        "--all",
+        "--",
+      ],
+      maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+      outputMode: "error",
+    });
+    for (const line of worktreeHeads.stdout.split("\n")) {
+      if (!line.startsWith(`${head} `) || !line.endsWith(move)) continue;
+      holders.add(line.slice(line.indexOf(" ") + 1, -move.length));
+    }
+    return holders;
+  });
 
   // A digest, so that a folder name never ends up in the repository. Of the path as given: a thread
   // keeps naming its folder the same way, and every capture would wait for a resolved one.
@@ -3416,38 +3482,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         // here left its mark in this one. The oldest have no mark, and the commit they sit on can
         // have been checked out anywhere.
         const movedAt = checkpoint.headMovedAt;
-        if (movedAt === undefined) return true;
-        const reflogs = yield* execute({
-          operation: "GitVcsDriver.checkpoints.isCheckpointFromElsewhere",
-          cwd: input.cwd,
-          args: [
-            "-c",
-            "log.showSignature=false",
-            "log",
-            "--walk-reflogs",
-            "--date=unix",
-            "--format=%H %gD",
-            // Branches and every worktree's HEAD.
-            "--exclude=refs/[!h]*",
-            "--all",
-            "--",
-          ],
-          maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
-          outputMode: "error",
-        }).pipe(
-          Effect.map((result) => result.stdout.split("\n")),
-          Effect.orElseSucceed(() => []),
-        );
-        const move = `@{${movedAt}}`;
+        if (movedAt === undefined || checkpoint.head === undefined) return true;
         // Worktrees made at once share the move, so it proves nothing when another one has it too.
         // A second branch with it stands for a removed worktree, whose own reflog is gone.
-        const holders = new Set(
-          reflogs
-            .filter((line) => line.startsWith(`${checkpoint.head} `) && line.endsWith(move))
-            .map((line) => line.slice(line.indexOf(" ") + 1, -move.length)),
+        const holders = yield* readLegacyReflogHolders(input.cwd, checkpoint.head, movedAt).pipe(
+          Effect.orElseSucceed(() => new Set<string>()),
         );
         const branches = [...holders].filter((holder) => holder.startsWith("refs/heads/"));
-        return !holders.has("HEAD") || branches.length > 1 || holders.size > branches.length + 1;
+        // A single branch plus HEAD is indistinguishable from a removed twin's destination. Keep
+        // the safe restore only for detached legacy checkpoints with no competing branch evidence.
+        return !holders.has("HEAD") || branches.length > 0 || holders.size > branches.length + 1;
       },
     ),
 
