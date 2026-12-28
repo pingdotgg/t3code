@@ -22,7 +22,6 @@ import {
   providerDraftProblems,
   type ProviderTextId,
   savedProviderText,
-  withoutProviderDraftText,
   withProviderDraftArguments,
   withProviderDraftText,
 } from "@t3tools/client-runtime/provider-instance-draft";
@@ -33,10 +32,7 @@ import {
 import { providerPageStatus } from "@t3tools/client-runtime/provider-page-text";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { ProviderSecretSetting } from "@t3tools/client-runtime/provider-secret-forms";
-import { groupIconColorLabels } from "@t3tools/client-runtime/thread-group-editor";
-import { ProjectIconColor } from "@t3tools/contracts/project";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -49,16 +45,14 @@ import {
   useState,
 } from "react";
 import { Platform } from "nitro-ui-core";
-import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { environmentSession } from "../../state/server.ts";
+import { ColorRow } from "../../ui/ColorRow.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { useTheme } from "../../ui/theme.ts";
 import { confirm, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import {
   ActionRow,
@@ -80,11 +74,14 @@ import {
   footerOf,
   providerConfigSections,
   ProviderEnvironmentSection,
-  providerSetupSections,
+  providerSignInKeyRow,
 } from "./ProviderFields.tsx";
+import { ProviderModelsRow } from "./ProviderModelsRow.tsx";
 import { showReason } from "./ProblemRow.tsx";
 import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram.tsx";
-import { ProviderAccount } from "./ProvidersScreen.tsx";
+import { ProviderStatusDot } from "./ProviderStatusDot.tsx";
+import { ProviderAccount, ProviderSignInKeySection } from "./ProvidersScreen.tsx";
+import { ProviderUsageAccess } from "./ProviderUsageAccess.tsx";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor.ts";
 
 export function ProviderScreen() {
@@ -226,7 +223,7 @@ function ProviderDetail(props: {
   if (!row) {
     return (
       <ProviderPage>
-        <Note>{m(msg("This provider instance is no longer available on this device."))}</Note>
+        <Note>{m(msg("This provider is no longer available on this device."))}</Note>
       </ProviderPage>
     );
   }
@@ -245,15 +242,8 @@ function ProviderDetail(props: {
     : new Set<ProviderTextId>();
   const changeText = (id: ProviderTextId, text: string) =>
     setDraft((current) => withProviderDraftText(current, instance, id, text));
-  const pickColor = async (color: string) => {
-    const typed = draft.texts.accentColor;
-    if (!(await saveNow(withProviderAccentColor(instance, color)))) return;
-    setDraft((current) =>
-      typed !== undefined && current.texts.accentColor === typed
-        ? withoutProviderDraftText(current, "accentColor")
-        : current,
-    );
-  };
+  const pickColor = (color: string | undefined) =>
+    saveNow(withProviderAccentColor(instance, color ?? ""));
   const saveDraft = async () => {
     dismissKeyboard();
     if (disabled) return;
@@ -299,11 +289,13 @@ function ProviderDetail(props: {
   const savedName = savedProviderText(instance, "displayName");
   const canRemove = !row.isDefault || row.explicitInstance !== undefined;
 
-  const status = providerPageStatus(provider, enablement, m);
+  const status = providerPageStatus(provider, enablement, instance.config, m);
   const restartNotice =
     provider && enablement.enabled && !isProviderUpdateActive(provider)
       ? getProviderRestartNotice(provider)
       : null;
+
+  const signInKey = providerSignInKeyRow({ description, disabled, onOpenSecret: openSecret });
 
   // One array, not components of several sections: the page spaces and scrolls to its own children.
   const sections: ReadonlyArray<ReactNode> = [
@@ -334,6 +326,7 @@ function ProviderDetail(props: {
       )}
     >
       <StatusRow
+        mark={<ProviderStatusDot tone={status.dot} />}
         title={status.text}
         value={description.versionLabel ?? undefined}
         line={status.line ?? undefined}
@@ -375,57 +368,38 @@ function ProviderDetail(props: {
         locked={locked}
       />
     ) : null,
-    <GroupedSection
-      key="accentColor"
-      title={m(msg("Appearance"))}
-      separated
-      problem={
-        problems.has("accentColor")
-          ? m(msg`Enter a color as six hex digits, such as ${{ example: "#2563eb" }}.`)
-          : undefined
-      }
-    >
-      <FieldRow
-        key={`name:${draft.revision}:${savedName}`}
-        label={m(msg("Name"))}
-        placeholder={description.definition?.label ?? m(msg("Instance label"))}
-        defaultValue={draft.texts.displayName ?? savedName}
-        verbatim
-        disabled={textLocked}
-        onChange={(text) => changeText("displayName", text)}
-      />
-      <AccentSwatches
-        key="swatches"
-        value={color}
-        disabled={disabled}
-        onPick={(picked) => void pickColor(picked)}
-      />
-      <FieldRow
-        key={`color:${draft.revision}:${color ?? ""}`}
-        label={m(msg("Hex color"))}
-        placeholder="#2563eb"
-        defaultValue={draft.texts.accentColor ?? color ?? ""}
-        verbatim
-        disabled={textLocked}
-        onChange={(text) => changeText("accentColor", text)}
-      />
-      {color === undefined ? null : (
-        <ActionRow
-          key="clear"
-          icon="xmark"
-          title={m(msg("Clear color"))}
-          disabled={disabled}
-          onPress={() => void pickColor("")}
-        />
-      )}
-    </GroupedSection>,
     !locked && provider && canManageProviderAccount(provider) ? (
       <ProviderAccount
         key="account"
         environmentId={environmentId}
         environmentLabel={environment.label}
         provider={provider}
+        signInKey={signInKey}
       />
+    ) : signInKey === null ? null : (
+      <ProviderSignInKeySection key="account" signInKey={signInKey} />
+    ),
+    <ProviderUsageAccess
+      key="usage-access"
+      instance={instance}
+      disabled={disabled}
+      onApply={(next) => void saveNow(next)}
+    />,
+    provider?.nativeSessions?.canList === true ? (
+      <GroupedSection key="sessions">
+        <GroupedRow
+          icon="bubble.left.and.bubble.right"
+          title={m(msg("Native sessions"))}
+          chevron
+          onPress={() =>
+            navigation.push("ProviderSessions", {
+              environmentId,
+              instanceId,
+              ...(projectIds?.[0] === undefined ? {} : { projectId: projectIds[0] }),
+            })
+          }
+        />
+      </GroupedSection>
     ) : null,
     managedCodex ? null : (
       <ProviderProgramSection
@@ -437,7 +411,6 @@ function ProviderDetail(props: {
         locked={locked}
       />
     ),
-    ...providerSetupSections(m, { description, disabled, onOpenSecret: openSecret }),
     ...(managedCodex
       ? [
           <ProviderProgramSection
@@ -465,7 +438,7 @@ function ProviderDetail(props: {
               footer={
                 (row.driver === "grok" ? provider?.unavailableReason : undefined) ??
                 m(
-                  msg`This instance uses ${{ driver: String(row.driver) }}, which is not available in this build. Its configuration is preserved.`,
+                  msg`This provider uses ${{ driver: String(row.driver) }}, which this version of T3 Code doesn't include. Its settings are kept.`,
                 )
               }
             >
@@ -484,6 +457,12 @@ function ProviderDetail(props: {
               setDraft((current) => withProviderDraftArguments(current, instance, rows)),
             onApply: (next) => void saveNow(next),
           })),
+    <ProviderModelsRow
+      key="models"
+      environment={environment}
+      description={description}
+      providers={providers}
+    />,
     <ProviderEnvironmentSection
       key="environment"
       description={description}
@@ -492,12 +471,31 @@ function ProviderDetail(props: {
         navigation.push("ProviderVariable", { environmentId, instanceId, name: variable })
       }
     />,
+    <GroupedSection key="appearance" title={m(msg("Appearance"))} separated>
+      <FieldRow
+        key={`name:${draft.revision}:${savedName}`}
+        label={m(msg("Name"))}
+        placeholder={description.definition?.label ?? m(msg("Instance label"))}
+        defaultValue={draft.texts.displayName ?? savedName}
+        verbatim
+        disabled={textLocked}
+        onChange={(text) => changeText("displayName", text)}
+      />
+      <ColorRow
+        key="color"
+        label={m(msg("Accent color"))}
+        value={color}
+        canClear
+        disabled={disabled}
+        onPick={pickColor}
+      />
+    </GroupedSection>,
     canRemove ? (
       <GroupedSection key="remove" {...footerOf(description.removalDenial)}>
         <ActionRow
           icon={row.isDefault ? "arrow.uturn.backward" : "trash"}
           destructive
-          title={row.isDefault ? m(msg("Reset to defaults")) : m(msg("Delete provider"))}
+          title={row.isDefault ? m(msg("Reset to defaults")) : m(msg("Remove provider"))}
           disabled={disabled || description.removalDenial !== undefined}
           onPress={() => void confirmRemoval()}
         />
@@ -524,82 +522,5 @@ function ProviderDetail(props: {
         {sections}
       </ProviderPage>
     </>
-  );
-}
-
-const SWATCHES_PER_ROW = 6;
-const SWATCH_ROWS = Array.from(
-  { length: Math.ceil(ProjectIconColor.literals.length / SWATCHES_PER_ROW) },
-  (_, row) => ProjectIconColor.literals.slice(row * SWATCHES_PER_ROW, (row + 1) * SWATCHES_PER_ROW),
-);
-
-export function AccentSwatches(props: {
-  readonly value: string | undefined;
-  readonly disabled: boolean;
-  readonly onPick: (color: string) => void;
-}) {
-  const m = useMessages();
-  const theme = useTheme();
-  const current = props.value?.toLowerCase();
-  return (
-    <View layout={{ gap: 4, paddingLeft: 18, paddingRight: 18, paddingTop: 10, paddingBottom: 10 }}>
-      <Text fontSize={17} color={props.disabled ? theme.tertiary : theme.foreground}>
-        {m(msg("Accent color"))}
-      </Text>
-      <View
-        layout={{ marginLeft: -6, marginRight: -6, maxWidth: 336 }}
-        style={{ opacity: props.disabled ? 0.45 : 1 }}
-      >
-        {SWATCH_ROWS.map((names) => (
-          <View key={names[0]} layout={{ flexDirection: "row", justifyContent: "space-between" }}>
-            {names.map((name) => {
-              const color = PROJECT_ICON_COLORS[name];
-              const selected = current === color;
-              const title = m(groupIconColorLabels[name]);
-              return (
-                <View
-                  key={name}
-                  layout={{
-                    width: 44,
-                    flexShrink: 1,
-                    height: 44,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <View
-                    layout={{
-                      width: 32,
-                      height: 32,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      borderWidth: selected ? 2 : 0,
-                    }}
-                    style={{ borderColor: color, cornerRadius: 16 }}
-                  >
-                    <View
-                      layout={{ width: 24, height: 24 }}
-                      style={{ background: color, cornerRadius: 12 }}
-                    />
-                  </View>
-                  {props.disabled ? null : (
-                    <MenuOverlay
-                      items={[]}
-                      onSelect={() => {}}
-                      onPress={() => void props.onPick(color)}
-                      accessibilityTitle={
-                        selected
-                          ? m(msg`${{ title }} (selected)`)
-                          : m(msg`${{ title }} (not selected)`)
-                      }
-                    />
-                  )}
-                </View>
-              );
-            })}
-          </View>
-        ))}
-      </View>
-    </View>
   );
 }

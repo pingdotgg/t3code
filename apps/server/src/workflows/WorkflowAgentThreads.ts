@@ -13,14 +13,13 @@ import {
   subagentResultForRun,
 } from "@t3tools/provider-core/server/subagentProjection";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
+import { replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import * as Digest from "effect/crypto/Digest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -36,6 +35,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 import {
+  agentMessageId,
   isProjectPath,
   launchOnContinue,
   WorkflowAgentError,
@@ -72,7 +72,6 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
-  const digest = yield* Digest.Digest;
   const linked = yield* WorkflowAgentLinks.make;
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
@@ -133,15 +132,6 @@ const make = Effect.gen(function* () {
   const elsewhere = (environment: string | undefined) =>
     environment === here ? undefined : environment;
 
-  // Thread, message and command ids all derive from the step's key, so a start that is asked for
-  // again after a crash finds the turn it already started.
-  const idOf = Effect.fn("WorkflowAgentThreads.idOf")(function* (key: string) {
-    const hash = yield* digest
-      .digest(Digest.sha256, new TextEncoder().encode(key))
-      .pipe(Effect.mapError(failed("Could not derive the turn's id")));
-    return `workflow:${Hex.encode(hash)}`;
-  });
-
   const projectDefaults = Effect.fn("WorkflowAgentThreads.projectDefaults")(function* (
     projectId: ProjectId,
   ) {
@@ -172,7 +162,7 @@ const make = Effect.gen(function* () {
 
   const agents = WorkflowAgents.of({
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
-      const id = yield* idOf(input.key);
+      const id = agentMessageId(input.key);
       const environment = elsewhere(input.environment);
       if (environment !== undefined) return yield* linked.start(input, environment, id, here);
       const commandId = CommandId.make(id);
@@ -216,13 +206,21 @@ const make = Effect.gen(function* () {
       }
       const projectId = yield* projectIdOf(input.project);
       const defaults = yield* projectDefaults(projectId);
+      const models = { settings: defaults, providers: yield* providers.getProviders };
       const modelSelection: ModelSelection | undefined =
         input.model === undefined
           ? (resolveNewThreadModelSelection({
-              defaultSelection: defaults.defaultModelSelection,
-              fallbackSelection: defaults.fallbackModelSelection,
-              providers: yield* providers.getProviders,
-              settings: defaults,
+              defaultSelection: replaceHiddenModel(
+                models,
+                projectId,
+                defaults.defaultModelSelection,
+              ),
+              fallbackSelection: replaceHiddenModel(
+                models,
+                projectId,
+                defaults.fallbackModelSelection,
+              ),
+              ...models,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),
             }).selection ?? undefined)
@@ -381,7 +379,7 @@ const make = Effect.gen(function* () {
           commandId: CommandId.make(
             `workflow:interrupt:${thread}:${target.turnId ?? ""}:${yield* Clock.currentTimeMillis}`,
           ),
-          reason: "Its workflow run was cancelled",
+          reason: options?.reason ?? "Its workflow run was cancelled",
           ...(target.turnId === undefined
             ? {}
             : { runId: target.turnId as RunId, followRestart: true }),

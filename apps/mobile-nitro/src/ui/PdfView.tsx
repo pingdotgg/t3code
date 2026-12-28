@@ -49,6 +49,7 @@ export function PdfView(props: PdfViewProps) {
     view.setOnError((message) => handlers.current.onError?.(message));
     view.setOnLinkPress((url) => handlers.current.onLinkPress?.(url));
     return () => {
+      // On Android, clearing this listener is what lets a closed PDF free its pages.
       view.setOnLoadEnd(undefined);
       view.setOnPasswordRequired(undefined);
       view.setOnError(undefined);
