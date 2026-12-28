@@ -76,6 +76,8 @@ export function matchComposerThreadItems(
     now: number;
     /** This client's own opens, which rank like the palette's. */
     threadOpens: ThreadOpenLedger;
+    /** False when another `@` list already matches, so a typo guess can't rank above it. */
+    typos?: boolean;
   },
   resolve: M = mSource,
 ): ComposerThreadItem[] {
@@ -98,10 +100,12 @@ export function matchComposerThreadItems(
       (isListedThreadLineage(shell.lineage) || isOwnSideChat(shell)),
   );
   return rankSearchItems(candidates, (shell, options) =>
-    scoreThreadSearch(query, input.threadOpens.subject(shell, null), input.now, {
-      ...options,
-      picks: false,
-    }),
+    options.typos && input.typos === false
+      ? null
+      : scoreThreadSearch(query, input.threadOpens.subject(shell, null), input.now, {
+          ...options,
+          picks: false,
+        }),
   )
     .slice(0, COMPOSER_THREAD_RESULT_LIMIT)
     .map(({ item: shell }) => {

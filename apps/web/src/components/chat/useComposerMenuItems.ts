@@ -229,19 +229,7 @@ export function useComposerMenuItems({
   const results = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
-      return [
-        ...matchComposerThreadItems(
-          {
-            shells: environmentThreadShells,
-            environmentId,
-            linkedEnvironments,
-            excludeThreadId: activeThreadId,
-            query: pathTriggerQuery,
-            now,
-            threadOpens,
-          },
-          messages,
-        ),
+      const others: ComposerCommandItem[] = [
         // An answer to an agent's question carries thread links, not machines.
         ...(questionAttachmentTarget === null && offersMachines
           ? matchComposerEnvironmentItems(
@@ -279,6 +267,23 @@ export function useComposerMenuItems({
             .slice(0, Math.max(0, entry.path.lastIndexOf("/")))
             .normalize("NFC"),
         })),
+      ];
+      // A thread guessed from a typo ("astra" for "attract") would sit above an exact model or file.
+      return [
+        ...matchComposerThreadItems(
+          {
+            shells: environmentThreadShells,
+            environmentId,
+            linkedEnvironments,
+            excludeThreadId: activeThreadId,
+            query: pathTriggerQuery,
+            now,
+            threadOpens,
+            typos: others.length === 0,
+          },
+          messages,
+        ),
+        ...others,
       ];
     }
     if (composerTrigger.kind === "slash-command") {

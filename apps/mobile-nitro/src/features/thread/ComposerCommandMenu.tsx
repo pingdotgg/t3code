@@ -904,6 +904,37 @@ function MenuPopover(props: {
       link.label,
     ]),
   );
+  const others: CommandItem[] =
+    trigger.kind === "path"
+      ? [
+          ...matchComposerEnvironmentItems(
+            {
+              environments,
+              linkedEnvironments,
+              environmentId,
+              query: pathQuery,
+            },
+            m,
+          ),
+          ...modelItems(props.options, props.providers, pathQuery),
+          ...matchComposerProjectItems({
+            projects,
+            environmentId,
+            query: pathQuery,
+          }).map((item): CommandItem => ({ ...item, kind: "directory" })),
+          ...pathSearch.entries.map((entry): CommandItem => {
+            const parts = entry.path.normalize("NFC").split("/");
+            return {
+              id: `path:${entry.path}`,
+              type: "path",
+              path: projectPanelPath(entry.path),
+              kind: entry.kind,
+              label: parts[parts.length - 1] ?? entry.path,
+              description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
+            };
+          }),
+        ]
+      : [];
   const results: CommandItem[] =
     trigger.kind === "slash-command"
       ? slashItems({
@@ -939,6 +970,7 @@ function MenuPopover(props: {
               }${entry.title}`,
             }))
           : [
+              // A thread guessed from a typo ("astra" for "attract") would sit above an exact model or file.
               ...matchComposerThreadItems(
                 {
                   shells,
@@ -948,35 +980,11 @@ function MenuPopover(props: {
                   threadOpens: appThreadOpens,
                   query: pathQuery,
                   now,
+                  typos: others.length === 0,
                 },
                 m,
               ),
-              ...matchComposerEnvironmentItems(
-                {
-                  environments,
-                  linkedEnvironments,
-                  environmentId,
-                  query: pathQuery,
-                },
-                m,
-              ),
-              ...modelItems(props.options, props.providers, pathQuery),
-              ...matchComposerProjectItems({
-                projects,
-                environmentId,
-                query: pathQuery,
-              }).map((item): CommandItem => ({ ...item, kind: "directory" })),
-              ...pathSearch.entries.map((entry): CommandItem => {
-                const parts = entry.path.normalize("NFC").split("/");
-                return {
-                  id: `path:${entry.path}`,
-                  type: "path",
-                  path: projectPanelPath(entry.path),
-                  kind: entry.kind,
-                  label: parts[parts.length - 1] ?? entry.path,
-                  description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
-                };
-              }),
+              ...others,
             ];
   const { items, trigger: settledTrigger } = settleComposerSearch({
     trigger,

@@ -648,20 +648,6 @@ export function useComposerCommandMenu({
     }
 
     if (trigger.kind === "path") {
-      const threadItems = environmentId
-        ? matchComposerThreadItems(
-            {
-              shells: threadShells,
-              environmentId,
-              linkedEnvironments,
-              excludeThreadId: currentThreadId,
-              query: pathQuery,
-              now,
-              threadOpens,
-            },
-            messages,
-          )
-        : [];
       const environmentItems = environmentId
         ? matchComposerEnvironmentItems(
             { environments, linkedEnvironments, environmentId, query: pathQuery },
@@ -672,8 +658,7 @@ export function useComposerCommandMenu({
         modelOptions && modelProviders
           ? buildComposerModelItems(modelOptions, pathQuery, modelProviders)
           : [];
-      return [
-        ...threadItems,
+      const others = [
         ...environmentItems,
         ...modelItems,
         ...(environmentId
@@ -693,6 +678,23 @@ export function useComposerCommandMenu({
           };
         }),
       ];
+      // A thread guessed from a typo ("astra" for "attract") would sit above an exact model or file.
+      const threadItems = environmentId
+        ? matchComposerThreadItems(
+            {
+              shells: threadShells,
+              environmentId,
+              linkedEnvironments,
+              excludeThreadId: currentThreadId,
+              query: pathQuery,
+              now,
+              threadOpens,
+              typos: others.length === 0,
+            },
+            messages,
+          )
+        : [];
+      return [...threadItems, ...others];
     }
 
     return [];

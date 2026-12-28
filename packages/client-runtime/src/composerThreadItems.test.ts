@@ -120,6 +120,25 @@ it("ranks thread mentions like the palette and leaves out subagent, remote-deleg
   expect(items.map((item) => item.thread.threadId)).toEqual(["word", "newer-mid-word"]);
 });
 
+it("guesses at a typo in thread titles only when the menu has nothing else for the query", () => {
+  const input = {
+    threadOpens: makeThreadOpenLedger(),
+    shells: [shell("demos", "Trial the attract demos")],
+    environmentId,
+    linkedEnvironments: new Map(),
+    excludeThreadId: null,
+    query: "astra",
+    now: Date.parse("2026-10-23T00:00:00.000Z"),
+  };
+  expect(matchComposerThreadItems(input).map((item) => item.thread.threadId)).toEqual(["demos"]);
+  expect(matchComposerThreadItems({ ...input, typos: false })).toEqual([]);
+  expect(
+    matchComposerThreadItems({ ...input, query: "attract", typos: false }).map(
+      (item) => item.thread.threadId,
+    ),
+  ).toEqual(["demos"]);
+});
+
 it("also offers threads on linked machines, naming the machine, but no other machine's", () => {
   const vps = EnvironmentId.make("env-vps");
   const items = matchComposerThreadItems({
