@@ -609,7 +609,9 @@ it.effect("re-import brings a continued transcript into an import thread with no
     first.thread.contextTokens = 100_000;
     const threadId = importId(first);
     yield* (yield* makeImporter([first])).run;
-    expect((yield* projections.getThreadRecords(threadId, ["runs"])).runs).toEqual([]);
+    const imported = yield* projections.getThreadRecords(threadId, ["runs", "providerThreads"]);
+    expect(imported.runs).toEqual([]);
+    expect(imported.providerThreads[0]?.contextUsage?.usedTokens).toBe(100_000);
 
     const continued = candidate(
       CLAUDE_MODEL_SELECTION,
