@@ -1233,6 +1233,17 @@ The guide gains a section called Failed checks.
     assert.deepEqual(anHourLater(running, withoutChecks).flat(), ["no-checks"]);
     assert.deepEqual(anHourLater(watch({ headSha: "aaaaaaaaaa" }), withoutChecks).flat(), []);
   });
+
+  it("tells an agent that holds its thread until merge that no checks reported on any host", () => {
+    const host = { capabilities: capabilities(false) };
+    assert.deepEqual(
+      anHourLater(
+        watch({ awaitingBaseline: "all", until: "merged" }),
+        detail({ ...host, checks: [] }),
+      ).flat(),
+      ["no-checks"],
+    );
+  });
 });
 
 describe("pullRequestWatchMessage", () => {

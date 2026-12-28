@@ -50,6 +50,14 @@ describe("add project shared logic", () => {
     }
   });
 
+  it("clones the repository when given a git clone command", () => {
+    const url = "https://github.com/octocat/Hello-World.git";
+    expect(normalizePastedCloneUrl(`git clone ${url}`)).toBe(url);
+    for (const unchanged of [`git clone --depth 1 ${url}`, "git clone demo.git"]) {
+      expect(normalizePastedCloneUrl(unchanged)).toBe(unchanged);
+    }
+  });
+
   it("clones the repository when given a page URL copied from the browser", () => {
     for (const [pageUrl, pageRoute, repository] of [
       ["https://github.com/pingdotgg/t3code/tree/main", "/tree/", "t3code"],
@@ -125,6 +133,8 @@ describe("add project shared logic", () => {
       ["https://codeberg.org/user/settings#x", "https://codeberg.org/user/settings#x"],
       ["https://codeberg.org/user/settings/actions", "https://codeberg.org/user/settings/actions"],
       ["https://gitea.com/owner/repo/releases", "https://gitea.com/owner/repo"],
+      ["https://gitea.com/gitea/tea/projects/1", "https://gitea.com/gitea/tea"],
+      ["https://gitea.com/gitea/-/projects/1", "https://gitea.com/gitea/-/projects/1"],
       // Below a mount path this is a repository named `wiki`.
       [
         "https://forgejo.example.test/git/owner/wiki",
