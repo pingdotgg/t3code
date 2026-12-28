@@ -988,6 +988,8 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
   let offset = 0;
   const paths = walk.options.localFileLinks === false ? [] : absoluteFilePathMatches(value);
   for (const { index, path, href, isDrivePath } of paths) {
+    // After a space, Words reads a drive path's `\.` as an escape and drops its separator.
+    if (path.includes(" ") && !walk.source.includes(path)) continue;
     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
     // A drive path links as a Markdown link to it does; ChatMarkdown keeps it text on a host
     // that cannot open drive paths.
