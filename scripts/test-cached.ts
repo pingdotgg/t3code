@@ -76,7 +76,6 @@ const request = JSON.stringify({
   run,
   files,
   groupSize,
-  preserveFileOrder: Boolean(values.shard) && groupSize === 1,
   uncached: values.uncached.map((file) => NodePath.relative(root, NodePath.resolve(file))),
 });
 function runCachedTests(requestFile: string) {

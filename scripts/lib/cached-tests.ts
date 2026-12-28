@@ -154,13 +154,10 @@ export function cachedTestTasks(
     files.push(file);
   }
   const tasks: Record<string, CachedTestTask> = {};
-  // The server sequencer returns its longest tests first. Vite+ currently starts
-  // ready siblings in descending task-name order. Keep this a scheduling hint:
-  // no extra dependencies, and the command and cache inputs stay the same.
-  const priority =
-    "preserveFileOrder" in request && request.preserveFileOrder === true
-      ? new Map(files.map((file, index) => [file, files.length - index]))
-      : undefined;
+  // Vite+ starts ready siblings in descending name order, so a rank in the name starts files in
+  // request order; the server sequencer lists its longest first. Names are not part of the cache key.
+  const ranks = new Map(files.map((file, index) => [file, files.length - index]));
+  const rankWidth = String(files.length).length;
   const sorted = [...new Set(files)].sort();
   const packages = new Map<string, Array<string>>();
   const owners = new Map<string, string>();
@@ -208,10 +205,8 @@ export function cachedTestTasks(
     for (const group of groups) {
       const key = NodeCrypto.createHash("sha256").update(group.join("\0")).digest("hex");
       const cached = !uncached.includes(group[0]!);
-      const rank = priority?.get(group[0]!);
-      const prefix =
-        rank === undefined ? "" : `${String(rank).padStart(String(files.length).length, "0")}-`;
-      tasks[`test-cache:${prefix}${key}`] = {
+      const rank = String(ranks.get(group[0]!)).padStart(rankWidth, "0");
+      tasks[`test-cache:${rank}-${key}`] = {
         dependsOn: [runTask],
         command: `${cached ? `${includeMarker}=1 ` : ""}${command} ${group.map((file) => `'${NodePath.relative(directory, NodePath.join(root, file)).replaceAll("'", "'\"'\"'")}'`).join(" ")}`,
         ...(directory === root ? {} : { cwd: NodePath.relative(root, directory) }),
