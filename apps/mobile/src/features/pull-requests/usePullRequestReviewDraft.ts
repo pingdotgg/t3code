@@ -9,6 +9,7 @@ import { SerializedAsyncQueue } from "../../lib/serialized-async-queue";
 import {
   decodeReviewDrafts,
   EMPTY_REVIEW_DRAFT,
+  mergeRestoredReviewDrafts,
   pullRequestReviewKey,
   type ReviewDraft,
 } from "@t3tools/client-runtime/pull-request-review-drafts";
@@ -36,7 +37,7 @@ function load() {
       const file = await draftFile();
       savedDrafts = decodeReviewDrafts(file.exists ? await file.text() : undefined);
       const typed = appAtomRegistry.get(state).drafts;
-      const drafts = Object.keys(typed).length ? { ...typed, ...savedDrafts } : savedDrafts;
+      const drafts = mergeRestoredReviewDrafts(savedDrafts, typed);
       appAtomRegistry.set(state, { drafts, ready: true, error: null });
       // Saves text typed during a slow load; without any there is nothing to write.
       void persist();
