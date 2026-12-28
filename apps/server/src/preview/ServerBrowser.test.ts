@@ -4290,9 +4290,25 @@ it.effect("reads and preview_open use the remaining tab when the remembered tab 
         input: { show: false },
       });
 
+      const evaluate = broker.invoke<unknown>({
+        scope,
+        operation: "evaluate",
+        input: { expression: "document.title" },
+      });
+
+      // The next action goes to the tab that was just read.
       yield* openSecond();
       yield* broker.invoke<PreviewAutomationSnapshot>({ scope, operation: "snapshot", input: {} });
       expect(contexts[0]!.page.ariaSnapshot).toHaveBeenCalledTimes(1);
+      yield* evaluate;
+
+      yield* openSecond();
+      yield* broker.invoke<unknown>({
+        scope,
+        operation: "waitFor",
+        input: { urlIncludes: "about:" },
+      });
+      yield* evaluate;
 
       yield* openSecond();
       expect((yield* reopen).tabId).toBe(remainingTab);

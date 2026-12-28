@@ -3072,6 +3072,12 @@ const make = Effect.gen(function* () {
     return tab;
   };
 
+  /** The broker remembers a returned tabId, so after a fallback the next action stays on the tab just read. */
+  const replacedTab = (request: PreviewAutomationRequest, tab: ServerTab) =>
+    request.tabId === undefined || request.tabIdExplicit || request.tabId === tab.tabId
+      ? undefined
+      : { tabId: tab.tabId };
+
   const markUsed = (request: PreviewAutomationRequest) => {
     const now = Date.now();
     for (const tab of tabs.values()) {
@@ -3517,7 +3523,8 @@ const make = Effect.gen(function* () {
             : ServerBrowserPage.snapshot(rendering),
         );
         const loadError = loadErrorOf(tab);
-        return loadError ? { ...snapshot, url: loadError.url, loadError } : snapshot;
+        const read = { ...snapshot, ...replacedTab(request, tab) };
+        return loadError ? { ...read, url: loadError.url, loadError } : read;
       }
       case "click":
         await recordAction(tab, "click", () =>
@@ -3560,7 +3567,8 @@ const make = Effect.gen(function* () {
           timeoutMs,
         );
       case "waitFor":
-        return ServerBrowserPage.waitFor(tab.page, input as PreviewAutomationWaitForInput);
+        await ServerBrowserPage.waitFor(tab.page, input as PreviewAutomationWaitForInput);
+        return replacedTab(request, tab);
       case "recordingStart": {
         const recording = await startRecording(tab, signal);
         return { tabId: tab.tabId, recording: true, startedAt: recording.startedAt };
