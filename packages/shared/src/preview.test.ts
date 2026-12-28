@@ -126,6 +126,16 @@ describe("resolveAddressBarInput", () => {
     );
   });
 
+  it("searches for method calls while preserving explicit URLs and parentheses in paths", () => {
+    expect(resolveAddressBarInput("Promise.all()")).toBe("https://duckduckgo.com/?q=Promise.all()");
+    expect(resolveAddressBarInput("https://Promise.all()")).toBe("https://promise.all()/");
+    expect(resolveAddressBarInput("//Promise.all()")).toBe("https://promise.all()/");
+    expect(resolveAddressBarInput("example.com\\@docs(v2).pdf")).toBe(
+      "https://example.com/@docs(v2).pdf",
+    );
+    expect(resolveAddressBarInput("example.com/docs(v2)")).toBe("https://example.com/docs(v2)");
+  });
+
   it("searches for text that is not an address", () => {
     expect(resolveAddressBarInput("weather")).toBe("https://duckduckgo.com/?q=weather");
     expect(resolveAddressBarInput("//eslint-disable-next-line")).toBe(
