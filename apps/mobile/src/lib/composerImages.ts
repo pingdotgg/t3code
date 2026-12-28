@@ -184,7 +184,7 @@ export async function persistComposerAttachmentFile(
   maxBytes?: number,
 ): Promise<string> {
   const m = await getMessages();
-  const { Directory, File, FileMode, Paths } = await import("expo-file-system");
+  const { Directory, File, Paths } = await import("expo-file-system");
   const directory = new Directory(Paths.document, COMPOSER_ATTACHMENT_DIRECTORY);
   directory.create({ idempotent: true, intermediates: true });
   const prefix = `${uuidv4()}-`;
@@ -195,25 +195,25 @@ export async function persistComposerAttachmentFile(
     prefix + safeComposerAttachmentName(name).slice(-nameBudget),
   );
   const source = new File(uri);
-  let sourceSize = source.size;
-  if (maxBytes !== undefined && !sourceSize && uri.startsWith("content:")) {
-    // The provider reported no size, but the file behind it usually has one.
-    try {
-      const handle = source.open(FileMode.ReadOnly);
-      try {
-        sourceSize = handle.size ?? 0;
-      } finally {
-        handle.close();
-      }
-    } catch {
-      // Some providers only offer a stream, which copy() reads.
-    }
-  }
+  const sourceSize = source.size;
 
   if (maxBytes !== undefined && sourceSize !== null && sourceSize > maxBytes) {
     throw new ComposerFileValidationError({
       message: fileAttachmentTooLargeMessage(name, maxBytes, m),
     });
+  }
+  if (maxBytes !== undefined && !sourceSize && uri.startsWith("content:")) {
+    // Android providers may not know the size, and copy() would store the whole file to learn it.
+    const { requireNativeModule } = await import("expo");
+    const fits = await requireNativeModule<{
+      copyContentWithinLimit(uri: string, target: string, maxBytes: number): Promise<boolean>;
+    }>("T3NativeControls").copyContentWithinLimit(uri, destination.uri, maxBytes);
+    if (!fits) {
+      throw new ComposerFileValidationError({
+        message: fileAttachmentTooLargeMessage(name, maxBytes, m),
+      });
+    }
+    return destination.uri;
   }
   try {
     await source.copy(destination);

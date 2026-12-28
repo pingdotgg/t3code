@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   pickFile: vi.fn(),
   pickMedia: vi.fn(),
   copy: vi.fn(),
+  copyContentWithinLimit: vi.fn(),
   delete: vi.fn(),
   open: vi.fn(),
   size: vi.fn(),
@@ -89,6 +90,9 @@ vi.mock("expo-file-system", () => {
   };
 });
 
+vi.mock("expo", () => ({
+  requireNativeModule: () => ({ copyContentWithinLimit: mocks.copyContentWithinLimit }),
+}));
 vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: mocks.pickMedia }));
 vi.mock("expo-document-picker", () => ({ getDocumentAsync: mocks.pickFile }));
 vi.mock("expo-image-manipulator", () => ({
@@ -128,6 +132,7 @@ describe("composer file attachments", () => {
     mocks.pickFile.mockReset();
     mocks.pickMedia.mockReset();
     mocks.copy.mockReset();
+    mocks.copyContentWithinLimit.mockReset();
     mocks.delete.mockReset();
     mocks.open.mockReset();
     mocks.size.mockReset();
@@ -672,9 +677,7 @@ describe("composer file attachments", () => {
 
   it("copies an Android file whose provider reports no size and only streams", async () => {
     mocks.size.mockImplementation((uri: string) => (uri.startsWith("content:") ? 0 : 42));
-    mocks.open.mockImplementation(() => {
-      throw new Error("The content provider may not support random access.");
-    });
+    mocks.copyContentWithinLimit.mockResolvedValue(true);
     mocks.pickFile.mockResolvedValue({
       canceled: false,
       assets: [
@@ -702,9 +705,9 @@ describe("composer file attachments", () => {
     });
   });
 
-  it("rejects an oversized Android file whose provider reports no size before copying it", async () => {
+  it("never copies an Android file of unknown size without a limit", async () => {
     mocks.size.mockReturnValue(0);
-    mocks.open.mockReturnValue({ size: 256 * 1024 * 1024, close: vi.fn() });
+    mocks.copyContentWithinLimit.mockResolvedValue(false);
 
     await expect(
       persistComposerAttachmentFile("content://shared/video", "video.mp4", 50 * 1024 * 1024),
