@@ -10570,7 +10570,7 @@
   "df39fd80b3b9e7e7": "Résultats de la recherche dans les paramètres",
   "be82bbfef472ab44": "Aucun paramètre trouvé",
   "6dc60d2bf74253b3": "Afficher tous les éléments de navigation",
-  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], ["enabled", "plural", { "one": " activé", "other": " activés" }]],
+  "b3c6ab2fa61bd270": ["Éléments de navigation : ", ["views"]],
   "951641cc8515a07a": [["enabled"], " sur ", ["total"], ["enabled", "plural", { "one": " activé", "other": " activés" }]],
   "e164e8883d084536": "Choisissez les liens de la barre latérale. Les paramètres restent toujours visibles. Enregistré sur cet appareil.",
   "f9f538bd9cc68303": "Choisissez ce qu’affichent les cartes de fil de la barre latérale, et où.",

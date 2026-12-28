@@ -10475,7 +10475,7 @@
   "df39fd80b3b9e7e7": "Resultados da pesquisa de configurações",
   "be82bbfef472ab44": "Nenhuma configuração encontrada",
   "6dc60d2bf74253b3": "Mostrar todos os itens de navegação",
-  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], ["enabled", "plural", { "=1": " ativado", "other": " ativados" }]],
+  "b3c6ab2fa61bd270": ["Itens de navegação: ", ["views"]],
   "951641cc8515a07a": [["enabled"], " de ", ["total"], ["enabled", "plural", { "=1": " ativado", "other": " ativados" }]],
   "e164e8883d084536": "Escolha os links da barra lateral. Configurações fica sempre visível. Salvo neste dispositivo.",
   "f9f538bd9cc68303": "Escolha o que os cartões de thread da barra lateral mostram e onde.",
