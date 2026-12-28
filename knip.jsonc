@@ -186,6 +186,10 @@
     "infra/state-key": {
       "entry": ["alchemy.run.ts!"],
     },
+    "infra/status": {
+      // Alchemy bundles each Worker from the module that defines it.
+      "entry": ["alchemy.run.ts!", "src/adminWorker.ts!", "src/publicWorker.ts!"],
+    },
     "infra/relay": {
       // Alchemy loads src/worker.ts as the Worker entry and reads its default export.
       "entry": ["alchemy.run.ts!", "src/persistence/schema.ts!", "src/worker.ts!"],

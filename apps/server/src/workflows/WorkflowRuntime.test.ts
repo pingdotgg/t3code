@@ -772,3 +772,46 @@ it.effect(
       }).pipe(Effect.scoped, Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it.effect("an answer reaches its run after the client that sent it disconnects", () =>
+  Effect.gen(function* () {
+    const { fileSystem, at, directory, made } = yield* setup();
+    yield* fileSystem.writeFileString(
+      at("asks.ts"),
+      `T3.workflow("asks", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+  Effect.map(T3.ask("sure", { title: "Sure?", choices: ["Yes", "No"] }), (said) =>
+    Option.isSome(said) ? said.value.choice : "nobody"),
+);
+`,
+    );
+    yield* Effect.gen(function* () {
+      const { turn, context } = yield* WorkflowRuntime.gate(made, directory);
+      const workflows = Context.get(context, Workflows.Workflows);
+      yield* turn(true);
+      const { runId } = yield* workflows.start("asks", {}, { idempotencyKey: "a" });
+      yield* workflows.waitFor(runId, (run) => run.status === "waiting");
+
+      const lookingUp = yield* Deferred.make<void>();
+      const found = yield* Deferred.make<{ readonly label: string }>();
+      const survived = yield* Deferred.make<boolean>();
+      const request = yield* workflows
+        .answer(
+          runId,
+          "sure",
+          { choice: "Yes" },
+          Deferred.succeed(lookingUp, undefined).pipe(
+            Effect.andThen(Deferred.await(found)),
+            Effect.onExit((exit) => Deferred.succeed(survived, Exit.isSuccess(exit))),
+          ),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(lookingUp);
+      yield* Fiber.interrupt(request);
+      yield* Deferred.succeed(found, { label: "Laptop" });
+      assert.isTrue(yield* Deferred.await(survived));
+
+      const done = yield* workflows.waitFor(runId, (run) => run.status === "completed");
+      assert.equal(done.result, "Yes");
+    }).pipe(Effect.scoped, Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);

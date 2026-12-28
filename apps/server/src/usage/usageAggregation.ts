@@ -129,6 +129,8 @@ export interface AggregateOptions {
   readonly untilTimeMs?: number;
   /** Sessions T3 Code ran, by the provider's own id. Claude's subagents carry their parent's. */
   readonly t3Sessions?: ReadonlySet<string>;
+  /** Ids derived from what T3 Code stores. They count only for their own provider's records. */
+  readonly t3ProviderSessions?: ReadonlyMap<UsageRecord["provider"], ReadonlySet<string>>;
 }
 
 export function usageTimestampFilter(
@@ -514,7 +516,7 @@ export class UsageAggregator {
       const held = this.#seen.get(record.dedupeKey);
       if (held !== undefined) {
         if (held.bucket !== null) {
-          held.ranByT3 ||= this.#ranByT3(sessionId);
+          held.ranByT3 ||= this.#ranByT3(record.provider, sessionId);
           held.record =
             record.provider === "grok"
               ? smallestGrokCopy(held.record, record)
@@ -526,11 +528,16 @@ export class UsageAggregator {
 
     const bucket = this.#placeInWindow(record, sourcePath ?? "");
     if (record.dedupeKey !== null) {
-      this.#seen.set(record.dedupeKey, { record, bucket, ranByT3: this.#ranByT3(sessionId) });
+      this.#seen.set(record.dedupeKey, {
+        record,
+        bucket,
+        ranByT3: this.#ranByT3(record.provider, sessionId),
+      });
     }
     if (bucket === null) return false;
     // Keyed usage is counted in finish(), once all its copies are merged.
-    if (record.dedupeKey === null) this.#accumulate(bucket, record, this.#ranByT3(sessionId));
+    if (record.dedupeKey === null)
+      this.#accumulate(bucket, record, this.#ranByT3(record.provider, sessionId));
     if (sessionId.length > 0) bucket.sessions.add(sessionId);
     return true;
   }
@@ -538,7 +545,7 @@ export class UsageAggregator {
   /** Another session has this same record. It adds no usage, but T3 Code may have run that one. */
   addCopy(dedupeKey: string, sessionId: string): void {
     const held = this.#seen.get(dedupeKey);
-    if (held !== undefined) held.ranByT3 ||= this.#ranByT3(sessionId);
+    if (held !== undefined) held.ranByT3 ||= this.#ranByT3(held.record.provider, sessionId);
   }
 
   addPreAggregated(entry: PreAggregatedDayBucket, sourcePath?: string): boolean {
@@ -558,7 +565,7 @@ export class UsageAggregator {
     totals.reasoningTokens += entry.totals.reasoningTokens;
     bucket.costUsd += entry.costUsd;
     // A file holds one session, or forks of one.
-    if (entry.sessionIds.some((id) => this.#ranByT3(id))) {
+    if (entry.sessionIds.some((id) => this.#ranByT3(entry.provider, id))) {
       bucket.t3CostUsd += entry.costUsd;
     }
     if (entry.categoryCostUsd !== null) {
@@ -612,8 +619,12 @@ export class UsageAggregator {
     return this.#bucketFor(day, hourIndex, record.provider, record.model, source);
   }
 
-  #ranByT3(sessionId: string): boolean {
-    return this.#options.t3Sessions?.has(sessionId) === true;
+  #ranByT3(provider: UsageRecord["provider"], sessionId: string): boolean {
+    const { t3Sessions, t3ProviderSessions } = this.#options;
+    return (
+      t3Sessions?.has(sessionId) === true ||
+      t3ProviderSessions?.get(provider)?.has(sessionId) === true
+    );
   }
 
   #accumulate(bucket: MutableBucket, record: UsageRecord, ranByT3: boolean): void {
