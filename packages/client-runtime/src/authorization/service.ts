@@ -531,89 +531,45 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
 
   /**
    * A saved LAN address can belong to another machine on a different network, and an HTTPS name can
-   * be moved to another server. `fastPath` skips the read for a descriptor verified earlier, so pass
-   * it only when a cached ticket is all this attempt sends, never the credential itself.
+   * be moved to another server. A socket ticket is a credential too, so this comes before either.
    */
   const verifyDirectEndpoint = Effect.fn("clientRuntime.connection.remote.verifyDirectEndpoint")(
-    function* (input: {
-      readonly expectedEnvironmentId: EnvironmentId;
-      readonly httpBaseUrl: string;
-      readonly connectionMethod: ClientConnectionMethod;
-      readonly verifiedDescriptor?: ExecutionEnvironmentDescriptor;
-      readonly fastPath?: boolean;
-      readonly bypassFastPath?: boolean;
-      readonly credentialHash?: string;
-      readonly credentialKind?: "bearer" | "dpop" | "none";
-    }) {
-      if (
-        input.verifiedDescriptor !== undefined &&
-        input.verifiedDescriptor.environmentId === input.expectedEnvironmentId
-      ) {
-        writeVerifiedHttpsDescriptor(
-          input.expectedEnvironmentId,
-          input.httpBaseUrl,
-          input.verifiedDescriptor,
-          input.credentialHash,
-          input.credentialKind ?? "none",
-        );
-        return { descriptor: input.verifiedDescriptor, usedCachedDescriptor: false };
+    function* (
+      input: {
+        readonly expectedEnvironmentId: EnvironmentId;
+        readonly httpBaseUrl: string;
+        readonly connectionMethod: ClientConnectionMethod;
+      } & AuthorizationRequestOptions,
+    ) {
+      if (input.verifiedDescriptor?.environmentId === input.expectedEnvironmentId) {
+        return input.verifiedDescriptor;
       }
       const normalizedUrl = normalizeBaseUrl(input.httpBaseUrl);
       const checked = checkedDescriptors.get(normalizedUrl);
       checkedDescriptors.delete(normalizedUrl);
       // A remembered mismatch still reads again, so a host that answers for the
       // right environment a moment later is not blocked.
-      if (
+      const descriptor =
         input.bypassFastPath !== true &&
         checked !== undefined &&
         checked.descriptor.environmentId === input.expectedEnvironmentId &&
         (yield* Clock.monotonicTimeNanos) - checked.at <= CHECKED_DESCRIPTOR_TTL_NANOS
-      ) {
-        writeVerifiedHttpsDescriptor(
-          input.expectedEnvironmentId,
-          input.httpBaseUrl,
-          checked.descriptor,
-          input.credentialHash,
-          input.credentialKind ?? "none",
-        );
-        return { descriptor: checked.descriptor, usedCachedDescriptor: false };
-      }
-      if (input.fastPath === true && input.bypassFastPath !== true) {
-        const cached = readVerifiedHttpsDescriptor(
-          input.expectedEnvironmentId,
-          input.httpBaseUrl,
-          input.credentialHash,
-        );
-        if (cached !== undefined) {
-          return { descriptor: cached, usedCachedDescriptor: true };
-        }
-      }
-      const descriptor = yield* fetchDescriptor(
-        input.httpBaseUrl,
-        input.connectionMethod,
-        // An SSH forward listens on loopback but reaches a remote host.
-        input.connectionMethod === "direct" && isNearbyAddress(input.httpBaseUrl)
-          ? NEARBY_DESCRIPTOR_TIMEOUT_MS
-          : undefined,
-      ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+          ? checked.descriptor
+          : yield* fetchDescriptor(
+              input.httpBaseUrl,
+              input.connectionMethod,
+              // An SSH forward listens on loopback but reaches a remote host.
+              input.connectionMethod === "direct" && isNearbyAddress(input.httpBaseUrl)
+                ? NEARBY_DESCRIPTOR_TIMEOUT_MS
+                : undefined,
+            ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
       if (descriptor.environmentId !== input.expectedEnvironmentId) {
-        evictVerifiedHttpsDescriptors({
-          environmentId: input.expectedEnvironmentId,
-          httpBaseUrl: input.httpBaseUrl,
-        });
         return yield* environmentMismatchError({
           expected: input.expectedEnvironmentId,
           actual: descriptor.environmentId,
         });
       }
-      writeVerifiedHttpsDescriptor(
-        input.expectedEnvironmentId,
-        input.httpBaseUrl,
-        descriptor,
-        input.credentialHash,
-        input.credentialKind ?? "none",
-      );
-      return { descriptor, usedCachedDescriptor: false };
+      return descriptor;
     },
   );
 
@@ -633,18 +589,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       input.fastPath === true && input.bypassFastPath !== true && !useDirectHeaders
         ? readCachedWsTicket(ticketKey, yield* Clock.currentTimeMillis)
         : undefined;
-    const { descriptor, usedCachedDescriptor } = yield* verifyDirectEndpoint({
-      expectedEnvironmentId: input.expectedEnvironmentId,
-      httpBaseUrl: input.httpBaseUrl,
-      connectionMethod: input.connectionMethod,
-      ...(input.verifiedDescriptor === undefined
-        ? {}
-        : { verifiedDescriptor: input.verifiedDescriptor }),
-      fastPath: cachedTicket !== undefined,
-      ...(input.bypassFastPath === undefined ? {} : { bypassFastPath: input.bypassFastPath }),
-      credentialHash,
-      credentialKind: "bearer",
-    });
+    const descriptor = yield* verifyDirectEndpoint(input);
     let socket: {
       readonly socketUrl: string;
       readonly socketHeaders?: Readonly<Record<string, string>>;
@@ -689,7 +634,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       };
     }
     input.onFastPath?.({
-      usedCachedDescriptor,
+      usedCachedDescriptor: false,
       usedCachedTicket: cachedTicket !== undefined,
       usedDirectHeaders: useDirectHeaders,
     });
@@ -1172,83 +1117,17 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     function* (
       input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDirectDpop"]>[0],
     ) {
+      const descriptor = yield* verifyDirectEndpoint({ ...input, connectionMethod: "direct" });
       const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
-      const useDirectHeaders =
-        options.directWebSocketHeaders === true && input.bypassFastPath !== true;
-      const thumbprint = yield* signer.thumbprint.pipe(
-        Effect.mapError(proofError(msg("Could not load the environment authorization key."))),
-      );
-      const stored = yield* credentials.get(input.connectionId);
-      const storedCredential =
-        Option.isSome(stored) && stored.value._tag === "DpopConnectionCredential"
-          ? stored.value
-          : undefined;
-      // An expiring token renews with the host itself, which must be verified first.
-      const cachedSocketUrl =
-        input.fastPath === true &&
-        input.bypassFastPath !== true &&
-        !useDirectHeaders &&
-        storedCredential !== undefined &&
-        storedCredential.expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS >
-          (yield* Clock.currentTimeMillis)
-          ? yield* lookupCachedDpopSocketUrl({
-              environmentId: input.expectedEnvironmentId,
-              httpBaseUrl: input.httpBaseUrl,
-              wsBaseUrl: input.wsBaseUrl,
-              credentialHash: dpopCredentialHash(storedCredential.accessToken, thumbprint),
-              connectionMethod: "direct",
-            })
-          : Option.none<string>();
-      const { descriptor, usedCachedDescriptor } = yield* verifyDirectEndpoint({
-        expectedEnvironmentId: input.expectedEnvironmentId,
-        httpBaseUrl: input.httpBaseUrl,
-        connectionMethod: "direct",
-        ...(input.verifiedDescriptor === undefined
-          ? {}
-          : { verifiedDescriptor: input.verifiedDescriptor }),
-        fastPath: Option.isSome(cachedSocketUrl),
-        ...(input.bypassFastPath === undefined ? {} : { bypassFastPath: input.bypassFastPath }),
-        ...(storedCredential === undefined
-          ? {}
-          : { credentialHash: hashTelemetryId(storedCredential.accessToken) }),
-        credentialKind: "dpop",
-      });
-      if (Option.isSome(cachedSocketUrl) && storedCredential !== undefined) {
-        input.onFastPath?.({
-          usedCachedDescriptor,
-          usedCachedTicket: true,
-          usedDirectHeaders: false,
-        });
-        return {
-          environmentId: descriptor.environmentId,
-          label: descriptor.label,
-          httpBaseUrl: input.httpBaseUrl,
-          socketUrl: cachedSocketUrl.value,
-          descriptor,
-          httpAuthorization: directHttpAuthorization(connection, storedCredential),
-        };
-      }
       let credential = yield* directDpopToken(connection);
-      writeVerifiedHttpsDescriptor(
-        input.expectedEnvironmentId,
-        input.httpBaseUrl,
-        descriptor,
-        hashTelemetryId(credential.accessToken),
-        "dpop",
-      );
-      if (useDirectHeaders) {
-        const socket = yield* resolveDirectDpopWebSocketConnection({
-          wsBaseUrl: input.wsBaseUrl,
-          accessToken: credential.accessToken,
-          createProof: createProofForSocket,
-          clientMetadata: presentation.metadata,
-          connectionMethod: "direct",
-        });
-        input.onFastPath?.({
-          usedCachedDescriptor,
-          usedCachedTicket: false,
-          usedDirectHeaders: true,
-        });
+      const authorized = (
+        socket: {
+          readonly socketUrl: string;
+          readonly socketHeaders?: Readonly<Record<string, string>>;
+        },
+        usage: { readonly usedCachedTicket: boolean; readonly usedDirectHeaders: boolean },
+      ): AuthorizedRemoteEnvironment => {
+        input.onFastPath?.({ usedCachedDescriptor: false, ...usage });
         return {
           environmentId: descriptor.environmentId,
           label: descriptor.label,
@@ -1257,6 +1136,34 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           descriptor,
           httpAuthorization: directHttpAuthorization(connection, credential),
         };
+      };
+      if (options.directWebSocketHeaders === true && input.bypassFastPath !== true) {
+        const socket = yield* resolveDirectDpopWebSocketConnection({
+          wsBaseUrl: input.wsBaseUrl,
+          accessToken: credential.accessToken,
+          createProof: createProofForSocket,
+          clientMetadata: presentation.metadata,
+          connectionMethod: "direct",
+        });
+        return authorized(socket, { usedCachedTicket: false, usedDirectHeaders: true });
+      }
+      const thumbprint = yield* signer.thumbprint.pipe(
+        Effect.mapError(proofError(msg("Could not load the environment authorization key."))),
+      );
+      if (input.fastPath === true && input.bypassFastPath !== true) {
+        const cachedSocketUrl = yield* lookupCachedDpopSocketUrl({
+          environmentId: input.expectedEnvironmentId,
+          httpBaseUrl: input.httpBaseUrl,
+          wsBaseUrl: input.wsBaseUrl,
+          credentialHash: dpopCredentialHash(credential.accessToken, thumbprint),
+          connectionMethod: "direct",
+        });
+        if (Option.isSome(cachedSocketUrl)) {
+          return authorized(
+            { socketUrl: cachedSocketUrl.value },
+            { usedCachedTicket: true, usedDirectHeaders: false },
+          );
+        }
       }
       const openSocket = (activeCredential: DpopConnectionCredential) =>
         mintDpopSocketUrlFor({
@@ -1285,19 +1192,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           ? failure
           : mapRemoteDpopEnvironmentError(failure, "direct");
       }
-      input.onFastPath?.({
-        usedCachedDescriptor,
-        usedCachedTicket: false,
-        usedDirectHeaders: false,
-      });
-      return {
-        environmentId: descriptor.environmentId,
-        label: descriptor.label,
-        httpBaseUrl: input.httpBaseUrl,
-        socketUrl: socket.success,
-        descriptor,
-        httpAuthorization: directHttpAuthorization(connection, credential),
-      };
+      return authorized(
+        { socketUrl: socket.success },
+        { usedCachedTicket: false, usedDirectHeaders: false },
+      );
     },
   );
 
@@ -1320,44 +1218,14 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   ) {
     const endpoint = input.directEndpoint;
     const connectionMethod = endpoint === undefined ? "relay" : "direct";
-    const cachedToken =
-      endpoint !== undefined && endpoint.httpBaseUrl.startsWith("https:")
-        ? yield* tokenStore.get(input.expectedEnvironmentId)
-        : Option.none<TokenStore.RemoteDpopAccessToken>();
-    const cachedTokenHash = Option.map(cachedToken, (token) =>
-      dpopCredentialHash(token.accessToken, token.dpopThumbprint),
-    );
-    const hasCachedTicket =
-      endpoint !== undefined &&
-      input.fastPath === true &&
-      options.directWebSocketHeaders !== true &&
-      Option.isSome(cachedTokenHash) &&
-      readCachedWsTicket(
-        wsTicketCacheKey(
-          input.expectedEnvironmentId,
-          endpoint.httpBaseUrl,
-          cachedTokenHash.value,
-          "rpc",
-        ),
-        yield* Clock.currentTimeMillis,
-      ) !== undefined;
-    const directVerify =
+    const directDescriptor =
       endpoint === undefined
         ? undefined
         : yield* verifyDirectEndpoint({
-            expectedEnvironmentId: input.expectedEnvironmentId,
+            ...input,
             httpBaseUrl: endpoint.httpBaseUrl,
             connectionMethod: "direct",
-            ...(input.verifiedDescriptor === undefined
-              ? {}
-              : { verifiedDescriptor: input.verifiedDescriptor }),
-            fastPath: hasCachedTicket,
-            ...(input.bypassFastPath === undefined ? {} : { bypassFastPath: input.bypassFastPath }),
-            ...(Option.isSome(cachedTokenHash) ? { credentialHash: cachedTokenHash.value } : {}),
-            credentialKind: "dpop",
           });
-    const directDescriptor = directVerify?.descriptor;
-    const usedCachedDirectDescriptor = directVerify?.usedCachedDescriptor ?? false;
     const authorized = (
       token: TokenStore.RemoteDpopAccessToken,
       socket: {
@@ -1392,14 +1260,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           credHash,
           "dpop",
         );
-      } else if (directDescriptor !== undefined) {
-        writeVerifiedHttpsDescriptor(
-          input.expectedEnvironmentId,
-          targetEndpoint.httpBaseUrl,
-          directDescriptor,
-          credHash,
-          "dpop",
-        );
       }
       const cachedHttpsDescriptor =
         issued.descriptor === undefined &&
@@ -1412,12 +1272,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
               credHash,
             )
           : undefined;
-      let known = issued.descriptor ?? directDescriptor ?? cachedHttpsDescriptor;
-      let usedCachedDescriptor =
-        issued.descriptor === undefined &&
-        (directDescriptor !== undefined
-          ? usedCachedDirectDescriptor
-          : cachedHttpsDescriptor !== undefined);
+      const known = issued.descriptor ?? directDescriptor ?? cachedHttpsDescriptor;
+      const usedCachedDescriptor = cachedHttpsDescriptor !== undefined;
 
       if (options.directWebSocketHeaders === true && input.bypassFastPath !== true) {
         let descriptor = known;
@@ -1489,17 +1345,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         }
       }
 
-      // The cached ticket ran out or the token changed since the check, so the token itself goes out.
-      if (endpoint !== undefined && usedCachedDirectDescriptor) {
-        known = (yield* verifyDirectEndpoint({
-          expectedEnvironmentId: input.expectedEnvironmentId,
-          httpBaseUrl: endpoint.httpBaseUrl,
-          connectionMethod: "direct",
-          credentialHash: credHash,
-          credentialKind: "dpop",
-        })).descriptor;
-        usedCachedDescriptor = false;
-      }
       const socket = mintDpopSocketUrl(
         input.expectedEnvironmentId,
         issued.token,

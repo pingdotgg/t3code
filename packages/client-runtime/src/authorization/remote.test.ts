@@ -9,7 +9,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -513,7 +512,7 @@ describe("connection driver & auth fast-path caching and self-healing", () => {
   });
 
   it.effect(
-    "reuses cached HTTPS descriptor and 5-minute RPC wsTicket on reconnect, surfaces HTTP 426 on pre-open failure, and verifies the host again before it sends the bearer",
+    "reuses a 5-minute RPC wsTicket on reconnect but checks the host before it sends the ticket or the bearer",
     () =>
       Effect.gen(function* () {
         const envId = EnvironmentId.make("env-https-fast");
@@ -592,33 +591,13 @@ describe("connection driver & auth fast-path caching and self-healing", () => {
           expect(descriptorFetches).toBe(1);
           expect(ticketFetches).toBe(1);
 
-          // Warm reconnect within ticket TTL: 0 HTTP RTTs, still provides descriptor.
+          // Warm reconnect within ticket TTL: only the descriptor is read again.
           const second = yield* driver.connect(entry, () => Effect.void);
           expect(second.prepared.descriptor?.capabilities.wsAckWindow).toBe(4);
-          expect(descriptorFetches).toBe(1);
-          expect(ticketFetches).toBe(1);
-
-          // Server becomes outdated and rejects /ws with 426: pre-open error path probes descriptor and surfaces serverUpdateRequired.
-          protocolVersion = 1;
-          failSocket = true;
-          const exit = yield* Effect.exit(driver.connect(entry, () => Effect.void));
-          expect(Exit.isFailure(exit)).toBe(true);
-          if (Exit.isFailure(exit)) {
-            const failure = exit.cause.reasons[0];
-            expect(failure?._tag).toBe("Fail");
-            if (failure?._tag === "Fail") {
-              expect(failure.error).toMatchObject({
-                _tag: "ConnectionBlockedError",
-                reason: "unsupported",
-                serverUpdateRequired: true,
-              });
-            }
-          }
           expect(descriptorFetches).toBe(2);
+          expect(ticketFetches).toBe(1);
+          yield* expectRefusedBeforeSending();
 
-          protocolVersion = ORCHESTRATION_PROTOCOL_VERSION;
-          failSocket = false;
-          yield* driver.connect(entry, () => Effect.void);
           yield* TestClock.adjust("5 minutes");
           ticketExpiresAt = 600_000;
           yield* expectRefusedBeforeSending();
@@ -1120,13 +1099,13 @@ describe("connection driver & auth fast-path caching and self-healing", () => {
             wsBaseUrl: "wss://dpop-evict.example.test/",
             fastPath: true,
           });
-          expect(dpopDescriptorFetches).toBe(1);
+          expect(dpopDescriptorFetches).toBe(2);
           expect(dpopTicketFetches).toBe(1);
 
           yield* platform.emitWakeup("credentials-changed");
           yield* TestClock.adjust("1 millis");
 
-          // After eager sign-out eviction, both descriptor and ticket must be re-fetched.
+          // After eager sign-out eviction the ticket must be re-fetched.
           yield* remote.authorizeDirectDpop({
             expectedEnvironmentId: dpopEnvId,
             connectionId: dpopConnId,
@@ -1134,7 +1113,7 @@ describe("connection driver & auth fast-path caching and self-healing", () => {
             wsBaseUrl: "wss://dpop-evict.example.test/",
             fastPath: true,
           });
-          expect(dpopDescriptorFetches).toBe(2);
+          expect(dpopDescriptorFetches).toBe(3);
           expect(dpopTicketFetches).toBe(2);
 
           // checkedDescriptors normalizes trailing slashes and clears on evictConnectionCaches.

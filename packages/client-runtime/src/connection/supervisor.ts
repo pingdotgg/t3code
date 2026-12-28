@@ -78,10 +78,13 @@ const SILENT_SOCKET_CHECK_AFTER = "500 millis";
 // is still unanswered this long connects a replacement beside the socket, and
 // whichever answers first wins. A healthy LAN or tailnet socket answers sooner.
 const RESUME_REPLACEMENT_AFTER = "150 millis";
-const ESTABLISHMENT_NETWORK_CHANGE_FLOOR_NANOS = Duration.toNanosUnsafe("50 millis");
-// Network changes this soon after one that already retried are an interface flapping. That retry
-// restarted the backoff, so its next steps are still short and a real move is not missed.
-const NETWORK_CHANGE_RETRY_EVERY_NANOS = Duration.toNanosUnsafe("5 seconds");
+// Pooled HTTP connections usually died with the socket, and a request on one
+// stalls until it times out. Before a replacement connects, host checks start
+// this far apart, each taking one such connection. The first answer drops the
+// stalled ones, so the connect's own requests open fresh connections.
+const RESUME_HOST_CHECK_EVERY = Duration.millis(300);
+const RESUME_HOST_CHECKS = 3;
+const RESUME_HOST_CHECK_LIMIT = "1 second";
 const SILENT_SOCKET_RECHECK_EVERY = "1 second";
 // A request no frame has followed for this long checks the socket, which the
 // ping timeout would otherwise leave stalled for 15 seconds or more.
@@ -1097,30 +1100,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     target: ConnectionCatalogEntry,
     connectOptions: ConnectionDriver.ConnectionConnectOptions,
     onProgress: (progress: ConnectionDriver.ConnectionDriverProgress) => Effect.Effect<void>,
-    besideOptions?: { readonly bustPlainHttpPool?: boolean },
   ) {
     const scope = yield* Scope.make();
-    return yield* Effect.gen(function* () {
-      // Fork one non-blocking pool-bust beside plain-HTTP resume dials so a stale
-      // keep-alive connection does not stall the replacement without blocking connect.
-      const poolBust =
-        besideOptions?.bustPlainHttpPool === true &&
-        !lease.prepared.httpBaseUrl.startsWith("https:")
-          ? yield* driver.checkHost(lease.prepared).pipe(Effect.ignore, Effect.forkScoped)
-          : undefined;
-      return yield* traceEstablishment(
-        driver.connect(target, onProgress, connectOptions),
-        1,
-        lease.generation + 1,
-        Option.none(),
-      ).pipe(
-        Effect.ensuring(
-          poolBust === undefined
-            ? Effect.void
-            : Fiber.interrupt(poolBust).pipe(Effect.forkScoped, Effect.asVoid),
-        ),
-      );
-    }).pipe(
+    return yield* traceEstablishment(
+      driver.connect(target, onProgress, connectOptions),
+      1,
+      lease.generation + 1,
+      Option.none(),
+    ).pipe(
       Scope.provide(scope),
       Effect.map((established) => ({ ...established, scope })),
       Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
@@ -1130,10 +1117,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lease: ConnectedLease,
     setup: EstablishmentProgress,
   ) {
+    yield* Effect.raceAll(
+      Array.from({ length: RESUME_HOST_CHECKS }, (_, turn) =>
+        Effect.sleep(Duration.times(RESUME_HOST_CHECK_EVERY, turn)).pipe(
+          Effect.andThen(driver.checkHost(lease.prepared)),
+          Effect.filterOrFail((check) => check !== "silent"),
+        ),
+      ),
+    ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
     const plan = yield* planFrom(Option.some(connectionRouteId(lease.prepared.target)));
-    return yield* connectBeside(lease, plan.entry, plan.options, setup.record, {
-      bustPlainHttpPool: true,
-    });
+    return yield* connectBeside(lease, plan.entry, plan.options, setup.record);
   });
   // Uninterruptible: an interrupt between taking the fiber and closing its
   // scope would leave a connected session that nothing owns.
@@ -1206,45 +1199,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   };
 
   let wokeDuringSetup = false;
-  let networkChangeRetriedAt: bigint | undefined;
-  const takeNetworkChangeRetry = Clock.monotonicTimeNanos.pipe(
-    Effect.map((now) => {
-      if (
-        networkChangeRetriedAt !== undefined &&
-        now - networkChangeRetriedAt < NETWORK_CHANGE_RETRY_EVERY_NANOS
-      ) {
-        return false;
-      }
-      networkChangeRetriedAt = now;
-      return true;
-    }),
-  );
-  const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (
-    ignoreOffline: boolean,
-  ): Effect.fn.Return<boolean> {
+  const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (ignoreOffline: boolean) {
     // A primary attempt keeps running through an offline report, so the
     // network returning restarts it in case it stalled meanwhile.
     let deviceOffline = (yield* connectivity.status) === "offline";
-    const startedAt = yield* Clock.monotonicTimeNanos;
-    const floorAt = startedAt + ESTABLISHMENT_NETWORK_CHANGE_FLOOR_NANOS;
-    let networkChangeDeadline: bigint | undefined;
     for (;;) {
-      let next: SupervisorSignal;
-      if (networkChangeDeadline === undefined) {
-        next = yield* Queue.take(signals);
-      } else {
-        const now = yield* Clock.monotonicTimeNanos;
-        if (now >= networkChangeDeadline) {
-          return true;
-        }
-        const maybeNext = yield* Queue.take(signals).pipe(
-          Effect.timeoutOption(Duration.nanos(networkChangeDeadline - now)),
-        );
-        if (Option.isNone(maybeNext)) {
-          return true;
-        }
-        next = maybeNext.value;
-      }
+      const next = yield* Queue.take(signals);
       switch (next._tag) {
         case "DisconnectRequested":
           return false;
@@ -1273,17 +1233,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           // An attempt that ran into a long suspension is likely stuck.
           if (next.reason === "application-active-long") {
             return true;
-          }
-          // A new network path restarts an attempt that may be stuck on the old one. Signals that
-          // arrive together count once.
-          if (next.reason === "network-changed" && (yield* takeNetworkChangeRetry)) {
-            if ((yield* Clock.monotonicTimeNanos) >= floorAt) {
-              return true;
-            }
-            networkChangeDeadline = floorAt;
-            // The attempt can fail before the floor, and the retry must still be a quick one.
-            wokeDuringSetup = true;
-            break;
           }
           // Let a slow setup finish. If it fails on the old path, remember the wake it consumed.
           if (ConnectionWakeups.resetsRetryBackoff(next.reason)) {
@@ -1921,7 +1870,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           const next = yield* Queue.take(signals);
           switch (next._tag) {
             case "Wakeup":
-              if (next.reason === "network-changed" && !(yield* takeNetworkChangeRetry)) break;
               return ConnectionWakeups.resetsRetryBackoff(next.reason);
             case "ConnectRequested":
             case "DisconnectRequested":

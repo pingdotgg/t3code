@@ -10,8 +10,6 @@ import { effectiveSnoozed } from "./threadSettled.ts";
 
 // A reconnect after a long absence can report many finished threads at once.
 const MAX_IDLE_PAGES_PER_UPDATE = 8;
-// Spaces out the pages of such a burst, so they leave a slow link to the thread on screen.
-const BURST_SAVE_SPACING_MS = 150;
 
 type ListedThread = Pick<EnvironmentThreadShell, "environmentId" | "id" | "settledOverride"> &
   Parameters<typeof isThreadRunWorking>[0] &
@@ -80,21 +78,6 @@ export function startIdleThreadPageSaver(input: {
 }): () => void {
   let seen: ReadonlyMap<string, SeenThread> = new Map();
   let previous: ReadonlyArray<EnvironmentThreadShell> = [];
-  const pending = new Map<string, ScopedThreadRef>();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-
-  // Saves at once unless a burst is still going out: the device can go offline any moment.
-  const saveNext = () => {
-    timer = undefined;
-    const first = pending.entries().next();
-    if (first.done) return;
-    const [key, ref] = first.value;
-    pending.delete(key);
-    input.save(ref);
-    // oxlint-disable-next-line effecttsgo/global-timers -- Runs in web and native clients outside an Effect runtime
-    if (pending.size > 0) timer = setTimeout(saveNext, BURST_SAVE_SPACING_MS);
-  };
-
   const update = (listed: ReadonlyArray<EnvironmentThreadShell>) => {
     // Streaming updates one row at a time, and a row that kept its object is already in `seen`.
     const threads = listed.filter((thread, index) => thread !== previous[index]);
@@ -103,13 +86,7 @@ export function startIdleThreadPageSaver(input: {
     // oxlint-disable-next-line effecttsgo/global-date -- Atom subscriptions run outside an Effect runtime
     const result = threadsThatWentIdle(seen, threads, new Date().toISOString());
     seen = result.seen;
-    for (const ref of result.idle) pending.set(threadKey(ref), ref);
-    if (timer === undefined) saveNext();
+    for (const ref of result.idle) input.save(ref);
   };
-  const unsubscribe = input.registry.subscribe(input.threadsAtom, update, { immediate: true });
-  return () => {
-    clearTimeout(timer);
-    pending.clear();
-    unsubscribe();
-  };
+  return input.registry.subscribe(input.threadsAtom, update, { immediate: true });
 }

@@ -2,7 +2,7 @@ import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { startIdleThreadPageSaver, threadsThatWentIdle } from "./idleThreadPages.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -134,10 +134,6 @@ describe("threadsThatWentIdle", () => {
 });
 
 describe("startIdleThreadPageSaver", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   it("saves each finished thread once while rows keep their object, move and leave the list", () => {
     const row = (...args: Parameters<typeof thread>) =>
       thread(...args) as unknown as EnvironmentThreadShell;
@@ -161,65 +157,6 @@ describe("startIdleThreadPageSaver", () => {
 
     registry.set(threadsAtom, [c, finishedB, row("a", "idle")]);
     expect(saved).toEqual(["b", "a"]);
-    stop();
-    registry.dispose();
-  });
-
-  it("saves the first thread of a burst at once, spaces out the rest, and drops them on stop", () => {
-    vi.useFakeTimers();
-    const row = (...args: Parameters<typeof thread>) =>
-      thread(...args) as unknown as EnvironmentThreadShell;
-    const registry = AtomRegistry.make();
-    const threadsAtom = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([
-      row("a", "working"),
-      row("b", "working"),
-      row("c", "working"),
-    ]);
-    const saved: string[] = [];
-    const stop = startIdleThreadPageSaver({
-      registry,
-      threadsAtom,
-      save: (ref) => saved.push(ref.threadId),
-    });
-
-    registry.set(threadsAtom, [row("a", "idle"), row("b", "idle"), row("c", "idle")]);
-    expect(saved).toHaveLength(1);
-
-    vi.advanceTimersByTime(149);
-    expect(saved).toHaveLength(1);
-
-    vi.advanceTimersByTime(1);
-    expect(saved).toHaveLength(2);
-
-    stop();
-    vi.advanceTimersByTime(1_000);
-    expect(saved).toHaveLength(2);
-    registry.dispose();
-  });
-
-  it("retains admitted saves across updates past the per-update cap until the queue drains", () => {
-    vi.useFakeTimers();
-    const row = (...args: Parameters<typeof thread>) =>
-      thread(...args) as unknown as EnvironmentThreadShell;
-    const registry = AtomRegistry.make();
-    const initial = Array.from({ length: 9 }, (_, i) => row(`t-${i}`, "working"));
-    const threadsAtom = Atom.make<ReadonlyArray<EnvironmentThreadShell>>(initial);
-    const saved: string[] = [];
-    const stop = startIdleThreadPageSaver({
-      registry,
-      threadsAtom,
-      save: (ref) => saved.push(ref.threadId),
-    });
-
-    registry.set(threadsAtom, [row("t-0", "idle"), ...initial.slice(1)]);
-    registry.set(threadsAtom, [
-      row("t-0", "idle"),
-      ...Array.from({ length: 8 }, (_, i) => row(`t-${i + 1}`, "idle")),
-    ]);
-
-    vi.advanceTimersByTime(7 * 150);
-    expect(saved).toHaveLength(9);
-    expect(new Set(saved)).toEqual(new Set(Array.from({ length: 9 }, (_, i) => `t-${i}`)));
     stop();
     registry.dispose();
   });

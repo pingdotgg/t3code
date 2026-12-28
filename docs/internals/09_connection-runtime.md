@@ -10,8 +10,7 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
   failures use jittered, capped exponential backoff that a short-lived connection does not reset;
   offline and auth failures wait for an explicit wakeup. The first loss of a live session retries
-  at once. A network change retries at once too and starts the backoff over, but not again within a
-  few seconds, so an interface that flaps still backs off.
+  at once.
 - A better route connects beside the live session, which ends only once the new one is ready. That
   is what makes it safe to reconnect over the last working route first, whatever the saved order:
   otherwise a LAN address the device has left delays every reconnect.
@@ -47,13 +46,11 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 
 RPC sockets authenticate at upgrade, while HTTP requests pull current credentials from the
 [authorization service](../../packages/client-runtime/src/authorization/service.ts). A
-reconnect may skip the requests before the upgrade by reusing a short-lived socket ticket held only
-in memory. Only then may it trust the last verified descriptor of an HTTPS direct route: such a name
-can be moved to another server, so whatever sends the credential itself, on a request or on the
-upgrade, reads the descriptor first. Every other direct route proves its environment on each attempt.
-When a shortcut fails before the socket opens, the driver drops what it reused and checks the
-descriptor before it asks for a ticket, so an incompatible server is reported as one and not as a
-refused credential. Never tear down
+reconnect may reuse a short-lived socket ticket held only in memory instead of asking for a new one.
+A direct route still reads the descriptor before every dial, because a ticket is a credential and even
+an HTTPS name can be moved to another server. When a shortcut fails before the socket opens, the
+driver drops what it reused and checks the descriptor before it asks for a ticket, so an incompatible
+server is reported as one and not as a refused credential. Never tear down
 a healthy socket because an HTTP refresh failed—renewal failure belongs to the HTTP operation. Live
 sockets whose access token nears expiry renew in place on the same session so open conversations are
 not interrupted. Session listings retain unrevoked connected sessions after credential expiry so
