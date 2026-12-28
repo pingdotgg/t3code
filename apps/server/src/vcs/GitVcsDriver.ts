@@ -1460,7 +1460,28 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
       outputMode: "error",
     });
-    const names = ["HEAD", ...refs.stdout.split("\n").filter((ref) => ref.length > 0)];
+    const commonDir = yield* resolveGitCommonDir(cwd);
+    const headPath = yield* execute({
+      operation: "GitVcsDriver.checkpoints.resolveLegacyHeadRef",
+      cwd,
+      args: ["rev-parse", "--path-format=absolute", "--git-path", "HEAD"],
+    });
+    const currentHeadRef = path
+      .relative(commonDir, headPath.stdout.replace(/\r?\n$/, ""))
+      .split(path.sep)
+      .join("/");
+    const linkedWorktrees = yield* fileSystem
+      .readDirectory(path.join(commonDir, "worktrees"))
+      .pipe(Effect.orElseSucceed(() => []));
+    const worktreeRefs = linkedWorktrees
+      .filter((name) => currentHeadRef !== `worktrees/${name}/HEAD`)
+      .map((name) => `worktrees/${name}/HEAD`);
+    const names = [
+      "HEAD",
+      ...refs.stdout.split("\n").filter((ref) => ref.length > 0),
+      ...(currentHeadRef === "HEAD" ? [] : ["main-worktree/HEAD"]),
+      ...worktreeRefs,
+    ];
     const holders = new Set<string>();
     const move = `@{${movedAt}}`;
     for (let offset = 0; offset < names.length; offset += LEGACY_REFLOG_BATCH_SIZE) {
@@ -1485,27 +1506,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         if (!line.startsWith(`${head} `) || !line.endsWith(move)) continue;
         holders.add(line.slice(line.indexOf(" ") + 1, -move.length));
       }
-    }
-    const worktreeHeads = yield* execute({
-      operation: "GitVcsDriver.checkpoints.readLegacyWorktreeReflogs",
-      cwd,
-      args: [
-        "-c",
-        "log.showSignature=false",
-        "log",
-        "--walk-reflogs",
-        "--date=unix",
-        "--format=%H %gD",
-        "--exclude=refs/*",
-        "--all",
-        "--",
-      ],
-      maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
-      outputMode: "error",
-    });
-    for (const line of worktreeHeads.stdout.split("\n")) {
-      if (!line.startsWith(`${head} `) || !line.endsWith(move)) continue;
-      holders.add(line.slice(line.indexOf(" ") + 1, -move.length));
     }
     return holders;
   });
@@ -3489,9 +3489,23 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           Effect.orElseSucceed(() => new Set<string>()),
         );
         const branches = [...holders].filter((holder) => holder.startsWith("refs/heads/"));
-        // A single branch plus HEAD is indistinguishable from a removed twin's destination. Keep
-        // the safe restore only for detached legacy checkpoints with no competing branch evidence.
-        return !holders.has("HEAD") || branches.length > 0 || holders.size > branches.length + 1;
+        const detached = yield* execute({
+          operation: "GitVcsDriver.checkpoints.readLegacyHeadState",
+          cwd: input.cwd,
+          args: ["symbolic-ref", "--quiet", "HEAD"],
+          allowNonZeroExit: true,
+        }).pipe(
+          Effect.map((result) => result.exitCode !== 0),
+          Effect.orElseSucceed(() => true),
+        );
+        // A detached folder with only its HEAD matching is indistinguishable from a removed twin
+        // whose worktree and branch no longer retain any reflog evidence.
+        return (
+          !holders.has("HEAD") ||
+          branches.length > 0 ||
+          holders.size > branches.length + 1 ||
+          (detached && holders.size === 1)
+        );
       },
     ),
 

@@ -1213,11 +1213,24 @@ it.effect.each([
   { snapshot: "was taken before snapshots named their folder" },
   { snapshot: "is an older one and both worktrees were made at once", twin: true },
   { snapshot: "is an older one of a removed twin worktree", twin: true, removed: true },
+  {
+    snapshot: "is an older one of a removed twin worktree with a detached destination",
+    twin: true,
+    removed: true,
+    detached: true,
+  },
   { snapshot: "is one of the oldest and its run is on record", oldest: true, recorded: true },
   { snapshot: "is one of the oldest, on a commit made in the other folder", oldest: true },
 ])(
   "a file rewind is refused in the worktree a thread moved to when the snapshot $snapshot",
-  ({ snapshot, twin = false, removed = false, oldest = false, recorded = false }) =>
+  ({
+    snapshot,
+    twin = false,
+    removed = false,
+    detached = false,
+    oldest = false,
+    recorded = false,
+  }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1250,8 +1263,12 @@ it.effect.each([
         yield* gitIn(repoDir, 1_790_000_000, "worktree", "add", "-b", "first", first);
         const secondAt = twin ? 1_790_000_000 : 1_790_000_001;
         // Only a branch made with its worktree still has the move once the worktree is removed.
-        if (!removed) yield* git("branch", "second");
-        const branch = removed ? ["-b", "second", second] : [second, "second"];
+        if (!removed && !detached) yield* git("branch", "second");
+        const branch = detached
+          ? ["--detach", second]
+          : removed
+            ? ["-b", "second", second]
+            : [second, "second"];
         yield* gitIn(repoDir, secondAt, "worktree", "add", ...branch);
         yield* fs.writeFileString(path.join(second, "committed.txt"), "second\n");
         yield* gitIn(second, 1_790_000_002, "add", ".");
@@ -1314,7 +1331,10 @@ it.effect.each([
           .getThreadRecords(threadId, ["runs"])
           .pipe(Effect.map(({ runs }) => runs.map((run) => run.status)));
 
-        if (removed) yield* git("worktree", "remove", "--force", first);
+        if (removed) {
+          yield* git("worktree", "remove", "--force", first);
+          if (detached) yield* git("branch", "-D", "first");
+        }
         const refused = yield* rewindIn(second);
         assert.equal(
           refused._tag === "Failure" ? refused.failure.reason : refused._tag,

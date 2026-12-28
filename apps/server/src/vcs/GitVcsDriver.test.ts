@@ -1716,6 +1716,90 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as con
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("legacy reflog holders are aggregated across bounded ref batches", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const setupDriver = yield* GitVcsDriver.makeVcsDriverShape();
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-legacy-reflog-batches-" });
+    const repo = path.join(root, "repo");
+    const source = path.join(root, "source");
+    const destination = path.join(root, "destination");
+    const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/legacy-reflog-batches");
+    const at = 1_700_000_000;
+    const git = (cwd: string, args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) =>
+      setupDriver.execute({
+        operation: "GitVcsDriver.test.legacyReflogBatches",
+        cwd,
+        args,
+        ...(env === undefined ? {} : { env }),
+      });
+
+    yield* fs.makeDirectory(repo);
+    yield* git(repo, ["init", "-b", "main"]);
+    yield* git(repo, ["config", "user.name", "Test"]);
+    yield* git(repo, ["config", "user.email", "test@test.com"]);
+    yield* fs.writeFileString(path.join(repo, "README.md"), "initial\n");
+    yield* git(repo, ["add", "."]);
+    yield* git(repo, ["commit", "-m", "initial"], {
+      GIT_AUTHOR_DATE: `@${at - 100} +0000`,
+      GIT_COMMITTER_DATE: `@${at - 100} +0000`,
+    });
+    yield* git(repo, ["branch", "z-destination"]);
+    yield* git(repo, ["worktree", "add", "-b", "z-source", source, "HEAD"], {
+      GIT_COMMITTER_DATE: `@${at} +0000`,
+    });
+    for (let index = 0; index < 70; index += 1) {
+      yield* git(repo, ["branch", `filler-${String(index).padStart(3, "0")}`]);
+    }
+    yield* git(repo, ["worktree", "add", destination, "z-destination"], {
+      GIT_COMMITTER_DATE: `@${at} +0000`,
+    });
+    const head = (yield* git(destination, ["rev-parse", "HEAD"])).stdout.trim();
+    yield* setupDriver.checkpoints.captureHeadCheckpoint({
+      cwd: source,
+      checkpointRef,
+      head,
+    });
+    const message = (yield* git(source, ["log", "-1", "--format=%B", checkpointRef])).stdout;
+    const legacyMessage = message.replace(/^T3-Folder: .*\n/m, "");
+    const legacyCommit = (yield* git(source, [
+      "commit-tree",
+      `${checkpointRef}^{tree}`,
+      "-p",
+      `${checkpointRef}^1`,
+      "-m",
+      legacyMessage,
+    ])).stdout.trim();
+    yield* git(source, ["update-ref", checkpointRef, legacyCommit]);
+
+    const batches: number[] = [];
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (input.args.includes("--stdin")) {
+            batches.push(
+              String(input.stdin ?? "")
+                .trimEnd()
+                .split("\n").length,
+            );
+          }
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    assert.isTrue(
+      yield* driver.checkpoints.isCheckpointFromElsewhere({
+        cwd: destination,
+        checkpointRef,
+      }),
+    );
+    assert.isTrue(batches.length > 1);
+    assert.isTrue(batches.every((size) => size > 0 && size <= 64));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("checkpoint authorship works with git that rejects --diff-merges=remerge", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
