@@ -653,7 +653,7 @@ it.effect("Stop takes Send's place while a turn runs, and waits until the stop l
   }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect("holding Command while a turn runs flips Send to the alternate action", () =>
+it.effect("holding Command while a turn runs flips Send to Queue, and its click queues", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, { ...threadComposerProps, isRunning: true });
     yield* play.mounted(MountPromptEditor, edited("Also check the tests"));
@@ -662,6 +662,14 @@ it.effect("holding Command while a turn runs flips Send to the alternate action"
     const mac = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
     yield* play.press(mac ? "Meta" : "Control", mac ? { meta: true } : { ctrl: true });
     yield* play.expect(HtmlLocator.role("button", { name: "Queue message" })).toExist();
+
+    // A click does what the button says: the message waits for the turn instead of steering it.
+    yield* play.click(HtmlLocator.role("button", { name: "Queue message" }));
+    yield* expectDraft(play, "");
+    const sent = yield* sentMessages;
+    assert.strictEqual(sent.length, 1);
+    assert.deepStrictEqual(sent[0]?.dispatchMode, { type: "queue_after_active" });
+    assert.isUndefined(sent[0]?.deliveryIntent);
   }).pipe(Effect.provide(playComposer())),
 );
 

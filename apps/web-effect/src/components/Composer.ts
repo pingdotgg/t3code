@@ -4117,8 +4117,11 @@ function ComposerFooter(
                                 ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
                                 : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
                             )
-                            .on("click", ({ meta, ctrl }) =>
-                              ComposerMessage.PressedSend({ alternate: meta || ctrl }),
+                            // The held modifier names the button, so a click does what it says.
+                            .on("click", (click) =>
+                              ComposerMessage.PressedSend({
+                                alternate: alternateModifierOf(click) || model.alternateHeld,
+                              }),
                             )
                             .children(
                               stage !== null &&
