@@ -125,6 +125,7 @@ interface SendOptions {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly notification?: OrchestrationV2Notification;
   readonly explicitQueue?: true;
+  readonly idleCompaction?: "onReturn";
   readonly outputSchema?: OrchestrationV2Run["outputSchema"];
 }
 
@@ -154,6 +155,7 @@ const dispatchMessage = (
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
   ...(options.notification === undefined ? {} : { notification: options.notification }),
   ...(options.explicitQueue === undefined ? {} : { explicitQueue: options.explicitQueue }),
+  ...(options.idleCompaction === undefined ? {} : { idleCompaction: options.idleCompaction }),
   ...(options.outputSchema === undefined ? {} : { outputSchema: options.outputSchema }),
   dispatchMode,
   createdBy: options.createdBy ?? "user",
