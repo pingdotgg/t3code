@@ -646,6 +646,8 @@ export const Composer = memo(function Composer(props: {
     context: OrchestrationMessageContext | undefined,
   ) => Promise<string | null>;
   readonly placeholder?: string;
+  /** Blocks sending; the draft stays, so its text can still be copied. */
+  readonly threadDeleted?: boolean;
   /** True when the thread's workspace folder is missing; blocks sending new messages. */
   readonly workspaceMissing?: boolean;
   /** Shown above the draft, like apps/mobile's new-task context controls. */
@@ -1219,7 +1221,11 @@ export const Composer = memo(function Composer(props: {
     (queuedEdit === null && reviewCommentCount > 0);
   const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
   const sendBlocked =
-    workspaceBlocked || attachmentBlock !== null || operateDenied || modelUnavailable;
+    props.threadDeleted === true ||
+    workspaceBlocked ||
+    attachmentBlock !== null ||
+    operateDenied ||
+    modelUnavailable;
   const sendOpen = !sendBlocked && !importsPending && canEdit && !sendInFlight && !savingPaste;
   const canSend = hasContent && sendOpen && !dictating;
   // Send stops the microphone. Check the draft again once the recording or transcript lands.

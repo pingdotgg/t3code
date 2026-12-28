@@ -231,6 +231,7 @@ import {
   worktreeSetupHandedOff,
 } from "./WorktreeSetupCard.tsx";
 import { resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
+import { isConfirmedThreadDeletion } from "./threadDeletion.ts";
 
 // UIKit reuses a cell only for items of its type. One type per entry kind hands a scrolled-in
 // message a cell that already holds a message tree, so React updates it instead of rebuilding
@@ -503,8 +504,23 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useAtomMount(threadStreamHaptics(threadRef));
 
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
+  const threadStatus = useAtomValue(environmentThreadDetails.statusAtom(threadRef));
+  const pendingFirstMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
+  const [heldFirstMessage, setHeldFirstMessage] = useState<PendingThreadMessage | null>(null);
+  const heldFirstMessageListed =
+    heldFirstMessage !== null &&
+    thread?.projection.messages.some((message) => message.id === heldFirstMessage.messageId) ===
+      true;
+  const nextHeldFirstMessage =
+    pendingFirstMessage ?? (heldFirstMessageListed ? null : heldFirstMessage);
+  if (nextHeldFirstMessage !== heldFirstMessage) setHeldFirstMessage(nextHeldFirstMessage);
+  const threadDeleted = isConfirmedThreadDeletion({
+    status: threadStatus,
+    hasPendingOrHeldFirstMessage: pendingFirstMessage !== null || heldFirstMessage !== null,
+    hasThreadShell: shell !== null,
+  });
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
@@ -1445,6 +1461,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
           hasWorktree={shell?.worktreePath != null}
+          threadDeleted={threadDeleted}
           syncingMessages={syncingMessages}
           latestRun={latestRun}
           runlessWorkStartedAt={runlessWorkStartedAt}
@@ -1526,6 +1543,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           <Composer
             threadRef={threadRef}
             bottomInset={bottomInset}
+            threadDeleted={threadDeleted}
             workspaceMissing={missingWorkspace !== null}
             run={composerRun}
             accessory={composerAccessory}
@@ -1541,6 +1559,7 @@ interface ThreadTimelinePaneProps {
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
   readonly hasWorktree: boolean;
+  readonly threadDeleted: boolean;
   readonly syncingMessages: boolean;
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly runlessWorkStartedAt: string | null;
@@ -1565,6 +1584,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     guestShare,
     shellPreparing,
     hasWorktree,
+    threadDeleted,
     syncingMessages,
     latestRun,
     runlessWorkStartedAt,
@@ -2238,7 +2258,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   return (
     <TimelineContext.Provider value={actions}>
       {timeline}
-      {loadError !== null && pendingEntry === null ? (
+      {loadError !== null && !threadDeleted && pendingEntry === null ? (
         <ThreadPlaceholder
           title={m(msg("Could not load conversation"))}
           detail={loadError}
@@ -2246,12 +2266,18 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           right={contentSidesRight}
         />
       ) : null}
-      {showEmptyPlaceholder ? (
+      {threadDeleted || showEmptyPlaceholder ? (
         <ThreadPlaceholder
-          title={m(msg("No conversation yet"))}
-          detail={m(
-            msg("Ask the agent to inspect the repo, run a command, or continue the active thread."),
-          )}
+          title={threadDeleted ? m(msg("This thread was deleted.")) : m(msg("No conversation yet"))}
+          detail={
+            threadDeleted
+              ? undefined
+              : m(
+                  msg(
+                    "Ask the agent to inspect the repo, run a command, or continue the active thread.",
+                  ),
+                )
+          }
           left={contentSidesLeft}
           right={contentSidesRight}
         />
@@ -2260,10 +2286,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   );
 });
 
-/** Mounted only when the thread has no messages to show, so reading top safe area never runs during timeline scroll. */
+/** Mounted only when the thread has no messages to show or was deleted, so reading top safe area never runs during timeline scroll. */
 function ThreadPlaceholder(props: {
   readonly title: string;
-  readonly detail: string;
+  readonly detail?: string;
   readonly left: number;
   readonly right: number;
 }) {
@@ -2292,15 +2318,17 @@ function ThreadPlaceholder(props: {
       >
         {props.title}
       </Text>
-      <Text
-        fontSize={14}
-        color={theme.secondary}
-        textAlign="center"
-        numberOfLines={0}
-        layout={{ maxWidth: 320 }}
-      >
-        {props.detail}
-      </Text>
+      {props.detail === undefined ? null : (
+        <Text
+          fontSize={14}
+          color={theme.secondary}
+          textAlign="center"
+          numberOfLines={0}
+          layout={{ maxWidth: 320 }}
+        >
+          {props.detail}
+        </Text>
+      )}
     </View>
   );
 }
