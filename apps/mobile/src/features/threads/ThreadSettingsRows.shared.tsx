@@ -23,12 +23,7 @@ type RowSelectionProps = {
   readonly minimumHeight?: number;
 };
 
-export function ModelRowContent(
-  props: ModelRowProps &
-    RowSelectionProps & {
-      readonly subtitleNumberOfLines: number;
-    },
-) {
+export function ModelRowContent(props: ModelRowProps & RowSelectionProps) {
   const gt = useGT();
   const badge = props.option.providerBadge;
   const disabled =
@@ -120,14 +115,8 @@ export function ModelRowContent(
               </Text>
             ) : null}
           </View>
-          {subtitle ? (
-            <Text
-              className="text-xs text-foreground-muted"
-              numberOfLines={props.subtitleNumberOfLines}
-            >
-              {subtitle}
-            </Text>
-          ) : null}
+          {/* No line limit: the end of a backend name is what tells two same-named models apart. */}
+          {subtitle ? <Text className="text-xs text-foreground-muted">{subtitle}</Text> : null}
           {props.option.notice ? (
             <Text className="text-xs text-foreground-muted">{props.option.notice}</Text>
           ) : null}

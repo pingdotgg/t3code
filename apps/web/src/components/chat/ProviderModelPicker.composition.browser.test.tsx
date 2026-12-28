@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "../../index.css";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { act, render } from "../../../test/render";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
@@ -13,7 +14,18 @@ import { ProviderModelPicker } from "./ProviderModelPicker";
 
 const instanceId = ProviderInstanceId.make("codex");
 
-function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig }) {
+const defaultModels = [
+  { slug: "original", name: "Original model" },
+  { slug: "target", name: "Target model" },
+];
+
+function Picker({
+  keybindings = [],
+  models = defaultModels,
+}: {
+  keybindings?: ResolvedKeybindingsConfig;
+  models?: ReadonlyArray<{ slug: string; name: string; subProvider?: string }>;
+}) {
   const [model, setModel] = useState("original");
   return (
     <>
@@ -39,17 +51,7 @@ function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig 
           },
         ])}
         keybindings={keybindings}
-        modelOptionsByInstance={
-          new Map([
-            [
-              instanceId,
-              [
-                { slug: "original", name: "Original model" },
-                { slug: "target", name: "Target model" },
-              ],
-            ],
-          ])
-        }
+        modelOptionsByInstance={new Map([[instanceId, models]])}
         settingLabel="Fallback model"
         onInstanceModelChange={(_, selected) => setModel(selected)}
       />
@@ -90,6 +92,39 @@ it("keeps composition keys out of model selection and dismissal", async () => {
   await expect.element(search).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(search).not.toBeInTheDocument();
+});
+
+it("shows long model names and backend names in full", async () => {
+  const east = "Company Azure OpenAI Gateway / Production East";
+  const west = "Company Azure OpenAI Gateway / Production West";
+  const longName = "DeepSeek V4.1 Flash 1017 Thinking Extended Context 128K";
+  await using _screen = await render(
+    <Picker
+      models={[
+        ...defaultModels,
+        { slug: "east/gpt", name: "GPT-6", subProvider: east },
+        { slug: "west/gpt", name: "GPT-6", subProvider: west },
+        { slug: "long", name: longName, subProvider: "OpenCode Go" },
+      ]}
+    />,
+  );
+  await page.getByRole("button", { name: "Fallback model: Original model" }).click();
+  await expect.element(page.getByRole("option", { name: /DeepSeek/ })).toBeVisible();
+
+  const labels = [...document.querySelectorAll<HTMLElement>('[role="option"] :is(div, span)')]
+    .filter((element) => !element.classList.contains("sr-only"))
+    .filter((element) => [...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE));
+  expect(labels.map((label) => label.firstChild?.textContent)).toEqual(
+    expect.arrayContaining([east, west, longName, "OpenCode Go"]),
+  );
+  for (const label of labels) {
+    const row = label.closest('[role="option"]')!.getBoundingClientRect();
+    const box = label.getBoundingClientRect();
+    expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+    expect(getComputedStyle(label).textOverflow).not.toBe("ellipsis");
+    expect(box.left).toBeGreaterThanOrEqual(row.left);
+    expect(box.right).toBeLessThanOrEqual(row.right);
+  }
 });
 
 it("locks background scroll on the owning pop-out window instead of the main window", async () => {

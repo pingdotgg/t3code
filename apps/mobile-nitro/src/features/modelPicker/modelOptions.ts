@@ -18,6 +18,8 @@ export type ModelOption = {
   readonly key: string;
   readonly label: string;
   readonly shortName: string;
+  /** The backend that runs the model, where one provider instance reaches several. */
+  readonly subProvider?: string;
   readonly providerKey: string;
   readonly providerLabel: string;
   readonly providerIconUrl: string | null;
@@ -166,6 +168,7 @@ function computeModelOptions(
             model,
             isProviderDriverKind(provider.driver) ? provider.driver : null,
           ) ?? model.name,
+        ...(model.subProvider ? { subProvider: model.subProvider } : {}),
         providerKey: provider.instanceId,
         providerLabel,
         providerIconUrl: provider.iconUrl ?? null,

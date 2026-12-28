@@ -39,11 +39,11 @@ export const ModelListRow = memo(function ModelListRow(props: {
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
 }) {
   const gt = useGT();
-  const model = {
+  const displayName = getDisplayModelName({
     slug: props.slug,
     name: props.name,
     subProvider: props.subProvider,
-  };
+  });
 
   const row = (
     <ComboboxItem
@@ -73,22 +73,26 @@ export const ModelListRow = memo(function ModelListRow(props: {
         indicatorBackground="var(--popover)"
       />
       <div className="min-w-0 flex-1 text-left">
-        <div className="flex min-w-0 items-center gap-2">
-          <div
-            className="min-w-0 truncate text-sm font-normal leading-snug"
-            // Names the row in full on hover only when it is cut off.
-            onPointerEnter={(event) => {
-              const name = event.currentTarget;
-              name.title = name.scrollWidth > name.clientWidth ? getDisplayModelName(model) : "";
-            }}
-          >
-            {getDisplayModelName(model)}
-            {/* The logo is decorative, so name the provider for screen readers. */}
-            <span className="sr-only">, {props.providerDisplayName}</span>
+        {/* Too long for one line, the name wraps and the backend moves below it; neither is cut. */}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+          <div className="flex max-w-full min-w-0 items-center gap-2">
+            <div
+              className="min-w-0 text-sm font-normal leading-snug wrap-anywhere"
+              dir={textDirection(displayName)}
+            >
+              {displayName}
+              {/* The logo is decorative, so name the provider for screen readers. */}
+              <span className="sr-only">, {props.providerDisplayName}</span>
+            </div>
+            {props.isSelected ? (
+              <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" />
+            ) : null}
           </div>
-          {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
           {props.subProvider ? (
-            <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
+            <span
+              className="max-w-full min-w-0 text-xs text-muted-foreground/70 wrap-anywhere"
+              dir={textDirection(props.subProvider)}
+            >
               {props.subProvider}
             </span>
           ) : null}
