@@ -10743,6 +10743,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     { capacity: REPOSITORY_PATHS_CACHE_CAPACITY, timeToLive: () => Duration.zero },
   );
 
+  // Untraced: the listRefs span already covers it.
   const exactBranchExists = Effect.fnUntraced(function* (cwd: string, name: string) {
     // Keep misses cheap. On a case-insensitive filesystem, show-ref --verify can also
     // succeed for a different spelling of a loose ref, so confirm the name Git lists.
