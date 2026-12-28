@@ -40,7 +40,16 @@ import {
   threadLinkCandidates,
 } from "@t3tools/shared/threadLinks";
 import { msg } from "gt-i18n";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
@@ -124,6 +133,8 @@ const HOME_PATH = /^~[\\/]/;
 const PARENT_SEGMENT = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
 // On POSIX `\` is a file name character, so only `/` separates segments there.
 const POSIX_PARENT_SEGMENT = /(?:^|\/)\.\.(?:\/|$)/;
+const CURRENT_DIR_PREFIX = /^\.[\\/]+[^\\/]/;
+const POSIX_CURRENT_DIR_PREFIX = /^\.\/+[^/]/;
 const IMAGE_BLOCK_LAYOUT = { gap: 6, alignItems: "flex-start" } as const;
 const CAPTION_LAYOUT = { flexShrink: 1 } as const;
 
@@ -137,13 +148,15 @@ function threadFilePaths(
   homeDirectory: string | undefined,
 ) {
   const home = HOME_PATH.test(path);
-  const parent = workspaceRoot?.startsWith("/") ? POSIX_PARENT_SEGMENT : PARENT_SEGMENT;
+  const posix = workspaceRoot?.startsWith("/");
+  const parent = posix ? POSIX_PARENT_SEGMENT : PARENT_SEGMENT;
+  const currentDir = posix ? POSIX_CURRENT_DIR_PREFIX : CURRENT_DIR_PREFIX;
   const resolved =
     workspaceRoot === null
       ? path
       : home
         ? resolvePathLinkTarget(path, workspaceRoot, homeDirectory)
-        : parent.test(path) && !isAbsolutePath(path)
+        : (parent.test(path) || currentDir.test(path)) && !isAbsolutePath(path)
           ? resolveMarkdownLinkPath(path, workspaceRoot)
           : path;
   if (HOME_PATH.test(resolved)) return null;
@@ -745,11 +758,12 @@ function runLinkMenuAction(
 }
 
 function useThreadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
-  const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
-  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
-  const project = useAtomValue(
-    projectAtomOrNone(threadRef.environmentId, thread?.projection.thread.projectId),
+  const projectId = useAtomValue(
+    environmentThreadDetails.threadOutlineAtom(threadRef),
+    (thread) => thread?.projection.thread.projectId,
   );
+  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
+  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, projectId));
   return worktreePath ?? project?.workspaceRoot ?? null;
 }
 
@@ -1382,6 +1396,14 @@ function EnvironmentVideoEmbed(props: {
   );
 }
 
+// A loaded image can replace its placeholder without a commit in the containing card.
+export const MarkdownImageLayoutContext = createContext<React.EffectCallback | null>(null);
+
+function useImageLayoutNotification() {
+  const onLayout = useContext(MarkdownImageLayoutContext);
+  useEffect(() => onLayout?.());
+}
+
 function EnvironmentMessageImage(props: {
   readonly environmentId: EnvironmentId;
   readonly sourceUrl: string;
@@ -1398,6 +1420,7 @@ function EnvironmentMessageImage(props: {
   readonly gallery: MessageImageGallery;
   readonly navigation: Navigation;
 }) {
+  useImageLayoutNotification();
   const theme = useTheme();
   const thumbnail = useRef<NativeView | null>(null);
   const m = useMessages();
@@ -1512,6 +1535,7 @@ function DirectMessageImage(props: {
   readonly gallery: MessageImageGallery;
   readonly navigation: Navigation;
 }) {
+  useImageLayoutNotification();
   const theme = useTheme();
   const thumbnail = useRef<NativeView | null>(null);
   const forgeAsset = useAssetUrlState(props.environmentId, props.forgeResource ?? null);
