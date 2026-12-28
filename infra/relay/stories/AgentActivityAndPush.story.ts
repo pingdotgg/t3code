@@ -589,7 +589,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           };
         }),
       ),
-      Story.drainFcm(),
+      Story.drainFcm({ processed: 1, acked: 1, retried: 0 }),
       Story.expect("no alert for the old key's thread", ({ ctx }) => {
         expect(ctx.http.fcmRequests).toEqual([]);
       }),
