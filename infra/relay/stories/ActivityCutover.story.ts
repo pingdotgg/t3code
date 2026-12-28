@@ -292,6 +292,63 @@ describe("Spec: Moving Accounts to Activity Objects and Back", () => {
     );
   });
 
+  it.effect("starts an account once, even when the feed never hears that it did", () => {
+    const second = Story.Host.ref("env-second");
+    return story(
+      ...setUp,
+      Story.do("replies get lost", ({ ctx }) => {
+        ctx.activity.losesReplies.add(alice.userId);
+      }),
+      Story.Activity.moveAccountsTo("objects"),
+      Story.do("replies arrive again", ({ ctx }) => {
+        ctx.activityFeed.stopped = true;
+        ctx.activity.losesReplies.clear();
+      }),
+      Story.Host.publishActivity(box, "two", {
+        threadTitle: "Two",
+        phase: "waiting_for_approval",
+        jti: "once",
+      }),
+      Story.ok(),
+      // The link changes before the next round, so the feed sends a newer copy to an object that it
+      // thinks has not started.
+      Story.User.link(alice, second, { managedTunnelsEnabled: false }),
+      Story.Activity.setFeed(true),
+      ...deliver(),
+      expectAlerts("the accepted alert is still sent", ["la-card: Two", "push-plain: Two"]),
+      Story.Host.publishActivity(box, "two", { threadTitle: "Two", jti: "once" }),
+      Story.status(401, { reason: "replayed_nonce" }),
+    );
+  });
+
+  it.effect("drops cards that Postgres still had queued", () => {
+    const pixel = Story.Device.android("android-card", { label: "Pixel", pushToken: "fcm-card" });
+    const expectCards = (label: string, apns: ReadonlyArray<string>, fcm: number) =>
+      Story.expect(label, (state) => {
+        expect(pushesTo(state)).toEqual(apns);
+        expect(state.ctx.http.fcmRequests).toHaveLength(fcm);
+      });
+    return story(
+      ...setUp,
+      Story.User.registerDevice(alice, pixel),
+      Story.ok(),
+      Story.drainFcm(),
+      Story.advance("1 minute"),
+      forgetPushes,
+      Story.External.clearRecorded("fcm"),
+      Story.Host.publishActivity(box, "one", { threadTitle: "Renamed" }),
+      Story.ok(),
+      Story.expect("both queues hold a card", ({ ctx }) => {
+        expect([ctx.queues.apnsJobs.length, ctx.queues.fcmJobs.length]).toEqual([1, 1]);
+      }),
+      Story.Activity.moveAccountsTo("objects"),
+      expectCards("the object sends the current card", ["la-card: card"], 1),
+      Story.drainApns(),
+      Story.drainFcm(),
+      expectCards("the queued ones are dropped", ["la-card: card"], 1),
+    );
+  });
+
   it.effect("refuses proofs that a machine's previous account may have used", () => {
     const bob = Story.User.ref("user_next_owner");
     return story(

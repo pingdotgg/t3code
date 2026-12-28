@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ActivityShadow from "../activity/ActivityShadow.ts";
+import { isSentByObject } from "../activity/PermissionOutbox.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as RelayDb from "../db.ts";
 import { relayMobileDevices } from "../persistence/schema.ts";
@@ -302,6 +303,8 @@ const make = Effect.gen(function* () {
           alert = androidAlertForState(state, preferences.value, now.epochMilliseconds);
         }
       }
+      // Postgres still sends the alerts it decided before the account moved, but no more cards.
+      if (alert === null && isSentByObject(target.account_mode)) return;
       const displayedAggregate = preferences.value.liveActivitiesEnabled ? aggregate : null;
       const active = (displayedAggregate?.activeCount ?? 0) > 0;
       if (!displayedAggregate && !alert && !previousAggregate && job.state !== null) return;

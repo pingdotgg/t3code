@@ -62,6 +62,8 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
   const comparisons: Array<{ readonly userId: string; readonly comparison: PublishComparison }> =
     [];
   const unreachable = new Set<string>();
+  /** Accounts whose object applies copies, but whose replies never arrive. */
+  const losesReplies = new Set<string>();
 
   const pushClients = yield* Layer.build(
     Layer.mergeAll(
@@ -108,8 +110,14 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
       : Effect.flatMap(makeAccount(userId), use);
 
   const service = ActivityObjects.ActivityObjects.of({
-    applyCopy: ({ userId, copy }) =>
-      call("apply-copy", userId, (account) => account.applyCopy(copy)),
+    applyCopy: Effect.fnUntraced(function* ({ userId, copy }) {
+      const applied = yield* call("apply-copy", userId, (account) => account.applyCopy(copy));
+      if (!losesReplies.has(userId)) return applied;
+      return yield* new ActivityObjects.ActivityObjectError({
+        operation: "apply-copy",
+        cause: new Error("the reply was lost"),
+      });
+    }),
     observePublish: ({ userId, observation }) =>
       call("observe-publish", userId, (account) =>
         account
@@ -166,6 +174,7 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
     watermark: watermarks.run("permissions", PermissionWatermarkStore.read),
     comparisons,
     unreachable,
+    losesReplies,
     layer: Layer.merge(
       Layer.succeed(ActivityObjects.ActivityObjects, service),
       // Runs before the response, so a step sees its effects.

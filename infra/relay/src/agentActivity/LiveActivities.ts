@@ -140,6 +140,10 @@ export interface LiveActivityRow {
 
 export type TargetRow = DeviceRow & LiveActivityRow;
 
+export interface CurrentTargetRow extends DeviceRow, LiveActivityRow {
+  readonly account_mode: string | null;
+}
+
 export interface DeliveryTargetsForUser {
   readonly deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord;
   readonly targets: ReadonlyArray<TargetRow>;
@@ -157,7 +161,7 @@ export class LiveActivities extends Context.Service<
     >;
     readonly listTargets: (input: {
       readonly userId: string;
-    }) => Effect.Effect<ReadonlyArray<TargetRow>, LiveActivityTargetListPersistenceError>;
+    }) => Effect.Effect<ReadonlyArray<CurrentTargetRow>, LiveActivityTargetListPersistenceError>;
     /** One query for publish fan-out: linked users who want agent activity, with their devices. */
     readonly listDeliveryTargetsForEnvironment: (input: {
       readonly environmentId: string;
@@ -217,6 +221,8 @@ const targetColumns = {
   last_aggregate_json: relayLiveActivities.lastAggregateJson,
   last_live_activity_delivery_at: relayLiveActivities.lastLiveActivityDeliveryAt,
 };
+/** Set once the account's activity object owns its cards. */
+const accountMode = { account_mode: relayActivityAccounts.mode };
 
 const liveActivityJoin = and(
   eq(relayLiveActivities.userId, relayMobileDevices.userId),
@@ -378,9 +384,13 @@ const make = Effect.gen(function* () {
 
     listTargets: Effect.fn("relay.live_activities.list_targets")(function* (input) {
       return yield* db
-        .select(targetColumns)
+        .select({ ...targetColumns, ...accountMode })
         .from(relayMobileDevices)
         .leftJoin(relayLiveActivities, liveActivityJoin)
+        .leftJoin(
+          relayActivityAccounts,
+          eq(relayActivityAccounts.userId, relayMobileDevices.userId),
+        )
         .where(eq(relayMobileDevices.userId, input.userId))
         .pipe(
           Effect.flatMap(normalizeTargetRows),

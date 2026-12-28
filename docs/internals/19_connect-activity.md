@@ -81,9 +81,9 @@ over the other's unsent work, so nothing has to work out whether that work was a
 
 - **To the object.** Relay isolates remember an account's sender for up to 30 seconds, so Postgres can
   still decide a few publishes after the change. The feed waits until that is over, then sends a copy
-  that also holds devices, threads and their proof ids. Only publishes the object receives can ring. A
-  card Postgres still had queued can arrive after a newer one, so the object sends the current card
-  again once the queue's retries are over.
+  that also holds devices, threads and their proof ids. Only publishes the object receives can ring.
+  Alerts that Postgres already queued still go out, but its queued cards are dropped, and the object
+  sends the current one when it starts.
 - **Back to Postgres.** The object stops deciding when it receives the change, and answers with its
   devices, threads and proof ids. The feed writes them to Postgres and sets the mode in the same
   transaction. The object still delivers the alerts it owes.

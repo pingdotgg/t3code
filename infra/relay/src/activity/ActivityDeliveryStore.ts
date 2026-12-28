@@ -438,7 +438,7 @@ export const forgetDevice = Effect.fn("ActivityDeliveryStore.forgetDevice")(func
 /** Starts sending for these devices from what Postgres last showed on them. */
 export const startFrom = Effect.fn("ActivityDeliveryStore.startFrom")(function* (
   devices: ReadonlyArray<DeviceCopy>,
-  refreshAt: number,
+  now: number,
 ) {
   yield* clear;
   for (const device of devices) {
@@ -448,7 +448,7 @@ export const startFrom = Effect.fn("ActivityDeliveryStore.startFrom")(function* 
       ...EMPTY_DELIVERY,
       card: device.last_aggregate_json,
       card_sent_at: Number.isNaN(sentAt) ? null : sentAt,
-      due_at: refreshAt,
+      due_at: now,
       resend: 1,
     });
   }

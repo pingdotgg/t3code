@@ -33,6 +33,7 @@ import {
   type ApnsDeliveryJobVerificationError,
 } from "./apnsDeliveryJobs.ts";
 import * as ActivityShadow from "../activity/ActivityShadow.ts";
+import { isSentByObject } from "../activity/PermissionOutbox.ts";
 import * as AgentActivityRows from "./AgentActivityRows.ts";
 import * as DeliveryAttempts from "./DeliveryAttempts.ts";
 import * as LiveActivities from "./LiveActivities.ts";
@@ -536,6 +537,11 @@ const make = Effect.gen(function* () {
                   },
                 })
               : null));
+    }
+    // Postgres still sends the alerts it decided before the account moved, but no more cards.
+    if (alert === null && isSentByObject(currentTarget.account_mode)) {
+      yield* completeJob({ apnsReason: "The account's activity object sends its cards." });
+      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     if (
       aggregate !== null &&

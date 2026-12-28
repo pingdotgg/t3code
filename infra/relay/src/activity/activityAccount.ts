@@ -28,8 +28,6 @@ import { claimDeviceTokens, tokenDigest } from "./tokenClaims.ts";
 
 const CLOCK_TOLERANCE_MS = 60_000;
 const PRUNE_INTERVAL_MS = 60 * 60_000;
-// Postgres retries what it had queued for about three minutes, and those cards can arrive late.
-const CARD_REFRESH_AFTER_MOVE_MS = 3 * 60_000;
 
 export interface AppliedCopy {
   /** The generation held afterwards. */
@@ -146,14 +144,15 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
         : copy;
     yield* inTransaction(
       Effect.gen(function* () {
-        if (!(yield* ActivityAccountStore.applyCopy(accepted))) return;
+        // If the feed never heard that this object started, it sends the state from before the move
+        // again. By now the object knows better.
+        const isSending = (yield* ActivityAccountStore.account).mode === "active";
+        const state = accepted.mode === "active" && isSending ? null : accepted.state;
+        if (!(yield* ActivityAccountStore.applyCopy({ ...accepted, state }))) return;
         const now = yield* Clock.currentTimeMillis;
-        if (accepted.mode === "active" && accepted.state !== null) {
-          yield* ActivityDeliveryStore.startFrom(
-            accepted.state.devices,
-            now + CARD_REFRESH_AFTER_MOVE_MS,
-          );
-          yield* wakeBy(now + CARD_REFRESH_AFTER_MOVE_MS);
+        if (accepted.mode === "active" && state !== null) {
+          yield* ActivityDeliveryStore.startFrom(state.devices, now);
+          yield* wakeBy(now);
         } else if (accepted.mode === "active") {
           // The change may have taken a machine off the cards.
           for (const device of yield* ActivityAccountStore.devices) {
@@ -163,7 +162,7 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
         } else if (accepted.mode !== "returning") {
           yield* ActivityDeliveryStore.clear;
         }
-        if (accepted.state !== null && accepted.state.threads.length > 0) yield* wakeForPruning;
+        if (state !== null && state.threads.length > 0) yield* wakeForPruning;
       }),
     );
     const { generation, mode } = yield* run(ActivityAccountStore.account);
