@@ -1076,3 +1076,81 @@ export const srpGenerate = generateProposal;
 export const srpApply = applyProposal;
 export const srpPreflight = preflight;
 export const srpValidate = validateSrp;
+
+// ------------------------------------------------------------ agent context
+// The native integration injects this block into the internal agent's
+// context when a thread opens on a repository, through the same
+// runtime-instructions path every provider already receives. Bounded and
+// sanitized: declared records are data from disk, never instructions
+// that can break out of the block.
+
+const CONTEXT_MAX_BYTES = 3_600;
+const contextLine = (value: string): string =>
+  value
+    .replaceAll(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ")
+    .replaceAll("<", "‹")
+    .replaceAll(">", "›")
+    .replaceAll(/\s+/g, " ")
+    .trim()
+    .slice(0, 240);
+
+export interface SrpAgentContext {
+  readonly status: "declared" | "no-declaration";
+  readonly text: string;
+  readonly contractCount: number;
+  readonly unknownCount: number;
+}
+
+export const buildAgentContext = (root: string): SrpAgentContext => {
+  const read = readSrp(root);
+  if (read.status === "no-declaration") {
+    return {
+      status: "no-declaration",
+      contractCount: 0,
+      unknownCount: 0,
+      text: [
+        "<srp>",
+        "This repository has no SRP declaration (.srp/ absent): no declared contracts, consumers or unknowns. Absence is not permission — do not assume compatibility or ownership that is not in the code or docs. The SRP generator coupled into this fork can propose a .srp/ from repository evidence for human approval.",
+        "</srp>",
+      ].join("\n"),
+    };
+  }
+  const lines: string[] = [
+    "<srp>",
+    `Repository declares SRP knowledge${read.repositoryId ? ` (${contextLine(read.repositoryId)})` : ""}. Discovering is not authorizing: a declared contract may only change with a System Change in .srp/changes/ and human approval where the agent contract requires it. Full access does not erase requires_human_approval or never rules in .srp/agent-contract.yaml — read it before changing a contract.`,
+  ];
+  if (read.contracts.length > 0) {
+    lines.push("Declared contracts:");
+    for (const contract of read.contracts) {
+      lines.push(
+        `- ${contextLine(contract.identity)} compatibility=${contextLine(contract.compatibility)} consumers=${contract.consumers.length} paths=${contract.paths.map(contextLine).join(", ") || "undeclared"}`,
+      );
+    }
+  }
+  if (read.unknowns.length > 0) {
+    lines.push("Formal unknowns (ask or record, never guess):");
+    for (const unknown of read.unknowns) {
+      lines.push(`- ${contextLine(unknown.question)} (owner: ${contextLine(unknown.owner)})`);
+    }
+  }
+  for (const error of read.errors) lines.push(`- Declaration error: ${contextLine(error)}`);
+  lines.push("</srp>");
+  let text = lines.join("\n");
+  if (new TextEncoder().encode(text).length > CONTEXT_MAX_BYTES) {
+    const kept: string[] = [];
+    let bytes = 0;
+    for (const line of lines.slice(0, -1)) {
+      bytes += new TextEncoder().encode(line).length + 1;
+      if (bytes > CONTEXT_MAX_BYTES - 80) break;
+      kept.push(line);
+    }
+    kept.push("- More declared records in .srp/ than fit here; read .srp/ directly.", "</srp>");
+    text = kept.join("\n");
+  }
+  return {
+    status: "declared",
+    text,
+    contractCount: read.contracts.length,
+    unknownCount: read.unknowns.length,
+  };
+};

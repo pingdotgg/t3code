@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyProposal,
+  buildAgentContext,
   findClearTextSecret,
   generateProposal,
   parseYamlSubset,
@@ -228,5 +229,18 @@ describe("srp-engine", () => {
     expect(a.files).toEqual(b.files);
     expect(Object.keys(a.files)).toEqual([...Object.keys(a.files)].sort());
     expect(a.unknowns).toEqual(b.unknowns);
+  });
+
+  it("agent context: declared contracts and unknowns, bounded and sanitized", () => {
+    const declared = buildAgentContext(forkRoot);
+    expect(declared.status).toBe("declared");
+    expect(declared.contractCount).toBe(4);
+    expect(declared.text).toContain("<srp>");
+    expect(declared.text).toContain("compatibility=unknown");
+    expect(new TextEncoder().encode(declared.text).length).toBeLessThanOrEqual(3600);
+    const root = fixtureRepo();
+    const none = buildAgentContext(root);
+    expect(none.status).toBe("no-declaration");
+    expect(none.text).toContain("Absence is not permission");
   });
 });
