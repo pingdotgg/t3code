@@ -29,6 +29,24 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     },
   );
 
+  // regression: #68070 the continuation of a typed prompt never asked for a suggested next prompt
+  it.effect("keeps prompt suggestions when it continues a turn the user started", () => {
+    const t1 = Thread.ref("restart-suggestion");
+    return autoContinueStory(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "ask before committing")),
+      Story.call(Provider.startTurn, { threadId: t1, canSuggestPrompt: true }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+
+      Story.reconcile("startup"),
+      Story.call(Provider.startTurn, { threadId: t1, canSuggestPrompt: true }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
   // regression: #63041 the scheduled retry was refused because the dropped turn had ended
   it.effect(
     "starts a continuation again after its provider turn failed with a dropped prompt",
