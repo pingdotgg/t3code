@@ -172,7 +172,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     onClose();
   });
 
-  const handleDelete = useEffectEvent((entry: PromptStashEntry) => {
+  const handleDelete = (entry: PromptStashEntry) => {
     const deletedIndex = entries.findIndex(({ id }) => id === entry.id);
     const nextEntry =
       deletedIndex >= 0
@@ -180,7 +180,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
         : undefined;
     setHighlightedId(nextEntry?.id ?? null);
     onDelete(entry);
-  });
+  };
 
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.isComposing || event.keyCode === 229) return;

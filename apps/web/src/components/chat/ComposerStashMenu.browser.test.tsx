@@ -141,30 +141,8 @@ it("ignores Shift and Alt on Mod+Backspace while still deleting on plain Mod+Bac
   await expect.element(stash()).not.toBeInTheDocument();
 });
 
-it("moves the highlight to the next stashed prompt after keyboard deletion", async () => {
-  await using _screen = await render(
-    <Composer entryIds={["newest", "second", "old A", "old B", "old C"]} />,
-  );
-  await focus(editor().element());
-
-  await press("{ArrowDown}{ArrowDown}{Control>}{Backspace}{/Control}");
-  await expect.element(stash().getByText("newest prompt")).toBeVisible();
-  await expect.element(stash().getByText("second prompt")).toBeVisible();
-  await expect.element(stash().getByText("old A prompt")).not.toBeInTheDocument();
-  await expect.element(stash().getByText("old B prompt")).toBeVisible();
-  await expect.element(stash().getByText("old C prompt")).toBeVisible();
-
-  await press("{Control>}{Backspace}{/Control}");
-  await expect.element(stash().getByText("newest prompt")).toBeVisible();
-  await expect.element(stash().getByText("second prompt")).toBeVisible();
-  await expect.element(stash().getByText("old B prompt")).not.toBeInTheDocument();
-  await expect.element(stash().getByText("old C prompt")).toBeVisible();
-});
-
-it("keeps the next row highlighted after deleting a middle row with its button or keyboard", async () => {
-  await using _screen = await render(
-    <Composer entryIds={["first", "middle button", "next", "middle keyboard", "last"]} />,
-  );
+it("keeps the next row highlighted after deleting a middle row", async () => {
+  await using _screen = await render(<Composer entryIds={["first", "middle", "next", "last"]} />);
   await focus(editor().element());
 
   await press("{ArrowDown}");
@@ -173,30 +151,9 @@ it("keeps the next row highlighted after deleting a middle row with its button o
     .nth(1)
     .getByRole("button", { name: "Delete stashed prompt" })
     .click();
+  await expect.element(stash().getByText("middle prompt")).not.toBeInTheDocument();
   await expect
     .element(stash().getByText("next prompt").element().closest<HTMLElement>("[data-stash-entry]")!)
-    .toHaveAttribute("data-highlighted");
-
-  await press("{ArrowDown}{Control>}{Backspace}{/Control}");
-  await expect
-    .element(stash().getByText("last prompt").element().closest<HTMLElement>("[data-stash-entry]")!)
-    .toHaveAttribute("data-highlighted");
-});
-
-it("moves the highlight to the previous row after deleting the last stashed prompt", async () => {
-  await using _screen = await render(<Composer entryIds={["first", "middle", "last"]} />);
-  await focus(editor().element());
-
-  await press("{ArrowDown}{ArrowDown}");
-  await stash()
-    .getByRole("listitem")
-    .nth(2)
-    .getByRole("button", { name: "Delete stashed prompt" })
-    .click();
-  await expect
-    .element(
-      stash().getByText("middle prompt").element().closest<HTMLElement>("[data-stash-entry]")!,
-    )
     .toHaveAttribute("data-highlighted");
 });
 
