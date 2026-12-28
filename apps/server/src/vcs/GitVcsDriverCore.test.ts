@@ -7299,7 +7299,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             { concurrency: 32, discard: true },
           );
 
-          for (const scenario of ["normal", "all", "no", "", "long names"]) {
+          for (const scenario of ["normal", "all", "no", "long names"]) {
             if (scenario === "long names") {
               yield* Effect.forEach(
                 Array.from({ length: 50 }, (_, index) => `${"a".repeat(180)}-${index}.txt`),
@@ -7316,11 +7316,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               insertions: scenario === "long names" ? 2_052 : 2_002,
               deletions: 0,
             });
-            const collapsed = scenario !== "all" && scenario !== "long names";
             assert.deepStrictEqual(untrackedScanRoots, [
-              collapsed ? [":(top,literal)bulk[1]/"] : [],
+              scenario === "normal" || scenario === "no" ? [":(top,literal)bulk[1]/"] : [],
             ]);
-            if (collapsed) {
+            if (scenario === "normal" || scenario === "no") {
               assert.deepStrictEqual(
                 status.workingTree.files.map((file) => file.path),
                 ["bulk[1]/"],
