@@ -253,6 +253,16 @@ it.effect("only a local full-access thread can scan or change storage, even afte
     let nextRun = false;
     let activeRunId = runId;
     const storage = HostStorage.HostStorage.of({
+      watchAnalysis: () => Stream.empty,
+      startAnalysis: () => Effect.sync(() => ++scanned),
+      cancelAnalysis: () =>
+        Effect.sync(() => {
+          changed++;
+        }),
+      clearAnalysis: () =>
+        Effect.sync(() => {
+          changed++;
+        }),
       scanHostDevCaches: () => Effect.succeed({ entries: [], partial: false }),
       cleanHostDevCaches: ({ ids }, beforeChange) =>
         Effect.gen(function* () {
