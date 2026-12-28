@@ -60,10 +60,10 @@ const layerProvidedClientConnection = layerClientState.pipe(
     Connection.layerWithOptions({
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       ...serverConfigOptions,
-      // Halves idle pings. The timeout is checked on ping ticks, after an unanswered ping
-      // and 15 s with no frame: within 25 s of the last frame (20 s at the 5 s default),
-      // and a host stalled for 10 s can lose the socket (15 s at the default).
+      // Halves idle pings.
       pingInterval: "10 seconds",
+      // The default 15 s leaves a ping 5 s for its reply, too short on a weak mobile signal.
+      pingTimeout: "20 seconds",
     }),
   ),
   Layer.provideMerge(
