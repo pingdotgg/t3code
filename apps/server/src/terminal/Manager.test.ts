@@ -3077,6 +3077,44 @@ it.layer(
     }),
   );
 
+  it.effect("does not resend a missed query another viewer answered with an unmarked write", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, { historyByteLimit: 1024 });
+      const input = openInput();
+      yield* manager.open(input);
+      const process = ptyAdapter.processes[0]!;
+      const query = "\u001b]11;?\u001b\\";
+      const isOutput = (text: string) => (event: TerminalAttachStreamEvent) =>
+        event.type === "output" && event.data.includes(text);
+      const snapshot = (event: TerminalAttachStreamEvent) => event.type === "snapshot";
+      const pullUntil = Effect.fnUntraced(function* <E>(
+        pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, E>,
+        done: (event: TerminalAttachStreamEvent) => boolean,
+      ) {
+        const events: TerminalAttachStreamEvent[] = [];
+        while (!events.some(done)) events.push(...(yield* pull));
+        return events;
+      });
+
+      const web = yield* Stream.toPull(manager.attachOutputStream(input, "web"));
+      yield* web;
+      // Overflow the web stream so it misses the query that follows.
+      yield* publishPastOutputBudget(manager, process);
+      const mobile = yield* Stream.toPull(manager.attachOutputStream(input, "mobile"));
+      yield* mobile;
+      process.emitData(query);
+      yield* pullUntil(mobile, isOutput(query));
+      yield* manager.write({
+        threadId: input.threadId,
+        terminalId: input.terminalId,
+        data: "\u001b]11;rgb:0/0/0\u001b\\",
+      });
+
+      const recovered = yield* pullUntil(web, snapshot);
+      expect(recovered.some(isOutput(query))).toBe(false);
+    }),
+  );
+
   it.effect("does not resend queries a viewer missed while detached", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
