@@ -3573,10 +3573,12 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
 
   it.effect.each([
     { name: "unknown", version: undefined, prepares: false },
+    { name: "malformed unknown", version: "unknown", prepares: false },
+    { name: "malformed dev", version: "dev", prepares: false },
     { name: "older", version: "2.1.325", prepares: false },
     { name: "current", version: "2.1.326", prepares: true },
   ] as const)(
-    "declines a thinking-only prepared cut for $name Claude Code and keeps the current version path",
+    "declines an unsafe earlier reply for $name Claude Code and keeps the current version path",
     ({ version, prepares }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -3594,6 +3596,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           type: "user" | "assistant",
           content: unknown,
           stopReason?: string,
+          messageId?: string,
         ) =>
           encodeJsonString({
             type,
@@ -3606,7 +3609,12 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             message:
               type === "user"
                 ? { role: "user", content }
-                : { role: "assistant", content, stop_reason: stopReason ?? null },
+                : {
+                    role: "assistant",
+                    ...(messageId === undefined ? {} : { id: messageId }),
+                    content,
+                    stop_reason: stopReason ?? null,
+                  },
           });
         const transcript = [
           entry(1, "user", "Think through the next step."),
@@ -3615,7 +3623,10 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             "assistant",
             [{ type: "thinking", thinking: "The next step is safe." }],
             "end_turn",
+            "msg-earlier-thinking",
           ),
+          entry(3, "user", "Now answer with text."),
+          entry(4, "assistant", [{ type: "text", text: "done" }], "end_turn", "msg-cut"),
         ];
         yield* fileSystem.writeFileString(sourcePath, transcript[0] + "\n");
 
@@ -3679,7 +3690,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         assert.equal(prepared === null, !prepares);
         assert.lengthOf(h.claude.forkCalls(), prepares ? 1 : 0);
         if (prepared !== null) {
-          assert.equal(prepared.cutPoint, uuid(2));
+          assert.equal(prepared.cutPoint, uuid(4));
           yield* h.runtime.discardPreparedCompaction!(prepared);
         }
       }).pipe(Effect.provide(layerAdapterTest)),
@@ -3724,6 +3735,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       type: "user" | "assistant",
       content: unknown,
       stopReason?: string,
+      messageId?: string,
     ) =>
       encodeJsonString({
         type,
@@ -3734,7 +3746,12 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         message:
           type === "user"
             ? { role: "user", content }
-            : { role: "assistant", content, stop_reason: stopReason ?? null },
+            : {
+                role: "assistant",
+                ...(messageId === undefined ? {} : { id: messageId }),
+                content,
+                stop_reason: stopReason ?? null,
+              },
       });
     const use = (id: string) => ({ type: "tool_use", id, name: "Bash", input: {} });
     const res = (id: string) => ({ type: "tool_result", tool_use_id: id, content: "ok" });
@@ -3831,6 +3848,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       "assistant",
       [{ type: "thinking", thinking: "A thought before the next step." }],
       "end_turn",
+      "msg-thinking-only",
     );
     const redactedThinkingCut = line(
       "a-redacted-thinking",
@@ -3838,6 +3856,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       "assistant",
       [{ type: "redacted_thinking", data: "opaque" }],
       "end_turn",
+      "msg-redacted-thinking-only",
     );
     assert.isTrue(
       claudeCompactionCutIsThinkingOnly(
@@ -3855,11 +3874,101 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       claudeCompactionCutIsThinkingOnly(readClaudeTranscriptText(finished.at(-1)!).entries, "a2"),
     );
 
-    const thinkingTail = line("a-thinking-tail", "a2", "assistant", [
-      { type: "thinking", thinking: "A thought after the cut." },
-    ]);
-    const copiedThinkingTail = tail([...finished, thinkingTail], "a2");
-    assert.include(copiedThinkingTail?.at(-1) ?? "", "A thought after the cut.");
+    const groupedTextAndThinking = [
+      line(
+        "a-group-text",
+        "a2",
+        "assistant",
+        [{ type: "text", text: "Visible answer." }],
+        "end_turn",
+        "msg-grouped-reply",
+      ),
+      line(
+        "a-group-thinking",
+        "a-group-text",
+        "assistant",
+        [{ type: "thinking", thinking: "A thought in the same reply." }],
+        "end_turn",
+        "msg-grouped-reply",
+      ),
+    ];
+    const groupedEntries = readClaudeTranscriptText(groupedTextAndThinking.join("\n")).entries;
+    assert.isFalse(claudeCompactionCutIsThinkingOnly(groupedEntries, "a-group-thinking"));
+
+    const thinkingTail = line(
+      "a-thinking-tail",
+      "a2",
+      "assistant",
+      [{ type: "thinking", thinking: "A thought after the cut." }],
+      "end_turn",
+      "msg-thinking-tail",
+    );
+    const sourceWithThinkingTail = readClaudeTranscriptText(
+      [...finished, thinkingTail].join("\n"),
+      { keepAfter: "a2" },
+    ).entries;
+    const preparedTail = claudePreparedCompactionTail({
+      source: sourceWithThinkingTail,
+      copy: copyAt("a2"),
+      sourceSessionId: sessionId,
+      copySessionId,
+      cutPoint: "a2",
+    });
+    assert.isDefined(preparedTail);
+    const thinkingOnlyTail = claudeCompactionCutIsThinkingOnly(
+      preparedTail?.entries,
+      undefined,
+      sourceWithThinkingTail,
+    );
+    assert.isTrue(thinkingOnlyTail);
+    const declinesThinkingTail = (resumesAtThinking: boolean) =>
+      !resumesAtThinking && thinkingOnlyTail;
+    assert.isTrue(declinesThinkingTail(false), "unknown or older Claude declines the tail");
+    assert.isFalse(declinesThinkingTail(true), "current Claude keeps the tail");
+
+    const groupedTail = [
+      line(
+        "a-group-tail-text",
+        "a2",
+        "assistant",
+        [{ type: "text", text: "Visible tail answer." }],
+        "end_turn",
+        "msg-grouped-tail",
+      ),
+      line(
+        "a-group-tail-thinking",
+        "a-group-tail-text",
+        "assistant",
+        [{ type: "thinking", thinking: "Thinking in the visible tail reply." }],
+        "end_turn",
+        "msg-grouped-tail",
+      ),
+    ];
+    const sourceWithGroupedTail = readClaudeTranscriptText(
+      [...finished, ...groupedTail].join("\n"),
+      { keepAfter: "a2" },
+    ).entries;
+    const groupedTailPlan = claudePreparedCompactionTail({
+      source: sourceWithGroupedTail,
+      copy: copyAt("a2"),
+      sourceSessionId: sessionId,
+      copySessionId,
+      cutPoint: "a2",
+    });
+    assert.isDefined(groupedTailPlan);
+    const groupedTailIsUnsafe = claudeCompactionCutIsThinkingOnly(
+      groupedTailPlan?.entries,
+      undefined,
+      sourceWithGroupedTail,
+    );
+    assert.isFalse(groupedTailIsUnsafe);
+    const declinesGroupedTail = (resumesAtThinking: boolean) =>
+      !resumesAtThinking && groupedTailIsUnsafe;
+    assert.isFalse(declinesGroupedTail(false), "text plus thinking stays eligible on old Claude");
+    assert.isFalse(
+      declinesGroupedTail(true),
+      "text plus thinking stays eligible on current Claude",
+    );
 
     const withId = (raw: string, id: string) => {
       const entry = JSON.parse(raw);
@@ -4152,6 +4261,23 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           assert.notProperty(compactionQuery?.options ?? {}, key);
         }
         assert.equal(h.claude.offers()[2]?.message.content, "/compact");
+        // Older and unknown Claude versions drop a thinking-only root reply in the appended tail.
+        // The guard must decline before closing the source process.
+        yield* fileSystem.writeFileString(
+          sourcePath,
+          `${[
+            ...beforeCut,
+            entry(5, "user", toolResult("tool-2", "TAIL-FACT")),
+            entry(6, "assistant", [{ type: "thinking", thinking: "Tail thought." }], "end_turn"),
+          ].join("\n")}\n`,
+        );
+        const closesBeforeThinkingTail = h.claude.closeCount();
+        assert.isNull(yield* h.runtime.applyPreparedCompaction!(applyInput));
+        assert.equal(h.claude.closeCount(), closesBeforeThinkingTail);
+        yield* fileSystem.writeFileString(
+          sourcePath,
+          `${[...beforeCut, ...afterCut].join("\n")}\n`,
+        );
         // Applying waits for the turn boundary.
         yield* h.startTurn("Finish the steps");
         assert.isNull(yield* h.runtime.applyPreparedCompaction!(applyInput));

@@ -50,6 +50,11 @@ const isChainEntry = (entry: Entry) =>
   CHAIN_TYPES.has(field(entry, "type")) &&
   field(entry, "isSidechain") !== true;
 
+const messageIdOf = (entry: Entry) => {
+  const id = field(field(entry, "message"), "id");
+  return field(entry, "type") === "assistant" && typeof id === "string" ? id : undefined;
+};
+
 const isCompactionEntry = (entry: Entry) =>
   (field(entry, "type") === "system" && field(entry, "subtype") === "compact_boundary") ||
   field(entry, "isCompactSummary") === true;
@@ -336,11 +341,6 @@ const compactedAfter = (entries: ReadonlyArray<Entry>, uuid: string) => {
   return index < 0 || entries.slice(index + 1).some(isCompactionEntry);
 };
 
-const messageIdOf = (entry: Entry) => {
-  const id = field(field(entry, "message"), "id");
-  return field(entry, "type") === "assistant" && typeof id === "string" ? id : undefined;
-};
-
 /**
  * The chain after the cut plus parallel calls on sibling branches, placed as the SDK loader does:
  * after the message's last chain entry, calls then results by timestamp; a result linked only by
@@ -479,18 +479,58 @@ export function claudeCompactionCutPoint(entries: Entries): string | undefined {
   return cutUuid === undefined || compactedAfter(entries, cutUuid) ? undefined : cutUuid;
 }
 
-/** Whether the cut is an assistant reply that Claude may drop when loading an older session. */
-export function claudeCompactionCutIsThinkingOnly(entries: Entries, cutPoint: string): boolean {
-  const cut = entries?.find((entry) => uuidOf(entry) === cutPoint);
-  if (field(cut, "type") !== "assistant") return false;
-  const content = field(field(cut, "message"), "content");
-  return (
-    Array.isArray(content) &&
-    content.length > 0 &&
-    content.every((block) => {
-      const type = field(block, "type");
-      return type === "thinking" || type === "redacted_thinking";
-    })
+const isRootAssistant = (entry: Entry) =>
+  field(entry, "type") === "assistant" &&
+  field(entry, "isSidechain") !== true &&
+  field(entry, "parent_tool_use_id") == null;
+
+const assistantReplyKey = (entry: Entry) => {
+  const messageId = messageIdOf(entry);
+  return messageId === undefined ? uuidOf(entry) : `message:${messageId}`;
+};
+
+/** Whether selected root replies are only thinking, grouped by `message.id` snapshots. */
+export function claudeCompactionCutIsThinkingOnly(
+  entries: Entries,
+  cutPoint?: string,
+  groupEntries: Entries = entries,
+): boolean {
+  if (entries === undefined || groupEntries === undefined) return false;
+  const end =
+    cutPoint === undefined
+      ? entries.length - 1
+      : entries.findIndex((entry) => uuidOf(entry) === cutPoint);
+  if (end < 0) return false;
+  const selected = entries.slice(0, end + 1);
+  const selectedKeys = new Set(
+    selected
+      .filter(isRootAssistant)
+      .map(assistantReplyKey)
+      .filter((key): key is string => key !== undefined),
+  );
+  if (selectedKeys.size === 0) return false;
+
+  const groups = new Map<string, Array<unknown>>();
+  for (const entry of groupEntries) {
+    if (!isRootAssistant(entry)) continue;
+    const key = assistantReplyKey(entry);
+    if (key === undefined || !selectedKeys.has(key)) continue;
+    const content = field(field(entry, "message"), "content");
+    const group = groups.get(key) ?? [];
+    if (!Array.isArray(content) || content.length === 0) {
+      group.push(undefined);
+    } else {
+      group.push(...content);
+    }
+    groups.set(key, group);
+  }
+  return [...groups.values()].some(
+    (content) =>
+      content.length > 0 &&
+      content.every((block) => {
+        const type = field(block, "type");
+        return type === "thinking" || type === "redacted_thinking";
+      }),
   );
 }
 
@@ -632,12 +672,14 @@ export function claudePreparedCompactionTail(input: {
     const keep = new Set<unknown>(ids);
     const retained = copyEntries.filter((entry) => keep.has(uuidOf(entry)));
     return {
+      entries: tail,
       size: tail.length,
       lines,
       retained: retained.length === keep.size ? retained.concat(tail) : undefined,
     };
   }
   return {
+    entries: tail,
     size: tail.length,
     lines,
     retained: preserved || field(metadata, "preservedSegment") ? undefined : tail,

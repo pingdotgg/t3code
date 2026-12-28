@@ -17596,6 +17596,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     context.claudeCodeVersion = message.claude_code_version;
                     context.resumesAtThinking =
                       message.claude_code_version !== undefined &&
+                      parseSemver(message.claude_code_version) !== null &&
                       compareSemverVersions(
                         message.claude_code_version,
                         CLAUDE_RESUMES_AT_THINKING_VERSION,
@@ -19279,12 +19280,34 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 copySessionId: prepared.nativeThreadId,
                 cutPoint: prepared.cutPoint,
               });
+            const tailGroupEntries = (
+              sourceEntries: ReadonlyArray<object>,
+              tailEntries: ReadonlyArray<object>,
+            ) => {
+              const cutIndex = sourceEntries.findIndex(
+                (entry) => field(entry, "uuid") === prepared.cutPoint,
+              );
+              return cutIndex < 0
+                ? tailEntries
+                : [...sourceEntries.slice(0, cutIndex + 1), ...tailEntries];
+            };
             const openSource = yield* readSource(true);
-            if (openSource === undefined || planTail(openSource.entries, true) === undefined) {
+            const openEntries = openSource?.entries;
+            const openTail = openEntries === undefined ? undefined : planTail(openEntries, true);
+            const sourceProcess = yield* Ref.get(queryContext);
+            if (
+              openEntries === undefined ||
+              openTail === undefined ||
+              (!sourceProcess?.resumesAtThinking &&
+                claudeCompactionCutIsThinkingOnly(
+                  openTail.entries,
+                  undefined,
+                  tailGroupEntries(openEntries, openTail.entries),
+                ))
+            ) {
               return null;
             }
             // Claude can still be writing the turn's last entries; only an exited process is done.
-            const sourceProcess = yield* Ref.get(queryContext);
             if (yield* preparedCompactionBlocked(providerThread)) return null;
             yield* closeLiveQueryForNativeThread(source);
             if (
@@ -19297,9 +19320,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               return null;
             }
             const sourceTranscript = yield* readSource(false);
-            if (sourceTranscript === undefined) return null;
-            const tail = planTail(sourceTranscript.entries);
-            if (tail === undefined) return null;
+            const sourceEntries = sourceTranscript?.entries;
+            if (sourceEntries === undefined) return null;
+            const tail = planTail(sourceEntries);
+            if (
+              tail === undefined ||
+              (!sourceProcess?.resumesAtThinking &&
+                claudeCompactionCutIsThinkingOnly(
+                  tail.entries,
+                  undefined,
+                  tailGroupEntries(sourceEntries, tail.entries),
+                ))
+            )
+              return null;
             const uuids = yield* Effect.forEach(Array.from({ length: tail.size }), () =>
               random.uuidV4(),
             );
