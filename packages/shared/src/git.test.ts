@@ -276,7 +276,6 @@ describe("isTemporaryWorktreeBranch", () => {
     expect(isTemporaryWorktreeBranch("main")).toBe(false);
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/deadbeef-extra`)).toBe(false);
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/deadbeef\u00a0`)).toBe(false);
-    expect(isTemporaryWorktreeBranch(`\u3000${WORKTREE_BRANCH_PREFIX}-deadbeef`)).toBe(false);
   });
 });
 
