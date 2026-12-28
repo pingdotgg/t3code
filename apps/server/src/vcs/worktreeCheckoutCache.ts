@@ -205,8 +205,8 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       Effect.uninterruptible,
     );
 
-  // Only background builds probe. Creating a worktree on an unsupported drive costs at
-  // most a folder read before falling back to Git.
+  // Only background builds probe so a warm cache works immediately after restart.
+  // If the drive lost reflink support, a failed clone starts the cooldown and Git takes over.
   const usable = Effect.gen(function* () {
     if (yield* backingOff) return false;
     const names = yield* fileSystem.readDirectory(cacheDir).pipe(Effect.orElseSucceed(() => []));
