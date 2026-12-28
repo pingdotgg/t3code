@@ -6,6 +6,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  PlanId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -65,6 +66,7 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
+  readonly rollbackCommits: Array<unknown>;
 }
 
 const layerFor = (state: State) => {
@@ -96,7 +98,14 @@ const layerFor = (state: State) => {
   const layerRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "checkpoint-rollback-task-folder" },
     ProviderAdapterRegistry.layerFromAdapters([
-      makeRollbackAdapter({ instanceId: providerInstanceId, driver }),
+      makeRollbackAdapter({
+        instanceId: providerInstanceId,
+        driver,
+        onCommitRollback: (input) =>
+          Effect.sync(() => {
+            state.rollbackCommits.push(input);
+          }),
+      }),
     ]),
     {
       databaseLayer: layerDatabase,
@@ -439,6 +448,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     turn,
     rewind,
     recorded,
+    rollbackCommits: state.rollbackCommits,
     records,
     apply,
   };
@@ -450,7 +460,13 @@ const withThread = <A, E>(
     thread: Effect.Success<ReturnType<typeof taskFolderThread>>,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>>>,
 ) => {
-  const state: State = { workspaceRoot: "/unset", trackedFolders: [], thread: null, committed: [] };
+  const state: State = {
+    workspaceRoot: "/unset",
+    trackedFolders: [],
+    thread: null,
+    committed: [],
+    rollbackCommits: [],
+  };
   return taskFolderThread(state, options).pipe(
     Effect.flatMap(test),
     Effect.provide(layerFor(state)),
@@ -593,7 +609,7 @@ it.live("names the repositories a rewind could not restore when a baseline is lo
 it.live("puts restored folders back when a later folder's restore fails", () =>
   withThread({ projectIsRepository: true }, (thread) =>
     Effect.gen(function* () {
-      const { path, folders, write, read, taskFolder } = thread;
+      const { path, folders, write, read, taskFolder, rollbackCommits } = thread;
       const edit = (contents: string) =>
         Effect.all([
           write(path.join(folders.shop, "a.txt"), contents),
@@ -601,7 +617,54 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
           write(path.join(folders.web, "a.txt"), contents),
         ]);
       yield* thread.turn(1, edit("1"));
+      const run1 = RunId.make("run:rewind:1");
+      const node1 = NodeId.make("node:rewind:1");
+      yield* thread.apply({
+        type: "plan.updated",
+        runId: run1,
+        nodeId: node1,
+        payload: {
+          id: PlanId.make("restored-task-list"),
+          threadId,
+          runId: run1,
+          nodeId: node1,
+          status: "active",
+          kind: "todo_list",
+          steps: [{ id: "task-1", text: "kept", status: "running" }],
+        },
+      });
       yield* thread.turn(2, edit("2"));
+      const run2 = RunId.make("run:rewind:2");
+      const node2 = NodeId.make("node:rewind:2");
+      yield* thread.apply({
+        type: "plan.updated",
+        runId: run1,
+        nodeId: node1,
+        payload: {
+          id: PlanId.make("restored-task-list"),
+          threadId,
+          runId: run1,
+          nodeId: node1,
+          status: "superseded",
+          kind: "todo_list",
+          reportedByRunId: run2,
+          steps: [{ id: "task-1", text: "kept", status: "running" }],
+        },
+      });
+      yield* thread.apply({
+        type: "plan.updated",
+        runId: run2,
+        nodeId: node2,
+        payload: {
+          id: PlanId.make("discarded-task-list"),
+          threadId,
+          runId: run2,
+          nodeId: node2,
+          status: "active",
+          kind: "todo_list",
+          steps: [{ id: "task-1", text: "discarded", status: "running" }],
+        },
+      });
       // Repositories restore in the order the task folder lists them: the last one's fails.
       const last = taskFolder.repositories.at(-1)!.worktreePath;
       const lock = path.resolve(
@@ -635,6 +698,7 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
         ["2", "2", "2"],
       );
       assert.deepEqual(yield* staging, before);
+      assert.isEmpty(rollbackCommits);
       const recorded = yield* thread.recorded;
       assert.deepEqual(recorded.runs, ["completed", "completed"]);
       assert.deepEqual(recorded.checkpoints.api, { 0: "ready", 1: "ready", 2: "ready" });

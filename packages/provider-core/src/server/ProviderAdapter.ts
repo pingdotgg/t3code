@@ -1177,6 +1177,13 @@ export interface ProviderAdapterSessionRuntime {
   readonly rollbackThread: (
     input: ProviderAdapterRollbackThreadInput,
   ) => Effect.Effect<ProviderAdapterThreadSnapshot, ProviderAdapterError>;
+  /** Applies projection-side rollback state after workspace restoration and event commit succeed. */
+  readonly commitRollback?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly restoredTaskLists?: ReadonlyArray<
+      Extract<OrchestrationV2PlanArtifact, { kind: "todo_list" }>
+    >;
+  }) => Effect.Effect<void, ProviderAdapterError>;
   readonly forkThread: (
     input: ProviderAdapterForkThreadInput,
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterError>;

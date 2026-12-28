@@ -711,6 +711,19 @@ export const layer: Layer.Layer<
       );
       if (committed === null) return;
 
+      // Provider-side task-list indexes follow the workspace restore and projection commit. A
+      // failed restore must leave them describing the still-active projection.
+      if (
+        session?.commitRollback !== undefined &&
+        committed.restoredTaskLists !== undefined &&
+        committed.restoredTaskLists.length > 0
+      ) {
+        yield* session.commitRollback({
+          providerThread: snapshot.providerThread,
+          restoredTaskLists: committed.restoredTaskLists,
+        });
+      }
+
       // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
       // hold until its Git timeout. Still before this effect ends, so the next turn's baseline
       // is taken after them. Run root and repository cleanup concurrently to shorten the lock hold.

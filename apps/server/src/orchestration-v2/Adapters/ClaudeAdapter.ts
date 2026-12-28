@@ -7127,6 +7127,76 @@ const adoptClaudeSessionTaskList = Effect.fnUntraced(
   (effect) => Effect.ignore(effect),
 );
 
+function claudeNativeTaskList(
+  plan: Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>,
+): ClaudeTaskList {
+  const tasks = new Map<string, Omit<OrchestrationV2PlanStep, "id">>();
+  for (const step of plan.steps) {
+    // Claude task projections use `task-<native id>`. TodoWrite plans use other ids and do not
+    // belong in Claude's native task store.
+    if (!step.id.startsWith("task-")) continue;
+    const id = step.id.slice("task-".length);
+    if (id.length === 0) continue;
+    tasks.set(id, { text: step.text, status: step.status });
+  }
+  return tasks;
+}
+
+const writeClaudeTaskList = Effect.fnUntraced(function* (input: {
+  readonly environment: NodeJS.ProcessEnv;
+  readonly cwd: string | null | undefined;
+  readonly threadId: ThreadId;
+  readonly tasks: ClaudeTaskList;
+}) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = yield* claudeTaskListDirectory(
+    input.environment,
+    input.cwd,
+    claudeTaskListId(input.environment, input.threadId),
+  );
+  const backup = path.join(
+    path.dirname(directory),
+    `${path.basename(directory)}.t3-rollback-backup`,
+  );
+  const hadDirectory = yield* fileSystem.exists(directory);
+  yield* fileSystem.remove(backup, { recursive: true, force: true });
+  if (hadDirectory) yield* fileSystem.rename(directory, backup);
+
+  const restore = fileSystem
+    .remove(directory, { recursive: true, force: true })
+    .pipe(Effect.andThen(hadDirectory ? fileSystem.rename(backup, directory) : Effect.void));
+  yield* Effect.gen(function* () {
+    yield* fileSystem.makeDirectory(directory, { recursive: true });
+    yield* Effect.forEach([...input.tasks], ([id, task]) =>
+      fileSystem.writeFileString(
+        path.join(directory, `${id}.json`),
+        JSON.stringify({
+          id,
+          subject: task.text,
+          status: task.status === "running" ? "in_progress" : task.status,
+          description: "",
+          blocks: [],
+          blockedBy: [],
+        }),
+      ),
+    );
+  }).pipe(
+    Effect.catchCause((cause) =>
+      restore.pipe(
+        Effect.catchCause((restoreCause) =>
+          Effect.logWarning("Claude task list restore after rollback write failed", {
+            directory,
+            cause: restoreCause,
+          }),
+        ),
+        Effect.andThen(Effect.failCause(cause)),
+      ),
+    ),
+  );
+  yield* fileSystem.remove(backup, { recursive: true, force: true }).pipe(Effect.ignore);
+});
+
 const readClaudeTaskList = Effect.fnUntraced(
   function* (input: {
     readonly environment: NodeJS.ProcessEnv;
@@ -7788,6 +7858,44 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const taskListsByNativeThread = yield* Ref.make(
           new Map<string, ClaudeTaskList | undefined>(),
         );
+        const commitRestoredTaskLists = Effect.fnUntraced(function* (input: {
+          readonly providerThread: OrchestrationV2ProviderThread;
+          readonly restoredTaskLists?: ProviderAdapter.ProviderAdapterRollbackThreadInput["restoredTaskLists"];
+          readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
+        }) {
+          const plans = input.restoredTaskLists;
+          if (
+            plans === undefined ||
+            plans.length === 0 ||
+            input.providerThread.appThreadId === null
+          ) {
+            return;
+          }
+          const nativePlan = plans.findLast((plan) =>
+            plan.steps.some((step) => step.id.startsWith("task-")),
+          );
+          if (nativePlan === undefined) {
+            yield* rememberRestoredTaskLists(plans);
+            return;
+          }
+          const taskList = claudeNativeTaskList(nativePlan);
+          yield* writeClaudeTaskList({
+            environment: adapterOptions.environment,
+            cwd: input.runtimePolicy.cwd,
+            threadId: input.providerThread.appThreadId,
+            tasks: taskList,
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+          const nativeThreadId = resolveAdoptedNativeThreadId(
+            yield* getNativeThreadId(input.providerThread),
+          );
+          yield* Ref.update(taskListsByNativeThread, (current) =>
+            new Map(current).set(nativeThreadId, taskList),
+          );
+          yield* rememberRestoredTaskLists(plans);
+        });
         const providerRetries = yield* Ref.make(
           new Map<OrchestrationV2ProviderTurn["id"], ActiveClaudeProviderRetry>(),
         );
@@ -19963,7 +20071,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       rollbackKeptBackgroundWork: true,
                     });
                   }
-                  yield* rememberRestoredTaskLists(rollbackInput.restoredTaskLists);
                   return {
                     providerThread: {
                       ...rollbackInput.providerThread,
@@ -20011,7 +20118,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
               if (rollbackInput.target.type === "thread_start" && resumeSessionAt === null) {
                 const resetNativeThreadId = yield* queryRunner.allocateSessionId;
-                yield* rememberRestoredTaskLists(rollbackInput.restoredTaskLists);
                 return {
                   providerThread: {
                     ...makeProviderThread({
@@ -20039,7 +20145,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 rollbackInput.providerThread;
               const { claudeDeliveredAppContext: _delivered, ...nativeMetadata } =
                 providerThread.nativeMetadata ?? {};
-              yield* rememberRestoredTaskLists(rollbackInput.restoredTaskLists);
               return {
                 providerThread: {
                   ...providerThread,
@@ -20076,6 +20181,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ),
               ),
           ),
+          commitRollback: Effect.fn("ClaudeAdapter.commitRollback")(function* (commitInput) {
+            yield* commitRestoredTaskLists({
+              ...commitInput,
+              runtimePolicy: input.runtimePolicy,
+            }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CLAUDE_PROVIDER,
+                    detail: "Claude's restored task list could not be committed.",
+                    cause,
+                  }),
+              ),
+            );
+          }),
           forkThread: Effect.fn("ClaudeAdapter.forkThread")(
             function* (forkInput) {
               const currentTurn = yield* Ref.get(activeTurn);

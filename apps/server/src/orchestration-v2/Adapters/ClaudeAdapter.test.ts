@@ -8616,6 +8616,10 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         // This is supplied by CheckpointRollbackService when it restores the projection.
         restoredTaskLists: [firstPlan],
       });
+      yield* h.runtime.commitRollback!({
+        providerThread: rolledBack.providerThread,
+        restoredTaskLists: [firstPlan],
+      });
 
       const beforeNextTurn = todoPlans().length;
       yield* h.startTurn("Create the replacement list.", {
@@ -8629,6 +8633,137 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       assert.equal(nextPlans[0]?.status, "superseded");
       assert.equal(nextPlans.at(-1)?.status, "active");
       assert.notEqual(nextPlans.at(-1)?.id, secondPlan.id);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("seeds Claude's task cache and store only when rollback is committed", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const configDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-rollback-tasks-" });
+      const environment = {
+        CLAUDE_CONFIG_DIR: path.relative(CLAUDE_TEST_RUNTIME_POLICY.cwd ?? ".", configDir),
+      };
+      const h = yield* makeClaudeHarness({ environment });
+      const todoPlans = () =>
+        h.harness
+          .eventsOf("plan.updated")
+          .flatMap((event) => (event.plan.kind === "todo_list" ? [event.plan] : []));
+
+      yield* h.startTurn("Create task one.");
+      yield* emitTaskCall(h, {
+        name: "TaskCreate",
+        input: { subject: "Task one", description: "First." },
+        output: { task: { id: "1", subject: "Task one" } },
+      });
+      yield* h.finishTurn();
+      const firstPlan = todoPlans().at(-1)!;
+      const firstTurn = h.lastProviderTurn();
+
+      yield* h.startTurn("Create task two.");
+      yield* emitTaskCall(h, {
+        name: "TaskCreate",
+        input: { subject: "Task two", description: "Second." },
+        output: { task: { id: "2", subject: "Task two" } },
+      });
+      yield* h.finishTurn();
+      const secondTurn = h.lastProviderTurn();
+
+      const rolledBack = yield* h.runtime.rollbackThread({
+        providerThread: h.lastProviderThread(),
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("cp-native-task-list-rollback"),
+          appRunOrdinal: 0,
+        },
+        providerThreadTurns: [firstTurn, secondTurn],
+        restoredTaskLists: [firstPlan],
+      });
+      // rollbackThread stages the native rewind. The service calls this only after file and
+      // projection restoration have committed.
+      yield* h.runtime.commitRollback!({
+        providerThread: rolledBack.providerThread,
+        restoredTaskLists: [firstPlan],
+      });
+
+      yield* h.startTurn("Complete task one.", { providerThread: rolledBack.providerThread });
+      yield* emitTaskCall(h, {
+        name: "TaskUpdate",
+        input: { taskId: "1", status: "completed" },
+        output: { success: true, taskId: "1", updatedFields: ["status"] },
+      });
+      yield* h.finishTurn();
+      assert.deepEqual(todoPlans().at(-1)?.steps, [
+        { id: "task-1", text: "Task one", status: "completed" },
+      ]);
+
+      // A fresh runtime has an empty native cache, so this reads the task store rewritten by the
+      // committed rollback. The discarded task two must not come back.
+      const fresh = yield* makeClaudeHarness({ environment, threadId: h.threadId });
+      const freshPlans = () =>
+        fresh.harness
+          .eventsOf("plan.updated")
+          .flatMap((event) => (event.plan.kind === "todo_list" ? [event.plan] : []));
+      yield* fresh.startTurn("Read the restored tasks.", { nativeThreadHasTurns: true });
+      yield* emitTaskCall(fresh, {
+        name: "TaskUpdate",
+        input: { taskId: "1", status: "completed" },
+        output: { success: true, taskId: "1", updatedFields: ["status"] },
+      });
+      yield* fresh.finishTurn();
+      assert.deepEqual(freshPlans().at(-1)?.steps, [
+        { id: "task-1", text: "Task one", status: "completed" },
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("does not activate a restored task list before rollback commit", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const emitTodoWrite = (id: string, content: string) =>
+        h.claude.emitAll([
+          F.assistantToolUse({
+            id,
+            name: "TodoWrite",
+            input: { todos: [{ content, status: "in_progress" }] },
+          }),
+          F.toolResult({ toolUseId: id, content: "ok" }),
+        ]);
+      const todoPlans = () =>
+        h.harness
+          .eventsOf("plan.updated")
+          .flatMap((event) => (event.plan.kind === "todo_list" ? [event.plan] : []));
+
+      yield* h.startTurn("Create list A.");
+      yield* emitTodoWrite("todo-uncommitted-a", "A");
+      yield* h.finishTurn();
+      const firstPlan = todoPlans().at(-1)!;
+      const firstTurn = h.lastProviderTurn();
+
+      yield* h.startTurn("Replace with list B.");
+      yield* emitTodoWrite("todo-uncommitted-b", "B");
+      yield* h.finishTurn();
+      const secondPlan = todoPlans().at(-1)!;
+      const secondTurn = h.lastProviderTurn();
+
+      const rolledBack = yield* h.runtime.rollbackThread({
+        providerThread: h.lastProviderThread(),
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("cp-uncommitted-task-list-rollback"),
+          appRunOrdinal: 0,
+        },
+        providerThreadTurns: [firstTurn, secondTurn],
+        restoredTaskLists: [firstPlan],
+      });
+      const beforeNextTurn = todoPlans().length;
+      yield* h.startTurn("Create list C.", { providerThread: rolledBack.providerThread });
+      yield* emitTodoWrite("todo-uncommitted-c", "C");
+      yield* h.finishTurn();
+
+      const nextPlans = todoPlans().slice(beforeNextTurn);
+      assert.equal(nextPlans[0]?.id, secondPlan.id);
+      assert.equal(nextPlans.at(-1)?.status, "active");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
