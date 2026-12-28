@@ -3023,15 +3023,16 @@ const make = Effect.gen(function* () {
     const input = request.input;
     switch (request.operation) {
       case "status": {
-        // An implicit tabId is only the broker's remembered pick. If that tab closed since, report
-        // the thread's current tab as if no tabId was sent. Explicit missing tabs stay empty.
-        const tab =
+        const requested =
           request.tabId === undefined
-            ? latestThreadTab(request.threadId, request.agentSessionId)
-            : (tabs.get(tabKey(request.threadId, request.tabId)) ??
-              (request.tabIdExplicit
-                ? undefined
-                : latestThreadTab(request.threadId, request.agentSessionId)));
+            ? undefined
+            : tabs.get(tabKey(request.threadId, request.tabId));
+        // An implicit tabId is the broker's remembered pick, which the user may have closed since.
+        const tab =
+          requested ??
+          (request.tabIdExplicit
+            ? undefined
+            : latestThreadTab(request.threadId, request.agentSessionId));
         // The tool icon only needs the URL. A busy renderer can hold up title and viewport reads.
         if ((input as { urlOnly?: boolean } | undefined)?.urlOnly === true) {
           tab?.control.assertOpen();
