@@ -13,6 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
+import * as CliError from "effect/cli/CliError";
 
 import {
   BOOT_SERVICE_LAUNCHD_LABEL,
@@ -52,6 +53,10 @@ export class ServerAlreadyRunningError extends Schema.TaggedError<ServerAlreadyR
 
   override get message(): string {
     return `A T3 Code server already owns ${this.stateDir}. Stop that server, or use a separate T3 home and pair with it, then retry. No server was stopped. server-owner.sqlite is the ownership lock; do not delete it while a server is running.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
