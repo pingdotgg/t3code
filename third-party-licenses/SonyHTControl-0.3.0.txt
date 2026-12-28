@@ -1,0 +1,6 @@
+SonyHTControl 0.3.0 (sony-ht-control)
+https://github.com/akshaynexus/SonyHTControl/tree/16d6652a45ecce93ec5323a054a6d11abc1ec417
+
+The owner of SonyHTControl has authorized distribution of version 0.3.0
+as a bundled component of AK Code only. This permission does not extend
+to separate distribution or bundling with other products.
