@@ -2,11 +2,8 @@ import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   ThreadPullRequestLink,
   ThreadPullRequestSnapshot,
-  ThreadPullRequestWatch,
 } from "@t3tools/contracts/threadPullRequest";
-import * as DateTime from "effect/DateTime";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
-import { pullRequestWatchTaskId } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import {
@@ -16,9 +13,7 @@ import {
   linkedPullRequestMenuIcon,
   linkedPullRequestMenuTitle,
   openFirstPullRequestListLines,
-  presentPullRequestWatchRead,
   pullRequestListLines,
-  pullRequestWaitReason,
   selectInlineLinkedPullRequests,
   threadPullRequestSearchTerms,
   resolveThreadCurrentPullRequest,
@@ -330,75 +325,6 @@ describe("threadPullRequestSearchTerms", () => {
     expect(terms).toContain("Fix login");
     expect(terms).toContain("#34");
     expect(terms.join(" ")).not.toContain("56");
-  });
-});
-
-describe("pull request waits", () => {
-  const watch: ThreadPullRequestWatch = {
-    startedAt: "2026-01-01T00:00:00.000Z",
-    headSha: null,
-    failedChecks: [],
-    passed: false,
-    passedChecks: [],
-    remarksThrough: "2026-01-01T00:00:00.000Z",
-    remarkIds: [],
-    conflicting: false,
-    wakes: 0,
-  };
-  const watched = (number: number, wakeOn?: "checks" | "reviews") =>
-    link(number, { watch: { ...watch, ...(wakeOn && { wakeOn }) } });
-  const task = (pullRequest: ThreadPullRequestLink) => ({
-    taskId: pullRequestWatchTaskId(pullRequest),
-    kind: "monitor" as const,
-    awaited: true as const,
-  });
-
-  it("names a reason only when pull requests alone hold the thread", () => {
-    const [ci, review, any] = [watched(1, "checks"), watched(2, "reviews"), watched(3)];
-    const reason = (links: ReadonlyArray<ThreadPullRequestLink>, extra = false) =>
-      pullRequestWaitReason({
-        pullRequests: links,
-        pendingBackgroundTasks: [
-          ...links.map(task),
-          ...(extra ? [{ taskId: "tests", kind: "command" as const, awaited: true as const }] : []),
-        ],
-      });
-    expect([reason([ci]), reason([review]), reason([any])]).toEqual(["checks", "reviews", "any"]);
-    expect(reason([ci, review])).toBe("any");
-    expect(reason([ci], true)).toBeNull();
-  });
-
-  it("claims no check it did not see, and a failed review read only where reviews matter", () => {
-    const now = Date.parse("2026-01-01T01:00:00.000Z");
-    const at = (minutes: number) => DateTime.formatIso(DateTime.makeUnsafe(now - minutes * 60_000));
-    const reviewsFailed = {
-      checksReadAt: at(1),
-      reviewsReadAt: at(5),
-      failure: { scope: "reviews" as const, reason: "unreadable" as const, since: at(3) },
-    };
-    const present = (
-      wakeOn: "checks" | "reviews" | undefined,
-      read: Parameters<typeof presentPullRequestWatchRead>[1],
-    ) => presentPullRequestWatchRead({ ...watch, ...(wakeOn && { wakeOn }) }, read, now);
-
-    expect(present("checks", null)).toBeNull();
-    expect(present("checks", { checksReadAt: null, reviewsReadAt: at(1), failure: null })).toEqual({
-      checked: "Not checked yet",
-      problem: null,
-    });
-    expect(present("checks", reviewsFailed)).toEqual({
-      checked: "Last checked 1m ago",
-      problem: null,
-    });
-    for (const wakeOn of ["reviews", undefined] as const) {
-      expect(present(wakeOn, reviewsFailed)).toEqual({
-        checked: "Last checked 5m ago",
-        problem: "Couldn't read comments and reviews. T3 Code will try again.",
-      });
-    }
-    expect(
-      present("checks", { checksReadAt: at(20), reviewsReadAt: null, failure: null })?.problem,
-    ).toBe("No recent check. This status may be out of date.");
   });
 });
 
