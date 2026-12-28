@@ -110,6 +110,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   toggleBoringSidebar: "folder",
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
+  wrapped: "star",
   archive: "archivebox",
   files: "doc.text",
   agents: "person.2",
@@ -399,6 +400,13 @@ export function CommandPalette(props: {
         title: gt`MCP servers`,
         searchTerms: ["tools", "mcp", "sign in", "oauth"],
         run: () => openSettings(navigation, "SettingsTools"),
+      },
+      {
+        key: "wrapped",
+        kind: "action",
+        title: gt`Open Wrapped 2026`,
+        searchTerms: ["wrapped", "year", "recap", "review", "stats", "share"],
+        run: () => navigation.navigate("Wrapped"),
       },
       {
         key: "usage",
