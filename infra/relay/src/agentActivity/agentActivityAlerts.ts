@@ -3,7 +3,6 @@ import type {
   RelayAgentActivityAggregateState,
   RelayAgentAwarenessPreferences,
 } from "@t3tools/contracts/relay";
-import { isAttentionPhase } from "@t3tools/shared/agentActivity";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
@@ -40,6 +39,10 @@ export function rowPhasesChanged(
     previousAggregate.activities.map((row) => [rowKey(row), row.phase]),
   );
   return nextAggregate.activities.some((row) => previousPhases.get(rowKey(row)) !== row.phase);
+}
+
+function isAttentionPhase(phase: string): boolean {
+  return phase === "waiting_for_approval" || phase === "waiting_for_input";
 }
 
 function alertAllowedForPhase(

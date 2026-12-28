@@ -16,7 +16,6 @@ struct AgentActivityTimelineProvider: TimelineProvider {
         title: "T3 Code",
         subtitle: "No active agents",
         activeCount: 0,
-        attentionCount: 0,
         updatedAt: nil,
         activities: []
       )
@@ -24,9 +23,8 @@ struct AgentActivityTimelineProvider: TimelineProvider {
   }
 
   func getSnapshot(in context: Context, completion: @escaping (AgentActivityEntry) -> Void) {
-    getTimeline(in: context) { timeline in
-      completion(timeline.entries.first ?? placeholder(in: context))
-    }
+    let payload = WidgetAppGroup.readJSON(AgentActivityPayload.self, forKind: "AgentActivity")
+    completion(AgentActivityEntry(date: Date(), payload: payload))
   }
 
   func getTimeline(
@@ -41,8 +39,7 @@ struct AgentActivityTimelineProvider: TimelineProvider {
     }
 
     let rows = payload.activities ?? []
-    let hasInFlight = (payload.activeCount ?? 0) > 0 ||
-      rows.contains { $0.phase != "completed" && $0.phase != "failed" }
+    let hasInFlight = rows.contains { $0.phase != "completed" && $0.phase != "failed" }
     guard hasInFlight else {
       completion(
         Timeline(entries: [AgentActivityEntry(date: now, payload: payload)], policy: .never)
@@ -50,13 +47,10 @@ struct AgentActivityTimelineProvider: TimelineProvider {
       return
     }
 
-    // Use snapshot freshness (`staleAt`) rather than `updatedAt`: waiting threads do not send
-    // heartbeats, so a freshly fetched approval wait can carry an older thread-transition time.
     let staleAt = payload.staleAt.map { Date(timeIntervalSince1970: $0 / 1000) }
       ?? now.addingTimeInterval(agentActivityStaleAfterSeconds)
     var stalePayload = payload
     stalePayload.attentionCount = 0
-    stalePayload.subtitle = payload.text?.outOfDate ?? "Out of date"
     stalePayload.activities = AgentPhaseStyle.staleRows(
       rows,
       outOfDateLabel: payload.text?.outOfDate ?? "Out of date"
@@ -113,7 +107,7 @@ private struct AgentActivityWidgetView: View {
       AgentPhaseStyle.priority($0.phase) < AgentPhaseStyle.priority($1.phase)
     }
     let shown = Array(rows.prefix(accessory || small ? 2 : 4))
-    let attentionCount = props?.effectiveAttentionCount ?? 0
+    let attentionCount = props?.totalAttentionCount ?? 0
     let workingCount = rows.filter { $0.phase == "running" || $0.phase == "starting" }.count
     let activeCount = props?.activeCount ?? workingCount
 

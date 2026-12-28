@@ -1,5 +1,4 @@
 import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
-import { agentActivityAttentionCount } from "@t3tools/shared/agentActivity";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { activityPhasePriority, aggregateExpiresAt } from "./agentActivityAggregate.ts";
@@ -25,7 +24,7 @@ export function androidActivityData(aggregate: RelayAgentActivityAggregateState 
     (a, b) => activityPhasePriority(a.phase) - activityPhasePriority(b.phase),
   );
   const activeCount = aggregate?.activeCount ?? 0;
-  const attentionCount = aggregate ? agentActivityAttentionCount(aggregate) : 0;
+  const attentionCount = aggregate?.attentionCount ?? 0;
   const failed = rows.some((row) => row.phase === "failed");
   const clean = (value: string) => value.replace(/\s+/g, " ").trim();
   const lines = rows.map((row) =>

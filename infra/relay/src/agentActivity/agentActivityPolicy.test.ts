@@ -1,12 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
-import * as DateTime from "effect/DateTime";
-import {
-  currentQueuedAggregate,
-  makeAggregateState,
-  TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS,
-} from "./agentActivityAggregate.ts";
+import { makeAggregateState } from "./agentActivityAggregate.ts";
 import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
 import {
   attentionTransitionRows,
@@ -49,7 +44,6 @@ describe("shared agent activity policy", () => {
       const next = aggregate([...running, waiting]);
       expect(next.activities[0]?.threadId).toBe(state.threadId);
       expect(next.activeCount).toBe(6);
-      expect(next.attentionCount).toBe(1);
       expect(next.activities).toHaveLength(5);
       expect(
         attentionTransitionRows({
@@ -127,7 +121,7 @@ describe("shared agent activity policy", () => {
       terminalState,
       nowMs: 3 * hourMs,
     });
-    expect(next).toMatchObject({ activeCount: 0, attentionCount: 0 });
+    expect(next?.activeCount).toBe(0);
     expect(next?.activities).toMatchObject([{ phase: "completed" }]);
   });
 
@@ -170,7 +164,6 @@ describe("shared agent activity policy", () => {
     });
     expect(next).toMatchObject({
       activeCount: 0,
-      attentionCount: 0,
       subtitle: "Agent work completed",
       activities: [{ phase: "completed", status: "Done" }],
     });
@@ -208,12 +201,7 @@ describe("shared agent activity policy", () => {
     ).toBeNull();
 
     const doneRow = { ...base.activities[0]!, phase: "completed" as const, status: "Done" };
-    const next = {
-      ...base,
-      activeCount: 1,
-      attentionCount: 1,
-      activities: [attentionRow, doneRow],
-    };
+    const next = { ...base, activeCount: 0, activities: [attentionRow, doneRow] };
     expect(
       AgentActivityAlerts.alertForNewlyTerminal({
         previousAggregate: base,
@@ -232,19 +220,17 @@ describe("shared agent activity policy", () => {
     ).toBeNull();
   });
 
-  it("keeps full totals for eight waiting agents while fitting five Unicode rows and an alert in FCM", () => {
+  it("counts waiting agents beyond the preview, and fits five Unicode rows and a grouped alert in the FCM budget without corrupting text or routes", () => {
     const longTitle = '🤖漢字"\\'.repeat(30);
     const summary = aggregate(
       Array.from({ length: 8 }, (_, i) => ({
         ...state,
         threadId: ThreadId.make(`thread-${i}`),
-        phase: i % 2 ? "waiting_for_approval" : "waiting_for_input",
+        phase: "waiting_for_input",
         threadTitle: longTitle,
         projectTitle: longTitle,
       })),
     );
-    expect(summary).toMatchObject({ activeCount: 8, attentionCount: 8 });
-    expect(summary.activities).toHaveLength(5);
     const data = fitFcmData({
       ...androidActivityData(summary),
       t3_kind: "agent_activity",
@@ -263,55 +249,9 @@ describe("shared agent activity policy", () => {
     expect(data.activity_line_4).toContain("Input\t");
     expect(data.activity_line_5).toBeUndefined();
     expect(data.activity_attention_count).toBe("8");
-    expect(data.activity_chip).toBe("Review");
     expect(data.activity_title).toBe("8 active agents · 8 need attention");
     for (const value of Object.values(data)) {
       expect(new TextDecoder().decode(new TextEncoder().encode(value))).toBe(value);
     }
-  });
-
-  it("preserves a queued waiting update when an unrelated terminal preview row ages out", () => {
-    const completedAt = 10_000;
-    const queuedAt = completedAt + TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS - 1_000;
-    const deliveredAt = completedAt + TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS + 1_000;
-    const waiting: RelayAgentActivityState = {
-      ...state,
-      threadId: ThreadId.make("waiting"),
-      phase: "waiting_for_approval",
-      updatedAt: DateTime.formatIso(DateTime.makeUnsafe(queuedAt)),
-    };
-    const completed: RelayAgentActivityState = {
-      ...state,
-      threadId: ThreadId.make("completed"),
-      phase: "completed",
-      updatedAt: DateTime.formatIso(DateTime.makeUnsafe(completedAt)),
-    };
-    const queued = makeAggregateState({
-      activeStates: [waiting, completed],
-      terminalState: null,
-      nowMs: queuedAt,
-    })!;
-    expect(queued.activities.map((row) => row.threadId)).toEqual(["waiting", "completed"]);
-
-    const refreshed = currentQueuedAggregate(queued, [waiting, completed], deliveredAt);
-    expect(refreshed).toMatchObject({ activeCount: 1, attentionCount: 1 });
-    expect(refreshed?.activities.map((row) => row.threadId)).toEqual(["waiting"]);
-
-    // Changed or revoked queued rows are still rejected.
-    expect(currentQueuedAggregate(queued, [waiting], deliveredAt)).toBeNull();
-    expect(
-      currentQueuedAggregate(
-        queued,
-        [
-          {
-            ...waiting,
-            phase: "running",
-            updatedAt: DateTime.formatIso(DateTime.makeUnsafe(deliveredAt)),
-          },
-          completed,
-        ],
-        deliveredAt,
-      ),
-    ).toBeNull();
   });
 });

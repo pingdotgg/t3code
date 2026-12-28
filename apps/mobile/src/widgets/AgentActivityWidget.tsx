@@ -73,21 +73,14 @@ export function AgentActivityWidget(
     (a, b) => phasePriority(a.phase) - phasePriority(b.phase),
   );
   const shown = rows.slice(0, accessory || small ? 2 : 4);
-  const visibleAttention = rows.filter(
-    (row) => row.phase === "waiting_for_approval" || row.phase === "waiting_for_input",
-  ).length;
+  const attentionCount =
+    props.attentionCount ??
+    rows.filter((row) => row.phase === "waiting_for_approval" || row.phase === "waiting_for_input")
+      .length;
   const workingCount = rows.filter(
     (row) => row.phase === "running" || row.phase === "starting",
   ).length;
-  const activeCount = props.activeCount ?? workingCount + visibleAttention;
-  const total = props.attentionCount;
-  const attentionCount =
-    total !== undefined &&
-    Number.isSafeInteger(total) &&
-    total >= visibleAttention &&
-    total <= activeCount
-      ? total
-      : Math.min(visibleAttention, activeCount);
+  const activeCount = props.activeCount ?? workingCount;
   const summary =
     attentionCount > 0
       ? ((small ? text?.needYou : text?.needAttention)?.[String(attentionCount)] ??

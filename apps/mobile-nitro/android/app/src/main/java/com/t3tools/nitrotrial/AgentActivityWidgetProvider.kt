@@ -60,17 +60,12 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
 
     val textObj = payload?.optJSONObject("text")
     val outOfDateLabel = textObj?.optString("outOfDate")?.takeIf { it.isNotBlank() } ?: "Out of date"
-    val staleAtMs = payload?.optDouble("staleAt", Double.NaN)
-      ?.takeIf { !it.isNaN() && it > 0.0 }
-      ?.toLong()
     val updatedMs = payload?.optString("updatedAt")?.let {
       runCatching { Instant.parse(it).toEpochMilli() }.getOrNull()
     }
-    val stale = when {
-      staleAtMs != null -> System.currentTimeMillis() >= staleAtMs
-      updatedMs != null -> System.currentTimeMillis() - updatedMs >= STALE_AFTER_MS
-      else -> false
-    }
+    val staleAtMs = payload?.optLong("staleAt")?.takeIf { it > 0 }
+      ?: updatedMs?.plus(STALE_AFTER_MS)
+    val stale = staleAtMs != null && System.currentTimeMillis() >= staleAtMs
 
     val activitiesArr = payload?.optJSONArray("activities") ?: JSONArray()
     val rows = ArrayList<Row>()
@@ -95,16 +90,10 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
     val visibleAttention = rows.count {
       it.phase == "waiting_for_approval" || it.phase == "waiting_for_input"
     }
+    val attentionCount =
+      if (stale) 0 else payload?.optInt("attentionCount", visibleAttention) ?: visibleAttention
     val workingCount = rows.count { it.phase == "running" || it.phase == "starting" }
-    val activeCount = payload?.optInt("activeCount", workingCount + visibleAttention)
-      ?.coerceAtLeast(0) ?: 0
-    val total = (payload?.opt("attentionCount") as? Number)?.toDouble()
-    val attentionCount = when {
-      stale -> 0
-      total != null && total % 1 == 0.0 && total >= visibleAttention && total <= activeCount ->
-        total.toInt()
-      else -> minOf(visibleAttention, activeCount)
-    }
+    val activeCount = payload?.optInt("activeCount", workingCount) ?: workingCount
 
     val summary = when {
       attentionCount > 0 ->
@@ -145,9 +134,7 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
         views.addView(R.id.activity_widget_rows, rowView)
       }
     } else {
-      val emptyMsg = if (stale && activeCount > 0) {
-        outOfDateLabel
-      } else if (payload != null) {
+      val emptyMsg = if (payload != null) {
         payload.optString("subtitle").takeIf { it.isNotBlank() }
           ?: textObj?.optString("noActiveAgents")?.takeIf { it.isNotBlank() }
           ?: "No active agents"
