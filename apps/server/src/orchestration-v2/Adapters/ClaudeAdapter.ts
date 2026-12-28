@@ -11232,6 +11232,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
             liveQuery.checkMcpStartup = statuses.some((status) => status.status === "pending");
             for (const status of statuses) {
+              // A plugin's remote server nobody set up looks like a broken one, so skip both.
+              if (status.source === "plugin" && status.config && "url" in status.config) continue;
               if (status.scope === "claudeai" || status.name === CLAUDE_T3_MCP_SERVER) continue;
               if (liveQuery.options.mcpServers?.[status.name]) {
                 const key = startupKey(liveQuery.options, liveQuery.program, status.name);

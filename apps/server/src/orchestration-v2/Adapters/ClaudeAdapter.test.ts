@@ -6477,7 +6477,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     "reports configured MCP startup failures, distinguishes gateway sign-in, skips claude.ai, and refreshes across reopen",
     () =>
       Effect.gen(function* () {
-        // Configured server needs-auth vs claude.ai connector
+        // Configured server needs-auth vs claude.ai connector and plugin servers
         yield* Effect.scoped(
           Effect.gen(function* () {
             const sessions = yield* McpProviderSessions.McpProviderSessions;
@@ -6487,6 +6487,18 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
                   mcpServerStatus: Effect.succeed([
                     { name: "linear", status: "needs-auth" },
                     { name: "claude.ai Gmail", status: "needs-auth", scope: "claudeai" },
+                    {
+                      name: "plugin:design:figma",
+                      status: "needs-auth",
+                      source: "plugin",
+                      config: { type: "http", url: "https://mcp.figma.com/mcp" },
+                    },
+                    {
+                      name: "plugin:playwright:playwright",
+                      status: "failed",
+                      source: "plugin",
+                      config: { type: "stdio", command: "npx" },
+                    },
                     { name: "docs", status: "connected" },
                   ]),
                 },
@@ -6508,7 +6520,10 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
                 name,
                 signIn !== undefined,
               ]),
-              [["linear", true]],
+              [
+                ["linear", true],
+                ["plugin:playwright:playwright", false],
+              ],
             );
           }),
         ).pipe(Effect.provide(layerAdapterTest));
