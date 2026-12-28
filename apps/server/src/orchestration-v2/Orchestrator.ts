@@ -10666,10 +10666,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} has pending merge-back transfers from multiple forks.`,
       });
     }
-    const pendingMergeBackTransfer = latestContextTransfer(pendingMergeBackTransfers);
+    const pendingMergeBackTransferCandidate = latestContextTransfer(pendingMergeBackTransfers);
+    // A rollback before the fork point discards the parent context that the pending merge-back
+    // was based on. Do not re-apply that side-chat result to the replacement branch.
+    const pendingMergeBackTransfer =
+      pendingMergeBackTransferCandidate !== undefined &&
+      pendingMergeBackTransferCandidate.basePoint?.runId !== undefined &&
+      projection.runs.some(
+        (run) =>
+          run.id === pendingMergeBackTransferCandidate.basePoint?.runId &&
+          run.status === "rolled_back",
+      )
+        ? undefined
+        : pendingMergeBackTransferCandidate;
     const supersededMergeBackTransfers = pendingMergeBackTransfers.filter(
-      (transfer) => transfer.id !== pendingMergeBackTransfer?.id,
+      (transfer) => transfer.id !== pendingMergeBackTransferCandidate?.id,
     );
+    if (pendingMergeBackTransferCandidate !== undefined && pendingMergeBackTransfer === undefined) {
+      supersededMergeBackTransfers.push(pendingMergeBackTransferCandidate);
+    }
     const now = yield* DateTime.now;
     if (
       !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||

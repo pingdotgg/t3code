@@ -1186,63 +1186,33 @@ export const layer: Layer.Layer<
       const movedMergeBacks = projection.contextHandoffs.flatMap((handoff) => {
         const source = projection.runs.find((candidate) => candidate.id === handoff.targetRunId);
         const rewoundAt = source?.status === "rolled_back" ? source.completedAt : null;
-        const mergeTransfer =
-          handoff.transferId == null
-            ? undefined
-            : projection.contextTransfers.find(
-                (transfer) => transfer.id === handoff.transferId && transfer.type === "merge_back",
-              );
-        const forkBoundary =
-          mergeTransfer === undefined
-            ? undefined
-            : projection.runs.find((candidate) => candidate.id === mergeTransfer.basePoint?.runId)
-                ?.ordinal;
-        const mergeTargetOrdinal =
-          mergeTransfer === undefined
-            ? undefined
-            : projection.runs.find((candidate) => candidate.id === mergeTransfer.targetRunId)
-                ?.ordinal;
-        // A side chat forked before an earlier rollback inherits discarded history, even if its
-        // merge-back is requested later. A fork created after that rollback is an independent,
-        // valid source for a later edit.
-        const inheritedRollbackAt =
-          source === undefined ||
-          rewoundAt === null ||
-          forkBoundary === undefined ||
-          mergeTargetOrdinal === undefined ||
-          mergeTransfer === undefined
-            ? null
-            : projection.runs.reduce<DateTime.Utc | null>((latest, candidate) => {
-                if (
-                  candidate.ordinal < forkBoundary ||
-                  candidate.ordinal >= mergeTargetOrdinal ||
-                  candidate.status !== "rolled_back" ||
-                  candidate.completedAt === null ||
-                  candidate.completedAt.epochMilliseconds <=
-                    mergeTransfer.createdAt.epochMilliseconds ||
-                  candidate.completedAt.epochMilliseconds >= rewoundAt.epochMilliseconds
-                ) {
-                  return latest;
-                }
-                return latest === null ||
-                  candidate.completedAt.epochMilliseconds > latest.epochMilliseconds
-                  ? candidate.completedAt
-                  : latest;
-              }, null);
+        const runAlreadyOwnsAnotherMergeBack = projection.contextHandoffs.some(
+          (candidate) =>
+            candidate.id !== handoff.id &&
+            candidate.strategy === "fork_delta_summary" &&
+            candidate.status === "ready" &&
+            candidate.targetRunId === run.id,
+        );
         return handoff.strategy === "fork_delta_summary" &&
           handoff.status === "ready" &&
           run.freshContext !== true &&
+          !runAlreadyOwnsAnotherMergeBack &&
           source !== undefined &&
           source.status === "rolled_back" &&
           rewoundAt !== null &&
           source.ordinal >= contextBoundary &&
-          inheritedRollbackAt === null &&
           !projection.runs.some(
             (other) =>
               (other.ordinal < source.ordinal &&
                 other.status === "rolled_back" &&
                 other.completedAt !== null &&
-                other.completedAt.epochMilliseconds >= rewoundAt.epochMilliseconds) ||
+                other.completedAt.epochMilliseconds === rewoundAt.epochMilliseconds &&
+                !projection.runs.some(
+                  (between) =>
+                    between.ordinal > other.ordinal &&
+                    between.ordinal < source.ordinal &&
+                    between.status !== "rolled_back",
+                )) ||
               (other.ordinal > source.ordinal &&
                 other.ordinal < run.ordinal &&
                 other.status !== "rolled_back" &&
@@ -3420,11 +3390,12 @@ export const layer: Layer.Layer<
         createdAt: providerThread.createdAt,
         updatedAt: now,
       };
+      const movedContextHandoff = rewoundHandoff ?? movedMergeBacks[0];
       const runningRun: OrchestrationV2Run = {
         ...run,
-        ...(rewoundHandoff === undefined && movedMergeBacks.length === 0
-          ? {}
-          : { contextHandoffId: (rewoundHandoff ?? movedMergeBacks[0])!.id }),
+        ...(run.contextHandoffId == null && movedContextHandoff !== undefined
+          ? { contextHandoffId: movedContextHandoff.id }
+          : {}),
         status: "running",
         startedAt: run.startedAt ?? now,
       };

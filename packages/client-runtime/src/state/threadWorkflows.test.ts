@@ -544,6 +544,21 @@ describe("thread workflows", () => {
     expect(
       resolveMergeBackState(target, {
         ...attached,
+        runs: [{ ...attached.runs[0]!, contextHandoffId: "provider-handoff" }],
+        contextHandoffs: [
+          ...attached.contextHandoffs,
+          {
+            id: "provider-handoff",
+            targetRunId: "run",
+            strategy: "delta_since_target_last_seen",
+            status: "ready",
+          },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection),
+    ).toBe("attached");
+    expect(
+      resolveMergeBackState(target, {
+        ...attached,
         runs: [{ ...attached.runs[0]!, contextHandoffId: null }],
       }),
     ).toBe("none");

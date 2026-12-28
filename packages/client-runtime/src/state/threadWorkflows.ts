@@ -122,7 +122,14 @@ export function resolveMergeBackState(
         (run) =>
           run.id === handoff.targetRunId &&
           run.status !== "rolled_back" &&
-          run.contextHandoffId === handoff.id,
+          (run.contextHandoffId === handoff.id ||
+            (run.contextHandoffId !== null &&
+              projection.contextHandoffs.some(
+                (linked) =>
+                  linked.id === run.contextHandoffId &&
+                  linked.targetRunId === run.id &&
+                  linked.status === "ready",
+              ))),
       ),
   )
     ? "attached"
