@@ -1,6 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
+import { mSource } from "gt-i18n";
+import type { M as Messages } from "gt-i18n";
 
-import { searchSettings } from "./CoreSettingsSearch.ts";
+import { SETTINGS_SEARCH_ITEMS, searchSettings } from "./CoreSettingsSearch.ts";
 
 describe("settings search", () => {
   it("finds a setting by the section heading it sits under, as apps/web (#62639)", () => {
@@ -25,5 +27,33 @@ describe("settings search", () => {
   it("finds Language, Time format and Show usage consumed under Display, as apps/web (#66234)", () => {
     const ids = searchSettings("display").map((item) => item.id);
     for (const id of ["usage-limits-show-used", "language", "time-format"]) assert.include(ids, id);
+  });
+
+  it("finds every row under a heading, in English and the active language, as apps/web (#67188)", () => {
+    const german = ((message: string) =>
+      mSource(message) === "Background activity"
+        ? "Hintergrundaktivität"
+        : mSource(message)) as Messages;
+    for (const query of ["Background activity", "Hintergrundaktivität"]) {
+      assert.deepStrictEqual(
+        searchSettings(query, SETTINGS_SEARCH_ITEMS, german).map((item) => item.id),
+        ["background-activity", "keep-awake-while-agents-work", "git-fetch-interval"],
+      );
+    }
+    const ids = (query: string) => searchSettings(query).map((item) => item.id);
+    for (const id of [
+      "browser-profiles",
+      "browser-default-profile",
+      "browser-link-target",
+      "browser-auto-show-floating-preview",
+      "browser-search-engine",
+      "browser-default-viewport",
+      "browser-default-zoom",
+      "browser-default-appearance",
+    ])
+      assert.include(ids("browsing"), id);
+    for (const id of ["provider-update-checks", "continue-threads-after-server-update"])
+      assert.include(ids("updates"), id);
+    assert.include(ids("composer"), "skills-in-slash-menu");
   });
 });

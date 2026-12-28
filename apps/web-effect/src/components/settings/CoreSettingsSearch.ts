@@ -11,7 +11,10 @@ import type { M as Messages } from "gt-i18n";
 import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 
 import { commandLabel } from "./CoreKeybindingsLogic.ts";
-import { CORE_SETTINGS_SEARCH_INDEX } from "./CoreSettingsSearchIndex.ts";
+import {
+  CORE_SETTINGS_SEARCH_INDEX,
+  CORE_SETTINGS_SUBSECTIONS,
+} from "./CoreSettingsSearchIndex.ts";
 
 // Ported from apps/web/src/components/settings/settingsSearch.ts: sidebar order, labels and search.
 // Labels and titles hold `msg()` text, resolved where they render.
@@ -330,8 +333,19 @@ const KEYBINDING_SEARCH_ITEMS: ReadonlyArray<CoreSettingsSearchEntry> =
     };
   });
 
+const headingByRow = new Map<string, Marked>(
+  Object.values(CORE_SETTINGS_SUBSECTIONS).flatMap(({ title, rows }) =>
+    rows.map((id) => [id, title] as const),
+  ),
+);
+
 export const SETTINGS_SEARCH_ITEMS: ReadonlyArray<CoreSettingsSearchEntry> = [
-  ...CORE_SETTINGS_SEARCH_INDEX,
+  ...CORE_SETTINGS_SEARCH_INDEX.map((item) => {
+    const heading = headingByRow.get(item.id);
+    return heading === undefined
+      ? item
+      : { ...item, searchTerms: [heading, ...(item.searchTerms ?? [])] };
+  }),
   ...KEYBINDING_SEARCH_ITEMS,
 ];
 
@@ -348,6 +362,13 @@ export function sectionLabel(section: string, resolve: Messages = mSource): stri
   return label === undefined ? section : resolve(label);
 }
 
+function titleMatchRank(title: string, query: string, tokens: ReadonlyArray<string>): number {
+  if (title === query) return 5;
+  if (title.startsWith(query)) return 4;
+  if (title.includes(query)) return 3;
+  return tokens.every((token) => title.includes(token)) ? 2 : 0;
+}
+
 /** Matches the English text and, through `translate`, the active language, as apps/web does. */
 export function searchSettings(
   query: string,
@@ -360,29 +381,23 @@ export function searchSettings(
   return items
     .flatMap((item, index) => {
       const title = normalizeSearchText(mSource(item.title));
+      // The title as displayed, so search also ranks in the active language.
+      const displayedTitle = normalizeSearchText(translate(item.title));
       const section = SETTINGS_SECTION_LABELS[item.to] ?? item.to;
       const fields = [
         title,
         normalizeSearchText(mSource(section)),
-        normalizeSearchText(translate(item.title)),
+        displayedTitle,
         normalizeSearchText(translate(section)),
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(mSource(term))),
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(translate(term))),
       ];
       if (!tokens.every((token) => fields.some((field) => field.includes(token)))) return [];
-      const exactPhraseField = fields.findIndex((field) => field.includes(normalizedQuery));
-      const rank =
-        title === normalizedQuery
-          ? 5
-          : title.startsWith(normalizedQuery)
-            ? 4
-            : title.includes(normalizedQuery)
-              ? 3
-              : tokens.every((token) => title.includes(token))
-                ? 2
-                : exactPhraseField >= 0
-                  ? 1
-                  : 0;
+      const rank = Math.max(
+        titleMatchRank(title, normalizedQuery, tokens),
+        titleMatchRank(displayedTitle, normalizedQuery, tokens),
+        fields.some((field) => field.includes(normalizedQuery)) ? 1 : 0,
+      );
       return [{ item, index, rank }];
     })
     .toSorted(
