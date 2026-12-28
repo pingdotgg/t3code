@@ -268,7 +268,7 @@ describe("findPromptLinkProjects", () => {
 });
 
 describe("findPromptLinkPullRequestThread", () => {
-  it("takes the newest linked thread, never a side chat that inherited the link", () => {
+  it("takes the newest open linked thread, never a side chat or an archived thread", () => {
     const link: ThreadPullRequestLink = {
       host: "github.com",
       repository: "acme/web",
@@ -279,21 +279,41 @@ describe("findPromptLinkPullRequestThread", () => {
       snapshot: null,
       stack: null,
     };
-    const thread = (id: string, updatedAt: string, sideChat?: boolean) => ({
+    const pullRequest = {
+      repository: github("acme/web"),
+      number: 7,
+      url: "https://github.com/acme/web/pull/7",
+    };
+    const thread = (
+      id: string,
+      updatedAt: string,
+      options?: { readonly sideChat?: boolean; readonly archivedAt?: string | null },
+    ) => ({
       id,
       updatedAt,
       pullRequests: [link],
-      ...(sideChat === undefined ? {} : { lineage: { sideChat } }),
+      ...(options?.sideChat === undefined ? {} : { lineage: { sideChat: options.sideChat } }),
+      ...(options?.archivedAt === undefined ? {} : { archivedAt: options.archivedAt }),
+    });
+    const archived = thread("archived", "2026-01-04T00:00:00.000Z", {
+      archivedAt: "2026-01-04T00:00:01.000Z",
+    });
+    const open = thread("parent", "2026-01-02T00:00:00.000Z", {
+      sideChat: false,
+      archivedAt: null,
     });
     const found = findPromptLinkPullRequestThread(
       [
+        archived,
         thread("old", "2026-01-01T00:00:00.000Z"),
-        thread("parent", "2026-01-02T00:00:00.000Z", false),
-        thread("side-chat", "2026-01-03T00:00:00.000Z", true),
+        open,
+        thread("side-chat", "2026-01-03T00:00:00.000Z", { sideChat: true }),
       ],
-      { repository: github("acme/web"), number: 7, url: "https://github.com/acme/web/pull/7" },
+      pullRequest,
     );
     expect(found?.id).toBe("parent");
+    expect(findPromptLinkPullRequestThread([open, archived], pullRequest)?.id).toBe("parent");
+    expect(findPromptLinkPullRequestThread([archived], pullRequest)).toBeUndefined();
   });
 
   it("matches a pull request on a non-default port only to links on that port", () => {
