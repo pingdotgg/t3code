@@ -3648,8 +3648,13 @@ describe("storage cleanup reports and local file policies", () => {
         yield* Effect.flip(command(worktree, ["cherry-pick", "main"]));
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
         yield* command(worktree, ["cherry-pick", "--abort"]);
+        const detachedRef = yield* detachedWorktreeRef(worktree);
+        yield* command(worktree, ["worktree", "lock", worktree]);
+        expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "failed" });
+        expect((yield* command(repo, ["for-each-ref", detachedRef])).stdout).toBe("");
+        yield* command(worktree, ["worktree", "unlock", worktree]);
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
-        const kept = yield* command(repo, ["rev-parse", yield* detachedWorktreeRef(worktree)]);
+        const kept = yield* command(repo, ["rev-parse", detachedRef]);
         expect(kept.stdout).toBe((yield* command(repo, ["rev-parse", "main"])).stdout);
       }),
     ),

@@ -2881,7 +2881,18 @@ const make = Effect.gen(function* () {
               allowUntracked: settings.worktreeKeepWhen === "tracked-changes",
               execute: git.execute,
               run: cleanupGit,
-            }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
+            }).pipe(
+              Effect.tapError(() => noteLeftover(adminDir, entry)),
+              // A checkout that stays can move on, so its commit is stored again next time.
+              Effect.tapError(() =>
+                fs.exists(path.join(worktreePath, ".git")).pipe(
+                  Effect.flatMap((kept) =>
+                    kept ? cleanupGit(["update-ref", "-d", detachedRef], repository) : Effect.void,
+                  ),
+                  Effect.ignore({ log: true }),
+                ),
+              ),
+            );
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
             yield* gitManager.invalidateStatus(project.workspaceRoot);
             // Preserve branch/path so ProviderTurnStartService can recreate the checkout on resume.
