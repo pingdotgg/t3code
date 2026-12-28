@@ -74,7 +74,12 @@ import soundWire from "../../provider/testFixtures/codexSoundWire.json" with { t
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
-import { CODEX_DEFAULT_INSTANCE_ID, CODEX_DRIVER_KIND } from "./CodexAdapterSupport.ts";
+import {
+  CODEX_DEFAULT_INSTANCE_ID,
+  CODEX_DRIVER_KIND,
+  type CodexWindowsShellProcess,
+  detachedWindowsWorkerTasks,
+} from "./CodexAdapterSupport.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
 import {
   codexRpcError,
@@ -705,7 +710,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   options: {
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
-    readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
+    readonly windowsShellProcesses?: Effect.Effect<ReadonlyArray<CodexWindowsShellProcess>>;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
@@ -736,9 +741,9 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     clientFactory: {
       open: () =>
         Effect.succeed(
-          options.windowsShellThreads === undefined
+          options.windowsShellProcesses === undefined
             ? fake.client
-            : { ...fake.client, windowsShellThreads: options.windowsShellThreads },
+            : { ...fake.client, windowsShellProcesses: options.windowsShellProcesses },
         ),
     },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
@@ -801,19 +806,53 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
 describe("CodexAdapter session lifecycle & initialize", () => {
   it.effect("keeps the shared Windows job alive only while a thread's shell worker remains", () =>
     Effect.gen(function* () {
-      const workers = yield* Ref.make<ReadonlyArray<string>>([]);
-      const { thread, nativeThreadId, hasPendingBackgroundWork } = yield* openCodexHarness({
-        windowsShellThreads: Ref.get(workers),
+      const workers = yield* Ref.make<ReadonlyArray<CodexWindowsShellProcess>>([]);
+      const { harness, thread, nativeThreadId, hasPendingBackgroundWork } = yield* openCodexHarness(
+        { windowsShellProcesses: Ref.get(workers) },
+      );
+      const worker = (threadId: string, pid: number, parentPid: number) => ({
+        threadId,
+        pid,
+        parentPid,
+        commandLine: '"C:\\Python311\\python.exe" -u heartbeat.py --token hunter2',
       });
+      const reportedTasks = harness.session.detachedBackgroundTasks!.pipe(
+        Effect.map((reports) =>
+          reports.map(({ providerThreadId, tasks }) => ({
+            providerThreadId,
+            descriptions: tasks.map((task) => task.description),
+          })),
+        ),
+      );
       yield* thread.turn("start a worker");
-      yield* Ref.set(workers, ["another-runtime"]);
+      const providerThreadId = thread.currentProviderThread().id;
+      yield* Ref.set(workers, [worker("another-runtime", 7, 1)]);
       assert.isFalse(yield* hasPendingBackgroundWork);
-      yield* Ref.set(workers, [nativeThreadId()]);
+      assert.isEmpty(yield* reportedTasks);
+      // The shell at PID 30 is gone; the worker's own child is covered by it.
+      yield* Ref.set(workers, [worker(nativeThreadId(), 41, 30), worker(nativeThreadId(), 42, 41)]);
       assert.isTrue(yield* hasPendingBackgroundWork);
+      assert.deepEqual(yield* reportedTasks, [
+        { providerThreadId, descriptions: ["python.exe (process 41)"] },
+      ]);
       yield* Ref.set(workers, []);
       assert.isFalse(yield* hasPendingBackgroundWork);
+      assert.deepEqual(yield* reportedTasks, [{ providerThreadId, descriptions: [] }]);
+      assert.isFalse(yield* hasPendingBackgroundWork);
+      assert.isEmpty(yield* reportedTasks);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
+  it("lists every process when a reused PID makes each look like another's child", () => {
+    const tasks = detachedWindowsWorkerTasks([
+      { threadId: "thread", pid: 41, parentPid: 42, commandLine: "C:\\tools\\node.exe a.js" },
+      { threadId: "thread", pid: 42, parentPid: 41, commandLine: "" },
+    ]);
+    assert.deepEqual(
+      tasks.map((task) => task.description),
+      ["node.exe (process 41)", "process (process 42)"],
+    );
+  });
 
   it.effect("retires the shared session when the idle app-server process exits", () =>
     Effect.gen(function* () {
@@ -6603,11 +6642,13 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
     () =>
       Effect.gen(function* () {
         const finishChild = yield* Deferred.make<void>();
-        const workers = yield* Ref.make<ReadonlyArray<string>>([childThreadId]);
+        const workers = yield* Ref.make<ReadonlyArray<CodexWindowsShellProcess>>([
+          { threadId: childThreadId, pid: 41, parentPid: 30, commandLine: "python.exe" },
+        ]);
         const { harness, thread, continuationRequests, continuationSignal } =
           yield* openCodexHarness({
             scenario: "codex-late-child-wake",
-            windowsShellThreads: Ref.get(workers),
+            windowsShellProcesses: Ref.get(workers),
             client: {
               onTurnStart: ({ threadId, turnId, controller }) =>
                 Effect.gen(function* () {

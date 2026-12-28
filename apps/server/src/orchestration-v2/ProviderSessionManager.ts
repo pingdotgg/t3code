@@ -1460,7 +1460,15 @@ export const layerWithOptions = (
           }
           const providerSessionId = input.entry.runtime.providerSessionId;
           const released = [];
-          for (const threadId of releasedThreadIds(input)) {
+          const threadIds = releasedThreadIds(input);
+          // An idle thread unloaded from a shared session is no longer attached, but its
+          // detached processes still end with the session.
+          for (const report of input.entry.runtime.detachedBackgroundTasks === undefined
+            ? []
+            : yield* input.entry.runtime.detachedBackgroundTasks) {
+            threadIds.add(report.threadId);
+          }
+          for (const threadId of threadIds) {
             const projection = yield* projectionStore.getThreadRecords(threadId, [
               "providerThreads",
             ]);
@@ -1512,6 +1520,77 @@ export const layerWithOptions = (
       type ReleasedProviderThread = Effect.Success<
         ReturnType<typeof readReleasedProviderThreads>
       >[number];
+
+      // A process that outlived its shell reports nothing, so a restart that killed it had no
+      // record to tell the agent about. The stored list is compared each time: Stop and
+      // rollback clear it while the process lives on.
+      const recordDetachedBackgroundTasks = Effect.fn(
+        "ProviderSessionManager.recordDetachedBackgroundTasks",
+      )(
+        function* (runtime: ProviderAdapter.ProviderAdapterSessionRuntime) {
+          if (runtime.detachedBackgroundTasks === undefined) return;
+          const isDetached = (task: { readonly taskId: string }) =>
+            task.taskId.startsWith(ProviderAdapter.DETACHED_PROCESS_TASK_ID_PREFIX);
+          for (const report of yield* runtime.detachedBackgroundTasks) {
+            for (let attempt = 0; attempt < 3; attempt++) {
+              const projection = yield* projectionStore.getThreadRecords(report.threadId, [
+                "providerThreads",
+              ]);
+              const providerThread = projection.providerThreads.find(
+                (candidate) => candidate.id === report.providerThreadId,
+              );
+              // Another session may have taken the thread since the processes were read.
+              if (providerThread?.providerSessionId !== runtime.providerSessionId) break;
+              const stored = providerThread.pendingBackgroundTasks ?? [];
+              const listed = stored.filter(isDetached);
+              const kept = listed.filter((task) =>
+                report.tasks.some(
+                  (found) => found.taskId === task.taskId && found.description === task.description,
+                ),
+              );
+              if (kept.length === listed.length && kept.length === report.tasks.length) break;
+              const now = yield* DateTime.now;
+              const { committed } = yield* eventSink.writeIfProviderThreadUnchanged({
+                expected: providerThread,
+                events: [
+                  {
+                    id: yield* idAllocator.allocate.event({
+                      threadId: report.threadId,
+                      providerSessionId: runtime.providerSessionId,
+                    }),
+                    type: "provider-thread.updated",
+                    threadId: report.threadId,
+                    driver: providerThread.driver,
+                    providerInstanceId: providerThread.providerInstanceId,
+                    occurredAt: now,
+                    payload: {
+                      ...providerThread,
+                      pendingBackgroundTasks: [
+                        ...stored.filter((task) => !isDetached(task)),
+                        ...kept,
+                        ...report.tasks.filter(
+                          (found) => !kept.some((task) => task.taskId === found.taskId),
+                        ),
+                      ],
+                      updatedAt: now,
+                    },
+                  },
+                ],
+              });
+              if (committed) break;
+            }
+          }
+        },
+        (effect, runtime) =>
+          effect.pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.provider-session-detached-tasks-write-failed", {
+                providerSessionId: runtime.providerSessionId,
+                cause,
+              }),
+            ),
+          ),
+      );
 
       // Dead processes cannot report task endings; stale rosters keep threads Waiting.
       const writeReleasedRosterEvents = Effect.fn(
@@ -2215,6 +2294,7 @@ export const layerWithOptions = (
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
                   Effect.catchCause(() => Effect.succeed(false)),
                 );
+          yield* recordDetachedBackgroundTasks(probedRuntime);
           const runtimeProcessBound =
             hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
           // Closing a session stops its agent scope and descendant tracker, which would kill a

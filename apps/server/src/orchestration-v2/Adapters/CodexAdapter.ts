@@ -240,6 +240,8 @@ import {
   CodexProviderCapabilities,
   type CodexAppServerClientFactoryShape,
   type CodexAppServerClientOpenInput,
+  type CodexWindowsShellProcess,
+  detachedWindowsWorkerTasks,
   enabledSkillNames,
 } from "./CodexAdapterSupport.ts";
 
@@ -2514,7 +2516,7 @@ export const openCodexAppServerClient: (
   if (unit === undefined || jobPids === undefined) return client;
   return {
     ...client,
-    windowsShellThreads: Effect.gen(function* () {
+    windowsShellProcesses: Effect.gen(function* () {
       const binding = yield* WindowsProcessEnvironment.NativeBinding;
       if (binding === null) return [];
       // MCP servers also inherit T3CODE_THREAD_ID. Codex stamps CODEX_THREAD_ID on its shells.
@@ -2524,7 +2526,9 @@ export const openCodexAppServerClient: (
         "CODEX_THREAD_ID",
       );
       if (!processes) return [];
-      return [...processes.values()].flatMap(({ value }) => (value ? [value] : []));
+      return [...processes].flatMap(([pid, { value, parentPid, commandLine }]) =>
+        value ? [{ threadId: value, pid, parentPid, commandLine }] : [],
+      );
     }),
   };
 });
@@ -10194,6 +10198,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }
         });
 
+        let detachedWorkerReports: ReadonlyArray<ProviderAdapter.DetachedBackgroundTaskReport> = [];
         const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
           instanceId: adapterOptions.instanceId,
           driver: CODEX_PROVIDER,
@@ -10237,14 +10242,39 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             if (undeliveredResults.size > 0) return true;
             // Start-Process can finish while its worker still belongs to the app-server's kill job.
-            if (client.windowsShellThreads !== undefined) {
-              const threads = yield* client.windowsShellThreads;
-              return threads.some(
-                (id) => appThreadByNativeThread.has(id) || registeredSubagents.has(id),
-              );
+            if (client.windowsShellProcesses !== undefined) {
+              const workers = new Map<string, Array<CodexWindowsShellProcess>>();
+              const reports = new Map<string, ProviderAdapter.DetachedBackgroundTaskReport>();
+              for (const { tasks, ...thread } of detachedWorkerReports) {
+                if (tasks.length > 0)
+                  reports.set(thread.providerThreadId, { ...thread, tasks: [] });
+              }
+              let found = false;
+              for (const process of yield* client.windowsShellProcesses) {
+                const subagent = registeredSubagents.get(process.threadId);
+                if (subagent === undefined && !appThreadByNativeThread.has(process.threadId)) {
+                  continue;
+                }
+                found = true;
+                const root =
+                  subagent === undefined
+                    ? rootProviderThreads.get(process.threadId)
+                    : rootCodexTurn(subagent.parentContext).owner.providerThread;
+                if (root === undefined || root.appThreadId === null) continue;
+                const processes = [...(workers.get(root.id) ?? []), process];
+                workers.set(root.id, processes);
+                reports.set(root.id, {
+                  threadId: root.appThreadId,
+                  providerThreadId: root.id,
+                  tasks: detachedWindowsWorkerTasks(processes),
+                });
+              }
+              detachedWorkerReports = [...reports.values()];
+              return found;
             }
             return false;
           }),
+          detachedBackgroundTasks: Effect.sync(() => detachedWorkerReports),
           // Untraced: the run's event stream calls this once per provider event.
           hasPendingBackgroundWorkForThread: Effect.fnUntraced(function* (providerThread) {
             const contexts = [
