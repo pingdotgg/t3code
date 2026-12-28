@@ -90,7 +90,9 @@ const JS_CAMEL_TEST_FIXTURE = /TestFixtures?\.(?:[cm]?[jt]s|[jt]sx)$/;
 const PLAYWRIGHT_SNAPSHOT_DIR = /\.(?:test|spec)\.[cm]?[jt]sx?-snapshots$/;
 const MOCK_DIRS = new Set([
   "__fixtures__",
+  "__image_snapshots__",
   "__mocks__",
+  "__screenshots__",
   "__snapshots__",
   "fakes",
   "fixture",
