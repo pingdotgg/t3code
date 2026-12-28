@@ -229,19 +229,30 @@ export const layerExecutor: Layer.Layer<
             );
           }
           case "provider-session.detach": {
-            const { handoffRunId } = effect.request;
+            const request = effect.request;
+            const { handoffRunId } = request;
             const detach = providerSessions.detach({
-              providerSessionId: effect.request.providerSessionId,
+              providerSessionId: request.providerSessionId,
               threadId: effect.threadId,
-              ...(effect.request.detail === undefined ? {} : { detail: effect.request.detail }),
-              ...(effect.request.revokeMcpCredential === undefined
+              ...(request.detail === undefined ? {} : { detail: request.detail }),
+              ...(request.revokeMcpCredential === undefined
                 ? {}
-                : { revokeMcpCredential: effect.request.revokeMcpCredential }),
-              ...(effect.request.handoffProviderThread === undefined
+                : { revokeMcpCredential: request.revokeMcpCredential }),
+              ...(request.handoffProviderThread === undefined
                 ? {}
-                : { handoffProviderThread: effect.request.handoffProviderThread }),
+                : { handoffProviderThread: request.handoffProviderThread }),
             });
             return Effect.gen(function* () {
+              if (request.expectedRunId !== undefined) {
+                const activeRuns = yield* projectionStore.getThreadRecords(
+                  effect.threadId,
+                  ["runs"],
+                  {
+                    runStatuses: ["preparing", "starting", "running", "waiting"],
+                  },
+                );
+                if (activeRuns.runs.some((run) => run.id !== request.expectedRunId)) return;
+              }
               if (handoffRunId === undefined) return yield* detach;
               const run = yield* projectionStore.getRun(effect.threadId, handoffRunId);
               if (run?.status !== "starting") return;

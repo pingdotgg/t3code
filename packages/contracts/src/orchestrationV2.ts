@@ -4024,6 +4024,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     providerSessionId: ProviderSessionId,
+    /** Refuse a client-requested detach if another run took over the thread. */
+    expectedRunId: Schema.optional(RunId),
     reason: Schema.optional(Schema.String),
   }),
   Schema.Struct({

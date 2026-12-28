@@ -7599,6 +7599,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     ) {
+      if (command.expectedRunId !== undefined) {
+        const activeRuns = yield* projectionStore
+          .getThreadRecords(command.threadId, ["runs"], {
+            runStatuses: ["preparing", "starting", "running", "waiting"],
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          );
+        if (activeRuns.runs.some((run) => run.id !== command.expectedRunId)) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Another run took over the thread before the session could be stopped.",
+          });
+        }
+      }
       const projection = yield* projectionStore
         .getThreadRecords(command.threadId, ["providerSessions"])
         .pipe(
@@ -7639,6 +7657,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         request: {
           type: "provider-session.detach",
           providerSessionId: command.providerSessionId,
+          ...(command.expectedRunId === undefined ? {} : { expectedRunId: command.expectedRunId }),
           ...(command.reason === undefined ? {} : { detail: command.reason }),
         },
       } satisfies PendingOrchestrationEffectV2;

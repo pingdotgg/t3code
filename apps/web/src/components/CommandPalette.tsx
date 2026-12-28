@@ -1882,7 +1882,10 @@ function OpenCommandPaletteDialog(props: {
         if (liveThread.runtime !== null) {
           const stopped = await stopThreadSession({
             environmentId,
-            input: { threadId: thread.id },
+            input: {
+              threadId: thread.id,
+              ...(initialRunId === null ? {} : { expectedRunId: initialRunId }),
+            },
           });
           if (stopped._tag === "Failure") throw squashAtomCommandFailure(stopped);
         }

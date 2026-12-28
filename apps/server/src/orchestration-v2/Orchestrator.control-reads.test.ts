@@ -3845,6 +3845,22 @@ it.effect(
         [],
         "the running turn's session must not be unloaded mid-turn; its completion would never arrive",
       );
+      const guardedDetach = CommandId.make("bind-active:guarded-detach");
+      const rejectedDetach = yield* orchestrator
+        .dispatch({
+          type: "provider-session.detach",
+          commandId: guardedDetach,
+          threadId,
+          providerSessionId: sessionId,
+          expectedRunId: RunId.make("run:replaced"),
+          reason: "client-requested",
+        })
+        .pipe(Effect.result);
+      assert.isTrue(
+        Result.isFailure(rejectedDetach),
+        "a session stop must refuse to detach after another run takes over",
+      );
+      assert.deepEqual(yield* outbox.listByCommandId(guardedDetach), []);
       const run = (yield* projections.getThreadProjection(threadId)).runs.find(
         (candidate) => candidate.id === runId,
       );

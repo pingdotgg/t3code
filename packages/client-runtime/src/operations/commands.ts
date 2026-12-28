@@ -279,7 +279,10 @@ export interface RevertThreadCheckpointInput extends ThreadCommandInput {
   readonly turnCount?: number;
 }
 
-export type StopThreadSessionInput = ThreadCommandInput;
+export interface StopThreadSessionInput extends ThreadCommandInput {
+  /** Keep a restart from detaching a session after another run takes over. */
+  readonly expectedRunId?: RunId;
+}
 
 export interface ForkThreadFromRunInput extends CommandMetadata {
   readonly sourceThreadId: ThreadId;
@@ -1282,6 +1285,7 @@ export const stopThreadSession = Effect.fn("EnvironmentCommands.stopThreadSessio
       commandId: CommandId.make(`${commandId}:detach:${session.id}`),
       threadId: input.threadId,
       providerSessionId: session.id,
+      ...(input.expectedRunId === undefined ? {} : { expectedRunId: input.expectedRunId }),
       reason: "client-requested",
     });
   }

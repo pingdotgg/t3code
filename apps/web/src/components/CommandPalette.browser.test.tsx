@@ -411,7 +411,7 @@ describe("CommandPalette open intents", () => {
     });
     expect(entities.stopSession).toHaveBeenCalledWith({
       environmentId: thread.environmentId,
-      input: { threadId: thread.id },
+      input: { threadId: thread.id, expectedRunId: initialRuntime.activeRunId },
     });
     expect(entities.interruptTurn.mock.invocationCallOrder[0]!).toBeLessThan(
       entities.stopSession.mock.invocationCallOrder[0]!,
