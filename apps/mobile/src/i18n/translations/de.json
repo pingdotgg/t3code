@@ -8431,6 +8431,7 @@
   "eb3d2650a8b6632a": "Websuche",
   "000911665fdb0498": "Repositorys suchen",
   "03d06bf1a4d8d0a2": "Code durchsuchen",
+  "bcbe1a60867b2880": "Commits durchsuchen",
   "eb3fb9030c47ad09": "Agenten hier können dort dann Threads starten, ihnen Nachrichten senden und auf sie warten. Sie erscheint unter „Clients“ in „Freigabe & Zugriff“ dieses Rechners und kann dort widerrufen werden.",
   "eb46001dcc19a82b": "Hier kann niemand zugewiesen werden",
   "eb481dd84d147c71": [["count", "plural", { "one": ["Aktivität filtern, ", ["count"], " ausgeblendet"], "other": ["Aktivität filtern, ", ["count"], " ausgeblendet"] }]],

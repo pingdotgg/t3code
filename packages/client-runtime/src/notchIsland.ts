@@ -197,6 +197,7 @@ const toolSymbols = new Map<string, string>([
   ["file-text", "doc.text"],
   ["search", "magnifyingglass"],
   ["code-search", "chevron.left.forwardslash.chevron.right"],
+  ["git-commit", "circle.and.line.horizontal"],
   ["issue", "exclamationmark.circle"],
   ["comments", "bubble.left.and.bubble.right"],
   ["pull-request", "arrow.triangle.branch"],

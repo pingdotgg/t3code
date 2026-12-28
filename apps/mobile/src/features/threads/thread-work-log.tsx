@@ -152,6 +152,8 @@ function toolSymbol(icon: ToolIcon | "brain"): WorkContentIcon {
   switch (icon) {
     case "repository":
       return "arrow.triangle.branch";
+    case "git-commit":
+      return "git.commit";
     case "file-text":
       return "doc.text";
     case "code-search":
@@ -2056,7 +2058,7 @@ function ToolActivityIconView(props: {
   readonly fallbackColor: ColorValue;
   readonly themeAppearance: "light" | "dark";
 }) {
-  if (!props.icon) {
+  if (!props.icon || props.fallback === "git.commit") {
     return <WorkLogIcon icon={props.fallback} color={props.fallbackColor} />;
   }
   if (props.icon._tag === "website") {
@@ -2160,6 +2162,8 @@ function ToolActivityImage(props: {
 
 function toolGroupSummarySymbolName(kind: ToolGroupSummaryKind): AppSymbolName {
   switch (kind) {
+    case "git-commit":
+      return "git.commit";
     case "pull-request":
     case "link-pr":
     case "unlink-pr":

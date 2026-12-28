@@ -16,6 +16,7 @@ import {
   CheckIcon,
   CircleAlertIcon,
   EyeIcon,
+  GitCommitHorizontalIcon,
   GlobeIcon,
   ListTodoIcon,
   MessageCircleIcon,
@@ -38,6 +39,7 @@ export const failedToolIconClassName = "text-tool-error-icon";
 export function toolActionTint(name: WorkEntryIconName) {
   switch (name) {
     case "repository":
+    case "git-commit":
     case "code-search":
       return "text-info";
     case "file-text":
@@ -93,7 +95,7 @@ export function ToolActivityIconView(props: {
   muted: boolean;
 }) {
   const fallbackClassName = cn(props.className, props.muted && "opacity-70 light:brightness-60");
-  if (!props.icon) {
+  if (!props.icon || props.fallbackName === "git-commit") {
     return <WorkEntryIcon name={props.fallbackName} className={fallbackClassName} />;
   }
   if (props.icon._tag === "website") {
@@ -275,6 +277,8 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
       return <FileTextIcon className={className} aria-hidden />;
     case "code-search":
       return <FileCode2Icon className={className} aria-hidden />;
+    case "git-commit":
+      return <GitCommitHorizontalIcon className={className} aria-hidden />;
     case "issue":
       return <CircleDotIcon className={className} aria-hidden />;
     case "comments":

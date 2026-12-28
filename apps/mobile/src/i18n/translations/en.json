@@ -7876,6 +7876,7 @@
   "eb3d2650a8b6632a": "Web search",
   "000911665fdb0498": "Search repositories",
   "03d06bf1a4d8d0a2": "Search code",
+  "bcbe1a60867b2880": "Search commits",
   "eb3fb9030c47ad09": "Agents here can then launch, message and wait on threads there. It appears under Clients in that machine's Sharing & access, where it can be revoked.",
   "eb46001dcc19a82b": "Nobody can be assigned here",
   "eb481dd84d147c71": [["count", "plural", { "one": ["Filter activity, ", ["count"], " hidden"], "other": ["Filter activity, ", ["count"], " hidden"] }]],

@@ -233,6 +233,7 @@ const ACTIVITY_SYMBOL: Record<ThreadFeedActivity["icon"], string> = {
 
 const SUMMARY_TOOL_SYMBOL = {
   repository: "arrow.triangle.branch",
+  "git-commit": "git.commit",
   "file-text": "doc.text",
   "code-search": "chevron.left.forwardslash.chevron.right",
   issue: "git.issue",
@@ -249,6 +250,8 @@ const SUMMARY_TOOL_SYMBOL = {
 // apps/mobile's toolGroupSummarySymbolName.
 function summarySymbol(kind: ToolGroupSummaryKind): string {
   switch (kind) {
+    case "git-commit":
+      return "git.commit";
     case "pull-request":
     case "link-pr":
     case "unlink-pr":

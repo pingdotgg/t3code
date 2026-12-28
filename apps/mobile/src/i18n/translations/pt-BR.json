@@ -8280,6 +8280,7 @@
   "eb3d2650a8b6632a": "Pesquisa na web",
   "000911665fdb0498": "Buscar repositórios",
   "03d06bf1a4d8d0a2": "Buscar código",
+  "bcbe1a60867b2880": "Pesquisar commits",
   "eb3fb9030c47ad09": "Os agentes daqui poderão então iniciar threads lá, enviar mensagens e aguardá-las. Ele aparece em Clientes em Compartilhamento e acesso daquela máquina, onde pode ser revogado.",
   "eb46001dcc19a82b": "Ninguém pode ser atribuído aqui",
   "eb481dd84d147c71": [["count", "plural", { "one": ["Filtrar atividade, ", ["count"], " oculta"], "other": ["Filtrar atividade, ", ["count"], " ocultas"] }]],

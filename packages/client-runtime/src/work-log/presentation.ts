@@ -23,6 +23,7 @@ import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { truncate } from "@t3tools/shared/String";
+import { parseGitRemoteRepository } from "@t3tools/shared/git";
 import { viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
@@ -194,6 +195,7 @@ export type ToolGroupAction =
 
 export type ToolGroupSummaryKind =
   | "pull-request"
+  | "git-commit"
   | ToolGroupAction
   | "dynamic-tool"
   | "reasoning"
@@ -398,6 +400,29 @@ function toolSubject(value: unknown) {
   return text.replace(/\s+/gu, " ");
 }
 
+function commitSearchScope(input: Record<string, unknown> | null) {
+  const repositories =
+    input?.repository_full_name ?? input?.repository_url ?? input?.repository ?? input?.repo;
+  const names = Array.isArray(repositories) ? repositories : [repositories];
+  const owner = toolSubject(input?.owner);
+  const scopes: string[] = [];
+  for (const value of names) {
+    const name = toolSubject(value);
+    if (!name) continue;
+    const path = name.includes(":")
+      ? parseGitRemoteRepository(name)?.path
+      : owner && !name.includes("/")
+        ? `${owner}/${name}`
+        : name;
+    if (!path || !/^(?:[\w-]+\/)?[\w.-]+$/u.test(path)) continue;
+    scopes.push(path);
+    if (scopes.length === 3) return `${scopes[0]}, ${scopes[1]}, …`;
+  }
+  if (scopes.length) return scopes.join(", ");
+  const org = toolSubject(input?.org);
+  return org && /^[\w-]+$/u.test(org) ? `org:${org}` : undefined;
+}
+
 function integrationToolPresentation(
   entry: Pick<
     WorkLogPresentationEntry,
@@ -412,6 +437,7 @@ function integrationToolPresentation(
       | "file-text"
       | "search"
       | "code-search"
+      | "git-commit"
       | "issue"
       | "comments"
       | "pull-request"
@@ -451,6 +477,11 @@ function integrationToolPresentation(
       return action("repository", resolve(msg("Search repositories")), query);
     case "search_code":
       return action("code-search", resolve(msg("Search code")), query);
+    case "search_commits": {
+      const scope = commitSearchScope(input);
+      const subject = query && scope ? `${truncate(query, 80)} · ${scope}` : (query ?? scope);
+      return action("git-commit", resolve(msg("Search commits")), subject);
+    }
     case "search_issues":
       return action("issue", resolve(msg("Search issues")), query);
     case "search":
@@ -1251,11 +1282,14 @@ export function toolGroupSummaryKind(
   const toolEntries = entries.filter((entry) => entry.itemType !== "reasoning");
   if (entries.length > 0 && toolEntries.length === 0) return "reasoning";
   entries = summarizedSteps(toolEntries);
+  const firstIcon = entries[0] && resolveWorkEntryToolPresentation(entries[0])?.icon;
   if (
-    entries.length > 0 &&
-    entries.every((entry) => resolveWorkEntryToolPresentation(entry)?.icon === "pull-request")
+    (firstIcon === "pull-request" || firstIcon === "git-commit") &&
+    entries.every(
+      (entry, index) => index === 0 || resolveWorkEntryToolPresentation(entry)?.icon === firstIcon,
+    )
   )
-    return "pull-request";
+    return firstIcon;
   const actions = new Set(entries.map(toolGroupAction));
   if (actions.size !== 1) return "mixed";
   const action = actions.values().next().value!;

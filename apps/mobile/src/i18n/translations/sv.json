@@ -8093,6 +8093,7 @@
   "eb3d2650a8b6632a": "Webbsökning",
   "000911665fdb0498": "Sök efter arkiv",
   "03d06bf1a4d8d0a2": "Sök i kod",
+  "bcbe1a60867b2880": "Sök bland commits",
   "eb3fb9030c47ad09": "Agenter här kan sedan starta, skicka meddelanden till och vänta på trådar där. Den visas under Klienter i datorns Delning och åtkomst, där den kan återkallas.",
   "eb46001dcc19a82b": "Ingen kan tilldelas här",
   "eb481dd84d147c71": [["count", "plural", { "one": ["Filtrera aktivitet, ", ["count"], " dold"], "other": ["Filtrera aktivitet, ", ["count"], " dolda"] }]],

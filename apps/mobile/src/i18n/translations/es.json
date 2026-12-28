@@ -8306,6 +8306,7 @@
   "eb3d2650a8b6632a": "Búsqueda web",
   "000911665fdb0498": "Buscar repositorios",
   "03d06bf1a4d8d0a2": "Buscar código",
+  "bcbe1a60867b2880": "Buscar commits",
   "eb3fb9030c47ad09": "Así los agentes de aquí podrán iniciar hilos allí, enviarles mensajes y esperarlos. Aparece en Clientes, en Compartir y acceso de esa máquina, donde se puede revocar.",
   "eb46001dcc19a82b": "Aquí no se puede asignar a nadie",
   "eb481dd84d147c71": [["count", "plural", { "one": ["Filtrar actividad, ", ["count"], " oculta"], "other": ["Filtrar actividad, ", ["count"], " ocultas"] }]],

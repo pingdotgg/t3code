@@ -8332,6 +8332,7 @@
   "eb3d2650a8b6632a": "Recherche web",
   "000911665fdb0498": "Rechercher des dépôts",
   "03d06bf1a4d8d0a2": "Rechercher du code",
+  "bcbe1a60867b2880": "Rechercher des commits",
   "eb3fb9030c47ad09": "Les agents d’ici pourront alors lancer des fils là-bas, leur envoyer des messages et les attendre. L’association apparaît sous Clients dans Partage et accès de cette machine, où elle peut être révoquée.",
   "eb46001dcc19a82b": "Personne ne peut être assigné ici",
   "eb481dd84d147c71": [["count", "plural", { "one": ["Filtrer l’activité, ", ["count"], " masquée"], "other": ["Filtrer l’activité, ", ["count"], " masquées"] }]],

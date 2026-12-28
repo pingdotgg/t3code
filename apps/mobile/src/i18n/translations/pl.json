@@ -8925,6 +8925,7 @@
   "eb3d2650a8b6632a": "Przeszukiwanie sieci",
   "000911665fdb0498": "Szukaj repozytoriów",
   "03d06bf1a4d8d0a2": "Szukaj w kodzie",
+  "bcbe1a60867b2880": "Szukaj commitów",
   "eb3fb9030c47ad09": "Agenci w tym środowisku mogą wtedy uruchamiać wątki tam, wysyłać do nich wiadomości i czekać na wynik. Ta aplikacja pojawi się w sekcji Klienci w Udostępnianiu i dostępie tej maszyny, gdzie można odwołać ten dostęp.",
   "eb46001dcc19a82b": "Nikt nie może być tu przydzielony",
   "eb481dd84d147c71": [["count", "plural", { "few": ["Filtruj aktywność, ", ["count"], " ukryte"], "many": ["Filtruj aktywność, ", ["count"], " ukrytych"], "one": ["Filtruj aktywność, ", ["count"], " ukryta"], "other": ["Filtruj aktywność, ", ["count"], " ukrytych"] }]],

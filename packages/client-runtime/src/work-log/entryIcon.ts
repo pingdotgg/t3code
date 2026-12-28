@@ -24,6 +24,7 @@ export type WorkEntryIconName =
   | "message-circle"
   | "repository"
   | "code-search"
+  | "git-commit"
   | "file-text"
   | "comments"
   | "issue"
@@ -39,6 +40,8 @@ export type WorkEntryIconName =
 /** A tool group's glyph from what its entries have in common. */
 export function toolGroupSummaryIconName(kind: ToolGroupSummaryKind): WorkEntryIconName {
   switch (kind) {
+    case "git-commit":
+      return "git-commit";
     case "pull-request":
     case "link-pr":
     case "unlink-pr":

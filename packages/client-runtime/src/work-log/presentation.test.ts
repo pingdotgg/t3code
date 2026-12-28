@@ -175,6 +175,27 @@ describe("resolveWorkEntryToolPresentation", () => {
       icon: "repository",
       displayName: "Search repositories · audio client",
     });
+    const commits = (input: unknown) =>
+      resolveWorkEntryToolPresentation({
+        ...entry,
+        label: "Search commits",
+        toolData: { toolName: "mcp__codex_apps__github_search_commits", input },
+      });
+    expect(
+      commits({ query: "audio\n client", repository_full_name: "acme/app", cursor: "private" }),
+    ).toMatchObject({
+      icon: "git-commit",
+      displayName: "Search commits · audio client · acme/app",
+    });
+    expect(
+      commits({ query: "", repository_full_name: ["acme/app", "acme/sdk"] })?.displayName,
+    ).toBe("Search commits · acme/app, acme/sdk");
+    expect(
+      commits({
+        query: '{"cursor":"private"}',
+        repository_url: "https://github.com/acme/app.git?token=private",
+      })?.displayName,
+    ).toBe("Search commits · acme/app");
     expect(
       resolveWorkEntryToolPresentation({
         ...entry,
