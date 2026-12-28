@@ -6951,18 +6951,7 @@ function claudeTodoSteps(input: unknown): ReadonlyArray<OrchestrationV2PlanStep>
   });
 }
 
-interface ClaudeTask {
-  readonly text: string;
-  readonly status: OrchestrationV2PlanStep["status"];
-  readonly description: string;
-  readonly blocks: ReadonlyArray<string>;
-  readonly blockedBy: ReadonlyArray<string>;
-  readonly activeForm?: string;
-  readonly owner?: string;
-  readonly metadata?: Readonly<Record<string, unknown>>;
-}
-
-type ClaudeTaskList = ReadonlyMap<string, ClaudeTask>;
+type ClaudeTaskList = ReadonlyMap<string, Omit<OrchestrationV2PlanStep, "id">>;
 
 function claudeTaskField(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
@@ -6971,40 +6960,6 @@ function claudeTaskField(value: unknown, key: string): unknown {
 function claudeTaskString(value: unknown, key: string): string | undefined {
   const field = claudeTaskField(value, key);
   return typeof field === "string" && field.trim().length > 0 ? field.trim() : undefined;
-}
-
-function claudeTaskRawString(value: unknown, key: string): string | undefined {
-  const field = claudeTaskField(value, key);
-  return typeof field === "string" ? field : undefined;
-}
-
-function claudeTaskStringArray(value: unknown, key: string): ReadonlyArray<string> {
-  const field = claudeTaskField(value, key);
-  return Array.isArray(field)
-    ? field.filter((entry): entry is string => typeof entry === "string")
-    : [];
-}
-
-function claudeTaskMetadata(
-  value: unknown,
-  key: string,
-): Readonly<Record<string, unknown>> | undefined {
-  const field = claudeTaskField(value, key);
-  return typeof field === "object" && field !== null && !Array.isArray(field)
-    ? (field as Readonly<Record<string, unknown>>)
-    : undefined;
-}
-
-function claudeTaskWithOptionalFields(task: ClaudeTask, value: unknown): ClaudeTask {
-  const activeForm = claudeTaskRawString(value, "activeForm");
-  const owner = claudeTaskRawString(value, "owner");
-  const metadata = claudeTaskMetadata(value, "metadata");
-  return {
-    ...task,
-    ...(activeForm === undefined ? {} : { activeForm }),
-    ...(owner === undefined ? {} : { owner }),
-    ...(metadata === undefined ? {} : { metadata }),
-  };
 }
 
 // A Claude Code mod can hold a tool call until the user acts in its terminal
@@ -7043,29 +6998,13 @@ function applyClaudeTaskTool(
   if (toolName === "TaskList") {
     const listed = claudeTaskField(result, "tasks");
     if (!Array.isArray(listed)) return undefined;
-    const next = new Map<string, ClaudeTask>();
+    const next = new Map<string, Omit<OrchestrationV2PlanStep, "id">>();
     for (const task of listed) {
       const id = claudeTaskString(task, "id");
       const text = claudeTaskString(task, "subject");
       const status = claudeTaskStatus(claudeTaskField(task, "status"));
       if (id !== undefined && text !== undefined && status !== undefined) {
-        const previous = tasks.get(id);
-        next.set(
-          id,
-          claudeTaskWithOptionalFields(
-            {
-              text,
-              status,
-              description: previous?.description ?? "",
-              blocks: previous?.blocks ?? [],
-              blockedBy: claudeTaskStringArray(task, "blockedBy"),
-              ...(previous?.activeForm === undefined ? {} : { activeForm: previous.activeForm }),
-              ...(previous?.owner === undefined ? {} : { owner: previous.owner }),
-              ...(previous?.metadata === undefined ? {} : { metadata: previous.metadata }),
-            },
-            task,
-          ),
-        );
+        next.set(id, { text, status });
       }
     }
     return next.size === 0 && tasks.size === 0 ? undefined : next;
@@ -7079,20 +7018,7 @@ function applyClaudeTaskTool(
       fromText?.subject ??
       claudeTaskString(input, "subject");
     if (id === undefined || text === undefined) return undefined;
-    const task = claudeTaskWithOptionalFields(
-      {
-        text,
-        status: "pending",
-        description:
-          claudeTaskRawString(created, "description") ??
-          claudeTaskRawString(input, "description") ??
-          "",
-        blocks: [],
-        blockedBy: [],
-      },
-      input,
-    );
-    return new Map(tasks).set(id, task);
+    return new Map(tasks).set(id, { text, status: "pending" });
   }
   if (
     toolName !== "TaskUpdate" ||
@@ -7112,42 +7038,8 @@ function applyClaudeTaskTool(
   }
   const text = claudeTaskString(input, "subject") ?? task.text;
   const status = claudeTaskStatus(nativeStatus) ?? task.status;
-  const description = claudeTaskRawString(input, "description") ?? task.description;
-  const activeForm = claudeTaskRawString(input, "activeForm");
-  const owner = claudeTaskRawString(input, "owner");
-  const blocks = [
-    ...task.blocks,
-    ...claudeTaskStringArray(input, "addBlocks").filter((block) => !task.blocks.includes(block)),
-  ];
-  const blockedBy = [
-    ...task.blockedBy,
-    ...claudeTaskStringArray(input, "addBlockedBy").filter(
-      (block) => !task.blockedBy.includes(block),
-    ),
-  ];
-  const metadataUpdate = claudeTaskMetadata(input, "metadata");
-  let metadata = task.metadata;
-  if (metadataUpdate !== undefined) {
-    const updated = { ...task.metadata };
-    for (const [key, value] of Object.entries(metadataUpdate)) {
-      if (value === null) delete updated[key];
-      else updated[key] = value;
-    }
-    metadata = updated;
-  }
-  const next: ClaudeTask = {
-    ...task,
-    text,
-    status,
-    description,
-    blocks,
-    blockedBy,
-    ...(activeForm === undefined ? {} : { activeForm }),
-    ...(owner === undefined ? {} : { owner }),
-    ...(metadata === undefined ? {} : { metadata }),
-  };
-  if (NodeUtil.isDeepStrictEqual(task, next)) return undefined;
-  return new Map(tasks).set(id, next);
+  if (text === task.text && status === task.status) return undefined;
+  return new Map(tasks).set(id, { text, status });
 }
 
 // Subagent results carry no structured `tool_use_result`, only the text
@@ -7193,11 +7085,6 @@ const decodeClaudeTaskFile = Schema.decodeUnknownOption(
       id: TrimmedNonEmptyString,
       subject: TrimmedNonEmptyString,
       status: Schema.Literals(["pending", "in_progress", "completed"]),
-      description: Schema.optional(Schema.String),
-      activeForm: Schema.optional(Schema.String),
-      blocks: Schema.optional(Schema.Array(Schema.String)),
-      blockedBy: Schema.optional(Schema.Array(Schema.String)),
-      owner: Schema.optional(Schema.String),
       metadata: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
     }),
   ),
@@ -7243,112 +7130,6 @@ const adoptClaudeSessionTaskList = Effect.fnUntraced(
   (effect) => Effect.ignore(effect),
 );
 
-function claudeNativeTaskList(
-  plan: Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>,
-  existing?: ClaudeTaskList,
-): ClaudeTaskList {
-  const tasks = new Map<string, ClaudeTask>();
-  for (const step of plan.steps) {
-    // Claude task projections use `task-<native id>`. TodoWrite plans use other ids and do not
-    // belong in Claude's native task store.
-    if (!step.id.startsWith("task-")) continue;
-    const id = step.id.slice("task-".length);
-    if (id.length === 0) continue;
-    const previous = existing?.get(id);
-    tasks.set(id, {
-      ...(previous ?? {
-        description: "",
-        blocks: [],
-        blockedBy: [],
-      }),
-      text: step.text,
-      status: step.status,
-    });
-  }
-  return tasks;
-}
-
-const writeClaudeTaskList = Effect.fnUntraced(function* (input: {
-  readonly environment: NodeJS.ProcessEnv;
-  readonly cwd: string | null | undefined;
-  readonly threadId: ThreadId;
-  readonly tasks: ClaudeTaskList;
-}) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const directory = yield* claudeTaskListDirectory(
-    input.environment,
-    input.cwd,
-    claudeTaskListId(input.environment, input.threadId),
-  );
-  const backup = path.join(
-    path.dirname(directory),
-    `${path.basename(directory)}.t3-rollback-backup`,
-  );
-  const hadDirectory = yield* fileSystem.exists(directory);
-  let originalMoved = false;
-  let replacementFinished = false;
-  const restoreOriginal = Effect.uninterruptible(
-    fileSystem
-      .remove(directory, { recursive: true, force: true })
-      .pipe(Effect.andThen(hadDirectory ? fileSystem.rename(backup, directory) : Effect.void)),
-  );
-  const restoreOriginalAfterFailure = restoreOriginal.pipe(
-    Effect.tap(() => Effect.sync(() => (originalMoved = false))),
-  );
-  yield* Effect.addFinalizer(() => {
-    if (!originalMoved || replacementFinished) return Effect.void;
-    return restoreOriginal.pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Claude task list restore after rollback interruption failed", {
-          directory,
-          cause,
-        }),
-      ),
-    );
-  });
-  yield* fileSystem.remove(backup, { recursive: true, force: true });
-  if (hadDirectory) {
-    yield* Effect.uninterruptible(fileSystem.rename(directory, backup));
-    originalMoved = true;
-  }
-  yield* Effect.gen(function* () {
-    // Keep an intentionally empty restore visible so legacy-session adoption cannot copy the
-    // discarded session list back into this thread's destination on the next resume.
-    yield* fileSystem.makeDirectory(directory, { recursive: true });
-    yield* Effect.forEach([...input.tasks], ([id, task]) =>
-      fileSystem.writeFileString(
-        path.join(directory, `${id}.json`),
-        JSON.stringify({
-          id,
-          subject: task.text,
-          status: task.status === "running" ? "in_progress" : task.status,
-          description: task.description,
-          ...(task.activeForm === undefined ? {} : { activeForm: task.activeForm }),
-          blocks: task.blocks,
-          blockedBy: task.blockedBy,
-          ...(task.owner === undefined ? {} : { owner: task.owner }),
-          ...(task.metadata === undefined ? {} : { metadata: task.metadata }),
-        }),
-      ),
-    );
-  }).pipe(
-    Effect.catchCause((cause) =>
-      restoreOriginalAfterFailure.pipe(
-        Effect.catchCause((restoreCause) =>
-          Effect.logWarning("Claude task list restore after rollback write failed", {
-            directory,
-            cause: restoreCause,
-          }),
-        ),
-        Effect.andThen(Effect.failCause(cause)),
-      ),
-    ),
-  );
-  replacementFinished = true;
-  yield* fileSystem.remove(backup, { recursive: true, force: true }).pipe(Effect.ignore);
-});
-
 const readClaudeTaskList = Effect.fnUntraced(
   function* (input: {
     readonly environment: NodeJS.ProcessEnv;
@@ -7362,7 +7143,7 @@ const readClaudeTaskList = Effect.fnUntraced(
       input.cwd,
       claudeTaskListId(input.environment, input.threadId),
     );
-    const tasks = new Map<string, ClaudeTask>();
+    const tasks = new Map<string, Omit<OrchestrationV2PlanStep, "id">>();
     const names = (yield* fileSystem.readDirectory(directory))
       .filter((name) => /^\d+\.json$/.test(name))
       .toSorted((left, right) => Number.parseInt(left, 10) - Number.parseInt(right, 10));
@@ -7375,12 +7156,6 @@ const readClaudeTaskList = Effect.fnUntraced(
       tasks.set(task.id, {
         text: task.subject,
         status: task.status === "in_progress" ? "running" : task.status,
-        description: task.description ?? "",
-        blocks: task.blocks ?? [],
-        blockedBy: task.blockedBy ?? [],
-        ...(task.activeForm === undefined ? {} : { activeForm: task.activeForm }),
-        ...(task.owner === undefined ? {} : { owner: task.owner }),
-        ...(task.metadata === undefined ? {} : { metadata: task.metadata }),
       });
     }
     return tasks;
@@ -7389,11 +7164,7 @@ const readClaudeTaskList = Effect.fnUntraced(
 );
 
 function claudeTaskSteps(tasks: ClaudeTaskList): ReadonlyArray<OrchestrationV2PlanStep> {
-  return [...tasks].map(([id, task]) => ({
-    id: `task-${id}`,
-    text: task.text,
-    status: task.status,
-  }));
+  return [...tasks].map(([id, task]) => ({ id: `task-${id}`, ...task }));
 }
 
 function claudeProposedPlan(input: unknown): string | null {
@@ -8050,68 +7821,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // compacts; persisted in native metadata so a restarted server does not resend them.
         const deliveredAppContext = new Map<string, ReadonlyMap<string, string>>();
         const latestPlanByKind = yield* Ref.make(new Map<string, OrchestrationV2PlanArtifact>());
-        const nativeTaskListsByPlanId = new Map<string, ClaudeTaskList>();
-        const rememberRestoredTaskLists = (
-          plans: ProviderAdapter.ProviderAdapterRollbackThreadInput["restoredTaskLists"],
-        ) =>
-          plans === undefined || plans.length === 0
-            ? Effect.void
-            : Ref.update(latestPlanByKind, (current) => {
-                const updated = new Map(current);
-                for (const plan of plans) updated.set(`${plan.threadId}:${plan.kind}`, plan);
-                return updated;
-              });
         // Claude 5 task tools edit one list per native session, across turns.
         const taskListsByNativeThread = yield* Ref.make(
           new Map<string, ClaudeTaskList | undefined>(),
         );
-        const commitRestoredTaskLists = Effect.fnUntraced(function* (input: {
-          readonly providerThread: OrchestrationV2ProviderThread;
-          readonly restoredTaskLists?: ProviderAdapter.ProviderAdapterRollbackThreadInput["restoredTaskLists"];
-          readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
-        }) {
-          const plans = input.restoredTaskLists ?? [];
-          if (input.providerThread.appThreadId === null) return;
-          const nativePlan = plans.findLast((plan) =>
-            plan.steps.some((step) => step.id.startsWith("task-")),
-          );
-          const cachedTaskList =
-            nativePlan === undefined ? undefined : nativeTaskListsByPlanId.get(nativePlan.id);
-          const persistedTaskList =
-            nativePlan === undefined
-              ? undefined
-              : yield* readClaudeTaskList({
-                  environment: adapterOptions.environment,
-                  cwd: input.runtimePolicy.cwd,
-                  threadId: input.providerThread.appThreadId,
-                }).pipe(
-                  Effect.provideService(FileSystem.FileSystem, fileSystem),
-                  Effect.provideService(Path.Path, path),
-                );
-          const taskList =
-            nativePlan === undefined
-              ? new Map<string, ClaudeTask>()
-              : claudeNativeTaskList(nativePlan, cachedTaskList ?? persistedTaskList);
-          yield* writeClaudeTaskList({
-            environment: adapterOptions.environment,
-            cwd: input.runtimePolicy.cwd,
-            threadId: input.providerThread.appThreadId,
-            tasks: taskList,
-          }).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.provideService(Path.Path, path),
-          );
-          const nativeThreadId = resolveAdoptedNativeThreadId(
-            yield* getNativeThreadId(input.providerThread),
-          );
-          yield* Ref.update(taskListsByNativeThread, (current) => {
-            const updated = new Map(current);
-            if (taskList.size === 0) updated.delete(nativeThreadId);
-            else updated.set(nativeThreadId, taskList);
-            return updated;
-          });
-          yield* rememberRestoredTaskLists(plans);
-        });
         const providerRetries = yield* Ref.make(
           new Map<OrchestrationV2ProviderTurn["id"], ActiveClaudeProviderRetry>(),
         );
@@ -11135,7 +10848,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly kind: "todo_list" | "proposed_plan";
           readonly steps?: ReadonlyArray<OrchestrationV2PlanStep>;
           readonly markdown?: string;
-          readonly nativeTasks?: ClaudeTaskList;
         }) {
           const updatedAt = yield* DateTime.now;
           const projectionNativeItemId = `${input.kind}:${input.nativeItemId}`;
@@ -11228,9 +10940,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   markdown: input.markdown ?? "",
                   streaming: false,
                 };
-          if (input.nativeTasks !== undefined) {
-            nativeTaskListsByPlanId.set(plan.id, input.nativeTasks);
-          }
           const latestPlanKey = `${input.context.input.threadId}:${input.kind}`;
           const previousPlan = (yield* Ref.get(latestPlanByKind)).get(latestPlanKey);
           yield* Effect.all(
@@ -15738,7 +15447,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   nativeItemId: `claude-tasks:${context.providerTurnId}`,
                   kind: "todo_list",
                   steps: claudeTaskSteps(taskList),
-                  nativeTasks: taskList,
                 }).pipe(Effect.orDie);
               }
             }
@@ -20415,23 +20123,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ),
               ),
           ),
-          commitRollback: Effect.fn("ClaudeAdapter.commitRollback")(function* (commitInput) {
-            yield* Effect.scoped(
-              commitRestoredTaskLists({
-                ...commitInput,
-                runtimePolicy: input.runtimePolicy,
-              }),
-            ).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterProtocolError({
-                    driver: CLAUDE_PROVIDER,
-                    detail: "Claude's restored task list could not be committed.",
-                    cause,
-                  }),
-              ),
-            );
-          }),
           forkThread: Effect.fn("ClaudeAdapter.forkThread")(
             function* (forkInput) {
               const currentTurn = yield* Ref.get(activeTurn);

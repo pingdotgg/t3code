@@ -591,14 +591,8 @@ export interface ProjectionCheckpointRollbackContext {
   readonly rootNodes: ReadonlyArray<OrchestrationV2ExecutionNode>;
   /** Task lists and proposed plans of the runs being rolled back that are not yet superseded. */
   readonly discardedPlans?: ReadonlyArray<OrchestrationV2PlanArtifact>;
-  /** Task lists of kept runs that a run being rolled back superseded, active again. */
-  readonly restoredTaskLists?: ReadonlyArray<
-    Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>
-  >;
-  /** Every todo list that survives the rollback, including lists that were already active. */
-  readonly taskListSnapshot?: ReadonlyArray<
-    Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>
-  >;
+  /** Task lists of kept runs that a run being rolled back superseded, as they show again. */
+  readonly restoredTaskLists?: ReadonlyArray<OrchestrationV2PlanArtifact>;
   /** Ready checkpoints of the target scope and of repository scopes that the rollback discards. */
   readonly staleCheckpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
   readonly hasActiveRun?: boolean;
@@ -10091,29 +10085,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const targetAttempt = (yield* decodeRollbackTargetAttempts(attemptRows))[0];
             const runsToRollback = yield* decodeRows(decodeRunPayload, threadId)(runRows);
             const rolledBackRunIds = runsToRollback.map((run) => run.id);
-            const [
-              nodeRows,
-              turnRows,
-              discardedInlineHandoffRows,
-              discardedPlanRows,
-              restoredListRows,
-              survivingListRows,
-            ] = yield* Effect.all([
-              sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_nodes
+            const [nodeRows, turnRows, discardedInlineHandoffRows, discardedPlanRows, listRows] =
+              yield* Effect.all([
+                sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_nodes
             WHERE thread_id = ${threadId} AND ${sql.in(
               "node_id",
               runsToRollback.map((run) => run.rootNodeId),
             )}
             ORDER BY node_id ASC`,
-              sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_turns
+                sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_turns
             WHERE thread_id = ${threadId} AND (
               provider_thread_id = ${providerThread.id}
               OR provider_turn_id = ${targetAttempt?.providerTurnId ?? null}
               OR run_attempt_id = ${targetAttempt?.id ?? null})
             ORDER BY provider_thread_id ASC, ordinal ASC`,
-              rolledBackRunIds.length === 0
-                ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
-                : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_context_handoffs
+                rolledBackRunIds.length === 0
+                  ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
+                  : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_context_handoffs
             WHERE thread_id = ${threadId}
               AND to_provider_thread_id = ${providerThread.id}
               AND json_extract(payload_json, '$.delivery.status') = 'inline'
@@ -10125,15 +10113,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
               )
             ORDER BY rowid ASC`,
-              rolledBackRunIds.length === 0
-                ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
-                : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_plans
+                rolledBackRunIds.length === 0
+                  ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
+                  : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_plans
             WHERE thread_id = ${threadId} AND status <> 'superseded'
               AND run_id IN ${sql.in(rolledBackRunIds)}
             ORDER BY plan_id ASC`,
-              rolledBackRunIds.length === 0
-                ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
-                : sql<PayloadRow>`SELECT json_set(payload_json, '$.status',
+                rolledBackRunIds.length === 0
+                  ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
+                  : sql<PayloadRow>`SELECT json_set(payload_json, '$.status',
               CASE WHEN NOT EXISTS (
                 SELECT 1 FROM json_each(payload_json, '$.steps') AS step
                 WHERE json_extract(step.value, '$.status') IS NOT 'completed'
@@ -10145,43 +10133,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND run_id IN (
                 SELECT run_id FROM orchestration_v2_projection_runs
                 WHERE thread_id = ${threadId} AND ordinal <= ${targetOrdinal}
-                  AND status <> 'rolled_back')`,
-              sql<PayloadRow>`SELECT payload_json
-            FROM orchestration_v2_projection_plans
-            WHERE thread_id = ${threadId} AND kind = 'todo_list' AND status <> 'superseded'
-              AND run_id IN (
-                SELECT run_id FROM orchestration_v2_projection_runs
-                WHERE thread_id = ${threadId} AND ordinal <= ${targetOrdinal}
-                  AND status <> 'rolled_back'
-                  ${
-                    rolledBackRunIds.length === 0
-                      ? sql``
-                      : sql`AND run_id NOT IN ${sql.in(rolledBackRunIds)}`
-                  }
-              )
+                  AND status <> 'rolled_back')
             ORDER BY plan_id ASC`,
-            ]);
-            const restoredTaskLists = yield* decodeRows(decodePlanJson, threadId)(restoredListRows);
-            const survivingTaskLists = yield* decodeRows(
-              decodePlanJson,
-              threadId,
-            )(survivingListRows);
-            const taskListSnapshot = [
-              ...restoredTaskLists.filter(
-                (restored) => !survivingTaskLists.some((surviving) => surviving.id === restored.id),
-              ),
-              ...survivingTaskLists,
-            ];
+              ]);
             return {
               ...context,
               rewindHandoff,
               discardedPlans: yield* decodeRows(decodePlanJson, threadId)(discardedPlanRows),
-              restoredTaskLists: restoredTaskLists.flatMap((plan) =>
-                plan.kind === "todo_list" ? [plan] : [],
-              ),
-              taskListSnapshot: taskListSnapshot.flatMap((plan) =>
-                plan.kind === "todo_list" ? [plan] : [],
-              ),
+              restoredTaskLists: yield* decodeRows(decodePlanJson, threadId)(listRows),
               discardedInlineHandoffs: yield* decodeRows(
                 decodeContextHandoffPayload,
                 threadId,

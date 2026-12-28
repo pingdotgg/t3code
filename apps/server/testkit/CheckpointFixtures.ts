@@ -189,11 +189,6 @@ export function makeRollbackAdapter(options: {
   readonly onRollbackThread?: (
     input: ProviderAdapter.ProviderAdapterRollbackThreadInput,
   ) => Effect.Effect<void>;
-  readonly onCommitRollback?: (
-    input: Parameters<
-      NonNullable<ProviderAdapter.ProviderAdapterSessionRuntime["commitRollback"]>
-    >[0],
-  ) => Effect.Effect<void>;
 }): ProviderAdapter.ProviderAdapter["Service"] {
   const driver = options.driver ?? ProviderDriverKind.make("codex");
   const capabilities = options.capabilities ?? CodexProviderCapabilities;
@@ -239,9 +234,6 @@ export function makeRollbackAdapter(options: {
                 runtimeRequests: [],
               }),
             ),
-          ...(options.onCommitRollback === undefined
-            ? {}
-            : { commitRollback: options.onCommitRollback }),
           forkThread: unused("ProviderAdapterSessionRuntime.forkThread"),
         };
       }),

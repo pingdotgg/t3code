@@ -6,7 +6,6 @@ import {
   EventId,
   MessageId,
   NodeId,
-  PlanId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -18,7 +17,6 @@ import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestratio
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -67,9 +65,6 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
-  readonly rollbackCommits: Array<unknown>;
-  rollbackCommitFailuresRemaining: number;
-  rollbackThreadCalls: number;
 }
 
 const layerFor = (state: State) => {
@@ -101,22 +96,7 @@ const layerFor = (state: State) => {
   const layerRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "checkpoint-rollback-task-folder" },
     ProviderAdapterRegistry.layerFromAdapters([
-      makeRollbackAdapter({
-        instanceId: providerInstanceId,
-        driver,
-        onRollbackThread: () =>
-          Effect.sync(() => {
-            state.rollbackThreadCalls += 1;
-          }),
-        onCommitRollback: (input) =>
-          state.rollbackCommitFailuresRemaining > 0
-            ? Effect.sync(() => {
-                state.rollbackCommitFailuresRemaining -= 1;
-              }).pipe(Effect.andThen(Effect.die(new Error("task-list commit failed"))))
-            : Effect.sync(() => {
-                state.rollbackCommits.push(input);
-              }),
-      }),
+      makeRollbackAdapter({ instanceId: providerInstanceId, driver }),
     ]),
     {
       databaseLayer: layerDatabase,
@@ -325,7 +305,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
   });
   yield* apply({ type: "checkpoint-scope.created", payload: rootScope });
 
-  /** One turn: baseline, the turn's edits, then the capture. */
+  /** One turn: baseline, the turn's edits, then the capture. Returns the files each folder recorded. */
   const turn = Effect.fnUntraced(function* (ordinal: number, edits: Effect.Effect<void>) {
     const key = String(ordinal);
     const runId = RunId.make(`run:rewind:${key}`);
@@ -395,22 +375,18 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     yield* edits;
     yield* capture.execute({ threadId, runId, scopeId: rootScope.id }).pipe(Effect.orDie);
     const scopes = yield* recordedScopes;
-    return {
-      files: Object.fromEntries(
-        committed.flatMap((event) =>
-          event.type === "checkpoint.captured" && event.payload.runId !== null
-            ? [
-                [
-                  scopes.get(event.payload.scopeId) ?? "shop",
-                  event.payload.files.map((file) => file.path),
-                ],
-              ]
-            : [],
-        ),
+    return Object.fromEntries(
+      committed.flatMap((event) =>
+        event.type === "checkpoint.captured" && event.payload.runId !== null
+          ? [
+              [
+                scopes.get(event.payload.scopeId) ?? "shop",
+                event.payload.files.map((file) => file.path),
+              ],
+            ]
+          : [],
       ),
-      runId,
-      nodeId,
-    };
+    );
   });
   const records = store
     .getThreadRecords(threadId, ["runs", "checkpoints", "checkpointScopes"])
@@ -463,11 +439,6 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     turn,
     rewind,
     recorded,
-    rollbackCommits: state.rollbackCommits,
-    failNextRollbackCommit: () => {
-      state.rollbackCommitFailuresRemaining += 1;
-    },
-    rollbackThreadCalls: () => state.rollbackThreadCalls,
     records,
     apply,
   };
@@ -479,15 +450,7 @@ const withThread = <A, E>(
     thread: Effect.Success<ReturnType<typeof taskFolderThread>>,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>>>,
 ) => {
-  const state: State = {
-    workspaceRoot: "/unset",
-    trackedFolders: [],
-    thread: null,
-    committed: [],
-    rollbackCommits: [],
-    rollbackCommitFailuresRemaining: 0,
-    rollbackThreadCalls: 0,
-  };
+  const state: State = { workspaceRoot: "/unset", trackedFolders: [], thread: null, committed: [] };
   return taskFolderThread(state, options).pipe(
     Effect.flatMap(test),
     Effect.provide(layerFor(state)),
@@ -538,168 +501,10 @@ it.live("rewinds the project folder and every repository a discarded turn change
       });
 
       // The next turn starts from what the rewind restored, in every folder.
-      assert.deepEqual((yield* thread.turn(4, write(file("api"), "again"))).files, {
+      assert.deepEqual(yield* thread.turn(4, write(file("api"), "again")), {
         shop: [],
         api: ["a.txt"],
       });
-    }),
-  ),
-);
-
-it.live("retries a provider rollback commit after projection commit", () =>
-  withThread({ projectIsRepository: true }, (thread) =>
-    Effect.gen(function* () {
-      const {
-        path,
-        folders,
-        write,
-        fileSystem,
-        rollbackCommits,
-        failNextRollbackCommit,
-        rollbackThreadCalls,
-      } = thread;
-      const first = yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
-      const run1 = first.runId;
-      const node1 = first.nodeId;
-      yield* thread.apply({
-        type: "plan.updated",
-        runId: run1,
-        nodeId: node1,
-        payload: {
-          id: PlanId.make("retry-provider-commit-kept"),
-          threadId,
-          runId: run1,
-          nodeId: node1,
-          status: "active",
-          kind: "todo_list",
-          steps: [{ id: "task-1", text: "kept", status: "running" }],
-        },
-      });
-      yield* thread.apply({
-        type: "plan.updated",
-        runId: run1,
-        nodeId: node1,
-        payload: {
-          id: PlanId.make("retry-provider-commit-active"),
-          threadId,
-          runId: run1,
-          nodeId: node1,
-          status: "active",
-          kind: "todo_list",
-          steps: [{ id: "task-2", text: "active", status: "pending" }],
-        },
-      });
-      const second = yield* thread.turn(2, write(path.join(folders.api, "a.txt"), "2"));
-      const run2 = second.runId;
-      const node2 = second.nodeId;
-      yield* thread.apply({
-        type: "plan.updated",
-        runId: run1,
-        nodeId: node1,
-        payload: {
-          id: PlanId.make("retry-provider-commit-kept"),
-          threadId,
-          runId: run1,
-          nodeId: node1,
-          status: "superseded",
-          kind: "todo_list",
-          reportedByRunId: run2,
-          steps: [{ id: "task-1", text: "kept", status: "running" }],
-        },
-      });
-      yield* thread.apply({
-        type: "plan.updated",
-        runId: run2,
-        nodeId: node2,
-        payload: {
-          id: PlanId.make("retry-provider-commit-discarded"),
-          threadId,
-          runId: run2,
-          nodeId: node2,
-          status: "active",
-          kind: "todo_list",
-          steps: [{ id: "task-1", text: "discarded", status: "running" }],
-        },
-      });
-
-      failNextRollbackCommit();
-      const retryRequestId = CommandId.make("command:rewind:retry-provider-commit");
-      assert.isTrue(Exit.isFailure(yield* Effect.exit(thread.rewind(1, retryRequestId))));
-      assert.equal(rollbackThreadCalls(), 1);
-      assert.isEmpty(rollbackCommits);
-
-      // A newer committed task list must win when the old provider-side commit is retried.
-      yield* thread.apply({
-        type: "plan.updated",
-        runId: run2,
-        nodeId: node2,
-        payload: {
-          id: PlanId.make("retry-provider-commit-active"),
-          threadId,
-          runId: run2,
-          nodeId: node2,
-          status: "superseded",
-          kind: "todo_list",
-          steps: [{ id: "task-2", text: "active", status: "pending" }],
-        },
-      });
-      yield* thread.apply({
-        type: "plan.updated",
-        runId: run2,
-        nodeId: node2,
-        payload: {
-          id: PlanId.make("retry-provider-commit-newer"),
-          threadId,
-          runId: run2,
-          nodeId: node2,
-          status: "active",
-          kind: "todo_list",
-          steps: [{ id: "task-3", text: "newer", status: "pending" }],
-        },
-      });
-
-      // The next rewind must first recover the pending provider commit. Its file restore then
-      // fails, so the recovered native state must remain and the new rewind must stay retryable.
-      const last = folders.api;
-      const lock = path.resolve(
-        last,
-        yield* thread.run(last, "rev-parse", "--git-path", "index.lock"),
-      );
-      // A directory at the lock path cannot be cleared as a stale lock, so Git's index update
-      // fails consistently on every runner.
-      yield* fileSystem.makeDirectory(lock);
-      const failedNewRewind = yield* thread.rewind(0).pipe(Effect.flip);
-      assert.equal(failedNewRewind.reason, "unexpected-failure");
-      assert.equal(rollbackThreadCalls(), 2);
-      assert.lengthOf(rollbackCommits, 1);
-      const restoredTaskLists = (
-        rollbackCommits[0] as {
-          readonly restoredTaskLists: ReadonlyArray<{
-            readonly id: PlanId;
-            readonly steps: ReadonlyArray<unknown>;
-          }>;
-        }
-      ).restoredTaskLists;
-      assert.deepEqual(
-        restoredTaskLists
-          .map(({ id, steps }) => ({ id, steps }))
-          .toSorted((left, right) => String(left.id).localeCompare(String(right.id))),
-        [
-          {
-            id: PlanId.make("retry-provider-commit-kept"),
-            steps: [{ id: "task-1", text: "kept", status: "running" }],
-          },
-          {
-            id: PlanId.make("retry-provider-commit-newer"),
-            steps: [{ id: "task-3", text: "newer", status: "pending" }],
-          },
-        ],
-      );
-
-      yield* fileSystem.remove(lock, { force: true });
-      yield* thread.rewind(0);
-      assert.equal(rollbackThreadCalls(), 3);
-      assert.lengthOf(rollbackCommits, 2);
     }),
   ),
 );
@@ -731,13 +536,10 @@ it.live("rewinds a linked project folder's repositories to how each was before t
       );
       assert.deepEqual((yield* thread.recorded).runs, ["completed", "rolled_back", "rolled_back"]);
       // A turn that changes only web lists web's file alone, against what the rewind left.
-      assert.deepEqual(
-        (yield* thread.turn(4, write(path.join(folders.web, "b.txt"), "again"))).files,
-        {
-          shop: [],
-          web: ["b.txt"],
-        },
-      );
+      assert.deepEqual(yield* thread.turn(4, write(path.join(folders.web, "b.txt"), "again")), {
+        shop: [],
+        web: ["b.txt"],
+      });
     }),
   ),
 );
@@ -791,7 +593,7 @@ it.live("names the repositories a rewind could not restore when a baseline is lo
 it.live("puts restored folders back when a later folder's restore fails", () =>
   withThread({ projectIsRepository: true }, (thread) =>
     Effect.gen(function* () {
-      const { path, folders, write, read, taskFolder, rollbackCommits } = thread;
+      const { path, folders, write, read, taskFolder } = thread;
       const edit = (contents: string) =>
         Effect.all([
           write(path.join(folders.shop, "a.txt"), contents),
@@ -799,54 +601,7 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
           write(path.join(folders.web, "a.txt"), contents),
         ]);
       yield* thread.turn(1, edit("1"));
-      const run1 = RunId.make("run:rewind:1");
-      const node1 = NodeId.make("node:rewind:1");
-      yield* thread.apply({
-        type: "plan.updated",
-        runId: run1,
-        nodeId: node1,
-        payload: {
-          id: PlanId.make("restored-task-list"),
-          threadId,
-          runId: run1,
-          nodeId: node1,
-          status: "active",
-          kind: "todo_list",
-          steps: [{ id: "task-1", text: "kept", status: "running" }],
-        },
-      });
       yield* thread.turn(2, edit("2"));
-      const run2 = RunId.make("run:rewind:2");
-      const node2 = NodeId.make("node:rewind:2");
-      yield* thread.apply({
-        type: "plan.updated",
-        runId: run1,
-        nodeId: node1,
-        payload: {
-          id: PlanId.make("restored-task-list"),
-          threadId,
-          runId: run1,
-          nodeId: node1,
-          status: "superseded",
-          kind: "todo_list",
-          reportedByRunId: run2,
-          steps: [{ id: "task-1", text: "kept", status: "running" }],
-        },
-      });
-      yield* thread.apply({
-        type: "plan.updated",
-        runId: run2,
-        nodeId: node2,
-        payload: {
-          id: PlanId.make("discarded-task-list"),
-          threadId,
-          runId: run2,
-          nodeId: node2,
-          status: "active",
-          kind: "todo_list",
-          steps: [{ id: "task-1", text: "discarded", status: "running" }],
-        },
-      });
       // Repositories restore in the order the task folder lists them: the last one's fails.
       const last = taskFolder.repositories.at(-1)!.worktreePath;
       const lock = path.resolve(
@@ -880,7 +635,6 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
         ["2", "2", "2"],
       );
       assert.deepEqual(yield* staging, before);
-      assert.isEmpty(rollbackCommits);
       const recorded = yield* thread.recorded;
       assert.deepEqual(recorded.runs, ["completed", "completed"]);
       assert.deepEqual(recorded.checkpoints.api, { 0: "ready", 1: "ready", 2: "ready" });
