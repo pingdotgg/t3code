@@ -1,6 +1,6 @@
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { T, useGT } from "gt-react";
-import { memo } from "react";
+import { memo, useState } from "react";
 import { CheckIcon, StarIcon } from "lucide-react";
 import { getDisplayModelName } from "./providerIconUtils";
 import { ComboboxItem } from "../ui/combobox";
@@ -12,6 +12,39 @@ import { textDirection } from "~/textDirection";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Tooltip, TooltipPopup } from "../ui/tooltip";
+
+/** The row's name and backend in full, or null when neither is cut off. */
+function cutOffModelText(row: Element): string | null {
+  const texts = [...row.querySelectorAll("[data-model-text]")];
+  return texts.some((text) => text.scrollWidth > text.clientWidth)
+    ? texts.map((text) => text.textContent).join(" · ")
+    : null;
+}
+
+/** Shows a cut-off row in full while it is highlighted from the keyboard. Hover has the title. */
+function KeyboardModelTooltip() {
+  const [tooltip, setTooltip] = useState<{ anchor: Element; text: string } | null>(null);
+  return (
+    <>
+      <span
+        hidden
+        ref={(marker) => {
+          const anchor = marker?.closest("[data-model-picker-keyboard] [data-slot=combobox-item]");
+          const text = anchor ? cutOffModelText(anchor) : null;
+          if (anchor && text) setTooltip({ anchor, text });
+        }}
+      />
+      {tooltip ? (
+        <Tooltip open>
+          <TooltipPopup anchor={tooltip.anchor} side="right" instantPosition>
+            {tooltip.text}
+          </TooltipPopup>
+        </Tooltip>
+      ) : null}
+    </>
+  );
+}
 
 export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
@@ -54,6 +87,12 @@ export const ModelListRow = memo(function ModelListRow(props: {
       index={props.index}
       value={modelPickerModelKey(props.instanceId, props.slug)}
       disabled={Boolean(props.disabledReason)}
+      render={(itemProps, state) => (
+        <div {...itemProps}>
+          {itemProps.children}
+          {state.highlighted ? <KeyboardModelTooltip /> : null}
+        </div>
+      )}
       className={cn(
         "group relative w-full !min-w-0 max-w-full cursor-pointer",
         props.disabledReason &&
@@ -75,43 +114,36 @@ export const ModelListRow = memo(function ModelListRow(props: {
         indicatorBackground="var(--popover)"
       />
       <div className="min-w-0 flex-1 text-left">
-        <div className="flex min-w-0 items-center gap-2">
-          {/* A label without room beside the name wraps to a second line, which is clipped
-              unless the name wraps too. A reserved label shares the row's full width instead. */}
+        <div
+          className="flex min-w-0 items-center gap-2"
+          onPointerEnter={(event) => {
+            event.currentTarget.title = cutOffModelText(event.currentTarget) ?? "";
+          }}
+        >
           <div
-            className={
-              props.reserveSubProvider
-                ? "contents"
-                : "flex max-h-lh min-w-0 flex-wrap items-center gap-x-2 overflow-clip text-sm leading-snug motion-reduce:max-h-none pointer-coarse:max-h-none"
-            }
+            data-model-text
+            className={cn(
+              "min-w-0 truncate text-sm font-normal leading-snug wrap-anywhere pointer-coarse:whitespace-normal",
+              // The label takes the room it needs first; the name keeps at least 4rem.
+              props.reserveSubProvider && "max-w-max shrink-0 grow basis-16",
+            )}
           >
-            <div className="flex min-w-0 max-w-full items-center gap-2">
-              <div className="min-w-0 overflow-hidden text-sm font-normal leading-snug">
-                <span className="model-picker-name block">
-                  <span className="block truncate wrap-anywhere motion-reduce:whitespace-normal pointer-coarse:whitespace-normal">
-                    {getDisplayModelName(model)}
-                  </span>
-                </span>
-                {/* The logo is decorative, so name the provider for screen readers. */}
-                <span className="sr-only">, {props.providerDisplayName}</span>
-              </div>
-              {props.isSelected ? (
-                <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" />
-              ) : null}
-            </div>
-            {props.subProvider ? (
-              <span
-                className={cn(
-                  "truncate text-xs text-muted-foreground/70",
-                  props.reserveSubProvider
-                    ? "max-w-1/2 shrink-0"
-                    : "max-w-max min-w-0 shrink grow basis-24",
-                )}
-              >
-                {props.subProvider}
-              </span>
-            ) : null}
+            {getDisplayModelName(model)}
           </div>
+          {/* The logo is decorative, so name the provider for screen readers. */}
+          <span className="sr-only">, {props.providerDisplayName}</span>
+          {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+          {props.subProvider ? (
+            <span
+              data-model-text
+              className={cn(
+                "min-w-0 shrink truncate text-xs text-muted-foreground/70",
+                props.reserveSubProvider && "max-w-max grow-999 basis-0",
+              )}
+            >
+              {props.subProvider}
+            </span>
+          ) : null}
           {props.showNewBadge ? (
             <span
               className="shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground"

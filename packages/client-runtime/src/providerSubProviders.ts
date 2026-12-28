@@ -29,21 +29,24 @@ export function groupModelsBySubProvider<Model>(
 }
 
 /**
- * The names that do not identify a model, because more than one sub-provider
- * offers a model with that name. `nameOf` tells provider instances apart when
- * `models` spans several. Pass the whole catalog, so the answer for a model
- * does not change while the user filters the list.
+ * Finds the names that several sub-providers in a catalog share. Reads each catalog array once,
+ * so pass the whole stable array, and only ask for a model that has a sub-provider.
  */
-export function namesSharedBySubProviders<
-  Model extends { readonly subProvider?: string | undefined },
->(models: ReadonlyArray<Model>, nameOf: (model: Model) => string): ReadonlySet<string> {
-  const shared = new Set<string>();
-  if (!models.some((model) => model.subProvider)) return shared;
-  const subProviderByName = new Map<string, string | undefined>();
-  for (const model of models) {
-    const name = nameOf(model);
-    if (!subProviderByName.has(name)) subProviderByName.set(name, model.subProvider);
-    else if (subProviderByName.get(name) !== model.subProvider) shared.add(name);
-  }
-  return shared;
+export function createSharedNameLookup<Model extends { readonly subProvider?: string | undefined }>(
+  nameOf: (model: Model) => string,
+) {
+  const sharedByCatalog = new WeakMap<ReadonlyArray<Model>, ReadonlySet<string>>();
+  return (models: ReadonlyArray<Model>): ReadonlySet<string> => {
+    const known = sharedByCatalog.get(models);
+    if (known) return known;
+    const shared = new Set<string>();
+    const subProviderByName = new Map<string, string | undefined>();
+    for (const model of models) {
+      const name = nameOf(model);
+      if (!subProviderByName.has(name)) subProviderByName.set(name, model.subProvider);
+      else if (subProviderByName.get(name) !== model.subProvider) shared.add(name);
+    }
+    sharedByCatalog.set(models, shared);
+    return shared;
+  };
 }

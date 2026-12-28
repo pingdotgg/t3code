@@ -744,39 +744,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   will-change: var(--visible-animation-will-change, auto);
 }
 
-/* Slides a cut-off model name to its end. The outer box moves by the visible width and the inner
-   text back by its own, so a name that fits stays still. */
-@media (prefers-reduced-motion: no-preference) and (pointer: fine) {
-  .model-picker-name {
-    transition: translate 200ms ease-out;
-  }
-
-  /* The text keeps its full width until it has slid back. */
-  .model-picker-name > span {
-    transition:
-      translate 200ms ease-out,
-      width 0s 200ms allow-discrete;
-  }
-
-  [data-slot="combobox-item"]:is(:hover, :focus-within),
-  [data-model-picker-keyboard] [data-slot="combobox-item"][data-highlighted] {
-    .model-picker-name,
-    .model-picker-name > span {
-      transition: translate 900ms ease-in-out 250ms;
-    }
-
-    .model-picker-name {
-      translate: 100%;
-    }
-
-    .model-picker-name > span {
-      width: max-content;
-      min-width: 100%;
-      translate: -100%;
-    }
-  }
-}
-
 @keyframes live-activity-focus {
   from {
     transform: translateX(0);

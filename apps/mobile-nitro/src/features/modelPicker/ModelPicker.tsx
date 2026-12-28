@@ -4,7 +4,7 @@ import {
   withStoredModelOptions,
 } from "@t3tools/client-runtime/model-option-memory";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
-import { namesSharedBySubProviders } from "@t3tools/client-runtime/providerSubProviders";
+import { createSharedNameLookup } from "@t3tools/client-runtime/providerSubProviders";
 import {
   isReasoningSelect,
   selectableProviderOptionChoices,
@@ -717,6 +717,7 @@ function EmptyView(props: { readonly message: string }) {
 }
 
 const instanceModelLabel = (option: ModelOption) => `${option.providerKey}:${option.label}`;
+const sharedLabelsIn = createSharedNameLookup(instanceModelLabel);
 
 function ModelPickerContent() {
   const theme = useTheme();
@@ -1034,7 +1035,6 @@ function ModelPickerContent() {
       },
     });
   } else {
-    const ambiguousLabels = namesSharedBySubProviders(options, instanceModelLabel);
     const reserveBadge = visible.some((option) => option.providerBadge?.showBadge);
     for (const option of visible) {
       mainItems.push({
@@ -1045,9 +1045,10 @@ function ModelPickerContent() {
           selected: option.key === current?.key,
           favorite: favoriteKeys.has(option.key),
           showProvider: showProviderOnRow,
-          subProvider: ambiguousLabels.has(instanceModelLabel(option))
-            ? option.subProvider
-            : undefined,
+          subProvider:
+            option.subProvider && sharedLabelsIn(options).has(instanceModelLabel(option))
+              ? option.subProvider
+              : undefined,
           reserveBadge,
         },
       });

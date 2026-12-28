@@ -14,8 +14,8 @@ import {
   providerUpdateChannelLags,
 } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import {
+  createSharedNameLookup,
   groupModelsBySubProvider,
-  namesSharedBySubProviders,
 } from "@t3tools/client-runtime/providerSubProviders";
 import { useNavigate } from "@tanstack/react-router";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -351,8 +351,7 @@ function WindowKeyDownListener({ onKeyDown }: { onKeyDown: (event: KeyboardEvent
   return null;
 }
 
-const instanceModelName = (model: ModelPickerItem) =>
-  `${model.instanceId}:${getDisplayModelName(model)}`;
+const sharedNamesIn = createSharedNameLookup<ModelEsque>((model) => getDisplayModelName(model));
 
 export const ModelPickerContent = memo(function ModelPickerContent(props: {
   environmentId: EnvironmentId | null;
@@ -798,7 +797,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }),
     };
   })();
-  const ambiguousNames = namesSharedBySubProviders(flatModels, instanceModelName);
   const subProviderSectionByKey = new Map(
     subProviderSections?.sections.map((section) => [section.key, section] as const),
   );
@@ -914,6 +912,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       ),
   );
   const modelListExtraData = {
+    modelOptionsByInstance,
     badgedInstanceIds,
     badgeTextByInstanceId,
     favoritesSet,
@@ -1033,7 +1032,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           value={onToggleModel ? [...selectedModelKeySet] : activeModelKey}
           onItemHighlighted={(modelKey, eventDetails) => {
             highlightedModelKeyRef.current = typeof modelKey === "string" ? modelKey : null;
-            // Auto-highlighted search results should still show the start of the name.
             const keyboardNavigation =
               eventDetails.reason === "keyboard" && eventDetails.index >= 0;
             pickerContentRef.current?.toggleAttribute(
@@ -1253,7 +1251,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     name={model.name}
                     subProvider={model.subProvider}
                     reserveSubProvider={
-                      !subProviderSections && ambiguousNames.has(instanceModelName(model))
+                      model.subProvider !== undefined &&
+                      !subProviderSections &&
+                      sharedNamesIn(modelOptionsByInstance.get(model.instanceId) ?? []).has(
+                        getDisplayModelName(model),
+                      )
                     }
                     instanceId={model.instanceId}
                     driverKind={model.driverKind}
