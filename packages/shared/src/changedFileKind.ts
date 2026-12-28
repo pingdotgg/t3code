@@ -70,7 +70,7 @@ const UNITY_META_PATH = /(^|\/)(Assets|Packages)\/.+\.meta$/;
 // people make.
 const YARN_DOWNLOAD_PATH = /(^|\/)\.yarn\/(?:(?:releases|plugins)\/.+\.[cm]?js|sdks\/.+)$/;
 const GENERATED_NAME =
-  /(^zz_generated\.|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.(cs|vb)$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|\.sql\.go$|_templ\.go$|\.twirp\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.tsbuildinfo$|\.min\.([cm]?js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
+  /(^zz_generated\.|^models_gen\.go$|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.(cs|vb)$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|\.sql\.go$|_templ\.go$|\.twirp\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.tsbuildinfo$|\.min\.([cm]?js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
 const GENERATED_DIRS = new Set(["__generated__", "_generated", "generated"]);
 // The schema state Entity Framework and Drizzle Kit write beside each migration, and the dump Rails
 // rewrites after one (`db/queue_schema.rb` for an extra database).
@@ -112,8 +112,8 @@ const TEST_NAME =
   /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_tests?\.[^.]+$|_spec\.(?!(mdx?|markdown|rst|adoc|txt)$)[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|^setupTests\.[cm]?[jt]sx?$|\.bats$|\.feature$|\.robot$|\.tests\.ps1$)/i;
 // Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not. `NativeFooSpec.mm` is a
 // module interface, so only `Test` counts there.
-const CLASS_TEST_NAME =
-  /((Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|fs|vb|php|swift|m)|Tests?\.mm)$/;
+const CLASS_TEST_NAME = /Tests?\.(java|kt|kts|scala|groovy|cs|fs|vb|php|swift|mm?)$/;
+const CLASS_SPEC_NAME = /Spec\.(java|kt|kts|scala|groovy|cs|fs|vb|php|swift|m)$/;
 const CPP_FILE = /\.(cc|cpp|cxx|mm|h|hpp)$/i;
 const CPP_UNITTEST_NAME = /_unittests?\.[^.]+$/i;
 // `SVGTests.cpp` can be product code, so a C++ class name counts only inside a folder such as
@@ -132,6 +132,9 @@ const INTEGRATION_TEST_PATH = /^(?:(?!generators\/)[^/]+\/)*(?:e2e-tests|integra
 // Test folders in Ruby and JS projects, but `.kiro/specs/login/requirements.md` is a specification.
 const SPEC_DIRS = new Set(["spec", "specs"]);
 const SPEC_DOC_NAME = /\.(mdx?|markdown|rst|adoc)$/i;
+// Product code in Maven, Gradle and Kotlin Multiplatform projects, where `PodSpec.java` or a `spec`
+// package is a specification. Groovy and Scala test kits do keep `FooSpec` tests in `src/main`.
+const JVM_MAIN_SOURCE = /(^|\/)src\/(?:main|[a-z]\w*Main)\/(?:java|kotlin)\/.+\.(?:java|kts?)$/;
 
 // .NET keeps tests in a project beside the code, such as `Shop.Tests/` or `Shop.Api.IntegrationTests/`.
 const DOTNET_TEST_DIR = /\.(?:[A-Z][A-Za-z0-9]*)?Tests?$/;
@@ -203,7 +206,8 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     CLASS_TEST_NAME.test(name) ||
     STANDALONE_JS_TEST.test(name) ||
     inDir(TEST_DIRS) ||
-    (inDir(SPEC_DIRS) && !SPEC_DOC_NAME.test(name)) ||
+    (!JVM_MAIN_SOURCE.test(path) &&
+      (CLASS_SPEC_NAME.test(name) || (inDir(SPEC_DIRS) && !SPEC_DOC_NAME.test(name)))) ||
     segments.some((segment) => DOTNET_TEST_DIR.test(segment)) ||
     PERL_TEST_PATH.test(path) ||
     GRADLE_TEST_PATH.test(path) ||

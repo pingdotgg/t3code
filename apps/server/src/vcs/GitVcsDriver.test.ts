@@ -2092,6 +2092,52 @@ it.effect.each(["full", "targeted"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect.each([
+  { workspace: ".", restore: "full" },
+  { workspace: "pkg", restore: "prepared" },
+] as const)(
+  "a $restore restore of $workspace keeps a local file staged after the turn dropped its ignore rule",
+  ({ workspace, restore }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const cwd = path.join(root, workspace);
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, root);
+      yield* fs.makeDirectory(cwd, { recursive: true });
+      yield* fs.writeFileString(path.join(root, ".gitignore"), "*.local\n");
+      yield* fs.writeFileString(path.join(cwd, "tracked.txt"), "before\n");
+      yield* git(["add", "-A"]);
+      yield* git(["commit", "-qm", "rules"]);
+      yield* fs.writeFileString(path.join(cwd, "overrides.local"), "theme=red\n");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+      yield* fs.writeFileString(path.join(root, ".gitignore"), "dist/\n");
+      yield* fs.writeFileString(path.join(cwd, "tracked.txt"), "turn\n");
+      yield* fs.writeFileString(path.join(cwd, "added.txt"), "turn\n");
+      yield* git(["add", "-A"]);
+
+      const currentCheckpointRef = CheckpointRef.make(`${checkpointRef}-now`);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: currentCheckpointRef });
+      const prepared =
+        restore === "prepared"
+          ? yield* driver.checkpoints.prepareRestore!({ cwd, checkpointRef })
+          : undefined;
+      assert.equal(prepared !== undefined, restore === "prepared");
+      assert.isTrue(
+        yield* driver.checkpoints.restoreCheckpoint({
+          cwd,
+          checkpointRef,
+          ...(prepared === undefined ? {} : { currentCheckpointRef, prepared }),
+        }),
+      );
+      assert.equal(yield* fs.readFileString(path.join(cwd, "overrides.local")), "theme=red\n");
+      assert.equal(yield* fs.readFileString(path.join(cwd, "tracked.txt")), "before\n");
+      assert.isFalse(yield* fs.exists(path.join(cwd, "added.txt")));
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("changes nothing when the ignored files a restore must keep cannot be listed", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
