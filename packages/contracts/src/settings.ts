@@ -293,6 +293,10 @@ const DEFAULT_SNAP_SHOT_SHORTCUT: SnapShotShortcut = {
   kind: "both-shift-keys",
 };
 
+/** `warn` messages the agent responsible; `limit` also stops its heaviest run in an emergency. */
+export const MemoryMonitorMode = Schema.Literals(["off", "warn", "limit"]);
+export type MemoryMonitorMode = typeof MemoryMonitorMode.Type;
+
 export const NotificationMode = Schema.Literals([
   "off",
   "notifications",
@@ -1709,6 +1713,8 @@ export const ServerSettings = Schema.Struct({
   tandemMemoryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Experimental: persistent Tandem task ledger, completion pings, and long-answer reader card. */
   tandemTaskLedgerEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** What The Hub does when an agent's processes use too much memory. */
+  memoryMonitorMode: MemoryMonitorMode.pipe(Schema.withDecodingDefault(Effect.succeed("off"))),
   /** Pill answers about something on screen are also drawn beside it. */
   tandemAnswerOnScreen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** How the agent's cursor looks on this Mac; the helper derives every shade from the colour. */
@@ -2595,6 +2601,7 @@ export const ServerSettingsPatch = Schema.Struct({
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
   tandemMemoryEnabled: Schema.optionalKey(Schema.Boolean),
   tandemTaskLedgerEnabled: Schema.optionalKey(Schema.Boolean),
+  memoryMonitorMode: Schema.optionalKey(MemoryMonitorMode),
   tandemAnswerOnScreen: Schema.optionalKey(Schema.Boolean),
   tandemCursorStyle: Schema.optionalKey(TandemCursorStyle),
   tandemCursorColor: Schema.optionalKey(TandemCursorColor),

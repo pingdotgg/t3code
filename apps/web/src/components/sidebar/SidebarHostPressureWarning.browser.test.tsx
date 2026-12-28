@@ -7,6 +7,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { SidebarMenu, SidebarProvider } from "../ui/sidebar";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
+import { SidebarThreadHostPressureIcon } from "./SidebarThreadHostPressure";
 
 type Machine = {
   readonly environment: {
@@ -22,6 +23,10 @@ const state = vi.hoisted(() => ({
   hostPressureAtom: Symbol("hostPressureAtom"),
   shell: null as object | null,
   openHandoff: vi.fn(),
+  stopRun: vi.fn(),
+}));
+vi.mock("./useStopMemoryRun", () => ({
+  useStopMemoryRun: () => ({ canStopRun: true, stoppingRunId: null, stopMemoryRun: state.stopRun }),
 }));
 vi.mock("../../state/presentation", () => ({
   environmentPresentations: { presentationsAtom: state.presentationsAtom },
@@ -32,16 +37,19 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
   return {
     ...actual,
     useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) => {
+      const [select = (value: unknown) => value] = rest as [((value: unknown) => unknown)?];
       if (atom === state.presentationsAtom) {
-        return new Map(
-          [...state.configs.keys()].map((id) => [
-            id,
-            { connection: { phase: state.disconnected.has(id) ? "offline" : "connected" } },
-          ]),
+        return select(
+          new Map(
+            [...state.configs.keys()].map((id) => [
+              id,
+              { connection: { phase: state.disconnected.has(id) ? "offline" : "connected" } },
+            ]),
+          ),
         );
       }
       if (atom === state.hostPressureAtom) {
-        return new Map([...state.configs].map(([id, config]) => [id, config.hostPressure]));
+        return select(new Map([...state.configs].map(([id, config]) => [id, config.hostPressure])));
       }
       return (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, ...rest);
     },
@@ -141,6 +149,42 @@ describe("SidebarHostPressureWarning", () => {
       environmentId: "cups",
       threadId: "cups-thread",
     });
+  });
+
+  it("explains a thread's memory from its row and stops the run behind it", async () => {
+    const run = { memoryBytes: 1_000_000_000, growthBytesPerMinute: null, startedAt: 0 };
+    setup({
+      cups: {
+        memory: "severe",
+        heaviestAgents: [
+          {
+            threadId: ThreadId.make("cups-thread"),
+            agent: "codex",
+            memoryBytes: 6_000_000_000,
+            cpuCores: 2,
+            memory: {
+              since: 0,
+              growthBytesPerMinute: 300_000_000,
+              runs: [
+                { ...run, runId: "codex-itself", kind: "agent", label: "codex" },
+                { ...run, runId: "tests", kind: "test", label: "vitest run" },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    await using screen = await render(
+      <SidebarThreadHostPressureIcon
+        environmentId={EnvironmentId.make("cups")}
+        threadId={ThreadId.make("cups-thread")}
+      />,
+    );
+    await screen.getByRole("button", { name: /growing .* a minute/ }).click();
+    await expect.element(page.getByText("vitest run")).toBeVisible();
+    await expect.element(page.getByText(/Started standing out \d+d ago\./)).toBeVisible();
+    await page.getByRole("button", { name: "Stop test run" }).click();
+    expect(state.stopRun).toHaveBeenCalledWith("cups-thread", "tests");
   });
 
   it.each([

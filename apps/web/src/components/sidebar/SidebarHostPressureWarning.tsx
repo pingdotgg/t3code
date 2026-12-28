@@ -12,6 +12,10 @@ import {
   macOSMemoryMessage,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
+import {
+  hostPressureMemoryDisplay,
+  memoryStopRunLabel,
+} from "@t3tools/client-runtime/host-pressure-memory";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   HOST_PRESSURE_KINDS,
@@ -38,6 +42,7 @@ import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
+import { useStopMemoryRun } from "./useStopMemoryRun";
 
 type GT = ReturnType<typeof useGT>;
 type Strained = {
@@ -243,11 +248,16 @@ function HostPressureAgentRow(props: {
   readonly rankedBy: "memory" | "cpu";
 }) {
   const gt = useGT();
+  const m = useMessages();
   const navigate = useNavigate();
   const threadId = props.agent.threadId;
   const threadRef = threadId === null ? null : scopeThreadRef(props.environmentId, threadId);
   const thread = useQuietThreadShell(threadRef);
   const forceStop = useForceStopThread(props.environmentId);
+  const stopRun = useStopMemoryRun(props.environmentId);
+  const memory = hostPressureMemoryDisplay(props.agent, 0);
+  const target = memory?.stopTarget ?? null;
+  const topRun = target ?? memory?.runs[0];
   const reportsBlockers = hostReportsMoveBlockers(useServerConfigs().get(props.environmentId));
   const canMove =
     useAtomValue(canMoveThreadsAtom(props.environmentId)) &&
@@ -299,6 +309,22 @@ function HostPressureAgentRow(props: {
           {forceStop.stoppingThreadId === threadId ? <T>Force stopping...</T> : <T>Force stop</T>}
         </InlineButton>
       ) : null}
+      {topRun === undefined ? null : (
+        <div className="flex min-w-0 basis-full items-center gap-2 text-2xs text-muted-foreground">
+          <span dir="auto" className="min-w-0 flex-1 truncate">
+            {topRun.label}
+          </span>
+          {threadId !== null && target !== null && stopRun.canStopRun ? (
+            <InlineButton
+              tone="muted"
+              disabled={stopRun.stoppingRunId !== null}
+              onClick={() => void stopRun.stopMemoryRun(threadId, target.runId)}
+            >
+              {m(memoryStopRunLabel(target.kind))}
+            </InlineButton>
+          ) : null}
+        </div>
+      )}
     </li>
   );
 }

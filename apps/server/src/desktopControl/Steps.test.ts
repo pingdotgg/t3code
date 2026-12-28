@@ -51,6 +51,7 @@ const setup = (options: {
     },
     openLauncher: Effect.void,
     show: () => Effect.die("Steps never show a reader card."),
+    pingPill: () => Effect.void,
   });
   const actor = Layer.succeed(Actor.Actor, {
     configured: Effect.succeed(options.configured ?? true),

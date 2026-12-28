@@ -11,6 +11,7 @@ import {
   macOSMemoryMessage,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
+import { hostPressureMemoryDisplay } from "@t3tools/client-runtime/host-pressure-memory";
 import { hostReportsMoveBlockers, threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
@@ -320,6 +321,9 @@ function HostPressureAgentRow(props: {
     thread?.title ??
     (threadId === null ? gt`${{ agent: props.agent.agent }} (shared)` : props.agent.agent);
   const usage = hostPressureAgentUsage(gt, props.agent, props.rankedBy);
+  const m = useMessages();
+  const topRun =
+    props.rankedBy === "memory" ? hostPressureMemoryDisplay(props.agent, 0)?.runs[0] : undefined;
   const forceStop = async (target: NonNullable<typeof threadId>, runId: RunId | null) => {
     setStopping(true);
     const result = await forceStopThread({
@@ -346,6 +350,11 @@ function HostPressureAgentRow(props: {
         <AppText textRole="footnote" numberOfLines={1} className="text-foreground">
           {name}
         </AppText>
+        {topRun ? (
+          <AppText textRole="caption" numberOfLines={1} className="text-foreground-muted">
+            {`${m(topRun.kindLabel)} · ${topRun.label}`}
+          </AppText>
+        ) : null}
       </Pressable>
       <AppText textRole="footnote" className="text-foreground-muted tabular-nums">
         {usage}

@@ -97,6 +97,7 @@ import * as PullRequestReadCache from "../pullRequest/PullRequestReadCache.ts";
 import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
+import * as MemoryMonitor from "../resourceTelemetry/memoryMonitor/MemoryMonitor.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
@@ -343,6 +344,7 @@ const layerForkToolHandlerServices = Layer.mergeAll(
   Layer.mock(BotSkills.BotSkills)({}),
   Layer.mock(BotThreads.BotThreads)({}),
   Layer.mock(TeamRelayChat.TeamRelayChat)({}),
+  Layer.mock(MemoryMonitor.MemoryMonitor)({}),
 );
 /* oxlint-enable t3code/no-mock-soup-in-tests */
 

@@ -288,6 +288,7 @@ import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as HistoryReads from "./diagnostics/HistoryReads.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
+import * as MemoryMonitor from "./resourceTelemetry/memoryMonitor/MemoryMonitor.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
@@ -1691,6 +1692,7 @@ export const layerApplication = Layer.unwrap(
     return layerServerApplication.pipe(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
       // Desktop control's helper starts with the server so its pill is up whenever it's on.
+      Layer.provideMerge(MemoryMonitor.layer),
       Layer.provideMerge(DesktopControl.layerLauncher),
       Layer.provideMerge(TandemTaskLedger.layer),
       Layer.provideMerge(layerRuntimeServices),

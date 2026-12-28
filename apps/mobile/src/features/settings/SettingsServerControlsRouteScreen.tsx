@@ -11,6 +11,7 @@ import {
   codexMcpToolApprovalKey,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type AgentFeedbackMode,
+  type MemoryMonitorMode,
   type ResponseStreamingMode,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -114,6 +115,15 @@ const SUBMODULE_CHOICES: ReadonlyArray<{
     label: msg({ context: "do not initialize submodules" })`Skip`,
     description: msg("Leave submodules empty for a setup script."),
   },
+];
+
+const MEMORY_MONITOR_CHOICES: ReadonlyArray<{
+  readonly mode: MemoryMonitorMode;
+  readonly label: string | Msg;
+}> = [
+  { mode: "off", label: msg("Off") },
+  { mode: "warn", label: msg("Warn agents") },
+  { mode: "limit", label: msg("Warn and limit") },
 ];
 
 const WORKSPACE_CHOICES: ReadonlyArray<{
@@ -716,6 +726,31 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   </View>
                 </SettingsSection>
+                {!projectSelected ? (
+                  <SettingsSection
+                    title={gt`Memory monitor`}
+                    footer={
+                      managed("memoryMonitorMode") ??
+                      gt`"Warn" messages the agent whose test run, build or dev server uses too much memory; "limit" also stops that run when the machine is about to run out; only processes started by The Hub's agents are ever stopped.`
+                    }
+                    trailing={
+                      pendingWrites === 0 && uniform("memoryMonitorMode") === null ? (
+                        <MixedValuesLabel projectSelected={projectSelected} />
+                      ) : null
+                    }
+                  >
+                    {MEMORY_MONITOR_CHOICES.map((choice, index) => (
+                      <SettingsChoiceRow
+                        key={choice.mode}
+                        label={m(choice.label)}
+                        selected={uniform("memoryMonitorMode") === choice.mode}
+                        separated={index > 0}
+                        disabled={disabledFor("memoryMonitorMode")}
+                        onPress={() => write({ memoryMonitorMode: choice.mode })}
+                      />
+                    ))}
+                  </SettingsSection>
+                ) : null}
                 {!projectSelected ? (
                   <AgentFeedbackSection targets={selectedTargets} writable={writableEnvironments} />
                 ) : null}

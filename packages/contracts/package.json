@@ -58,6 +58,7 @@
     "./managedPolicy": "./src/managedPolicy.ts",
     "./mcpApps": "./src/mcpApps.ts",
     "./mcpGateway": "./src/mcpGateway.ts",
+    "./memoryMonitor": "./src/memoryMonitor.ts",
     "./milestones": "./src/milestones.ts",
     "./model": "./src/model.ts",
     "./modelSelection": "./src/modelSelection.ts",

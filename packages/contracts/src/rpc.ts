@@ -486,6 +486,8 @@ import {
 } from "./server.ts";
 import {
   HostResourcesSnapshot,
+  MemoryStopRunInput,
+  MemoryStopRunResult,
   ResourceTelemetryHistory,
   ResourceTelemetryHistoryInput,
   ResourceTelemetryRetryResult,
@@ -844,6 +846,7 @@ export const WS_METHODS = {
   serverListTextGeneratorModels: "server.listTextGeneratorModels",
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
+  serverMemoryStopRun: "server.memoryStopRun",
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
@@ -1610,6 +1613,12 @@ const WsServerGetWrappedHistoryRpc = Rpc.make(WS_METHODS.serverGetWrappedHistory
 const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
   payload: ServerSignalProcessInput,
   success: ServerSignalProcessResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerMemoryStopRunRpc = Rpc.make(WS_METHODS.serverMemoryStopRun, {
+  payload: MemoryStopRunInput,
+  success: MemoryStopRunResult,
   error: EnvironmentAuthorizationError,
 });
 
@@ -3596,6 +3605,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRefreshUsageRatesRpc,
   WsServerGetWrappedHistoryRpc,
   WsServerSignalProcessRpc,
+  WsServerMemoryStopRunRpc,
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,
   WsWorkflowsGetRpc,

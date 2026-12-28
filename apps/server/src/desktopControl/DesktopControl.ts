@@ -812,6 +812,8 @@ export class DesktopControl extends Context.Service<
       input: TandemShowInput,
       caller: Caller,
     ) => Effect.Effect<TandemShowResult, DesktopControlError>;
+    /** Sends a system alert to the active Tandem pill thread, if one is open. */
+    readonly pingPill: (text: string) => Effect.Effect<void>;
   }
 >()("t3/desktopControl/DesktopControl") {}
 
@@ -2038,11 +2040,18 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
   const openLauncher = ready.pipe(Effect.andThen(helper.openLauncher));
 
+  const pingPill = Effect.fn("DesktopControl.pingPill")(function* (text: string) {
+    const target = yield* Ref.get(session);
+    if (target === undefined) return;
+    yield* turns.ping(target, text);
+  });
+
   return DesktopControl.of({
     observe,
     act,
     openLauncher,
     show: showAnswer,
+    pingPill,
   });
 });
 
@@ -2332,7 +2341,10 @@ export const layer = Layer.effect(DesktopControl, make()).pipe(
 /** Opens the pill from The Hub's own interface; refuses while the `desktop_control` flag is off. */
 export class DesktopLauncher extends Context.Service<
   DesktopLauncher,
-  { readonly open: Effect.Effect<void, DesktopControlUnavailableError> }
+  {
+    readonly open: Effect.Effect<void, DesktopControlUnavailableError>;
+    readonly pingPill: (text: string) => Effect.Effect<void>;
+  }
 >()("t3/desktopControl/DesktopControl/DesktopLauncher") {}
 
 const toUnavailable = (error: DesktopControlError) =>
@@ -2355,13 +2367,17 @@ export const layerLauncher = Layer.unwrap(
       ? Layer.effect(
           DesktopLauncher,
           Effect.map(DesktopControl, (desktop) =>
-            DesktopLauncher.of({ open: desktop.openLauncher.pipe(Effect.mapError(toUnavailable)) }),
+            DesktopLauncher.of({
+              open: desktop.openLauncher.pipe(Effect.mapError(toUnavailable)),
+              pingPill: desktop.pingPill,
+            }),
           ),
         ).pipe(Layer.provide(layer))
       : Layer.succeed(
           DesktopLauncher,
           DesktopLauncher.of({
             open: Effect.fail(launcherOff()),
+            pingPill: () => Effect.void,
           }),
         ),
   ),

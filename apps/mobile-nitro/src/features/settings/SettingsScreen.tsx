@@ -630,6 +630,7 @@ function settingsSections(input: {
               ? [msg({ context: "settings search keyword" })`agent feedback`]
               : []),
             msg({ context: "settings search keyword" })`keep awake`,
+            msg({ context: "settings search keyword" })`memory monitor`,
           ],
           open: serverPage("maintenance"),
         },
