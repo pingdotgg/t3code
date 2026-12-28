@@ -106,6 +106,8 @@ export class EnvironmentCredentials extends Context.Service<
     }) => Effect.Effect<string, EnvironmentCredentialCreatePersistenceError>;
     readonly authenticate: (
       token: string,
+      /** Asks Postgres even if this isolate accepted the credential a moment ago. */
+      options?: { readonly fresh?: boolean },
     ) => Effect.Effect<
       Option.Option<EnvironmentCredentialPrincipal>,
       EnvironmentCredentialAuthenticatePersistenceError
@@ -276,74 +278,76 @@ const make = Effect.gen(function* () {
       return credential.token;
     }),
 
-    authenticate: Effect.fn("relay.environment_credentials.authenticate")(function* (token) {
-      const credentialHash = yield* hashToken(token).pipe(
-        Effect.mapError(
-          (cause) =>
-            new EnvironmentCredentialAuthenticatePersistenceError({
-              stage: "hash-token",
-              cause,
-            }),
-        ),
-      );
-      const nowMs = yield* Clock.currentTimeMillis;
-      if (isolateRejectedCredentials.get(credentialHash, nowMs)) {
-        yield* Effect.annotateCurrentSpan({ "relay.auth.rejected_credential_cached": true });
-        return Option.none();
-      }
-      const accepted = isolateAcceptedCredentials.get(credentialHash, nowMs);
-      if (accepted !== undefined) {
-        yield* Effect.annotateCurrentSpan({
-          "relay.auth.accepted_credential_cached": true,
-          "relay.environment_id": accepted.environmentId,
-        });
-        return Option.some(accepted);
-      }
-      const rows = yield* db
-        .select({
-          credentialId: relayEnvironmentCredentials.credentialId,
-          environmentId: relayEnvironmentCredentials.environmentId,
-          environmentPublicKey: relayEnvironmentCredentials.environmentPublicKey,
-          linkedAt: relayEnvironmentCredentials.createdAt,
-          userId: ownerOfCredential.userId,
-          mode: ownerOfCredential.mode,
-        })
-        .from(relayEnvironmentCredentials)
-        .crossJoinLateral(ownerOfCredential)
-        .where(
-          and(
-            eq(relayEnvironmentCredentials.credentialHash, credentialHash),
-            isNull(relayEnvironmentCredentials.revokedAt),
-          ),
-        )
-        .limit(1)
-        .pipe(
+    authenticate: Effect.fn("relay.environment_credentials.authenticate")(
+      function* (token, options) {
+        const credentialHash = yield* hashToken(token).pipe(
           Effect.mapError(
             (cause) =>
               new EnvironmentCredentialAuthenticatePersistenceError({
-                stage: "lookup-credential",
+                stage: "hash-token",
                 cause,
               }),
           ),
         );
-      const row = rows[0];
-      if (!row) {
-        isolateRejectedCredentials.set(credentialHash, true, nowMs);
-        return Option.none();
-      }
-      yield* Effect.annotateCurrentSpan({ "relay.environment_id": row.environmentId });
-      const principal: EnvironmentCredentialPrincipal = {
-        credentialId: row.credentialId,
-        environmentId: row.environmentId,
-        environmentPublicKey: row.environmentPublicKey,
-        userId: row.userId,
-        linkedAt: row.linkedAt,
-        sender: PermissionOutbox.isSentByObject(row.mode) ? "object" : "postgres",
-        isCopied: row.mode !== null && row.mode !== "off",
-      };
-      isolateAcceptedCredentials.set(credentialHash, principal, nowMs);
-      return Option.some(principal);
-    }),
+        const nowMs = yield* Clock.currentTimeMillis;
+        if (isolateRejectedCredentials.get(credentialHash, nowMs)) {
+          yield* Effect.annotateCurrentSpan({ "relay.auth.rejected_credential_cached": true });
+          return Option.none();
+        }
+        const accepted = isolateAcceptedCredentials.get(credentialHash, nowMs);
+        if (accepted !== undefined && options?.fresh !== true) {
+          yield* Effect.annotateCurrentSpan({
+            "relay.auth.accepted_credential_cached": true,
+            "relay.environment_id": accepted.environmentId,
+          });
+          return Option.some(accepted);
+        }
+        const rows = yield* db
+          .select({
+            credentialId: relayEnvironmentCredentials.credentialId,
+            environmentId: relayEnvironmentCredentials.environmentId,
+            environmentPublicKey: relayEnvironmentCredentials.environmentPublicKey,
+            linkedAt: relayEnvironmentCredentials.createdAt,
+            userId: ownerOfCredential.userId,
+            mode: ownerOfCredential.mode,
+          })
+          .from(relayEnvironmentCredentials)
+          .crossJoinLateral(ownerOfCredential)
+          .where(
+            and(
+              eq(relayEnvironmentCredentials.credentialHash, credentialHash),
+              isNull(relayEnvironmentCredentials.revokedAt),
+            ),
+          )
+          .limit(1)
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new EnvironmentCredentialAuthenticatePersistenceError({
+                  stage: "lookup-credential",
+                  cause,
+                }),
+            ),
+          );
+        const row = rows[0];
+        if (!row) {
+          isolateRejectedCredentials.set(credentialHash, true, nowMs);
+          return Option.none();
+        }
+        yield* Effect.annotateCurrentSpan({ "relay.environment_id": row.environmentId });
+        const principal: EnvironmentCredentialPrincipal = {
+          credentialId: row.credentialId,
+          environmentId: row.environmentId,
+          environmentPublicKey: row.environmentPublicKey,
+          userId: row.userId,
+          linkedAt: row.linkedAt,
+          sender: PermissionOutbox.isSentByObject(row.mode) ? "object" : "postgres",
+          isCopied: row.mode !== null && row.mode !== "off",
+        };
+        isolateAcceptedCredentials.set(credentialHash, principal, nowMs);
+        return Option.some(principal);
+      },
+    ),
 
     revokeForEnvironmentPublicKey: Effect.fn(
       "relay.environment_credentials.revoke_for_environment_public_key",

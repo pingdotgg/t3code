@@ -116,6 +116,8 @@ export interface FakeRelay {
     },
   ) => LinkedRelayEnvironment;
   unlinkHost: (environmentId: EnvironmentId) => void;
+  /** Answers `/v1/environments` with a 503. */
+  listFails: boolean;
   /** Set a global gate/fault on `/v1/environments` list requests. */
   setListGate: (gate: Deferred.Deferred<void> | null) => void;
   handleFetch: (url: URL, init: RequestInit) => Promise<Response>;
@@ -277,6 +279,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
 
       if (url.pathname === "/v1/environments") {
         listCalls.push({ atMillis: now });
+        if (relay.listFails) return new Response("unavailable", { status: 503 });
         if (listGate !== null) {
           yield* Deferred.await(listGate);
         }
@@ -395,6 +398,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
       listGate = gate;
     },
     handleFetch,
+    listFails: false,
     presence,
     layerClient: ManagedRelay.layer({
       relayUrl,

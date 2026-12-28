@@ -138,6 +138,8 @@ ask what changed. It carries no permission and no content.
 - **One message holds the whole state:** who is online or offline, and two counters that rise when
   the environment list or the join requests change. A client that missed messages compares counters
   after reconnecting. Nothing needs to be replayed.
+- **Silence means "keep asking".** An account whose permissions aren't copied hears of no change, so
+  its object tells clients nothing at all. A state would make them stop asking for the rest.
 - **Clients keep a slow safety check.** While connected they still ask now and then, at a random
   interval. Without a connection they ask as often as before.
 - **An open socket must cost nothing.** The runtime answers pings without waking the object, which

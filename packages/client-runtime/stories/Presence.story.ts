@@ -101,7 +101,16 @@ describe("Spec: Presence", () => {
       Story.Client.awaitConnected(box, { minGeneration: 2 }),
 
       Story.Relay.linkHost(added),
+      Story.do("the relay can't list for a moment", ({ relay }) => {
+        relay.listFails = true;
+      }),
       says("the list changed", { environments: 2 }),
+      Story.settle(50),
+      Story.do("the relay recovers", ({ relay }) => {
+        relay.listFails = false;
+      }),
+      Story.advance("1 minute"),
+      ...focusFor(1),
       awaitDiscovery("the new box is listed", (state) => state.environments.size === 2),
     ),
   );

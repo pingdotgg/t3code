@@ -255,8 +255,10 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
 
   // A list request answers every focus before it; a later one still needs its own check. The
   // cooldown is dropped here so that only a check that finishes cleanly starts the next one.
+  // So is what presence spares: if this list fails, the change it was for is still unknown.
   const beginList = Ref.set(focusCheckRequested, false).pipe(
     Effect.andThen(Ref.set(focusCooldownEndsAtMs, 0)),
+    Effect.andThen(Ref.set(presenceSufficesUntilMs, 0)),
   );
 
   // A failed status lookup leaves the cooldown off, so the next focus retries it at once.
