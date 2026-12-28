@@ -491,6 +491,7 @@ export const make = Effect.gen(function* () {
           yield* remote
             .renewDpopBeforeExpiry({
               expectedEnvironmentId: prepared.environmentId,
+              accessToken: prepared.httpAuthorization.accessToken,
               expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
               ...(prepared.httpAuthorization.directConnection
                 ? { directConnection: prepared.httpAuthorization.directConnection }

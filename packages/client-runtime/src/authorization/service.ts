@@ -38,6 +38,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -129,6 +130,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
      */
     readonly renewDpopBeforeExpiry: (input: {
       readonly expectedEnvironmentId: EnvironmentId;
+      readonly accessToken: string;
       readonly expiresAtEpochMs: number;
       /** A learned route still needs cloud bootstrap, unlike a directly paired connection. */
       readonly directHttpBaseUrl?: string;
@@ -139,6 +141,10 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
 
 const CACHED_ENDPOINT_SOCKET_TIMEOUT_MS = 3_000;
 const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
+// Clients that reconnect together, such as after an outage, hold tokens that expire together. Each
+// T3 Connect token renews up to this long before its refresh skew, so that the renewals do not
+// reach the relay together too. A directly paired token renews at its own host instead.
+const DPOP_RENEWAL_SPREAD_MS = 9 * 60_000;
 const CLOUD_SESSION_LOAD_GRACE_NANOS = 30_000_000_000n;
 const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
 // A loopback or LAN host answers well inside this, so a dead one frees its attempt sooner.
@@ -149,6 +155,10 @@ interface IssuedDpopToken {
   readonly token: TokenStore.RemoteDpopAccessToken;
   readonly descriptor?: ExecutionEnvironmentDescriptor;
 }
+
+/** Derived from the token, so a reconnect, a restart or waking from sleep does not move it. */
+const renewalHeadStartMs = (accessToken: string) =>
+  (Hash.string(accessToken) >>> 0) % DPOP_RENEWAL_SPREAD_MS;
 
 const pendingTokenKey = (environmentId: EnvironmentId, directHttpBaseUrl: string | undefined) =>
   JSON.stringify([environmentId, directHttpBaseUrl ?? null]);
@@ -492,7 +502,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   );
 
   const getDpopToken = Effect.fn("clientRuntime.connection.remote.getDpopToken")(function* (
-    input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpopHttp"]>[0],
+    input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpopHttp"]>[0] & {
+      /** Asks for a newer token than this one, which stays in use until there is one. */
+      readonly renewsAccessToken?: string;
+    },
   ) {
     const session = yield* cloudSession.identity;
     if (Option.isNone(session)) {
@@ -524,6 +537,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           token.dpopThumbprint === thumbprint &&
           token.expiresAtEpochMs > now + DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS &&
           token.accessToken !== input.rejectedAccessToken &&
+          token.accessToken !== input.renewsAccessToken &&
           (owner?.accessToken !== token.accessToken || owner.identity === identity),
       );
     });
@@ -888,28 +902,37 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     // Untraced: a span here would stay open for the socket's lifetime. Each renewal has its own.
     renewDpopBeforeExpiry: Effect.fnUntraced(function* (input) {
       const direct = input.directConnection;
-      let expiresAtEpochMs = input.expiresAtEpochMs;
+      let { accessToken, expiresAtEpochMs } = input;
       let now = yield* Clock.currentTimeMillis;
       // Past expiry the server has closed a T3 Connect socket. A direct socket stays open for
       // its session's whole renewal window, so it keeps retrying until a blocked credential.
       while (direct !== undefined || now < expiresAtEpochMs) {
-        // getDpopToken reuses a cached token until it is within the skew of expiry.
+        const untilSkew = expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS - now;
+        const untilRenewal =
+          direct === undefined ? untilSkew - renewalHeadStartMs(accessToken) : untilSkew;
         // The floor spaces out retries and keeps a wall-clock jump from spinning.
         const floor = now < expiresAtEpochMs ? 5_000 : DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS;
-        yield* Effect.sleep(
-          Math.max(floor, expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS - now),
-        );
-        const renewed = yield* (
-          direct === undefined
-            ? getDpopToken(input).pipe(Effect.map(({ token }) => token.expiresAtEpochMs))
-            : directDpopToken(direct).pipe(Effect.map((credential) => credential.expiresAtEpochMs))
-        ).pipe(
+        // Past its moment, each try waits half the time left until the skew. Waiting for the skew
+        // itself would gather everyone whose renewal failed at the same instant again.
+        yield* Effect.sleep(Math.max(floor, untilRenewal > 0 ? untilRenewal : untilSkew / 2));
+        const renewal: Effect.Effect<
+          Pick<DpopConnectionCredential, "accessToken" | "expiresAtEpochMs">,
+          ConnectionAttemptError
+        > = direct === undefined
+          ? getDpopToken({ ...input, renewsAccessToken: accessToken }).pipe(
+              Effect.map(({ token }) => token),
+            )
+          : directDpopToken(direct);
+        const renewed = yield* renewal.pipe(
           Effect.withSpan("environment.authorization.renewSocket"),
           withRelayClientTracing,
           // A relay blip retries until expiry; a blocked credential ends the loop.
-          Effect.catchTags({ ConnectionTransientError: () => Effect.succeed(expiresAtEpochMs) }),
+          Effect.catchTags({
+            ConnectionTransientError: () => Effect.succeed({ accessToken, expiresAtEpochMs }),
+          }),
         );
-        expiresAtEpochMs = Math.max(expiresAtEpochMs, renewed);
+        accessToken = renewed.accessToken;
+        expiresAtEpochMs = Math.max(expiresAtEpochMs, renewed.expiresAtEpochMs);
         now = yield* Clock.currentTimeMillis;
       }
     }),

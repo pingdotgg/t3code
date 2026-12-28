@@ -544,20 +544,21 @@ export const Auth = {
       Effect.gen(function* () {
         const connectionId = options.connectionId ?? defaultConnectionId(ref);
         const cred = state.storage.credentials.get(connectionId);
-        const expiresAtEpochMs =
+        const token =
           options.mode === "relay"
-            ? state.storage.dpopTokens.get(ref.environmentId)?.expiresAtEpochMs
+            ? state.storage.dpopTokens.get(ref.environmentId)
             : cred?._tag === "DpopConnectionCredential"
-              ? cred.expiresAtEpochMs
+              ? cred
               : undefined;
-        if (expiresAtEpochMs === undefined) {
+        if (token === undefined) {
           throw new Error(`No cached ${options.mode} DPoP token for '${ref.environmentId}'`);
         }
         yield* state
           .auth()
           .renewDpopBeforeExpiry({
             expectedEnvironmentId: ref.environmentId,
-            expiresAtEpochMs,
+            accessToken: token.accessToken,
+            expiresAtEpochMs: token.expiresAtEpochMs,
             ...(options.mode === "direct"
               ? { directConnection: { connectionId, httpBaseUrl: state.host(ref).httpBaseUrl } }
               : {}),
