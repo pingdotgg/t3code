@@ -510,7 +510,7 @@ export const layer = Api.make(
         // Each consumer deletes ~3 tunnels a second; three keep Cloudflare calls well under the
         // account limit while one sweep's 500 jobs drain in about a minute.
         maxConcurrency: 3,
-        maxRetries: 5,
+        maxRetries: ManagedEndpointReleaseQueue.RELEASE_MAX_RETRIES,
         maxWaitTime: "5 seconds",
         retryDelay: "60 seconds",
         deadLetterQueue: tunnelReleaseDeadLetterQueue,
