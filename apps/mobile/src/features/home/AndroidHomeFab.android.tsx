@@ -81,22 +81,23 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     suppressedCount === 0 &&
     (!props.sidebar || floatingTabsEnabled) &&
     state.hasConnections;
-  const showFab = fabActive && !keyboardVisible && floatingWidth !== null;
+  const fabWanted = fabActive && props.showFab !== false;
+  const showFab = fabWanted && !keyboardVisible && floatingWidth !== null;
   const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar);
   const bottomClearance = floatingTabsEnabled
     ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size
-    : Math.max(workspace?.bottomClearance ?? 0, fabPosition.bottom + size + 16);
+    : Math.max(workspace?.bottomClearance ?? 0, fabWanted ? fabPosition.bottom + size + 16 : 0);
   const context =
     active && (floatingTabsEnabled || fabActive) && workspace
       ? { ...workspace, bottomClearance }
       : workspace;
   // Floating navigation already reports its row, FAB included, through bottomClearance.
-  const fabTop = fabActive && !floatingTabsEnabled ? fabPosition.bottom + size : undefined;
+  const fabTop = fabWanted && !floatingTabsEnabled ? fabPosition.bottom + size : undefined;
   const contentInsets =
     active && props.reserveSafeAreaBottom
       ? floatingTabsEnabled
         ? { ...insets, bottom: bottomClearance }
-        : fabActive
+        : fabWanted
           ? { ...insets, bottom: Math.max(insets.bottom, fabPosition.bottom + size) }
           : insets
       : insets;
