@@ -100,6 +100,7 @@ describe("Spec: Presence", () => {
       boxIs("online"),
       Story.Client.awaitConnected(box, { minGeneration: 2 }),
 
+      ...focusFor(1),
       Story.Relay.linkHost(added),
       Story.do("the relay can't list for a moment", ({ relay }) => {
         relay.listFails = true;
