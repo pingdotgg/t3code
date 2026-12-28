@@ -8893,6 +8893,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["merge", "feature"]).pipe(Effect.flip);
         assert.match(yield* readFailure, /unresolved conflicts.+finish .+ or abort/i);
 
+        // Staged to match the target branch, so only the unfinished merge is left to block it.
+        yield* writeTextFile(cwd, "example.txt", "feature\n");
+        yield* git(cwd, ["add", "."]);
+        yield* readFailure;
+        assert.equal(
+          yield* git(cwd, ["rev-parse", "MERGE_HEAD"]),
+          yield* git(cwd, ["rev-parse", "feature"]),
+        );
+
         yield* git(cwd, ["merge", "--abort"]);
         yield* writeTextFile(cwd, "added.txt", "untracked work\n");
         assert.match(yield* readFailure, /untracked files/i);
