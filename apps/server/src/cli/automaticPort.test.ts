@@ -29,11 +29,14 @@ const listening = (ports: ReadonlyArray<number>) =>
 interface Scenario {
   readonly kernelRelease?: string;
   readonly windowsPorts?: ReadonlyArray<number>;
+  /** Windows stops listing `windowsPorts` after this many snapshots. */
+  readonly releasedAfterSnapshots?: number;
   readonly host?: string;
 }
 
 const select = (scenario: Scenario) => {
   const commands: string[] = [];
+  let snapshots = 0;
   const net: NetService.NetServiceShape = {
     canListenOnHost: () => Effect.succeed(true),
     probeListenOnHost: () => Effect.succeed(true),
@@ -46,7 +49,9 @@ const select = (scenario: Scenario) => {
     commands.push(input.command);
     if (input.command === "wslpath") return Effect.succeed(output(`${NETSTAT_PATH}\n`));
     if (input.args.includes("tcpv6")) return Effect.succeed(output(""));
-    return Effect.succeed(output(listening(scenario.windowsPorts ?? [])));
+    snapshots += 1;
+    const released = snapshots > (scenario.releasedAfterSnapshots ?? Number.POSITIVE_INFINITY);
+    return Effect.succeed(output(listening(released ? [] : (scenario.windowsPorts ?? []))));
   };
   const layer = Layer.mergeAll(
     Layer.succeed(HostProcess.Platform, "linux"),
@@ -81,6 +86,18 @@ describe("automatic port selection", () => {
 
       const owned = yield* select({ kernelRelease: WSL_KERNEL, windowsPorts: [3773] });
       expect(owned.port).toBe(50_001);
+    }),
+  );
+
+  // wslrelay.exe keeps the previous server's port for up to a second after that server exits.
+  it.live("keeps the default port when Windows releases it just after a restart", () =>
+    Effect.gen(function* () {
+      const restarted = yield* select({
+        kernelRelease: WSL_KERNEL,
+        windowsPorts: [3773],
+        releasedAfterSnapshots: 1,
+      });
+      expect(restarted.port).toBe(3773);
     }),
   );
 
