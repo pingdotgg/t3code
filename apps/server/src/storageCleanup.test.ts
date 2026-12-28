@@ -1277,7 +1277,7 @@ it.live("removes a worktree holding nested repositories listed in t3.json ignore
 );
 
 it.live(
-  "does not let worktree-local or escaping ignoreRepositories bypass nested repository checks",
+  "does not let worktree-only markers or escaping ignoreRepositories bypass nested repository checks",
   () =>
     runCleanupTest(
       Effect.gen(function* () {
@@ -1311,8 +1311,88 @@ it.live(
           reason: "Contains a nested Git repository",
         });
         expect(yield* fs.exists(nested)).toBe(true);
+
+        // A worktree-only mix.exs (untracked or committed on the branch) must not exempt deps/.
+        yield* fs.remove(nested, { recursive: true });
+        yield* fs.remove(`${worktree}/t3.json`);
+        yield* fs.remove(`${repo}/t3.json`);
+        yield* fs.writeFileString(`${worktree}/mix.exs`, "defmodule Rogue.MixProject do\nend\n");
+        const depsNested = `${worktree}/deps/heroicons`;
+        yield* command(repo, ["clone", "--no-hardlinks", repo, depsNested]);
+
+        const untrackedMixReport = yield* service.runNow;
+
+        expect(untrackedMixReport.entries.find((entry) => entry.path === worktree)).toMatchObject({
+          outcome: "kept",
+          reason: "Contains a nested Git repository",
+        });
+
+        setPolicy("uncommitted-changes");
+        yield* fs.writeFileString(`${worktree}/.gitignore`, ".env\ndist/\nnode_modules/\n/deps/\n");
+        yield* command(worktree, ["add", "mix.exs", ".gitignore"]);
+        yield* command(worktree, ["commit", "-m", "branch-only mix marker"]);
+
+        const committedMixReport = yield* service.runNow;
+
+        expect(committedMixReport.entries.find((entry) => entry.path === worktree)).toMatchObject({
+          outcome: "kept",
+          reason: "Contains a nested Git repository",
+        });
+        expect(yield* fs.exists(depsNested)).toBe(true);
       }),
     ),
+);
+
+it.live("preserves a tracked subfolder project's prefix for ignoreRepositories and Mix deps", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, command, setProjectRoots } = yield* cleanupFixture();
+      yield* fs.makeDirectory(`${repo}/app`, { recursive: true });
+      yield* fs.writeFileString(`${repo}/.gitignore`, ".env\ndist/\nnode_modules/\n/deps/\n");
+      yield* fs.writeFileString(`${repo}/app/mix.exs`, "defmodule App.MixProject do\nend\n");
+      yield* fs.writeFileString(`${repo}/app/.gitignore`, "/dist/\n/deps/\n");
+      yield* command(repo, ["add", ".gitignore", "app"]);
+      yield* command(repo, ["commit", "-m", "add tracked subfolder app"]);
+      yield* command(worktree, ["merge", "--ff-only", "main"]);
+      yield* fs.writeFileString(
+        `${repo}/app/t3.json`,
+        JSON.stringify({ ignoreRepositories: ["dist"] }),
+      );
+      setProjectRoots([`${repo}/app`]);
+
+      // Repo-root dist/ and deps/ sit outside the subfolder project and must stay protected.
+      const rootDistNested = `${worktree}/dist/nested`;
+      yield* command(repo, ["clone", "--no-hardlinks", repo, rootDistNested]);
+      const rootDistReport = yield* service.runNow;
+      expect(rootDistReport.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "kept",
+        reason: "Contains a nested Git repository",
+      });
+      expect(yield* fs.exists(rootDistNested)).toBe(true);
+
+      yield* fs.remove(rootDistNested, { recursive: true });
+      const rootDepsNested = `${worktree}/deps/nested`;
+      yield* command(repo, ["clone", "--no-hardlinks", repo, rootDepsNested]);
+      const rootDepsReport = yield* service.runNow;
+      expect(rootDepsReport.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "kept",
+        reason: "Contains a nested Git repository",
+      });
+      expect(yield* fs.exists(rootDepsNested)).toBe(true);
+
+      // Nested repos under app/dist and app/deps match the subfolder project's rules and clean up.
+      yield* fs.remove(rootDepsNested, { recursive: true });
+      yield* command(repo, ["clone", "--no-hardlinks", repo, `${worktree}/app/dist/nested`]);
+      yield* command(repo, ["clone", "--no-hardlinks", repo, `${worktree}/app/deps/heroicons`]);
+      expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
+
+      const removedReport = yield* service.runNow;
+      expect(removedReport.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "removed",
+      });
+      expect(yield* fs.exists(worktree)).toBe(false);
+    }),
+  ),
 );
 
 it.live("removes a task folder checkout holding ignored nested repositories", () =>

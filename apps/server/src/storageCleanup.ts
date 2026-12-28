@@ -453,29 +453,55 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => null),
   );
 
+  const checkoutTopLevel = Effect.fnUntraced(function* (cwd: string) {
+    if (isWslSharePath(cwd)) return null;
+    return yield* git
+      .execute({
+        operation: "StorageCleanup.checkoutTopLevel",
+        cwd,
+        args: ["rev-parse", "--path-format=absolute", "--show-toplevel"],
+        allowNonZeroExit: true,
+      })
+      .pipe(
+        Effect.map((result) =>
+          result.exitCode === 0 && !result.stdoutTruncated && result.stdout.trim() !== ""
+            ? result.stdout.trim()
+            : null,
+        ),
+        Effect.orElseSucceed(() => null),
+      );
+  });
+
   // Matches repository discovery (WorkspaceFolders): Mix clones git dependencies into `deps/`,
-  // and `t3.json`'s `ignoreRepositories` excludes configured subfolders. Only the project root's
-  // `t3.json` is read so files inside a worktree cannot disable nested-repository protection.
+  // and `t3.json`'s `ignoreRepositories` excludes configured subfolders. Both markers are read
+  // only from the source project/repository, never from the disposable worktree, so files added
+  // inside a worktree cannot disable nested-repository protection.
   const ignoredRepositoryRoots = Effect.fnUntraced(function* (
     worktreeRoot: string,
-    projectRoot?: string,
-    repositoryRoot?: string,
+    repositoryContext?: { readonly projectRoot: string; readonly repositoryRoot: string },
   ) {
+    if (repositoryContext === undefined) return [];
+    const { projectRoot, repositoryRoot } = repositoryContext;
+    if (isWslSharePath(projectRoot) || isWslSharePath(repositoryRoot)) return [];
+    const projectReal = yield* realPathIfPresent(projectRoot);
+    const repositoryReal =
+      repositoryRoot === projectRoot ? projectReal : yield* realPathIfPresent(repositoryRoot);
+    if (projectReal === null || repositoryReal === null) return [];
     const ignored: string[] = [];
-    const isMixProject = yield* fs.stat(path.join(worktreeRoot, "mix.exs")).pipe(
+    // A subfolder project (`/repo/app` inside `/repo`) checks `mix.exs` at `projectReal` and maps
+    // `app/deps` into the worktree; a tracked child/external repo checks its own repository root.
+    const mixRoot = inside(repositoryReal, projectReal) ? projectReal : repositoryReal;
+    const isMixProject = yield* fs.stat(path.join(mixRoot, "mix.exs")).pipe(
       Effect.map((info) => info.type === "File"),
       Effect.orElseSucceed(() => false),
     );
-    if (isMixProject) ignored.push(pathKey(path.join(worktreeRoot, "deps")));
-    if (projectRoot === undefined || isWslSharePath(projectRoot)) return ignored;
-    const projectReal = (yield* realPathIfPresent(projectRoot)) ?? path.resolve(projectRoot);
-    const repositoryReal =
-      repositoryRoot === undefined || repositoryRoot === projectRoot
-        ? projectReal
-        : isWslSharePath(repositoryRoot)
-          ? null
-          : ((yield* realPathIfPresent(repositoryRoot)) ?? path.resolve(repositoryRoot));
-    if (repositoryReal === null) return ignored;
+    if (isMixProject) {
+      const candidate = path.resolve(
+        worktreeRoot,
+        path.relative(repositoryReal, path.join(mixRoot, "deps")),
+      );
+      if (inside(worktreeRoot, candidate)) ignored.push(pathKey(candidate));
+    }
     const t3File = path.join(projectReal, T3_PROJECT_FILE_NAME);
     const configured = yield* fs.stat(t3File).pipe(
       Effect.filterOrFail((info) => info.type === "File" && info.size <= T3_PROJECT_FILE_MAX_BYTES),
@@ -504,7 +530,7 @@ const make = Effect.gen(function* () {
       /** Measure only these folders inside the worktree. They must not hold any repository. */
       folders?: ReadonlyArray<string>,
       /** Project and source repository roots used to resolve ignored nested repositories. */
-      repositoryContext?: { readonly projectRoot: string; readonly repositoryRoot?: string },
+      repositoryContext?: { readonly projectRoot: string; readonly repositoryRoot: string },
     ) {
       const root = yield* fs.realPath(worktreePath);
       const skipped = yield* sharedPnpmVirtualStore(root);
@@ -543,13 +569,7 @@ const make = Effect.gen(function* () {
         }
       }
       const ignoredRepositories =
-        inspectRepositories === true
-          ? yield* ignoredRepositoryRoots(
-              root,
-              repositoryContext?.projectRoot,
-              repositoryContext?.repositoryRoot,
-            )
-          : [];
+        inspectRepositories === true ? yield* ignoredRepositoryRoots(root, repositoryContext) : [];
       // Git status omits ignored repositories, and worktree remove deletes them.
       // Registered submodules have their own recursive safety checks.
       const isNestedRepository = (target: string, names: ReadonlyArray<string>) => {
@@ -1882,7 +1902,7 @@ const make = Effect.gen(function* () {
         unshippedReason: Effect.Effect<string | null, GitCommandError>,
         nestedCheckouts: ReadonlySet<string> = new Set(),
         mergedHead?: string,
-        repositoryContext?: { readonly projectRoot: string; readonly repositoryRoot?: string },
+        repositoryContext?: { readonly projectRoot: string; readonly repositoryRoot: string },
       ) {
         const gitlinks: Gitlink[] = [];
         const moved =
@@ -2886,9 +2906,16 @@ const make = Effect.gen(function* () {
         const blocked = yield* blockedSinceCheck(false);
         if (blocked !== null) return keep(blocked);
         // Inspect before the lease; provider startup must not wait for directory traversal.
-        const inspection = yield* measureWorktree(worktreePath, true, undefined, undefined, {
-          projectRoot: project.workspaceRoot,
-        });
+        const projectRepositoryRoot = yield* checkoutTopLevel(project.workspaceRoot);
+        const inspection = yield* measureWorktree(
+          worktreePath,
+          true,
+          undefined,
+          undefined,
+          projectRepositoryRoot === null
+            ? undefined
+            : { projectRoot: project.workspaceRoot, repositoryRoot: projectRepositoryRoot },
+        );
         if (inspection.reason !== null) return keep(inspection.reason);
         const bytes = inspection.bytes;
         yield* withWorkspaceLease(
