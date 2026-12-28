@@ -7,7 +7,6 @@ import {
   appendBrowsePathSegment,
   ensureBrowseDirectoryPath,
   getBrowseParentPath,
-  hasUnrepresentableProjectPathWhitespace,
   suggestedTrackedFolders,
 } from "@t3tools/client-runtime/state/projects";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -291,12 +290,15 @@ function AddTrackedFolderDialog(props: {
     browseQuery.data?.entries ?? [],
     browsePath.filterQuery,
   );
-  const folder = resolveTrackedFolderInput({
+  const resolved = resolveTrackedFolderInput({
     query,
     listedDirectoryPath: browseQuery.data?.parentPath ?? null,
     exactEntryPath: exactEntry?.fullPath ?? null,
     platform: props.platform,
+    workspaceRoot: props.workspaceRoot,
   });
+  const endsInWhitespace = resolved === "ends-in-whitespace";
+  const folder = endsInWhitespace ? null : resolved;
   const parentPath = browsePath.canBrowseUp ? browsePath.parentPath : null;
   const hiddenCount = Math.max(0, visibleEntries.length - BROWSE_SUGGESTION_LIMIT);
   const rowClassName =
@@ -362,7 +364,7 @@ function AddTrackedFolderDialog(props: {
                   </span>
                 </button>
               ))}
-              {hasUnrepresentableProjectPathWhitespace(query, props.platform) ? (
+              {endsInWhitespace ? (
                 <p role="alert" className="px-2 py-1.5 text-sm text-muted-foreground">
                   {m(projectPathWhitespaceMessage)}
                 </p>

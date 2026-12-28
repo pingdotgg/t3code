@@ -15,17 +15,22 @@ export function trackedFolderDisplayPath(path: string, workspaceRoot: string): s
 
 /**
  * The folder a typed path adds. A listing resolves `~/` and names the directory exactly; without
- * one, only an absolute path is safe to send.
+ * one, only an absolute path is safe to send. Saving trims the path, so a folder whose name ends
+ * in whitespace is reported instead of adding its sibling.
  */
 export function resolveTrackedFolderInput(input: {
   readonly query: string;
   readonly listedDirectoryPath: string | null;
   readonly exactEntryPath: string | null;
   readonly platform: string;
-}): ProjectTrackedFolder | null {
+  /** What the listing resolves a relative path against. */
+  readonly workspaceRoot: string;
+}): ProjectTrackedFolder | "ends-in-whitespace" | null {
   const query = input.query.trim();
   if (query.length === 0) return null;
-  if (hasUnrepresentableProjectPathWhitespace(input.query, input.platform)) return null;
+  if (hasUnrepresentableProjectPathWhitespace(input.query, input.platform, input.workspaceRoot)) {
+    return "ends-in-whitespace";
+  }
   const rawPath =
     input.exactEntryPath ??
     (hasTrailingPathSeparator(query) && input.listedDirectoryPath !== null
