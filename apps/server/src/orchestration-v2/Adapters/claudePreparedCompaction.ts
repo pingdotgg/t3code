@@ -52,7 +52,9 @@ const isChainEntry = (entry: Entry) =>
 
 const messageIdOf = (entry: Entry) => {
   const id = field(field(entry, "message"), "id");
-  return field(entry, "type") === "assistant" && typeof id === "string" ? id : undefined;
+  return field(entry, "type") === "assistant" && typeof id === "string" && id.length > 0
+    ? id
+    : undefined;
 };
 
 const isCompactionEntry = (entry: Entry) =>
@@ -579,7 +581,7 @@ export function claudeCompactionCutIsThinkingOnly(
     const content = field(field(entry, "message"), "content");
     const group = groups.get(key) ?? [];
     if (!Array.isArray(content) || content.length === 0) {
-      group.push(undefined);
+      group.push(null);
     } else {
       group.push(...content);
     }

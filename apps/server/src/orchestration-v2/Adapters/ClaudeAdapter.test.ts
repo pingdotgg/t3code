@@ -3644,6 +3644,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           entry(6, "assistant", [{ type: "text", text: "done" }], "end_turn", "msg-cut"),
         ];
         yield* fileSystem.writeFileString(sourcePath, transcript[0] + "\n");
+        let tailAfterClose: ReadonlyArray<string> | undefined;
 
         const realRunner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner.pipe(
           Effect.provide(
@@ -3723,6 +3724,15 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
                 yield* ctrl.endProcess(processIndex);
               }).pipe(Effect.orDie);
             },
+            onClose: (_ctrl, processIndex) =>
+              processIndex === 0 && tailAfterClose !== undefined
+                ? fileSystem
+                    .writeFileString(
+                      sourcePath,
+                      `${[...transcript, ...tailAfterClose].join("\n")}\n`,
+                    )
+                    .pipe(Effect.orDie)
+                : Effect.void,
           },
         });
         yield* h.startTurn("Think through the next step.");
@@ -3758,17 +3768,32 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             "msg-thinking-tail",
           ),
         ];
-        yield* fileSystem.writeFileString(
-          sourcePath,
-          `${[...transcript, ...thinkingTail].join("\n")}\n`,
-        );
-        const applied = yield* h.runtime.applyPreparedCompaction!({
-          providerThread: h.providerThread,
-          prepared,
-          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-        });
-        assert.equal(applied === null, !resumesAtThinking);
-        if (applied === null) yield* h.runtime.discardPreparedCompaction!(prepared);
+        if (resumesAtThinking) {
+          yield* fileSystem.writeFileString(
+            sourcePath,
+            `${[...transcript, ...thinkingTail].join("\n")}\n`,
+          );
+          const applied = yield* h.runtime.applyPreparedCompaction!({
+            providerThread: h.providerThread,
+            prepared,
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          });
+          assert.isNotNull(applied);
+        } else {
+          tailAfterClose = thinkingTail;
+          yield* fileSystem.writeFileString(sourcePath, transcript.join("\n") + "\n");
+          const closesBeforeTail = h.claude.closeCount();
+          assert.isNull(
+            yield* h.runtime.applyPreparedCompaction!({
+              providerThread: h.providerThread,
+              prepared,
+              modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            }),
+          );
+          assert.isAbove(h.claude.closeCount(), closesBeforeTail);
+          tailAfterClose = undefined;
+          yield* h.runtime.discardPreparedCompaction!(prepared);
+        }
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -3970,6 +3995,63 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     ];
     const groupedEntries = readClaudeTranscriptText(groupedTextAndThinking.join("\n")).entries;
     assert.isFalse(claudeCompactionCutIsThinkingOnly(groupedEntries, "a-group-thinking"));
+
+    const groupedToolUseAndThinking = [
+      line(
+        "a-group-tool",
+        "a2",
+        "assistant",
+        [use("grouped-tool")],
+        "tool_use",
+        "msg-grouped-tool",
+      ),
+      line(
+        "a-group-tool-thinking",
+        "a-group-tool",
+        "assistant",
+        [{ type: "thinking", thinking: "Thinking after the tool call." }],
+        "end_turn",
+        "msg-grouped-tool",
+      ),
+    ];
+    assert.isFalse(
+      claudeCompactionCutIsThinkingOnly(
+        readClaudeTranscriptText(groupedToolUseAndThinking.join("\n")).entries,
+        "a-group-tool-thinking",
+      ),
+      "tool_use plus thinking snapshots stay grouped by message.id",
+    );
+
+    const emptyContent = line("a-empty-content", "a2", "assistant", [], "end_turn", "msg-empty");
+    assert.isFalse(
+      claudeCompactionCutIsThinkingOnly(readClaudeTranscriptText(emptyContent).entries),
+      "an empty content snapshot is not thinking-only",
+    );
+    const emptyMessageId = [
+      line(
+        "a-empty-id-text",
+        "a2",
+        "assistant",
+        [{ type: "text", text: "Visible" }],
+        "end_turn",
+        "",
+      ),
+      line(
+        "a-empty-id-thinking",
+        "a-empty-id-text",
+        "assistant",
+        [{ type: "thinking", thinking: "Separate empty-id snapshot." }],
+        "end_turn",
+        "",
+      ),
+    ];
+    assert.isTrue(
+      claudeCompactionCutIsThinkingOnly(
+        readClaudeTranscriptText(emptyMessageId.join("\n")).entries,
+        "a-empty-id-thinking",
+      ),
+      "empty message IDs do not merge unrelated snapshots",
+    );
 
     const compactBoundaryRows = [
       line("old-user", null, "user", "Old prompt"),
@@ -4456,6 +4538,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           sourcePath,
           `${[...beforeCut, ...afterCut].join("\n")}\n`,
         );
+
         // Applying waits for the turn boundary.
         yield* h.startTurn("Finish the steps");
         assert.isNull(yield* h.runtime.applyPreparedCompaction!(applyInput));
