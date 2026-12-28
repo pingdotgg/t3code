@@ -358,6 +358,29 @@ describe("decodePolicyChecksJson", () => {
     ).toEqual(["PR validation", "Comment requirements"]);
   });
 
+  it("tells two policies of one type apart by their configuration id", () => {
+    const reviewers = (id: number, status: string) =>
+      evaluation(
+        status,
+        null,
+        {},
+        {
+          id,
+          type: { id: "fd2167ab-b0be-447a-8ec8-39368250530e", displayName: "Required reviewers" },
+        },
+      );
+    const page = expectSuccess(
+      decodePolicyChecksJson(asJson([reviewers(7, "rejected"), reviewers(9, "queued")]), {
+        isDraft: false,
+      }),
+    );
+    expect(page.checks.map((check) => check.name)).toEqual([
+      "Required reviewers #7",
+      "Required reviewers #9",
+    ]);
+    expect(decodeOne(reviewers(7, "rejected"))?.name).toBe("Required reviewers");
+  });
+
   it("links a build to its results page, in the project the policy belongs to", () => {
     expect(decodeOne(evaluation("running", { buildId: 21959 }))).toEqual({
       name: "PR validation",

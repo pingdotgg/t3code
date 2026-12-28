@@ -133,6 +133,7 @@ const RawPolicyEvaluationSchema = Schema.Struct({
     isBlocking: Schema.optional(Schema.NullOr(Schema.Boolean)),
     isEnabled: Schema.optional(Schema.NullOr(Schema.Boolean)),
     isDeleted: Schema.optional(Schema.NullOr(Schema.Boolean)),
+    id: Schema.optional(Schema.NullOr(Schema.Int)),
     type: Schema.Struct({
       id: Schema.String,
       displayName: Schema.optional(Schema.NullOr(Schema.String)),
@@ -587,17 +588,27 @@ export function decodePolicyChecksJson(
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
   const checks: PullRequestCheck[] = [];
   const metPolicies: PullRequestCheck[] = [];
+  const peopleChecks: Array<{ readonly check: PullRequestCheck; readonly id: number | null }> = [];
   for (const evaluation of decoded.success) {
     const check = toPolicyCheck(evaluation, input.isDraft);
     if (check === null) continue;
-    const met =
-      !CHECK_POLICY_TYPES.has(evaluation.configuration.type.id.toLowerCase()) &&
-      (check.status === "success" || check.status === "skipped");
+    const people = !CHECK_POLICY_TYPES.has(evaluation.configuration.type.id.toLowerCase());
+    if (people) peopleChecks.push({ check, id: evaluation.configuration.id ?? null });
+    const met = people && (check.status === "success" || check.status === "skipped");
     (met ? metPolicies : checks).push(check);
   }
+  // A watch tells failures apart by name, so two policies of one type need distinct names.
+  const nameCounts = Map.groupBy(peopleChecks, ({ check }) => check.name);
+  const named = (list: PullRequestCheck[]) =>
+    list.map((check) => {
+      const entry = peopleChecks.find((candidate) => candidate.check === check);
+      return entry?.id != null && (nameCounts.get(check.name)?.length ?? 0) > 1
+        ? { ...check, name: `${check.name} #${entry.id}` }
+        : check;
+    });
   return Result.succeed({
-    checks,
-    metPolicies,
+    checks: named(checks),
+    metPolicies: named(metPolicies),
     forbiddenMergeStrategies: decoded.success.flatMap((evaluation) =>
       toForbiddenMergeStrategies(evaluation.configuration),
     ),
