@@ -110,19 +110,14 @@ function resolveTargetProjectId(
   projects: ReturnType<typeof readProjects>,
   settings: DraftEnvironmentRoutingInput["projectGroupingSettings"],
 ) {
-  const source = projects.find(
-    (project) => project.environmentId === draft?.environmentId && project.id === draft.projectId,
-  );
-  if (!source || target.projectId === null) return target.projectId;
+  if (!draft || target.projectId === null) return target.projectId;
+  const source = readProject(scopeProjectRef(draft.environmentId, draft.projectId));
+  if (!source) return target.projectId;
   if (source.environmentId === target.environmentId) return source.id;
-  const groupKey = deriveLogicalProjectKeyFromSettings(source, settings);
   const sameFolder = findSameRepositoryFolder(
     source,
-    projects.filter(
-      (project) =>
-        project.environmentId === target.environmentId &&
-        deriveLogicalProjectKeyFromSettings(project, settings) === groupKey,
-    ),
+    projects.filter((project) => project.environmentId === target.environmentId),
+    settings,
   );
   return sameFolder?.id ?? target.projectId;
 }
@@ -377,14 +372,9 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       if (
         !readCurrentRouting()?.input.logicalProjectEnvironments.some(
           (candidate) =>
-            candidate.environmentId === environmentId &&
-            resolveTargetProjectId(
-              candidate,
-              originalDraft,
-              readProjects(),
-              projectGroupingSettings,
-            ) === targetProjectId,
-        )
+            candidate.environmentId === environmentId && candidate.projectId === target.projectId,
+        ) ||
+        (targetProjectId !== target.projectId && readProject(projectRef) === null)
       )
         return "changed";
 

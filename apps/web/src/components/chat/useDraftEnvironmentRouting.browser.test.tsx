@@ -584,9 +584,14 @@ it.each([
   },
 );
 
-it.each(["by hand", "before sending"] as const)(
-  "keeps the project's folder when the draft moves machine %s",
-  async (move) => {
+it.each([
+  { move: "by hand", grouping: "repository" },
+  { move: "before sending", grouping: "repository" },
+  { move: "by hand", grouping: "repository_path" },
+  { move: "before sending", grouping: "repository_path" },
+] as const)(
+  "keeps the project's folder when the draft moves machine $move, grouped by $grouping",
+  async ({ move, grouping }) => {
     const { a, b, draftId, input, store } = fanoutSetup();
     const repository = (rootPath: string) => ({
       canonicalKey: "github.com/t3tools/demo",
@@ -599,13 +604,15 @@ it.each(["by hand", "before sending"] as const)(
     });
     const [local, remote] = resources.projects as [EnvironmentProject, EnvironmentProject];
     const app = ProjectId.make("app");
+    // By path, only the lowercase folder shares the Windows folder's group.
+    const sibling = grouping === "repository" ? "/srv/demo" : "/srv/demo/app";
     resources.projects = [
-      { ...local, workspaceRoot: "/work/demo/app", repositoryIdentity: repository("/work/demo") },
-      { ...remote, workspaceRoot: "/srv/demo", repositoryIdentity: repository("/srv/demo") },
+      { ...local, workspaceRoot: "C:\\demo\\App", repositoryIdentity: repository("C:/demo") },
+      { ...remote, workspaceRoot: sibling, repositoryIdentity: repository("/srv/demo") },
       {
         ...remote,
         id: app,
-        workspaceRoot: "/srv/demo/app",
+        workspaceRoot: "/srv/demo/App",
         repositoryIdentity: repository("/srv/demo"),
       },
     ];
@@ -617,7 +624,15 @@ it.each(["by hand", "before sending"] as const)(
       });
     await using screen = await render(
       <Harness
-        input={{ ...input, automaticEnvironment, draftThread: store.getDraftSession(draftId) }}
+        input={{
+          ...input,
+          automaticEnvironment,
+          draftThread: store.getDraftSession(draftId),
+          projectGroupingSettings: {
+            sidebarProjectGroupingMode: grouping,
+            sidebarProjectGroupingOverrides: {},
+          },
+        }}
       />,
     );
     await screen

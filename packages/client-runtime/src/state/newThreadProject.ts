@@ -82,7 +82,10 @@ export function selectProjectWithProvider<TProject extends EnvironmentProject>(
   return sameFolder ?? selectGroupDefaultProject(ready) ?? project;
 }
 
-/** `selectProjectWithProvider` over the checkouts `settings` group with `project`. */
+/**
+ * `selectProjectWithProvider` over the checkouts `settings` group with `project`, then `project`'s
+ * own folder on the machine that gives.
+ */
 export function resolveNewThreadProject<TProject extends EnvironmentProject>(input: {
   readonly project: TProject;
   readonly projects: ReadonlyArray<TProject>;
@@ -92,11 +95,17 @@ export function resolveNewThreadProject<TProject extends EnvironmentProject>(inp
   const { hasReadyProvider, project, projects, settings } = input;
   if (hasReadyProvider(project) !== false) return project;
   const groupKey = deriveLogicalProjectKeyFromSettings(project, settings);
-  return selectProjectWithProvider(
+  const moved = selectProjectWithProvider(
     project,
     projects.filter(
       (candidate) => deriveLogicalProjectKeyFromSettings(candidate, settings) === groupKey,
     ),
     hasReadyProvider,
   );
+  if (moved === project || isRepositoryRootProject(project)) return moved;
+  const onMachine = projects.filter(
+    (candidate) =>
+      candidate.environmentId === moved.environmentId && hasReadyProvider(candidate) === true,
+  );
+  return findSameRepositoryFolder(project, onMachine, settings) ?? moved;
 }

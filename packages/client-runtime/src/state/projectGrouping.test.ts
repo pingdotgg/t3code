@@ -354,15 +354,25 @@ describe("buildProjectGroups", () => {
     const clone = at("/srv/demo-2", "", "demo-2");
     expect(findSameRepositoryFolder(at("/work/demo", "", "demo"), [clone, root])).toBe(root);
 
-    const movesTo = (...remotes: EnvironmentProject[]) =>
+    const movesTo = (
+      from: EnvironmentProject,
+      remotes: EnvironmentProject[],
+      grouping = settings("repository"),
+    ) =>
       resolveNewThreadProject({
-        project: source,
-        projects: [source, ...remotes],
-        settings: settings("repository"),
-        hasReadyProvider: (project) => project !== source,
+        project: from,
+        projects: [from, ...remotes],
+        settings: grouping,
+        hasReadyProvider: (project) => project !== from,
       });
-    expect(movesTo(root, app)).toBe(app);
-    expect(movesTo(root)).toBe(root);
+    expect(movesTo(source, [root, app])).toBe(app);
+    expect(movesTo(source, [root])).toBe(root);
+    // Grouped by path, only the lowercase folder shares the Windows folder's group.
+    expect(movesTo(windows, [lowercase, app], settings("repository_path"))).toBe(app);
+    const appSeparate = settings("repository_path", {
+      [derivePhysicalProjectKey(app)]: "separate",
+    });
+    expect(movesTo(windows, [lowercase, app], appSeparate)).toBe(lowercase);
   });
 
   it("groups UNC checkouts against git's forward-slash UNC repository root", () => {

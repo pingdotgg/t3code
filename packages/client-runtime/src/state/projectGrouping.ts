@@ -97,12 +97,17 @@ function repositoryFolderSpelling(
 /**
  * The open candidate at `source`'s folder of the same repository. Clones and Windows paths, which
  * ignore letter case, can give several: the same spelling wins, then the same title.
+ * With `settings`, projects kept separate never match. Group keys would be too strict here: by
+ * path they lowercase Windows folders, so the same spelling elsewhere is in another group.
  */
 export function findSameRepositoryFolder<TProject extends EnvironmentProject>(
   source: EnvironmentProject | null,
   candidates: ReadonlyArray<TProject>,
+  settings?: ProjectGroupingSettings,
 ): TProject | undefined {
-  if (!source?.repositoryIdentity) return undefined;
+  const isSeparate = (project: EnvironmentProject) =>
+    settings !== undefined && resolveProjectGroupingMode(project, settings) === "separate";
+  if (!source?.repositoryIdentity || isSeparate(source)) return undefined;
   const folder = deriveRepositoryRelativeProjectPath(source);
   if (folder === null) return undefined;
   const repositoryKey = repositoryGroupingKeyOf(source.repositoryIdentity);
@@ -126,7 +131,7 @@ export function findSameRepositoryFolder<TProject extends EnvironmentProject>(
     )
       continue;
     const rank = (sameSpelling ? 2 : 0) + (candidate.title === source.title ? 1 : 0);
-    if (rank > bestRank) {
+    if (rank > bestRank && !isSeparate(candidate)) {
       best = candidate;
       bestRank = rank;
     }
