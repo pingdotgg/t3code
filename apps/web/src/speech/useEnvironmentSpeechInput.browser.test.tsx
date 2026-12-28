@@ -806,14 +806,15 @@ it("cancels a persistent recording immediately on owner switch when the stored d
   expect(mocks.transcribeCalls).toEqual([]);
 });
 
-it.each(["off screen", "off screen with a failed save", "remounted", "remounted while saving"])(
-  "stops a raw recording in its original draft when the editor is %s",
+it.each(["off screen", "save fails", "limit drops", "remounted", "remounted while saving"])(
+  "finishes a raw recording for its original draft (%s)",
   async (where) => {
     setup({ destination: "env-a" });
     const key = "t3code:voice-raw-audio:v1";
     localStorage.setItem(key, "true");
     const target = DraftId.make("original");
-    const recovery = Promise.withResolvers<File>();
+    const needsRecovery = where === "save fails" || where === "limit drops";
+    const recovery: File[] = [];
     const store = useComposerDraftStore.getState();
     store.setPrompt(target, "Keep this");
     try {
@@ -825,16 +826,18 @@ it.each(["off screen", "off screen with a failed save", "remounted", "remounted 
             persistent
             acceptsAudio
             attachStoredAudio={async (wav, addition, signal) => {
-              const attached = await attachStoredVoiceRecording({
+              let limit = 1024;
+              const attaching = attachStoredVoiceRecording({
                 target: DraftId.make(owner),
                 wav,
                 addition,
                 signal,
-                onSaveFailed: recovery.resolve,
+                onSaveFailed: (file) => recovery.push(file),
                 pendingImports: new Map(),
-                readFileStagingLimit: () => 1024,
+                readFileStagingLimit: () => limit,
               });
-              if (!attached) throw new Error("Could not finish voice recording.");
+              if (where === "limit drops") limit = wav.byteLength - 1;
+              if (!(await attaching)) throw new Error("Could not finish voice recording.");
             }}
           />
           <GlobalVoiceInputIndicator />
@@ -844,7 +847,7 @@ it.each(["off screen", "off screen with a failed save", "remounted", "remounted 
       await act(() => mocks.voice.start());
       const read = Promise.withResolvers<Response>();
       using _fetch = stubGlobal("fetch", () => read.promise);
-      if (where.startsWith("off screen")) {
+      if (where === "off screen" || needsRecovery) {
         await screen.rerender(view("other", 1));
         await page.getByRole("button", { name: "Stop voice input" }).click();
       } else {
@@ -856,15 +859,17 @@ it.each(["off screen", "off screen with a failed save", "remounted", "remounted 
       }
       const samples = Float32Array.of(0.5, -0.5);
       using put = vi.spyOn(IDBObjectStore.prototype, "put");
-      if (where === "off screen with a failed save") {
+      if (where === "save fails") {
         put.mockImplementationOnce(() => {
           throw new DOMException("Storage full", "QuotaExceededError");
         });
       }
       read.resolve(new Response(samples.buffer));
-      if (where === "off screen with a failed save") {
-        const file = await recovery.promise;
+      if (needsRecovery) {
+        await vi.waitFor(() => expect(recovery).toHaveLength(1));
+        const file = recovery[0]!;
         expect(new Uint8Array(await file.arrayBuffer())).toEqual(encodeSpeechWav(samples));
+        expect(await readVoiceRecording({ name: file.name, sizeBytes: file.size })).toBeNull();
         expect(store.getComposerDraft(target)?.files).toHaveLength(0);
         expect(store.getComposerDraft(target)?.prompt).toBe("Keep this");
       } else if (where === "off screen") {

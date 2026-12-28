@@ -27,13 +27,13 @@ export async function attachStoredVoiceRecording(
   },
 ) {
   const file = recordingFile(input.wav);
-  if (!(await saveVoiceRecording(file))) {
-    if (!input.signal.aborted) input.onSaveFailed(file);
-    return false;
+  const saved = await saveVoiceRecording(file);
+  // The draft or its attachment limits can change while IndexedDB commits the bytes.
+  if (!input.signal.aborted) {
+    if (saved && commitStoredVoiceRecording(input, file)) return true;
+    input.onSaveFailed(file);
   }
-  // The draft can be discarded or replaced while IndexedDB commits the bytes.
-  if (!input.signal.aborted && commitStoredVoiceRecording(input, file)) return true;
-  forgetVoiceRecording(file.name);
+  if (saved) forgetVoiceRecording(file.name);
   return false;
 }
 
