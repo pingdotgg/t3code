@@ -544,7 +544,9 @@ export async function startBrowserRecording(
     await waitForBrowserRecordingPaint();
     const throwIfStartupCancelled = (): void => {
       if (activeRecordings.get(tabId) === recording && !startingLifecycle.stopRequested) return;
-      throw recordingStartupCancelledError(recording);
+      throw startingLifecycle.stopRequested
+        ? new BrowserRecordingStartCancelledError({ tabId })
+        : recordingStartupCancelledError(recording);
     };
     // Electron grants one display-media request at a time; serialize handoff, not recording.
     const grant = queueDisplayMediaGrant(async () => {
@@ -558,7 +560,9 @@ export async function startBrowserRecording(
       } catch (cause) {
         capture.cancel();
         if (!isRecordingStarting(recording)) {
-          throw recordingStartupCancelledError(recording, cause);
+          throw startingLifecycle.stopRequested
+            ? new BrowserRecordingStartCancelledError({ tabId })
+            : recordingStartupCancelledError(recording, cause);
         }
         clearActiveRecording(recording);
         throw new BrowserRecordingOperationError({
@@ -585,7 +589,7 @@ export async function startBrowserRecording(
       } catch (cause) {
         const cleanupCause = await cleanupFailedRecordingStart(bridge, recording);
         if (startingLifecycle.stopRequested) {
-          throw recordingStartupCancelledError(recording, cause);
+          throw new BrowserRecordingStartCancelledError({ tabId });
         }
         if (isBrowserRecordingCaptureTimeoutError(cause) && cleanupCause === undefined) throw cause;
         throw new BrowserRecordingOperationError({

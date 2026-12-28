@@ -82,6 +82,7 @@ vi.mock("~/hooks/useSettings", () => ({
 }));
 
 import {
+  isBrowserRecordingStartCancelledError,
   readActiveBrowserRecordingTabIds,
   startBrowserRecording,
   stopBrowserRecording,
@@ -248,6 +249,10 @@ describe("browser recording", () => {
     });
 
     const starting = startBrowserRecording("in-flight-grant-tab");
+    const startingError = starting.then(
+      () => null,
+      (error) => error,
+    );
     await vi.waitFor(() => expect(startScreencast).toHaveBeenCalledOnce());
 
     const stopping = stopBrowserRecording("in-flight-grant-tab");
@@ -260,7 +265,7 @@ describe("browser recording", () => {
     expect(stopScreencast).not.toHaveBeenCalled();
 
     startGrant.resolve();
-    await expect(starting).rejects.toThrow();
+    expect(isBrowserRecordingStartCancelledError(await startingError)).toBe(true);
     await expect(stopping).resolves.toBeNull();
     expect(stopScreencast).toHaveBeenCalledOnce();
     expect(readActiveBrowserRecordingTabIds()).toEqual(new Set());
@@ -288,10 +293,14 @@ describe("browser recording", () => {
     });
 
     const starting = startBrowserRecording("later-recording-tab");
+    const startingError = starting.then(
+      () => null,
+      (error) => error,
+    );
     await vi.waitFor(() => expect(startScreencast).toHaveBeenCalledOnce());
     const stopping = stopBrowserRecording("later-recording-tab");
     startGrant.resolve();
-    await expect(starting).rejects.toThrow();
+    expect(isBrowserRecordingStartCancelledError(await startingError)).toBe(true);
     await expect(stopping).resolves.toBeNull();
 
     await expect(startBrowserRecording("later-recording-tab")).resolves.toEqual(expect.any(String));
