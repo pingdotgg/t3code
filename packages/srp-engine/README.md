@@ -33,8 +33,21 @@ For any repository opened in the tool, the engine:
   of `.srp/` is reported as "no declaration", never as permission.
 
 Operations are transport-free (`srpGenerate`, `srpApply`, `srpPreflight`,
-`srpValidate` in `src/engine.ts`) so the server service layer and the
-internal MCP tools wrap one implementation.
+`srpValidate` in `src/engine.ts`) so the native server service
+(`apps/server/src/srp/SrpService.ts`), the agent-context injection in
+`packages/provider-core` and the demo wrap one implementation. This is
+not an MCP toolkit: the fork runs with the protocol in its own flow.
+
+## Demo
+
+```sh
+node packages/srp-engine/demo/demo.mjs            # sample repository
+node packages/srp-engine/demo/demo.mjs <repo>     # a real repository
+```
+
+Generates a proposal, applies it with explicit approval, validates,
+shows the agent-context block before/after, and preflights a
+contract-touching change.
 
 ## Honest limits
 
@@ -43,5 +56,7 @@ internal MCP tools wrap one implementation.
 - Identities generated without an owner-chosen authority use the
   provisional `srp.example.org` authority and must be replaced — never
   reused — when the owner mints canonical ones.
-- This slice ships the engine package and its tests. Server/MCP wiring
-  and UI are the next slices; see `SRP-CASE-STUDY.md` at the fork root.
+- Native wiring in this fork: agent-context injection for every
+  provider, the server `SrpService`, and diff preflight on checkpoint
+  diffs. Project badge/panel UI across clients and the live generator
+  thread flow are still open; see `SRP-CASE-STUDY.md` at the fork root.
