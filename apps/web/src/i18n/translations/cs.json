@@ -13063,7 +13063,7 @@
   "67d8d81163c601bc": [["count", "plural", { "one": [["count"], " poznámka"], "few": [["count"], " poznámky"], "many": [["count"], " poznámky"], "other": [["count"], " poznámek"] }]],
   "00e01016036ec853": "Poznámky k této zastávce",
   "21f01eabc7b5096e": "Průchod změnami",
-  "16d94435a8c5fa70": [["total", "plural", { "one": ["Přečteno ", ["reviewed"], " z ", ["total"]], "few": ["Přečteno ", ["reviewed"], " z ", ["total"]], "many": ["Přečteno ", ["reviewed"], " z ", ["total"]], "other": ["Přečteno ", ["reviewed"], " z ", ["total"]] }]],
+  "d22a13ba4fc16aaf": [["reviewed", "plural", { "one": ["Přečteno ", ["reviewed"], " z ", ["total"]], "few": ["Přečteno ", ["reviewed"], " z ", ["total"]], "many": ["Přečteno ", ["reviewed"], " z ", ["total"]], "other": ["Přečteno ", ["reviewed"], " z ", ["total"]] }]],
   "a4d53f024fc1fa78": ["Zastávka ", ["number"], ", přečteno"],
   "3c1b7cb5b0ae0669": "Podívejte se pozorně",
   "b4c1ea2f33787ddd": "Kompromis k zvážení",
