@@ -470,16 +470,25 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         }
         return null;
       }
+      const problem = `The workflow engine did not start: ${text(Cause.squash(built.cause))}`;
+      const unstarted = Workflows.unstarted(problem);
       // What ran before comes back, so definitions that cannot start take nothing down.
       const restored = yield* build(previous);
       if (Exit.isSuccess(restored)) {
         running = previous;
-        yield* Deferred.succeed(next, Context.get(restored.value, Workflows.Workflows));
+        const service = Context.get(restored.value, Workflows.Workflows);
+        // With nothing to bring back, no workflow is registered whatever the files define.
+        yield* Deferred.succeed(
+          next,
+          previous.length > 0
+            ? service
+            : { ...service, start: unstarted.start, resume: unstarted.resume },
+        );
       } else {
         // Nobody may be left waiting on an engine that never came up.
-        yield* Deferred.succeed(next, Workflows.disabled);
+        yield* Deferred.succeed(next, unstarted);
       }
-      return `The workflow engine did not start: ${text(Cause.squash(built.cause))}`;
+      return problem;
     },
     // Once `ready` is replaced it must be settled, or every caller waits on it for good.
     Effect.uninterruptible,
