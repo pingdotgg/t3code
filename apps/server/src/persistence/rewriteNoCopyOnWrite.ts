@@ -190,13 +190,11 @@ const readHeader = (path: string, file: NodeFSP.FileHandle) =>
     const pageSize = header.readUInt16BE(16);
     const bytes = header.readUInt32BE(28) * (pageSize === 1 ? 65_536 : pageSize);
     const { size } = await file.stat();
-    // An interrupted fill leaves the file empty or shorter than its header says. So does a crash while
-    // SQLite writes, but only that leaves a journal, which SQLite needs to recover the commits.
-    const journals = await Promise.all(
-      ["-wal", "-journal"].map((suffix) => NodeFSP.stat(path + suffix).catch(() => null)),
-    );
-    const interruptedWrite = journals.some((journal) => (journal?.size ?? 0) > 0);
-    const whole = size > 0 && (interruptedWrite || (bytes > 0 && bytes <= size));
+    // An interrupted fill leaves the file empty or shorter than its header says. So does a crash
+    // inside a checkpoint, but only that leaves a WAL, which SQLite needs to recover the commits.
+    // A rollback journal proves nothing: locking an emptied database creates one too.
+    const wal = await NodeFSP.stat(`${path}-wal`).catch(() => null);
+    const whole = size > 0 && ((wal?.size ?? 0) > 0 || (bytes > 0 && bytes <= size));
     return { header, size, whole };
   });
 

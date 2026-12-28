@@ -281,6 +281,8 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       yield* fs.copyFile(dbPath, copyPath);
       for (const interruptedAt of [0, 8192]) {
         yield* fs.truncate(dbPath, interruptedAt);
+        // A start that is killed while it finishes the rewrite leaves the journal of its lock.
+        yield* fs.writeFile(`${dbPath}-journal`, new Uint8Array(512));
         const refused = yield* Effect.flip(refuseUnfinishedRewrite(dbPath));
         assert.equal(refused._tag, "UnfinishedRewriteError");
         yield* finishEarlierRewrite(dbPath);
