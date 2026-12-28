@@ -537,6 +537,7 @@ export const make = Effect.gen(function* () {
   const openWithHeadersOrTicket = Effect.fnUntraced(function* (
     reportProgress: ReportProgress,
     address: string,
+    networkChanged: Effect.Effect<void>,
     { withHeaders, withTicket }: RemoteEnvironmentAuthorization.HeadersOrTicket<PreparedConnection>,
   ) {
     const scope = yield* Scope.Scope;
@@ -570,7 +571,7 @@ export const make = Effect.gen(function* () {
       // The address may be another machine's now, so a token that has not arrived stays here. The
       // ticket path sends none after its request.
       Effect.raceFirst(
-        Deferred.await(networkChange).pipe(
+        networkChanged.pipe(
           Effect.andThen(Scope.close(socketScope, Exit.void)),
           Effect.as(Option.none()),
         ),
@@ -638,14 +639,24 @@ export const make = Effect.gen(function* () {
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing", target: route.target });
+        // From before the address is checked, so that a renewed token does not outlive the check.
+        const network = networkChange;
         // A failed route must not be blamed for time the next route's check spends.
         const socket = yield* resolver
           .prepare(routeEntry(entry, route))
           .pipe(Effect.tapError(() => reportProgress({ stage: "preparing" })));
         const address = routeHttpBaseUrl(route);
         const { prepared, session } =
-          "withHeaders" in socket && address !== null && !(yield* needsTicket(address))
-            ? yield* openWithHeadersOrTicket(reportProgress, address, socket)
+          "withHeaders" in socket &&
+          address !== null &&
+          !(yield* needsTicket(address)) &&
+          !Deferred.isDoneUnsafe(network)
+            ? yield* openWithHeadersOrTicket(
+                reportProgress,
+                address,
+                Deferred.await(network),
+                socket,
+              )
             : yield* open(reportProgress, yield* ConnectionResolver.withTicket(socket));
         // The server closes a socket when its session expires, unless the same key renewed it.
         if (prepared.httpAuthorization?._tag === "Dpop") {

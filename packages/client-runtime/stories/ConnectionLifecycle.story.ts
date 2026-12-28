@@ -291,11 +291,25 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       // The address may be another machine's now, and only the old one has shown who it is.
       Story.Network.wakeup("network-changed"),
       Connection.stepUntil(box, { step: "50 millis", maxSteps: 40, connected: true }),
-      Story.do("the next socket used a ticket", (state) => {
-        const [, ...later] = state.host(box).sockets;
-        expect(later.map((socket) => socket.headers)).toEqual([undefined]);
-      }),
       Connection.expectState(box, { phase: "connected" }),
+
+      // The same while an expired token is renewed, which can take longer than the check.
+      Connection.setEndpoint(box, { httpSilent: true }),
+      Story.Host.dropSockets(box, { code: 1012 }),
+      Story.advance("65 minutes"),
+      Connection.setEndpoint(box, { httpSilent: false, httpDelay: "400 millis" }),
+      Story.Network.setStatus("offline"),
+      Story.Network.setStatus("online"),
+      Story.Client.awaitPhase(box, "connecting"),
+      Story.advance("600 millis"),
+      Connection.expectTransport(box, { httpRequests: { pathname: "/oauth/token", count: 2 } }),
+      Story.Network.wakeup("network-changed"),
+      Connection.stepUntil(box, { step: "50 millis", maxSteps: 60, connected: true }),
+      Connection.expectState(box, { phase: "connected" }),
+      Story.do("every later socket used a ticket", (state) => {
+        const [, ...later] = state.host(box).sockets;
+        expect(later.map((socket) => socket.headers)).toEqual([undefined, undefined]);
+      }),
     );
   });
 
