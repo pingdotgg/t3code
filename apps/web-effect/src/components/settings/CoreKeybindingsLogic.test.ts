@@ -49,10 +49,13 @@ describe("keybinding rows match apps/web", () => {
     );
   });
 
-  it("finds disabled and never-bound shortcuts by their Unassigned label, as apps/web (#60924)", () => {
+  it("finds disabled and never-bound shortcuts by their Unassigned label, not their hidden default, as apps/web (#60924, #66820)", () => {
     const custom = buildKeybindingRows(
       compileResolvedKeybindingsConfig([
         { command: "commandPalette.toggle", key: "mod+k", when: "false" },
+        { command: "preview.zoomIn", key: "mod++", when: "false" },
+        // Not the default key, so this row still shows its shortcut and condition.
+        { command: "chat.newLocal", key: "mod+alt+y", when: "false" },
         { command: "chat.new", key: "mod+shift+o" },
       ]),
       "Linux x86_64",
@@ -62,6 +65,13 @@ describe("keybinding rows match apps/web", () => {
     assert.include(commands, "commandPalette.toggle");
     assert.isTrue(unassigned.some((row) => row.binding === null));
     assert.notInclude(commands, "chat.new");
+
+    const commandsFor = (query: string) =>
+      filterKeybindingRows(custom, query, undefined, "Linux x86_64").map((row) => row.command);
+    assert.deepStrictEqual(commandsFor("Ctrl+K"), []);
+    assert.deepStrictEqual(commandsFor("+"), []);
+    assert.deepStrictEqual(commandsFor("false"), ["chat.newLocal"]);
+    assert.deepStrictEqual(commandsFor("Command Palette: Toggle"), ["commandPalette.toggle"]);
   });
 
   it("finds shortcuts with no condition by their Always label, as apps/web (#61134)", () => {
