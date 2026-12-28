@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type { ProjectIconColor, ProjectIconOverride } from "@t3tools/contracts/project";
 import { msg, type Msg } from "gt-react";
 
@@ -148,8 +149,16 @@ const PROJECT_ICON_TINT_CLASSES = Object.fromEntries(
   PROJECT_ICON_COLORS.map(({ value, tintClassName }) => [value, tintClassName]),
 ) as Record<ProjectIconColor, string>;
 
-export function projectIconTintClassName(color: ProjectIconColor): string {
-  return PROJECT_ICON_TINT_CLASSES[color];
+export type IconTint = ProjectIconColor | `#${string}`;
+
+export function projectIconTintStyle(tint: IconTint | undefined) {
+  return tint?.startsWith("#") ? ({ "--group-tint": tint } as CSSProperties) : undefined;
+}
+
+export function projectIconTintClassName(color: IconTint): string {
+  return color.startsWith("#")
+    ? "before:bg-(--group-tint) before:opacity-8 dark:before:opacity-10"
+    : PROJECT_ICON_TINT_CLASSES[color as ProjectIconColor];
 }
 
 /** The color behind a group, or undefined for no icon or an emoji, which have no color. */

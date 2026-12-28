@@ -9697,10 +9697,6 @@
   "b4325276a4aec612": "Bilddateien suchen…",
   "9818db0d6372ba41": "Symboltyp",
   "f81f2c8c3965f135": "Symbolfarbe",
-  "da3bebd127e59f24": "Lucide-Symbole suchen",
-  "226f216d4807b637": "Eigenes Emoji",
-  "38961df1c9b91935": "Emoji einfügen",
-  "19fd1473d84aba97": "Projektsymbol auswählen",
   "9aea02b654162049": "Symbole",
   "78f6d1e1dbb5b986": "Emoji",
   "094ddd39c2536c8d": "Monogramm",
@@ -13208,8 +13204,6 @@
   "fa2be7d39b4fcad2": "Arbeit und Technik",
   "a20c235845dc6f7e": "Ideen und Status",
   "f98a3eced4876b0c": "Freizeit und Leben",
-  "99787fcc8906b220": "Emoji",
-  "9f218771174cc38d": "Monogramm",
   "d181b3bad4079daa": [["count", "plural", { "one": [["count"], " T3-Feedbackbericht verfasst"], "other": [["count"], " T3-Feedbackberichte verfasst"] }]],
   "e7c9da1231bedb7a": [["count", "plural", { "one": ["Versucht, ", ["count"], " T3-Feedbackbericht zu verfassen"], "other": ["Versucht, ", ["count"], " T3-Feedbackberichte zu verfassen"] }]],
   "99d5c1ebf7b55fa5": [
@@ -13602,5 +13596,10 @@
   "1cf144084d6e7b8d": "Wo ein Klick auf eine Datei im Chat sie öffnet.",
   "a948c2b775f1ab70": [["environment"], " in einer anderen App verwenden"],
   "1381f649a54865d2": "Name",
-  "aa0df4eab06f5182": "Buchstaben"
+  "aa0df4eab06f5182": "Buchstaben",
+  "2e838f17b907021e": ["Zurück im Posteingang · ", ["time"]],
+  "f871bbe3acab5bf4": "Gruppierung aufheben",
+  "79482e62532cbed7": "Emoji suchen oder einfügen",
+  "0245b0a747583c87": "Symbole suchen",
+  "d07d045e077545da": "Alle"
 }

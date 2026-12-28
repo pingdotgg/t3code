@@ -11,7 +11,8 @@ import {
 import { Button } from "./ui/button";
 import { Settings2Icon } from "lucide-react";
 import { Calendar } from "./ui/calendar";
-import { weekStartsOn } from "../timestampFormat";
+import { useClientSettings } from "../hooks/useSettings";
+import { formatDateTimeTimestamp, weekStartsOn } from "../timestampFormat";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useFormattingLocale } from "../i18n/I18nProvider";
 import { Popover, PopoverTrigger, PopoverPopup } from "./ui/popover";
@@ -57,7 +58,9 @@ export function CustomSnoozeDialog() {
   const [initial] = useState(() => new Date(Date.now() + 3_600_000));
   const nowMinute = useNowMinute();
   // Follows the clock so a dialog left open past midnight stops offering yesterday.
-  const today = startOfLocalDay(Date.parse(`${nowMinute}Z`));
+  const nowMs = Date.parse(`${nowMinute}Z`);
+  const today = startOfLocalDay(nowMs);
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [mode, setMode] = useState<CustomSnoozeInput["mode"]>("date");
   const [date, setDate] = useState(initial);
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -70,6 +73,7 @@ export function CustomSnoozeDialog() {
   const unparsedAmounts = useRef(new Set<string>());
   const input: CustomSnoozeInput =
     mode === "date" ? { mode, date: localSnoozeDate(date), time } : { mode, amount, unit };
+  const wake = resolveCustomSnooze(input, new Date(nowMs));
   return (
     <Dialog
       open
@@ -82,7 +86,9 @@ export function CustomSnoozeDialog() {
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
-            const unparsed = unparsedAmounts.current.has(amountInputRef.current?.value ?? "");
+            const unparsed =
+              mode === "duration" &&
+              unparsedAmounts.current.has(amountInputRef.current?.value ?? "");
             // Base UI redisplays the stored amount after blur, so drop it or a second submit reuses it.
             if (unparsed) setAmount("");
             const snoozedUntil = unparsed ? null : resolveCustomSnooze(input, new Date());
@@ -102,7 +108,11 @@ export function CustomSnoozeDialog() {
               <T>Custom snooze</T>
             </DialogTitle>
             <DialogDescription>
-              <T>Choose when snoozed threads return to your inbox.</T>
+              {wake ? (
+                gt`Back in your inbox · ${{ time: formatDateTimeTimestamp(wake, timestampFormat) }}`
+              ) : (
+                <T>Choose when snoozed threads return to your inbox.</T>
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -260,7 +270,7 @@ export function CustomSnoozeDialog() {
               <Settings2Icon />
               <T>Edit snooze options</T>
             </Button>
-            <Button type="button" variant="outline" onClick={() => finishCustomSnooze(null)}>
+            <Button type="button" variant="ghost" onClick={() => finishCustomSnooze(null)}>
               <T>Cancel</T>
             </Button>
             <Button type="submit">

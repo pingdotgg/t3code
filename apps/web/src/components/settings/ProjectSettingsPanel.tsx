@@ -25,6 +25,7 @@ import {
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { refreshProjectFaviconUrl } from "../../state/assets";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { saveIconShade, projectColorKey } from "../../iconColorStore";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { StartTruncatedPath } from "../StartTruncatedPath";
 import { Button } from "../ui/button";
@@ -331,11 +332,18 @@ function ProjectDetail({
   const [iconPickerOpen, setIconPickerOpen] = useComposerMenuState(!canEditGroup);
   const [isSavingFavicon, setIsSavingFavicon] = useState(false);
   const savingFaviconRef = useRef(false);
-  const setProjectIcon = async (input: Parameters<typeof updateAllMembers>[0]) => {
+  const setProjectIcon = async (input: Parameters<typeof updateAllMembers>[0], hex?: string) => {
     if (savingFaviconRef.current) return;
     savingFaviconRef.current = true;
     setIsSavingFavicon(true);
-    await updateAllMembers(input, gt`Failed to update project icon`);
+    const result = await updateAllMembers(input, gt`Failed to update project icon`);
+    if (result._tag === "Success") {
+      saveIconShade(
+        group.memberProjects.map(projectColorKey),
+        typeof input === "function" ? null : input.projectIcon,
+        hex,
+      );
+    }
     for (const member of group.memberProjects) {
       const update = typeof input === "function" ? input(member) : input;
       if (update.faviconPath === undefined || update.projectIcon) continue;
@@ -712,10 +720,13 @@ function ProjectDetail({
         <Suspense fallback={null}>
           <ProjectIconPickerDialog
             current={projectIcon}
+            colorKey={projectColorKey(group)}
             projectName={group.title}
             open
             onOpenChange={setIconPickerOpen}
-            onSelect={(icon) => void setProjectIcon({ faviconPath: null, projectIcon: icon })}
+            onSelect={(icon, hex) =>
+              void setProjectIcon({ faviconPath: null, projectIcon: icon }, hex)
+            }
           />
         </Suspense>
       ) : null}

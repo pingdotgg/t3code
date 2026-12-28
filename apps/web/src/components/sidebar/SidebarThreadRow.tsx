@@ -7,7 +7,11 @@ import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
-import { projectIconTintClassName } from "../../projectIconColors";
+import {
+  projectIconTintClassName,
+  projectIconTintStyle,
+  type IconTint,
+} from "../../projectIconColors";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
@@ -32,7 +36,6 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
-import type { ProjectIconColor } from "@t3tools/contracts/project";
 
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
@@ -901,7 +904,7 @@ type SidebarThreadRowProps = {
    */
   inGroup?: boolean | undefined;
   /** Outline and grouped card rows: the group's color, drawn behind the row. */
-  groupTint?: ProjectIconColor | undefined;
+  groupTint?: IconTint | undefined;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
@@ -1966,6 +1969,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               projectIconTintClassName(groupTint),
             ),
         )}
+        style={{ ...sortableRootProps.style, ...projectIconTintStyle(groupTint) }}
       >
         {outline && props.dragInGroup !== false ? (
           <GroupConnector
@@ -2219,7 +2223,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             projectIconTintClassName(props.groupTint),
           ),
       )}
-      style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
+      style={{
+        ...sortableRootProps.style,
+        ...projectIconTintStyle(props.groupTint),
+        containIntrinsicSize: `auto ${cardHeight}`,
+      }}
     >
       {props.inGroup && props.dragInGroup !== false ? (
         <GroupConnector

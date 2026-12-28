@@ -9456,10 +9456,6 @@
   "b4325276a4aec612": "Buscar archivos de imagen…",
   "9818db0d6372ba41": "Tipo de icono",
   "f81f2c8c3965f135": "Color del icono",
-  "da3bebd127e59f24": "Buscar iconos de Lucide",
-  "226f216d4807b637": "Emoji personalizado",
-  "38961df1c9b91935": "Pega un emoji",
-  "19fd1473d84aba97": "Elegir icono del proyecto",
   "9aea02b654162049": "Iconos",
   "78f6d1e1dbb5b986": "Emoji",
   "094ddd39c2536c8d": "Monograma",
@@ -12961,8 +12957,6 @@
   "fa2be7d39b4fcad2": "Trabajo y tecnología",
   "a20c235845dc6f7e": "Ideas y estado",
   "f98a3eced4876b0c": "Ocio y vida",
-  "99787fcc8906b220": "Emoji",
-  "9f218771174cc38d": "Monograma",
   "d181b3bad4079daa": [["count", "plural", { "one": ["Redactó ", ["count"], " informe de comentarios de T3"], "other": ["Redactó ", ["count"], " informes de comentarios de T3"] }]],
   "e7c9da1231bedb7a": [["count", "plural", { "one": ["Intentó redactar ", ["count"], " informe de comentarios de T3"], "other": ["Intentó redactar ", ["count"], " informes de comentarios de T3"] }]],
   "99d5c1ebf7b55fa5": [
@@ -13355,5 +13349,10 @@
   "1cf144084d6e7b8d": "Dónde se abre un archivo al hacer clic en él en el chat.",
   "a948c2b775f1ab70": ["Usar ", ["environment"], " en otra app"],
   "1381f649a54865d2": "Nombre",
-  "aa0df4eab06f5182": "Letras"
+  "aa0df4eab06f5182": "Letras",
+  "2e838f17b907021e": ["De vuelta en tu bandeja de entrada · ", ["time"]],
+  "f871bbe3acab5bf4": "Desagrupar",
+  "79482e62532cbed7": "Buscar o pegar un emoji",
+  "0245b0a747583c87": "Buscar iconos",
+  "d07d045e077545da": "Todos"
 }

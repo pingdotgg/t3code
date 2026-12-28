@@ -9417,10 +9417,6 @@
   "b4325276a4aec612": "Pesquisar arquivos de imagem…",
   "9818db0d6372ba41": "Tipo de ícone",
   "f81f2c8c3965f135": "Cor do ícone",
-  "da3bebd127e59f24": "Pesquisar ícones Lucide",
-  "226f216d4807b637": "Emoji personalizado",
-  "38961df1c9b91935": "Cole um emoji",
-  "19fd1473d84aba97": "Escolher ícone do projeto",
   "9aea02b654162049": "Ícones",
   "78f6d1e1dbb5b986": "Emoji",
   "094ddd39c2536c8d": "Monograma",
@@ -12922,8 +12918,6 @@
   "fa2be7d39b4fcad2": "Trabalho e tecnologia",
   "a20c235845dc6f7e": "Ideias e status",
   "f98a3eced4876b0c": "Lazer e vida",
-  "99787fcc8906b220": "Emoji",
-  "9f218771174cc38d": "Monograma",
   "d181b3bad4079daa": [["count", "plural", { "one": ["Escreveu ", ["count"], " relatório de feedback do T3"], "other": ["Escreveu ", ["count"], " relatórios de feedback do T3"] }]],
   "e7c9da1231bedb7a": [["count", "plural", { "one": ["Tentou escrever ", ["count"], " relatório de feedback do T3"], "other": ["Tentou escrever ", ["count"], " relatórios de feedback do T3"] }]],
   "99d5c1ebf7b55fa5": [["status", "select", { "completed": "Escreveu feedback do T3", "declined": "Recusou-se a escrever feedback do T3", "failed": "Falha ao escrever feedback do T3", "inProgress": "Escrevendo feedback do T3", "other": "Escrevendo feedback do T3", "stopped": "Parou de escrever feedback do T3" }]],
@@ -13314,5 +13308,10 @@
   "1cf144084d6e7b8d": "Onde um arquivo abre quando você clica nele no chat.",
   "a948c2b775f1ab70": ["Usar ", ["environment"], " em outro app"],
   "1381f649a54865d2": "Nome",
-  "aa0df4eab06f5182": "Letras"
+  "aa0df4eab06f5182": "Letras",
+  "2e838f17b907021e": ["De volta à caixa de entrada · ", ["time"]],
+  "f871bbe3acab5bf4": "Desagrupar",
+  "79482e62532cbed7": "Buscar ou colar emoji",
+  "0245b0a747583c87": "Buscar ícones",
+  "d07d045e077545da": "Todos"
 }

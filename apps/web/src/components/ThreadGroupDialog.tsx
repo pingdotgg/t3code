@@ -15,8 +15,8 @@ import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import { part, plural, T, useGT, useMessages } from "gt-react";
-import { LayersIcon } from "lucide-react";
-import { lazy, Suspense, useState, type FormEvent } from "react";
+import { MessageSquareIcon } from "lucide-react";
+import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 
 import { environmentCatalog } from "../connection/catalog";
@@ -26,27 +26,18 @@ import { environmentThreadShells, threadEnvironment, threadFamilies } from "../s
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { Button } from "./ui/button";
 import { DialogWindow } from "./DialogWindow";
-import {
-  Dialog,
-  DialogPopup,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "./ui/dialog";
-import {
-  CommandDialog,
-  CommandDialogPopup,
-  CommandFooter,
-  CommandFooterAction,
-} from "./ui/command";
-import { Input } from "./ui/input";
-import { ProjectIconGlyph } from "./ProjectFavicon";
+import { CommandDialog, CommandDialogPopup, CommandFooter } from "./ui/command";
+import { saveIconShade } from "../iconColorStore";
+import { textDirection } from "../textDirection";
 import { toastManager } from "./ui/toast";
-import { ThreadGroupPicker } from "./ThreadGroupPicker";
+import { GroupTile, ThreadGroupPicker } from "./ThreadGroupPicker";
 
 // The full Lucide set loads only when a group is edited.
-const GroupIconEditor = lazy(() => import("./ThreadGroupIconEditor"));
+const GroupIconEditor = lazy(() =>
+  import("./settings/ProjectIconPickerDialog").then((module) => ({
+    default: module.ProjectIconPickerDialog,
+  })),
+);
 
 type Thread = EnvironmentThreadShell;
 type Request =
@@ -136,7 +127,7 @@ const searchableGroupsAtom = Atom.make((get) =>
   searchableThreadGroups(get(environmentThreadShells.listedThreadGroupsAtom)),
 );
 const EMPTY_SEARCHABLE_GROUPS_ATOM = Atom.make<Atom.Type<typeof searchableGroupsAtom>>([]);
-const ZERO_MEMBER_COUNT_ATOM = Atom.make(0);
+const EMPTY_MEMBERS = Atom.make<readonly Thread[]>([]);
 
 const visibleThreadsAtom = Atom.make((get) =>
   filterVisibleThreadListThreads(get(environmentThreadShells.threadShellsAtom), {
@@ -144,9 +135,9 @@ const visibleThreadsAtom = Atom.make((get) =>
   }),
 );
 
-const visibleGroupMemberCountAtom = Atom.family((groupId: string) =>
-  Atom.make(
-    (get) => get(visibleThreadsAtom).filter((thread) => thread.group?.id === groupId).length,
+const affectedMembers = Atom.family((id: string) =>
+  Atom.make((get) =>
+    get(environmentThreadShells.threadShellsAtom).filter((t) => t.group?.id === id),
   ),
 );
 
@@ -202,24 +193,13 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
   const listedGroups = useAtomValue(
     request.kind === "add" ? searchableGroupsAtom : EMPTY_SEARCHABLE_GROUPS_ATOM,
   );
-  const memberCount = useAtomValue(
-    request.kind === "rename"
-      ? visibleGroupMemberCountAtom(request.group.id)
-      : ZERO_MEMBER_COUNT_ATOM,
+  const members = useAtomValue(
+    request.kind === "add" ? EMPTY_MEMBERS : affectedMembers(request.group.id),
   );
   const membersByGroup = useAtomValue(
     request.kind === "add" ? visibleGroupMembersAtom : EMPTY_GROUP_MEMBERS_ATOM,
   );
-  const [name, setName] = useState(request.kind === "rename" ? request.group.name : "");
-  // The heading may miss the icon when a filter hides the member that holds it.
-  const [icon, setIcon] = useState<ThreadGroup["icon"] | null>(() =>
-    request.kind === "rename"
-      ? (request.group.icon ??
-        readThreadShells().find(
-          (thread) => thread.group?.id === request.group.id && thread.group.icon,
-        )?.group?.icon)
-      : undefined,
-  );
+  const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   // A new group is in the list before the reply, but the dialog that makes it must not offer it.
   const [groups, setOfferedGroups] = useState(listedGroups);
@@ -231,7 +211,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
   const [created, setCreated] = useState<readonly ThreadGroup[]>([]);
   const retryGroups = useAtomValue(createdGroupsAtom(created));
   const setGroups = useSetThreadGroups();
-  const removing = request.kind === "dissolve";
+
   const groupName = threadGroupName(name);
   // Only groups created by this dialog can be retried outside the list of offered groups.
   const namedGroup =
@@ -239,7 +219,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     retryGroups.find((g) => g.name === groupName);
   const matchesSearch = threadGroupSearch(groupName ?? "");
 
-  const apply = async (target: ThreadGroup | null) => {
+  const apply = async (target: ThreadGroup | null, hex?: string) => {
     setBusy(true);
     // A rename or ungroup covers every member, including threads a filter or the archive hides.
     const targets =
@@ -267,6 +247,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     releaseCreated?.();
     release();
     if (failed.length === 0) {
+      if (request.kind !== "add") saveIconShade([request.group.id], target?.icon, hex);
       close();
       return;
     }
@@ -311,117 +292,88 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     );
   }
 
-  const submit = () => {
-    if (busy) return;
-    if (removing) return void apply(null);
-    if (groupName === null || icon === null) return;
-    void apply({ id: request.group.id, name: groupName, ...(icon ? { icon } : {}) });
-  };
-  const onSubmit = (event: FormEvent) => {
-    event.preventDefault();
-    submit();
-  };
+  const group = request.group;
+  const icon = group.icon ?? members.find((thread) => thread.group?.icon)?.group?.icon;
   const onOpenChange = (open: boolean) => {
     if (!open && !busy) close();
   };
-
-  if (removing) {
+  const count = members.length;
+  const memberLabel = gt`${plural({ count }, { one: part`${{ count }} thread`, other: part`${{ count }} threads` })}`;
+  if (request.kind === "rename")
     return (
-      <Dialog open onOpenChange={onOpenChange}>
-        <DialogPopup size="sm" showCloseButton={false}>
-          <form onSubmit={onSubmit}>
-            <DialogHeader>
-              <DialogTitle>
-                <T>Ungroup threads</T>
-              </DialogTitle>
-              <DialogDescription>
-                <T>Threads stay in their current lists.</T>
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button type="button" variant="outline" disabled={busy} onClick={close}>
-                <T>Cancel</T>
-              </Button>
-              <Button type="submit" disabled={busy}>
-                {gt`Ungroup threads`}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogPopup>
-      </Dialog>
+      <Suspense fallback={null}>
+        <GroupIconEditor
+          group
+          open
+          current={icon}
+          memberLabel={memberLabel}
+          projectName={group.name}
+          colorKey={group.id}
+          busy={busy}
+          onOpenChange={onOpenChange}
+          onSelect={(nextName, nextIcon, hex) =>
+            void apply(
+              { id: group.id, name: nextName, ...(nextIcon ? { icon: nextIcon } : {}) },
+              hex,
+            )
+          }
+        />
+      </Suspense>
     );
-  }
 
   return (
     <CommandDialog open onOpenChange={onOpenChange}>
       <CommandDialogPopup
-        aria-label={gt`Edit group`}
         className="max-w-md overflow-hidden"
+        aria-label={gt`Ungroup threads`}
         onBackdropPointerDown={() => onOpenChange(false)}
       >
-        <form className="flex min-h-0 flex-col" onSubmit={onSubmit}>
-          <div className="flex shrink-0 items-center gap-2 px-4 pt-3.5 pb-1 text-xs">
-            <span className="font-medium">
-              <T>Edit group</T>
-            </span>
-            {memberCount > 0 ? (
-              <span className="ms-auto text-muted-foreground">
-                {gt`${plural({ count: memberCount }, { one: part`${{ count: memberCount }} thread`, other: part`${{ count: memberCount }} threads` })}`}
-              </span>
-            ) : null}
-          </div>
-          <div className="flex shrink-0 items-center border-b border-foreground/5 ps-4 pe-1.5 py-1.5">
-            {icon ? (
-              <ProjectIconGlyph icon={icon} className="size-4" />
-            ) : (
-              <LayersIcon className="size-4 shrink-0 text-secondary-label" />
-            )}
-            <Input
-              unstyled
-              size="lg"
-              autoFocus
-              aria-label={gt`Name`}
-              placeholder={request.group.name}
-              value={name}
-              maxLength={80}
-              autoComplete="off"
-              aria-invalid={groupName === null}
-              onChange={(event) => setName(event.currentTarget.value)}
-            />
-          </div>
-          <div className="min-h-0 overflow-y-auto px-4 pt-3">
-            <Suspense fallback={<div className="h-68" />}>
-              <GroupIconEditor
-                fallbackName={request.group.name}
-                icon={icon}
-                onIconChange={setIcon}
-              />
-            </Suspense>
-          </div>
-          <CommandFooter>
-            {icon !== undefined ? (
-              <CommandFooterAction
-                type="button"
-                className="-ms-2"
-                onClick={() => setIcon(undefined)}
-              >
-                <T>Remove icon</T>
-              </CommandFooterAction>
-            ) : null}
-            <div className="ms-auto flex items-center gap-2">
-              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={close}>
-                <T>Cancel</T>
-              </Button>
-              <Button
-                type="submit"
-                size="sm"
-                disabled={busy || groupName === null || icon === null}
-              >
-                {gt`Save`}
-              </Button>
+        <div className="flex items-center justify-between gap-2 px-4 pt-3.5 text-xs">
+          <span className="font-medium">
+            <T>Ungroup threads</T>
+          </span>
+          <span className="text-muted-foreground">{memberLabel}</span>
+        </div>
+        <div className="flex items-center gap-3 px-4 py-3">
+          <GroupTile group={icon ? { ...group, icon } : group} />
+          <div className="min-w-0">
+            <div className="truncate text-sm font-medium" dir="auto">
+              {group.name}
             </div>
-          </CommandFooter>
-        </form>
+            <div className="text-xs text-muted-foreground">
+              <T>Threads stay in their current lists.</T>
+            </div>
+          </div>
+        </div>
+        {count > 0 ? (
+          <ul className="max-h-44 min-h-0 overflow-y-auto border-t border-border/60 px-4 py-2">
+            {members.map((thread) => (
+              <li
+                key={thread.environmentId + ":" + thread.id}
+                className="flex items-center gap-3 py-1.5 text-sm"
+              >
+                <span className="grid w-8 shrink-0 place-items-center text-muted-foreground">
+                  <MessageSquareIcon className="size-3.5" />
+                </span>
+                <span dir={textDirection(thread.title)} className="truncate">
+                  {thread.title}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <CommandFooter>
+          <div className="ms-auto flex items-center gap-2">
+            <Button size="sm" variant="ghost" disabled={busy} onClick={close}>
+              <T>Cancel</T>
+            </Button>
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => void apply(null)}
+            >{gt`Ungroup`}</Button>
+          </div>
+        </CommandFooter>
       </CommandDialogPopup>
     </CommandDialog>
   );

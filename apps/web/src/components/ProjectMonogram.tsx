@@ -7,10 +7,12 @@ const monogramSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme
 export function ProjectMonogram({
   text,
   color,
+  hex,
   className,
 }: {
   readonly text: string;
   readonly color: ProjectIconColor;
+  readonly hex?: string | undefined;
   readonly className?: string | undefined;
 }) {
   // Wrap the tile to avoid menu/button SVG margin trimming.
@@ -27,6 +29,7 @@ export function ProjectMonogram({
           projectIconColorClassName(color),
         )}
         style={{
+          color: hex,
           backgroundColor: "color-mix(in srgb, currentColor 14%, transparent)",
         }}
       >

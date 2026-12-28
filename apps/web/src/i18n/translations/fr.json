@@ -9507,10 +9507,6 @@
   "b4325276a4aec612": "Rechercher des fichiers image…",
   "9818db0d6372ba41": "Type d’icône",
   "f81f2c8c3965f135": "Couleur de l’icône",
-  "da3bebd127e59f24": "Rechercher des icônes Lucide",
-  "226f216d4807b637": "Emoji personnalisé",
-  "38961df1c9b91935": "Collez un emoji",
-  "19fd1473d84aba97": "Choisir l’icône du projet",
   "9aea02b654162049": "Icônes",
   "78f6d1e1dbb5b986": "Emoji",
   "094ddd39c2536c8d": "Monogramme",
@@ -13017,8 +13013,6 @@
   "fa2be7d39b4fcad2": "Travail et technologie",
   "a20c235845dc6f7e": "Idées et statut",
   "f98a3eced4876b0c": "Loisirs et vie",
-  "99787fcc8906b220": "Emoji",
-  "9f218771174cc38d": "Monogramme",
   "d181b3bad4079daa": [["count", "plural", { "one": [["count"], " rapport de retour T3 rédigé"], "other": [["count"], " rapports de retour T3 rédigés"] }]],
   "e7c9da1231bedb7a": [["count", "plural", { "one": ["Tentative de rédaction de ", ["count"], " rapport de retour T3"], "other": ["Tentative de rédaction de ", ["count"], " rapports de retour T3"] }]],
   "99d5c1ebf7b55fa5": [["status", "select", { "completed": "Retour T3 rédigé", "declined": "Refus de rédiger un retour T3", "failed": "Impossible de rédiger un retour T3", "inProgress": "Rédaction d’un retour T3", "other": "Rédaction d’un retour T3", "stopped": "Arrêt de la rédaction d’un retour T3" }]],
@@ -13409,5 +13403,10 @@
   "7fdd7dc2322ac708": "Utilisé en l’absence de fil actuel et de dernier choix.",
   "474db3fce8eb73f9": "Mises à jour",
   "1381f649a54865d2": "Nom",
-  "aa0df4eab06f5182": "Lettres"
+  "aa0df4eab06f5182": "Lettres",
+  "2e838f17b907021e": ["Retour dans votre boîte de réception · ", ["time"]],
+  "f871bbe3acab5bf4": "Dégrouper",
+  "79482e62532cbed7": "Rechercher ou coller un emoji",
+  "0245b0a747583c87": "Rechercher des icônes",
+  "d07d045e077545da": "Toutes"
 }

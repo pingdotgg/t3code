@@ -11,6 +11,12 @@ top right part of the newest one.
 Don't reword a line once it is published: it would show up as new again. Add missing ones as text.
 Updates that only keep up with T3 Code don't need an entry.
 
+## December 28, 2026: Project and group icons
+
+- Browse project and group icons by category and choose a custom color on this device
+- See which threads will leave a group before you ungroup them
+- Custom snooze shows when threads will return
+
 ## December 28, 2026: Usage opens on bars, and a new font
 
 ![The Usage page, with a bar for each day split between Claude Code and Codex](../../.github/readme/better-t3/usage-dark.webp)

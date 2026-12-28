@@ -9197,10 +9197,6 @@
   "b4325276a4aec612": "Sök bildfiler…",
   "9818db0d6372ba41": "Ikontyp",
   "f81f2c8c3965f135": "Ikonfärg",
-  "da3bebd127e59f24": "Sök Lucide-ikoner",
-  "226f216d4807b637": "Anpassad emoji",
-  "38961df1c9b91935": "Klistra in en emoji",
-  "19fd1473d84aba97": "Välj projektikon",
   "9aea02b654162049": "Ikoner",
   "78f6d1e1dbb5b986": "Emoji",
   "094ddd39c2536c8d": "Monogram",
@@ -12704,8 +12700,6 @@
   "fa2be7d39b4fcad2": "Arbete och teknik",
   "a20c235845dc6f7e": "Idéer och status",
   "f98a3eced4876b0c": "Fritid och liv",
-  "99787fcc8906b220": "Emoji",
-  "9f218771174cc38d": "Monogram",
   "d181b3bad4079daa": [["count", "plural", { "one": ["Skrev ", ["count"], " T3-feedbackrapport"], "other": ["Skrev ", ["count"], " T3-feedbackrapporter"] }]],
   "e7c9da1231bedb7a": [["count", "plural", { "one": ["Försökte skriva ", ["count"], " T3-feedbackrapport"], "other": ["Försökte skriva ", ["count"], " T3-feedbackrapporter"] }]],
   "99d5c1ebf7b55fa5": [["status", "select", { "completed": "Skrev T3-feedback", "declined": "Avböjde att skriva T3-feedback", "failed": "Kunde inte skriva T3-feedback", "inProgress": "Skriver T3-feedback", "other": "Skriver T3-feedback", "stopped": "Slutade skriva T3-feedback" }]],
@@ -13094,5 +13088,10 @@
   "1cf144084d6e7b8d": "Var en fil öppnas när du klickar på den i chatten.",
   "a948c2b775f1ab70": ["Använd ", ["environment"], " i en annan app"],
   "1381f649a54865d2": "Namn",
-  "aa0df4eab06f5182": "Bokstäver"
+  "aa0df4eab06f5182": "Bokstäver",
+  "2e838f17b907021e": ["Tillbaka i inkorgen · ", ["time"]],
+  "f871bbe3acab5bf4": "Dela upp gruppen",
+  "79482e62532cbed7": "Sök eller klistra in emoji",
+  "0245b0a747583c87": "Sök ikoner",
+  "d07d045e077545da": "Alla"
 }

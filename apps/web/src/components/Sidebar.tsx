@@ -106,6 +106,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { isElectron } from "../env";
+import { useIconColors, iconShade } from "../iconColorStore";
 import { groupIconColor } from "../projectIconColors";
 import {
   resolveShortcutCommand,
@@ -1158,6 +1159,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const groupTintEnabled = useClientSettings((settings) => settings.sidebarThreadGroupTint);
+  const shades = useIconColors((state) => (groupTintEnabled ? state.shades : undefined));
+  const groupTint = (group: ThreadGroup | undefined) =>
+    group && shades
+      ? (iconShade(shades, group.id, group.icon) ?? groupIconColor(group.icon))
+      : undefined;
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
@@ -4213,9 +4219,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : null
                           }
                           activeGroup={outline?.active}
-                          groupTint={
-                            groupTintEnabled ? groupIconColor(outline?.group.icon) : undefined
-                          }
+                          groupTint={groupTint(outline?.group)}
                           layout={groupedCard ? groupedCardLayout : rowLayout}
                           section={section}
                           navigationParent={
@@ -4326,7 +4330,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           <SidebarThreadGroup
                             key={outline.id}
                             outline={outline}
-                            tint={groupTintEnabled ? groupIconColor(outline.group.icon) : undefined}
+                            tint={groupTint(outline.group)}
                             canEdit={canOperateThreads(outline.members)}
                             canSettle={canOperateThreads(outline.members, true)}
                             canPin={
