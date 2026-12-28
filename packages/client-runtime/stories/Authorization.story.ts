@@ -679,8 +679,10 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           expect(tries.at(-1)![0]).toBeLessThan(12);
         }),
         ...both.map((box) => Auth.setRelay(box, { connectFault: null })),
+        ...both.map((box) => Auth.rememberCounts(box)),
         Story.advance("30 seconds"),
-        Auth.authorize(early, { mode: "dpop-http", expectDifferentTokenFrom: "current" }),
+        // Not checked with a request: this close to expiry, a request renews the token by itself.
+        ...both.map((box) => Auth.expectCounts(box, { tokenExchangesDelta: 1 })),
       );
     },
   );
