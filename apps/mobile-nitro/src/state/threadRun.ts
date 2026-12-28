@@ -84,6 +84,7 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  selectThreadModel,
   threadEnvironment,
 } from "./threads.ts";
 
@@ -482,6 +483,22 @@ export function endQueuedRunEdit(ref: ThreadRef) {
   if (edit === null) return;
   discardEditDraft(ref, edit.runId);
   queuedRunEdits.end(threadKey(ref));
+}
+
+/** The queued message being edited's own model; null without an edit or when it follows the thread. */
+export function useQueuedRunEditModel(ref: ThreadRef | null): ModelSelection | null {
+  const edit = useQueuedRunEdit(ref);
+  return edit === null || edit.followsThreadSelection ? null : edit.modelSelection;
+}
+
+/** Sets the model the composer shows: the edited queued message's own, else the thread's. */
+export function selectComposerModel(ref: ThreadRef, modelSelection: ModelSelection) {
+  const edit = queuedRunEdits.get(threadKey(ref));
+  if (edit === null || edit.followsThreadSelection) {
+    selectThreadModel(ref, modelSelection);
+  } else if (!isQueuedRunEditSaving(ref)) {
+    queuedRunEdits.update(threadKey(ref), (current) => ({ ...current, modelSelection }));
+  }
 }
 
 /** Drops one of the queued message's attachments from the edit; saving sends the rest. */
