@@ -4545,6 +4545,7 @@ export const make = Effect.gen(function* () {
       // Git refuses to move checked-out branches; advance reused checkouts from inside their worktree.
       const reuseExistingWorktree = Effect.fn("reuseExistingWorktree")(function* (
         worktreePath: string,
+        branch: string,
       ) {
         // Capture upstream before its forced fetch so rewritten heads remain distinguishable from local commits.
         const upstreamCommitBeforeFetch = yield* gitCore
@@ -4555,11 +4556,7 @@ export const make = Effect.gen(function* () {
           );
 
         // Name the branch found for this worktree; its checkout can switch to another branch meanwhile.
-        yield* configurePullRequestHeadUpstream(
-          worktreePath,
-          pullRequestWithRemoteInfo,
-          localPullRequestBranch,
-        );
+        yield* configurePullRequestHeadUpstream(worktreePath, pullRequestWithRemoteInfo, branch);
 
         // The pull request's own ref, because it is the only thing that certainly names its
         // head. The branch's upstream does not: configuring it is best-effort, so a branch cut
@@ -4588,7 +4585,7 @@ export const make = Effect.gen(function* () {
                   cause,
                 });
               }
-              const expectedBranchRef = `refs/heads/${localPullRequestBranch}`;
+              const expectedBranchRef = `refs/heads/${branch}`;
               const upstreamLine = (yield* gitCore.execute({
                 operation: "GitManager.preparePullRequestThread.upstreamRef",
                 cwd: worktreePath,
@@ -4625,7 +4622,7 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((target) =>
             gitCore.refreshCheckedOutBranch({
               cwd: worktreePath,
-              branch: localPullRequestBranch,
+              branch,
               targetCommit: target.commitSha,
               resetWhenHeadCommit: upstreamCommitBeforeFetch,
             }),
@@ -4635,7 +4632,7 @@ export const make = Effect.gen(function* () {
               "GitManager.preparePullRequestThread reused worktree refresh failed",
               {
                 worktreePath,
-                localBranch: localPullRequestBranch,
+                localBranch: branch,
                 cause: error,
               },
             ).pipe(Effect.as({ moved: false, onTarget: false })),
@@ -4649,7 +4646,7 @@ export const make = Effect.gen(function* () {
 
         return {
           pullRequest,
-          branch: localPullRequestBranch,
+          branch,
           worktreePath,
           isOnPullRequestHead: refreshed.onTarget,
         };
@@ -4657,6 +4654,7 @@ export const make = Effect.gen(function* () {
 
       const findLocalHeadBranch = Effect.fn("findLocalHeadBranch")(function* (cwd: string) {
         const lowerBranch = localPullRequestBranch.toLowerCase();
+        let sameRef = false;
         let caseVariant: VcsRef | null = null;
         let cursor: number | undefined;
         do {
@@ -4671,21 +4669,16 @@ export const make = Effect.gen(function* () {
           if (branch) {
             return branch;
           }
-          caseVariant ??= result.refs.find((ref) => ref.name.toLowerCase() === lowerBranch) ?? null;
+          sameRef ||= result.resolvedQuery === localPullRequestBranch;
+          // Both spellings are one ref, so materializing the head would overwrite this branch.
+          if (sameRef) {
+            caseVariant ??=
+              result.refs.find((ref) => ref.name.toLowerCase() === lowerBranch) ?? null;
+          }
           cursor = result.nextCursor ?? undefined;
         } while (cursor !== undefined);
 
-        if (caseVariant === null) return null;
-        // On a case-insensitive filesystem both spellings are one loose ref, so materializing
-        // the head would overwrite this branch.
-        const sameRef = yield* gitCore.execute({
-          operation: "GitManager.preparePullRequestThread.caseVariant",
-          cwd,
-          args: ["show-ref", "--verify", "--quiet", `refs/heads/${localPullRequestBranch}`],
-          allowNonZeroExit: true,
-          timeoutMs: 5_000,
-        });
-        return sameRef.exitCode === 0 ? caseVariant : null;
+        return caseVariant;
       });
 
       const settledHeadSha =
@@ -4850,7 +4843,10 @@ export const make = Effect.gen(function* () {
         existingBranchBeforeFetch?.worktreePath &&
         existingBranchBeforeFetchPath !== rootWorktreePath
       ) {
-        return yield* reuseExistingWorktree(existingBranchBeforeFetch.worktreePath);
+        return yield* reuseExistingWorktree(
+          existingBranchBeforeFetch.worktreePath,
+          existingBranchBeforeFetch.name,
+        );
       }
       if (existingBranchBeforeFetchPath === rootWorktreePath) {
         return yield* new GitManagerError({
@@ -4916,7 +4912,10 @@ export const make = Effect.gen(function* () {
         existingBranchAfterFetch?.worktreePath &&
         existingBranchAfterFetchPath !== rootWorktreePath
       ) {
-        return yield* reuseExistingWorktree(existingBranchAfterFetch.worktreePath);
+        return yield* reuseExistingWorktree(
+          existingBranchAfterFetch.worktreePath,
+          existingBranchAfterFetch.name,
+        );
       }
       if (existingBranchAfterFetchPath === rootWorktreePath) {
         return yield* new GitManagerError({

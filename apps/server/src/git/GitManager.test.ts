@@ -5656,6 +5656,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     { localBranch: "ahead", expectedHead: "local", isOnPullRequestHead: false },
     { localBranch: "ahead-other-case", expectedHead: "local", isOnPullRequestHead: false },
     { localBranch: "behind", expectedHead: "pull request", isOnPullRequestHead: true },
+    { localBranch: "reused-other-case", expectedHead: "pull request", isOnPullRequestHead: true },
     { localBranch: "rewritten", expectedHead: "pull request", isOnPullRequestHead: true },
     { localBranch: "rewritten-fetched", expectedHead: "pull request", isOnPullRequestHead: true },
     { localBranch: "wrong-ref", expectedHead: "pull request", isOnPullRequestHead: true },
@@ -5668,8 +5669,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     "moves an existing PR branch into a new worktree only when nothing is lost ($localBranch)",
     ({ localBranch, expectedHead, isOnPullRequestHead }) =>
       Effect.gen(function* () {
-        const localName =
-          localBranch === "ahead-other-case" ? "Feature/PR-Existing" : "feature/pr-existing";
+        const localName = localBranch.endsWith("other-case")
+          ? "Feature/PR-Existing"
+          : "feature/pr-existing";
         const repoDir = yield* makeTempDir("t3code-git-manager-");
         yield* initRepo(repoDir);
         const remoteDir = yield* createBareRemote();
@@ -5719,6 +5721,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         ])).stdout.split("\t")[0];
         yield* runGit(repoDir, ["checkout", "main"]);
 
+        if (localBranch === "reused-other-case") {
+          const reusedPath = NodePath.join(yield* makeTempDir("t3code-git-manager-"), "reused");
+          yield* runGit(repoDir, ["worktree", "add", reusedPath, localName]);
+        }
         if (localBranch === "wrong-ref") {
           yield* runGit(repoDir, ["push", "origin", "main:refs/pull/88/head"]);
         }
@@ -5731,7 +5737,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         };
         const { manager } = yield* makeManager({
           ...(localBranch === "checkout-race" ? { gitSpawnGate: gate } : {}),
-          ...(localBranch === "ahead-other-case"
+          ...(localBranch.endsWith("other-case")
             ? { gitBranchAlias: { alias: "feature/pr-existing", branch: localName } }
             : {}),
           providerScenario: {
@@ -5785,7 +5791,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(
           (yield* runGit(result.worktreePath as string, ["rev-parse", "HEAD"])).stdout.trim(),
         ).toBe(head);
-        expect(result).toMatchObject({ branch: "feature/pr-existing", isOnPullRequestHead });
+        expect(result).toMatchObject({
+          branch: localBranch === "reused-other-case" ? localName : "feature/pr-existing",
+          isOnPullRequestHead,
+        });
         if (localBranch === "deleted-worktree") {
           NodeFS.renameSync(`${unmountedPath}-away`, unmountedPath);
           expect((yield* runGit(unmountedPath, ["branch", "--show-current"])).stdout.trim()).toBe(

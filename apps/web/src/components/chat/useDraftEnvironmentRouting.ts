@@ -43,7 +43,10 @@ import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
 import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { vcsEnvironment } from "../../state/vcs";
 import { readInitialBranchRefs } from "../../state/queries";
-import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/state/vcs";
+import {
+  confirmsRefName,
+  resolveDefaultWorktreeBaseBranch,
+} from "@t3tools/client-runtime/state/vcs";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
 
@@ -222,7 +225,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           call,
         );
         if (matching._tag !== "Success") break;
-        if (matching.value.refs.some((ref) => ref.name === branch)) return branch;
+        if (confirmsRefName(matching.value, branch)) return branch;
         cursor = matching.value.nextCursor ?? undefined;
       } while (cursor !== undefined && !call.signal.aborted);
     }

@@ -364,34 +364,39 @@ describe("vcsActionState", () => {
 describe("readRefExists", () => {
   it.each([
     { listed: ["main", "release"], exists: true },
-    { listed: ["main"], exists: false },
+    { listed: ["main", "Release"], resolvedQuery: "release", exists: true },
+    { listed: ["main", "Release"], exists: false },
     { listed: [], exists: null },
-  ])("answers $exists for release when the machine lists $listed", async ({ listed, exists }) => {
-    const readRefs = {
-      label: "readRefs",
-      run: (_registry: AtomRegistry.AtomRegistry, { input }: { input: VcsListRefsInput }) => {
-        const refs = listed
-          .filter((name) => name.includes(input.query ?? ""))
-          .map((name) => ({
-            name,
-            current: name === "main",
-            isDefault: name === "main",
-            worktreePath: null,
-          }));
-        return Effect.succeed({
-          refs,
-          isRepo: true,
-          hasPrimaryRemote: false,
-          nextCursor: null,
-          totalCount: refs.length,
-        });
-      },
-    };
-    const registry = AtomRegistry.make();
-    expect(await readRefExists(registry, readRefs, { environmentId, cwd, name: "release" })).toBe(
-      exists,
-    );
-  });
+  ])(
+    "answers $exists for release when the machine lists $listed and resolves $resolvedQuery",
+    async ({ listed, resolvedQuery, exists }) => {
+      const readRefs = {
+        label: "readRefs",
+        run: (_registry: AtomRegistry.AtomRegistry, { input }: { input: VcsListRefsInput }) => {
+          const refs = listed
+            .filter((name) => name.includes(input.query ?? ""))
+            .map((name) => ({
+              name,
+              current: name === "main",
+              isDefault: name === "main",
+              worktreePath: null,
+            }));
+          return Effect.succeed({
+            refs,
+            isRepo: true,
+            hasPrimaryRemote: false,
+            nextCursor: null,
+            totalCount: refs.length,
+            ...(input.refresh ? { resolvedQuery } : {}),
+          });
+        },
+      };
+      const registry = AtomRegistry.make();
+      expect(await readRefExists(registry, readRefs, { environmentId, cwd, name: "release" })).toBe(
+        exists,
+      );
+    },
+  );
 });
 
 describe("resolveQuickAction", () => {

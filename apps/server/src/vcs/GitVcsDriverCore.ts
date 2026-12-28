@@ -10743,21 +10743,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     { capacity: REPOSITORY_PATHS_CACHE_CAPACITY, timeToLive: () => Duration.zero },
   );
 
+  // On a case-insensitive filesystem, show-ref --verify also succeeds for another spelling of a
+  // loose ref. That repeats a row only when a case variant is listed, so only then ask Git again.
   // Untraced: the listRefs span already covers it.
-  const unlistedBranchExists = Effect.fnUntraced(function* (
+  const isCaseAlias = Effect.fnUntraced(function* (
     cwd: string,
     name: string,
     snapshotNames: ReadonlySet<string>,
     currentBranch: string | null,
   ) {
-    if (!(yield* branchExists(cwd, name))) return false;
-    // On a case-insensitive filesystem, show-ref --verify also succeeds for another spelling of
-    // a loose ref. That repeats a row only when a case variant is listed, so only then ask again.
     const lowerName = name.toLowerCase();
-    const hasCaseVariant =
-      currentBranch?.toLowerCase() === lowerName ||
-      Array.from(snapshotNames).some((listed) => listed.toLowerCase() === lowerName);
-    if (!hasCaseVariant) return true;
+    const isVariant = (listed: string) =>
+      listed.length === name.length && listed.toLowerCase() === lowerName;
+    let hasVariant = currentBranch !== null && isVariant(currentBranch);
+    for (const listed of snapshotNames) {
+      if (hasVariant) break;
+      hasVariant = isVariant(listed);
+    }
+    if (!hasVariant) return false;
     const ref = `refs/heads/${name}`;
     const listed = yield* runGitStdoutWithOptions(
       "GitVcsDriver.listRefs.queriedBranch",
@@ -10765,7 +10768,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ["for-each-ref", "--count=1", "--format=%(refname)", "--", ref],
       { timeoutMs: 5_000 },
     );
-    return trimAsciiWhitespace(listed) === ref;
+    return trimAsciiWhitespace(listed) !== ref;
   });
 
   const listRefs: GitVcsDriver.GitVcsDriver["Service"]["listRefs"] = Effect.fn("listRefs")(
@@ -10828,19 +10831,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // A refresh coalesces into a snapshot that still misses a branch created outside T3 Code
       // without a checkout, so a refreshed query reads its exact name from Git.
       const queriedName = input.refresh === true ? input.query : undefined;
-      const unlistedQueriedBranch: ReadonlyArray<VcsRef> =
+      const unlistedQuery =
         queriedName !== undefined &&
         queriedName !== currentBranch &&
         !views.localNames.has(queriedName) &&
-        (yield* unlistedBranchExists(input.cwd, queriedName, views.localNames, currentBranch).pipe(
-          Effect.orElseSucceed(() => false),
+        (yield* branchExists(input.cwd, queriedName).pipe(Effect.orElseSucceed(() => false)))
+          ? queriedName
+          : undefined;
+      const resolvedQuery =
+        unlistedQuery !== undefined &&
+        (yield* isCaseAlias(input.cwd, unlistedQuery, views.localNames, currentBranch).pipe(
+          Effect.orElseSucceed(() => true),
         ))
+          ? unlistedQuery
+          : undefined;
+      const unlistedQueriedBranch: ReadonlyArray<VcsRef> =
+        unlistedQuery !== undefined && resolvedQuery === undefined
           ? [
               {
-                name: queriedName,
+                name: unlistedQuery,
                 current: false,
                 isRemote: false,
-                isDefault: queriedName === snapshot.defaultBranch,
+                isDefault: unlistedQuery === snapshot.defaultBranch,
                 worktreePath: null,
               },
             ]
@@ -10916,6 +10928,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         hasPrimaryRemote: snapshot.hasPrimaryRemote,
         nextCursor: refs.nextCursor,
         totalCount: refs.totalCount,
+        ...(resolvedQuery === undefined ? {} : { resolvedQuery }),
       };
     },
   );

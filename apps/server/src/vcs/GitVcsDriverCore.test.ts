@@ -2256,6 +2256,7 @@ it.effect("matches an ASCII query against accented and differently cased branche
       fullName.refs.map((ref) => ref.name),
       ["Feature/Cafe-menu"],
     );
+    assert.equal(fullName.resolvedQuery, query);
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 

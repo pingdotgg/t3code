@@ -23,6 +23,14 @@ export function mergeBranchRefPages(pages: ReadonlyArray<VcsListRefsResult>) {
   return [...refs.values()];
 }
 
+/** Whether a page of refs confirms this exact name, listed or resolved by Git in another case. */
+export function confirmsRefName(
+  page: Pick<VcsListRefsResult, "refs" | "resolvedQuery">,
+  name: string,
+): boolean {
+  return page.resolvedQuery === name || page.refs.some((ref) => ref.name === name);
+}
+
 /**
  * The base a New worktree thread gets without the user picking one. Only a listed ref qualifies:
  * during a clone the status names an unborn HEAD that no ref backs.

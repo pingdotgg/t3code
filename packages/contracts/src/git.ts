@@ -324,6 +324,8 @@ export const VcsListRefsResult = Schema.Struct({
   hasPrimaryRemote: Schema.Boolean,
   nextCursor: NonNegativeInt.pipe(Schema.NullOr),
   totalCount: NonNegativeInt,
+  /** The refreshed query, when it names a local branch that `refs` lists in another case. */
+  resolvedQuery: Schema.optional(GitRefName),
 });
 export type VcsListRefsResult = typeof VcsListRefsResult.Type;
 

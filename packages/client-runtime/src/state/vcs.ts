@@ -33,7 +33,7 @@ import {
   type EnvironmentRpcInput,
 } from "../rpc/client.ts";
 import { type AtomCommand, followStreamInEnvironment, runAtomCommand } from "./runtime.ts";
-import { resolveDefaultWorktreeBaseBranch } from "./vcsRef.ts";
+import { confirmsRefName, resolveDefaultWorktreeBaseBranch } from "./vcsRef.ts";
 import { vcsCommandConcurrency, vcsCommandScheduler } from "./vcsCommandScheduler.ts";
 import {
   invalidateCachedVcsRefs,
@@ -510,7 +510,7 @@ export { type VcsStatusError, type VcsStatusTarget } from "./vcsStatuses.ts";
 export * as VcsStatuses from "./vcsStatuses.ts";
 
 /**
- * Whether a ref with exactly this name exists in the checkout, for a base branch a draft carries
+ * Whether Git resolves this name to a ref in the checkout, for a base branch a draft carries
  * to another machine. Null when the machine could not answer, or has no branch to replace it with.
  */
 export async function readRefExists<E>(
@@ -543,7 +543,7 @@ export async function readRefExists<E>(
     );
     if (page._tag !== "Success") return null;
     if (!page.value.isRepo) return false;
-    if (page.value.refs.some((ref) => ref.name === target.name)) return true;
+    if (confirmsRefName(page.value, target.name)) return true;
     cursor = page.value.nextCursor ?? undefined;
   } while (cursor !== undefined);
   const { environmentId, cwd } = target;
