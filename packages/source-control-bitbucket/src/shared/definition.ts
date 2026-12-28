@@ -28,6 +28,9 @@ const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:src|pull-requests|commits)\/
 const CLOUD_PAGE_PATH =
   /^\/(?![^/]+\/workspace\/pull-requests\/?$)([^/]+\/[^/]+)\/(?:(?:src|pull-requests|commits|branch|branches|pipelines|deployments|jira|admin)(?:\/|$)|downloads\/?$)/u;
 
+const CLOUD_REPOSITORY_HOME_PATH =
+  /^\/(?!(?:account|dashboard|product|repo|site|socialauth)\/)([^/]+\/[^/]+)\/?$/u;
+
 const KIND = SourceControlProviderKind.make("bitbucket");
 
 // Bitbucket Cloud clones over SSH from these hosts but names every repository on `bitbucket.org`.
@@ -147,8 +150,15 @@ export const definition = defineSourceControl({
   parseCommitUrl: (url) =>
     isBitbucketHost(url.hostname) ? parseCommitPath(url, COMMIT_PATH) : null,
   repositoryUrlFromPage: (url) => {
-    const route = url.hostname === "bitbucket.org" ? CLOUD_PAGE_PATH : REPOSITORY_PAGE_PATH;
-    return isBitbucketHost(url.hostname) ? repositoryUrlFromPagePath(url, route) : null;
+    if (url.hostname === "bitbucket.org") {
+      return (
+        repositoryUrlFromPagePath(url, CLOUD_PAGE_PATH) ??
+        repositoryUrlFromPagePath(url, CLOUD_REPOSITORY_HOME_PATH)
+      );
+    }
+    return isBitbucketHost(url.hostname)
+      ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH)
+      : null;
   },
   changeRequestUrlFromReferenceAutolink: () => null,
   // No endpoint reopens a declined pull request, and nothing documented moves one in or out of
