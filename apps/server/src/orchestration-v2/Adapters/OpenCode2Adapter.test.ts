@@ -44,12 +44,14 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
@@ -5603,6 +5605,72 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         .pipe(Effect.timeoutOption("5 seconds"), TestClock.withLive);
       assert.isTrue(Option.isSome(terminal), "the turn is still retrying after the retry budget");
       assert.deepInclude(Option.getOrThrow(terminal), { status: "failed" });
+    }),
+  );
+
+  // regression: #67454
+  it.effect("does not count host sleep against the retry budget", () =>
+    Effect.gen(function* () {
+      const error = {
+        type: "provider.transport",
+        message: "Can't reach the provider.",
+      };
+      const tickMs = 30_000;
+      // One 60s slice elapsed before wake; 17 x 30s ticks stay under the 9m remaining budget.
+      const awakeTicks = Array.from(
+        { length: (PROVIDER_RETRY_BUDGET_MS - 60_000) / tickMs - 1 },
+        (_, index) => `awake ${index}`,
+      );
+      const gate = makeProviderReplayGate(["sleep", "after-sleep", ...awakeTicks]);
+      const testClock = yield* TestClock.testClockWith(Effect.succeed);
+      const awake = yield* Latch.make(true);
+      const hostClock: TestClock.TestClock = {
+        ...testClock,
+        sleep: (d) => testClock.sleep(d).pipe(Effect.andThen(awake.await)),
+      };
+      yield* Effect.gen(function* () {
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            retryEv(2, 5_000, error),
+            ev("server.heartbeat", {}, "sleep"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq({ [SESSION]: { type: "running" } }),
+            ...msgList([userMsg(PROMPT_ID, "hi")], { limit: "50" }),
+            ...openRequests(),
+            ev("server.heartbeat", {}, "after-sleep"),
+            ...awakeTicks.map((label) => ev("server.heartbeat", {}, label)),
+            ...interruptSeq(),
+            execInt(),
+          ],
+          { replayGate: gate },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+        yield* Effect.promise(() => gate.waitForReached("sleep"));
+        // Hold timers across a 12-minute jump to mimic macOS/Windows waking late.
+        yield* awake.close;
+        yield* TestClock.adjust("12 minutes");
+        gate.release("sleep");
+        yield* awake.open;
+        yield* Effect.promise(() => gate.waitForReached("after-sleep"));
+        assert.lengthOf(harness.terminals(), 0);
+        gate.release("after-sleep");
+        for (const label of awakeTicks) {
+          yield* Effect.promise(() => gate.waitForReached(label));
+          yield* TestClock.adjust(tickMs);
+          assert.lengthOf(harness.terminals(), 0);
+          gate.release(label);
+        }
+        yield* TestClock.adjust(tickMs);
+        const terminal = yield* turn
+          .awaitTerminal()
+          .pipe(Effect.timeoutOption("5 seconds"), TestClock.withLive);
+        assert.isTrue(Option.isSome(terminal), "the turn is still retrying after awake budget");
+        assert.deepInclude(Option.getOrThrow(terminal), { status: "failed" });
+      }).pipe(Effect.provideService(Clock.Clock, hostClock));
     }),
   );
 

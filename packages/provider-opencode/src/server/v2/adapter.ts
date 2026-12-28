@@ -797,6 +797,8 @@ const LOST_BACKGROUND =
 const INVENTORY_TIMEOUT = "5 seconds";
 const MCP_TOOL_RELOAD_SETTLE = "250 millis";
 const ACTIVE_CHECK_TIMEOUT = "5 seconds";
+const RETRY_WATCH_SLICE_MS = 60_000;
+const HOST_SLEEP_TOLERANCE_MS = 10_000;
 // Other failures may still have admitted the prompt.
 const CLEAR_PROMPT_REJECTIONS: ReadonlySet<string> = new Set([
   "InvalidRequestError",
@@ -1985,9 +1987,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const current = () =>
         state.active === turn && turn.retry?.startedAt === startedAt ? turn.retry : undefined;
       for (let retry = current(); retry !== undefined; retry = current()) {
-        const remaining = retry.deadline - DateTime.toEpochMillis(yield* DateTime.now);
+        const sliceStartedAt = DateTime.toEpochMillis(yield* DateTime.now);
+        const remaining = retry.deadline - sliceStartedAt;
         if (remaining > 0) {
-          yield* Effect.sleep(remaining);
+          const slice = Math.min(remaining, RETRY_WATCH_SLICE_MS);
+          yield* Effect.sleep(slice);
+          // Host sleep is not retry time: overdue timers on macOS/Windows and paused timers on
+          // Linux both overrun a short slice, so shift the deadline forward by the asleep gap.
+          const sleptMs = DateTime.toEpochMillis(yield* DateTime.now) - sliceStartedAt - slice;
+          if (sleptMs > HOST_SLEEP_TOLERANCE_MS) {
+            yield* lock.withPermit(
+              Effect.sync(() => {
+                const active = current();
+                if (active !== undefined) {
+                  turn.retry = { ...active, deadline: active.deadline + sleptMs };
+                }
+              }),
+            );
+          }
           continue;
         }
         yield* lock.withPermit(
