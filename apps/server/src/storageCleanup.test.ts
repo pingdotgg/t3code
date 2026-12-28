@@ -1307,11 +1307,11 @@ it.live("removes a subfolder project's worktree once its ignored repositories ho
       yield* expectKept();
       yield* fs.remove(`${vendored}/.git/MERGE_AUTOSTASH`);
 
-      // Reset away, the commit is left in the reflog, then only under a local tag.
+      // Reset away, the commit is left only in the reflog, then only under a local tag.
       yield* command(vendored, ["commit", "--allow-empty", "-m", "unpushed"]);
-      yield* command(vendored, ["tag", "local"]);
       yield* command(vendored, ["reset", "--hard", "origin/main"]);
       yield* expectKept();
+      yield* command(vendored, ["tag", "local", "HEAD@{1}"]);
       yield* command(vendored, ["reflog", "expire", "--expire=now", "--all"]);
       yield* expectKept();
       yield* command(vendored, ["tag", "-d", "local"]);

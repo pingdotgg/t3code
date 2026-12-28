@@ -1703,6 +1703,14 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
+  // Status cannot see into ignored repositories, so work added since the measurement shows only
+  // here. Bounded: provider startup waits on the lease this runs under.
+  const stillDisposable = (repositories: ReadonlyArray<string>) =>
+    Effect.forEach(repositories, holdsNoLocalWork, { concurrency: 4 }).pipe(
+      Effect.map((results) => results.every(Boolean)),
+      Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => Effect.succeed(false) }),
+    );
+
   const cleanupGit = Effect.fn("StorageCleanup.cleanupGit")(function* (
     args: ReadonlyArray<string>,
     cwd: string,
@@ -1973,12 +1981,13 @@ const make = Effect.gen(function* () {
         }
         const unshipped = yield* unshippedReason;
         if (unshipped !== null) return { keep: unshipped, force: false, bytes: null };
+        const disposable: string[] = [];
         const { bytes, reason: measureReason } = yield* measureWorktreeBounded(
           checkoutPath,
           true,
           phase === "teardown" ? nestedCheckouts : undefined,
           undefined,
-          source,
+          source && { ...source, disposable },
         );
         if (measureReason !== null) return { keep: measureReason, force: false, bytes };
         // Measuring takes time, and what follows deletes ignored files under these rules.
@@ -1995,8 +2004,11 @@ const make = Effect.gen(function* () {
           return { keep: submodules.reason, force: submodules.force, bytes };
         const force =
           submodules.force || (yield* nestedGitlinksOnly(checkoutPath, nestedCheckouts));
+        const late = force ? yield* localChangesReason(checkoutPath, rules, nestedCheckouts) : null;
         return {
-          keep: force ? yield* localChangesReason(checkoutPath, rules, nestedCheckouts) : null,
+          keep:
+            late ??
+            ((yield* stillDisposable(disposable)) ? null : "contains a nested Git repository"),
           force,
           allowUntracked: rules.worktreeKeepWhen === "tracked-changes",
           bytes,
@@ -2991,14 +3003,8 @@ const make = Effect.gen(function* () {
               const changes = yield* localChangesReason(worktreePath, settings);
               if (changes !== null) return keep(changes);
             }
-            // The status above cannot see into ignored repositories, which may have changed since.
-            const stillDisposable = yield* Effect.forEach(disposable, holdsNoLocalWork, {
-              concurrency: 4,
-            }).pipe(
-              Effect.map((results) => results.every(Boolean)),
-              Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => Effect.succeed(false) }),
-            );
-            if (!stillDisposable) return keep("contains a nested Git repository");
+            if (!(yield* stillDisposable(disposable)))
+              return keep("contains a nested Git repository");
             const repository = yield* worktreeRepository(worktreePath);
             const adminDir = yield* worktreeAdminDir(worktreePath);
             yield* removeLinkedWorktree({
