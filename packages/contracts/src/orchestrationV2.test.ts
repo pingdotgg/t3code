@@ -723,7 +723,7 @@ describe("withMessageSenderNote", () => {
     [
       { createdBy: "agent", creationSource: "mcp", workflowRun },
       "Hi",
-      '[T3 Code: the workflow "pr-review" on linked environment "e" sent this message. The user did not type it.]\n\nHi',
+      '[T3 Code: the workflow "pr-review" on linked environment "e" sent this message. The user did not type it. You are running on the machine it was sent to, not on that environment.]\n\nHi',
     ],
     [
       { createdBy: "system", creationSource: "server", workflowRun },
