@@ -153,6 +153,11 @@ On **Usage → Tokens** or **Cost**, web and desktop default to **Lines** for co
   <img src="./screenshots/ak-dark-progress-eta.png" width="85%" alt="AK Code live progress and ETA bar during an Android ROM Ninja build" />
 </p>
 
+Finished builds leave the composer automatically. In **Thread details → Build history**, select a run to inspect its lanes, duration and recorded peak memory. The service keeps up to 12 recent results per thread and 64 across the service. It does not retain console output in build history.
+
+![Active build](./screenshots/ak-dark-compact-progress.png)
+![Thread build history](./screenshots/ak-dark-build-history.png)
+
 - Open **System → Overview** to monitor active builds across threads in the selected environment. On Web and Desktop, the build count next to System performance opens the same list. Select the arrow on a build to jump to its thread.
 - Expand a thread’s progress summary to see each parallel lane’s stage, rate, ETA, and resource usage. Running lanes come first. The build uses the longest remaining time when all unfinished lanes have estimates, or an explicit ETA from the reporter. Queue time is excluded. Send `etaSeconds: null` for milestones that do not measure a rate. Sampled CPU is a share of the server’s total logical CPU capacity. OS threads include sleeping workers and can outnumber processors.
 - Workers can post a shared build `id` and `label` with distinct `laneId` and `laneLabel` values to update individual lanes. Sending `lanes` replaces the lane list. Include `resources` or a local `pid` for process tree sampling. Available metrics vary by platform.

@@ -24,6 +24,7 @@ import * as Option from "effect/Option";
 
 import { runtimeOriginForConfig } from "../serverRuntimeState.ts";
 import { ServerConfig } from "../config.ts";
+import { makeProgressHistory } from "./ProgressHistory.ts";
 import { makeProcessTreeSampler } from "./processTreeMetrics.ts";
 
 const MAX_TASKS = 64;
@@ -97,6 +98,7 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
   globalThis.crypto.getRandomValues(bytes);
   const token = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
   const tasks = new Map<string, InternalProgressTask>();
+  const history = yield* makeProgressHistory(config.stateDir);
 
   const prune = (nowMs: number) => {
     for (const [id, entry] of tasks) {
@@ -119,7 +121,14 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
     const nowMs = clock.currentTimeMillisUnsafe();
     const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
     prune(nowMs);
-    const existing = tasks.get(input.id);
+    const prior = tasks.get(input.id);
+    const fresh =
+      prior &&
+      (isComplete(prior.snapshot) || prior.snapshot.state === "error") &&
+      input.state !== "completed" &&
+      input.state !== "error" &&
+      (input.percent ?? 0) < 100;
+    const existing = fresh ? undefined : prior;
     const previous = existing?.snapshot;
     const build = existing?.build ?? { ewma: null, peak: 0 };
     const lanes = existing?.lanes ?? new Map<string, Tracker>();
@@ -242,7 +251,22 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
       lanes: nextLanes,
     };
     tasks.set(input.id, { snapshot, build, lanes, updatedAtMs: nowMs });
-    return summarizeBuild(snapshot, build, nowMs);
+    const result = summarizeBuild(snapshot, build, nowMs);
+    if (result.state === "completed" || (snapshot.state === "error" && !input.laneId)) {
+      const peak = (row: ProgressLaneSnapshot, tracker: Tracker) =>
+        tracker.peak
+          ? { ...row.resources, peakMemoryBytes: tracker.peak }
+          : (row.resources ?? null);
+      history.record({
+        ...result,
+        resources: peak(result, build),
+        lanes: result.lanes.map((lane) => ({
+          ...lane,
+          resources: peak(lane, lanes.get(lane.id)!),
+        })),
+      });
+    }
+    return result;
   };
 
   const environmentFor: ProgressReporterShape["environmentFor"] = ({ threadId, terminalId }) => ({
@@ -294,6 +318,7 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
   const listTasks = Effect.fn("ProgressReporter.listTasks")(function* (input: ProgressListInput) {
     const now = yield* Clock.currentTimeMillis;
     prune(now);
+    if (input.includeHistory && input.threadId) return { tasks: history.list(input.threadId) };
     const visible = () =>
       [...tasks.values()].filter(
         ({ snapshot }) =>

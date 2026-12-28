@@ -89,6 +89,7 @@ export const ProgressReportHttpInput = Schema.Struct({
 export type ProgressReportHttpInput = typeof ProgressReportHttpInput.Type;
 
 export const ProgressListInput = Schema.Struct({
+  includeHistory: Schema.optionalKey(Schema.Boolean),
   threadId: Schema.optionalKey(Schema.String),
 });
 export type ProgressListInput = typeof ProgressListInput.Type;

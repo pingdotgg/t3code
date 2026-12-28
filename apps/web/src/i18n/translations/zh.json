@@ -2712,6 +2712,7 @@
   "372fde79e43bc745": ["请使用 ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], " URL、检出命令、123 或 #123。"],
   "37305383d6d62f7a": "其他",
   "3731506899160dae": "工具调用",
+  "a1201aab2617bef9": "构建历史",
   "37332cedde655a07": "退出快捷键",
   "373403872e2cdd1e": [["date"], " 到期"],
   "37369a29116b293b": "返回子智能体列表",

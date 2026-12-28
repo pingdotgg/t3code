@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { ProgressReportHttpInput, ProgressTaskSnapshot } from "@t3tools/contracts/progress";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -15,7 +16,15 @@ const report = Schema.decodeEffect(ProgressReportHttpInput);
 const decodeTask = Schema.decodeEffect(ProgressTaskSnapshot);
 const testLayer = ProgressReporterService.layer.pipe(
   Layer.provide(NodeServices.layer),
-  Layer.provide(Layer.succeed(ServerConfig, { port: 13773 } as unknown as ServerConfig["Service"])),
+  Layer.provide(
+    Layer.effect(
+      ServerConfig,
+      Effect.gen(function* () {
+        const stateDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+        return { port: 13773, stateDir } as ServerConfig["Service"];
+      }),
+    ).pipe(Layer.provide(NodeServices.layer)),
+  ),
 );
 
 describe("ProgressReporterService", () => {
@@ -284,4 +293,25 @@ it.effect(
       assert.strictEqual(restartedLane.percent, 18);
       assert.strictEqual(restartedLane.etaSeconds, 85);
     }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("keeps repeat builds in their own thread after the live strip expires", () =>
+  Effect.gen(function* () {
+    const svc = yield* ProgressReporterService.ProgressReporterService;
+    const base = { threadId: "thread", id: "release", label: "AK Code" };
+    for (const lane of ["Android", "Linux"]) {
+      yield* svc.reportHttp({ ...base, lanes: [{ id: lane, label: lane, percent: 1 }] });
+      yield* TestClock.adjust("10 seconds");
+      yield* svc.reportHttp({ ...base, laneId: lane, percent: 100 });
+      yield* svc.reportHttp({ ...base, state: "completed" });
+    }
+    yield* TestClock.adjust("61 seconds");
+    assert.isEmpty((yield* svc.listTasks({ threadId: "thread" })).tasks);
+    assert.isEmpty((yield* svc.listTasks({ threadId: "other", includeHistory: true })).tasks);
+    const list = yield* svc.listTasks({ threadId: "thread", includeHistory: true });
+    assert.deepEqual(
+      list.tasks.map((t) => t.lanes[0]?.label),
+      ["Linux", "Android"],
+    );
+  }).pipe(Effect.provide(testLayer)),
 );

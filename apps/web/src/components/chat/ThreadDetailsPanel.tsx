@@ -15,6 +15,7 @@ import ProjectScriptsControl, { type ProjectScriptActionResult } from "../Projec
 import { T } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
+import { ThreadBuildHistory } from "./ThreadBuildHistory";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
@@ -338,6 +339,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 showLineage={visible.lineage}
                 showSideChats={visible.sideChats}
               />
+            ) : null,
+          buildHistory:
+            visible.buildHistory && props.isServerThread && !props.draftId ? (
+              <ThreadBuildHistory key={props.threadId} {...activeThreadRef} />
             ) : null,
           tasks:
             visible.tasks && props.taskList ? (

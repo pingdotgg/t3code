@@ -40,6 +40,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
+import { ThreadBuildHistory } from "../threads/ThreadBuildHistory";
 import { ThreadProgressCard } from "../threads/ThreadProgressCard";
 import { EnvironmentDoctor } from "./EnvironmentDoctor";
 import { ListeningPorts } from "./ListeningPorts";
@@ -219,6 +220,7 @@ export function ThreadDetailsSheet({
           </View>
         </ListSection>
       ) : null}
+      <ThreadBuildHistory environmentId={environmentId} threadId={route.params.threadId} />
       <HostResources environmentId={environmentId} />
       <ListSection>
         <ListRow

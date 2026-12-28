@@ -1713,6 +1713,7 @@
   "37266f9174b14d46": "View",
   "3731005840e1f431": "Stop agent",
   "3731506899160dae": "Tool call",
+  "a1201aab2617bef9": "Build history",
   "3736b4f57bef5d72": "Turn on",
   "373a91e6afc23b7b": ["Some settings are managed by ", { "i": 1, "v": "v" }, " and cannot be changed here."],
   "3751256d2cd6d469": "Copy full path",

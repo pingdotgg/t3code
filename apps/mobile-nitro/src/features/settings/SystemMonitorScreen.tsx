@@ -40,6 +40,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { ThreadBuildHistory } from "../thread/ThreadBuildHistory.tsx";
 import { ThreadProgressCard } from "../thread/ThreadProgressCard.tsx";
 import { EnvironmentDoctor } from "./EnvironmentDoctor.tsx";
 import { ListeningPorts } from "./ListeningPorts.tsx";
@@ -194,6 +195,7 @@ export function ThreadDetailsScreen() {
             />
           </GroupedSection>
         ) : null}
+        <ThreadBuildHistory environmentId={environmentId} threadId={threadRef.threadId} />
         <HostResources environmentId={environmentId} />
         <GroupedSection>
           <GroupedRow

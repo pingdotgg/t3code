@@ -120,6 +120,13 @@ On **Usage → Tokens** or **Cost**, web and desktop default to **Lines** for co
   </tr>
 </table>
 
+### Build history
+
+Follow current work above the composer. Open **Thread details → Build history** to review completed runs and expand their lanes.
+
+<img src="./docs/screenshots/ak-dark-compact-progress.png" alt="Compact progress showing two active Android builds" />
+<img src="./docs/screenshots/ak-dark-build-history.png" alt="A completed build with its lane results in thread details" />
+
 ### `/swarm`, AK Code Infinity, Bubble Storage Graph & Recent Issues Focus
 
 <table>

@@ -69,14 +69,24 @@ export function progressRow(row: ProgressLaneSnapshot, m: M) {
   };
 }
 
+export function formatProgressDuration(row: ProgressLaneSnapshot) {
+  const seconds = (Date.parse(row.updatedAt) - Date.parse(row.startedAt)) / 1000;
+  return Number.isFinite(seconds) && seconds >= 0
+    ? seconds < 1
+      ? "<1s"
+      : formatProgressEta(seconds)
+    : "";
+}
+
 function lanePriority(row: ProgressLaneSnapshot) {
   return row.state === "completed" ? 2 : row.state === "paused" ? 1 : 0;
 }
 
 export function progressOverview(tasks: readonly ProgressTaskSnapshot[], m: M, threadId?: string) {
   const visible = tasks
-    .filter((task) =>
-      threadId ? !task.threadId || task.threadId === threadId : task.state !== "completed",
+    .filter(
+      (task) =>
+        task.state !== "completed" && (!threadId || !task.threadId || task.threadId === threadId),
     )
     .map((task) =>
       task.lanes.length < 2

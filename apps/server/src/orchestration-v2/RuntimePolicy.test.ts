@@ -13,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
@@ -165,10 +166,17 @@ const layerWithPolicy = (
       ProgressReporterService.layer.pipe(
         Layer.provide(NodeServices.layer),
         Layer.provide(
-          Layer.succeed(ServerConfig.ServerConfig, {
-            host: "100.64.0.9",
-            port: 3773,
-          } as ServerConfig.ServerConfig["Service"]),
+          Layer.effect(
+            ServerConfig.ServerConfig,
+            Effect.gen(function* () {
+              const stateDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+              return {
+                stateDir,
+                host: "100.64.0.9",
+                port: 3773,
+              } as ServerConfig.ServerConfig["Service"];
+            }),
+          ).pipe(Layer.provide(NodeServices.layer)),
         ),
       ),
     ),
