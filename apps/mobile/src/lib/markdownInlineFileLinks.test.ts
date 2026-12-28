@@ -107,6 +107,11 @@ describe("inline code that names a file", () => {
       "**[/tmp/a.ts](</tmp/a.ts>)**",
     ],
     [
+      "summary file link preserves underscores",
+      "<details>\n<summary> /tmp/foo_bar.md </summary>\n\nText\n</details>",
+      "**[/tmp/foo_bar.md](</tmp/foo_bar.md>)**",
+    ],
+    [
       "summary file link inside stripped nested HTML",
       "<details><summary><span> /tmp/a.ts </span></summary>Text</details>",
       "**[/tmp/a.ts](</tmp/a.ts>)**",

@@ -621,9 +621,10 @@ export function fileLinkChecks(markdown: string, fileLink: RegExp): FileLinkChec
   }
   // The host's drive path capability is in which inline code pattern the caller chose.
   const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
+  // `markdownWithHtml` wraps summary titles in `**`; keep underscores and tildes in paths intact.
   const prose =
     absoluteFilePathMatches(markdown, drivePaths, true).length > 0 ||
-    absoluteFilePathMatches(markdown.replace(/[*_~]+/g, " "), drivePaths).length > 0;
+    absoluteFilePathMatches(markdown.replace(/\*{2,}/g, " "), drivePaths).length > 0;
   return { inlineCode, prose };
 }
 
