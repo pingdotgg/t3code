@@ -329,8 +329,11 @@ export function buildSidebarProjectPickerEntries(input: {
 
     return [{ group, targetProject, isPreferred }];
   });
-  // The current project leads, even ahead of pinned projects.
-  const preferred = entries.find((entry) => entry.isPreferred);
+  // Pinned projects keep their saved order, so their picker shortcuts do not move with the
+  // current thread. Within the unpinned projects, the current one still leads.
+  const pinned = entries.filter((entry) => entry.group.pinned);
+  const unpinned = entries.filter((entry) => !entry.group.pinned);
+  const preferred = unpinned.find((entry) => entry.isPreferred);
   if (!preferred) return entries;
-  return [preferred, ...entries.filter((entry) => entry !== preferred)];
+  return [...pinned, preferred, ...unpinned.filter((entry) => entry !== preferred)];
 }
