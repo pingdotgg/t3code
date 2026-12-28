@@ -121,6 +121,7 @@ interface StartingBrowserRecordingLifecycle {
   readonly phase: "starting";
   stopRequested: boolean;
   grantStarted: boolean;
+  readonly cancelledBeforeGrantSignal: Promise<void>;
   readonly stopRequestedSignal: Promise<void>;
   readonly requestStop: () => void;
 }
@@ -174,7 +175,11 @@ const activeRecordings = new Map<string, ActiveRecording>();
 let displayMediaGrantTail = Promise.resolve();
 
 const makeStartingBrowserRecordingLifecycle = (): StartingBrowserRecordingLifecycle => {
+  let signalCancellationBeforeGrant!: () => void;
   let signalCancellation!: () => void;
+  const cancelledBeforeGrantSignal = new Promise<void>((resolve) => {
+    signalCancellationBeforeGrant = resolve;
+  });
   const stopRequestedSignal = new Promise<void>((resolve) => {
     signalCancellation = resolve;
   });
@@ -182,10 +187,12 @@ const makeStartingBrowserRecordingLifecycle = (): StartingBrowserRecordingLifecy
     phase: "starting",
     stopRequested: false,
     grantStarted: false,
+    cancelledBeforeGrantSignal,
     stopRequestedSignal,
     requestStop: () => {
       lifecycle.stopRequested = true;
       signalCancellation();
+      if (!lifecycle.grantStarted) signalCancellationBeforeGrant();
     },
   };
   return lifecycle;
@@ -605,14 +612,19 @@ export async function startBrowserRecording(
         throw cause;
       }
       try {
-        recording.stream = await Promise.race([
-          captureTabMediaStreamWithTimeout(tabId, capture.capturePromise),
+        let captureAccepted = false;
+        const stream = await Promise.race([
+          captureTabMediaStreamWithTimeout(tabId, capture.capturePromise).then((stream) => {
+            captureAccepted = true;
+            return stream;
+          }),
           startingLifecycle.stopRequestedSignal.then(() => {
-            capture.cancel();
+            if (!captureAccepted) capture.cancel();
             throw new BrowserRecordingStartCancelledError({ tabId });
           }),
         ]);
-        return recording.stream;
+        recording.stream = stream;
+        return stream;
       } catch (cause) {
         const cleanupCause = await cleanupFailedRecordingStart(bridge, recording);
         if (startingLifecycle.stopRequested) {
@@ -633,7 +645,12 @@ export async function startBrowserRecording(
         });
       }
     });
-    const stream = await grant;
+    const stream = await Promise.race([
+      grant,
+      startingLifecycle.cancelledBeforeGrantSignal.then(() => {
+        throw new BrowserRecordingStartCancelledError({ tabId });
+      }),
+    ]);
     throwIfStartupCancelled();
 
     let recorder: MediaRecorder;

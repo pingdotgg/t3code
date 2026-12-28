@@ -339,6 +339,18 @@ describe("browser recording", () => {
     expect(startScreencast).toHaveBeenCalledOnce();
     expect(readActiveBrowserRecordingTabIds()).toEqual(new Set(["grant-holder-tab"]));
 
+    let queuedStartSettled = false;
+    void queuedStarting.then(
+      () => {
+        queuedStartSettled = true;
+      },
+      () => {
+        queuedStartSettled = true;
+      },
+    );
+    await vi.waitFor(() => expect(queuedStartSettled).toBe(true), { timeout: 100 });
+    expect(startScreencast).toHaveBeenCalledOnce();
+
     startGrant.resolve();
     await expect(firstStarting).resolves.toEqual(expect.any(String));
     await expect(queuedStarting).rejects.toSatisfy(isBrowserRecordingStartCancelledError);
@@ -372,6 +384,7 @@ describe("browser recording", () => {
     await Promise.resolve();
     expect(stopSettled).toBe(false);
     expect(stopScreencast).not.toHaveBeenCalled();
+    expect(trackStop).not.toHaveBeenCalled();
 
     compositor.resolve({
       stream: capturedStream,
