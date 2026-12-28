@@ -30,7 +30,7 @@ SELECT id, resolved_at,
     WHEN unixepoch('2026-09-25 00:19') * 1000 THEN
       'Turning on T3 Connect often failed because of a bug in how we talked to our database. This is fixed.'
     ELSE
-      'Linking new machines and reconnecting ones that had been offline often failed because Cloudflare, which T3 Connect runs on, limited our requests. Cloudflare raised the limit, and we now send fewer requests.'
+      'Linking new machines and reconnecting ones that had been offline often failed because we sent our tunnel provider more requests than our limit allowed. We now send far fewer, and our limit is higher.'
   END,
   'backfill'
 FROM incidents
