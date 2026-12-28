@@ -52,6 +52,23 @@ const failureOf = (result: ReturnType<typeof plan>) => {
 };
 
 describe("planProjectCommand", () => {
+  it("rejects a second script that runs on worktree creation", () => {
+    const scripts = ["install", "skills"].map((id) => ({
+      id,
+      name: id,
+      command: `echo ${id}`,
+      icon: "configure" as const,
+      runOnWorktreeCreate: true,
+      async: false,
+    }));
+    const input = { commandId: CommandId.make("cmd-setup-scripts"), projectId, scripts };
+
+    failureOf(
+      plan({ ...input, type: "project.create", title: "Scripts", workspaceRoot: "/tmp/scripts" }),
+    );
+    failureOf(plan({ ...input, type: "project.meta.update" }, { project: row() }));
+  });
+
   it("keeps the first pin and archive time, and clears both on undo", () => {
     const earlier = "2025-12-01T00:00:00.000Z";
     const update = (project: ProjectRow, change: { pinned?: boolean; archived?: boolean }) =>
