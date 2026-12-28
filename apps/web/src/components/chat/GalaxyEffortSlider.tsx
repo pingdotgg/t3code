@@ -129,92 +129,85 @@ export function GalaxyEffortSlider({
 
   return (
     <div data-gx="" data-mode={appearance} data-lv={level} ref={hostRef}>
-      <div data-gx-head="">
+      <div data-gx-row="">
         <span data-gx-t="">
           <GalaxyStarIcon />
-          <span>{ariaLabel}</span>
+          <span>{gt`Reasoning effort`}</span>
         </span>
-        <b data-gx-v="">
-          {displayValue}
-          {choice?.isDefault ? (
-            <span className="ms-1 font-normal text-muted-foreground/70 text-2xs">
-              {gt({ context: "marks the default option" })`Default`}
-            </span>
-          ) : null}
-        </b>
-      </div>
-      <div
-        data-gx-stage=""
-        role="radiogroup"
-        aria-label={ariaLabel}
-        data-disabled={disabled ? "true" : undefined}
-        data-galaxy-effort-slider
-        onPointerEnter={() => {
-          if (!disabled) engineRef.current?.wake();
-        }}
-        onPointerDown={(event) => {
-          if (disabled || event.button !== 0) return;
-          engineRef.current?.wake();
-          event.currentTarget.setPointerCapture(event.pointerId);
-          movePointer(event);
-        }}
-        onPointerMove={(event) => {
-          if (disabled) return;
-          engineRef.current?.wake();
-          if (event.currentTarget.hasPointerCapture(event.pointerId)) movePointer(event);
-        }}
-      >
-        <div data-gx-ch="" aria-hidden="true">
-          <i data-gx-nb="1" data-an="aur" />
-          <i data-gx-nb="2" data-an="aur" />
-          {[1, 2, 3, 4, 5].map((layer) => (
-            <i key={layer} data-gx-sf={layer} data-an="star" />
-          ))}
-          <div data-gx-auw="">
-            <i data-gx-aur="1" data-an="aur" />
-            <i data-gx-aur="2" data-an="aur" />
+        <div
+          data-gx-stage=""
+          role="radiogroup"
+          aria-label={ariaLabel}
+          data-disabled={disabled ? "true" : undefined}
+          data-galaxy-effort-slider
+          onPointerEnter={() => {
+            if (!disabled) engineRef.current?.wake();
+          }}
+          onPointerDown={(event) => {
+            if (disabled || event.button !== 0) return;
+            engineRef.current?.wake();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            movePointer(event);
+          }}
+          onPointerMove={(event) => {
+            if (disabled) return;
+            engineRef.current?.wake();
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) movePointer(event);
+          }}
+        >
+          <div data-gx-ch="" aria-hidden="true">
+            <i data-gx-nb="1" data-an="aur" />
+            <i data-gx-nb="2" data-an="aur" />
+            {[1, 2, 3, 4, 5].map((layer) => (
+              <i key={layer} data-gx-sf={layer} data-an="star" />
+            ))}
+            <div data-gx-auw="">
+              <i data-gx-aur="1" data-an="aur" />
+              <i data-gx-aur="2" data-an="aur" />
+            </div>
+            <div data-gx-rimw="">
+              <i data-gx-rim="" data-an="rim" />
+            </div>
           </div>
-          <div data-gx-rimw="">
-            <i data-gx-rim="" data-an="rim" />
+          <canvas aria-hidden="true" />
+          <div data-gx-stops="">
+            {options.map((option, optionIndex) => {
+              const stop = stops[optionIndex] ?? 0;
+              const selected = option.id === value;
+              const tabStop = shown ? selected : optionIndex === 0;
+              const ratio =
+                options.length > 5 ? optionIndex / Math.max(1, options.length - 1) : stop / 4;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={disabled}
+                  tabIndex={disabled ? -1 : tabStop ? 0 : -1}
+                  data-effort-row
+                  data-effort-level={option.label}
+                  data-gx-stop=""
+                  style={{ left: `calc(22.2px + (100% - 44.4px) * ${ratio})` }}
+                  onClick={() => {
+                    if (disabled) return;
+                    engineRef.current?.wake();
+                    select(optionIndex);
+                  }}
+                  onKeyDown={(event) => handleStopKeyDown(event, optionIndex)}
+                >
+                  <span className="sr-only">
+                    {option.label}
+                    {option.isDefault
+                      ? ` (${gt({ context: "marks the default option" })`Default`})`
+                      : ""}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
-        <canvas aria-hidden="true" />
-        <div data-gx-stops="">
-          {options.map((option, optionIndex) => {
-            const stop = stops[optionIndex] ?? 0;
-            const selected = option.id === value;
-            const tabStop = shown ? selected : optionIndex === 0;
-            const ratio =
-              options.length > 5 ? optionIndex / Math.max(1, options.length - 1) : stop / 4;
-            return (
-              <button
-                key={option.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                disabled={disabled}
-                tabIndex={disabled ? -1 : tabStop ? 0 : -1}
-                data-effort-row
-                data-effort-level={option.label}
-                data-gx-stop=""
-                style={{ left: `calc(22.2px + (100% - 44.4px) * ${ratio})` }}
-                onClick={() => {
-                  if (disabled) return;
-                  engineRef.current?.wake();
-                  select(optionIndex);
-                }}
-                onKeyDown={(event) => handleStopKeyDown(event, optionIndex)}
-              >
-                <span className="sr-only">
-                  {option.label}
-                  {option.isDefault
-                    ? ` (${gt({ context: "marks the default option" })`Default`})`
-                    : ""}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        <b data-gx-v="">{displayValue}</b>
       </div>
       {choice?.description ? (
         <div data-gx-desc="" className="line-clamp-2">

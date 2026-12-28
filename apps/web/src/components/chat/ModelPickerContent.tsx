@@ -978,8 +978,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <div
         ref={pickerContentRef}
         className={cn(
-          "relative flex w-screen max-w-90 flex-row overflow-hidden",
-          props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
+          "relative flex overflow-hidden",
+          props.docked
+            ? "min-h-0 w-full flex-1 flex-col bg-muted/40"
+            : "max-h-86.5 w-screen max-w-90 flex-row",
         )}
         // Docked, the popup sets the height; a minimum here would overflow short windows.
         style={
@@ -993,7 +995,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         }
         data-model-picker-content="true"
       >
-        {showSidebar && (
+        {showSidebar && !props.docked && (
           <ModelPickerSidebar
             selectedInstanceId={selectedInstanceId}
             onSelectInstance={handleSelectInstance}
@@ -1063,7 +1065,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           <div
             className={cn(
               "flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40",
-              showSidebar && "border-l border-border/70",
+              showSidebar && !props.docked && "border-l border-border/70",
             )}
           >
             <ComboboxSearchInput
@@ -1157,6 +1159,27 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onMouseDown={(e) => e.stopPropagation()}
               onTouchStart={(e) => e.stopPropagation()}
             />
+
+            {showSidebar && props.docked ? (
+              <ModelPickerSidebar
+                orientation="horizontal"
+                selectedInstanceId={selectedInstanceId}
+                onSelectInstance={handleSelectInstance}
+                onFocusSearch={focusSearchInput}
+                instanceEntries={sidebarInstanceEntries}
+                badgeTextByInstanceId={badgeTextByInstanceId}
+                showFavorites
+                {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}
+                {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}
+                {...(lockedDisabledInstanceIds
+                  ? {
+                      disabledInstanceIds: lockedDisabledInstanceIds,
+                      getDisabledInstanceTooltip: (entry: ProviderInstanceEntry) =>
+                        gt`${{ provider: entry.displayName }} is unavailable in this thread. Start a new thread to switch providers.`,
+                    }
+                  : {})}
+              />
+            ) : null}
 
             <ModelPickerList
               listRef={modelListRef}

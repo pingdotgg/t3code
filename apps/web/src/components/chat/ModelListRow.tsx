@@ -48,7 +48,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   const row = (
     <ComboboxItem
       hideIndicator
-      selectedFill={false}
+      selectedFill={props.isSelected}
       index={props.index}
       value={modelPickerModelKey(props.instanceId, props.slug)}
       disabled={Boolean(props.disabledReason)}
@@ -75,7 +75,10 @@ export const ModelListRow = memo(function ModelListRow(props: {
       <div className="min-w-0 flex-1 text-left">
         <div className="flex min-w-0 items-center gap-2">
           <div
-            className="min-w-0 truncate text-sm font-normal leading-snug"
+            className={cn(
+              "min-w-0 truncate text-sm leading-snug",
+              props.isSelected ? "font-semibold text-foreground" : "font-normal",
+            )}
             // Names the row in full on hover only when it is cut off.
             onPointerEnter={(event) => {
               const name = event.currentTarget;
@@ -86,7 +89,6 @@ export const ModelListRow = memo(function ModelListRow(props: {
             {/* The logo is decorative, so name the provider for screen readers. */}
             <span className="sr-only">, {props.providerDisplayName}</span>
           </div>
-          {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
           {props.subProvider ? (
             <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
               {props.subProvider}
@@ -146,6 +148,9 @@ export const ModelListRow = memo(function ModelListRow(props: {
           align="center"
         />
         {props.jumpLabel ? <Kbd>{props.jumpLabel}</Kbd> : null}
+        {props.isSelected ? (
+          <CheckIcon data-gx-check="" className="size-3.5 shrink-0" aria-hidden="true" />
+        ) : null}
       </div>
     </ComboboxItem>
   );
