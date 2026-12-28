@@ -294,6 +294,27 @@ describe("parseCodexLine", () => {
     expect(
       parseCodexLine(counted(counters(10, 2), counters(40, 7)), state)?.totals.outputTokens,
     ).toBe(2);
+    // The restarted counters can land exactly on the total the old ones stopped at.
+    expect(
+      parseCodexLine(counted(counters(60, 13), counters(100, 20)), state)?.totals.outputTokens,
+    ).toBe(13);
+    expect(
+      parseCodexLine(counted(counters(10, 2), counters(110, 22)), state)?.totals.outputTokens,
+    ).toBe(2);
+    // So can requests an interrupted turn left unreported.
+    const request = (usage: unknown) =>
+      JSON.stringify({
+        type: "token_usage_record",
+        timestamp: "2026-08-01T05:17:49.919Z",
+        payload: { usage },
+      });
+    const bridged = [
+      counted(counters(35, 5), counters(35, 5)),
+      request(counters(45, 10)),
+      request(counters(30, 7)),
+      counted(counters(30, 7), counters(110, 22)),
+    ].flatMap((line) => parseCodexRecords(line, state));
+    expect(bridged.map((record) => record.totals.outputTokens)).toEqual([5, 10, 7]);
     expect(codexUsageFormat.readMalformedRecords?.(state).length).toBe(0);
   });
 

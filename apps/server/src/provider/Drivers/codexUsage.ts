@@ -379,9 +379,20 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
       if (latestCumulativeAtMs === undefined) delete state.latestCumulativeAtMs;
       return [];
     }
+    const start = readCodexTokenUsage(
+      Object.fromEntries(CODEX_USAGE_FIELDS.map((key) => [key, cumulative[key] - last[key]])),
+    );
+    const continued = previous !== null && start !== null && sameCodexUsage(start, previous);
+    const bridged = unreportedRequests(previous, cumulative, last, pending);
     const paused = state.pausedSequences ?? [];
-    // Another process repeating its latest snapshot reports no new request.
-    if (!restarted && paused.some((counters) => sameCodexUsage(counters, cumulative))) {
+    // Another process repeating its latest snapshot reports no new request. Requests that explain
+    // the total from the active baseline are real even when they land on a paused one.
+    if (
+      !restarted &&
+      !continued &&
+      bridged === null &&
+      paused.some((counters) => sameCodexUsage(counters, cumulative))
+    ) {
       state.lastCumulativeUsage = previous;
       if (pending !== undefined) state.unreportedRequests = pending;
       return [];
@@ -392,9 +403,6 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
     // of unknown age (a scan state cached before every move dated it) cannot order the snapshot.
     const lowered =
       previous !== null && CODEX_USAGE_FIELDS.some((key) => cumulative[key] < previous[key]);
-    const start = readCodexTokenUsage(
-      Object.fromEntries(CODEX_USAGE_FIELDS.map((key) => [key, cumulative[key] - last[key]])),
-    );
     const resumed =
       start === null ? undefined : paused.find((counters) => sameCodexUsage(counters, start));
     // A request that starts below the baseline cannot follow it, even when its total is higher.
@@ -403,11 +411,9 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
       CODEX_USAGE_FIELDS.some((key) => cumulative[key] - last[key] < previous[key]) &&
       latestCumulativeAtMs !== undefined &&
       timestampMs > latestCumulativeAtMs;
-    const continued = previous !== null && start !== null && sameCodexUsage(start, previous);
-    const switched = !continued && (rewound || resumed !== undefined);
+    const switched = !continued && bridged === null && (rewound || resumed !== undefined);
     const reconciled = start !== null && (previous === null || continued || switched);
     if (!restarted && !reconciled) {
-      const bridged = unreportedRequests(previous, cumulative, last, pending);
       if (bridged === null) {
         // A rejected snapshot from before the baseline's time is a replay, not the next baseline.
         // At the baseline's own time only lower counters are one; zeroed counters still rebase.
