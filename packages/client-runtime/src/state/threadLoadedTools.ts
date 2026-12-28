@@ -34,8 +34,7 @@ export function deriveThreadLoadedTools(
 ) {
   const skills = list?.skills.filter((skill) => skill.enabled) ?? [];
   const mcpServers = list?.mcpServers.filter((server) => server.enabled) ?? [];
-  const used = resolveThreadUsedProviderIds(providerInstanceId, subagents);
-  const ids = used.length ? used : [...new Set(skills.flatMap((skill) => skill.providers))];
+  const ids = resolveThreadUsedProviderIds(providerInstanceId, subagents);
   const skillGroups = ids.flatMap((id) => {
     const matches = skills.filter((skill) => skill.providers.includes(id));
     return matches.length ? [{ providerInstanceId: id, skills: matches }] : [];

@@ -1590,12 +1590,19 @@ function ThreadRouteContent(
       current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
     );
   const activityItems: AppBarMenuItem[] = [];
-  if (selectedThread !== null && !props.inspectorPresentation) {
+  if (selectedThread !== null) {
     activityItems.push({
       id: "thread-agents",
       title: gt`Agents`,
       icon: "person.2",
-      onPress: handleOpenAgentsInspector,
+      onPress: props.inspectorPresentation
+        ? () => {
+            navigation.navigate("ThreadAgents", {
+              environmentId: selectedThread.environmentId,
+              threadId: selectedThread.id,
+            });
+          }
+        : handleOpenAgentsInspector,
     });
   }
   if (canShowSideChats) {

@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { BotIcon, ChevronDownIcon } from "lucide-react";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -10,6 +10,7 @@ import { deriveProviderInstanceEntries, type ProviderInstanceEntry } from "../..
 import { useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { McpServerIcon } from "../McpServerIcon";
+import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SkillChipIcon } from "./SkillInlineText";
@@ -81,20 +82,6 @@ function ProviderRowIcon(props: {
   );
 }
 
-function ProviderIcons(props: {
-  readonly ids: ReadonlyArray<ProviderInstanceId>;
-  readonly entries: ReadonlyArray<ProviderInstanceEntry>;
-}) {
-  const ids = [...new Set(props.ids)];
-  return (
-    <span className="inline-flex shrink-0 items-center gap-0.5">
-      {ids.map((id) => (
-        <ProviderIcon key={id} instanceId={id} entries={props.entries} />
-      ))}
-    </span>
-  );
-}
-
 function isHttpServerSummary(summary: string) {
   return /^https?:\/\//i.test(summary.trim());
 }
@@ -123,16 +110,30 @@ export function ThreadDetailsLoadedTools(props: {
   );
   const showMcp = mcpServers.length > 0;
 
-  if (skillGroups.length === 0 && !showMcp) return null;
+  if (query.error === null && skillGroups.length === 0 && !showMcp) return null;
 
   return (
     <ThreadDetailsSection
       headingId="thread-details-loaded-tools-heading"
       title={gt`Loaded skills and MCP servers`}
-      showHeading={false}
+      showHeading={query.error !== null}
       data-thread-details-loaded-tools
     >
       <div className="flex min-w-0 flex-col gap-1">
+        {query.error !== null ? (
+          <div className="flex items-center gap-2 px-2.5">
+            <span
+              role="alert"
+              dir="auto"
+              className="min-w-0 flex-1 text-xs wrap-anywhere text-muted-foreground"
+            >
+              {query.error}
+            </span>
+            <Button size="xs" variant="outline" disabled={query.isPending} onClick={query.refresh}>
+              <T>Retry</T>
+            </Button>
+          </div>
+        ) : null}
         {skillGroups.map((group) => (
           <Collapsible
             key={group.providerInstanceId}
@@ -190,7 +191,7 @@ export function ThreadDetailsLoadedTools(props: {
                     >
                       <SkillChipIcon />
                     </span>
-                    <ProviderIcons ids={skill.providers} entries={providerEntries} />
+                    <ProviderIcon instanceId={group.providerInstanceId} entries={providerEntries} />
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span dir="auto" className="truncate text-xs font-medium text-foreground/85">
                         {skill.name}
