@@ -265,8 +265,21 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     cwd: string,
     commonDir: string,
   ) {
-    const config =
-      (yield* git("fingerprint", cwd, ["config", "--null", "--get-regexp", CHECKOUT_CONFIG])) ?? "";
+    // Only git config honors GIT_CONFIG. Read the same settings as read-tree.
+    const result = yield* execute({
+      operation: "WorktreeCheckoutCache.git.fingerprint",
+      cwd,
+      args: ["config", "--null", "--get-regexp", CHECKOUT_CONFIG],
+      env: { GIT_CONFIG: undefined },
+      allowNonZeroExit: true,
+      timeoutMs: null,
+      maxOutputBytes: MAX_LIST_BYTES,
+    }).pipe(Effect.orElseSucceed(() => null));
+    if (result === null || result.stdoutTruncated) return null;
+    // No matches is a valid empty configuration. A failed read can hide an index hook.
+    const noMatches = result.exitCode === 1 && result.stdout === "" && result.stderr === "";
+    if (result.exitCode !== 0 && !noMatches) return null;
+    const config = result.stdout;
     const pairs = config
       .split("\0")
       .filter(Boolean)

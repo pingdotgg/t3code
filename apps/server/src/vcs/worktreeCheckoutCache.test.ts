@@ -97,12 +97,13 @@ const setup = Effect.gen(function* () {
       cloneHooks.count++;
       return cloneHooks.before.pipe(Effect.andThen(cloner(source, destination)));
     });
+  const environment = yield* HostProcess.Environment;
   const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.provideService(CheckoutCloner.CheckoutCloner, clone),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(HostProcess.Environment, {
-        ...process.env,
+        ...environment,
         GIT_CONFIG_GLOBAL: "/dev/null",
         GIT_CONFIG_NOSYSTEM: "1",
       }),
@@ -404,6 +405,22 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       assert.isFalse(fixture.checkedOutWithGit("fast"));
       const commit = sh(fixture.repo, ["rev-parse", "main"]);
       assert.equal(NodeFS.readFileSync(marker, "utf8").trim(), `${"0".repeat(40)} ${commit} 1`);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("rejects a configured index hook even when GIT_CONFIG hides it from git config", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup.pipe(
+        Effect.provideService(HostProcess.Environment, { ...process.env, GIT_CONFIG: "/dev/null" }),
+      );
+      sh(fixture.repo, ["config", "hook.branch.event", "post-index-change"]);
+      sh(fixture.repo, ["config", "hook.branch.command", "git branch --show-current > README.md"]);
+      yield* fixture.build(fixture.repo);
+      if (NodeFS.existsSync(fixture.cacheDir)) {
+        assert.deepStrictEqual(NodeFS.readdirSync(fixture.cacheDir), []);
+      }
+      yield* fixture.create("next");
+      assert.isTrue(fixture.checkedOutWithGit("next"));
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
