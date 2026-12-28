@@ -403,6 +403,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const distant = ThreadId.make("thread:search-phrase-gap-distant");
       const formatted = ThreadId.make("thread:search-phrase-gap-formatted");
       const formattedDistant = ThreadId.make("thread:search-phrase-gap-formatted-distant");
+      const formattedWide = ThreadId.make("thread:search-phrase-gap-formatted-wide");
       yield* createProject(project);
       yield* Effect.forEach(
         [
@@ -441,6 +442,13 @@ it.layer(layerTest)("ThreadSearch", (it) => {
             "assistant",
             `Then alpha${"*".repeat(17)} beta before you push`,
           ),
+          thread(formattedWide, project),
+          message(
+            formattedWide,
+            "phrase-gap-formatted-wide",
+            "assistant",
+            `Then **\`\`\`alpha\`\`\`**${" ".repeat(16)}**\`\`\`beta\`\`\`** before you push`,
+          ),
         ],
         projections.apply,
         { discard: true },
@@ -449,8 +457,36 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const result = yield* search.search({ query: '"alpha beta"' });
       assert.sameMembers(
         result.matches.map((match) => match.threadId),
-        [matching, formatted],
+        [matching, formatted, formattedWide],
       );
+    }),
+  );
+
+  it.effect("keeps exact phrases apart from literal symbol delimiters", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:search-phrase-symbols");
+      yield* createProject(project);
+      const snippets = Effect.fnUntraced(function* (query: string, text: string) {
+        const threadId = ThreadId.make(`thread:search-phrase-symbols:${text}`);
+        yield* projections.apply(thread(threadId, project));
+        yield* projections.apply(message(threadId, `phrase-symbols:${text}`, "assistant", text));
+        return (yield* search.search({ query })).matches.map((match) => match.snippet);
+      });
+
+      assert.deepEqual(
+        yield* snippets('"aaa bbb"', `**\`\`\`aaa\`\`\`**${" ".repeat(16)}**\`\`\`bbb\`\`\`**`),
+        ["aaa bbb"],
+      );
+      for (const [query, text] of [
+        ['"def init"', "def __init__(self)"],
+        ['"call kwargs"', "call **kwargs and f(**opts)"],
+        ['"please run"', "please\n```\nrun it\n```"],
+        ['"alpha bravo"', "**alpha**\n\nbravo"],
+      ] as const) {
+        assert.deepEqual(yield* snippets(query, text), [], text);
+      }
     }),
   );
 

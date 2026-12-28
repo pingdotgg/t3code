@@ -251,10 +251,13 @@ export function findForMessageMatch(
   const long = tokens.long.toSorted((a, b) => b.length - a.length);
   const word = long.find((token) => findSearchTokenRanges(snippet, token)[0]) ?? long[0] ?? query;
   const words = findSearchTokenRanges(snippet, word, true);
-  const phrase = together ? findMessagePhrase(snippet, query) : null;
+  const firstPhrase = findMessagePhrase(snippet, query);
+  const phrase = together ? firstPhrase : null;
   const phraseRanges = tokens.exact ? findSearchTokenRanges(snippet, query) : [];
-  const firstPhraseRanges = phrase
-    ? phraseRanges.filter((range) => range.start >= phrase.start && range.end <= phrase.end)
+  const firstPhraseRanges = firstPhrase
+    ? phraseRanges.filter(
+        (range) => range.start >= firstPhrase.start && range.end <= firstPhrase.end,
+      )
     : phraseRanges.slice(0, tokens.words.length);
   const shown =
     (tokens.exact

@@ -1354,6 +1354,8 @@ export function messageSearchTokens(query: string): {
  * The server's index reads only hits that close, so the matcher must not accept more.
  */
 export const EXACT_PHRASE_GAP = 16;
+/** The most Markdown formatting marks allowed around a word in an exact phrase. */
+export const PHRASE_FORMATTING_GAP = 16;
 /** The most decomposed accents on the last letter of a phrase's word: "ệ" is two. */
 export const PHRASE_WORD_ACCENTS = 3;
 
@@ -1398,7 +1400,7 @@ function wordsTogether(
   // A word that folds to nothing would match anywhere.
   if (words.length < 2 || words.some((word) => word.length === 0)) return null;
   const escaped = words.map((word) => accentedWordPattern(word, voiced));
-  const formatting = String.raw`[*_~\x60]{0,${EXACT_PHRASE_GAP}}`;
+  const formatting = String.raw`[*_~\x60]{0,${PHRASE_FORMATTING_GAP}}`;
   return exact
     ? new RegExp(
         `${escaped.join(`${between}${formatting}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}${formatting}`)}${accents("")}`,
@@ -1429,9 +1431,14 @@ function messagePhraseFinder(query: string) {
   // Apostrophes are straight in the query, and straightening keeps offsets.
   const straight = (value: string) => value.replace(CURLY_APOSTROPHES, "'");
   return (text: string, plain: string, folded: () => string): SearchRange | null =>
-    (phrase && findPhrase(text, straight(plain), phrase)) ??
+    (phrase &&
+      (exact
+        ? findExactPhrase(text, straight(plain), phrase)
+        : findPhrase(text, straight(plain), phrase))) ??
     (foldedPhrase && (queryNonAscii || NON_ASCII.test(text))
-      ? findPhrase(text, straight(folded()), foldedPhrase)
+      ? exact
+        ? findExactPhrase(text, straight(folded()), foldedPhrase)
+        : findPhrase(text, straight(folded()), foldedPhrase)
       : null);
 }
 
@@ -1582,6 +1589,40 @@ function findPhrase(text: string, searched: string, pattern: RegExp, from = 0): 
     }
     // A whole character on: from an emoji's second half the pattern finds this match again.
     pattern.lastIndex = match.index + (searched.codePointAt(match.index)! > 0xffff ? 2 : 1);
+  }
+  return null;
+}
+
+/** An exact phrase may cross formatting marks, but a symbol run opening a word must close it. */
+function hasLiteralExactPhraseDelimiter(text: string, range: SearchRange): boolean {
+  const excerpt = text.slice(range.start, range.end);
+  const marks = /(\*+|_+|~+|`+)/g;
+  for (const match of excerpt.matchAll(marks)) {
+    const marker = match[0]!;
+    const before = range.start + match.index! - 1;
+    const after = range.start + match.index! + marker.length;
+    if (!ALPHANUMERIC.test(text[after] ?? "")) continue;
+    if (ALPHANUMERIC.test(text[before] ?? "")) continue;
+    // Double underscores are identifier delimiters in names such as __init__, not phrase marks.
+    if (marker[0] === "_" && marker.length > 1) return true;
+    const close = text.indexOf(marker, after);
+    if (close === -1 || close > range.end) return true;
+  }
+  return false;
+}
+
+function findExactPhrase(
+  text: string,
+  searched: string,
+  pattern: RegExp,
+  from = 0,
+): SearchRange | null {
+  for (
+    let found = findPhrase(text, searched, pattern, from);
+    found !== null;
+    found = findPhrase(text, searched, pattern, found.end)
+  ) {
+    if (!hasLiteralExactPhraseDelimiter(text, found)) return found;
   }
   return null;
 }
@@ -1807,19 +1848,22 @@ export function findSearchTokenRanges(
       const phrase = wordsTogether(phraseWords, true, voiced);
       if (phrase === null) continue;
       for (
-        let found = findPhrase(text, searched, phrase);
+        let found = findExactPhrase(text, searched, phrase);
         found !== null;
-        found = findPhrase(text, searched, phrase, found.end)
+        found = findExactPhrase(text, searched, phrase, found.end)
       ) {
         const wordRanges: SearchRange[] = [];
+        let wordCursor = found.start;
         for (const word of phraseWords) {
           const wordPattern = new RegExp(accentedWordPattern(word, voiced), "gu");
-          for (const hit of tokenHits(searched.slice(found.start, found.end), wordPattern)) {
-            const start = found.start + hit.start;
-            const end = found.start + hit.end;
-            wordRanges.push({ start, end });
-          }
+          const hit = tokenHits(searched.slice(wordCursor, found.end), wordPattern).next().value;
+          if (hit === undefined) break;
+          const start = wordCursor + hit.start;
+          const end = wordCursor + hit.end;
+          wordRanges.push({ start, end });
+          wordCursor = end;
         }
+        if (wordRanges.length !== phraseWords.length) continue;
         let formattingOutsideWords = false;
         for (let position = found.start; position < found.end; position++) {
           if (!/[*_~`]/.test(text[position] ?? "")) continue;

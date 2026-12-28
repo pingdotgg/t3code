@@ -163,6 +163,19 @@ describe("findForMessageMatch", () => {
     }
   });
 
+  it("keeps the find fallback inside the first exact phrase occurrence", () => {
+    const messageId = MessageId.make("message-phrase-occurrences");
+    const snippet = "run vp test then run **vp** test";
+    expect(findForMessageMatch({ snippet, messageId, quality: 1.1 }, '"run vp test"')).toEqual({
+      query: "run vp test",
+      start: {
+        entryId: messageId,
+        occurrence: 0,
+        near: { before: "", after: " then run **vp** test" },
+      },
+    });
+  });
+
   it("keeps touching hits of an unquoted query apart, so find keeps the query as typed", () => {
     for (const [snippet, query, occurrences] of [
       ["errorerror, then error.", "error", 3],

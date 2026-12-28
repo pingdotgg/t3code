@@ -842,6 +842,15 @@ describe("findSearchTokenRanges", () => {
       { start: 5, end: 10 },
       { start: 13, end: 17 },
     ]);
+    const wide = `Then **\`\`\`alpha\`\`\`**${" ".repeat(16)}**\`\`\`beta\`\`\`** before`;
+    const beta = wide.indexOf("beta");
+    expect(findSearchTokenRanges(wide, '"alpha beta"')).toEqual([
+      { start: wide.indexOf("alpha"), end: wide.indexOf("alpha") + 5 },
+      { start: beta, end: beta + 4 },
+    ]);
+    expect(findSearchTokenRanges("Then run foo_bar test", '"run foo bar"')).toEqual([]);
+    expect(findSearchTokenRanges("def __init__(self)", '"def init"')).toEqual([]);
+    expect(findSearchTokenRanges("call **kwargs and f(**opts)", '"call kwargs"')).toEqual([]);
   });
 });
 
