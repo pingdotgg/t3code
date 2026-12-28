@@ -3053,6 +3053,13 @@ function OpenCommandPaletteDialog(props: {
     ),
   );
 
+  const findShortcutItem = useStableCallback((command: string | null | undefined) =>
+    displayedGroups
+      // A setting row only shows its keybinding.
+      .flatMap((group) => (group.value === "settings-search" ? [] : group.items))
+      .find((item) => item.shortcutCommand === command),
+  );
+
   const inputPlaceholder =
     workspaceFolder !== null
       ? gt`Choose a workspace folder`
@@ -3202,13 +3209,14 @@ function OpenCommandPaletteDialog(props: {
       (command === "chat.new" ||
         command === "chat.newLocal" ||
         command === "chat.newWithoutProject");
-    const matchingItem =
-      isJump || isNewThread
-        ? displayedGroups
-            // A setting row only shows its keybinding; pressing those keys never opens the setting.
-            .flatMap((group) => (group.value === "settings-search" ? [] : group.items))
-            .find((item) => item.shortcutCommand === command)
-        : undefined;
+    if (
+      isJump &&
+      currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP &&
+      deferredQuery !== query
+    ) {
+      flushSync(() => setEnteredSearch(searchState));
+    }
+    const matchingItem = isJump || isNewThread ? findShortcutItem(command) : undefined;
     if (isJump || matchingItem) {
       (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
       event.preventDefault();
