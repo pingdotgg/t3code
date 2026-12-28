@@ -75,11 +75,11 @@ the default soft shadow blend into text behind them; `outline` is the option for
 Each Tandem thread used to start from zero and relearn this Mac through failed attempts (which
 browser is installed, which app name `open` needs, which shortcut is fastest). Tandem memory is
 one short note per server that every thread using the desktop reads and adds to. It is on by
-default; the owner can turn off `tandemMemoryEnabled` (Settings > Labs > Tandem).
+default; the owner can turn off `tandemMemoryEnabled` (Settings → Tandem).
 
 - **Where it lives.** The `tandemMemory` server setting: plain Markdown in the server's
   `settings.json`. A server runs on one Mac for one owner, so per server is per user and per
-  machine. Settings already sync to every client, so the owner reads and edits it in Settings > Labs > Tandem
+  machine. Settings already sync to every client, so the owner reads and edits it in Settings → Tandem
   with no new RPC or file path. Claude's per-project memory was not used because each pill
   thread starts in its own scratch folder and other providers never read it.
 - **Data model.** Two headings, `## This Mac` (app names, displays, where apps live, this

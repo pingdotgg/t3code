@@ -124,7 +124,7 @@ const make = Effect.gen(function* () {
     const model = yield* selection;
     if (model === null) {
       return yield* new ActorError({
-        reason: "Tandem has no actor model. The user picks one in Settings > Labs > Tandem.",
+        reason: "Tandem has no actor model. The user picks one in Settings → Tandem.",
       });
     }
     return yield* generators

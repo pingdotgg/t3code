@@ -72,6 +72,9 @@ const VoiceSettingsPanel = lazy(() =>
 const SnapShotSettings = lazy(() =>
   import("../settings/SnapShotSettings").then((m) => ({ default: m.SnapShotSettings })),
 );
+const TandemSettingsPanel = lazy(() =>
+  import("../settings/TandemSettingsPanel").then((m) => ({ default: m.TandemSettingsPanel })),
+);
 const SecretsSettingsPanel = lazy(() =>
   import("../settings/SecretsSettings").then((m) => ({ default: m.SecretsSettingsPanel })),
 );
@@ -140,6 +143,8 @@ function renderSettingsSection(section: string) {
       return <VoiceSettingsPanel />;
     case "snap-shot":
       return <SnapShotSettings />;
+    case "tandem":
+      return <TandemSettingsPanel />;
     case "secrets":
       return <SecretsSettingsPanel />;
     case "archived":

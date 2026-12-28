@@ -126,7 +126,7 @@ const make = Effect.gen(function* () {
       const before = yield* current;
       if (!before.tandemMemoryEnabled) {
         return yield* refuse(
-          "Tandem memory is turned off in The Hub's Settings > Labs > Tandem. Carry on without it.",
+          "Tandem memory is turned off in The Hub's Settings → Tandem. Carry on without it.",
         );
       }
       const next = rememberIn(before.tandemMemory, input);

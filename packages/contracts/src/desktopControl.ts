@@ -205,7 +205,7 @@ export type DesktopControlError = typeof DesktopControlError.Type;
 
 /**
  * General techniques only: facts about one person's Mac never ship in source. Agents add those
- * with `desktop_remember`, and the owner edits all of it in Settings > Labs > Tandem.
+ * with `desktop_remember`, and the owner edits all of it in Settings → Tandem.
  */
 export const TANDEM_MEMORY_DEFAULT = `## This Mac
 

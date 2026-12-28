@@ -24,7 +24,7 @@ import {
 } from "../../navigation/splitView.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
-import { environmentCatalog } from "../../state/environments.ts";
+import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { GroupedRow, GroupedSection, SidebarList } from "../../ui/Grouped.tsx";
@@ -38,6 +38,7 @@ import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
 import { filterSettingsSections } from "./settingsSearch.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
+import { isTandemEnabled } from "@t3tools/client-runtime/tandem-settings";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 
@@ -149,6 +150,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "projects";
     case "Labs":
       return "labs";
+    case "Tandem":
+      return "tandem";
     case "About":
     case "ClientStorage":
     case "Diagnostics":
@@ -202,6 +205,7 @@ function settingsSections(input: {
   readonly accountLoaded: boolean;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
+  readonly hasTandemEnabled: boolean;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
   const m = input.m;
@@ -520,6 +524,33 @@ function settingsSections(input: {
           ],
           open: openPage("Tools"),
         },
+        ...(input.hasTandemEnabled
+          ? [
+              {
+                id: "tandem",
+                icon: "cursorarrow.click",
+                title: m(msg("Tandem")),
+                terms: [
+                  msg({ context: "settings search keyword" })`desktop control`,
+                  msg({ context: "settings search keyword" })`cursor`,
+                  msg({ context: "settings search keyword" })`cursor style`,
+                  msg({ context: "settings search keyword" })`cursor color`,
+                  msg({ context: "settings search keyword" })`voice`,
+                  msg("Wait for finished sentences"),
+                  msg("Real-time voice (experimental)"),
+                  msg("Answers on screen"),
+                  msg("Tandem memory"),
+                  msg("What Tandem remembers"),
+                  msg("Click finder URL"),
+                  msg("Click finder key"),
+                  msg("Actor model"),
+                  msg("Planner model"),
+                  msg({ context: "settings search keyword" })`pill`,
+                ],
+                open: openPage("Tandem"),
+              },
+            ]
+          : []),
         {
           id: "home-widgets",
           icon: "square.grid.2x2",
@@ -614,6 +645,8 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`background compaction`,
             msg("Fold background updates"),
             msg("Delete old tool calls"),
+            "tandem",
+            msg({ context: "settings search keyword" })`desktop control`,
           ],
           open: openPage("Labs"),
         },
@@ -679,6 +712,11 @@ export function SettingsScreen() {
       ? m(msg("Sign in"))
       : (account.email ?? m(msg("Signed in")));
   const environmentCount = catalog.entries.size;
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const hasTandemEnabled = [...presentations.values()].some(
+    (presentation) =>
+      presentation.connection.phase === "connected" && isTandemEnabled(presentation.serverConfig),
+  );
   const { noServerTargets, hasAgentFeedback } = environmentMenu;
   const allSections = useMemo(
     () =>
@@ -689,6 +727,7 @@ export function SettingsScreen() {
         accountLoaded,
         noServerTargets,
         hasAgentFeedback,
+        hasTandemEnabled,
         m,
       }),
     [
@@ -698,6 +737,7 @@ export function SettingsScreen() {
       accountLoaded,
       noServerTargets,
       hasAgentFeedback,
+      hasTandemEnabled,
       m,
     ],
   );

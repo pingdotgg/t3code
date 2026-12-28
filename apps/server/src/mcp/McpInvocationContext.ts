@@ -180,9 +180,9 @@ export interface McpInvocationScope {
   readonly threadGroups?: boolean;
   /** True while Labs → Bots is on here; `/mcp` reads it per request. Unset is off. */
   readonly bots?: boolean;
-  /** True while Labs → Tandem memory is on here; `/mcp` reads it per request. Unset is off. */
+  /** True while Settings → Tandem → Tandem memory is on here; `/mcp` reads it per request. Unset is off. */
   readonly tandemMemory?: boolean;
-  /** True while Labs → Tandem has an actor model here; `/mcp` reads it per request. Unset is off. */
+  /** True while Settings → Tandem has an actor model here; `/mcp` reads it per request. Unset is off. */
   readonly tandemActor?: boolean;
   /** True while Studio is on here; `/mcp` reads it per request. Unset is off. */
   readonly studio?: boolean;

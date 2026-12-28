@@ -8,6 +8,7 @@ import {
   searchSettings,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
+  movedSettingsPath,
   settingsNavGroups,
   type SettingsSearchItem,
 } from "./settingsSearch";
@@ -98,6 +99,35 @@ describe("searchSettings", () => {
     const items = filterAvailableSettingsSearchItems(availability);
     expect(searchSettings("nostr", items).map((item) => item.to)).toContain("/settings/messaging");
     expect(searchSettings("legal hold", items).map((item) => item.id)).toContain("messaging-comms");
+  });
+
+  it("shows Tandem in the sidebar and search only while an environment has it on", () => {
+    for (const secrets of [false, true]) {
+      for (const tandem of [false, true]) {
+        const navPaths = settingsNavGroups(secrets, tandem).flatMap((group) => group.paths);
+        expect(navPaths.includes("/settings/tandem")).toBe(tandem);
+        expect(navPaths.includes("/settings/secrets")).toBe(secrets);
+      }
+    }
+    const tandemIds = (hasTandemEnabledEnvironment: boolean) =>
+      filterAvailableSettingsSearchItems({
+        hasCloudPublicConfig: false,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: false,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+        hasDesktopControlEnvironment: true,
+        hasTandemEnabledEnvironment,
+      })
+        .filter((item) => item.to === "/settings/tandem")
+        .map((item) => item.id);
+    expect(tandemIds(false)).toEqual([]);
+    expect(tandemIds(true)).toEqual(
+      expect.arrayContaining(["tandem-cursor-style", "tandem-click-finder-key"]),
+    );
+    expect(movedSettingsPath("/settings/labs", "tandem-cursor-style")).toBe("/settings/tandem");
+    expect(movedSettingsPath("/settings/labs", "desktop-control")).toBeNull();
   });
 
   it("finds settings by the section heading they sit under", () => {

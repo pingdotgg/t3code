@@ -34,6 +34,7 @@ export type SettingsPath =
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
+  | "/settings/tandem"
   | "/settings/scheduled-tasks"
   | "/settings/source-control"
   | "/settings/worktrees"
@@ -79,6 +80,7 @@ export interface SettingsSearchItem {
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly desktopControlOnly?: boolean;
+  readonly tandemEnabledOnly?: boolean;
   readonly deleteOldToolCallsOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
@@ -98,6 +100,7 @@ export interface SettingsSearchAvailability {
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   readonly hasDesktopControlEnvironment?: boolean;
+  readonly hasTandemEnabledEnvironment?: boolean;
   readonly hasDeleteOldToolCallsEnvironment?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
@@ -119,6 +122,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
+  "/settings/tandem": msg("Tandem"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/tools": msg("Tools"),
   "/settings/source-control": msg("Source control & issues"),
@@ -173,6 +177,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
+      "/settings/tandem",
       "/settings/scheduled-tasks",
     ],
   },
@@ -191,15 +196,32 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
 ];
 
-/** Built once, so the sidebar gets a stable list. */
-const NAV_GROUPS_WITHOUT_SECRETS = ALL_SETTINGS_NAV_GROUPS.map((group) => ({
-  ...group,
-  paths: group.paths.filter((path) => path !== "/settings/secrets"),
-}));
+function navGroupsWithout(...hidden: ReadonlyArray<SettingsPath>) {
+  return ALL_SETTINGS_NAV_GROUPS.map((group) => ({
+    ...group,
+    paths: group.paths.filter((path) => !hidden.includes(path)),
+  }));
+}
 
-/** Sidebar groups. Secrets shows only when some environment's server enables secret providers. */
-export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
-  return hasSecretProvidersEnvironment ? ALL_SETTINGS_NAV_GROUPS : NAV_GROUPS_WITHOUT_SECRETS;
+/** Built once, so the sidebar gets a stable list. */
+const NAV_GROUPS_WITHOUT_SECRETS = navGroupsWithout("/settings/secrets");
+const NAV_GROUPS_WITHOUT_TANDEM = navGroupsWithout("/settings/tandem");
+const NAV_GROUPS_WITHOUT_SECRETS_OR_TANDEM = navGroupsWithout(
+  "/settings/secrets",
+  "/settings/tandem",
+);
+
+/** Sidebar groups. Secrets and Tandem show only when some environment has them turned on. */
+export function settingsNavGroups(
+  hasSecretProvidersEnvironment: boolean,
+  hasTandemEnabledEnvironment = false,
+) {
+  if (hasTandemEnabledEnvironment) {
+    return hasSecretProvidersEnvironment ? ALL_SETTINGS_NAV_GROUPS : NAV_GROUPS_WITHOUT_SECRETS;
+  }
+  return hasSecretProvidersEnvironment
+    ? NAV_GROUPS_WITHOUT_TANDEM
+    : NAV_GROUPS_WITHOUT_SECRETS_OR_TANDEM;
 }
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -741,17 +763,17 @@ const SETTINGS_ROWS = [
   {
     id: "tandem-answer-on-screen",
     title: msg("Answers on screen"),
-    to: "/settings/labs",
+    to: "/settings/tandem",
     scope: "environment",
-    desktopControlOnly: true,
+    tandemEnabledOnly: true,
     searchTerms: [msg("tandem answers on screen ink label arrow pill reply readable")],
   },
   {
     id: "desktop-control-careful-voice",
     title: msg("Wait for finished sentences"),
-    to: "/settings/labs",
+    to: "/settings/tandem",
     scope: "environment",
-    desktopControlOnly: true,
+    tandemEnabledOnly: true,
     searchTerms: [
       msg(
         "tandem pill voice speech dictation fragments pause silence partial sentence endpointing",
@@ -761,41 +783,41 @@ const SETTINGS_ROWS = [
   {
     id: "tandem-cursor-style",
     title: msg("Cursor style"),
-    to: "/settings/labs",
+    to: "/settings/tandem",
     scope: "environment",
-    desktopControlOnly: true,
+    tandemEnabledOnly: true,
     searchTerms: [msg("tandem cursor pointer style named orb reticle lens look agent mouse")],
   },
   {
     id: "tandem-cursor-color",
     title: msg("Cursor color"),
-    to: "/settings/labs",
+    to: "/settings/tandem",
     scope: "environment",
-    desktopControlOnly: true,
+    tandemEnabledOnly: true,
     searchTerms: [msg("tandem cursor pointer color accent swatch custom")],
   },
   {
     id: "desktop-control-realtime-voice",
     title: msg("Real-time voice (experimental)"),
-    to: "/settings/labs",
+    to: "/settings/tandem",
     scope: "environment",
-    desktopControlOnly: true,
+    tandemEnabledOnly: true,
     searchTerms: [msg("tandem pill voice speech dictation real-time realtime live streaming")],
   },
   {
     id: "tandem-memory",
     title: msg("Tandem memory"),
-    to: "/settings/labs",
+    to: "/settings/tandem",
     scope: "environment",
-    desktopControlOnly: true,
+    tandemEnabledOnly: true,
     searchTerms: [msg("tandem memory remember learn notes mac apps shortcuts agents")],
   },
   {
     id: "tandem-actor-model",
     title: msg("Actor model"),
-    to: "/settings/labs",
+    to: "/settings/tandem",
     scope: "environment",
-    desktopControlOnly: true,
+    tandemEnabledOnly: true,
     searchTerms: [
       msg("tandem actor model vision click type screenshot fast model api desktop control"),
     ],
@@ -803,10 +825,26 @@ const SETTINGS_ROWS = [
   {
     id: "tandem-planner-model",
     title: msg("Planner model"),
-    to: "/settings/labs",
+    to: "/settings/tandem",
     scope: "environment",
-    desktopControlOnly: true,
+    tandemEnabledOnly: true,
     searchTerms: [msg("tandem planner model pill requests default model desktop control")],
+  },
+  {
+    id: "tandem-click-finder-url",
+    title: msg("Click finder URL"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem click finder holo server url screen description")],
+  },
+  {
+    id: "tandem-click-finder-key",
+    title: msg("Click finder key"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem click finder api key bearer token secret")],
   },
   {
     id: "delete-old-tool-calls",
@@ -1992,6 +2030,26 @@ export type SettingsSearchItemId = (typeof SETTINGS_ROWS)[number]["id"];
 
 // Panels take their section headings from here, so search finds each row by the heading shown above it.
 const SETTINGS_SUBSECTIONS = {
+  "tandem-cursor": {
+    title: msg("Cursor"),
+    rows: ["tandem-cursor-style", "tandem-cursor-color"],
+  },
+  "tandem-voice": {
+    title: msg("Voice"),
+    rows: ["desktop-control-careful-voice", "desktop-control-realtime-voice"],
+  },
+  "tandem-answers": {
+    title: msg("Answers & memory"),
+    rows: ["tandem-answer-on-screen", "tandem-memory"],
+  },
+  "tandem-models": {
+    title: msg("Models"),
+    rows: ["tandem-actor-model", "tandem-planner-model"],
+  },
+  "tandem-click-finder": {
+    title: msg("Click finder"),
+    rows: ["tandem-click-finder-url", "tandem-click-finder-key"],
+  },
   workspace: { title: msg("Workspace"), rows: ["workspace-focus"] },
   notifications: {
     title: msg("Notifications"),
@@ -2235,6 +2293,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
+  "/settings/tandem": null,
   "/settings/source-control": "environment-defaults",
   "/settings/worktrees": "project-defaults",
   "/settings/connections": "connections",
@@ -2259,6 +2318,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/appearance",
   "/settings/source-control",
   "/settings/connections",
+  "/settings/labs",
   ...RENAMED_SETTINGS_PATHS.keys(),
 ]);
 // Section anchors that moved but are not search results themselves.
@@ -2386,6 +2446,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.deleteOldToolCallsOnly || availability.hasDeleteOldToolCallsEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.desktopControlOnly || availability.hasDesktopControlEnvironment === true) &&
+      (!item.tandemEnabledOnly || availability.hasTandemEnabledEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
   );

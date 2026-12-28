@@ -43,7 +43,7 @@ baseline, not against them.
 ## Flag and rollout
 
 One server setting, `desktopControlRealtimeVoice` (boolean, default `false`), added to the
-settings schema and patch schema, with controls in Settings > Labs > Tandem on web (and so the
+settings schema and patch schema, with controls in Settings → Tandem on web (and so the
 desktop app), `apps/mobile-nitro`, and `apps/mobile` so a remote Mac can be switched from a phone
 over any connection mode. Like careful voice, it is not among the preferences agents can change
 (`t3_environment_preferences_update`). The server pushes voice settings to the helper with the

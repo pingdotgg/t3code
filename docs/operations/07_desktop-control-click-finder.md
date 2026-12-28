@@ -45,7 +45,7 @@ Needs an Apple silicon Mac with about 25 GB of free GPU memory for the 35B model
    revoke them.
 2. Let them reach port 8091 over the tailnet. Grant a named group, not every member: contractors
    are tailnet members too.
-3. In The Hub, Settings > Labs > Tandem: **Click finder URL** `http://<host>:8091`, and their
+3. In The Hub, Settings → Tandem: **Click finder URL** `http://<host>:8091`, and their
    token as **Click finder key** (kept in The Hub's secret store).
 
 ## Expect

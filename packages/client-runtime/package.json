@@ -20,6 +20,7 @@
     "./read-aloud": "./src/readAloud.ts",
     "./welcome-motion": "./src/welcomeMotion.ts",
     "./tandem-cursor-palette": "./src/tandemCursorPalette.ts",
+    "./tandem-settings": "./src/tandemSettings.ts",
     "./navigation-entries": "./src/navigationEntries.ts",
     "./search-query-history": "./src/searchQueryHistory.ts",
     "./pull-request-diff-fold": "./src/pullRequestDiffFold.ts",

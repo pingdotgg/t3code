@@ -1,0 +1,187 @@
+import { tandemVoiceModePatch } from "@t3tools/client-runtime/tandem-settings";
+import { Link } from "@tanstack/react-router";
+import { XIcon } from "lucide-react";
+import { T, useGT } from "gt-react";
+import type { ReactNode } from "react";
+
+import { Button } from "../ui/button";
+import { DraftInput } from "../ui/draft-input";
+import { ScopedSwitch } from "./ScopedSwitch";
+import { SecretInput } from "./SecretInput";
+import { useSettingsScope } from "./SettingsScopeContext";
+import { TandemCursorSettings } from "./TandemCursorSettings";
+import { TandemMemorySettings } from "./TandemMemorySettings";
+import { TandemModelSettings } from "./TandemModelSettings";
+import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
+import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+
+export function TandemSettingsPanel() {
+  const subsection = useSettingsSubsection();
+  const { scope, connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+
+  if (scope.kind === "project" || scope.kind === "checkout") {
+    return (
+      <TandemNotice>
+        <T>Tandem is set up per machine. Choose a machine or all environments above.</T>
+      </TandemNotice>
+    );
+  }
+  if (
+    !connectedEnvironments.some(
+      (environment) => environment.serverConfig?.featureFlags?.desktopControl === true,
+    )
+  ) {
+    return (
+      <TandemNotice>
+        <T>No connected machine in this selection offers Tandem.</T>
+      </TandemNotice>
+    );
+  }
+  if (!settings.enableDesktopControl) {
+    return (
+      <TandemNotice>
+        <T>
+          Tandem is off. Turn it on in{" "}
+          <Link to="/settings/labs" className="underline underline-offset-2">
+            Labs
+          </Link>
+          .
+        </T>
+      </TandemNotice>
+    );
+  }
+  return (
+    <SettingsPageContainer>
+      <SettingsSection {...subsection("tandem-cursor")}>
+        <TandemCursorSettings />
+      </SettingsSection>
+      <SettingsSection {...subsection("tandem-voice")}>
+        <VoiceRows />
+      </SettingsSection>
+      <SettingsSection {...subsection("tandem-answers")}>
+        <TandemMemorySettings />
+      </SettingsSection>
+      <SettingsSection {...subsection("tandem-models")}>
+        <TandemModelSettings />
+      </SettingsSection>
+      <SettingsSection {...subsection("tandem-click-finder")}>
+        <ClickFinderRows />
+      </SettingsSection>
+    </SettingsPageContainer>
+  );
+}
+
+function TandemNotice({ children }: { readonly children: ReactNode }) {
+  return (
+    <SettingsPageContainer>
+      <p className="text-sm text-muted-foreground">{children}</p>
+    </SettingsPageContainer>
+  );
+}
+
+function VoiceRows() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <>
+      <SettingsRow
+        serverScoped
+        {...searchableSetting("desktop-control-careful-voice")}
+        settingKeys={["desktopControlCarefulVoice"]}
+        description={gt`When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after "um", "and" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you're still talking and adjusts as the rest arrives. If it can't guess yet, it waits quietly, and asks a short question once you've been quiet for a few seconds.`}
+        control={
+          <ScopedSwitch
+            settingKeys={["desktopControlCarefulVoice"]}
+            checked={settings.desktopControlCarefulVoice}
+            onCheckedChange={(checked) =>
+              updateSettings(tandemVoiceModePatch("desktopControlCarefulVoice", Boolean(checked)))
+            }
+            aria-label={gt`Wait for finished sentences`}
+          />
+        }
+      />
+      <SettingsRow
+        serverScoped
+        {...searchableSetting("desktop-control-realtime-voice")}
+        settingKeys={["desktopControlRealtimeVoice"]}
+        description={gt`Tandem starts on your words while you speak. Sends wait until you finish.`}
+        control={
+          <ScopedSwitch
+            settingKeys={["desktopControlRealtimeVoice"]}
+            checked={settings.desktopControlRealtimeVoice}
+            onCheckedChange={(checked) =>
+              updateSettings(tandemVoiceModePatch("desktopControlRealtimeVoice", Boolean(checked)))
+            }
+            aria-label={gt`Real-time voice (experimental)`}
+          />
+        }
+      />
+    </>
+  );
+}
+
+function ClickFinderRows() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  const keySaved =
+    typeof settings.desktopControlClickFinderKey !== "string" ||
+    settings.desktopControlClickFinderKey !== "";
+  return (
+    <>
+      <SettingsRow
+        serverScoped
+        {...searchableSetting("tandem-click-finder-url")}
+        settingKeys={["desktopControlClickFinderUrl"]}
+        description={gt`A Holo-3.1 server that finds things on screen from a description, so agents can click "the Send button" instead of guessing pixels. Leave empty to turn this off.`}
+        control={
+          <DraftInput
+            size="sm"
+            className="w-full @min-[32rem]/settings-row:w-56"
+            value={settings.desktopControlClickFinderUrl}
+            placeholder="http://host:8091"
+            spellCheck={false}
+            aria-label={gt`Click finder URL`}
+            onCommit={(next) => updateSettings({ desktopControlClickFinderUrl: next.trim() })}
+          />
+        }
+      />
+      <SettingsRow
+        serverScoped
+        {...searchableSetting("tandem-click-finder-key")}
+        settingKeys={["desktopControlClickFinderKey"]}
+        description={gt`Sent as a bearer token to the click finder above. Kept in this server's secret store.`}
+        control={
+          <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
+            <SecretInput
+              size="sm"
+              className="min-w-0 flex-1"
+              configured={keySaved}
+              value=""
+              aria-label={gt`Click finder key`}
+              onCommit={(desktopControlClickFinderKey) =>
+                updateSettings({ desktopControlClickFinderKey })
+              }
+            />
+            {keySaved ? (
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost-destructive"
+                onClick={() => updateSettings({ desktopControlClickFinderKey: "" })}
+                aria-label={gt`Clear click finder key`}
+              >
+                <XIcon className="size-3.5" />
+              </Button>
+            ) : null}
+          </div>
+        }
+      />
+    </>
+  );
+}

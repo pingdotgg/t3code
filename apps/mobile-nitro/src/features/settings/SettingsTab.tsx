@@ -39,6 +39,7 @@ import {
   TextGeneratorModelsScreen,
   TextGeneratorScreen,
 } from "./TextGeneratorScreens.tsx";
+import { TandemScreen } from "./TandemScreen.tsx";
 import { UsageSourceFormScreen, UsageSourceScreen } from "./UsageSourceScreens.tsx";
 import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
@@ -124,6 +125,7 @@ const StandardClientStorageScreen = standardSettings(ClientStorageScreen);
 const StandardDiagnosticsScreen = standardSettings(DiagnosticsScreen);
 const StandardLicenseDetailScreen = standardSettings(LicenseDetailScreen);
 const StandardLabsScreen = standardSettings(LabsScreen);
+const StandardTandemScreen = standardSettings(TandemScreen);
 const StandardUsageAccountScreen = standardSettings(UsageAccountScreen);
 
 export function SettingsTab() {
@@ -493,6 +495,12 @@ export function SettingsTab() {
         component={StandardLabsScreen}
         getId={() => "Labs"}
         options={{ title: m(msg("Labs")) }}
+      />
+      <SettingsStack.Screen
+        name="Tandem"
+        component={StandardTandemScreen}
+        getId={() => "Tandem"}
+        options={{ title: m(msg("Tandem")) }}
       />
       <SettingsStack.Screen
         name="Archive"
