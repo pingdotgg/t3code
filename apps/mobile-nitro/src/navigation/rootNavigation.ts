@@ -23,6 +23,7 @@ import {
   resolvePendingThreadPromptLink,
   takeThreadPromptLink,
 } from "../features/prompt-links/threadPromptLink.ts";
+import { finishAccountSignIn } from "../features/settings/T3ConnectProfilePage.tsx";
 import { t3Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { TabRoutes } from "../routes.ts";
@@ -398,6 +399,11 @@ function resolveScheduledTaskEnvironmentId(preferred?: string): EnvironmentId | 
   return connected?.entry.target.environmentId ?? ordered[0]?.entry.target.environmentId ?? null;
 }
 
+const issuesTab = (): keyof TabRoutes =>
+  hasTab("IssuesTab") ? "IssuesTab" : hasTab("PullRequests") ? "PullRequests" : "SettingsTab";
+
+export const openNewIssue = (): void => openTabDetail(issuesTab(), "NewIssue");
+
 /** Opens the screen `link` names, after the navigation tree mounts if it has not yet. */
 export function openAppLink(link: AppLink): void {
   if (container === null || !container.isReady()) {
@@ -570,13 +576,8 @@ export function openAppLink(link: AppLink): void {
         issueKey: link.issueKey,
         title: `#${link.issueKey}`,
       };
-      const targetTab: keyof TabRoutes = hasTab("IssuesTab")
-        ? "IssuesTab"
-        : hasTab("PullRequests")
-          ? "PullRequests"
-          : "SettingsTab";
       showDetailInTab(
-        targetTab,
+        issuesTab(),
         { name: "Issue", params },
         [],
         (route) =>
@@ -707,6 +708,11 @@ export function installAppLinks(): void {
   installed = true;
   const platform = t3Platform();
   platform.setOpenURLListener((url) => {
+    // The answer to a sign-in, which holds a one-time code and names no screen.
+    if (/^cabricode(-dev|-preview)?:\/\/auth\/callback\b/.test(url)) {
+      void finishAccountSignIn(url);
+      return;
+    }
     const link = parseAppLink(url);
     if (link !== null) openAppLink(link);
   });

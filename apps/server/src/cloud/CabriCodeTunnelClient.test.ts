@@ -1,4 +1,6 @@
 import * as NodeEvents from "node:events";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the type of a response the test holds open on its own Node server.
+import type * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 import * as NodeStreamConsumers from "node:stream/consumers";
 
@@ -40,10 +42,17 @@ const nextRecovery = (runtime: Runtime) =>
 let cloud: Cloud;
 let ada: CloudUser;
 let local: Awaited<ReturnType<typeof startLocalServer>>;
+/** The answer to `/held`, which fills the window and does not end by itself. */
+let held: NodeHttp.ServerResponse;
 beforeAll(async () => {
   cloud = await startCloud({ allowPublicSignup: true });
   ada = await cloud.signUp("Ada");
-  local = await startLocalServer();
+  local = await startLocalServer((request, response) => {
+    if (request.url !== "/held") return false;
+    response.write(Buffer.alloc(CABRICODE_TUNNEL_INITIAL_WINDOW_BYTES));
+    held = response;
+    return true;
+  });
 });
 afterAll(async () => {
   local.stop();
@@ -269,7 +278,7 @@ describe("against the real cloud", () => {
   );
 });
 
-it.live("drops a cloud that breaks the protocol, and reconnects", () =>
+it.live("ends an answer after its last bytes, and drops a cloud that breaks the protocol", () =>
   Effect.gen(function* () {
     const cloudSockets = yield* Effect.acquireRelease(
       Effect.promise(async () => {
@@ -333,12 +342,61 @@ it.live("drops a cloud that breaks the protocol, and reconnects", () =>
         code: "internal_error",
       });
 
+      send(socket, { type: "http.open", streamId: 2, method: "GET", path: "/held", headers: [] });
+      send(socket, { type: "http.end", streamId: 2 });
+      let received = 0;
+      for await (const [data] of NodeEvents.EventEmitter.on(socket, "message")) {
+        const frame = Result.getOrThrow(decodeCabriCodeTunnelFrame(data));
+        if (frame.type === "http.end") break;
+        if (frame.type === "pong") {
+          // The first pong follows "a", which waits for credit. The second follows the end, which
+          // the machine has read by then; with this credit it takes "the rest", which waits too.
+          if (held.writableEnded) send(socket, { type: "window", streamId: 2, credit: 1 });
+          else held.end("the rest", () => send(socket, { type: "ping" }));
+        }
+        if (frame.type !== "http.chunk") continue;
+        received += frame.data.byteLength;
+        if (received === CABRICODE_TUNNEL_INITIAL_WINDOW_BYTES) {
+          held.write("a", () => send(socket, { type: "ping" }));
+        } else if (received === CABRICODE_TUNNEL_INITIAL_WINDOW_BYTES + 1) {
+          send(socket, { type: "window", streamId: 2, credit: 100 });
+        }
+      }
+      expect(received).toBe(CABRICODE_TUNNEL_INITIAL_WINDOW_BYTES + "athe rest".length);
+
       const second = accepted();
       const closed = NodeEvents.EventEmitter.once(socket, "close");
       socket.send(Buffer.from([99, 0, 0, 0, 1]));
       expect((await closed)[0]).toBe(CABRICODE_TUNNEL_CLOSE.protocolError);
       await second;
     });
+  }),
+);
+
+it.live("reconnects after its org was suspended, and stops once the link is revoked", () =>
+  Effect.gen(function* () {
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() => new WebSocketServer({ port: 0, host: "127.0.0.1" })),
+      (opened) => Effect.sync(() => opened.close()),
+    );
+    yield* Effect.promise(() => NodeEvents.EventEmitter.once(server, "listening"));
+    const closeCodes = [CABRICODE_TUNNEL_CLOSE.suspended, CABRICODE_TUNNEL_CLOSE.revoked];
+    let connections = 0;
+    server.on("connection", (socket) => socket.close(closeCodes[connections++]));
+    const runtime = yield* makeTunnelRuntime({
+      machine: makeMachine(),
+      localPort: local.port,
+      relayUrl: `http://127.0.0.1:${(server.address() as NodeNet.AddressInfo).port}`,
+      credential: "credential",
+    });
+    yield* runtime.applyConfig({
+      providerKind: "cabricode_tunnel",
+      connectorToken: "cctun_1_secret",
+      tunnelId: "tunnel",
+    });
+    // Asked for only when the connector gave up, which the first close must not cause.
+    yield* nextRecovery(runtime);
+    expect(connections).toBe(2);
   }),
 );
 
@@ -353,6 +411,7 @@ it("spaces reconnects by why the connection ended", () => {
     { refused: 503 },
     { closed: 1006 },
     { closed: CABRICODE_TUNNEL_CLOSE.protocolError },
+    { closed: CABRICODE_TUNNEL_CLOSE.suspended },
   ]) {
     expect([0, 1, 2, 50].map((failures) => delay(end, failures))).toEqual([
       1_000, 2_000, 4_000, 60_000,

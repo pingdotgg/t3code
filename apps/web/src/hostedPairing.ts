@@ -8,13 +8,17 @@ export interface HostedPairingRequest {
 
 export type HostedAppChannel = "latest" | "nightly";
 
+export function configuredRelayUrl(): string | undefined {
+  const configured = import.meta.env.VITE_T3CODE_RELAY_URL?.trim();
+  const page = typeof window === "undefined" ? undefined : window;
+  // The self-hosted web image is built before anyone knows its address, which the cloud shares.
+  if (configured === "same-origin") return page?.location?.origin;
+  return configured || page?.desktopBridge?.connectConfig?.relayUrl;
+}
+
 export function configuredHostedAppUrl(): string | undefined {
   // A self-hosted cloud serves the web app from its own origin.
-  return (
-    import.meta.env.VITE_HOSTED_APP_URL?.trim() ||
-    import.meta.env.VITE_T3CODE_RELAY_URL?.trim() ||
-    (typeof window === "undefined" ? undefined : window.desktopBridge?.connectConfig?.relayUrl)
-  );
+  return import.meta.env.VITE_HOSTED_APP_URL?.trim() || configuredRelayUrl();
 }
 
 function configuredBackendUrl(): string {

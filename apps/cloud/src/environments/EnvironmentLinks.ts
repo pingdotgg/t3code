@@ -50,6 +50,10 @@ const hashCredential = (credential: string) =>
  * the org not suspended. Every use of a link reads it through here.
  */
 export const selectActiveLinks = (db: CloudDb.CloudDatabase, match: SQL) =>
+  selectLinks(db, and(match, isNull(organization.suspendedAt))!);
+
+/** The same, whether or not the org is suspended. */
+const selectLinks = (db: CloudDb.CloudDatabase, match: SQL) =>
   db
     .select({
       id: environmentLinks.id,
@@ -84,20 +88,33 @@ export const selectActiveLinks = (db: CloudDb.CloudDatabase, match: SQL) =>
       ),
     )
     .leftJoin(tunnelAllocations, eq(tunnelAllocations.endpointKey, environmentLinks.endpointKey))
-    .where(
-      and(
-        match,
-        isNull(environmentLinks.revokedAt),
-        isActiveUser,
-        isNull(organization.suspendedAt),
-      ),
-    )
+    .where(and(match, isNull(environmentLinks.revokedAt), isActiveUser))
     .orderBy(asc(environmentLinks.createdAt), asc(environmentLinks.id));
 
 export type ActiveLink = Awaited<ReturnType<typeof selectActiveLinks>>[number];
 
 export const forOwner = (userId: string, environmentId: string) =>
   and(eq(environmentLinks.ownerUserId, userId), eq(environmentLinks.environmentId, environmentId))!;
+
+/** In one order for everyone, so two that end several grants cannot wait for each other. */
+export const revokeGrants = async (tx: CloudDb.CloudDatabase, match: SQL | undefined) => {
+  const held = await tx
+    .select({ id: environmentGrants.id })
+    .from(environmentGrants)
+    .where(and(match, isNull(environmentGrants.revokedAt)))
+    .orderBy(asc(environmentGrants.id))
+    .for("update");
+  await tx
+    .update(environmentGrants)
+    .set({ revokedAt: sql`now()` })
+    .where(
+      inArray(
+        environmentGrants.id,
+        held.map(({ id }) => id),
+      ),
+    );
+  return held.length;
+};
 
 /**
  * Ends the grants on a machine that leaves the org or its owner. They name an environment id, so
@@ -107,19 +124,30 @@ export const revokeGrantsOn = async (
   tx: CloudDb.CloudDatabase,
   { orgId, environmentId }: { readonly orgId: string; readonly environmentId: string },
 ) => {
-  const revoked = await tx
-    .update(environmentGrants)
-    .set({ revokedAt: sql`now()` })
+  const revokedGrants = await revokeGrants(
+    tx,
+    and(eq(environmentGrants.orgId, orgId), eq(environmentGrants.environmentId, environmentId)),
+  );
+  // For the audit entry of whatever ended them.
+  return revokedGrants > 0 ? { revokedGrants } : {};
+};
+
+/** With a tunnel or without one, unlike the machines whose sessions the cloud can end. */
+export const selectOwnedIds = async (
+  tx: CloudDb.CloudDatabase,
+  { userId, orgId }: { readonly userId: string; readonly orgId: string },
+): Promise<ReadonlyArray<string>> => {
+  const rows = await tx
+    .selectDistinct({ environmentId: environmentLinks.environmentId })
+    .from(environmentLinks)
     .where(
       and(
-        eq(environmentGrants.orgId, orgId),
-        eq(environmentGrants.environmentId, environmentId),
-        isNull(environmentGrants.revokedAt),
+        eq(environmentLinks.orgId, orgId),
+        eq(environmentLinks.ownerUserId, userId),
+        isNull(environmentLinks.revokedAt),
       ),
-    )
-    .returning({ id: environmentGrants.id });
-  // For the audit entry of whatever ended them.
-  return revoked.length > 0 ? { revokedGrants: revoked.length } : {};
+    );
+  return rows.map(({ environmentId }) => environmentId);
 };
 
 export interface EnvironmentKey {
@@ -145,6 +173,13 @@ export class EnvironmentLinks extends Context.Service<
     readonly authenticate: (
       credential: string,
     ) => Effect.Effect<ActiveLink | null, CloudDb.CloudDbError>;
+    /**
+     * For a link that is not active: whether that is only because its org is suspended, so the
+     * machine shall come back later instead of giving up.
+     */
+    readonly isSuspended: (
+      link: { readonly credential: string } | { readonly endpointKey: string },
+    ) => Effect.Effect<boolean, CloudDb.CloudDbError>;
     /**
      * Links the machine and returns its new credential, plus a tunnel when `origin` is given. It
      * joins the org the session has active; without one it stays where it is linked, and a new
@@ -182,16 +217,6 @@ export class EnvironmentLinks extends Context.Service<
       readonly managedOrgIds: (tx: CloudDb.CloudDatabase) => Promise<ReadonlyArray<string> | null>;
       readonly headers: AuditHeaders;
     }) => Effect.Effect<boolean, CloudDb.CloudDbError>;
-    /**
-     * Ends the live tunnels of someone who no longer has access, in one org or in all, and before
-     * that the sessions their machines gave to others.
-     */
-    readonly closeTunnelsOf: (input: {
-      readonly ownerUserId: string;
-      readonly orgId?: string;
-      readonly endedByUserId: string;
-      readonly headers: AuditHeaders;
-    }) => Effect.Effect<void, CloudDb.CloudDbError>;
     readonly releaseTunnel: (
       key: EnvironmentKey & { readonly headers: AuditHeaders },
     ) => Effect.Effect<boolean, CloudDb.CloudDbError>;
@@ -221,6 +246,18 @@ export const layer = Layer.effect(
       db
         .run(operation, (tx) => selectActiveLinks(tx, match).limit(1))
         .pipe(Effect.map((rows) => rows[0] ?? null));
+
+    const holdsCredential = (credential: string) =>
+      sql`exists (${db.handle
+        .select({ id: environmentCredentials.id })
+        .from(environmentCredentials)
+        .where(
+          and(
+            eq(environmentCredentials.linkId, environmentLinks.id),
+            eq(environmentCredentials.credentialHash, hashCredential(credential)),
+            isNull(environmentCredentials.revokedAt),
+          ),
+        )})`;
 
     const readUser = async (tx: CloudDb.CloudDatabase, userId: string) => {
       const [row] = await tx
@@ -266,15 +303,18 @@ export const layer = Layer.effect(
             headers: input.headers,
           });
         }
-        return rows;
+        const queued = await EnvironmentSessions.queueRevocations(tx, {
+          hosts: rows.filter(({ managedTunnelsEnabled }) => managedTunnelsEnabled),
+          reason: "environment.unlinked",
+        });
+        return { queued, closing: rows };
       });
-      yield* sessions.endActorSessions({
-        hosts: revoked.filter(({ managedTunnelsEnabled }) => managedTunnelsEnabled),
+      yield* sessions.deliver({
+        ...revoked,
         endedByUserId: input.actorUserId,
         headers: input.headers,
       });
-      for (const row of revoked) yield* tunnels.close(row.endpointKey, "revoked");
-      return revoked.length > 0;
+      return revoked.closing.length > 0;
     }, EnvironmentSessions.finishAfterHangup);
 
     return EnvironmentLinks.of({
@@ -294,19 +334,19 @@ export const layer = Layer.effect(
         findOne("get-link-by-endpoint", eq(environmentLinks.endpointKey, endpointKey)),
       ),
       authenticate: Effect.fn("EnvironmentLinks.authenticate")((credential) =>
-        findOne(
-          "authenticate-environment",
-          sql`exists (${db.handle
-            .select({ id: environmentCredentials.id })
-            .from(environmentCredentials)
-            .where(
-              and(
-                eq(environmentCredentials.linkId, environmentLinks.id),
-                eq(environmentCredentials.credentialHash, hashCredential(credential)),
-                isNull(environmentCredentials.revokedAt),
-              ),
-            )})`,
-        ),
+        findOne("authenticate-environment", holdsCredential(credential)),
+      ),
+      isSuspended: Effect.fn("EnvironmentLinks.isSuspended")((link) =>
+        db
+          .run("find-suspended-link", (tx) =>
+            selectLinks(
+              tx,
+              "credential" in link
+                ? holdsCredential(link.credential)
+                : eq(environmentLinks.endpointKey, link.endpointKey),
+            ).limit(1),
+          )
+          .pipe(Effect.map((rows) => rows.length > 0)),
       ),
 
       link: Effect.fn("EnvironmentLinks.link")(function* (input) {
@@ -356,12 +396,19 @@ export const layer = Layer.effect(
             });
           }
 
-          // Where it is linked already, unless its owner has left that org.
+          // Where it is linked already, unless its owner has left that org or it is suspended.
           const [current] = existing
             ? await tx
                 .select({ orgId: member.organizationId })
                 .from(member)
-                .where(and(eq(member.organizationId, existing.orgId), eq(member.userId, userId)))
+                .innerJoin(organization, eq(organization.id, member.organizationId))
+                .where(
+                  and(
+                    eq(member.organizationId, existing.orgId),
+                    eq(member.userId, userId),
+                    isNull(organization.suspendedAt),
+                  ),
+                )
                 .limit(1)
             : [];
           const orgId =
@@ -437,18 +484,22 @@ export const layer = Layer.effect(
           // Its grants ended with the org it left, or its tunnel ends below.
           const reset =
             existing && (existing.orgId !== orgId || runtime === null) ? [existing] : [];
-          return { endpoint, runtime, credential, moved, reset };
+          const queued = await EnvironmentSessions.queueRevocations(tx, {
+            hosts: [...moved, ...reset].filter(
+              ({ managedTunnelsEnabled }) => managedTunnelsEnabled,
+            ),
+            reason: "environment.linked",
+          });
+          return {
+            linked: { endpoint, runtime, credential },
+            queued,
+            closing: runtime === null ? [...moved, { endpointKey }] : moved,
+          };
         });
         if (outcome === null) return yield* new EnvironmentKeyMismatch({ environmentId });
-        const { moved, reset, ...result } = outcome;
-        yield* sessions.endActorSessions({
-          hosts: [...moved, ...reset].filter(({ managedTunnelsEnabled }) => managedTunnelsEnabled),
-          endedByUserId: userId,
-          headers,
-        });
-        for (const other of moved) yield* tunnels.close(other.endpointKey, "revoked");
-        if (result.runtime === null) yield* tunnels.close(endpointKey, "revoked");
-        return result;
+        const { linked, ...ended } = outcome;
+        yield* sessions.deliver({ ...ended, endedByUserId: userId, headers });
+        return linked;
       }, EnvironmentSessions.finishAfterHangup),
 
       unlink: Effect.fn("EnvironmentLinks.unlink")(({ userId, environmentId, headers }) =>
@@ -477,24 +528,6 @@ export const layer = Layer.effect(
             headers,
           }),
       ),
-
-      closeTunnelsOf: Effect.fn("EnvironmentLinks.closeTunnelsOf")(function* (input) {
-        const links = yield* db.run("list-owned-endpoints", (tx) =>
-          tx
-            .select(EnvironmentSessions.sessionHostColumns)
-            .from(environmentLinks)
-            .where(
-              and(
-                eq(environmentLinks.ownerUserId, input.ownerUserId),
-                input.orgId === undefined ? undefined : eq(environmentLinks.orgId, input.orgId),
-                isNull(environmentLinks.revokedAt),
-              ),
-            ),
-        );
-        const online = links.filter(({ endpointKey }) => tunnels.get(endpointKey) !== undefined);
-        yield* sessions.endActorSessions({ hosts: online, ...input });
-        for (const { endpointKey } of links) yield* tunnels.close(endpointKey, "revoked");
-      }),
 
       releaseTunnel: Effect.fn("EnvironmentLinks.releaseTunnel")(function* (key) {
         const link = yield* findOne("get-link", forOwner(key.userId, key.environmentId));

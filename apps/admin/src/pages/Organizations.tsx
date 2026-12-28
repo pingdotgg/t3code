@@ -1,4 +1,3 @@
-import { Dialog } from "@base-ui/react/dialog";
 import { Tabs } from "@base-ui/react/tabs";
 import type { CabriCodeAdminMember, CabriCodeAdminOrg } from "@t3tools/contracts/cabricodeAdmin";
 import type { CabriCodeOrgId, CabriCodeOrgRole } from "@t3tools/contracts/cabricodeCloud";
@@ -9,17 +8,20 @@ import { useState } from "react";
 
 import { ConfirmButton } from "../components/ConfirmButton";
 import { CopyLink } from "../components/CopyLink";
+import { FormDialog } from "../components/FormDialog";
 import { Page } from "../components/Page";
 import { ErrorNotice, QueryState } from "../components/QueryState";
 import { Timestamp } from "../components/Timestamp";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Field, Input } from "../components/ui/field";
+import { Field, Input, NameField } from "../components/ui/field";
 import { Select } from "../components/ui/select";
 import { Cell, EmptyRow, Table } from "../components/ui/table";
+import { Tab, TabList } from "../components/ui/tabs";
 import { ORG_ROLES } from "../lib/access";
 import { useAdmin, useOrgFilter } from "../lib/admin";
 import { callAdmin } from "../lib/adminApi";
+import { text } from "../lib/formFields";
 import { inviteLink } from "../lib/inviteLink";
 import { invitationsQuery, membersQuery, orgsQuery } from "../lib/queries";
 
@@ -27,60 +29,65 @@ const MEMBER_COLUMNS = ["Member", "Role", "Joined", ""];
 const INVITATION_COLUMNS = ["Email", "Role", "Invited by", "Expires", ""];
 
 function CreateOrganization() {
-  const [open, setOpen] = useState(false);
   const [, setOrgId] = useOrgFilter();
-  const create = useMutation({
-    mutationFn: (name: string) =>
-      callAdmin((client) => client.organizations.create({ payload: { name } })),
-  });
   return (
-    <Dialog.Root
-      open={open}
-      onOpenChange={(next) => {
-        if (next) create.reset();
-        setOpen(next);
-      }}
+    <FormDialog
+      label="Create organization"
+      icon={<PlusIcon aria-hidden />}
+      variant="primary"
+      title="Create organization"
+      description="You become its owner, and can invite others afterwards."
+      onSubmit={(fields) =>
+        callAdmin((client) =>
+          client.organizations.create({ payload: { name: text(fields, "name") } }),
+        )
+      }
+      onSaved={({ id }) => setOrgId(id)}
     >
-      <Dialog.Trigger render={<Button variant="primary" />}>
-        <PlusIcon aria-hidden />
-        Create organization
-      </Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/50" />
-        <Dialog.Popup className="fixed top-1/2 left-1/2 z-40 w-[min(28rem,calc(100vw-2rem))] -translate-1/2 rounded-lg border border-border bg-panel p-5 text-foreground shadow-xl outline-none">
-          <form
-            className="flex flex-col gap-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const name = String(new FormData(event.currentTarget).get("name")).trim();
-              create.mutate(name, {
-                onSuccess: ({ id }) => {
-                  setOpen(false);
-                  setOrgId(id);
-                },
-              });
-            }}
-          >
-            <div className="flex flex-col gap-1.5">
-              <Dialog.Title className="text-base font-semibold">Create organization</Dialog.Title>
-              <Dialog.Description className="text-muted-foreground">
-                You become its owner, and can invite others afterwards.
-              </Dialog.Description>
-            </div>
-            <Field label="Name">
-              <Input name="name" required maxLength={100} pattern=".*\S.*" autoComplete="off" />
-            </Field>
-            {create.isError && <ErrorNotice error={create.error} />}
-            <div className="flex justify-end gap-2">
-              <Dialog.Close render={<Button />}>Cancel</Dialog.Close>
-              <Button type="submit" variant="primary" disabled={create.isPending}>
-                Create organization
-              </Button>
-            </div>
-          </form>
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
+      <NameField />
+    </FormDialog>
+  );
+}
+
+export const suspendOrg = (orgId: CabriCodeOrgId, fields: FormData) =>
+  callAdmin((client) =>
+    client.organizations.suspend({
+      params: { orgId },
+      payload: { reason: text(fields, "reason") || null },
+    }),
+  );
+
+export const unsuspendOrg = (orgId: CabriCodeOrgId) =>
+  callAdmin((client) => client.organizations.unsuspend({ params: { orgId } }));
+
+/** Keyed, so that the dialog of one never turns into the other's as the page reloads. */
+function SuspensionButton({ org }: { readonly org: CabriCodeAdminOrg }) {
+  if (org.suspendedAt !== null) {
+    return (
+      <ConfirmButton
+        key="unsuspend"
+        label="Unsuspend"
+        accessibleLabel={`Unsuspend ${org.name}`}
+        title={`Unsuspend ${org.name}?`}
+        description="Its members get their access back, and its machines can connect again."
+        onConfirm={() => unsuspendOrg(org.id)}
+      />
+    );
+  }
+  return (
+    <ConfirmButton
+      key="suspend"
+      label="Suspend"
+      accessibleLabel={`Suspend ${org.name}`}
+      variant="danger"
+      title={`Suspend ${org.name}?`}
+      description="Its tunnels close now, and the sessions of everyone who was granted access to its machines are revoked. Nobody can open its issues or shared threads until you unsuspend it. Nothing is deleted."
+      onConfirm={(fields) => suspendOrg(org.id, fields)}
+    >
+      <Field label="Reason (optional)">
+        <Input name="reason" maxLength={500} autoComplete="off" />
+      </Field>
+    </ConfirmButton>
   );
 }
 
@@ -305,27 +312,33 @@ function Invitations({ orgId }: { readonly orgId: CabriCodeOrgId }) {
   );
 }
 
-const TAB_CLASS =
-  "h-9 cursor-pointer border-b-2 border-transparent px-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-active:border-foreground data-active:font-medium data-active:text-foreground";
-
 function OrganizationDetail({ org }: { readonly org: CabriCodeAdminOrg }) {
+  const { isSuperadmin } = useAdmin();
   return (
     <section aria-label={org.name} className="flex min-w-0 flex-col gap-3">
-      <div>
-        <h2 className="text-base font-semibold">{org.name}</h2>
-        <p className="text-xs text-muted-foreground">
-          <span className="font-mono">{org.id}</span>, created <Timestamp value={org.createdAt} />
-        </p>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold wrap-break-word">{org.name}</h2>
+          <p className="text-xs text-muted-foreground">
+            <span className="font-mono">{org.id}</span>, created <Timestamp value={org.createdAt} />
+          </p>
+        </div>
+        {isSuperadmin && <SuspensionButton org={org} />}
       </div>
+      {org.suspendedAt !== null && (
+        <p
+          role="note"
+          className="rounded-md border border-danger/30 bg-danger/10 px-3 py-2 wrap-break-word"
+        >
+          Suspended since <Timestamp value={org.suspendedAt} />.{" "}
+          {org.suspendedReason ? `Reason: ${org.suspendedReason}` : "No reason was given."}
+        </p>
+      )}
       <Tabs.Root defaultValue="members">
-        <Tabs.List className="mb-3 flex gap-5 border-b border-border">
-          <Tabs.Tab value="members" className={TAB_CLASS}>
-            Members
-          </Tabs.Tab>
-          <Tabs.Tab value="invitations" className={TAB_CLASS}>
-            Invitations
-          </Tabs.Tab>
-        </Tabs.List>
+        <TabList>
+          <Tab value="members">Members</Tab>
+          <Tab value="invitations">Invitations</Tab>
+        </TabList>
         <Tabs.Panel value="members">
           <Members orgId={org.id} />
         </Tabs.Panel>
@@ -368,7 +381,10 @@ export function OrganizationsPage() {
                     className="flex flex-col gap-0.5 px-3 py-2.5 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:bg-accent"
                   >
                     <span className="flex items-baseline justify-between gap-3">
-                      <span className="truncate font-medium">{org.name}</span>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="truncate font-medium">{org.name}</span>
+                        {org.suspendedAt !== null && <Badge tone="danger">Suspended</Badge>}
+                      </span>
                       <span className="truncate font-mono text-xs text-muted-foreground">
                         {org.slug}
                       </span>

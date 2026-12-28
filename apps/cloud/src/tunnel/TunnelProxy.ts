@@ -15,12 +15,14 @@ import { clientNetwork } from "../clientNetwork.ts";
 import * as CloudConfig from "../config.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import { endpointKeyFromHost } from "../environments/TunnelAllocations.ts";
-import { refuseUpgrade } from "./refuseUpgrade.ts";
+import { type Refusal, refuseUpgrade } from "./refuseUpgrade.ts";
 import { type Tunnel, TunnelStreamError } from "./Tunnel.ts";
 import * as TunnelRegistry from "./TunnelRegistry.ts";
 
 /** Requests and WebSockets one client address may have open, so none can use up a machine's. */
 const MAX_STREAMS_PER_CLIENT = 100;
+/** How long a visitor waits for a machine that has yet to end the sessions of someone else. */
+const ADMISSION_TIMEOUT = "5 seconds";
 
 type HeaderPairs = ReadonlyArray<readonly [string, string]>;
 
@@ -78,6 +80,12 @@ export const failureResponse = (error: unknown) => {
     default:
       return { status: 502, detail: "CabriCode is not reachable on the machine." };
   }
+};
+/** The machine is asked again on the next heartbeat. */
+const NOT_ADMITTED: Refusal = {
+  status: 503,
+  detail: "The machine is still ending old sessions. Try again shortly.",
+  retryAfterSeconds: 15,
 };
 const OFFLINE = { status: 530, detail: "The machine is not connected." };
 
@@ -145,7 +153,7 @@ export const layer = Layer.effect(
     /** Runs `serve` with the live tunnel of the requested hostname, or answers with an error. */
     const withTunnel = (
       request: NodeHttp.IncomingMessage,
-      fail: (response: { readonly status: number; readonly detail: string }) => void,
+      fail: (refusal: Refusal) => void,
       serve: (tunnel: Tunnel) => Promise<void>,
     ) => {
       const endpointKey = endpointKeyFromHost(config, request.headers.host);
@@ -154,13 +162,18 @@ export const layer = Layer.effect(
         links.getByEndpointKey(endpointKey).pipe(
           Effect.flatMap((link) => {
             const tunnel = link === null ? undefined : registry.get(endpointKey);
-            return tunnel === undefined
-              ? Effect.sync(() => fail(OFFLINE))
-              : Effect.promise(() =>
-                  tunnel.visitorsAdmitted
-                    .then(() => serve(tunnel))
-                    .catch((error) => fail(failureResponse(error))),
-                );
+            if (tunnel === undefined) return Effect.sync(() => fail(OFFLINE));
+            return Effect.promise(() => tunnel.visitorsAdmitted).pipe(
+              Effect.andThen(
+                Effect.sync(
+                  () => void serve(tunnel).catch((error) => fail(failureResponse(error))),
+                ),
+              ),
+              Effect.timeoutOrElse({
+                duration: ADMISSION_TIMEOUT,
+                orElse: () => Effect.sync(() => fail(NOT_ADMITTED)),
+              }),
+            );
           }),
           Effect.catch((error) =>
             Effect.logError("Tunnel request authorization failed", error).pipe(
@@ -177,9 +190,10 @@ export const layer = Layer.effect(
       request: (request, response, clientIp) =>
         withTunnel(
           request,
-          ({ status, detail }) => {
+          ({ status, detail, retryAfterSeconds }) => {
             if (response.headersSent) return void response.destroy();
             response.writeHead(status, {
+              ...(retryAfterSeconds !== undefined && { "retry-after": String(retryAfterSeconds) }),
               "cache-control": "no-store",
               "content-type": "text/plain; charset=utf-8",
               // The rest of the upload was not read, so the connection cannot be reused.

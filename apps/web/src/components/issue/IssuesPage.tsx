@@ -33,6 +33,7 @@ import {
   LayersIcon,
   PenLineIcon,
   Plug2Icon,
+  PlusIcon,
   UserCheckIcon,
   UsersIcon,
 } from "lucide-react";
@@ -72,6 +73,7 @@ import {
 } from "~/components/pullRequest/PullRequestListFilters";
 import { type MessageResolver, type Unresolved } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
+import { newIssueEnvironmentIdsAtom, openNewIssueDialog } from "./cabricodeNewIssueState";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
 import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
@@ -223,6 +225,7 @@ export function IssuesPage() {
   const { environments } = useEnvironments();
   const projects = useProjects();
   const issuesSupported = useIssuesSupported();
+  const canCreateIssue = useAtomValue(newIssueEnvironmentIdsAtom).length > 0;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
 
   const capableEnvironments = environments.filter(
@@ -885,6 +888,12 @@ export function IssuesPage() {
                     options={hostOptions}
                     onChange={(host) => updateSearch({ host: host || undefined })}
                   />
+                ) : null}
+                {canCreateIssue ? (
+                  <Button variant="outline" onClick={openNewIssueDialog}>
+                    <PlusIcon />
+                    <T>New issue</T>
+                  </Button>
                 ) : null}
                 <Button
                   size="icon"

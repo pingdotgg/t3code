@@ -17,6 +17,7 @@ import * as OpenApi from "effect/http-api/OpenApi";
 import {
   EnvironmentId,
   IsoDateTime,
+  NonNegativeInt,
   PositiveInt,
   ThreadId,
   TrimmedNonEmptyString,
@@ -36,6 +37,7 @@ import {
   IssueReactionInput,
   IssueSetStateInput,
   IssueSummary,
+  IssueTemplateList,
   IssueUpdateInput,
   ISSUE_CANDIDATES_QUERY_MAX_LENGTH,
   ThreadIssueLinkSource,
@@ -89,6 +91,16 @@ export class CabriCodeValidationError extends Schema.TaggedError<CabriCodeValida
   "CabriCodeValidationError",
   { detail: TrimmedNonEmptyString },
   { httpApiStatus: 400 },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+export class CabriCodeRateLimitError extends Schema.TaggedError<CabriCodeRateLimitError>()(
+  "CabriCodeRateLimitError",
+  { detail: TrimmedNonEmptyString, retryAfterSeconds: PositiveInt },
+  { httpApiStatus: 429 },
 ) {
   override get message(): string {
     return this.detail;
@@ -162,15 +174,18 @@ export const CabriCodeBootstrapStatus = Schema.Struct({
 });
 export type CabriCodeBootstrapStatus = typeof CabriCodeBootstrapStatus.Type;
 
+const PASSWORD_MAX_LENGTH = 128;
+/** A password being chosen. Never trimmed: spaces are part of a password. */
+export const CabriCodeNewPassword = Schema.RedactedFromValue(
+  Schema.String.check(Schema.isMinLength(8), Schema.isMaxLength(PASSWORD_MAX_LENGTH)),
+);
+
 export const CabriCodeBootstrapSetupInput = Schema.Struct({
   /** The one-time secret the operator configured. */
   secret: Schema.RedactedFromValue(TrimmedNonEmptyString),
   name: TrimmedNonEmptyString,
   email: TrimmedNonEmptyString.check(Schema.isMaxLength(320)),
-  // Never trimmed: spaces are part of a password.
-  password: Schema.RedactedFromValue(
-    Schema.String.check(Schema.isMinLength(8), Schema.isMaxLength(128)),
-  ),
+  password: CabriCodeNewPassword,
   organizationName: TrimmedNonEmptyString,
 });
 export type CabriCodeBootstrapSetupInput = typeof CabriCodeBootstrapSetupInput.Type;
@@ -190,7 +205,12 @@ const BootstrapGroup = HttpApiGroup.make("bootstrap").add(
   HttpApiEndpoint.post("setup", "/v1/bootstrap/setup", {
     payload: CabriCodeBootstrapSetupInput,
     success: CabriCodeOrg,
-    error: [CabriCodeAuthError, CabriCodeConflictError, CabriCodeValidationError],
+    error: [
+      CabriCodeAuthError,
+      CabriCodeConflictError,
+      CabriCodeValidationError,
+      CabriCodeRateLimitError,
+    ],
   }),
 );
 
@@ -202,6 +222,74 @@ const InvitationsGroup = HttpApiGroup.make("invitations").add(
     error: CabriCodeNotFoundError,
   }),
 );
+
+// The signed-in person's own account
+
+export const CabriCodeAccountOrg = Schema.Struct({
+  ...CabriCodeOrg.fields,
+  /** A suspended org is listed but cannot be made active. */
+  suspendedAt: Schema.NullOr(IsoDateTime),
+});
+export type CabriCodeAccountOrg = typeof CabriCodeAccountOrg.Type;
+
+export const CabriCodeActiveOrgInput = Schema.Struct({
+  organizationId: Schema.NullOr(CabriCodeOrgId),
+});
+export type CabriCodeActiveOrgInput = typeof CabriCodeActiveOrgInput.Type;
+
+/** Of the session that asks, so each signed-in client has its own. */
+export const CabriCodeActiveOrg = Schema.Struct({
+  activeOrganizationId: Schema.NullOr(CabriCodeOrgId),
+});
+export type CabriCodeActiveOrg = typeof CabriCodeActiveOrg.Type;
+
+export const CabriCodeActiveOrgState = Schema.Struct({
+  ...CabriCodeActiveOrg.fields,
+  organizations: Schema.Array(CabriCodeAccountOrg),
+});
+export type CabriCodeActiveOrgState = typeof CabriCodeActiveOrgState.Type;
+
+export const CabriCodeLeaveOrgResult = Schema.Struct({
+  leftOrganizationId: CabriCodeOrgId,
+  ...CabriCodeActiveOrg.fields,
+});
+export type CabriCodeLeaveOrgResult = typeof CabriCodeLeaveOrgResult.Type;
+
+export const CabriCodeChangePasswordInput = Schema.Struct({
+  currentPassword: Schema.RedactedFromValue(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(PASSWORD_MAX_LENGTH)),
+  ),
+  newPassword: CabriCodeNewPassword,
+});
+export type CabriCodeChangePasswordInput = typeof CabriCodeChangePasswordInput.Type;
+
+export const CabriCodeChangePasswordResult = Schema.Struct({
+  ok: Schema.Literal(true),
+  revokedSessions: NonNegativeInt,
+  revokedApiKeys: NonNegativeInt,
+});
+export type CabriCodeChangePasswordResult = typeof CabriCodeChangePasswordResult.Type;
+
+/** Never carries the session's token: whoever reads it could sign in with it. */
+export const CabriCodeAccountSession = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+  expiresAt: IsoDateTime,
+  ipAddress: Schema.NullOr(Schema.String),
+  userAgent: Schema.NullOr(Schema.String),
+  /** The one that asks. */
+  current: Schema.Boolean,
+});
+export type CabriCodeAccountSession = typeof CabriCodeAccountSession.Type;
+
+/** What the sign-in page needs to offer a provider, and nothing about its configuration. */
+export const CabriCodeSsoProviderSummary = Schema.Struct({
+  providerId: TrimmedNonEmptyString,
+  displayName: TrimmedNonEmptyString,
+  kind: Schema.Literal("oidc"),
+});
+export type CabriCodeSsoProviderSummary = typeof CabriCodeSsoProviderSummary.Type;
 
 // Issue scopes and repositories
 
@@ -485,6 +573,52 @@ const OrgsGroup = HttpApiGroup.make("orgs")
   )
   .middleware(CabriCodeCloudAuth);
 
+/** A session only: an API key must not outlive a password change, nor move the person's org. */
+const AccountGroup = HttpApiGroup.make("account")
+  .add(
+    HttpApiEndpoint.get("getActiveOrg", "/v1/account/active-org", {
+      success: CabriCodeActiveOrgState,
+    }),
+    HttpApiEndpoint.put("setActiveOrg", "/v1/account/active-org", {
+      payload: CabriCodeActiveOrgInput,
+      success: CabriCodeActiveOrg,
+      error: WriteErrors,
+    }),
+    HttpApiEndpoint.post("leaveOrg", "/v1/orgs/:orgId/leave", {
+      params: OrgParams,
+      success: CabriCodeLeaveOrgResult,
+      // The last owner cannot leave.
+      error: [...WriteErrors, CabriCodeConflictError],
+    }),
+    HttpApiEndpoint.post("changePassword", "/v1/account/password", {
+      payload: CabriCodeChangePasswordInput,
+      success: CabriCodeChangePasswordResult,
+      error: [
+        CabriCodeForbiddenError,
+        CabriCodeValidationError,
+        // An account that only signs in through a provider has no password to change.
+        CabriCodeConflictError,
+        CabriCodeRateLimitError,
+      ],
+    }),
+    HttpApiEndpoint.get("listSessions", "/v1/account/sessions", {
+      success: Schema.Struct({ sessions: Schema.Array(CabriCodeAccountSession) }),
+    }),
+    HttpApiEndpoint.delete("revokeSession", "/v1/account/sessions/:sessionId", {
+      params: { sessionId: TrimmedNonEmptyString },
+      success: Schema.Struct({ revoked: Schema.Literal(true) }),
+      error: ReadErrors,
+    }),
+  )
+  .middleware(CabriCodeSessionAuth);
+
+/** Public: the sign-in page reads it. */
+const SsoDiscoveryGroup = HttpApiGroup.make("ssoDiscovery").add(
+  HttpApiEndpoint.get("list", "/v1/auth/sso-providers", {
+    success: Schema.Struct({ providers: Schema.Array(CabriCodeSsoProviderSummary) }),
+  }),
+);
+
 const IssueScopesGroup = HttpApiGroup.make("issueScopes")
   .add(
     HttpApiEndpoint.get("list", "/v1/issue-scopes", { success: CabriCodeIssueScopeList }),
@@ -536,6 +670,11 @@ const IssuesGroup = HttpApiGroup.make("issues")
         ),
       },
       success: IssueCandidates,
+      error: ReadErrors,
+    }),
+    HttpApiEndpoint.get("templates", "/v1/issue-scopes/:scopeKey/templates", {
+      params: ScopeParams,
+      success: IssueTemplateList,
       error: ReadErrors,
     }),
     HttpApiEndpoint.get("get", "/v1/issue-scopes/:scopeKey/issues/:issueKey", {
@@ -622,7 +761,7 @@ const SharedThreadsGroup = HttpApiGroup.make("sharedThreads")
       params: OrgParams,
       payload: CabriCodeSharedThreadCreateInput,
       success: CabriCodeSharedThreadCreateResult,
-      error: WriteErrors,
+      error: [...WriteErrors, CabriCodeRateLimitError],
     }),
     HttpApiEndpoint.get("list", "/v1/orgs/:orgId/shared-threads", {
       params: OrgParams,
@@ -653,6 +792,8 @@ export const CabriCodeCloudApi = HttpApi.make("CabriCodeCloudApi").add(
   BootstrapGroup,
   InvitationsGroup,
   OrgsGroup,
+  AccountGroup,
+  SsoDiscoveryGroup,
   IssueScopesGroup,
   IssuesGroup,
   SharedThreadsGroup,

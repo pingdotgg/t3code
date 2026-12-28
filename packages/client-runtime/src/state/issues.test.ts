@@ -265,6 +265,10 @@ describe("createIssueEnvironmentAtoms", () => {
           Effect.as(read(`list ${input.projectId}`, { ...input, tracker: "" }), {
             trackers: [{ tracker: input.projectId }],
           }),
+        [WS_METHODS.issuesTemplates]: (input: { tracker: string }) =>
+          Effect.as(read("templates", input), { templates: [], blankIssuesEnabled: true }),
+        [WS_METHODS.issuesCandidates]: (input: { tracker: string }) =>
+          Effect.as(read("candidates", input), { labels: [], assignees: [], truncated: false }),
       };
       const supervisor = EnvironmentSupervisor.of({
         target: { environmentId },
@@ -295,24 +299,37 @@ describe("createIssueEnvironmentAtoms", () => {
           issues.detail({ environmentId, input: { projectId, tracker, scope: "WEB", key: "1" } }),
         );
         registry.mount(issues.list({ environmentId, input: { projectId, state: "open" } }));
+        const scope = { projectId, tracker, scope: "WEB" };
+        registry.mount(issues.templates({ environmentId, input: scope }));
+        registry.mount(issues.candidates({ environmentId, input: scope }));
       }
       const next = (count: number) =>
         Effect.map(Queue.takeN(reads, count), (taken) => taken.toSorted());
-      expect(yield* next(4)).toEqual([
+      expect(yield* next(8)).toEqual([
+        "candidates cabricode",
+        "candidates github",
         "detail cabricode",
         "detail github",
         "list cabricode",
         "list github",
+        "templates cabricode",
+        "templates github",
       ]);
+      const reread = [
+        "candidates cabricode",
+        "detail cabricode refresh",
+        "list cabricode",
+        "templates cabricode",
+      ];
 
       // The revision found on subscribing is what was just read.
       yield* Queue.offer(revisions, 5);
       yield* Deferred.await(subscribed);
       expect(yield* Queue.size(reads)).toBe(0);
       yield* Queue.offer(revisions, 6);
-      expect(yield* next(2)).toEqual(["detail cabricode refresh", "list cabricode"]);
+      expect(yield* next(4)).toEqual(reread);
       yield* Queue.offer(revisions, 7);
-      expect(yield* next(2)).toEqual(["detail cabricode refresh", "list cabricode"]);
+      expect(yield* next(4)).toEqual(reread);
       expect(yield* Queue.size(reads)).toBe(0);
     }),
   );

@@ -56,7 +56,7 @@ const layerIssueRedirect = HttpRouter.use(
 
 const layerNotFound = HttpRouter.add("*", "/*", HttpServerResponse.empty({ status: 404 }));
 
-const NATIVE_ORIGIN = /^cabricode(-dev)?:\/\//;
+const NATIVE_ORIGIN = /^cabricode(-dev|-preview)?:\/\//;
 const MAX_AGE_SECONDS = 86_400;
 
 const layerCors = HttpRouter.middleware(

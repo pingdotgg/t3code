@@ -1,4 +1,8 @@
 import {
+  CabriCodeAdminInvitationCreated,
+  type CabriCodeAdminInvitationCreateInput,
+} from "@t3tools/contracts/cabricodeAdmin";
+import {
   type CabriCodeBootstrapSetupInput,
   CabriCodeBootstrapStatus,
   CabriCodeInvitationPreview,
@@ -6,11 +10,13 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { cabricodeAuthStore } from "./cabricodeAuth";
 import { resolveCloudPublicConfig } from "./publicConfig";
 
 const decodeErrorBody = Schema.decodeUnknownOption(Schema.Struct({ detail: Schema.String }));
 const decodeStatus = Schema.decodeUnknownSync(CabriCodeBootstrapStatus);
 const decodeInvitation = Schema.decodeUnknownSync(CabriCodeInvitationPreview);
+const decodeCreatedInvitation = Schema.decodeUnknownSync(CabriCodeAdminInvitationCreated);
 
 export class CabriCodeCloudError extends Schema.TaggedError<CabriCodeCloudError>()(
   "CabriCodeCloudError",
@@ -21,7 +27,7 @@ export class CabriCodeCloudError extends Schema.TaggedError<CabriCodeCloudError>
   }
 }
 
-/** The endpoints a person uses before they have a session, so none of them sends credentials. */
+/** Never sends cookies: most of these run before a person has a session, the rest pass a token. */
 async function request(path: string, init?: RequestInit): Promise<unknown> {
   const { relayUrl } = resolveCloudPublicConfig();
   const response = await fetch(new URL(path, relayUrl ?? undefined), {
@@ -50,4 +56,19 @@ export async function setUpInstance(
     headers: { "content-type": "application/json" },
     body: JSON.stringify(input),
   });
+}
+
+export async function inviteMember(
+  organizationId: string,
+  input: typeof CabriCodeAdminInvitationCreateInput.Encoded,
+) {
+  const token = await cabricodeAuthStore.getJwt();
+  if (token === null) throw new CabriCodeCloudError({ status: 401 });
+  return decodeCreatedInvitation(
+    await request(`/v1/admin/orgs/${encodeURIComponent(organizationId)}/invitations`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify(input),
+    }),
+  );
 }

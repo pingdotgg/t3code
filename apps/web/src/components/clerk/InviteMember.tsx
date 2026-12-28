@@ -1,10 +1,12 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { CabriCodeOrgRole } from "@t3tools/contracts/cabricodeCloud";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { CopyIcon } from "lucide-react";
-import { type SubmitEvent, Suspense, use, useState } from "react";
+import { type SubmitEvent, useState } from "react";
 
-import { CabriCodeAuthRequestError, loadCabriCodeAuthClient } from "../../cloud/cabricodeAuth";
-import { useActiveOrganization, useCanInviteMembers } from "../../cloud/managedAuth";
+import { activeOrganization, cabricodeAccount } from "../../cloud/cabricodeAccount";
+import { inviteMember } from "../../cloud/cabricodeCloudApi";
+import { configuredHostedAppUrl } from "../../hostedPairing";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { AuthError, useAuthSubmit } from "../auth/CloudAuthForm";
 import { Button } from "../ui/button";
@@ -19,23 +21,12 @@ const ROLES: ReadonlyArray<{ readonly value: InvitedRole; readonly label: string
   { value: "viewer", label: msg("Viewer") },
 ];
 
-/** The desktop app has no Better Auth client in the renderer, so it invites from the browser. */
 export function InviteMember() {
-  if (window.desktopBridge?.cloudAuth) return null;
-  return (
-    <Suspense>
-      <BrowserInviteMember />
-    </Suspense>
-  );
-}
-
-function BrowserInviteMember() {
-  const client = use(loadCabriCodeAuthClient());
-  const organization = useActiveOrganization(client);
-  const canInvite = useCanInviteMembers(client);
-  if (!organization || !canInvite) return null;
+  const active = activeOrganization(useAtomValue(cabricodeAccount.activeOrgAtom));
+  // The server decides for itself; this only hides a form it would refuse.
+  if (active?.role !== "owner" && active?.role !== "admin") return null;
   // Keyed, so a link for one organization never shows under another.
-  return <InviteMemberForm key={organization.id} organizationId={organization.id} />;
+  return <InviteMemberForm key={active.id} organizationId={active.id} />;
 }
 
 function InviteMemberForm({ organizationId }: { readonly organizationId: string }) {
@@ -57,15 +48,9 @@ function InviteMemberForm({ organizationId }: { readonly organizationId: string 
 
   const invite = async () => {
     setInvited(null);
-    const client = await loadCabriCodeAuthClient();
-    const { data, error } = await client.organization.inviteMember({
-      email: email.trim(),
-      role,
-      organizationId,
-    });
-    if (error) throw CabriCodeAuthRequestError.from(error);
-    const url = `${window.location.origin}/accept-invitation?id=${encodeURIComponent(data.id)}`;
-    setInvited({ email: data.email, url });
+    const created = await inviteMember(organizationId, { email: email.trim(), role });
+    const url = new URL(created.invitePath, configuredHostedAppUrl() ?? window.location.origin);
+    setInvited({ email: created.invitation.email, url: url.href });
     setEmail("");
   };
   const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {

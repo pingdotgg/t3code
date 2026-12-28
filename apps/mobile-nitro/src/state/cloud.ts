@@ -11,8 +11,16 @@ import {
   readManagedRelaySnapshotState,
   setManagedRelaySession,
 } from "@t3tools/client-runtime/relay";
+import {
+  buildNativeSignInUrl,
+  createAccountAtoms,
+  createNativeSignIn,
+  type NativeSignIn,
+  parseNativeSignInCallbackUrl,
+} from "@t3tools/client-runtime/state/cabricodeAccount";
 import { createRelayEnvironmentDiscoveryAtoms } from "@t3tools/client-runtime/state/relay";
 import {
+  type AtomCommand,
   createRuntimeCommand,
   runAtomCommand,
   squashAtomCommandFailure,
@@ -25,15 +33,16 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import {
+  appUrlScheme,
   setPushRegistrationSession,
   unregisterPushDevice,
 } from "../features/notifications/pushRegistration.ts";
 import { makeCabriCodeAuth } from "../cloud/cabricodeAuth.ts";
-import { RELAY_URL } from "../cloud/config.ts";
+import { HOSTED_APP_URL, RELAY_URL } from "../cloud/config.ts";
 import { connectionAtomRuntime, relayAtomRuntime } from "../connection/runtime.ts";
 import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { platformFetch } from "../platform/globals.ts";
-import { t3Platform } from "../platform/native.ts";
+import { openUrl, t3Platform } from "../platform/native.ts";
 import { markStartupPhase } from "../platform/startupTrace.ts";
 import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -215,16 +224,86 @@ const resetRelayTokenCache = createRuntimeCommand(connectionAtomRuntime, {
     ManagedRelay.ManagedRelayClient.pipe(Effect.flatMap((client) => client.resetTokenCache)),
 });
 
+async function dropRelayState(): Promise<void> {
+  for (const command of [environmentCatalog.removeRelayEnvironments, resetRelayTokenCache]) {
+    const result = await runAtomCommand(appAtomRegistry, command, undefined);
+    if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+  }
+}
+
 /** Drops relay environments and relay tokens locally, then ends the session. */
 export async function signOutOfConnect(): Promise<void> {
   // Before the session ends, so the relay stops pushing to this device.
   await unregisterPushDevice(readRelayToken).catch(() => undefined);
   deactivate();
-  for (const command of [environmentCatalog.removeRelayEnvironments, resetRelayTokenCache]) {
-    const result = await runAtomCommand(appAtomRegistry, command, undefined);
-    if (result._tag !== "Success") throw squashAtomCommandFailure(result);
-  }
+  await dropRelayState();
   await auth.signOut();
+}
+
+/** The signed-in person's organizations, password and sessions. */
+export const cabricodeAccount = createAccountAtoms(relayAtomRuntime, {
+  label: "nitro:cabricode",
+  relayUrl: () => RELAY_URL,
+});
+
+export const inviteMember = auth.inviteMember;
+
+/** Runs an account command and throws what the cloud refused it with. */
+export async function runAccountCommand<W, A, E>(
+  command: AtomCommand<W, A, E>,
+  input: W,
+): Promise<A> {
+  const result = await runAtomCommand(appAtomRegistry, command, input, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+  return result.value;
+}
+
+/**
+ * Relay tokens, saved routes and the server list belong to the organization that was active when
+ * they were read, so changing it (switching or leaving) drops them and reads again.
+ */
+export async function changeConnectOrganization(change: () => Promise<unknown>): Promise<void> {
+  await change();
+  // Swapping the session in place would keep its readers, so it has to go away first.
+  setManagedRelaySession(appAtomRegistry, null);
+  const [cleanUp] = await Promise.allSettled([dropRelayState()]);
+  await readAccount();
+  const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId;
+  if (accountId !== undefined) managedRelayQueries.refreshEnvironments(appAtomRegistry, accountId);
+  await runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshAfterMutation, undefined);
+  if (cleanUp.status === "rejected") throw cleanUp.reason;
+}
+
+// Kept in memory only, so a link cannot sign the app in after a restart.
+let pendingSignIn: NativeSignIn | null = null;
+const signInScheme = () => appUrlScheme(t3Platform().getAppBuild().bundleId);
+
+/** Opens the provider in the system browser, which answers through `finishProviderSignIn`. */
+export function startProviderSignIn(providerId: string): void {
+  pendingSignIn = createNativeSignIn((length) => new Uint8Array(t3Platform().randomBytes(length)));
+  openUrl(
+    buildNativeSignInUrl({
+      appUrl: HOSTED_APP_URL,
+      scheme: signInScheme(),
+      signIn: pendingSignIn,
+      providerId,
+    }),
+  );
+}
+
+/** Resolves whether `url` answered the sign-in this app started. */
+export async function finishProviderSignIn(url: string): Promise<boolean> {
+  if (pendingSignIn === null) return false;
+  const { state, codeVerifier } = pendingSignIn;
+  const token = parseNativeSignInCallbackUrl(url, { scheme: signInScheme(), state });
+  if (token === null) return false;
+  pendingSignIn = null;
+  await auth.signInWithCode({ token, state, code_verifier: codeVerifier });
+  await readAccount();
+  return true;
 }
 
 /** Adds a discovered relay environment to this device's catalog. */

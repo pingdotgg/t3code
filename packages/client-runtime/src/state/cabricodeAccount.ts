@@ -1,0 +1,199 @@
+/**
+ * The signed-in person's own account on the CabriCode cloud: the active organization, password and
+ * sessions, and signing in through a provider in the system browser.
+ */
+import type { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
+import { pkceChallenge } from "@t3tools/shared/cabricodePkce";
+import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
+import type * as HttpClient from "effect/http/HttpClient";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+
+import { managedRelaySessionAtom } from "../relay/managedRelayState.ts";
+import { makeCloudClient, signedInTarget } from "./cabricodeCloudClient.ts";
+import { createAtomCommandScheduler, createRuntimeCommand } from "./runtime.ts";
+
+interface AccountTarget {
+  readonly relayUrl: string;
+  /** From `/api/auth/token`. The cloud refuses API keys and machine credentials here. */
+  readonly sessionJwt: string;
+}
+
+const accountClient = (target: AccountTarget) =>
+  makeCloudClient(target.relayUrl, target.sessionJwt).pipe(Effect.map(({ account }) => account));
+
+const fetchActiveOrg = Effect.fn("account.fetchActiveOrg")(function* (target: AccountTarget) {
+  return yield* (yield* accountClient(target)).getActiveOrg();
+});
+
+const setActiveOrg = Effect.fn("account.setActiveOrg")(function* (
+  target: AccountTarget,
+  organizationId: CabriCodeOrgId | null,
+) {
+  return yield* (yield* accountClient(target)).setActiveOrg({ payload: { organizationId } });
+});
+
+export const leaveOrg = Effect.fn("account.leaveOrg")(function* (
+  target: AccountTarget,
+  orgId: CabriCodeOrgId,
+) {
+  return yield* (yield* accountClient(target)).leaveOrg({ params: { orgId } });
+});
+
+export const changePassword = Effect.fn("account.changePassword")(function* (
+  target: AccountTarget,
+  input: { readonly currentPassword: string; readonly newPassword: string },
+) {
+  return yield* (yield* accountClient(target)).changePassword({
+    payload: {
+      currentPassword: Redacted.make(input.currentPassword),
+      newPassword: Redacted.make(input.newPassword),
+    },
+  });
+});
+
+const listAccountSessions = Effect.fn("account.listSessions")(function* (target: AccountTarget) {
+  return (yield* (yield* accountClient(target)).listSessions()).sessions;
+});
+
+export const revokeAccountSession = Effect.fn("account.revokeSession")(function* (
+  target: AccountTarget,
+  sessionId: string,
+) {
+  return yield* (yield* accountClient(target)).revokeSession({ params: { sessionId } });
+});
+
+/** Needs no session: the sign-in page asks. */
+export const fetchSsoProviders = Effect.fn("account.fetchSsoProviders")(function* (
+  relayUrl: string,
+) {
+  const client = yield* makeCloudClient(relayUrl, null);
+  return (yield* client.ssoDiscovery.list()).providers;
+});
+
+/** The account of whoever is signed in, and the ways to change it. */
+export function createAccountAtoms<R, E>(
+  runtime: Atom.AtomRuntime<HttpClient.HttpClient | R, E>,
+  options: { readonly label: string; readonly relayUrl: () => string },
+) {
+  const { label, relayUrl } = options;
+  const activeOrgAtom = runtime
+    .atom((get) =>
+      signedInTarget(relayUrl(), get(managedRelaySessionAtom)).pipe(Effect.flatMap(fetchActiveOrg)),
+    )
+    .pipe(Atom.withLabel(`${label}:active-org`));
+  const sessionsAtom = runtime
+    .atom((get) =>
+      signedInTarget(relayUrl(), get(managedRelaySessionAtom)).pipe(
+        Effect.flatMap(listAccountSessions),
+      ),
+    )
+    .pipe(Atom.withLabel(`${label}:account-sessions`));
+  const ssoProvidersAtom = runtime
+    .atom(() => fetchSsoProviders(relayUrl()))
+    .pipe(Atom.withLabel(`${label}:sso-providers`));
+
+  const scheduler = createAtomCommandScheduler();
+  const command = <W, A, E2>(
+    name: string,
+    changed: Atom.Atom<unknown>,
+    execute: (target: AccountTarget, input: W) => Effect.Effect<A, E2, HttpClient.HttpClient>,
+  ) =>
+    createRuntimeCommand(runtime, {
+      label: `${label}:${name}`,
+      scheduler,
+      // Two quick choices of an organization must arrive in the order they were made.
+      concurrency: { mode: "serial", key: () => "account" },
+      execute: (input: W, registry: AtomRegistry.AtomRegistry) =>
+        signedInTarget(relayUrl(), registry.get(managedRelaySessionAtom)).pipe(
+          Effect.flatMap((target) => execute(target, input)),
+          Effect.tap(() => Effect.sync(() => registry.refresh(changed))),
+        ),
+    });
+
+  return {
+    activeOrgAtom,
+    sessionsAtom,
+    ssoProvidersAtom,
+    setActiveOrg: command("set-active-org", activeOrgAtom, setActiveOrg),
+    leaveOrg: command("leave-org", activeOrgAtom, leaveOrg),
+    changePassword: command("change-password", sessionsAtom, changePassword),
+    revokeSession: command("revoke-session", sessionsAtom, revokeAccountSession),
+  };
+}
+
+/** What a sign-in in the system browser is bound to. Keep it in memory until the app is reopened. */
+export interface NativeSignIn {
+  readonly state: string;
+  readonly codeVerifier: string;
+  readonly codeChallenge: string;
+}
+
+/** `randomBytes` must be cryptographically secure. React Native has no `crypto` of its own. */
+export function createNativeSignIn(randomBytes: (length: number) => Uint8Array): NativeSignIn {
+  const codeVerifier = Base64Url.encode(randomBytes(32));
+  return {
+    state: Base64Url.encode(randomBytes(16)),
+    codeVerifier,
+    codeChallenge: pkceChallenge(codeVerifier),
+  };
+}
+
+/**
+ * The web app's sign-in page, as the desktop app opens it. With `providerId` the page goes straight
+ * to that provider. The code it returns is exchanged at `/api/auth/electron/token`.
+ */
+export function buildNativeSignInUrl(input: {
+  readonly appUrl: string;
+  readonly scheme: string;
+  readonly signIn: Pick<NativeSignIn, "state" | "codeChallenge">;
+  readonly providerId?: string;
+}): string {
+  const url = new URL("/sign-in", input.appUrl);
+  url.search = new URLSearchParams({
+    client_id: "electron",
+    scheme: input.scheme,
+    state: input.signIn.state,
+    code_challenge: input.signIn.codeChallenge,
+    code_challenge_method: "S256",
+    ...(input.providerId === undefined ? {} : { provider: input.providerId }),
+  }).toString();
+  return url.toString();
+}
+
+const CallbackToken = Schema.fromJsonString(
+  Schema.Struct({ identifier: Schema.NonEmptyString, state: Schema.NonEmptyString }),
+);
+const encodeCallbackToken = Schema.encodeSync(CallbackToken);
+const decodeCallbackToken = Schema.decodeUnknownOption(CallbackToken);
+
+// Compared as text: React Native's `URL` does not parse every custom scheme.
+const callbackPrefix = (scheme: string) => `${scheme}://auth/callback#token=`;
+
+export const buildNativeSignInCallbackUrl = (input: {
+  readonly scheme: string;
+  readonly code: string;
+  readonly state: string;
+}): string =>
+  callbackPrefix(input.scheme) +
+  Base64Url.encode(encodeCallbackToken({ identifier: input.code, state: input.state }));
+
+/** The one-time code, or null unless the link answers the sign-in that `state` started. */
+export function parseNativeSignInCallbackUrl(
+  value: string,
+  expected: { readonly scheme: string; readonly state: string },
+): string | null {
+  const prefix = callbackPrefix(expected.scheme);
+  if (!value.startsWith(prefix)) return null;
+  const token = Base64Url.decodeString(value.slice(prefix.length)).pipe(
+    Result.getOrElse(() => ""),
+    decodeCallbackToken,
+    Option.getOrNull,
+  );
+  return token?.state === expected.state ? token.identifier : null;
+}

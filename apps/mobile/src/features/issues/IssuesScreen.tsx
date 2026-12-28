@@ -56,6 +56,7 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
+import { newIssueEnvironmentIdsAtom } from "./cabricodeNewIssueState";
 import { isSelectedIssueRow, issueParamsKey } from "./issueParams";
 import { IssueListRow } from "./IssueListRow";
 import type { PullRequestFilterMenu } from "../pull-requests/PullRequestListFilters";
@@ -148,6 +149,7 @@ export function IssuesScreen(
   const navigation = useNavigation();
   const [{ labels, assignee }, setFilters] = useAtom(issueListFiltersAtom);
   const { themeAppearance } = useAppearancePreferences();
+  const canCreate = useAtomValue(newIssueEnvironmentIdsAtom).length > 0;
   const [sort, setSort] = useState<IssueListSort>("updated");
   const listInput: IssueListInput = {
     ...DEFAULT_ISSUE_LIST_INPUT,
@@ -456,6 +458,15 @@ export function IssuesScreen(
                   : FILTER_ROW_STYLE
               }
             >
+              {canCreate ? (
+                <Chip
+                  label={gt`New issue`}
+                  icon="plus"
+                  glass
+                  colorScheme={themeAppearance}
+                  onPress={() => navigation.navigate("NewIssue")}
+                />
+              ) : null}
               <SavedViewsMenu<IssueSavedViewScope>
                 read={(preferences) => preferences.issueSavedViews}
                 write={(issueSavedViews) => ({ issueSavedViews })}

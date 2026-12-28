@@ -5,8 +5,9 @@ import type { CabriCodeIssueScopeKey, CabriCodeOrgRole } from "@t3tools/contract
 import { and, asc, eq, isNull, type SQL, sql, type SQLWrapper } from "drizzle-orm";
 
 import { type CloudDatabase, utcNow } from "../db.ts";
-import { member, organization, user } from "../persistence/auth-schema.ts";
+import { member, organization, session, user } from "../persistence/auth-schema.ts";
 import { issueScopes } from "../persistence/schema.ts";
+import { lockSessions } from "./credentials.ts";
 
 /** Better Auth stores several roles comma-separated. */
 export const parseRoles = (role: string): ReadonlySet<string> =>
@@ -88,18 +89,41 @@ export async function createOrganization(
   return org;
 }
 
-/** The oldest org the user owns: where their machines are linked. */
+const selectDefaultOrg = (db: CloudDatabase, userId: string | SQLWrapper) =>
+  db
+    .select({ orgId: member.organizationId })
+    .from(member)
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .where(
+      and(
+        eq(member.userId, userId),
+        holdsRole(member.role, "owner"),
+        isNull(organization.suspendedAt),
+      ),
+    )
+    .orderBy(asc(member.createdAt), asc(member.id))
+    .limit(1);
+
+/** The oldest org the user owns that is not suspended: where their machines are linked. */
 export const findDefaultOrg = async (
   db: CloudDatabase,
   userId: string,
-): Promise<string | undefined> => {
-  const [row] = await db
-    .select({ orgId: member.organizationId })
-    .from(member)
-    .where(and(eq(member.userId, userId), holdsRole(member.role, "owner")))
-    .orderBy(asc(member.createdAt), asc(member.id))
-    .limit(1);
-  return row?.orgId;
+): Promise<string | undefined> => (await selectDefaultOrg(db, userId))[0]?.orgId;
+
+/** Moves sessions off an org that was suspended, or that `userId` left. Call after that change. */
+export const resetActiveOrg = async (
+  tx: CloudDatabase,
+  { orgId, userId }: { readonly orgId: string; readonly userId?: string },
+): Promise<void> => {
+  const match = and(
+    eq(session.activeOrganizationId, orgId),
+    userId === undefined ? undefined : eq(session.userId, userId),
+  );
+  await lockSessions(tx, match);
+  await tx
+    .update(session)
+    .set({ activeOrganizationId: sql`(${selectDefaultOrg(tx, session.userId)})` })
+    .where(match);
 };
 
 export async function ensureDefaultOrg(

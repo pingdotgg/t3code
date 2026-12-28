@@ -24,14 +24,20 @@ import {
   CabriCodeAuthError,
   CabriCodeConflictError,
   CabriCodeForbiddenError,
+  CabriCodeIssueScope,
+  CabriCodeIssueScopeCreateInput,
+  CabriCodeIssueScopeKey,
+  CabriCodeNewPassword,
   CabriCodeNotFoundError,
   CabriCodeOrgId,
   CabriCodeOrgRole,
+  CabriCodeRateLimitError,
   CabriCodeSharedThreadListPage,
   CabriCodeSharedThreadListQuery,
   CabriCodeValidationError,
 } from "./cabricodeCloud.ts";
 import { CabriCodeGrantAccessLevel } from "./cabricodeEnvironment.ts";
+import { IssueCreateInput, IssueStateCategory } from "./issue.ts";
 import { RelayManagedEndpointProviderKind } from "./relay.ts";
 
 // Identity
@@ -77,6 +83,10 @@ const PageQuery = {
   cursor: Schema.optional(Cursor),
 };
 const NextCursor = Schema.NullOr(Cursor);
+const Email = TrimmedNonEmptyString.check(Schema.isMaxLength(320));
+const ShortName = TrimmedNonEmptyString.check(Schema.isMaxLength(100));
+const REASON_MAX_LENGTH = 500;
+const Deleted = Schema.Struct({ deleted: Schema.Literal(true) });
 
 // Audit logs
 
@@ -139,12 +149,21 @@ export const CabriCodeAdminOrg = Schema.Struct({
   createdAt: IsoDateTime,
   memberCount: NonNegativeInt,
   environmentCount: NonNegativeInt,
+  suspendedAt: Schema.NullOr(IsoDateTime),
+  suspendedReason: Schema.NullOr(Schema.String),
 });
 export type CabriCodeAdminOrg = typeof CabriCodeAdminOrg.Type;
 
+export const CabriCodeAdminOrgSuspendInput = Schema.Struct({
+  reason: Schema.optional(
+    Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(REASON_MAX_LENGTH))),
+  ),
+});
+export type CabriCodeAdminOrgSuspendInput = typeof CabriCodeAdminOrgSuspendInput.Type;
+
 /** The caller becomes its owner. */
 export const CabriCodeAdminOrgCreateInput = Schema.Struct({
-  name: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+  name: ShortName,
 });
 export type CabriCodeAdminOrgCreateInput = typeof CabriCodeAdminOrgCreateInput.Type;
 
@@ -171,7 +190,7 @@ export const CabriCodeAdminInvitation = Schema.Struct({
 export type CabriCodeAdminInvitation = typeof CabriCodeAdminInvitation.Type;
 
 export const CabriCodeAdminInvitationCreateInput = Schema.Struct({
-  email: TrimmedNonEmptyString.check(Schema.isMaxLength(320)),
+  email: Email,
   role: CabriCodeOrgRole,
 });
 export type CabriCodeAdminInvitationCreateInput = typeof CabriCodeAdminInvitationCreateInput.Type;
@@ -212,9 +231,228 @@ export const CabriCodeAdminUserPage = Schema.Struct({
 export type CabriCodeAdminUserPage = typeof CabriCodeAdminUserPage.Type;
 
 export const CabriCodeAdminBanInput = Schema.Struct({
-  reason: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(500))),
+  reason: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(REASON_MAX_LENGTH))),
 });
 export type CabriCodeAdminBanInput = typeof CabriCodeAdminBanInput.Type;
+
+export const CabriCodeAdminUserCreateInput = Schema.Struct({
+  email: Email,
+  name: ShortName,
+  password: CabriCodeNewPassword,
+  /** Also joins this org, as `role`. */
+  orgId: Schema.optional(Schema.NullOr(CabriCodeOrgId)),
+  role: Schema.optional(Schema.Literals(["owner", "admin", "member"])),
+});
+export type CabriCodeAdminUserCreateInput = typeof CabriCodeAdminUserCreateInput.Type;
+
+export const CabriCodeAdminResetPasswordInput = Schema.Struct({ password: CabriCodeNewPassword });
+export type CabriCodeAdminResetPasswordInput = typeof CabriCodeAdminResetPasswordInput.Type;
+
+export const CabriCodeAdminResetPasswordResult = Schema.Struct({
+  ok: Schema.Literal(true),
+  revokedSessions: NonNegativeInt,
+});
+export type CabriCodeAdminResetPasswordResult = typeof CabriCodeAdminResetPasswordResult.Type;
+
+// Single sign-on providers
+
+export const CabriCodeSsoProviderKind = Schema.Literal("oidc");
+export type CabriCodeSsoProviderKind = typeof CabriCodeSsoProviderKind.Type;
+
+/** `credential` is how Better Auth names an account that signs in with a password. */
+export const CabriCodeSsoProviderId = Schema.String.check(
+  Schema.isMaxLength(64),
+  Schema.isPattern(/^(?!credential$)[a-z0-9][a-z0-9-]*$/),
+);
+export type CabriCodeSsoProviderId = typeof CabriCodeSsoProviderId.Type;
+
+export const CabriCodeSsoDefaultRole = Schema.Literals(["admin", "member"]);
+export type CabriCodeSsoDefaultRole = typeof CabriCodeSsoDefaultRole.Type;
+
+/** `hasClientSecret` is all that is ever returned about the secret. */
+export const CabriCodeAdminSsoProvider = Schema.Struct({
+  providerId: CabriCodeSsoProviderId,
+  kind: CabriCodeSsoProviderKind,
+  displayName: Schema.String,
+  issuer: Schema.String,
+  clientId: Schema.String,
+  hasClientSecret: Schema.Boolean,
+  scopes: Schema.Array(Schema.String),
+  domains: Schema.Array(Schema.String),
+  trustEmailClaim: Schema.Boolean,
+  autoProvisionOrgId: Schema.NullOr(CabriCodeOrgId),
+  defaultRole: CabriCodeSsoDefaultRole,
+  enabled: Schema.Boolean,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type CabriCodeAdminSsoProvider = typeof CabriCodeAdminSsoProvider.Type;
+
+/** Plain HTTP is for a provider on the developer's own machine. */
+const SsoIssuer = Schema.String.check(
+  Schema.isMaxLength(2_048),
+  Schema.isPattern(
+    /^(?:https:\/\/[^\s/?#@]+|http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?)(?:\/[^\s?#]*)?$/,
+  ),
+);
+/** Lowercase, so that comparing one with an address needs no second rule. */
+const EmailDomain = Schema.String.check(
+  Schema.isMaxLength(253),
+  Schema.isPattern(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/),
+);
+
+const SsoProviderSettings = {
+  clientId: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  clientSecret: Schema.RedactedFromValue(
+    Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4_096)),
+  ),
+  displayName: ShortName,
+  /** Who may sign in with it. Never empty: that would let in every address the provider has. */
+  domains: Schema.Array(EmailDomain).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+};
+const SsoProviderOptions = {
+  scopes: Schema.optional(
+    Schema.Array(Schema.String.check(Schema.isMaxLength(128), Schema.isPattern(/^[!-~]+$/))).check(
+      Schema.isMaxLength(20),
+    ),
+  ),
+  /** Accepts an address the provider does not mark as verified. */
+  trustEmailClaim: Schema.optional(Schema.Boolean),
+  autoProvisionOrgId: Schema.optional(Schema.NullOr(CabriCodeOrgId)),
+  defaultRole: Schema.optional(CabriCodeSsoDefaultRole),
+  enabled: Schema.optional(Schema.Boolean),
+};
+
+export const CabriCodeAdminSsoProviderCreateInput = Schema.Struct({
+  providerId: CabriCodeSsoProviderId,
+  kind: Schema.optional(CabriCodeSsoProviderKind),
+  issuer: SsoIssuer,
+  ...SsoProviderSettings,
+  ...SsoProviderOptions,
+});
+export type CabriCodeAdminSsoProviderCreateInput = typeof CabriCodeAdminSsoProviderCreateInput.Type;
+
+/**
+ * The id and issuer never change: linked accounts are only known by them, so another issuer could
+ * sign in as anyone who used the first.
+ */
+export const CabriCodeAdminSsoProviderUpdateInput = Schema.Struct({
+  clientId: Schema.optional(SsoProviderSettings.clientId),
+  clientSecret: Schema.optional(SsoProviderSettings.clientSecret),
+  displayName: Schema.optional(SsoProviderSettings.displayName),
+  domains: Schema.optional(SsoProviderSettings.domains),
+  ...SsoProviderOptions,
+});
+export type CabriCodeAdminSsoProviderUpdateInput = typeof CabriCodeAdminSsoProviderUpdateInput.Type;
+
+// Issue scope configuration
+
+/** `completed` and `canceled` states are closed; the others are open. */
+export const CabriCodeWorkflowStateKind = Schema.Literals([
+  "backlog",
+  "unstarted",
+  "started",
+  "completed",
+  "canceled",
+]);
+export type CabriCodeWorkflowStateKind = typeof CabriCodeWorkflowStateKind.Type;
+
+export const CabriCodeAdminIssueScope = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  key: CabriCodeIssueScopeKey,
+  name: Schema.String,
+  archivedAt: Schema.NullOr(IsoDateTime),
+  issueCount: NonNegativeInt,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type CabriCodeAdminIssueScope = typeof CabriCodeAdminIssueScope.Type;
+
+/** The key is fixed: it is part of every issue's name. */
+export const CabriCodeAdminIssueScopeUpdateInput = Schema.Struct({
+  name: Schema.optional(CabriCodeIssueScope.fields.name),
+  archived: Schema.optional(Schema.Boolean),
+});
+export type CabriCodeAdminIssueScopeUpdateInput = typeof CabriCodeAdminIssueScopeUpdateInput.Type;
+
+export const CabriCodeAdminWorkflowState = Schema.Struct({
+  name: Schema.String,
+  kind: CabriCodeWorkflowStateKind,
+  category: IssueStateCategory,
+  closeReason: Schema.NullOr(Schema.String),
+  issueCount: NonNegativeInt,
+});
+export type CabriCodeAdminWorkflowState = typeof CabriCodeAdminWorkflowState.Type;
+
+const StateName = TrimmedNonEmptyString.check(Schema.isMaxLength(64));
+
+/** The whole list, in order. */
+export const CabriCodeAdminWorkflowStatesInput = Schema.Struct({
+  /** The names the caller saw, in order. A list that changed since is a conflict. */
+  expected: Schema.Array(Schema.String).check(Schema.isMaxLength(200)),
+  states: Schema.Array(
+    Schema.Struct({
+      name: StateName,
+      kind: CabriCodeWorkflowStateKind,
+      /** The state this one renames, so its issues follow. */
+      previousName: Schema.optional(TrimmedNonEmptyString),
+    }),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+});
+export type CabriCodeAdminWorkflowStatesInput = typeof CabriCodeAdminWorkflowStatesInput.Type;
+
+export const CabriCodeAdminIssueLabel = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: Schema.String,
+  color: Schema.NullOr(Schema.String),
+  issueCount: NonNegativeInt,
+});
+export type CabriCodeAdminIssueLabel = typeof CabriCodeAdminIssueLabel.Type;
+
+const LabelColor = Schema.NullOr(Schema.String.check(Schema.isPattern(/^#?[0-9a-fA-F]{6}$/)));
+
+export const CabriCodeAdminIssueLabelCreateInput = Schema.Struct({
+  name: ShortName,
+  color: LabelColor,
+});
+export type CabriCodeAdminIssueLabelCreateInput = typeof CabriCodeAdminIssueLabelCreateInput.Type;
+
+export const CabriCodeAdminIssueLabelUpdateInput = Schema.Struct({
+  name: Schema.optional(ShortName),
+  color: Schema.optional(LabelColor),
+});
+export type CabriCodeAdminIssueLabelUpdateInput = typeof CabriCodeAdminIssueLabelUpdateInput.Type;
+
+export const CabriCodeAdminIssueTemplate = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: Schema.String,
+  description: Schema.NullOr(Schema.String),
+  titlePrefix: Schema.NullOr(Schema.String),
+  body: Schema.String,
+  labelIds: Schema.Array(TrimmedNonEmptyString),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type CabriCodeAdminIssueTemplate = typeof CabriCodeAdminIssueTemplate.Type;
+
+/** Also replaces a template: what is left out is cleared. */
+export const CabriCodeAdminIssueTemplateInput = Schema.Struct({
+  name: ShortName,
+  description: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(500)))),
+  // Not trimmed: `Bug: ` ends in a space.
+  titlePrefix: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(200)))),
+  body: IssueCreateInput.fields.body,
+  labelIds: Schema.optional(IssueCreateInput.fields.labels),
+});
+export type CabriCodeAdminIssueTemplateInput = typeof CabriCodeAdminIssueTemplateInput.Type;
+
+export const CabriCodeAdminIssueScopeDetail = Schema.Struct({
+  scope: CabriCodeAdminIssueScope,
+  states: Schema.Array(CabriCodeAdminWorkflowState),
+  labels: Schema.Array(CabriCodeAdminIssueLabel),
+  templates: Schema.Array(CabriCodeAdminIssueTemplate),
+});
+export type CabriCodeAdminIssueScopeDetail = typeof CabriCodeAdminIssueScopeDetail.Type;
 
 // Environments and grants
 
@@ -286,9 +524,13 @@ const InvitationParams = { ...OrgParams, invitationId: TrimmedNonEmptyString };
 const UserParams = { userId: TrimmedNonEmptyString };
 const GrantsParams = { ...OrgParams, environmentId: EnvironmentId };
 const GrantParams = { ...GrantsParams, grantId: TrimmedNonEmptyString };
+const SsoProviderParams = { providerId: CabriCodeSsoProviderId };
+const ScopeParams = { ...OrgParams, scopeKey: CabriCodeIssueScopeKey };
+const LabelParams = { ...ScopeParams, labelId: TrimmedNonEmptyString };
+const TemplateParams = { ...ScopeParams, templateId: TrimmedNonEmptyString };
 
 const Errors = [CabriCodeForbiddenError, CabriCodeNotFoundError, CabriCodeValidationError] as const;
-/** Conflicts keep someone in charge: the last owner, the last superadmin, or oneself. */
+/** Conflicts keep someone in charge, or a name or list from being taken or changed twice. */
 const GuardedErrors = [...Errors, CabriCodeConflictError] as const;
 
 const OverviewGroup = HttpApiGroup.make("overview")
@@ -312,6 +554,18 @@ const OrganizationsGroup = HttpApiGroup.make("organizations")
       payload: CabriCodeAdminOrgCreateInput,
       success: CabriCodeAdminOrg,
       error: Errors,
+    }),
+    // Superadmin only, like the next one.
+    HttpApiEndpoint.post("suspend", "/v1/admin/orgs/:orgId/suspend", {
+      params: OrgParams,
+      payload: CabriCodeAdminOrgSuspendInput,
+      success: CabriCodeAdminOrg,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.post("unsuspend", "/v1/admin/orgs/:orgId/unsuspend", {
+      params: OrgParams,
+      success: CabriCodeAdminOrg,
+      error: GuardedErrors,
     }),
     HttpApiEndpoint.get("listMembers", "/v1/admin/orgs/:orgId/members", {
       params: OrgParams,
@@ -338,8 +592,8 @@ const OrganizationsGroup = HttpApiGroup.make("organizations")
       params: OrgParams,
       payload: CabriCodeAdminInvitationCreateInput,
       success: CabriCodeAdminInvitationCreated,
-      // The invitee is already a member.
-      error: GuardedErrors,
+      // A conflict is an invitee who is already a member.
+      error: [...GuardedErrors, CabriCodeRateLimitError],
     }),
     HttpApiEndpoint.delete("cancelInvitation", "/v1/admin/orgs/:orgId/invitations/:invitationId", {
       params: InvitationParams,
@@ -356,6 +610,22 @@ const UsersGroup = HttpApiGroup.make("users")
       query: CabriCodeAdminUserQuery,
       success: CabriCodeAdminUserPage,
       error: Errors,
+    }),
+    HttpApiEndpoint.post("create", "/v1/admin/users", {
+      payload: CabriCodeAdminUserCreateInput,
+      success: CabriCodeAdminUser,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.post("resetPassword", "/v1/admin/users/:userId/reset-password", {
+      params: UserParams,
+      payload: CabriCodeAdminResetPasswordInput,
+      success: CabriCodeAdminResetPasswordResult,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.delete("delete", "/v1/admin/users/:userId", {
+      params: UserParams,
+      success: Deleted,
+      error: GuardedErrors,
     }),
     HttpApiEndpoint.patch("setRole", "/v1/admin/users/:userId/role", {
       params: UserParams,
@@ -450,6 +720,111 @@ const SharedThreadSnapshotsGroup = HttpApiGroup.make("sharedThreadSnapshots")
   )
   .middleware(CabriCodeAdminAuth);
 
+/** Superadmin only. */
+const SsoProvidersGroup = HttpApiGroup.make("ssoProviders")
+  .add(
+    HttpApiEndpoint.get("list", "/v1/admin/sso-providers", {
+      success: Schema.Struct({ providers: Schema.Array(CabriCodeAdminSsoProvider) }),
+      error: Errors,
+    }),
+    HttpApiEndpoint.post("create", "/v1/admin/sso-providers", {
+      payload: CabriCodeAdminSsoProviderCreateInput,
+      success: CabriCodeAdminSsoProvider,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.patch("update", "/v1/admin/sso-providers/:providerId", {
+      params: SsoProviderParams,
+      payload: CabriCodeAdminSsoProviderUpdateInput,
+      success: CabriCodeAdminSsoProvider,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.delete("delete", "/v1/admin/sso-providers/:providerId", {
+      params: SsoProviderParams,
+      success: Deleted,
+      error: GuardedErrors,
+    }),
+  )
+  .middleware(CabriCodeAdminAuth);
+
+const IssueConfigGroup = HttpApiGroup.make("issueConfig")
+  .add(
+    HttpApiEndpoint.get("listScopes", "/v1/admin/orgs/:orgId/issue-scopes", {
+      params: OrgParams,
+      success: Schema.Struct({ scopes: Schema.Array(CabriCodeAdminIssueScope) }),
+      error: Errors,
+    }),
+    HttpApiEndpoint.post("createScope", "/v1/admin/orgs/:orgId/issue-scopes", {
+      params: OrgParams,
+      payload: CabriCodeIssueScopeCreateInput,
+      success: CabriCodeAdminIssueScope,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.get("getScope", "/v1/admin/orgs/:orgId/issue-scopes/:scopeKey", {
+      params: ScopeParams,
+      success: CabriCodeAdminIssueScopeDetail,
+      error: Errors,
+    }),
+    HttpApiEndpoint.patch("updateScope", "/v1/admin/orgs/:orgId/issue-scopes/:scopeKey", {
+      params: ScopeParams,
+      payload: CabriCodeAdminIssueScopeUpdateInput,
+      success: CabriCodeAdminIssueScope,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.put("setStates", "/v1/admin/orgs/:orgId/issue-scopes/:scopeKey/states", {
+      params: ScopeParams,
+      payload: CabriCodeAdminWorkflowStatesInput,
+      success: Schema.Struct({ states: Schema.Array(CabriCodeAdminWorkflowState) }),
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.post("createLabel", "/v1/admin/orgs/:orgId/issue-scopes/:scopeKey/labels", {
+      params: ScopeParams,
+      payload: CabriCodeAdminIssueLabelCreateInput,
+      success: CabriCodeAdminIssueLabel,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.patch(
+      "updateLabel",
+      "/v1/admin/orgs/:orgId/issue-scopes/:scopeKey/labels/:labelId",
+      {
+        params: LabelParams,
+        payload: CabriCodeAdminIssueLabelUpdateInput,
+        success: CabriCodeAdminIssueLabel,
+        error: GuardedErrors,
+      },
+    ),
+    HttpApiEndpoint.delete(
+      "deleteLabel",
+      "/v1/admin/orgs/:orgId/issue-scopes/:scopeKey/labels/:labelId",
+      { params: LabelParams, success: Deleted, error: Errors },
+    ),
+    HttpApiEndpoint.post(
+      "createTemplate",
+      "/v1/admin/orgs/:orgId/issue-scopes/:scopeKey/templates",
+      {
+        params: ScopeParams,
+        payload: CabriCodeAdminIssueTemplateInput,
+        success: CabriCodeAdminIssueTemplate,
+        error: GuardedErrors,
+      },
+    ),
+    HttpApiEndpoint.put(
+      "replaceTemplate",
+      "/v1/admin/orgs/:orgId/issue-scopes/:scopeKey/templates/:templateId",
+      {
+        params: TemplateParams,
+        payload: CabriCodeAdminIssueTemplateInput,
+        success: CabriCodeAdminIssueTemplate,
+        error: GuardedErrors,
+      },
+    ),
+    HttpApiEndpoint.delete(
+      "deleteTemplate",
+      "/v1/admin/orgs/:orgId/issue-scopes/:scopeKey/templates/:templateId",
+      { params: TemplateParams, success: Deleted, error: Errors },
+    ),
+  )
+  .middleware(CabriCodeAdminAuth);
+
 export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   OverviewGroup,
   OrganizationsGroup,
@@ -458,5 +833,7 @@ export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   GrantsGroup,
   AuditLogsGroup,
   SharedThreadSnapshotsGroup,
+  SsoProvidersGroup,
+  IssueConfigGroup,
 );
 export type CabriCodeAdminApi = typeof CabriCodeAdminApi;

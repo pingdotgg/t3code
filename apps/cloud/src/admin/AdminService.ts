@@ -11,7 +11,12 @@ import type {
   CabriCodeAdminMember,
   CabriCodeAdminOrg,
   CabriCodeAdminOrgCreateInput,
+  CabriCodeAdminOrgSuspendInput,
   CabriCodeAdminOverview,
+  CabriCodeAdminResetPasswordInput,
+  CabriCodeAdminResetPasswordResult,
+  CabriCodeAdminUser,
+  CabriCodeAdminUserCreateInput,
   CabriCodeAdminUserPage,
   CabriCodeAdminUserQuery,
   CabriCodeAuditLog,
@@ -22,15 +27,17 @@ import type {
   CabriCodeInstanceRole,
 } from "@t3tools/contracts/cabricodeAdmin";
 import {
-  CabriCodeConflictError,
+  type CabriCodeConflictError,
   CabriCodeForbiddenError,
-  CabriCodeNotFoundError,
+  type CabriCodeNotFoundError,
   type CabriCodeOrgId,
   type CabriCodeOrgRole,
+  type CabriCodeRateLimitError,
   type CabriCodeSharedThreadListPage,
   type CabriCodeSharedThreadListQuery,
-  CabriCodeValidationError,
+  type CabriCodeValidationError,
 } from "@t3tools/contracts/cabricodeCloud";
+import { hashPassword } from "better-auth/crypto";
 import {
   and,
   asc,
@@ -51,27 +58,37 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import { type AuditHeaders, invitationRef, recordAudit } from "../auth/audit.ts";
+import { invitationRef, recordAudit } from "../auth/audit.ts";
+import { deleteCredentials, PASSWORD_PROVIDER } from "../auth/credentials.ts";
+import {
+  cancelInvitations,
+  cancelInvitationsFrom,
+  endMembership,
+  grantsTo,
+  isLastOwner,
+  isOwner,
+  lockMembers,
+  lockPendingInvitations,
+} from "../auth/memberships.ts";
 import {
   createOrganization,
   highestOrgRole,
   holdsRole,
   isActiveUser,
   parseRoles,
+  resetActiveOrg,
 } from "../auth/organizations.ts";
 import * as CloudDb from "../db.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as EnvironmentSessions from "../environments/EnvironmentSessions.ts";
 import * as IssueStream from "../issues/IssueStream.ts";
 import {
-  apikey,
-  deviceCode,
+  account,
   invitation,
   member,
-  oauthAccessToken,
-  oauthRefreshToken,
   organization,
   session,
   user,
@@ -90,25 +107,33 @@ import {
   sharedThreadSnapshots,
   tunnelAllocations,
 } from "../persistence/schema.ts";
+import { enforceRateLimit } from "../rateLimits.ts";
 import * as SharedThreads from "../sharing/SharedThreads.ts";
+import { releaseTunnel } from "../environments/TunnelAllocations.ts";
 import * as TunnelRegistry from "../tunnel/TunnelRegistry.ts";
+import { instanceRoleOf, isSuperadmin, loadAdminPrincipal, managedOrgIds } from "./AdminAuth.ts";
 import {
-  type AdminPrincipal,
-  instanceRoleOf,
-  isSuperadmin,
-  loadAdminPrincipal,
-  managedOrgIds,
-} from "./AdminAuth.ts";
+  type AdminCaller,
+  conflict,
+  invalid,
+  isForbidden,
+  isRefusal,
+  lockActiveOrg,
+  lockCaller,
+  lockManager,
+  lockSuperadmin,
+  lockSuperadmins,
+  makeRequireOrg,
+  makeTransaction,
+  managesOrg,
+  notFound,
+  requireSuperadmin,
+} from "./guards.ts";
 
 const DEFAULT_PAGE_SIZE = 50;
 const OVERVIEW_AUDIT_LOGS = 10;
 const INVITATION_DAYS = 7;
 
-/** Who asks, and the request it goes into the audit log with. */
-export interface AdminCaller {
-  readonly principal: AdminPrincipal;
-  readonly headers: AuditHeaders;
-}
 export interface GrantTarget {
   readonly orgId: CabriCodeOrgId;
   readonly environmentId: CabriCodeAdminEnvironment["environmentId"];
@@ -137,6 +162,17 @@ export class AdminService extends Context.Service<
       caller: AdminCaller,
       input: CabriCodeAdminOrgCreateInput,
     ) => Effect.Effect<CabriCodeAdminOrg, AdminError>;
+    /** Superadmin only. Its machines and streams disconnect, and nobody gets in until it ends. */
+    readonly suspendOrg: (
+      caller: AdminCaller,
+      orgId: CabriCodeOrgId,
+      input: CabriCodeAdminOrgSuspendInput,
+    ) => Effect.Effect<CabriCodeAdminOrg, GuardedError>;
+    /** Its machines connect again by themselves. */
+    readonly unsuspendOrg: (
+      caller: AdminCaller,
+      orgId: CabriCodeOrgId,
+    ) => Effect.Effect<CabriCodeAdminOrg, GuardedError>;
     readonly listMembers: (
       caller: AdminCaller,
       orgId: CabriCodeOrgId,
@@ -162,7 +198,10 @@ export class AdminService extends Context.Service<
       caller: AdminCaller,
       orgId: CabriCodeOrgId,
       input: CabriCodeAdminInvitationCreateInput,
-    ) => Effect.Effect<CabriCodeAdminInvitationCreated, GuardedError | CabriCodeValidationError>;
+    ) => Effect.Effect<
+      CabriCodeAdminInvitationCreated,
+      GuardedError | CabriCodeValidationError | CabriCodeRateLimitError
+    >;
     readonly cancelInvitation: (
       caller: AdminCaller,
       input: { readonly orgId: CabriCodeOrgId; readonly invitationId: string },
@@ -173,6 +212,19 @@ export class AdminService extends Context.Service<
       caller: AdminCaller,
       query: CabriCodeAdminUserQuery,
     ) => Effect.Effect<CabriCodeAdminUserPage, PagedError>;
+    /** With an org of their own, and a membership of `orgId` when that is given. */
+    readonly createUser: (
+      caller: AdminCaller,
+      input: CabriCodeAdminUserCreateInput,
+    ) => Effect.Effect<CabriCodeAdminUser, GuardedError | CabriCodeValidationError>;
+    /** Ends everything the user is signed in with. Whoever has no password yet gets one. */
+    readonly resetUserPassword: (
+      caller: AdminCaller,
+      userId: string,
+      input: CabriCodeAdminResetPasswordInput,
+    ) => Effect.Effect<CabriCodeAdminResetPasswordResult, GuardedError>;
+    /** Refused while an org with other members would be left without an owner. */
+    readonly deleteUser: (caller: AdminCaller, userId: string) => Effect.Effect<void, GuardedError>;
     readonly setUserRole: (
       caller: AdminCaller,
       userId: string,
@@ -234,20 +286,6 @@ export class AdminService extends Context.Service<
 
 // Refusals
 
-const Refusal = Schema.Union([
-  CabriCodeForbiddenError,
-  CabriCodeNotFoundError,
-  CabriCodeConflictError,
-]);
-type Refusal = typeof Refusal.Type;
-const isRefusal = Schema.is(Refusal);
-const isForbidden = Schema.is(CabriCodeForbiddenError);
-
-const notFound = (what: string) => new CabriCodeNotFoundError({ detail: `${what} not found.` });
-const superadminsOnly = () =>
-  new CabriCodeForbiddenError({ detail: "Only a superadmin can do this." });
-const requireSuperadmin = ({ principal }: AdminCaller) =>
-  isSuperadmin(principal) ? Effect.void : Effect.fail(superadminsOnly());
 const ownersOnly = () =>
   new CabriCodeForbiddenError({ detail: "Only an owner can manage the organization's owners." });
 
@@ -280,6 +318,8 @@ const selectOrgs = async (
       name: organization.name,
       slug: organization.slug,
       createdAt: organization.createdAt,
+      suspendedAt: organization.suspendedAt,
+      suspendedReason: organization.suspendedReason,
     })
     .from(organization)
     .where(within(organization.id, scope))
@@ -308,6 +348,8 @@ const selectOrgs = async (
     createdAt: instant(org.createdAt),
     memberCount: members(org.id),
     environmentCount: environments(org.id),
+    suspendedAt: org.suspendedAt && instant(org.suspendedAt),
+    suspendedReason: org.suspendedReason,
   }));
 };
 
@@ -337,6 +379,55 @@ const selectInvitations = async (
     expiresAt: instant(row.expiresAt),
   }));
 };
+
+const selectUsers = async (
+  db: CloudDb.CloudDatabase,
+  match: SQL | undefined,
+  limit: number,
+): Promise<ReadonlyArray<CabriCodeAdminUser>> => {
+  const rows = await db
+    .select({
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      banned: sql<boolean>`${isActiveUser} is not true`,
+      banReason: user.banReason,
+      createdAt: user.createdAt,
+    })
+    .from(user)
+    .where(match)
+    .orderBy(desc(userCreatedAt), desc(user.id))
+    .limit(limit);
+  const ids = rows.map(({ id }) => id);
+  const sessions = countMap(
+    await db
+      .select({ key: session.userId, total: count() })
+      .from(session)
+      .where(and(inArray(session.userId, ids), gt(session.expiresAt, CloudDb.utcNow)))
+      .groupBy(session.userId),
+  );
+  const orgs = countMap(
+    await db
+      .select({ key: member.userId, total: countDistinct(member.organizationId) })
+      .from(member)
+      .where(inArray(member.userId, ids))
+      .groupBy(member.userId),
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    instanceRole: instanceRoleOf(row.role),
+    banned: row.banned,
+    banReason: row.banned ? row.banReason : null,
+    createdAt: instant(row.createdAt),
+    activeSessionCount: sessions(row.id),
+    orgCount: orgs(row.id),
+  }));
+};
+/** The column keeps microseconds, which a cursor made from a JavaScript date loses. */
+const userCreatedAt = sql`date_trunc('milliseconds', ${user.createdAt})`;
 
 const selectAuditLogs = async (
   db: CloudDb.CloudDatabase,
@@ -390,10 +481,6 @@ const toGrant = (row: typeof environmentGrants.$inferSelect) =>
     // Rows are only written from the contract's own input, which pairs the subject's two fields.
   }) as CabriCodeEnvironmentGrant;
 
-/** One at a time, so two superadmins cannot demote or ban each other and leave nobody. */
-const lockSuperadmins = (tx: CloudDb.CloudDatabase) =>
-  tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('superadmins', 4))`);
-
 const isLastSuperadmin = async (tx: CloudDb.CloudDatabase, userId: string) => {
   const [others] = await tx
     .select({ total: count() })
@@ -410,56 +497,6 @@ const findUser = async (tx: CloudDb.CloudDatabase, userId: string) => {
   return found;
 };
 
-/**
- * Ends the sessions, and with them the JWTs and relay tokens that name them, and what outlives a
- * session: the CLI's tokens, device codes approved but not used yet, and API keys.
- */
-const deleteCredentials = async (tx: CloudDb.CloudDatabase, userId: string) => {
-  const sessions = await tx
-    .delete(session)
-    .where(eq(session.userId, userId))
-    .returning({ id: session.id });
-  await tx.delete(oauthAccessToken).where(eq(oauthAccessToken.userId, userId));
-  const cliSignIns = await tx
-    .delete(oauthRefreshToken)
-    .where(eq(oauthRefreshToken.userId, userId))
-    .returning({ id: oauthRefreshToken.id });
-  await tx.delete(deviceCode).where(eq(deviceCode.userId, userId));
-  const apiKeys = await tx
-    .delete(apikey)
-    .where(eq(apikey.referenceId, userId))
-    .returning({ id: apikey.id });
-  return {
-    revokedSessions: sessions.length,
-    revokedCliTokens: cliSignIns.length,
-    revokedApiKeys: apiKeys.length,
-  };
-};
-
-/** In one order for everyone, so two that cancel several invitations cannot wait for each other. */
-const lockPendingInvitations = (tx: CloudDb.CloudDatabase, match: SQL | undefined) =>
-  tx
-    .select({ id: invitation.id, role: invitation.role })
-    .from(invitation)
-    .where(and(match, eq(invitation.status, "pending")))
-    .orderBy(asc(invitation.id))
-    .for("update");
-
-const cancelInvitations = async (
-  tx: CloudDb.CloudDatabase,
-  locked: ReadonlyArray<{ readonly id: string }>,
-) => {
-  const ids = locked.map(({ id }) => id);
-  await tx.update(invitation).set({ status: "canceled" }).where(inArray(invitation.id, ids));
-};
-
-/** Invitations must not outlast the authority they were sent with. */
-const cancelInvitationsFrom = async (tx: CloudDb.CloudDatabase, inviterId: string, match?: SQL) => {
-  const pending = await lockPendingInvitations(tx, and(eq(invitation.inviterId, inviterId), match));
-  await cancelInvitations(tx, pending);
-  return pending.length > 0 ? { canceledInvitations: pending.length } : {};
-};
-
 export const layer = Layer.effect(
   AdminService,
   Effect.gen(function* () {
@@ -469,26 +506,8 @@ export const layer = Layer.effect(
     const tunnels = yield* TunnelRegistry.TunnelRegistry;
     const streams = yield* IssueStream.IssueStream;
 
-    /** A transaction whose body may return a refusal, which it must do before it writes. */
-    const transaction = <A>(operation: string, body: (tx: CloudDb.CloudDatabase) => Promise<A>) =>
-      db
-        .transaction(operation, body)
-        .pipe(
-          Effect.flatMap((outcome): Effect.Effect<Exclude<A, Refusal>, Extract<A, Refusal>> =>
-            isRefusal(outcome)
-              ? Effect.fail(outcome as Extract<A, Refusal>)
-              : Effect.succeed(outcome as Exclude<A, Refusal>),
-          ),
-        );
-
-    /** Refuses an org outside the caller's reach the way it refuses one that does not exist. */
-    const requireOrg = Effect.fnUntraced(function* ({ principal }: AdminCaller, orgId: string) {
-      if (!managesOrg(orgId)(principal)) return yield* notFound("Organization");
-      const rows = yield* db.run("find-org", (tx) =>
-        tx.select({ id: organization.id }).from(organization).where(eq(organization.id, orgId)),
-      );
-      if (rows.length === 0) return yield* notFound("Organization");
-    });
+    const transaction = makeTransaction(db);
+    const requireOrg = makeRequireOrg(db);
 
     const resolveScope = Effect.fnUntraced(function* (
       caller: AdminCaller,
@@ -506,45 +525,6 @@ export const layer = Layer.effect(
       isSuperadmin(principal) ||
       principal.orgMemberships.some((held) => held.orgId === orgId && held.role === "owner");
 
-    /**
-     * The caller as they are now, who stays so until the transaction ends: they may have been
-     * banned or demoted since the request came in. Take the operation's own locks first.
-     */
-    const lockCaller = async (
-      tx: CloudDb.CloudDatabase,
-      caller: AdminCaller,
-      may: (principal: AdminPrincipal) => boolean,
-    ) => {
-      const { userId } = caller.principal;
-      await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for("share");
-      const principal = await loadAdminPrincipal(tx, userId);
-      return principal !== null && may(principal)
-        ? { ...caller, principal }
-        : new CabriCodeForbiddenError({ detail: "Your own access just changed." });
-    };
-    const lockSuperadmin = (tx: CloudDb.CloudDatabase, caller: AdminCaller) =>
-      lockCaller(tx, caller, isSuperadmin);
-    /** Locks the caller's membership too, and those of `others`, in one order for everyone. */
-    const lockManager = async (
-      tx: CloudDb.CloudDatabase,
-      caller: AdminCaller,
-      orgId: string,
-      others: ReadonlyArray<string> = [],
-    ) => {
-      await tx
-        .select({ id: member.id })
-        .from(member)
-        .where(
-          and(
-            eq(member.organizationId, orgId),
-            inArray(member.userId, [caller.principal.userId, ...others]),
-          ),
-        )
-        .orderBy(asc(member.id))
-        .for("share");
-      return lockCaller(tx, caller, managesOrg(orgId));
-    };
-
     /** The member to change to `nextRole`, or to remove when it is null, unless that is refused. */
     const lockMember = async (
       tx: CloudDb.CloudDatabase,
@@ -552,47 +532,26 @@ export const layer = Layer.effect(
       input: { readonly orgId: string; readonly memberId: string },
       nextRole: CabriCodeOrgRole | null,
     ) => {
-      // All of them, so two owners cannot demote each other at once.
-      const members = await tx
-        .select({
-          id: member.id,
-          userId: member.userId,
-          role: member.role,
-          active: sql<boolean>`${isActiveUser}`,
-        })
-        .from(member)
-        .innerJoin(user, eq(user.id, member.userId))
-        .where(eq(member.organizationId, input.orgId))
-        .orderBy(asc(member.id))
-        .for("update", { of: member });
+      const members = await lockMembers(tx, [input.orgId]);
       const caller = await lockCaller(tx, requester, managesOrg(input.orgId));
       if (isForbidden(caller)) return caller;
       const target = members.find(({ id }) => id === input.memberId);
       if (!target) return notFound("Member");
-      const isOwner = (row: { readonly role: string }) => highestOrgRole(row.role) === "owner";
       if ((isOwner(target) || nextRole === "owner") && !managesOwners(caller, input.orgId)) {
         return ownersOnly();
       }
-      // A banned owner cannot run the org, so they do not count as the one who stays.
-      const othersOwn = members.some((row) => row !== target && isOwner(row) && row.active);
-      if (isOwner(target) && nextRole !== "owner" && !othersOwn) {
-        return new CabriCodeConflictError({ detail: "An organization needs at least one owner." });
+      if (nextRole !== "owner" && isLastOwner(members, target)) {
+        return conflict("An organization needs at least one owner.");
       }
       return target;
     };
 
     /** The machines linked under the id, which may be several with different keys and owners. */
-    const selectMachines = (tx: CloudDb.CloudDatabase, { orgId, environmentId }: GrantTarget) =>
+    const selectMachines = (tx: CloudDb.CloudDatabase, target: GrantTarget) =>
       tx
         .select(EnvironmentSessions.sessionHostColumns)
         .from(environmentLinks)
-        .where(
-          and(
-            eq(environmentLinks.orgId, orgId),
-            eq(environmentLinks.environmentId, environmentId),
-            isNull(environmentLinks.revokedAt),
-          ),
-        )
+        .where(and(linksOf(target), isNull(environmentLinks.revokedAt)))
         .orderBy(asc(environmentLinks.id));
 
     /** Refuses whoever neither manages the org nor owns the machine as one of its members. */
@@ -695,6 +654,63 @@ export const layer = Layer.effect(
         });
       }),
 
+      suspendOrg: Effect.fn("AdminService.suspendOrg")(function* (caller, orgId, { reason }) {
+        yield* requireSuperadmin(caller);
+        const { org, ...ended } = yield* transaction("admin-suspend-org", async (tx) => {
+          const locked = await lockSuspension(tx, caller, orgId);
+          if (isRefusal(locked)) return locked;
+          if (locked.suspendedAt !== null)
+            return conflict("The organization is already suspended.");
+          await tx
+            .update(organization)
+            .set({ suspendedAt: CloudDb.utcNow, suspendedReason: reason ?? null })
+            .where(eq(organization.id, orgId));
+          await resetActiveOrg(tx, { orgId });
+          const machines = await EnvironmentSessions.selectHosts(
+            tx,
+            eq(environmentLinks.orgId, orgId),
+          );
+          const queued = await EnvironmentSessions.queueRevocations(tx, {
+            hosts: machines,
+            reason: "organization.suspended",
+          });
+          await recordAudit(tx, {
+            action: "organization.suspended",
+            orgId,
+            actorUserId: caller.principal.userId,
+            targetType: "organization",
+            targetId: orgId,
+            metadata: { reason: reason ?? null },
+            headers: caller.headers,
+          });
+          return { org: (await selectOrgs(tx, [orgId]))[0]!, queued, closing: machines };
+        });
+        yield* streams.closeStreamsOfOrg(orgId);
+        yield* sessions.deliver({ ...ended, closeReason: "suspended", ...by(caller) });
+        return org;
+      }, EnvironmentSessions.finishAfterHangup),
+      unsuspendOrg: Effect.fn("AdminService.unsuspendOrg")(function* (caller, orgId) {
+        yield* requireSuperadmin(caller);
+        return yield* transaction("admin-unsuspend-org", async (tx) => {
+          const locked = await lockSuspension(tx, caller, orgId);
+          if (isRefusal(locked)) return locked;
+          if (locked.suspendedAt === null) return conflict("The organization is not suspended.");
+          await tx
+            .update(organization)
+            .set({ suspendedAt: null, suspendedReason: null })
+            .where(eq(organization.id, orgId));
+          await recordAudit(tx, {
+            action: "organization.unsuspended",
+            orgId,
+            actorUserId: caller.principal.userId,
+            targetType: "organization",
+            targetId: orgId,
+            headers: caller.headers,
+          });
+          return (await selectOrgs(tx, [orgId]))[0]!;
+        });
+      }),
+
       listMembers: Effect.fn("AdminService.listMembers")(function* (caller, orgId) {
         yield* requireOrg(caller, orgId);
         const rows = yield* db.run("admin-list-members", (tx) =>
@@ -726,7 +742,7 @@ export const layer = Layer.effect(
       setMemberRole: Effect.fn("AdminService.setMemberRole")(function* (caller, input) {
         const { orgId, role } = input;
         yield* requireOrg(caller, orgId);
-        const { userId } = yield* transaction("admin-set-member-role", async (tx) => {
+        const queued = yield* transaction("admin-set-member-role", async (tx) => {
           const target = await lockMember(tx, caller, input, role);
           if (isRefusal(target)) return target;
           await tx.update(member).set({ role }).where(eq(member.id, target.id));
@@ -750,66 +766,30 @@ export const layer = Layer.effect(
             metadata: { from: target.role, to: role, ...ended },
             headers: caller.headers,
           });
-          return target;
+          // Grants to the role they had no longer hold for them.
+          return EnvironmentSessions.queueRevocationsEverywhere(tx, {
+            actorUserId: target.userId,
+            orgId,
+            reason: "member.role_changed",
+          });
         });
-        // Grants to the role they had no longer hold for them.
-        yield* sessions.endActorSessionsEverywhere({ actorUserId: userId, orgId, ...by(caller) });
+        yield* sessions.deliver({ queued, ...by(caller) });
       }, EnvironmentSessions.finishAfterHangup),
       removeMember: Effect.fn("AdminService.removeMember")(function* (caller, input) {
         const { orgId } = input;
         yield* requireOrg(caller, orgId);
-        const { userId } = yield* transaction("admin-remove-member", async (tx) => {
+        const { userId, ...ended } = yield* transaction("admin-remove-member", async (tx) => {
           const target = await lockMember(tx, caller, input, null);
           if (isRefusal(target)) return target;
-          await tx.delete(member).where(eq(member.id, target.id));
-          await tx
-            .update(environmentGrants)
-            .set({ revokedAt: sql`now()` })
-            .where(
-              and(
-                eq(environmentGrants.orgId, orgId),
-                eq(environmentGrants.subjectType, "user"),
-                eq(environmentGrants.subjectId, target.userId),
-                isNull(environmentGrants.revokedAt),
-              ),
-            );
-          // Their machines stop working here, so the ids are free for someone else's.
-          const machines = await tx
-            .selectDistinct({ environmentId: environmentLinks.environmentId })
-            .from(environmentLinks)
-            .where(
-              and(
-                eq(environmentLinks.orgId, orgId),
-                eq(environmentLinks.ownerUserId, target.userId),
-                isNull(environmentLinks.revokedAt),
-              ),
-            );
-          for (const { environmentId } of machines) {
-            await EnvironmentLinks.revokeGrantsOn(tx, { orgId, environmentId });
-          }
-          const ended = await cancelInvitationsFrom(
-            tx,
-            target.userId,
-            eq(invitation.organizationId, orgId),
-          );
-          await recordAudit(tx, {
+          const departure = await endMembership(tx, target, {
             action: "member.removed",
-            orgId,
             actorUserId: caller.principal.userId,
-            targetType: "user",
-            targetId: target.userId,
-            metadata: ended,
             headers: caller.headers,
           });
-          return target;
+          return { userId: target.userId, ...departure };
         });
-        yield* Effect.all(
-          [
-            sessions.endActorSessionsEverywhere({ actorUserId: userId, orgId, ...by(caller) }),
-            links.closeTunnelsOf({ ownerUserId: userId, orgId, ...by(caller) }),
-          ],
-          { concurrency: "unbounded", discard: true },
-        );
+        yield* streams.closeStreamsOf(userId);
+        yield* sessions.deliver({ ...ended, ...by(caller) });
       }, EnvironmentSessions.finishAfterHangup),
 
       listInvitations: Effect.fn("AdminService.listInvitations")(function* (caller, orgId) {
@@ -831,14 +811,18 @@ export const layer = Layer.effect(
       invite: Effect.fn("AdminService.invite")(function* (caller, orgId, { email, role }) {
         yield* requireOrg(caller, orgId);
         if (role === "owner" && !managesOwners(caller, orgId)) return yield* ownersOnly();
-        const address = email.toLowerCase();
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
-          return yield* new CabriCodeValidationError({ detail: "The email address is not valid." });
-        }
+        const address = yield* parseAddress(email);
         const { userId } = caller.principal;
+        yield* enforceRateLimit(
+          db,
+          { bucket: "admin-invite", subject: userId, max: 20, windowSeconds: 60 },
+          "You are inviting people too quickly. Try again in a minute.",
+        );
         return yield* transaction("admin-invite", async (tx) => {
           const current = await lockManager(tx, caller, orgId);
           if (isForbidden(current)) return current;
+          const suspended = await lockActiveOrg(tx, orgId);
+          if (suspended) return suspended;
           const mayManageOwners = managesOwners(current, orgId);
           if (role === "owner" && !mayManageOwners) return ownersOnly();
           const [existing] = await tx
@@ -848,7 +832,7 @@ export const layer = Layer.effect(
             .where(and(eq(member.organizationId, orgId), sql`lower(${user.email}) = ${address}`))
             .limit(1);
           if (existing) {
-            return new CabriCodeConflictError({ detail: "This person is already a member." });
+            return conflict("This person is already a member.");
           }
           const pending = await lockPendingInvitations(
             tx,
@@ -913,70 +897,236 @@ export const layer = Layer.effect(
         const after =
           query.cursor === undefined ? undefined : yield* decodeCursor(UserCursor, query.cursor);
         const search = query.query?.trim();
-        // The column keeps microseconds, which a cursor made from a JavaScript date loses.
-        const createdAt = sql`date_trunc('milliseconds', ${user.createdAt})`;
         return yield* db.run("admin-list-users", async (tx) => {
-          const rows = await tx
-            .select({
-              id: user.id,
-              email: user.email,
-              name: user.name,
-              role: user.role,
-              banned: sql<boolean>`${isActiveUser} is not true`,
-              banReason: user.banReason,
-              createdAt: user.createdAt,
-            })
-            .from(user)
-            .where(
-              and(
-                search
-                  ? or(
-                      ilike(user.name, likePattern(search)),
-                      ilike(user.email, likePattern(search)),
-                    )
-                  : undefined,
-                after &&
-                  sql`(${createdAt}, ${user.id}) < (${after.at}::timestamptz at time zone 'utc', ${after.id})`,
-              ),
-            )
-            .orderBy(desc(createdAt), desc(user.id))
-            .limit(limit + 1);
-          const page = rows.slice(0, limit);
-          const ids = page.map(({ id }) => id);
-          const sessions = countMap(
-            await tx
-              .select({ key: session.userId, total: count() })
-              .from(session)
-              .where(and(inArray(session.userId, ids), gt(session.expiresAt, CloudDb.utcNow)))
-              .groupBy(session.userId),
+          const rows = await selectUsers(
+            tx,
+            and(
+              search
+                ? or(ilike(user.name, likePattern(search)), ilike(user.email, likePattern(search)))
+                : undefined,
+              after &&
+                sql`(${userCreatedAt}, ${user.id}) < (${after.at}::timestamptz at time zone 'utc', ${after.id})`,
+            ),
+            limit + 1,
           );
-          const orgs = countMap(
-            await tx
-              .select({ key: member.userId, total: countDistinct(member.organizationId) })
-              .from(member)
-              .where(inArray(member.userId, ids))
-              .groupBy(member.userId),
-          );
-          const last = page.at(-1);
+          const items = rows.slice(0, limit);
+          const last = items.at(-1);
           return {
-            items: page.map((row) => ({
-              id: row.id,
-              email: row.email,
-              name: row.name,
-              instanceRole: instanceRoleOf(row.role),
-              banned: row.banned,
-              banReason: row.banned ? row.banReason : null,
-              createdAt: instant(row.createdAt),
-              activeSessionCount: sessions(row.id),
-              orgCount: orgs(row.id),
-            })),
+            items,
             nextCursor:
               rows.length > limit && last
-                ? encodeUserCursor({ v: 1, at: instant(last.createdAt), id: last.id })
+                ? encodeUserCursor({ v: 1, at: last.createdAt, id: last.id })
                 : null,
           };
         });
       }),
+      createUser: Effect.fn("AdminService.createUser")(function* (caller, input) {
+        yield* requireSuperadmin(caller);
+        const email = yield* parseAddress(input.email);
+        const password = yield* Effect.promise(() => hashPassword(Redacted.value(input.password)));
+        const { name, orgId, role = "member" } = input;
+        return yield* transaction("admin-create-user", async (tx) => {
+          const allowed = await lockSuperadmin(tx, caller);
+          if (isForbidden(allowed)) return allowed;
+          const refused = orgId && (await lockActiveOrg(tx, orgId));
+          if (refused) return refused;
+          const userId = NodeCrypto.randomUUID();
+          const created = await tx
+            .insert(user)
+            // The superadmin vouches for the address, as with an invitation of theirs.
+            .values({ id: userId, name, email, emailVerified: true, role: "user" })
+            .onConflictDoNothing({ target: user.email })
+            .returning({ id: user.id });
+          if (created.length === 0) return conflict("An account with this address exists already.");
+          await tx.insert(account).values(passwordAccount(userId, password));
+          const personal = await createOrganization(tx, { name, ownerUserId: userId });
+          const entry = {
+            actorUserId: caller.principal.userId,
+            targetType: "user",
+            targetId: userId,
+            headers: caller.headers,
+          };
+          await recordAudit(tx, {
+            ...entry,
+            action: "user.created",
+            orgId: personal.id,
+            metadata: { email, ...(orgId && { joinedOrgId: orgId, role }) },
+          });
+          if (orgId) {
+            await tx.insert(member).values({
+              id: NodeCrypto.randomUUID(),
+              organizationId: orgId,
+              userId,
+              role,
+              createdAt: CloudDb.utcNow,
+            });
+            await recordAudit(tx, { ...entry, action: "member.added", orgId, metadata: { role } });
+          }
+          return (await selectUsers(tx, eq(user.id, userId), 1))[0]!;
+        });
+      }),
+      resetUserPassword: Effect.fn("AdminService.resetUserPassword")(function* (
+        caller,
+        userId,
+        input,
+      ) {
+        yield* requireSuperadmin(caller);
+        if (userId === caller.principal.userId) {
+          return yield* conflict("Change your own password in your account settings.");
+        }
+        const password = yield* Effect.promise(() => hashPassword(Redacted.value(input.password)));
+        const { queued, revokedSessions } = yield* transaction(
+          "admin-reset-password",
+          async (tx) => {
+            // Two superadmins who reset each other would wait for the other's account.
+            await lockSuperadmins(tx);
+            const allowed = await lockSuperadmin(tx, caller);
+            if (isForbidden(allowed)) return allowed;
+            const [target] = await tx
+              .select({ id: user.id })
+              .from(user)
+              .where(eq(user.id, userId))
+              .for("no key update");
+            if (!target) return notFound("User");
+            const replaced = await tx
+              .update(account)
+              .set({ password, updatedAt: CloudDb.utcNow })
+              .where(and(eq(account.userId, userId), eq(account.providerId, PASSWORD_PROVIDER)))
+              .returning({ id: account.id });
+            if (replaced.length === 0) {
+              await tx.insert(account).values(passwordAccount(userId, password));
+            }
+            const ended = await deleteCredentials(tx, userId);
+            await recordAudit(tx, {
+              action: "user.password_reset",
+              actorUserId: caller.principal.userId,
+              targetType: "user",
+              targetId: userId,
+              metadata: ended,
+              headers: caller.headers,
+            });
+            return {
+              revokedSessions: ended.revokedSessions,
+              queued: await EnvironmentSessions.queueRevocationsEverywhere(tx, {
+                actorUserId: userId,
+                ownMachines: true,
+                reason: "user.password_reset",
+              }),
+            };
+          },
+        );
+        yield* streams.closeStreamsOf(userId);
+        yield* sessions.deliver({ queued, ...by(caller) });
+        return { ok: true as const, revokedSessions };
+      }, EnvironmentSessions.finishAfterHangup),
+      deleteUser: Effect.fn("AdminService.deleteUser")(function* (caller, userId) {
+        yield* requireSuperadmin(caller);
+        if (userId === caller.principal.userId) {
+          return yield* conflict("You cannot delete yourself.");
+        }
+        const departure = yield* transaction("admin-delete-user", async (tx) => {
+          await lockSuperadmins(tx);
+          const ownLinks = and(
+            eq(environmentLinks.ownerUserId, userId),
+            isNull(environmentLinks.revokedAt),
+          );
+          // The machines before the members, which is the order a new grant locks them in.
+          await tx
+            .select({ id: environmentLinks.id })
+            .from(environmentLinks)
+            .where(ownLinks)
+            .orderBy(asc(environmentLinks.id))
+            .for("update");
+          const selectOrgIds = async () =>
+            (
+              await tx
+                .select({ orgId: member.organizationId })
+                .from(member)
+                .where(eq(member.userId, userId))
+            ).map(({ orgId }) => orgId);
+          const members = await lockMembers(tx, await selectOrgIds());
+          const allowed = await lockSuperadmin(tx, caller);
+          if (isForbidden(allowed)) return allowed;
+          const [target] = await tx
+            .select({ email: user.email, role: user.role })
+            .from(user)
+            .where(eq(user.id, userId))
+            .for("update");
+          if (!target) return notFound("User");
+          if (
+            instanceRoleOf(target.role) === "superadmin" &&
+            (await isLastSuperadmin(tx, userId))
+          ) {
+            return lastSuperadmin();
+          }
+          const memberships = members.filter((row) => row.userId === userId);
+          // From here on the lock on the account keeps them from joining another org.
+          if ((await selectOrgIds()).length !== memberships.length) {
+            return conflict("This person's organizations just changed. Try again.");
+          }
+          const lastIn = memberships.filter((row) => isLastOwner(members, row));
+          const hasOthers = ({ orgId }: { readonly orgId: string }) =>
+            members.some((row) => row.orgId === orgId && row.userId !== userId);
+          if (lastIn.some(hasOthers)) {
+            return conflict(
+              "This person is the last owner of an organization with other members. Make someone else its owner first.",
+            );
+          }
+
+          const ended = await deleteCredentials(tx, userId);
+          // Read before the account goes, which takes the links with it.
+          const linked = await tx
+            .select({
+              orgId: environmentLinks.orgId,
+              environmentId: environmentLinks.environmentId,
+              endpointKey: environmentLinks.endpointKey,
+            })
+            .from(environmentLinks)
+            .where(ownLinks);
+          for (const { endpointKey } of linked) await releaseTunnel(tx, endpointKey);
+          await EnvironmentLinks.revokeGrants(tx, or(grantsTo(userId), ...linked.map(grantsOf)));
+          await SharedThreads.revokeLinksOf(tx, userId);
+          const by = { actorUserId: caller.principal.userId, headers: caller.headers };
+          for (const { orgId } of lastIn) {
+            const reason = "Its only member was deleted.";
+            await tx
+              .update(organization)
+              .set({
+                suspendedAt: sql`coalesce(${organization.suspendedAt}, ${CloudDb.utcNow})`,
+                suspendedReason: reason,
+              })
+              .where(eq(organization.id, orgId));
+            await recordAudit(tx, {
+              ...by,
+              action: "organization.suspended",
+              orgId,
+              targetType: "organization",
+              targetId: orgId,
+              metadata: { reason },
+            });
+          }
+          const departed = await EnvironmentSessions.queueDeparture(tx, {
+            userId,
+            reason: "user.deleted",
+          });
+          await tx.delete(user).where(eq(user.id, userId));
+          await recordAudit(tx, {
+            ...by,
+            action: "user.deleted",
+            targetType: "user",
+            targetId: userId,
+            metadata: {
+              email: target.email,
+              suspendedOrgIds: lastIn.map(({ orgId }) => orgId),
+              unlinkedEnvironments: linked.length,
+              ...ended,
+            },
+          });
+          return departed;
+        });
+        yield* streams.closeStreamsOf(userId);
+        yield* sessions.deliver({ ...departure, ...by(caller) });
+      }, EnvironmentSessions.finishAfterHangup),
       setUserRole: Effect.fn("AdminService.setUserRole")(function* (caller, userId, role) {
         yield* requireSuperadmin(caller);
         yield* transaction("admin-set-user-role", async (tx) => {
@@ -987,7 +1137,7 @@ export const layer = Layer.effect(
           if (!target) return notFound("User");
           if (role !== "superadmin") {
             if (userId === caller.principal.userId) {
-              return new CabriCodeConflictError({ detail: "You cannot demote yourself." });
+              return conflict("You cannot demote yourself.");
             }
             if (
               instanceRoleOf(target.role) === "superadmin" &&
@@ -1011,14 +1161,14 @@ export const layer = Layer.effect(
       }),
       banUser: Effect.fn("AdminService.banUser")(function* (caller, userId, { reason }) {
         yield* requireSuperadmin(caller);
-        yield* transaction("admin-ban-user", async (tx) => {
+        const departure = yield* transaction("admin-ban-user", async (tx) => {
           await lockSuperadmins(tx);
           const allowed = await lockSuperadmin(tx, caller);
           if (isForbidden(allowed)) return allowed;
           const target = await findUser(tx, userId);
           if (!target) return notFound("User");
           if (userId === caller.principal.userId) {
-            return new CabriCodeConflictError({ detail: "You cannot ban yourself." });
+            return conflict("You cannot ban yourself.");
           }
           if (
             instanceRoleOf(target.role) === "superadmin" &&
@@ -1031,8 +1181,8 @@ export const layer = Layer.effect(
             .set({ banned: true, banReason: reason ?? null, banExpires: null })
             .where(eq(user.id, userId));
           const ended = {
-            ...(await deleteCredentials(tx, userId)),
             ...(await cancelInvitationsFrom(tx, userId)),
+            ...(await deleteCredentials(tx, userId)),
           };
           await recordAudit(tx, {
             action: "user.banned",
@@ -1042,20 +1192,15 @@ export const layer = Layer.effect(
             metadata: { reason: reason ?? null, ...ended },
             headers: caller.headers,
           });
-          return undefined;
+          return EnvironmentSessions.queueDeparture(tx, { userId, reason: "user.banned" });
         });
         yield* streams.closeStreamsOf(userId);
-        yield* Effect.all(
-          [
-            sessions.endActorSessionsEverywhere({ actorUserId: userId, ...by(caller) }),
-            links.closeTunnelsOf({ ownerUserId: userId, ...by(caller) }),
-          ],
-          { concurrency: "unbounded", discard: true },
-        );
+        yield* sessions.deliver({ ...departure, ...by(caller) });
       }, EnvironmentSessions.finishAfterHangup),
       unbanUser: Effect.fn("AdminService.unbanUser")(function* (caller, userId) {
         yield* requireSuperadmin(caller);
         yield* transaction("admin-unban-user", async (tx) => {
+          await lockSuperadmins(tx);
           const allowed = await lockSuperadmin(tx, caller);
           if (isForbidden(allowed)) return allowed;
           const unbanned = await tx
@@ -1076,7 +1221,7 @@ export const layer = Layer.effect(
       }),
       revokeSessions: Effect.fn("AdminService.revokeSessions")(function* (caller, userId) {
         yield* requireSuperadmin(caller);
-        yield* transaction("admin-revoke-sessions", async (tx) => {
+        const queued = yield* transaction("admin-revoke-sessions", async (tx) => {
           const allowed = await lockSuperadmin(tx, caller);
           if (isForbidden(allowed)) return allowed;
           if (!(await findUser(tx, userId))) return notFound("User");
@@ -1089,14 +1234,14 @@ export const layer = Layer.effect(
             metadata: ended,
             headers: caller.headers,
           });
-          return undefined;
+          return EnvironmentSessions.queueRevocationsEverywhere(tx, {
+            actorUserId: userId,
+            ownMachines: true,
+            reason: "user.sessions_revoked",
+          });
         });
         yield* streams.closeStreamsOf(userId);
-        yield* sessions.endActorSessionsEverywhere({
-          actorUserId: userId,
-          ownMachines: true,
-          ...by(caller),
-        });
+        yield* sessions.deliver({ queued, ...by(caller) });
       }, EnvironmentSessions.finishAfterHangup),
 
       listEnvironments: Effect.fn("AdminService.listEnvironments")(function* (caller, query) {
@@ -1218,6 +1363,8 @@ export const layer = Layer.effect(
           // And for the removal of a member.
           const current = await lockManager(tx, caller, orgId, [link.ownerUserId, subjectId]);
           if (isForbidden(current)) return current;
+          const suspended = await lockActiveOrg(tx, orgId);
+          if (suspended) return suspended;
           const roles = new Map(
             (
               await tx
@@ -1236,9 +1383,9 @@ export const layer = Layer.effect(
           if (subjectType === "user" && !roles.has(subjectId)) return notFound("Member");
           if (others.length > 0) {
             // The grant names the id, so it could open whichever of them was linked first.
-            return new CabriCodeConflictError({
-              detail: "Several machines are linked under this id. Unlink it and link one again.",
-            });
+            return conflict(
+              "Several machines are linked under this id. Unlink it and link one again.",
+            );
           }
           const { userId } = current.principal;
           if (roles.get(link.ownerUserId)?.has("owner") && !managesOwners(current, orgId)) {
@@ -1291,19 +1438,20 @@ export const layer = Layer.effect(
             },
             headers: caller.headers,
           });
-          return { grant: toGrant(created!), replacedOn: replaced ? [link] : [] };
+          const queued = await EnvironmentSessions.queueRevocations(tx, {
+            hosts: replaced ? await EnvironmentSessions.selectHosts(tx, linksOf(target)) : [],
+            ...actorOf(input),
+            reason: "grant.replaced",
+          });
+          return { grant: toGrant(created!), queued };
         });
-        yield* sessions.endActorSessions({
-          hosts: outcome.replacedOn,
-          ...actorOf(input),
-          ...by(caller),
-        });
+        yield* sessions.deliver({ queued: outcome.queued, ...by(caller) });
         return outcome.grant;
       }, EnvironmentSessions.finishAfterHangup),
       revokeGrant: Effect.fn("AdminService.revokeGrant")(function* (caller, target) {
         const { orgId, environmentId, grantId } = target;
         yield* requireGrants(caller, target);
-        const { machines, grant } = yield* transaction("admin-revoke-grant", async (tx) => {
+        const queued = yield* transaction("admin-revoke-grant", async (tx) => {
           const owned = await selectMachines(tx, target).for("share");
           const allowed = await lockCaller(
             tx,
@@ -1341,9 +1489,13 @@ export const layer = Layer.effect(
             },
             headers: caller.headers,
           });
-          return { machines: owned, grant: revoked };
+          return EnvironmentSessions.queueRevocations(tx, {
+            hosts: await EnvironmentSessions.selectHosts(tx, linksOf(target)),
+            ...actorOf(revoked),
+            reason: "grant.revoked",
+          });
         });
-        yield* sessions.endActorSessions({ hosts: machines, ...actorOf(grant), ...by(caller) });
+        yield* sessions.deliver({ queued, ...by(caller) });
       }, EnvironmentSessions.finishAfterHangup),
 
       listAuditLogs: Effect.fn("AdminService.listAuditLogs")(function* (caller, query) {
@@ -1389,10 +1541,14 @@ export const layer = Layer.effect(
       revokeSharedThread: Effect.fn("AdminService.revokeSharedThread")(
         function* (caller, snapshotId) {
           yield* transaction("admin-revoke-shared-thread", async (tx) => {
-            const row = await SharedThreads.lockUnrevoked(tx, snapshotId);
-            if (!row || !managesOrg(row.orgId)(caller.principal)) return SharedThreads.notFound();
-            const current = await lockManager(tx, caller, row.orgId);
+            const found = await SharedThreads.findUnrevoked(tx, snapshotId);
+            if (!found || !managesOrg(found.orgId)(caller.principal)) {
+              return SharedThreads.notFound();
+            }
+            const current = await lockManager(tx, caller, found.orgId);
             if (isForbidden(current)) return current;
+            const row = await SharedThreads.lockUnrevoked(tx, snapshotId);
+            if (!row) return SharedThreads.notFound();
             await SharedThreads.revokeLocked(tx, row, {
               userId: caller.principal.userId,
               headers: caller.headers,
@@ -1405,9 +1561,6 @@ export const layer = Layer.effect(
   }),
 );
 
-const managesOrg = (orgId: string) => (principal: AdminPrincipal) =>
-  isSuperadmin(principal) || managedOrgIds(principal).some((id) => id === orgId);
-
 const by = ({ principal, headers }: AdminCaller) => ({ endedByUserId: principal.userId, headers });
 
 /** Whose sessions a grant's end ends: a role's holders are unknown, so everyone's who has a grant. */
@@ -1417,8 +1570,45 @@ const actorOf = (grant: { readonly subjectType: string; readonly subjectId: stri
 const isForOwner = (row: { readonly role: string | null }) =>
   parseRoles(row.role ?? "").has("owner");
 
-const lastSuperadmin = () =>
-  new CabriCodeConflictError({ detail: "This server needs at least one superadmin." });
+const linksOf = ({ orgId, environmentId }: GrantTarget) =>
+  and(eq(environmentLinks.orgId, orgId), eq(environmentLinks.environmentId, environmentId));
 
-const grantsOf = ({ orgId, environmentId }: GrantTarget) =>
-  and(eq(environmentGrants.orgId, orgId), eq(environmentGrants.environmentId, environmentId));
+const passwordAccount = (userId: string, password: string) => ({
+  id: NodeCrypto.randomUUID(),
+  accountId: userId,
+  providerId: PASSWORD_PROVIDER,
+  userId,
+  password,
+  updatedAt: CloudDb.utcNow,
+});
+
+const parseAddress = (email: string) => {
+  const address = email.toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)
+    ? Effect.succeed(address)
+    : Effect.fail(invalid("The email address is not valid."));
+};
+
+/** The org to suspend or bring back, locked until the transaction ends. */
+const lockSuspension = async (tx: CloudDb.CloudDatabase, caller: AdminCaller, orgId: string) => {
+  await lockSuperadmins(tx);
+  const [org] = await tx
+    .select({ suspendedAt: organization.suspendedAt })
+    .from(organization)
+    .where(eq(organization.id, orgId))
+    // `update` would also wait for everyone who stores a row that refers to the org.
+    .for("no key update");
+  const allowed = await lockSuperadmin(tx, caller);
+  if (isForbidden(allowed)) return allowed;
+  return org ?? notFound("Organization");
+};
+
+const lastSuperadmin = () => conflict("This server needs at least one superadmin.");
+
+const grantsOf = ({
+  orgId,
+  environmentId,
+}: {
+  readonly orgId: string;
+  readonly environmentId: string;
+}) => and(eq(environmentGrants.orgId, orgId), eq(environmentGrants.environmentId, environmentId));

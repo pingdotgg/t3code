@@ -1,23 +1,114 @@
 import type { CabriCodeAdminUser } from "@t3tools/contracts/cabricodeAdmin";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import { PlusIcon } from "lucide-react";
 
 import { ConfirmButton } from "../components/ConfirmButton";
+import { FormDialog } from "../components/FormDialog";
 import { LoadMore } from "../components/LoadMore";
 import { Page } from "../components/Page";
-import { QueryState } from "../components/QueryState";
+import { ErrorNotice, QueryState } from "../components/QueryState";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Field, Input } from "../components/ui/field";
+import { Field, Input, NameField } from "../components/ui/field";
+import { Select } from "../components/ui/select";
 import { Cell, EmptyRow, Table } from "../components/ui/table";
+import { ORG_ROLES } from "../lib/access";
 import { useAdmin } from "../lib/admin";
 import { callAdmin } from "../lib/adminApi";
-import { usersQuery } from "../lib/queries";
+import { rawText, text } from "../lib/formFields";
+import { orgsQuery, usersQuery } from "../lib/queries";
 
 const COLUMNS = ["User", "Instance role", "Status", "Active sessions", "Organizations", ""];
 const route = getRouteApi("/users");
 const OPEN_CONNECTIONS =
   "Connections open to any environment end immediately, or when that machine is next online. Turns and processes already running there are not stopped.";
+
+const NEW_USER_ROLES = ORG_ROLES.filter(({ value }) => value !== "viewer");
+const isNewUserRole = Schema.is(Schema.Literals(["owner", "admin", "member"]));
+
+export const createUser = (fields: FormData) => {
+  const orgId = text(fields, "orgId");
+  const role = text(fields, "role");
+  return callAdmin((client) =>
+    client.users.create({
+      payload: {
+        email: text(fields, "email"),
+        name: text(fields, "name"),
+        password: Redacted.make(rawText(fields, "password")),
+        ...(orgId !== "" && {
+          orgId: CabriCodeOrgId.make(orgId),
+          role: isNewUserRole(role) ? role : "member",
+        }),
+      },
+    }),
+  );
+};
+
+export const resetPassword = (userId: string, fields: FormData) =>
+  callAdmin((client) =>
+    client.users.resetPassword({
+      params: { userId },
+      payload: { password: Redacted.make(rawText(fields, "password")) },
+    }),
+  );
+
+export const deleteUser = (userId: string) =>
+  callAdmin((client) => client.users.delete({ params: { userId } }));
+
+/** Shown as typed: whoever sets it has to pass it on. */
+function PasswordField({ label }: { readonly label: string }) {
+  return (
+    <Field label={label}>
+      <Input
+        name="password"
+        className="font-mono"
+        required
+        minLength={8}
+        maxLength={128}
+        autoComplete="off"
+        autoCapitalize="none"
+        spellCheck={false}
+      />
+    </Field>
+  );
+}
+
+function CreateUser() {
+  const orgs = useQuery(orgsQuery);
+  return (
+    <FormDialog
+      label="Create user"
+      icon={<PlusIcon aria-hidden />}
+      variant="primary"
+      title="Create user"
+      description="No email is sent. Give them the address of the app and this password yourself, and ask them to change it."
+      onSubmit={createUser}
+    >
+      <Field label="Email">
+        <Input name="email" type="email" required maxLength={320} autoComplete="off" />
+      </Field>
+      <NameField />
+      <PasswordField label="Temporary password (at least 8 characters)" />
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
+        <Select
+          label="Organization (optional)"
+          name="orgId"
+          defaultValue={null}
+          options={[
+            { value: null, label: "None" },
+            ...(orgs.data ?? []).map(({ id, name }) => ({ value: id, label: name })),
+          ]}
+        />
+        <Select label="Role in it" name="role" defaultValue="member" options={NEW_USER_ROLES} />
+      </div>
+      {orgs.isError && <ErrorNotice error={orgs.error} />}
+    </FormDialog>
+  );
+}
 
 function Actions({ user }: { readonly user: CabriCodeAdminUser }) {
   const isSelf = user.id === useAdmin().userId;
@@ -84,17 +175,38 @@ function Actions({ user }: { readonly user: CabriCodeAdminUser }) {
             </Field>
           </ConfirmButton>
         )}
+        {!isSelf && (
+          <>
+            <ConfirmButton
+              label="Reset password"
+              accessibleLabel={`Reset the password of ${user.email}`}
+              title={`Reset the password of ${user.email}?`}
+              description={`Every session, command line sign-in and API key of theirs is revoked immediately. No email is sent, so give them the new password yourself. ${OPEN_CONNECTIONS}`}
+              onConfirm={(fields) => resetPassword(user.id, fields)}
+            >
+              <PasswordField label="New password (at least 8 characters)" />
+            </ConfirmButton>
+            <ConfirmButton
+              label="Delete"
+              accessibleLabel={`Delete ${user.email}`}
+              variant="danger"
+              title={`Delete ${user.email}?`}
+              description={`Their account is gone for good, and their machines are unlinked and lose their tunnels. This cannot be undone; ban them instead to keep the account. It is refused while they are the last owner of an organization with other members. An organization they are alone in is suspended. ${OPEN_CONNECTIONS}`}
+              onConfirm={() => deleteUser(user.id)}
+            />
+          </>
+        )}
       </div>
       {isSelf && (
         <p className="pt-1 text-right text-xs text-muted-foreground">
-          You cannot ban or demote yourself.
+          You cannot ban, demote or delete yourself.
         </p>
       )}
     </>
   );
 }
 
-export function UsersTable({ users }: { readonly users: ReadonlyArray<CabriCodeAdminUser> }) {
+function UsersTable({ users }: { readonly users: ReadonlyArray<CabriCodeAdminUser> }) {
   const { userId } = useAdmin();
   return (
     <Table label="Users" columns={COLUMNS}>
@@ -146,6 +258,7 @@ function UserList() {
     <Page
       title="Users"
       description="Every account on this instance, whatever organization is picked."
+      actions={<CreateUser />}
     >
       <form
         role="search"

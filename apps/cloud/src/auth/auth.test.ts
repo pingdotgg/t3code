@@ -1,13 +1,13 @@
 // oxlint-disable effecttsgo/node-builtin-import -- plays the clients outside the server.
 import * as NodeCrypto from "node:crypto";
 
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import * as Option from "effect/Option";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { deviceCode } from "../persistence/auth-schema.ts";
-import { auditLogs } from "../persistence/schema.ts";
+import { auditLogs, rateLimits } from "../persistence/schema.ts";
 import { type Cloud, type CloudUser, startCloud } from "../testkit/cloudServer.ts";
 import { pruneAuditLogs } from "./audit.ts";
 import { CLI_OAUTH_CLIENT_ID, DEVICE_CODE_GRANT, SESSION_JWT_AUDIENCE } from "./auth.ts";
@@ -54,7 +54,10 @@ describe("a new instance", () => {
 
     const attempts = await Promise.all(
       Array.from({ length: 5 }, (_, index) =>
-        setup("POST", "/v1/bootstrap/setup", { ...SETUP, email: `root${index}@example.com` }),
+        cloud.client()("POST", "/v1/bootstrap/setup", {
+          ...SETUP,
+          email: `root${index}@example.com`,
+        }),
       ),
     );
     expect(attempts.map(({ status }) => status).toSorted()).toEqual([200, 409, 409, 409, 409]);
@@ -198,7 +201,53 @@ describe("credentials", () => {
   afterAll(() => cloud.stop());
 
   it("cannot be bootstrapped without a configured secret", async () => {
-    expect((await cloud.client()("POST", "/v1/bootstrap/setup", SETUP)).status).toBe(401);
+    const guess = cloud.client();
+    const attempt = (client = guess) => client("POST", "/v1/bootstrap/setup", SETUP);
+    for (let index = 0; index < 5; index++) expect((await attempt()).status).toBe(401);
+    const limited = await attempt();
+    expect(limited.status).toBe(429);
+    expect(limited.json).toMatchObject({ _tag: "CabriCodeRateLimitError" });
+    expect(Number(limited.headers["retry-after"])).toBeGreaterThan(0);
+    expect((await attempt(cloud.client())).status).toBe(401);
+  });
+
+  it("limits raw invitations, and lets no client hold its own limit down by retrying", async () => {
+    const user = await cloud.signUp("Inviter");
+    const invite = (index: number) =>
+      user.auth("POST", "/api/auth/organization/invite-member", {
+        email: `invitee${index}@example.com`,
+        role: "member",
+        organizationId: user.orgId,
+      });
+    for (let index = 0; index < 20; index++) expect((await invite(index)).status).toBe(200);
+    expect((await invite(20)).status).toBe(429);
+    expect((await invite(21)).status).toBe(429);
+    // The window ends when it would have without the refused requests.
+    const limits = await cloud.db.select().from(rateLimits).where(eq(rateLimits.count, 21));
+    expect(limits).toHaveLength(1);
+    expect(limits[0]!.key).toMatch(/^auth:[\w-]{43}$/);
+    await cloud.db.update(rateLimits).set({ resetsAt: sql`now()` });
+    expect((await invite(22)).status).toBe(200);
+  });
+
+  it("counts all paths of a client that are no route as one, and routes by their pattern", async () => {
+    const statuses = async (paths: ReadonlyArray<string>) => {
+      const client = cloud.client();
+      const seen: Array<number> = [];
+      for (const path of paths) seen.push((await client("GET", `/api/auth/${path}`)).status);
+      return seen;
+    };
+    const { length: before } = await cloud.db.select().from(rateLimits);
+    const probes = Array.from({ length: 50 }, (_, index) =>
+      index % 2 ? `probe-${index}` : `probe-${index}|/get-session`,
+    );
+    expect(await statuses(probes)).toEqual([
+      ...Array.from({ length: 30 }, () => 404),
+      ...Array.from({ length: 20 }, () => 429),
+    ]);
+    expect(await cloud.db.select().from(rateLimits)).toHaveLength(before + 1);
+    await statuses(Array.from({ length: 5 }, (_, index) => `callback/provider-${index}`));
+    expect(await cloud.db.select().from(rateLimits)).toHaveLength(before + 2);
   });
 
   it("keeps cookies on this host and refuses them from other origins", async () => {

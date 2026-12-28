@@ -1,0 +1,1277 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "5a7a6ef4-33fb-4c1b-8cce-e870ef711e11",
+  "prevIds": ["3cddc8cc-0dcd-49a7-bc6e-48b91cc59453"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_issue_template_labels"],
+      "writes": [
+        "s|tbl|public.cabricode_issue_template_labels",
+        "n|tbl|public.cabricode_issue_template_labels",
+        "e|tbl|public.cabricode_issue_template_labels",
+        "n|rel|public.cabricode_issue_template_labels",
+        "n|type|public.cabricode_issue_template_labels",
+        "n|rel|public.cabricode_issue_template_labels_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_issue_templates"],
+      "writes": [
+        "s|tbl|public.cabricode_issue_templates",
+        "n|tbl|public.cabricode_issue_templates",
+        "e|tbl|public.cabricode_issue_templates",
+        "n|rel|public.cabricode_issue_templates",
+        "n|type|public.cabricode_issue_templates",
+        "n|rel|public.cabricode_issue_templates_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_pending_actor_revocations"],
+      "writes": [
+        "s|tbl|public.cabricode_pending_actor_revocations",
+        "n|tbl|public.cabricode_pending_actor_revocations",
+        "e|tbl|public.cabricode_pending_actor_revocations",
+        "n|rel|public.cabricode_pending_actor_revocations",
+        "n|type|public.cabricode_pending_actor_revocations",
+        "n|rel|public.cabricode_pending_actor_revocations_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_rate_limits"],
+      "writes": [
+        "s|tbl|public.cabricode_rate_limits",
+        "n|tbl|public.cabricode_rate_limits",
+        "e|tbl|public.cabricode_rate_limits",
+        "n|rel|public.cabricode_rate_limits",
+        "n|type|public.cabricode_rate_limits",
+        "n|rel|public.cabricode_rate_limits_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_sso_providers"],
+      "writes": [
+        "s|tbl|public.cabricode_sso_providers",
+        "n|tbl|public.cabricode_sso_providers",
+        "e|tbl|public.cabricode_sso_providers",
+        "n|rel|public.cabricode_sso_providers",
+        "n|type|public.cabricode_sso_providers",
+        "n|rel|public.cabricode_sso_providers_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "organization", "suspended_reason"],
+      "writes": [
+        "s|col|public.organization.suspended_reason",
+        "n|col|public.organization.suspended_reason",
+        "e|col|public.organization.suspended_reason"
+      ],
+      "reads": ["n|tbl|public.organization", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_issue_scopes", "archived_at"],
+      "writes": [
+        "s|col|public.cabricode_issue_scopes.archived_at",
+        "n|col|public.cabricode_issue_scopes.archived_at",
+        "e|col|public.cabricode_issue_scopes.archived_at"
+      ],
+      "reads": ["n|tbl|public.cabricode_issue_scopes", "n|sch|public"]
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": ["column", "public", "cabricode_issue_scopes", "workflow_states_json"],
+      "writes": ["s|colprop|public.cabricode_issue_scopes.workflow_states_json.default"],
+      "reads": [
+        "n|tbl|public.cabricode_issue_scopes",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_scopes.workflow_states_json"
+      ],
+      "sqlHash": "7ccce360ce56f222"
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_issue_template_labels",
+        "cabricode_issue_template_labels_label"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_issue_template_labels_label",
+        "n|idx|public.cabricode_issue_template_labels_label",
+        "e|idx|public.cabricode_issue_template_labels_label",
+        "n|rel|public.cabricode_issue_template_labels_label"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_template_labels",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_template_labels.label_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_issue_templates",
+        "cabricode_issue_templates_name"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_issue_templates_name",
+        "n|idx|public.cabricode_issue_templates_name",
+        "e|idx|public.cabricode_issue_templates_name",
+        "n|rel|public.cabricode_issue_templates_name"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_templates",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_templates.scope_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_pending_actor_revocations",
+        "cabricode_pending_actor_revocations_queued"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_pending_actor_revocations_queued",
+        "n|idx|public.cabricode_pending_actor_revocations_queued",
+        "e|idx|public.cabricode_pending_actor_revocations_queued",
+        "n|rel|public.cabricode_pending_actor_revocations_queued"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_pending_actor_revocations",
+        "n|sch|public",
+        "n|col|public.cabricode_pending_actor_revocations.queued_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_rate_limits",
+        "cabricode_rate_limits_resets"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_rate_limits_resets",
+        "n|idx|public.cabricode_rate_limits_resets",
+        "e|idx|public.cabricode_rate_limits_resets",
+        "n|rel|public.cabricode_rate_limits_resets"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_rate_limits",
+        "n|sch|public",
+        "n|col|public.cabricode_rate_limits.resets_at"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_issue_template_labels"],
+      "writes": [
+        "s|fk|public.cabricode_issue_template_labels.cabricode_issue_template_labels_i9huvO8xwehR_fkey",
+        "n|fk|public.cabricode_issue_template_labels.cabricode_issue_template_labels_i9huvO8xwehR_fkey",
+        "e|fk|public.cabricode_issue_template_labels.cabricode_issue_template_labels_i9huvO8xwehR_fkey",
+        "n|con|public.cabricode_issue_template_labels.cabricode_issue_template_labels_i9huvO8xwehR_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_template_labels",
+        "n|sch|public",
+        "n|tbl|public.cabricode_issue_templates",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_template_labels.template_id",
+        "n|col|public.cabricode_issue_templates.id",
+        "e|uniqueness|public.cabricode_issue_templates.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_issue_template_labels"],
+      "writes": [
+        "s|fk|public.cabricode_issue_template_labels.cabricode_issue_template_labels_isbzVSnWtWwX_fkey",
+        "n|fk|public.cabricode_issue_template_labels.cabricode_issue_template_labels_isbzVSnWtWwX_fkey",
+        "e|fk|public.cabricode_issue_template_labels.cabricode_issue_template_labels_isbzVSnWtWwX_fkey",
+        "n|con|public.cabricode_issue_template_labels.cabricode_issue_template_labels_isbzVSnWtWwX_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_template_labels",
+        "n|sch|public",
+        "n|tbl|public.cabricode_issue_labels",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_template_labels.label_id",
+        "n|col|public.cabricode_issue_labels.id",
+        "e|uniqueness|public.cabricode_issue_labels.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_issue_templates"],
+      "writes": [
+        "s|fk|public.cabricode_issue_templates.cabricode_issue_templates_EUVG2dIzvDtK_fkey",
+        "n|fk|public.cabricode_issue_templates.cabricode_issue_templates_EUVG2dIzvDtK_fkey",
+        "e|fk|public.cabricode_issue_templates.cabricode_issue_templates_EUVG2dIzvDtK_fkey",
+        "n|con|public.cabricode_issue_templates.cabricode_issue_templates_EUVG2dIzvDtK_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_templates",
+        "n|sch|public",
+        "n|tbl|public.cabricode_issue_scopes",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_templates.scope_id",
+        "n|col|public.cabricode_issue_scopes.id",
+        "e|uniqueness|public.cabricode_issue_scopes.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_pending_actor_revocations"],
+      "writes": [
+        "s|fk|public.cabricode_pending_actor_revocations.cabricode_pending_actor_revocations_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_pending_actor_revocations.cabricode_pending_actor_revocations_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_pending_actor_revocations.cabricode_pending_actor_revocations_org_id_organization_id_fkey",
+        "n|con|public.cabricode_pending_actor_revocations.cabricode_pending_actor_revocations_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_pending_actor_revocations",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_pending_actor_revocations.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_sso_providers"],
+      "writes": [
+        "s|fk|public.cabricode_sso_providers.cabricode_sso_providers_iJcn0KiV61N0_fkey",
+        "n|fk|public.cabricode_sso_providers.cabricode_sso_providers_iJcn0KiV61N0_fkey",
+        "e|fk|public.cabricode_sso_providers.cabricode_sso_providers_iJcn0KiV61N0_fkey",
+        "n|con|public.cabricode_sso_providers.cabricode_sso_providers_iJcn0KiV61N0_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_sso_providers",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_sso_providers.auto_provision_org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_sso_providers"],
+      "writes": [
+        "s|fk|public.cabricode_sso_providers.cabricode_sso_providers_created_by_user_id_user_id_fkey",
+        "n|fk|public.cabricode_sso_providers.cabricode_sso_providers_created_by_user_id_user_id_fkey",
+        "e|fk|public.cabricode_sso_providers.cabricode_sso_providers_created_by_user_id_user_id_fkey",
+        "n|con|public.cabricode_sso_providers.cabricode_sso_providers_created_by_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_sso_providers",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_sso_providers.created_by_user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_issue_template_labels",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_issue_templates",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_pending_actor_revocations",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_rate_limits",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_sso_providers",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization",
+        "name": "suspended_reason",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_scopes",
+        "name": "archived_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_template_labels",
+        "name": "template_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_template_labels",
+        "name": "label_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_templates",
+        "name": "id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_templates",
+        "name": "scope_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_templates",
+        "name": "name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_templates",
+        "name": "description",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_templates",
+        "name": "title_prefix",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_templates",
+        "name": "body",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "''",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_templates",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_templates",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_pending_actor_revocations",
+        "name": "endpoint_key",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_pending_actor_revocations",
+        "name": "actor",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_pending_actor_revocations",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_pending_actor_revocations",
+        "name": "environment_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_pending_actor_revocations",
+        "name": "owner_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_pending_actor_revocations",
+        "name": "request_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_pending_actor_revocations",
+        "name": "reason",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_pending_actor_revocations",
+        "name": "queued_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_pending_actor_revocations",
+        "name": "attempt_count",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_pending_actor_revocations",
+        "name": "last_error",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_rate_limits",
+        "name": "key",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_rate_limits",
+        "name": "count",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_rate_limits",
+        "name": "resets_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "provider_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "kind",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'oidc'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "display_name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "issuer",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "client_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "client_secret_encrypted",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "scopes",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "domains",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "trust_email_claim",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "auto_provision_org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "default_role",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'member'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "enabled",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "created_by_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_template_labels",
+        "name": "cabricode_issue_template_labels_label",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "label_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_templates",
+        "name": "cabricode_issue_templates_name",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scope_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "lower(\"name\")",
+            "isExpression": true,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_pending_actor_revocations",
+        "name": "cabricode_pending_actor_revocations_queued",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "queued_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_rate_limits",
+        "name": "cabricode_rate_limits_resets",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "resets_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_template_labels",
+        "name": "cabricode_issue_template_labels_i9huvO8xwehR_fkey",
+        "nameExplicit": false,
+        "columns": ["template_id"],
+        "schemaTo": "public",
+        "tableTo": "cabricode_issue_templates",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_template_labels",
+        "name": "cabricode_issue_template_labels_isbzVSnWtWwX_fkey",
+        "nameExplicit": false,
+        "columns": ["label_id"],
+        "schemaTo": "public",
+        "tableTo": "cabricode_issue_labels",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_templates",
+        "name": "cabricode_issue_templates_EUVG2dIzvDtK_fkey",
+        "nameExplicit": false,
+        "columns": ["scope_id"],
+        "schemaTo": "public",
+        "tableTo": "cabricode_issue_scopes",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_pending_actor_revocations",
+        "name": "cabricode_pending_actor_revocations_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "cabricode_sso_providers_iJcn0KiV61N0_fkey",
+        "nameExplicit": false,
+        "columns": ["auto_provision_org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "cabricode_sso_providers_created_by_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["created_by_user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_template_labels",
+        "name": "cabricode_issue_template_labels_pkey",
+        "columns": ["template_id", "label_id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_pending_actor_revocations",
+        "name": "cabricode_pending_actor_revocations_pkey",
+        "columns": ["endpoint_key", "actor"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_templates",
+        "name": "cabricode_issue_templates_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_rate_limits",
+        "name": "cabricode_rate_limits_pkey",
+        "columns": ["key"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "cabricode_sso_providers_pkey",
+        "columns": ["provider_id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "cabricode_sso_providers_kind",
+        "value": "\"kind\" = 'oidc'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "cabricode_sso_providers_role",
+        "value": "\"default_role\" in ('admin', 'member')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sso_providers",
+        "name": "cabricode_sso_providers_domains",
+        "value": "jsonb_array_length(\"domains\") > 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"cabricode_issue_scopes\",\"workflow_states_json\"]",
+      "set": {
+        "default": "'[{\"kind\":\"backlog\",\"category\":\"open\",\"name\":\"Backlog\"},{\"kind\":\"unstarted\",\"category\":\"open\",\"name\":\"Todo\"},{\"kind\":\"started\",\"category\":\"open\",\"name\":\"In Progress\"},{\"kind\":\"started\",\"category\":\"open\",\"name\":\"In Review\"},{\"kind\":\"completed\",\"category\":\"closed\",\"name\":\"Done\",\"closeReason\":\"completed\"},{\"kind\":\"canceled\",\"category\":\"closed\",\"name\":\"Canceled\",\"closeReason\":\"canceled\"}]'"
+      }
+    }
+  ]
+}

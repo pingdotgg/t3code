@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts/cabricodeCloud";
 import * as HttpApi from "effect/http-api/HttpApi";
 
-it("requires a credential on every cloud endpoint except setup, invitation previews and shared links", () => {
+it("requires a credential on every cloud endpoint except setup, invitation previews, sign-in providers and shared links", () => {
   const open: Array<string> = [];
   const guarded: Array<string> = [];
   const sessionOnly: Array<string> = [];
@@ -26,10 +26,18 @@ it("requires a credential on every cloud endpoint except setup, invitation previ
     "GET /v1/bootstrap/status",
     "POST /v1/bootstrap/setup",
     "GET /v1/invitations/:id/preview",
+    "GET /v1/auth/sso-providers",
     "GET /v1/shared-threads/:snapshotId",
   ]);
-  // An agent holds API keys and machine credentials, and must not be able to publish with them.
+  // An agent holds API keys and machine credentials, and must not be able to publish with them, nor
+  // to take over the account.
   expect(sessionOnly).toEqual([
+    "GET /v1/account/active-org",
+    "PUT /v1/account/active-org",
+    "POST /v1/orgs/:orgId/leave",
+    "POST /v1/account/password",
+    "GET /v1/account/sessions",
+    "DELETE /v1/account/sessions/:sessionId",
     "POST /v1/orgs/:orgId/shared-threads",
     "GET /v1/orgs/:orgId/shared-threads",
     "DELETE /v1/orgs/:orgId/shared-threads/:snapshotId",

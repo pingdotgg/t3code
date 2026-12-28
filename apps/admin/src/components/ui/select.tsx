@@ -8,7 +8,11 @@ export interface SelectOption<Value> {
   readonly label: string;
 }
 
-/** `null` is a choice only when an option carries it; otherwise it shows the placeholder. */
+/**
+ * `null` is a choice only when an option carries it; otherwise it shows the placeholder.
+ * Give it a `value` and `onChange`, or a `name` and `defaultValue` to be read from its form, where
+ * `null` is an empty string.
+ */
 export function Select<Value extends string | null>({
   label,
   hideLabel = false,
@@ -16,6 +20,8 @@ export function Select<Value extends string | null>({
   options,
   value,
   onChange,
+  name,
+  defaultValue,
   disabled = false,
   className,
 }: {
@@ -23,8 +29,10 @@ export function Select<Value extends string | null>({
   readonly hideLabel?: boolean;
   readonly placeholder?: string;
   readonly options: ReadonlyArray<SelectOption<Value>>;
-  readonly value: Value | null;
-  readonly onChange: (value: Value) => void;
+  readonly value?: Value | null;
+  readonly onChange?: (value: Value) => void;
+  readonly name?: string;
+  readonly defaultValue?: Value;
   readonly disabled?: boolean;
   readonly className?: string;
 }) {
@@ -32,8 +40,10 @@ export function Select<Value extends string | null>({
     <div className={cn("flex min-w-0 flex-col gap-1", className)}>
       <SelectPrimitive.Root
         items={options}
+        name={name}
         value={value}
-        onValueChange={(next) => onChange(next as Value)}
+        defaultValue={defaultValue}
+        onValueChange={(next) => onChange?.(next as Value)}
         disabled={disabled}
       >
         <SelectPrimitive.Label

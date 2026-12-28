@@ -1,0 +1,166 @@
+# Host your own CabriCode Cloud
+
+CabriCode Cloud gives your team accounts, organizations, shared issues, and access to your machines from anywhere. You run it on your own server. It is optional: without it, CabriCode works on one machine, over your local network, and over Tailscale.
+
+You need:
+
+- A Linux server with a public address, [Docker](https://docs.docker.com/engine/install/) with Compose, and Git. Building the images needs about 8 GB of memory.
+- TCP ports 80 and 443 open to the internet, and UDP 443 for HTTP/3.
+- A domain whose DNS you can edit, and an API token for its DNS provider.
+
+These steps use `example.com`. Put your own domain in its place.
+
+## 1. Create the DNS records
+
+Point three names at the server:
+
+| Name                    | What it serves                                                 |
+| ----------------------- | -------------------------------------------------------------- |
+| `cloud.example.com`     | The web app, and the address your apps and machines connect to |
+| `admin.example.com`     | The administration dashboard                                   |
+| `*.tunnels.example.com` | Your machines, each on a name of its own                       |
+
+The third record is a wildcard. If you can, use a separate domain for it, such as `*.example-tunnels.com`. A page served from one of your machines then can't pass for a part of `example.com` in the browser.
+
+## 2. Fill in the settings
+
+```bash
+git clone https://github.com/ElCabrii/CabriCode.git
+cd CabriCode/deploy
+cp .env.example .env
+chmod 600 .env
+```
+
+Edit `.env`:
+
+- **The three names**: `CLOUD_DOMAIN`, `CABRICODE_ADMIN_DOMAIN`, and `TUNNEL_BASE_DOMAIN`. Leave the `*.` out of the last one.
+- **Three secrets**: `POSTGRES_PASSWORD`, `BETTER_AUTH_SECRET`, and `CABRICODE_BOOTSTRAP_SECRET`. Run `openssl rand -hex 32` once for each.
+- **The DNS token**: `CADDY_DNS_TOKEN`, which must be able to edit the records of the tunnel domain. For a provider other than Cloudflare, set `CADDY_DNS_PROVIDER` to the name of its [Caddy module](https://github.com/caddy-dns).
+
+> Keep a copy of `BETTER_AUTH_SECRET` somewhere safe, and don't change it later. See [Backups](#backups).
+
+## 3. Start it
+
+```bash
+docker compose up -d --build
+```
+
+The first build takes several minutes. Then `docker compose ps` lists every service as healthy, except `migrate`, which prepares the database and stops. Certificates are requested on the first start, so give them a minute.
+
+## 4. Create the first administrator
+
+Open `https://cloud.example.com/setup`. Enter `CABRICODE_BOOTSTRAP_SECRET`, your name, email address and password, and a name for your organization. This account is the **superadmin**: it manages the whole server. The page works once.
+
+Sign in to `https://admin.example.com` with the same email address and password.
+
+## 5. Invite your team
+
+Only people you invite can create an account. In the dashboard, open **Organizations**, invite an email address, and send that person the link it shows. CabriCode sends no email itself.
+
+You can also create an account with a temporary password in **Users**. Pass the password on privately, and ask the person to change it.
+
+| Role in an organization | What it allows                                                      |
+| ----------------------- | ------------------------------------------------------------------- |
+| Viewer                  | Read issues and shared conversations                                |
+| Member                  | Also write issues, share conversations, and link machines           |
+| Admin                   | Also manage members, issue settings, and access to machines         |
+| Owner                   | Also manage other owners. An organization always keeps at least one |
+
+Belonging to an organization gives nobody access to another person's machine. [Give access to one machine](./remote-access.md#give-other-people-access) instead.
+
+## 6. Link your machines
+
+On each machine that runs agents, tell CabriCode where your cloud is, then connect:
+
+```bash
+mkdir -p ~/.cabricode
+echo 'T3CODE_RELAY_URL=https://cloud.example.com' >> ~/.cabricode/service.env
+export T3CODE_RELAY_URL=https://cloud.example.com
+cabricode connect
+```
+
+The command signs you in, sets up the background service, and links the machine. On a machine without a browser it prints a code to approve on your phone or laptop. The machine only makes outgoing connections, so it needs no open port.
+
+Then open `https://cloud.example.com` on any device and sign in. Your machines are listed there. Check one with `cabricode connect status`.
+
+### Point your apps at the cloud
+
+- **Web app**: nothing to do. It uses the address it is served from.
+- **`cabricode` command**: set `T3CODE_RELAY_URL` as above, and add the `export` line to your shell profile.
+- **Desktop and mobile apps**: the address is part of the build. Copy `.env.example` in the root of the repository to `.env`, set `T3CODE_RELAY_URL` and `T3CODE_HOSTED_APP_URL` to `https://cloud.example.com`, then [build the app](https://github.com/ElCabrii/CabriCode/blob/main/docs/operations/00_development.md).
+
+## Sign in with your identity provider
+
+People can sign in with any provider that supports OpenID Connect, such as Microsoft Entra ID, Okta, Google Workspace, or Keycloak. SAML isn't supported.
+
+1. Choose a provider ID, such as `acme`. It is part of the redirect URL and can't change later.
+2. In your identity provider, register a web application. Its redirect URL ends in the provider ID: `https://cloud.example.com/api/auth/callback/acme`. Copy its client ID and secret.
+3. In the dashboard, open **Single sign-on** (`https://admin.example.com/sso`) and choose **Add provider**. Enter the provider ID, the issuer address, the client ID and secret, and the email domains that may sign in.
+4. Optionally, choose an organization and role for people who sign in for the first time. Without one, a new person needs an invitation from a superadmin before they can sign in this way. Then sign out and try it.
+
+The email domains are required, so that a provider that serves many companies, such as Google, lets in only yours. The issuer can't change later either: add a new provider instead.
+
+**Trust email addresses the provider does not mark as verified** is needed for Microsoft Entra ID. Turn it on only if your administrators alone decide which address each account has. Otherwise someone could sign in as another person.
+
+The dashboard itself always takes a password, so that you can still get in when the provider is down. Keep a password on at least one superadmin account.
+
+## Use your own reverse proxy
+
+To use nginx, Traefik, or your own Caddy, remove `COMPOSE_PROFILES=caddy` from `.env`. The services then listen on this machine only, and your proxy connects them:
+
+| Address                 | Path                                                                                    | Send to          |
+| ----------------------- | --------------------------------------------------------------------------------------- | ---------------- |
+| `cloud.example.com`     | `/api/*`, `/v1/*`, `/v2/*`, `/.well-known/oauth-*`, `/cabricode/issue/*`, and `/health` | `127.0.0.1:8080` |
+| `cloud.example.com`     | everything else                                                                         | `127.0.0.1:8081` |
+| `admin.example.com`     | `/api/auth/*` and `/v1/*`                                                               | `127.0.0.1:8080` |
+| `admin.example.com`     | everything else                                                                         | `127.0.0.1:8082` |
+| `*.tunnels.example.com` | everything                                                                              | `127.0.0.1:8080` |
+
+Your proxy must:
+
+- Serve all three over HTTPS, with a wildcard certificate for the tunnel domain.
+- Keep the original `Host` header. The cloud finds the machine by it.
+- Pass WebSocket upgrades, stream responses without buffering them, and keep idle connections open for at least a minute.
+- Set `X-Forwarded-For`. If it can't, set `CABRICODE_TRUST_PROXY=false`; everyone then shares one sign-in rate limit.
+- Send `Strict-Transport-Security` for the first two names.
+
+[`deploy/Caddyfile`](https://github.com/ElCabrii/CabriCode/blob/main/deploy/Caddyfile) is a complete example. Change the ports with `CLOUD_PORT`, `WEB_PORT`, and `ADMIN_PORT`.
+
+## Backups
+
+Back up two things together: the database and `deploy/.env`. One is of no use without the other.
+
+```bash
+docker compose exec -T postgres pg_dump -U cabricode -Fc cabricode > cabricode.dump
+```
+
+Your threads and code aren't in it. They stay on your machines, in `~/.cabricode`.
+
+To restore, put `.env` back, then load the database before the cloud starts:
+
+```bash
+docker compose up -d --wait postgres
+docker compose exec -T postgres pg_restore -U cabricode -d cabricode --clean --if-exists < cabricode.dump
+docker compose up -d --build
+```
+
+**Don't change `BETTER_AUTH_SECRET`.** It encrypts the key that your linked machines trust and the client secrets of single sign-on. With another value, the cloud doesn't start until you put the old one back. If the old one is lost, you can't recover either: every machine has to be linked again, and every client secret entered again in the dashboard.
+
+## Upgrade
+
+Make a backup, then:
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+The database is updated before the new version starts. Machines and apps reconnect by themselves. To go back to an older version, restore the backup you made with it.
+
+## If something doesn't work
+
+- **A service isn't healthy**: `docker compose logs cloud`, or the name of the service.
+- **No certificate**: `docker compose logs caddy`. Check that the names point to this server, that ports 80 and 443 are open, and that the DNS token may edit the tunnel domain.
+- **A machine doesn't connect**: see [CabriCode Cloud troubleshooting](./t3-connect-troubleshooting.md).
+- **Someone's laptop was stolen**: choose **Revoke sessions** for them in **Users**.
+- **An organization has to stop for a while**: a superadmin can **Suspend** it in **Organizations**. Its members lose access, and its machines wait and reconnect once it is unsuspended.

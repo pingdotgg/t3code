@@ -12,6 +12,8 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
   return (
     !route.includes("://expo-development-client") &&
     !route.includes("://expo-sharing") &&
+    // The sign-in that opened the browser reads its own answer.
+    !route.includes("://auth/callback") &&
     !/^cabricode(-dev|-preview)?:\/*$/.test(url) &&
     (cloudConfigured || !CLOUD_ONLY_LINK_PATH.test(route))
   );

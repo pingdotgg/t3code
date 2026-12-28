@@ -1,5 +1,10 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { CabriCodeGrantSubject } from "@t3tools/contracts/cabricodeAdmin";
+import type {
+  CabriCodeGrantSubject,
+  CabriCodeSsoDefaultRole,
+  CabriCodeSsoProviderKind,
+  CabriCodeWorkflowStateKind,
+} from "@t3tools/contracts/cabricodeAdmin";
 import type {
   CabriCodeIssueDetail,
   CabriCodeIssueScopeKey,
@@ -192,15 +197,91 @@ export const environmentGrants = pgTable(
   ],
 );
 
+/**
+ * Whose sessions a machine still has to end, because it was offline or did not confirm. Kept here
+ * so that a restart of the cloud cannot forget one.
+ */
+export const pendingActorRevocations = pgTable(
+  "cabricode_pending_actor_revocations",
+  {
+    endpointKey: text("endpoint_key").notNull(),
+    /** A user id, or what `Tunnel.ts` calls every grantee. */
+    actor: text("actor").notNull(),
+    orgId: orgId(),
+    environmentId: text("environment_id").notNull(),
+    // Not a foreign key: deleting that account must not drop what is still owed to the machine.
+    ownerUserId: text("owner_user_id").notNull(),
+    /** New each time it is queued again, so a late answer cannot settle a newer request. */
+    requestId: uuid("request_id").notNull().defaultRandom(),
+    reason: text("reason").notNull(),
+    queuedAt: instant("queued_at").notNull().defaultNow(),
+    attemptCount: integer("attempt_count").notNull().default(0),
+    lastError: text("last_error"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.endpointKey, table.actor] }),
+    index("cabricode_pending_actor_revocations_queued").on(table.queuedAt),
+  ],
+);
+
+// Sign-in
+
+/** The instance's own, so they carry no org. */
+export const ssoProviders = pgTable(
+  "cabricode_sso_providers",
+  {
+    providerId: text("provider_id").primaryKey(),
+    kind: text("kind").notNull().default("oidc").$type<CabriCodeSsoProviderKind>(),
+    displayName: text("display_name").notNull(),
+    issuer: text("issuer").notNull(),
+    clientId: text("client_id").notNull(),
+    /** Encrypted with `BETTER_AUTH_SECRET`. */
+    clientSecretEncrypted: text("client_secret_encrypted").notNull(),
+    scopes: jsonb("scopes").notNull().$type<ReadonlyArray<string>>(),
+    domains: jsonb("domains").notNull().$type<ReadonlyArray<string>>(),
+    trustEmailClaim: boolean("trust_email_claim").notNull().default(false),
+    autoProvisionOrgId: text("auto_provision_org_id").references(() => organization.id, {
+      onDelete: "set null",
+    }),
+    defaultRole: text("default_role").notNull().default("member").$type<CabriCodeSsoDefaultRole>(),
+    enabled: boolean("enabled").notNull().default(false),
+    createdByUserId: text("created_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    check("cabricode_sso_providers_kind", sql`${table.kind} = 'oidc'`),
+    check("cabricode_sso_providers_role", sql`${table.defaultRole} in ('admin', 'member')`),
+    // Without a domain, every address the provider knows could sign in.
+    check("cabricode_sso_providers_domains", sql`jsonb_array_length(${table.domains}) > 0`),
+  ],
+);
+
+/** For every limit, those of Better Auth too. It leaves its own `rate_limit` table unused. */
+export const rateLimits = pgTable(
+  "cabricode_rate_limits",
+  {
+    key: text("key").primaryKey(),
+    count: integer("count").notNull(),
+    resetsAt: instant("resets_at").notNull(),
+  },
+  (table) => [index("cabricode_rate_limits_resets").on(table.resetsAt)],
+);
+
 // Issues
 
-export const DEFAULT_WORKFLOW_STATES: ReadonlyArray<IssueState> = [
-  { category: "open", name: "Backlog" },
-  { category: "open", name: "Todo" },
-  { category: "open", name: "In Progress" },
-  { category: "open", name: "In Review" },
-  { category: "closed", name: "Done", closeReason: "completed" },
-  { category: "closed", name: "Canceled", closeReason: "canceled" },
+/** `kind` decides `category` and `closeReason`, which issues and their clients keep. */
+export type WorkflowState = IssueState & { readonly kind: CabriCodeWorkflowStateKind };
+
+export const DEFAULT_WORKFLOW_STATES: ReadonlyArray<WorkflowState> = [
+  { kind: "backlog", category: "open", name: "Backlog" },
+  { kind: "unstarted", category: "open", name: "Todo" },
+  { kind: "started", category: "open", name: "In Progress" },
+  { kind: "started", category: "open", name: "In Review" },
+  { kind: "completed", category: "closed", name: "Done", closeReason: "completed" },
+  { kind: "canceled", category: "closed", name: "Canceled", closeReason: "canceled" },
 ];
 
 export const issueScopes = pgTable(
@@ -212,9 +293,10 @@ export const issueScopes = pgTable(
     name: text("name").notNull(),
     workflowStates: jsonb("workflow_states_json")
       .notNull()
-      .$type<ReadonlyArray<IssueState>>()
+      .$type<ReadonlyArray<WorkflowState>>()
       .default([...DEFAULT_WORKFLOW_STATES]),
     nextIssueNumber: integer("next_issue_number").notNull().default(1),
+    archivedAt: instant("archived_at"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -292,6 +374,44 @@ export const issueLabels = pgTable(
   },
   (table) => [
     uniqueIndex("cabricode_issue_labels_name").on(table.scopeId, sql`lower(${table.name})`),
+  ],
+);
+
+export const issueTemplates = pgTable(
+  "cabricode_issue_templates",
+  {
+    id: text("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()::text`),
+    scopeId: uuid("scope_id")
+      .notNull()
+      .references(() => issueScopes.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    titlePrefix: text("title_prefix"),
+    body: text("body").notNull().default(""),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    uniqueIndex("cabricode_issue_templates_name").on(table.scopeId, sql`lower(${table.name})`),
+  ],
+);
+
+/** Nothing here keeps a label in its template's scope: whoever writes one checks that. */
+export const issueTemplateLabels = pgTable(
+  "cabricode_issue_template_labels",
+  {
+    templateId: text("template_id")
+      .notNull()
+      .references(() => issueTemplates.id, { onDelete: "cascade" }),
+    labelId: uuid("label_id")
+      .notNull()
+      .references(() => issueLabels.id, { onDelete: "cascade" }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.templateId, table.labelId] }),
+    index("cabricode_issue_template_labels_label").on(table.labelId),
   ],
 );
 

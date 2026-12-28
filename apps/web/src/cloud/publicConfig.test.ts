@@ -34,6 +34,17 @@ describe("hasCloudPublicConfig", () => {
     expect(hasCloudPublicConfig()).toBe(false);
   });
 
+  it.each([
+    ["https://code.example.test/settings", "https://code.example.test"],
+    ["http://code.example.test/settings", null],
+  ])("takes the cloud from the page's own origin: %s", (href, relayUrl) => {
+    vi.stubEnv("VITE_T3CODE_RELAY_URL", "same-origin");
+    vi.stubEnv("VITE_HOSTED_APP_URL", "");
+    vi.stubGlobal("window", { location: new URL(href) });
+    expect(resolveCloudPublicConfig().relayUrl).toBe(relayUrl);
+    expect(hasCloudPublicConfig()).toBe(relayUrl !== null);
+  });
+
   it("rejects an insecure relay URL", () => {
     vi.stubEnv("VITE_T3CODE_RELAY_URL", "http://cloud.example.test");
     expect(hasCloudPublicConfig()).toBe(false);

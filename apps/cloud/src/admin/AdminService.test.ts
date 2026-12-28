@@ -1,9 +1,13 @@
+import * as NodeStreamConsumers from "node:stream/consumers";
+
 import { and, eq, sql } from "drizzle-orm";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import type { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { CABRICODE_TUNNEL_CLOSE } from "@t3tools/contracts/cabricodeTunnel";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import * as CloudDb from "../db.ts";
 import * as Server from "../server.ts";
@@ -13,7 +17,13 @@ import * as AdminService from "./AdminService.ts";
 
 import { invitationRef } from "../auth/audit.ts";
 import { invitation, member, organization, session, user } from "../persistence/auth-schema.ts";
-import { auditLogs, environmentGrants, issueScopes } from "../persistence/schema.ts";
+import {
+  auditLogs,
+  environmentGrants,
+  environmentLinks,
+  issueScopes,
+  sharedThreadSnapshots,
+} from "../persistence/schema.ts";
 import { type Cloud, type CloudUser, makeMachine, startCloud } from "../testkit/cloudServer.ts";
 
 let cloud: Cloud;
@@ -51,6 +61,12 @@ beforeAll(async () => {
 });
 afterAll(() => cloud.stop());
 
+const PASSWORD = "correct horse battery";
+const signInAs = (email: string, password = PASSWORD) =>
+  cloud.client({ origin: "http://app.test" })("POST", "/api/auth/sign-in/email", {
+    email,
+    password,
+  });
 const status = async (...input: Parameters<CloudUser["api"]>) => (await root.api(...input)).status;
 const statusOf = async (who: CloudUser, ...input: Parameters<CloudUser["api"]>) =>
   (await who.api(...input)).status;
@@ -97,6 +113,27 @@ describe("who gets in", () => {
     ["DELETE", `/v1/admin/orgs/${org}/environments/${id}/grants/${id}`],
     ["GET", `/v1/admin/audit-logs?orgId=${org}`],
     ["GET", `/v1/admin/shared-threads?orgId=${org}`],
+    ["GET", `/v1/admin/orgs/${org}/issue-scopes`],
+    ["POST", `/v1/admin/orgs/${org}/issue-scopes`, { key: "NEW", name: "New" }],
+    ["GET", `/v1/admin/orgs/${org}/issue-scopes/NOPE`],
+    ["PATCH", `/v1/admin/orgs/${org}/issue-scopes/NOPE`, { archived: true }],
+    [
+      "PUT",
+      `/v1/admin/orgs/${org}/issue-scopes/NOPE/states`,
+      {
+        expected: [],
+        states: [
+          { name: "Open", kind: "unstarted" },
+          { name: "Done", kind: "completed" },
+        ],
+      },
+    ],
+    ["POST", `/v1/admin/orgs/${org}/issue-scopes/NOPE/labels`, { name: "bug", color: null }],
+    ["PATCH", `/v1/admin/orgs/${org}/issue-scopes/NOPE/labels/${id}`, { name: "bug" }],
+    ["DELETE", `/v1/admin/orgs/${org}/issue-scopes/NOPE/labels/${id}`],
+    ["POST", `/v1/admin/orgs/${org}/issue-scopes/NOPE/templates`, { name: "Bug", body: "" }],
+    ["PUT", `/v1/admin/orgs/${org}/issue-scopes/NOPE/templates/${id}`, { name: "Bug", body: "" }],
+    ["DELETE", `/v1/admin/orgs/${org}/issue-scopes/NOPE/templates/${id}`],
   ];
   const superadminOnly: ReadonlyArray<readonly [string, string, object?]> = [
     ["POST", "/v1/admin/orgs", { name: "Mine" }],
@@ -105,6 +142,26 @@ describe("who gets in", () => {
     ["POST", `/v1/admin/users/${id}/ban`, {}],
     ["POST", `/v1/admin/users/${id}/unban`],
     ["POST", `/v1/admin/users/${id}/revoke-sessions`],
+    ["POST", `/v1/admin/orgs/${id}/suspend`, {}],
+    ["POST", `/v1/admin/orgs/${id}/unsuspend`],
+    ["POST", "/v1/admin/users", { email: "x@example.com", name: "X", password: PASSWORD }],
+    ["POST", `/v1/admin/users/${id}/reset-password`, { password: PASSWORD }],
+    ["DELETE", `/v1/admin/users/${id}`],
+    ["GET", "/v1/admin/sso-providers"],
+    [
+      "POST",
+      "/v1/admin/sso-providers",
+      {
+        providerId: "acme",
+        issuer: "https://idp.invalid",
+        clientId: "id",
+        clientSecret: "secret",
+        displayName: "Acme",
+        domains: ["example.com"],
+      },
+    ],
+    ["PATCH", "/v1/admin/sso-providers/acme", { enabled: false }],
+    ["DELETE", "/v1/admin/sso-providers/acme"],
   ];
   const everyRoute = () => [
     ...inOrg(orgId),
@@ -333,6 +390,17 @@ describe("organizations", () => {
     ]);
   });
 
+  it("limit how quickly someone invites", async () => {
+    const eager = await cloud.signUp("Eager");
+    const invite = (index: number) =>
+      statusOf(eager, "POST", `/v1/admin/orgs/${eager.orgId}/invitations`, {
+        email: `friend${index}@example.com`,
+        role: "member",
+      });
+    const outcomes = await Promise.all(Array.from({ length: 21 }, (_, index) => invite(index)));
+    expect(outcomes.filter((outcome) => outcome !== 200)).toEqual([429]);
+  });
+
   it("are joined with the invitation they send", async () => {
     const joiner = await cloud.signUp("Joiner");
     const invited = await admin.api("POST", `/v1/admin/orgs/${orgId}/invitations`, {
@@ -352,7 +420,245 @@ describe("organizations", () => {
   });
 });
 
+describe("a suspended organization", () => {
+  it("stops at once, refuses every change, and picks up again when it is unsuspended", async () => {
+    const boss = await cloud.signUp("Boss");
+    const colleague = await cloud.signUp("Colleague");
+    await cloud.join(boss, colleague, "member");
+    const { machine, linked, host } = await cloud.onlineMachine(boss);
+    await vi.waitFor(() => expect(host.revocations).toHaveLength(1));
+    const invited = await boss.api("POST", `/v1/admin/orgs/${boss.orgId}/invitations`, {
+      email: outsider.email,
+      role: "member",
+    });
+    const { id: invitationId } = invited.json.invitation;
+    const streamed = cloud.open("GET", `/v1/orgs/${boss.orgId}/issues/stream`, {
+      headers: { authorization: `Bearer ${colleague.jwt}` },
+    });
+    streamed.request.end();
+    const stream = await streamed.response;
+
+    const suspend = `/v1/admin/orgs/${boss.orgId}/suspend`;
+    const suspended = await root.api("POST", suspend, { reason: "Unpaid" });
+    expect(suspended.json).toMatchObject({
+      id: boss.orgId,
+      suspendedAt: expect.any(String),
+      suspendedReason: "Unpaid",
+    });
+    // The machine hears that its grantees are out before it loses its tunnel.
+    expect(await host.closed).toBe(CABRICODE_TUNNEL_CLOSE.suspended);
+    expect(host.revocations).toHaveLength(2);
+    expect(host.revocations[1]).not.toHaveProperty("actorUserId");
+    await NodeStreamConsumers.text(stream);
+    expect((await root.api("POST", suspend, {})).status).toBe(409);
+    expect((await root.api("POST", "/v1/admin/orgs/nope/suspend", {})).status).toBe(404);
+
+    const activeOrgOf = async (who: CloudUser) =>
+      (await who.auth("GET", "/api/auth/get-session")).json.session.activeOrganizationId;
+    expect(await activeOrgOf(boss)).toBeNull();
+    expect(await activeOrgOf(colleague)).toBe(colleague.orgId);
+
+    const again = () =>
+      cloud.connectHost(machine, linked.environmentCredential, linked.endpointRuntime!);
+    expect(await again().closed).toBe(503);
+    const recover = () =>
+      cloud.client({ authorization: `Bearer ${linked.environmentCredential}` })(
+        "POST",
+        `/v1/environments/${machine.environmentId}/tunnel`,
+        {},
+      );
+    expect((await recover()).status).toBe(500);
+
+    const organizationId = boss.orgId;
+    const raw = (path: string, body: object, who = boss) =>
+      who.auth("POST", `/api/auth/organization/${path}`, body);
+    const refusals = await Promise.all([
+      raw("set-active", { organizationId }),
+      raw("invite-member", { organizationId, email: "x@example.com", role: "member" }),
+      raw("update", { organizationId, data: { name: "Renamed" } }),
+      raw("cancel-invitation", { invitationId }),
+      raw("accept-invitation", { invitationId }, outsider),
+    ]);
+    expect(refusals.map(({ json }) => json.code)).toEqual(
+      refusals.map(() => "ORGANIZATION_SUSPENDED"),
+    );
+    const preview = `/v1/invitations/${invitationId}/preview`;
+    expect((await cloud.client()("GET", preview)).status).toBe(404);
+    expect(await statusOf(boss, "PUT", "/v1/account/active-org", { organizationId })).toBe(403);
+    expect(
+      await status("POST", `/v1/admin/orgs/${boss.orgId}/invitations`, {
+        email: "x@example.com",
+        role: "member",
+      }),
+    ).toBe(409);
+    expect(
+      await status(
+        "POST",
+        `/v1/admin/orgs/${boss.orgId}/environments/${machine.environmentId}/grants`,
+        { subjectType: "user", subjectId: colleague.id, accessLevel: "connect" },
+      ),
+    ).toBe(409);
+
+    const unsuspend = `/v1/admin/orgs/${boss.orgId}/unsuspend`;
+    expect((await root.api("POST", unsuspend)).json).toMatchObject({
+      suspendedAt: null,
+      suspendedReason: null,
+    });
+    expect((await root.api("POST", unsuspend)).status).toBe(409);
+    const back = again();
+    expect(await back.next("welcome")).toMatchObject({ type: "welcome" });
+    back.disconnect();
+    expect(await statusOf(boss, "PUT", "/v1/account/active-org", { organizationId })).toBe(200);
+    expect(await activeOrgOf(boss)).toBe(boss.orgId);
+    expect(await auditOf(boss.orgId)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: "organization.suspended",
+          actorUserId: root.id,
+          metadata: { reason: "Unpaid" },
+          ...AUDITED,
+        }),
+        expect.objectContaining({ action: "organization.unsuspended", actorUserId: root.id }),
+      ]),
+    );
+  });
+});
+
 describe("users", () => {
+  it("are created with their own org, and join another", async () => {
+    const input = { email: "Made@Example.com", name: "Made", password: PASSWORD };
+    const created = await root.api("POST", "/v1/admin/users", { ...input, orgId, role: "admin" });
+    expect(created.json).toMatchObject({
+      email: "made@example.com",
+      name: "Made",
+      instanceRole: "user",
+      banned: false,
+      orgCount: 2,
+    });
+    expect((await root.api("POST", "/v1/admin/users", input)).status).toBe(409);
+    const signIn = await signInAs("made@example.com");
+    const made = await cloud.signedIn(
+      signIn.headers["set-auth-token"] as string,
+      created.json.id,
+      "made@example.com",
+    );
+    expect(await memberOf(orgId, made)).toMatchObject({ role: "admin" });
+    const orgs = (await made.api("GET", "/v1/orgs")).json.orgs as Array<{ role: string }>;
+    expect(orgs.map(({ role }) => role).toSorted()).toEqual(["admin", "owner"]);
+    const audited = await auditOf(made.id);
+    expect(audited.map(({ action }) => action)).toEqual(
+      expect.arrayContaining(["user.created", "member.added"]),
+    );
+    expect(JSON.stringify(audited)).not.toContain(PASSWORD);
+    expect(
+      (await root.api("POST", "/v1/admin/users", { ...input, email: "b@example.com", orgId: "x" }))
+        .status,
+    ).toBe(404);
+    expect((await listUsers("query=b%40example.com")).items).toEqual([]);
+  });
+
+  it("get a new password from a superadmin, which signs them out everywhere", async () => {
+    const target = await cloud.signUp("Forgetful");
+    const { host } = await cloud.onlineMachine(owner);
+    await vi.waitFor(() => expect(host.revocations).toHaveLength(1));
+    const { key } = (await target.auth("POST", "/api/auth/api-key/create", { name: "ci" })).json;
+    const reset = (id: string) =>
+      root.api("POST", `/v1/admin/users/${id}/reset-password`, { password: "a new password" });
+    expect((await reset(root.id)).status).toBe(409);
+    expect((await reset("nope")).status).toBe(404);
+    expect((await reset(target.id)).json).toEqual({ ok: true, revokedSessions: 1 });
+    expect(host.revocations.at(-1)).toMatchObject({ actorUserId: target.id });
+    host.disconnect();
+    for (const token of [target.jwt, target.sessionToken, key as string]) {
+      const reply = await cloud.client({ authorization: `Bearer ${token}` })("GET", "/v1/orgs");
+      expect(reply.status).toBe(401);
+    }
+    expect((await signInAs(target.email)).status).toBe(401);
+    expect((await signInAs(target.email, "a new password")).status).toBe(200);
+    const audited = await auditOf(target.id);
+    expect(audited).toContainEqual(
+      expect.objectContaining({
+        action: "user.password_reset",
+        actorUserId: root.id,
+        metadata: { revokedSessions: 1, revokedCliTokens: 0, revokedApiKeys: 1 },
+      }),
+    );
+    expect(JSON.stringify(audited)).not.toContain("a new password");
+  });
+
+  it("are deleted with everything that was theirs, but never the last owner of others", async () => {
+    const target = await cloud.signUp("Doomed");
+    const org = await newOrg([[target, "owner"]]);
+    const remove = (id = target.id) => root.api("DELETE", `/v1/admin/users/${id}`);
+    expect((await remove(root.id)).status).toBe(409);
+    expect((await remove("nope")).status).toBe(404);
+
+    const rootMembership = (await memberOf(org, root))!;
+    await cloud.db.update(member).set({ role: "member" }).where(eq(member.id, rootMembership.id));
+    expect((await remove()).status).toBe(409);
+    expect(await statusOf(target, "GET", "/v1/orgs")).toBe(200);
+    await cloud.db.update(member).set({ role: "owner" }).where(eq(member.id, rootMembership.id));
+
+    const theirs = await cloud.onlineMachine(target);
+    const others = await cloud.onlineMachine(owner);
+    await vi.waitFor(() => {
+      expect(theirs.host.revocations).toHaveLength(1);
+      expect(others.host.revocations).toHaveLength(1);
+    });
+    const { key } = (await target.auth("POST", "/api/auth/api-key/create", { name: "ci" })).json;
+    const shared = await target.api("POST", `/v1/orgs/${target.orgId}/shared-threads`, {
+      environmentId: "env-1",
+      threadId: "thread-1",
+      title: "Shared",
+      projectTitle: "web",
+      visibility: "link",
+      expiresInDays: 7,
+      content: { version: 1, repository: null, branch: null, items: [{ kind: "user", text: "x" }] },
+    });
+    expect(shared.status, shared.text).toBe(200);
+
+    expect((await remove()).json).toEqual({ deleted: true });
+    expect(await theirs.host.closed).toBe(4403);
+    expect(theirs.host.revocations.at(-1)).not.toHaveProperty("actorUserId");
+    expect(others.host.revocations.at(-1)).toMatchObject({ actorUserId: target.id });
+    others.host.disconnect();
+    expect((await signInAs(target.email)).status).toBe(401);
+    for (const token of [target.jwt, key as string]) {
+      const reply = await cloud.client({ authorization: `Bearer ${token}` })("GET", "/v1/orgs");
+      expect(reply.status).toBe(401);
+    }
+    expect((await listUsers("query=doomed")).items).toEqual([]);
+    expect(await memberOf(org, target)).toBeUndefined();
+    expect(
+      await cloud.db
+        .select()
+        .from(environmentLinks)
+        .where(eq(environmentLinks.environmentId, theirs.machine.environmentId)),
+    ).toEqual([]);
+    const { snapshot, url } = shared.json;
+    const secret = new URL(url).hash.slice(1);
+    expect(
+      (
+        await cloud.client({ authorization: `Bearer ${secret}` })(
+          "GET",
+          `/v1/shared-threads/${snapshot.id}`,
+        )
+      ).status,
+    ).toBe(404);
+    const [row] = await cloud.db
+      .select()
+      .from(sharedThreadSnapshots)
+      .where(eq(sharedThreadSnapshots.id, snapshot.id));
+    expect(row?.snapshot ?? null).toBeNull();
+    // Nobody is left to run their own org; the other one goes on.
+    const orgs = await cloud.db.select().from(organization);
+    expect(orgs.find(({ id }) => id === target.orgId)!.suspendedAt).not.toBeNull();
+    expect(orgs.find(({ id }) => id === org)!.suspendedAt).toBeNull();
+    expect(await auditOf(target.id)).toContainEqual(
+      expect.objectContaining({ action: "user.deleted", actorUserId: root.id }),
+    );
+  });
+
   type Listed = { items: Array<{ id: string; email: string }>; nextCursor: string | null };
   const listUsers = async (query: string) =>
     (await root.api("GET", `/v1/admin/users?${query}`)).json as Listed;
@@ -543,6 +849,15 @@ describe("a caller who lost their role while the request was under way", () => {
           service.revokeSessions(caller, plain.id),
           service.createGrant(caller, target, grant),
           service.revokeGrant(caller, { ...target, grantId: "any" }),
+          service.suspendOrg(caller, org, {}),
+          service.unsuspendOrg(caller, org),
+          service.createUser(caller, {
+            email: "late@example.com",
+            name: "Late",
+            password: Redacted.make(PASSWORD),
+          }),
+          service.resetUserPassword(caller, plain.id, { password: Redacted.make("another one") }),
+          service.deleteUser(caller, plain.id),
           service.unlinkEnvironment(caller, machine.environmentId),
         ] as ReadonlyArray<Effect.Effect<unknown, { readonly _tag: string }>>,
         (change) => Effect.flip(Effect.asVoid(change)).pipe(Effect.map(({ _tag }) => _tag)),
@@ -559,7 +874,7 @@ describe("a caller who lost their role while the request was under way", () => {
     );
     // An unlink finds no machine they manage; the rest say why.
     expect(outcomes).toEqual([
-      ...Array.from({ length: 11 }, () => "CabriCodeForbiddenError"),
+      ...Array.from({ length: 16 }, () => "CabriCodeForbiddenError"),
       "CabriCodeNotFoundError",
     ]);
     expect(await memberOf(orgId, viewer)).toEqual(membership);

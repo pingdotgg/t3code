@@ -73,6 +73,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  PlusIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -303,6 +304,10 @@ import { projectHasReadyProvider } from "@t3tools/client-runtime/state/new-threa
 import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { readPullRequestListPreferences } from "~/components/pullRequest/pullRequestListPreferences";
+import {
+  newIssueEnvironmentIdsAtom,
+  openNewIssueDialog,
+} from "~/components/issue/cabricodeNewIssueState";
 import { readIssueListPreferences } from "~/components/issue/issueListPreferences";
 import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
@@ -927,6 +932,7 @@ function OpenCommandPaletteDialog(props: {
   const canTriage =
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     supportsTriage(triageEnvironmentId);
+  const canCreateIssue = useAtomValue(newIssueEnvironmentIdsAtom).length > 0;
   const currentProject = resolveCommandPaletteProject(
     projectByKey,
     currentProjectEnvironmentId,
@@ -2003,6 +2009,17 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         await navigate({ to: "/issues", search: readIssueListPreferences() });
       },
+    });
+  }
+
+  if (canCreateIssue) {
+    actionItems.push({
+      kind: "action",
+      value: "action:new-issue",
+      searchTerms: ["new issue", "create issue", "file", "report", "bug", "ticket"],
+      title: gt`New issue`,
+      icon: <PlusIcon className={ITEM_ICON_CLASS} />,
+      run: async () => openNewIssueDialog(),
     });
   }
 

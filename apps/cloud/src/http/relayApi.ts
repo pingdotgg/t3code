@@ -165,14 +165,10 @@ const hostRequestErrors = {
       (traceId) =>
         new RelayHostRequestConflictError({ code: "host_request_conflict", status, traceId }),
     ),
-  HostRequestRateLimited: () =>
+  HostRequestRateLimited: ({ retryAfterSeconds }: HostRequests.HostRequestRateLimited) =>
     HttpEffect.appendPreResponseHandler((_request, response) =>
       Effect.succeed(
-        HttpServerResponse.setHeader(
-          response,
-          "retry-after",
-          String(HostRequests.CREATE_LIMIT_WINDOW_SECONDS),
-        ),
+        HttpServerResponse.setHeader(response, "retry-after", String(retryAfterSeconds)),
       ),
     ).pipe(
       Effect.andThen(
@@ -323,10 +319,17 @@ const layerEnvironmentAuth = Layer.effect(
         httpEffect,
         { credential },
       ) {
-        const link = yield* links
-          .authenticate(readCredential(credential))
-          .pipe(mapCommonErrors("not_authorized"));
-        if (link === null) return yield* authInvalid("not_authorized");
+        const token = readCredential(credential);
+        const link = yield* links.authenticate(token).pipe(mapCommonErrors("not_authorized"));
+        if (link === null) {
+          // A machine gives up on a 401, and this one shall come back once the org does.
+          const suspended = yield* links
+            .isSuspended({ credential: token })
+            .pipe(mapCommonErrors("not_authorized"));
+          return yield* suspended
+            ? internalError("upstream_unavailable")
+            : authInvalid("not_authorized");
+        }
         return yield* httpEffect.pipe(
           Effect.provideService(RelayEnvironmentPrincipal, {
             environmentId: link.environmentId,

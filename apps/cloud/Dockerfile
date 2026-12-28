@@ -12,7 +12,7 @@ COPY packages/shared/package.json packages/shared/
 RUN --mount=type=cache,id=pnpm,target=/var/cache/pnpm \
     --mount=type=cache,id=pnpm-metadata,target=/root/.cache/pnpm \
     /opt/pnpm/pnpm install --store-dir /var/cache/pnpm --package-import-method copy \
-    --prod --frozen-lockfile --ignore-scripts --config.allowUnusedPatches=true \
+    --prod --no-optional --frozen-lockfile --ignore-scripts --config.allowUnusedPatches=true \
     --filter @cabricode/cloud...
 
 FROM node:26.15.1-alpine

@@ -24,6 +24,7 @@ import type { OrchestrationV2ThreadTranscript } from "@t3tools/contracts/orchest
 import { sanitizeSharedText } from "@t3tools/shared/cabricodeSharedText";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type Msg, msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useState } from "react";
@@ -46,7 +47,7 @@ import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useProject, useThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useOrganizations } from "../cloud/cabricodeAuth";
+import { cabricodeAccount } from "../cloud/cabricodeAccount";
 import { publishSharedThread, sharingOrganizationsAtom } from "../cloud/cabricodeSharedThreads";
 
 const TITLE = msg("Share snapshot");
@@ -94,7 +95,9 @@ export function ThreadShareSnapshotSheet({ route }: StaticScreenProps<SnapshotTa
   );
   const organizations = useAtomValue(sharingOrganizationsAtom);
   const reloadOrganizations = useAtomRefresh(sharingOrganizationsAtom);
-  const { activeOrganizationId } = useOrganizations();
+  const activeOrganizationId = Option.getOrNull(
+    AsyncResult.value(useAtomValue(cabricodeAccount.activeOrgAtom)),
+  )?.activeOrganizationId;
   const loadTranscript = useAtomCommand(orchestrationEnvironment.threadTranscript, {
     reportFailure: false,
   });

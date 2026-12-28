@@ -1,7 +1,7 @@
 import {
   type CabriCodeEnvironmentThreadLinksInput,
   type CabriCodeEnvironmentThreadLinksResult,
-  CabriCodeConflictError,
+  type CabriCodeConflictError,
   CabriCodeForbiddenError,
   type CabriCodeIssueCreateInput,
   type CabriCodeIssueDetail,
@@ -31,6 +31,7 @@ import type {
   IssueEvent,
   IssueReaction,
   IssueReactionInput,
+  IssueTemplateList,
 } from "@t3tools/contracts/issue";
 import { and, asc, count, desc, eq, ilike, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
 import * as Context from "effect/Context";
@@ -63,10 +64,13 @@ import {
   issueRepoBindings,
   issues,
   issueScopes,
+  issueTemplateLabels,
+  issueTemplates,
   issueThreadLinks,
 } from "../persistence/schema.ts";
 import * as IssueAccess from "./IssueAccess.ts";
 import * as IssueStream from "./IssueStream.ts";
+import { insertScope, keyTaken, lockWritableScope, scopeArchived } from "./scopes.ts";
 
 const COMMENTS_PER_PAGE = 50;
 const MAX_EVENTS = 200;
@@ -153,6 +157,10 @@ export class Issues extends Context.Service<
       scopeKey: CabriCodeIssueScopeKey,
       query: string | undefined,
     ) => Effect.Effect<IssueCandidates, ReadError>;
+    readonly listTemplates: (
+      principal: Principal,
+      scopeKey: CabriCodeIssueScopeKey,
+    ) => Effect.Effect<IssueTemplateList, ReadError>;
     readonly threadLinks: (
       principal: Principal,
       params: IssueParams,
@@ -406,6 +414,9 @@ const auditedBy = (principal: Principal, orgId: string, headers: AuditHeaders) =
 });
 
 const isRefusal = Schema.is(Schema.Union([CabriCodeNotFoundError, CabriCodeValidationError]));
+const isWriteRefusal = Schema.is(
+  Schema.Union([CabriCodeNotFoundError, CabriCodeValidationError, CabriCodeForbiddenError]),
+);
 
 export const layer = Layer.effect(
   Issues,
@@ -427,6 +438,18 @@ export const layer = Layer.effect(
         .transaction(operation, body)
         .pipe(
           Effect.mapError((error): ReadError => (isRefusal(error.cause) ? error.cause : error)),
+        );
+    /** The same for a change, which an archived scope refuses. */
+    const writeTransaction = <A>(
+      operation: string,
+      body: (tx: CloudDb.CloudDatabase) => Promise<A>,
+    ) =>
+      db
+        .transaction(operation, body)
+        .pipe(
+          Effect.mapError((error): WriteError =>
+            isWriteRefusal(error.cause) ? error.cause : error,
+          ),
         );
 
     /** The one issue `issueKey` names in this scope, or a refusal. */
@@ -463,9 +486,10 @@ export const layer = Layer.effect(
       ) => Promise<void>,
     ) {
       const { scope } = yield* access.requireIssueAccess(principal, scopeKey, "write");
-      yield* transaction("change-issue", async (tx) =>
-        body(tx, await findIssue(tx, scope, issueKey, true), scope),
-      );
+      yield* writeTransaction("change-issue", async (tx) => {
+        const current = await lockWritableScope(tx, scope.id);
+        await body(tx, await findIssue(tx, current, issueKey, true), current);
+      });
       yield* stream.publish(scope.orgId, [{ type, scopeKey, issueKey }]);
     });
 
@@ -517,9 +541,12 @@ export const layer = Layer.effect(
                   })
                   .from(issueScopes)
                   .where(
-                    inArray(
-                      issueScopes.orgId,
-                      orgs.map(({ org }) => org.id),
+                    and(
+                      inArray(
+                        issueScopes.orgId,
+                        orgs.map(({ org }) => org.id),
+                      ),
+                      isNull(issueScopes.archivedAt),
                     ),
                   )
                   .orderBy(asc(issueScopes.key)),
@@ -529,24 +556,10 @@ export const layer = Layer.effect(
 
       createScope: Effect.fn("Issues.createScope")(function* (principal, orgId, input, headers) {
         const { org } = yield* access.requireOrg(principal, orgId, "manage");
-        const created = yield* db.transaction("create-issue-scope", async (tx) => {
-          const inserted = await tx
-            .insert(issueScopes)
-            .values({ orgId, key: input.key, name: input.name })
-            .onConflictDoNothing({ target: issueScopes.key })
-            .returning({ id: issueScopes.id });
-          if (inserted.length === 0) return false;
-          await recordAudit(tx, {
-            ...auditedBy(principal, orgId, headers),
-            action: "issue_scope.created",
-            targetType: "issue_scope",
-            targetId: input.key,
-          });
-          return true;
-        });
-        if (!created) {
-          return yield* new CabriCodeConflictError({ detail: `${input.key} is already in use.` });
-        }
+        const created = yield* db.transaction("create-issue-scope", (tx) =>
+          insertScope(tx, org.id, input, auditedBy(principal, orgId, headers)),
+        );
+        if (created === null) return yield* keyTaken(input.key);
         return { ...input, orgId: org.id };
       }),
 
@@ -560,7 +573,7 @@ export const layer = Layer.effect(
             })
             .from(issueRepoBindings)
             .innerJoin(issueScopes, eq(issueScopes.id, issueRepoBindings.scopeId))
-            .where(eq(issueRepoBindings.orgId, orgId))
+            .where(and(eq(issueRepoBindings.orgId, orgId), isNull(issueScopes.archivedAt)))
             .orderBy(asc(issueRepoBindings.canonicalRepoKey)),
         );
         return rows;
@@ -571,13 +584,17 @@ export const layer = Layer.effect(
           yield* access.requireOrg(principal, orgId, "manage");
           yield* transaction("set-repo-binding", async (tx) => {
             const [scope] = await tx
-              .select({ id: issueScopes.id })
+              .select({ id: issueScopes.id, archivedAt: issueScopes.archivedAt })
               .from(issueScopes)
-              .where(and(eq(issueScopes.orgId, orgId), eq(issueScopes.key, input.scopeKey)));
+              .where(and(eq(issueScopes.orgId, orgId), eq(issueScopes.key, input.scopeKey)))
+              .for("key share");
             if (!scope) {
               throw new CabriCodeValidationError({
                 detail: `${input.scopeKey} is not an issue scope of this organization.`,
               });
+            }
+            if (scope.archivedAt !== null) {
+              throw new CabriCodeValidationError({ detail: `${input.scopeKey} is archived.` });
             }
             await tx
               .insert(issueRepoBindings)
@@ -729,7 +746,7 @@ export const layer = Layer.effect(
             .where(eq(issueEvents.issueId, issue.id))
             .orderBy(desc(issueEvents.createdAt), desc(issueEvents.id))
             .limit(MAX_EVENTS);
-          const writable = IssueAccess.canWrite(org.role);
+          const writable = IssueAccess.canWrite(org.role) && scope.archivedAt === null;
           return {
             ...summary!,
             body: issue.body,
@@ -760,15 +777,20 @@ export const layer = Layer.effect(
 
       create: Effect.fn("Issues.create")(function* (principal, scopeKey, input) {
         const { scope } = yield* access.requireIssueAccess(principal, scopeKey, "write");
-        const number = yield* transaction("create-issue", async (tx) => {
+        const number = yield* writeTransaction("create-issue", async (tx) => {
           const assignees = await resolveAssignees(tx, scope.orgId, input.assignees);
           // Locks the scope until commit, so numbers have no gaps and no repeats.
           const [counter] = await tx
             .update(issueScopes)
             .set({ nextIssueNumber: sql`${issueScopes.nextIssueNumber} + 1` })
             .where(eq(issueScopes.id, scope.id))
-            .returning({ next: issueScopes.nextIssueNumber, states: issueScopes.workflowStates });
-          const { next, states } = counter!;
+            .returning({
+              next: issueScopes.nextIssueNumber,
+              states: issueScopes.workflowStates,
+              archivedAt: issueScopes.archivedAt,
+            });
+          const { next, states, archivedAt } = counter!;
+          if (archivedAt !== null) throw scopeArchived();
           const state = states.find(({ category }) => category === "open") ?? states[0]!;
           const [issue] = await tx
             .insert(issues)
@@ -1026,6 +1048,37 @@ export const layer = Layer.effect(
         });
       }),
 
+      listTemplates: Effect.fn("Issues.listTemplates")(function* (principal, scopeKey) {
+        const { scope } = yield* readScope(principal, scopeKey);
+        return yield* db.run("list-issue-templates", async (tx) => {
+          const templates = await tx
+            .select()
+            .from(issueTemplates)
+            .where(eq(issueTemplates.scopeId, scope.id))
+            .orderBy(asc(issueTemplates.name), asc(issueTemplates.id));
+          const labels = await tx
+            .select({ templateId: issueTemplateLabels.templateId, name: issueLabels.name })
+            .from(issueTemplateLabels)
+            .innerJoin(issueLabels, eq(issueLabels.id, issueTemplateLabels.labelId))
+            .where(eq(issueLabels.scopeId, scope.id))
+            .orderBy(asc(issueLabels.name));
+          return {
+            templates: templates.map((template) => ({
+              key: template.id,
+              name: template.name,
+              about: template.description ?? "",
+              title: template.titlePrefix ?? "",
+              body: template.body,
+              labels: labels.flatMap(({ templateId, name }) =>
+                templateId === template.id ? [name] : [],
+              ),
+              assignees: [],
+            })),
+            blankIssuesEnabled: true,
+          };
+        });
+      }),
+
       threadLinks: Effect.fn("Issues.threadLinks")(function* (principal, { scopeKey, issueKey }) {
         const { scope } = yield* readScope(principal, scopeKey);
         return yield* transaction("list-thread-links", async (tx) => {
@@ -1128,6 +1181,8 @@ export const layer = Layer.effect(
                     .where(
                       and(
                         eq(issues.orgId, orgId),
+                        // The links of an archived scope stay as they are.
+                        isNull(issueScopes.archivedAt),
                         inArray(issueScopes.key, scopeKeys),
                         inArray(
                           issueKey,
@@ -1163,6 +1218,7 @@ export const layer = Layer.effect(
                 and(
                   eq(issueThreadLinks.orgId, orgId),
                   eq(issueThreadLinks.environmentId, environmentId),
+                  isNull(issueScopes.archivedAt),
                 ),
               );
             const storedKeys = new Set(stored.map((link) => `${link.id}\0${link.threadId}`));

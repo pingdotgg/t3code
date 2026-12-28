@@ -360,7 +360,8 @@ describe("authorization", () => {
       .where(eq(organization.id, owner.orgId));
     expect((await cloud.send("GET", "/", { host: hostname })).status).toBe(530);
     const again = cloud.connectHost(machine, linked.environmentCredential, linked.endpointRuntime!);
-    expect(await again.closed).toBe(401);
+    // Not a 401, on which the machine would stop trying.
+    expect(await again.closed).toBe(503);
   });
 
   it("refuses proofs that are stale, reused, or signed by another key", async () => {

@@ -1,3 +1,4 @@
+import { buildNativeSignInCallbackUrl } from "@t3tools/client-runtime/state/cabricodeAccount";
 import { readHashParams } from "@t3tools/shared/remote";
 
 const SIGN_IN_PATH = "/sign-in";
@@ -14,6 +15,15 @@ export function readSignInReturnHref(page: URL): string {
   return target?.origin === page.origin && target.pathname !== SIGN_IN_PATH ? target.href : "/";
 }
 
+/** This page as it was opened, without what a provider's round trip adds. An OAuth request signs the rest. */
+export function withoutProviderParams(page: URL): URL {
+  const url = new URL(page);
+  for (const name of ["provider", "error", "error_description"]) url.searchParams.delete(name);
+  // Never sent to the cloud: the return page in it can carry a one-time code.
+  url.hash = "";
+  return url;
+}
+
 export interface DesktopSignInRequest {
   /** What the cloud binds its one-time code to. */
   readonly query: {
@@ -24,10 +34,10 @@ export interface DesktopSignInRequest {
   readonly scheme: string;
 }
 
-// Only the desktop app's own schemes, so the code cannot be sent to another app.
-const DESKTOP_SCHEMES = new Set(["cabricode", "cabricode-dev"]);
+// Only the desktop and mobile apps' own schemes, so the code cannot be sent to another app.
+const NATIVE_SCHEMES = new Set(["cabricode", "cabricode-dev", "cabricode-preview"]);
 
-/** The desktop app's request when it opened this sign-in page, or null. */
+/** The desktop or mobile app's request when it opened this sign-in page, or null. */
 export function readDesktopSignInRequest(page: URL): DesktopSignInRequest | null {
   const params = page.searchParams;
   const state = params.get("state");
@@ -37,18 +47,12 @@ export function readDesktopSignInRequest(page: URL): DesktopSignInRequest | null
     params.get("client_id") !== "electron" ||
     !state ||
     !challenge ||
-    !DESKTOP_SCHEMES.has(scheme)
+    !NATIVE_SCHEMES.has(scheme)
   ) {
     return null;
   }
   return { query: { client_id: "electron", state, code_challenge: challenge }, scheme };
 }
 
-export function desktopSignInCallbackUrl(request: DesktopSignInRequest, code: string): string {
-  // Same encoding as the token `@better-auth/electron` passes to its URL scheme.
-  const token = btoa(JSON.stringify({ identifier: code, state: request.query.state }))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/, "");
-  return `${request.scheme}://auth/callback#token=${token}`;
-}
+export const desktopSignInCallbackUrl = (request: DesktopSignInRequest, code: string): string =>
+  buildNativeSignInCallbackUrl({ scheme: request.scheme, code, state: request.query.state });

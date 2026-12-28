@@ -1,51 +1,54 @@
 # T3 Connect troubleshooting
 
-A T3 Connect connection passes through four stages:
+CabriCode Cloud is the server that you or your organization [hosts](./self-hosting.md). Some headings here still use its old name, T3 Connect, because the apps link to them.
 
-1. **This device** reaches T3 Connect over the internet.
-2. **T3 Connect** verifies your sign-in and host link.
-3. **The host's tunnel** (`cloudflared`) forwards the request to the host.
-4. **T3 Code on the host** answers.
+A connection passes through four stages:
 
-When a connection fails, open **Settings → Environments**, select the environment, and choose **Details**—the first failed stage identifies the cause below. On the host itself, run `t3 connect status` or check **Settings → Sharing & access**.
+1. **This device** reaches your CabriCode Cloud.
+2. **CabriCode Cloud** verifies your sign-in and host link.
+3. **The host's tunnel** (a connection the host keeps open to the cloud) forwards the request to the host.
+4. **CabriCode on the host** answers.
+
+When a connection fails, open **Settings → Environments**, select the environment, and choose **Details**—the first failed stage identifies the cause below. On the host itself, run `cabricode connect status` or check **Settings → Sharing & access**.
 
 ## The host's tunnel is offline
 
-T3 Connect could not reach the host's tunnel (host is asleep/offline, T3 Code isn't running, or outbound port 7844 is blocked).
+CabriCode Cloud could not reach the host's tunnel (host is asleep/offline, CabriCode isn't running, or the host can't reach the cloud).
 
-1. Confirm the host is awake and running T3 Code.
-2. Run `t3 connect status` on the host.
-3. If the host was offline for 7+ days on an older version, start and update T3 Code on the host to recreate its tunnel.
+1. Confirm the host is awake and running CabriCode.
+2. Run `cabricode connect status` on the host.
+3. On the host, open your cloud's address in a browser. If that fails, fix the host's network first.
+4. Ask an administrator of the cloud whether your organization is suspended. The host keeps trying, and reconnects within about a minute after the suspension ends.
 
 ## Port 7844 is blocked on the host
 
-`cloudflared` connects outbound to Cloudflare on **TCP and UDP port 7844** (normal web traffic still works when 7844 is blocked).
+CabriCode doesn't use port 7844. The host opens one WebSocket to your cloud's own address on **TCP port 443**, and needs no other port.
 
-- **Tailscale exit node**: Run `tailscale set --exit-node=` on the host or allow outbound 7844 on the exit node.
-- **Work VPN / firewall**: Allow outbound TCP/UDP 7844, or bypass T3 Connect by adding a direct Tailscale route ([Reach one machine several ways](./remote-access.md#reach-one-machine-several-ways)).
+- **Work VPN, firewall, or proxy on the host's network**: Allow WebSocket connections to your cloud's address, or add a direct Tailscale route ([Reach one machine several ways](./remote-access.md#reach-one-machine-several-ways)).
+- **Your own reverse proxy in front of the cloud**: It must pass WebSocket upgrades ([Use your own reverse proxy](./self-hosting.md#use-your-own-reverse-proxy)).
 
 ## The tunnel works, but T3 Code does not answer
 
-The tunnel is up, but T3 Code didn't respond on `127.0.0.1` (crashed, starting up, port changed, or `T3CODE_HOST` bound only a non-loopback IP).
+The tunnel is up, but CabriCode didn't respond on `127.0.0.1` (crashed, starting up, port changed, or `T3CODE_HOST` bound only a non-loopback IP).
 
-Restart T3 Code on the host (`t3 service restart` for a background service) and run `t3 connect status`.
+Restart CabriCode on the host (`cabricode service restart` for a background service) and run `cabricode connect status`.
 
 ## T3 Code on the host returned an error
 
 The host answered but couldn't complete the request. A full disk on the host is one cause.
 
 1. Check that the host has free disk space.
-2. Restart T3 Code on the host (`t3 service restart` for a background service).
-3. If it keeps failing, copy the diagnostics from **Details** and look for the trace ID in T3 Code's log on the host.
+2. Restart CabriCode on the host (`cabricode service restart` for a background service).
+3. If it keeps failing, copy the diagnostics from **Details** and look for the trace ID in CabriCode's log on the host.
 
 ## The T3 Connect address does not resolve or answer
 
-The host's T3 Connect address failed DNS, TLS, connection, or timed out.
+The host's CabriCode Cloud address failed DNS, TLS, connection, or timed out.
 
-1. Confirm the host is online and run `t3 connect status`.
+1. Confirm the host is online and run `cabricode connect status`.
 2. If only the host fails, check DNS/VPN/proxy (stale DNS caches clear in ~30 minutes).
-3. If the address is missing from public DNS, wait: the host asks T3 Connect to publish it again after 5 minutes, and it can take 30 more to appear everywhere.
-4. If the address no longer points to this host, re-link it: toggle **T3 Connect** off and on in **Settings → Sharing & access**, or run `t3 connect link` and restart the server.
+3. If every host fails, check the wildcard DNS record and certificate of the tunnel domain ([DNS records](./self-hosting.md#1-create-the-dns-records)).
+4. If the address no longer points to this host, re-link it: toggle **CabriCode Cloud** off and on in **Settings → Sharing & access**, or run `cabricode connect link` and restart the server.
 
 ## This device can't reach T3 Connect
 
@@ -57,38 +60,36 @@ The issue is on the client device's network:
 
 ## Sign-in, account, or link problems
 
-- **Different account**: Sign in to the same T3 Connect account on both sides (on host: `t3 connect logout && t3 connect`).
-- **T3 Connect disabled on host**: Turn on **Settings → Sharing & access → T3 Connect** or run `t3 connect`.
-- **Link not yet applied**: Restart T3 Code on the host (`t3 service restart` or restart desktop app).
-- **Expired session**: Sign out of T3 Connect and sign back in.
-- **Waiting for device approval**: Approve the displayed code from an existing device or run `t3 auth connect-device approve <code>` on the host ([Approve new devices](./remote-access.md#approve-new-devices)).
-- **Machine limit reached**: Deregister an unused host or [link a paid T3 Chat account](./remote-access.md#more-machines-with-t3-chat), then restart the host.
+- **Different account**: Sign in to the same CabriCode Cloud account on both sides (on host: `cabricode connect logout && cabricode connect`).
+- **CabriCode Cloud disabled on host**: Turn on **Settings → Sharing & access → CabriCode Cloud** or run `cabricode connect`.
+- **Link not yet applied**: Restart CabriCode on the host (`cabricode service restart` or restart desktop app).
+- **Expired session**: Sign out of CabriCode Cloud and sign back in.
+- **Waiting for device approval**: Approve the displayed code from an existing device or run `cabricode auth connect-device approve <code>` on the host ([Approve new devices](./remote-access.md#approve-new-devices)).
 
 ## The clock is off
 
-T3 Connect uses short-lived signed proofs. Enable automatic date and time on both the host and client device, then retry.
+CabriCode Cloud uses short-lived signed proofs. Enable automatic date and time on both the host and client device, then retry.
 
 ## The host runs an older T3 Code
 
-Update T3 Code on the host machine ([Updating T3 Code](./updating.md)).
+Update CabriCode on the host machine ([Updating CabriCode](./updating.md)).
 
 ## T3 Connect returned an error
 
-| Error                                            | Fix                                                                                                                           |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `environment_link_limit_exceeded` / tunnel limit | Deregister an unused host or link a paid T3 Chat account, then restart the host.                                              |
-| `auth_invalid` / `invalid_bearer`                | Run `t3 connect login` (or `t3 connect logout && t3 connect`), then restart the server.                                       |
-| Expired or invalid link proof                    | Sync system clock, update T3 Code, and restart.                                                                               |
-| HTTP 403 (unrecognized)                          | If device approval is on, update the client and approve it; otherwise check proxies/firewalls and save any Cloudflare Ray ID. |
-| HTTP 408, 429, or 5xx                            | Temporary—wait a few minutes for automatic retry.                                                                             |
+| Error                             | Fix                                                                                                          |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `auth_invalid` / `invalid_bearer` | Run `cabricode connect login` (or `cabricode connect logout && cabricode connect`), then restart the server. |
+| Expired or invalid link proof     | Sync system clock, update CabriCode, and restart.                                                            |
+| HTTP 403 (unrecognized)           | If device approval is on, update the client and approve it; otherwise check proxies and firewalls.           |
+| HTTP 408, 429, or 5xx             | Temporary—wait a few minutes for automatic retry.                                                            |
 
-After fixing a permanent error, restart the host (`t3 service restart` or restart `t3 serve`). If T3 Code stops when SSH disconnects, see [background-service troubleshooting](./background-service.md#troubleshooting).
+After fixing a permanent error, restart the host (`cabricode service restart` or restart `cabricode serve`). If CabriCode stops when SSH disconnects, see [background-service troubleshooting](./background-service.md#troubleshooting).
 
 ## Report a problem
 
-Open an issue on [GitHub](https://github.com/pingdotgg/t3code/issues) with:
+Open an issue on [GitHub](https://github.com/ElCabrii/CabriCode/issues) with:
 
 - **Copy diagnostics** from the environment's **Details**
-- Output of `t3 connect status` on the host
+- Output of `cabricode connect status` on the host
 - Trace ID (if shown)
-- `~/.t3/userdata/logs/relay-client.ndjson` (tunnel tokens are already stripped)
+- `~/.cabricode/userdata/logs/relay-client.ndjson` (tunnel tokens are already stripped)

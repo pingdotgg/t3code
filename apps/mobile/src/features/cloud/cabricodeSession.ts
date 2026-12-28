@@ -4,6 +4,8 @@ export interface AuthFailure {
   readonly status?: number;
   readonly code?: string | undefined;
   readonly message?: string | undefined;
+  /** What the cloud's own endpoints send instead of `message`. */
+  readonly detail?: string | undefined;
 }
 
 interface SessionState {

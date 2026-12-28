@@ -9,7 +9,7 @@ import {
   activateManagedRelayAuthentication,
   attachManagedRelayAccount,
   deactivateManagedRelayAuthentication,
-  switchActiveOrganization,
+  changeOrganization,
 } from "./managedAuth";
 
 vi.mock("../lib/runtime", () => ({
@@ -18,9 +18,13 @@ vi.mock("../lib/runtime", () => ({
   },
 }));
 
+const removeRoutes = vi.hoisted(() => vi.fn());
 vi.mock("../connection/catalog", () => ({
   environmentCatalog: {
-    removeRelayEnvironments: {},
+    removeRelayEnvironments: {
+      label: "remove-relay-environments",
+      run: () => Effect.promise(removeRoutes),
+    },
   },
 }));
 
@@ -46,7 +50,7 @@ describe("managed relay authentication", () => {
     await cleanup;
   });
 
-  it("starts a new relay session once the switched organization's old tokens are gone", async () => {
+  it("starts a new relay session once the previous organization's routes and tokens are gone", async () => {
     const cloudAuth = {
       getSession: async () => ({ user: { id: "account-1", name: "", email: "", image: null } }),
       getJwt: async () => "token",
@@ -59,17 +63,25 @@ describe("managed relay authentication", () => {
     const before = session();
 
     const steps: string[] = [];
+    removeRoutes.mockImplementation(async () => {
+      steps.push(`remove routes while ${session() === null ? "detached" : "attached"}`);
+    });
     vi.mocked(runtime.runPromiseExit).mockImplementation(async () => {
       steps.push(`reset while ${session() === null ? "detached" : "attached"}`);
       return Exit.void as never;
     });
-    await switchActiveOrganization("org-2", async (id) => {
-      steps.push(`set ${id}`);
+    await changeOrganization(async () => {
+      steps.push("set org-2");
     });
 
-    expect(steps).toEqual(["set org-2", "reset while detached"]);
+    expect(steps).toEqual(["set org-2", "remove routes while detached", "reset while detached"]);
     expect(session()?.accountId).toBe("account-1");
     expect(session()).not.toBe(before);
+
+    // Whoever is signed in must not lose the cloud because a saved route could not be removed.
+    removeRoutes.mockRejectedValue(new Error("Storage is full."));
+    await expect(changeOrganization(async () => {})).rejects.toThrow("Storage is full.");
+    expect(session()?.accountId).toBe("account-1");
     detach();
   });
 });

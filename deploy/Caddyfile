@@ -10,7 +10,14 @@
 
 {$CLOUD_DOMAIN} {
 	header Strict-Transport-Security "max-age=31536000"
-	reverse_proxy cloud:8080
+	# The web app answers everything the cloud does not, so the two share one origin.
+	@cloud path /api/* /v1/* /v2/* /.well-known/oauth-* /cabricode/issue/* /health
+	handle @cloud {
+		reverse_proxy cloud:8080
+	}
+	handle {
+		reverse_proxy web:8080
+	}
 }
 
 {$CABRICODE_ADMIN_DOMAIN} {

@@ -6,6 +6,7 @@ import {
   type CabriCodeBootstrapSetupInput,
   CabriCodeConflictError,
   CabriCodeOrg,
+  type CabriCodeRateLimitError,
 } from "@t3tools/contracts/cabricodeCloud";
 import { hashPassword } from "better-auth/crypto";
 import { sql } from "drizzle-orm";
@@ -18,7 +19,9 @@ import * as Redacted from "effect/Redacted";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import { account, user } from "../persistence/auth-schema.ts";
-import { type AuditEvent, recordAudit } from "./audit.ts";
+import { enforceRateLimit, networkSubject } from "../rateLimits.ts";
+import { type AuditEvent, CLIENT_IP_HEADER, recordAudit } from "./audit.ts";
+import { PASSWORD_PROVIDER } from "./credentials.ts";
 import { createOrganization } from "./organizations.ts";
 
 const digest = (value: string) => NodeCrypto.createHash("sha256").update(value).digest();
@@ -33,7 +36,7 @@ export class Bootstrap extends Context.Service<
       headers: AuditEvent["headers"],
     ) => Effect.Effect<
       CabriCodeOrg,
-      CabriCodeAuthError | CabriCodeConflictError | CloudDb.CloudDbError
+      CabriCodeAuthError | CabriCodeConflictError | CabriCodeRateLimitError | CloudDb.CloudDbError
     >;
   }
 >()("@cabricode/cloud/auth/Bootstrap") {}
@@ -51,6 +54,16 @@ export const layer = Layer.effect(
     return Bootstrap.of({
       setupRequired,
       setup: Effect.fn("Bootstrap.setup")(function* (input, headers) {
+        yield* enforceRateLimit(
+          db,
+          {
+            bucket: "bootstrap",
+            subject: networkSubject(config, headers?.get(CLIENT_IP_HEADER)),
+            max: 5,
+            windowSeconds: 60,
+          },
+          "Too many attempts. Try again in a minute.",
+        );
         const configured = Option.map(config.bootstrapSecret, Redacted.value);
         if (
           Option.isNone(configured) ||
@@ -79,7 +92,7 @@ export const layer = Layer.effect(
           await tx.insert(account).values({
             id: NodeCrypto.randomUUID(),
             accountId: userId,
-            providerId: "credential",
+            providerId: PASSWORD_PROVIDER,
             userId,
             password,
             updatedAt: CloudDb.utcNow,

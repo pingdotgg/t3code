@@ -1,7 +1,14 @@
-# CabriCode's control plane. Copy .env.example to .env, fill it in, then:
-#   docker compose up -d --build                    behind your own reverse proxy
-#   docker compose --profile caddy up -d --build    with TLS from Let's Encrypt
+# CabriCode Cloud. Copy .env.example to .env, fill it in, then: docker compose up -d --build
+# With COMPOSE_PROFILES=caddy that includes TLS; without it, put your own reverse proxy in front.
+# Guide: docs/user/self-hosting.md
 name: cabricode
+
+# The image is all these containers need; whatever they write is temporary.
+x-hardened: &hardened
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
 
 x-cloud: &cloud
   image: cabricode-cloud
@@ -10,8 +17,9 @@ x-cloud: &cloud
     dockerfile: apps/cloud/Dockerfile
   environment:
     DATABASE_URL: postgres://cabricode:${POSTGRES_PASSWORD:?Set it in .env}@postgres:5432/cabricode
-    CABRICODE_PUBLIC_ORIGIN: ${CABRICODE_PUBLIC_ORIGIN:?Set it in .env}
-    CABRICODE_WEB_ORIGINS: ${CABRICODE_WEB_ORIGINS:?Set it in .env}
+    CABRICODE_PUBLIC_ORIGIN: ${CABRICODE_PUBLIC_ORIGIN:-https://${CLOUD_DOMAIN:?Set it in .env}}
+    # The web app first: sign-in and issue links open it.
+    CABRICODE_WEB_ORIGINS: ${CABRICODE_WEB_ORIGINS:-https://${CLOUD_DOMAIN},https://${CABRICODE_ADMIN_DOMAIN:?Set it in .env}}
     TUNNEL_BASE_DOMAIN: ${TUNNEL_BASE_DOMAIN:?Set it in .env}
     BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set it in .env}
     CABRICODE_BOOTSTRAP_SECRET: ${CABRICODE_BOOTSTRAP_SECRET:?Set it in .env}
@@ -36,11 +44,10 @@ services:
       timeout: 5s
       retries: 12
       start_period: 30s
-
     networks: [backend]
 
   migrate:
-    <<: *cloud
+    <<: [*cloud, *hardened]
     networks: [backend]
     command: ["migrate"]
     restart: "no"
@@ -51,7 +58,7 @@ services:
         condition: service_healthy
 
   cloud:
-    <<: *cloud
+    <<: [*cloud, *hardened]
     networks: [backend, frontend]
     restart: unless-stopped
     depends_on:
@@ -63,17 +70,37 @@ services:
       # This machine only. Anything public goes through the reverse proxy.
       - "127.0.0.1:${CLOUD_PORT:-8080}:8080"
 
-  # The dashboard's static files, out of the database's reach. No port: it only works on one hostname with the cloud's
-  # `/api/auth` and `/v1`, which the reverse proxy puts together (see Caddyfile).
+  # Static files, out of the database's reach. Both apps call their own origin, so each only works on one hostname with
+  # the cloud's paths, which the reverse proxy puts together (see Caddyfile).
+  web:
+    <<: *hardened
+    image: cabricode-web
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    networks: [frontend]
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8081}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      start_interval: 1s
+
   admin:
+    <<: *hardened
     image: cabricode-admin
     build:
       context: ..
       dockerfile: apps/admin/Dockerfile
       args:
-        VITE_CABRICODE_WEB_URL: ${VITE_CABRICODE_WEB_URL:?Set it in .env}
+        VITE_CABRICODE_WEB_URL: ${VITE_CABRICODE_WEB_URL:-https://${CLOUD_DOMAIN}}
     restart: unless-stopped
     networks: [frontend]
+    ports:
+      - "127.0.0.1:${ADMIN_PORT:-8082}:8080"
 
   caddy:
     profiles: ["caddy"]
@@ -86,6 +113,9 @@ services:
         FROM caddy:2-alpine
         COPY --from=builder /usr/bin/caddy /usr/bin/caddy
     restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
     environment:
       CLOUD_DOMAIN: ${CLOUD_DOMAIN:-}
       # The fallback keeps Caddy starting where no dashboard domain is set yet.
@@ -104,11 +134,15 @@ services:
     depends_on:
       cloud:
         condition: service_healthy
+      web:
+        condition: service_healthy
       admin:
-        condition: service_started
+        condition: service_healthy
 
 networks:
+  # The database has no route out.
   backend:
+    internal: true
   frontend:
 
 volumes:

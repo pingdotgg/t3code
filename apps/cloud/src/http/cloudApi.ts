@@ -5,6 +5,7 @@ import {
   type CabriCodeInvitationPreview,
   CabriCodeNotFoundError,
   CabriCodePrincipal,
+  CabriCodeRateLimitError,
   CabriCodeSessionAuth,
   SHARED_THREAD_MAX_BYTES,
 } from "@t3tools/contracts/cabricodeCloud";
@@ -12,15 +13,19 @@ import * as Context from "effect/Context";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 
+import * as AccountService from "../account/AccountService.ts";
 import { type AuditHeaders, requestHeaders } from "../auth/audit.ts";
 import { findPendingInvitation } from "../auth/auth.ts";
 import * as Bootstrap from "../auth/Bootstrap.ts";
 import * as IdentityProvider from "../auth/IdentityProvider.ts";
+import { listEnabledProviders } from "../auth/sso.ts";
 import * as CloudDb from "../db.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as IssueAccess from "../issues/IssueAccess.ts";
@@ -34,6 +39,36 @@ class CredentialHolds extends Context.Reference<Effect.Effect<boolean, CloudDb.C
   "@cabricode/cloud/http/cloudApi/CredentialHolds",
   { defaultValue: () => Effect.succeed(false) },
 ) {}
+
+/** The session behind the JWT, which only `CabriCodeSessionAuth` provides. */
+class SessionId extends Context.Reference<string>("@cabricode/cloud/http/cloudApi/SessionId", {
+  defaultValue: () => "",
+}) {}
+
+/**
+ * Answers a declared 429 by itself, because an encoded error cannot carry the `Retry-After` header.
+ */
+export const answerRateLimit = <A, E, R>(
+  effect: Effect.Effect<A, E | CabriCodeRateLimitError, R>,
+): Effect.Effect<
+  A | HttpServerResponse.HttpServerResponse,
+  Exclude<E, CabriCodeRateLimitError>,
+  R
+> =>
+  effect.pipe(
+    Effect.catch((error) =>
+      isRateLimited(error)
+        ? Effect.succeed(
+            HttpServerResponse.jsonUnsafe(encodeRateLimit(error), {
+              status: 429,
+              headers: { "retry-after": String(error.retryAfterSeconds) },
+            }),
+          )
+        : Effect.fail(error as Exclude<E, CabriCodeRateLimitError>),
+    ),
+  );
+const isRateLimited = Schema.is(CabriCodeRateLimitError);
+const encodeRateLimit = Schema.encodeSync(CabriCodeRateLimitError);
 
 const layerAuth = Layer.effect(
   CabriCodeCloudAuth,
@@ -86,7 +121,8 @@ const layerSessionAuth = Layer.effect(
         const caller = yield* CloudDb.dieOnDatabaseError(
           identity.verifySessionJwt(Redacted.value(credential).trimStart()),
         );
-        if (Option.isNone(caller)) {
+        const session = Option.getOrNull(caller)?.session;
+        if (Option.isNone(caller) || !session) {
           return yield* new CabriCodeAuthError({ detail: "Sign in to continue." });
         }
         return yield* httpEffect.pipe(
@@ -94,6 +130,7 @@ const layerSessionAuth = Layer.effect(
             userId: caller.value.userId,
             environment: null,
           }),
+          Effect.provideService(SessionId, session.id),
           // Here, where the caller is known: nobody else gets to send more than the default.
           endpoint.identifier === "create"
             ? Effect.provideService(
@@ -121,9 +158,13 @@ const layerBootstrap = HttpApiBuilder.group(
       )
       .handle(
         "setup",
-        Effect.fn("CloudApi.bootstrapSetup")(function* ({ payload }) {
-          return yield* bootstrap.setup(payload, yield* requestHeaders);
-        }, CloudDb.dieOnDatabaseError),
+        Effect.fn("CloudApi.bootstrapSetup")(
+          function* ({ payload }) {
+            return yield* bootstrap.setup(payload, yield* requestHeaders);
+          },
+          CloudDb.dieOnDatabaseError,
+          answerRateLimit,
+        ),
       );
   }),
 );
@@ -163,6 +204,58 @@ const layerOrgs = HttpApiBuilder.group(
       CabriCodePrincipal.pipe(
         Effect.flatMap(access.listOrgs),
         Effect.map((orgs) => ({ orgs: orgs.map(({ org }) => org) })),
+        CloudDb.dieOnDatabaseError,
+      ),
+    );
+  }),
+);
+
+/** Runs `use` as the account signed in with the session. */
+const asAccount = <A, E>(use: (caller: AccountService.AccountCaller) => Effect.Effect<A, E>) =>
+  Effect.all({
+    principal: CabriCodePrincipal,
+    sessionId: SessionId,
+    headers: requestHeaders,
+  }).pipe(
+    Effect.flatMap(({ principal, ...rest }) => use({ userId: principal.userId, ...rest })),
+    CloudDb.dieOnDatabaseError,
+  );
+
+const layerAccount = HttpApiBuilder.group(
+  CabriCodeCloudApi,
+  "account",
+  Effect.fnUntraced(function* (handlers) {
+    const account = yield* AccountService.AccountService;
+    return handlers
+      .handle("getActiveOrg", () => asAccount(account.getActiveOrg))
+      .handle("setActiveOrg", ({ payload }) =>
+        asAccount((caller) => account.setActiveOrg(caller, payload.organizationId)),
+      )
+      .handle("leaveOrg", ({ params }) =>
+        asAccount((caller) => account.leaveOrg(caller, params.orgId)),
+      )
+      .handle("changePassword", ({ payload }) =>
+        asAccount((caller) => account.changePassword(caller, payload)).pipe(answerRateLimit),
+      )
+      .handle("listSessions", () =>
+        asAccount(account.listSessions).pipe(Effect.map((sessions) => ({ sessions }))),
+      )
+      .handle("revokeSession", ({ params }) =>
+        asAccount((caller) => account.revokeSession(caller, params.sessionId)).pipe(
+          Effect.as({ revoked: true as const }),
+        ),
+      );
+  }),
+);
+
+const layerSsoDiscovery = HttpApiBuilder.group(
+  CabriCodeCloudApi,
+  "ssoDiscovery",
+  Effect.fnUntraced(function* (handlers) {
+    const db = yield* CloudDb.CloudDb;
+    return handlers.handle("list", () =>
+      db.run("list-enabled-sso-providers", listEnabledProviders).pipe(
+        Effect.map((providers) => ({ providers })),
         CloudDb.dieOnDatabaseError,
       ),
     );
@@ -229,6 +322,9 @@ const layerIssues = HttpApiBuilder.group(
       .handle("candidates", ({ params, query }) =>
         asCaller((caller) => issues.candidates(caller, params.scopeKey, query.query)),
       )
+      .handle("templates", ({ params }) =>
+        asCaller((caller) => issues.listTemplates(caller, params.scopeKey)),
+      )
       .handle("get", ({ params }) => asCaller((caller) => issues.get(caller, params)))
       .handle("update", ({ params, payload }) =>
         asCaller((caller) => issues.update(caller, params, payload)),
@@ -282,6 +378,7 @@ const layerSharedThreads = HttpApiBuilder.group(
               sharing.create(caller, params.orgId, payload, headers),
             ),
           ),
+          answerRateLimit,
         ),
       )
       .handle("list", ({ params, query }) =>
@@ -312,6 +409,8 @@ export const layer = HttpApiBuilder.layer(CabriCodeCloudApi).pipe(
     layerBootstrap,
     layerInvitations,
     layerOrgs,
+    layerAccount,
+    layerSsoDiscovery,
     layerIssueScopes,
     layerIssues,
     layerSharedThreads,

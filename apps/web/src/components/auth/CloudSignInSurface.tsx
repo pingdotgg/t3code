@@ -1,5 +1,5 @@
 import { T, useGT, Var } from "gt-react";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import {
   CabriCodeAuthRequestError,
@@ -12,10 +12,17 @@ import {
   desktopSignInCallbackUrl,
   readDesktopSignInRequest,
   readSignInReturnHref,
+  withoutProviderParams,
 } from "../clerk/authRedirect";
 import { Button } from "../ui/button";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 import { AuthError, AuthField, AuthForm, useAuthSubmit } from "./CloudAuthForm";
+import {
+  ProviderSignInButtons,
+  providerReturnHref,
+  signInWithProvider,
+  useProviderRefusal,
+} from "./ProviderSignIn";
 
 interface SignInResult {
   readonly electron_authorization_code?: string;
@@ -28,7 +35,7 @@ async function signIn(
   desktop: DesktopSignInRequest | null,
 ): Promise<SignInResult> {
   const client = await loadCabriCodeAuthClient();
-  const query = window.location.search.slice(1);
+  const query = withoutProviderParams(new URL(window.location.href)).search.slice(1);
   const { data, error } = await client.$fetch<SignInResult>("/sign-in/email", {
     method: "POST",
     // `oauth_query` lets the cloud resume the OAuth request that sent the browser here.
@@ -56,7 +63,15 @@ export function CloudSignInSurface() {
   const gt = useGT();
   const { status, user, signOut } = useCabriCodeAuth();
   const [desktop] = useState(() => readDesktopSignInRequest(new URL(window.location.href)));
-  const [returnHref] = useState(() => readSignInReturnHref(new URL(window.location.href)));
+  const [providerReturn] = useState(providerReturnHref);
+  const [returnHref] = useState(
+    () => providerReturn ?? readSignInReturnHref(new URL(window.location.href)),
+  );
+  const refusal = useProviderRefusal();
+  // An app that offers the provider itself names it, so its user does not have to pick it again.
+  const [requestedProvider, setRequestedProvider] = useState(() =>
+    new URLSearchParams(window.location.search).get("provider"),
+  );
   const [appUrl, setAppUrl] = useState<string | null>(null);
   const [setupRequired, setSetupRequired] = useState(false);
   const [email, setEmail] = useState("");
@@ -71,6 +86,29 @@ export function CloudSignInSurface() {
       () => undefined,
     );
   }, []);
+
+  const startsProvider =
+    status === "ready" && user === null && refusal === null && requestedProvider !== null;
+  const startRequestedProvider = useEffectEvent(() => {
+    if (requestedProvider === null) return;
+    // Coming back from the provider's page must not open it again.
+    const page = new URL(window.location.href);
+    page.searchParams.delete("provider");
+    window.history.replaceState(window.history.state, "", page);
+    void submit
+      .run(() => signInWithProvider(requestedProvider, returnHref))
+      .then(() => setRequestedProvider(null));
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the provider the page's URL asks for once the cloud said nobody is signed in
+  useEffect(() => {
+    if (startsProvider) startRequestedProvider();
+  }, [startsProvider]);
+
+  const returnsFromProvider = user !== null && desktop === null && providerReturn !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaves for the page this tab was signing in for when the provider sends it back
+  useEffect(() => {
+    if (returnsFromProvider) window.location.replace(returnHref);
+  }, [returnHref, returnsFromProvider]);
 
   const finish = ({ electron_authorization_code: code, redirect }: SignInResult) => {
     if (redirect) return;
@@ -88,11 +126,11 @@ export function CloudSignInSurface() {
       <StandalonePage>
         <StandalonePageHeader
           title={gt`Signed in`}
-          description={gt`Return to the desktop app. You can close this page.`}
+          description={gt`Return to your app. You can close this page.`}
         />
         <div className="mt-6">
           <Button render={<a href={appUrl} />} variant="outline">
-            <T>Open the desktop app</T>
+            <T>Open your app</T>
           </Button>
         </div>
       </StandalonePage>
@@ -116,7 +154,7 @@ export function CloudSignInSurface() {
   }
 
   // A form shown while the saved session loads would vanish under someone already typing in it.
-  if (status === "loading") {
+  if (status === "loading" || returnsFromProvider) {
     return (
       <StandalonePage>
         <StandalonePageHeader title={gt`Sign in`} description={gt`Checking your account…`} />
@@ -129,7 +167,7 @@ export function CloudSignInSurface() {
     return (
       <StandalonePage>
         <StandalonePageHeader
-          title={desktop ? gt`Sign in to the desktop app` : gt`You're signed in`}
+          title={desktop ? gt`Sign in to your app` : gt`You're signed in`}
           description={
             <T>
               Signed in as <Var>{user.email}</Var>.
@@ -155,12 +193,25 @@ export function CloudSignInSurface() {
     );
   }
 
+  if (startsProvider) {
+    return (
+      <StandalonePage>
+        <StandalonePageHeader title={gt`Sign in`} description={gt`Opening your provider…`} />
+      </StandalonePage>
+    );
+  }
+
   return (
     <StandalonePage>
       <StandalonePageHeader
-        title={desktop ? gt`Sign in to the desktop app` : gt`Sign in`}
+        title={desktop ? gt`Sign in to your app` : gt`Sign in`}
         description={gt`Use your CabriCode account.`}
       />
+      {refusal === null ? null : (
+        <div className="mt-6">
+          <AuthError>{refusal}</AuthError>
+        </div>
+      )}
       <AuthForm
         submit={submit}
         submitLabel={submit.pending ? gt`Signing in…` : gt`Sign in`}
@@ -182,6 +233,7 @@ export function CloudSignInSurface() {
           onChange={(event) => setPassword(event.currentTarget.value)}
         />
       </AuthForm>
+      <ProviderSignInButtons submit={submit} returnHref={returnHref} />
     </StandalonePage>
   );
 }

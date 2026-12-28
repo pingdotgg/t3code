@@ -1,5 +1,9 @@
 import { MarkedText, translatableMessage } from "@t3tools/client-runtime/errors";
 import { type CabriCodeSessionPort, INVITATION_HEADER } from "@t3tools/client-runtime/relay";
+import {
+  CabriCodeAdminInvitationCreated,
+  type CabriCodeAdminInvitationCreateInput,
+} from "@t3tools/contracts/cabricodeAdmin";
 import { CabriCodeInvitationPreview } from "@t3tools/contracts/cabricodeCloud";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -17,8 +21,14 @@ const encodeStoredSession = Schema.encodeSync(StoredSessionJson);
 const isAccountBody = Schema.is(Schema.Struct({ user: Account }));
 const isTokenBody = Schema.is(Schema.Struct({ token: Schema.NonEmptyString }));
 const isInvitation = Schema.is(CabriCodeInvitationPreview);
+const isCreatedInvitation = Schema.is(Schema.toEncoded(CabriCodeAdminInvitationCreated));
 const isFailureBody = Schema.is(
-  Schema.Struct({ code: Schema.optional(Schema.String), message: Schema.optional(Schema.String) }),
+  Schema.Struct({
+    code: Schema.optional(Schema.String),
+    message: Schema.optional(Schema.String),
+    /** What the cloud's own endpoints send instead of `message`. */
+    detail: Schema.optional(Schema.String),
+  }),
 );
 
 /** A refused or unanswered account request, in words for the person who made it. */
@@ -32,13 +42,13 @@ export class CloudAuthError extends Schema.TaggedError<CloudAuthError>()("CloudA
 const isCloudAuthError = Schema.is(CloudAuthError);
 
 function refused(status: number, body: unknown) {
-  const { code, message } = isFailureBody(body) ? body : {};
+  const { code, message, detail } = isFailureBody(body) ? body : {};
   const text =
     code === "INVALID_EMAIL_OR_PASSWORD"
       ? msg("That email and password do not match an account.")
       : status === 429
         ? msg("Too many attempts. Wait a moment and try again.")
-        : message || msg("The server could not complete this. Try again.");
+        : message || detail || msg("The server could not complete this. Try again.");
   return new CloudAuthError({ ...translatableMessage(text), status, code });
 }
 
@@ -169,6 +179,27 @@ export function makeCabriCodeAuth(input: {
     signIn: async (credentials: { readonly email: string; readonly password: string }) => {
       await openSession("/api/auth/sign-in/email", credentials);
       notify();
+    },
+    /** Redeems the one-time code the web app's sign-in page handed back. */
+    signInWithCode: async (code: {
+      readonly token: string;
+      readonly state: string;
+      readonly code_verifier: string;
+    }) => {
+      await openSession("/api/auth/electron/token", code);
+      notify();
+    },
+    inviteMember: async (
+      organizationId: string,
+      invitation: typeof CabriCodeAdminInvitationCreateInput.Encoded,
+    ) => {
+      const { ok, status, body } = await request(
+        `/v1/admin/orgs/${encodeURIComponent(organizationId)}/invitations`,
+        await getJwt(),
+        invitation,
+      );
+      if (ok && isCreatedInvitation(body)) return body;
+      throw refused(status, body);
     },
     previewInvitation: async (id: string): Promise<CabriCodeInvitationPreview> => {
       const { ok, status, body } = await request(`/v1/invitations/${id}/preview`, null);

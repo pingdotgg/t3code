@@ -5,10 +5,16 @@ import * as Layer from "effect/Layer";
 
 import * as AdminAuth from "../admin/AdminAuth.ts";
 import * as AdminService from "../admin/AdminService.ts";
+import type { AdminCaller } from "../admin/guards.ts";
+import * as IssueAdminService from "../admin/IssueAdminService.ts";
+import * as SsoAdminService from "../admin/SsoAdminService.ts";
 import { requestHeaders } from "../auth/audit.ts";
 import * as CloudDb from "../db.ts";
+import { answerRateLimit } from "./cloudApi.ts";
 
-type Use<A, E> = (caller: AdminService.AdminCaller) => Effect.Effect<A, E>;
+const DELETED = { deleted: true } as const;
+
+type Use<A, E> = (caller: AdminCaller) => Effect.Effect<A, E>;
 
 /** Runs `use` as the caller, once they are known to administer something. */
 const asAdmin = <A, E>(use: Use<A, E>) =>
@@ -45,6 +51,12 @@ const layerOrganizations = HttpApiBuilder.group(
         asAdmin((caller) => admin.listOrgs(caller).pipe(Effect.map((orgs) => ({ orgs })))),
       )
       .handle("create", ({ payload }) => asAdmin((caller) => admin.createOrg(caller, payload)))
+      .handle("suspend", ({ params, payload }) =>
+        asAdmin((caller) => admin.suspendOrg(caller, params.orgId, payload)),
+      )
+      .handle("unsuspend", ({ params }) =>
+        asAdmin((caller) => admin.unsuspendOrg(caller, params.orgId)),
+      )
       .handle("listMembers", ({ params }) =>
         asAdmin((caller) =>
           admin.listMembers(caller, params.orgId).pipe(Effect.map((members) => ({ members }))),
@@ -64,7 +76,7 @@ const layerOrganizations = HttpApiBuilder.group(
         ),
       )
       .handle("invite", ({ params, payload }) =>
-        asAdmin((caller) => admin.invite(caller, params.orgId, payload)),
+        asAdmin((caller) => admin.invite(caller, params.orgId, payload)).pipe(answerRateLimit),
       )
       .handle("cancelInvitation", ({ params }) =>
         asAdmin((caller) => admin.cancelInvitation(caller, params)),
@@ -79,6 +91,13 @@ const layerUsers = HttpApiBuilder.group(
     const admin = yield* AdminService.AdminService;
     return handlers
       .handle("list", ({ query }) => asAdmin((caller) => admin.listUsers(caller, query)))
+      .handle("create", ({ payload }) => asAdmin((caller) => admin.createUser(caller, payload)))
+      .handle("resetPassword", ({ params, payload }) =>
+        asAdmin((caller) => admin.resetUserPassword(caller, params.userId, payload)),
+      )
+      .handle("delete", ({ params }) =>
+        asAdmin((caller) => admin.deleteUser(caller, params.userId)).pipe(Effect.as(DELETED)),
+      )
       .handle("setRole", ({ params, payload }) =>
         asAdmin((caller) => admin.setUserRole(caller, params.userId, payload.role)),
       )
@@ -155,6 +174,69 @@ const layerSharedThreadSnapshots = HttpApiBuilder.group(
   }),
 );
 
+const layerSsoProviders = HttpApiBuilder.group(
+  CabriCodeAdminApi,
+  "ssoProviders",
+  Effect.fnUntraced(function* (handlers) {
+    const sso = yield* SsoAdminService.SsoAdminService;
+    return handlers
+      .handle("list", () =>
+        asAdmin((caller) => sso.list(caller).pipe(Effect.map((providers) => ({ providers })))),
+      )
+      .handle("create", ({ payload }) => asAdmin((caller) => sso.create(caller, payload)))
+      .handle("update", ({ params, payload }) =>
+        asAdmin((caller) => sso.update(caller, params.providerId, payload)),
+      )
+      .handle("delete", ({ params }) =>
+        asAdmin((caller) => sso.delete(caller, params.providerId)).pipe(Effect.as(DELETED)),
+      );
+  }),
+);
+
+const layerIssueConfig = HttpApiBuilder.group(
+  CabriCodeAdminApi,
+  "issueConfig",
+  Effect.fnUntraced(function* (handlers) {
+    const config = yield* IssueAdminService.IssueAdminService;
+    return handlers
+      .handle("listScopes", ({ params }) =>
+        asAdmin((caller) =>
+          config.listScopes(caller, params.orgId).pipe(Effect.map((scopes) => ({ scopes }))),
+        ),
+      )
+      .handle("createScope", ({ params, payload }) =>
+        asAdmin((caller) => config.createScope(caller, params.orgId, payload)),
+      )
+      .handle("getScope", ({ params }) => asAdmin((caller) => config.getScope(caller, params)))
+      .handle("updateScope", ({ params, payload }) =>
+        asAdmin((caller) => config.updateScope(caller, params, payload)),
+      )
+      .handle("setStates", ({ params, payload }) =>
+        asAdmin((caller) =>
+          config.setStates(caller, params, payload).pipe(Effect.map((states) => ({ states }))),
+        ),
+      )
+      .handle("createLabel", ({ params, payload }) =>
+        asAdmin((caller) => config.createLabel(caller, params, payload)),
+      )
+      .handle("updateLabel", ({ params, payload }) =>
+        asAdmin((caller) => config.updateLabel(caller, params, payload)),
+      )
+      .handle("deleteLabel", ({ params }) =>
+        asAdmin((caller) => config.deleteLabel(caller, params)).pipe(Effect.as(DELETED)),
+      )
+      .handle("createTemplate", ({ params, payload }) =>
+        asAdmin((caller) => config.createTemplate(caller, params, payload)),
+      )
+      .handle("replaceTemplate", ({ params, payload }) =>
+        asAdmin((caller) => config.replaceTemplate(caller, params, payload)),
+      )
+      .handle("deleteTemplate", ({ params }) =>
+        asAdmin((caller) => config.deleteTemplate(caller, params)).pipe(Effect.as(DELETED)),
+      );
+  }),
+);
+
 export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
   Layer.provide([
     layerOverview,
@@ -164,6 +246,8 @@ export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
     layerGrants,
     layerAuditLogs,
     layerSharedThreadSnapshots,
+    layerSsoProviders,
+    layerIssueConfig,
   ]),
   Layer.provide(AdminAuth.layer),
 );

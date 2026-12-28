@@ -13,7 +13,10 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 
 import { CLIENT_IP_HEADER, pruneAuditLogs } from "./auth/audit.ts";
+import * as AccountService from "./account/AccountService.ts";
 import * as AdminService from "./admin/AdminService.ts";
+import * as IssueAdminService from "./admin/IssueAdminService.ts";
+import * as SsoAdminService from "./admin/SsoAdminService.ts";
 import * as AuthService from "./auth/AuthService.ts";
 import * as Bootstrap from "./auth/Bootstrap.ts";
 import * as CloudMintSigner from "./auth/CloudMintSigner.ts";
@@ -33,6 +36,7 @@ import * as App from "./http/app.ts";
 import * as IssueAccess from "./issues/IssueAccess.ts";
 import * as Issues from "./issues/Issues.ts";
 import * as IssueStream from "./issues/IssueStream.ts";
+import { pruneRateLimits } from "./rateLimits.ts";
 import * as SharedThreads from "./sharing/SharedThreads.ts";
 import { refuseUpgrade } from "./tunnel/refuseUpgrade.ts";
 import * as TunnelHttpClient from "./tunnel/TunnelHttpClient.ts";
@@ -51,6 +55,9 @@ export const layerServices = Layer.mergeAll(
   Issues.layer,
   Bootstrap.layer,
   AdminService.layer,
+  IssueAdminService.layer,
+  SsoAdminService.layer,
+  AccountService.layer,
   SharedThreads.layer,
   TunnelServer.layer,
   TunnelProxy.layer,
@@ -89,6 +96,8 @@ const prune = Effect.gen(function* () {
     hostRequests.pruneExpired,
     sharedThreads.pruneExpired,
     db.run("prune-audit-logs", (tx) => pruneAuditLogs(tx, auditRetentionDays)),
+    db.run("prune-rate-limits", pruneRateLimits),
+    db.run("prune-pending-revocations", EnvironmentSessions.pruneRevocations),
   ];
   yield* Effect.forEach(
     jobs,

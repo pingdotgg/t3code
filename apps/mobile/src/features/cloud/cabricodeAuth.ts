@@ -1,11 +1,23 @@
 import { expoClient } from "@better-auth/expo/client";
 import { MarkedText, translatableMessage } from "@t3tools/client-runtime/errors";
 import { type CabriCodeSessionPort, INVITATION_HEADER } from "@t3tools/client-runtime/relay";
+import {
+  buildNativeSignInUrl,
+  createNativeSignIn,
+  parseNativeSignInCallbackUrl,
+} from "@t3tools/client-runtime/state/cabricodeAccount";
+import {
+  CabriCodeAdminInvitationCreated,
+  type CabriCodeAdminInvitationCreateInput,
+} from "@t3tools/contracts/cabricodeAdmin";
 import { CabriCodeInvitationPreview } from "@t3tools/contracts/cabricodeCloud";
 import { createAuthClient } from "better-auth/client";
 import { jwtClient, organizationClient } from "better-auth/client/plugins";
 import * as Schema from "effect/Schema";
+import Constants from "expo-constants";
+import { getRandomBytes } from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
+import { openAuthSessionAsync } from "expo-web-browser";
 import { msg } from "gt-react-native";
 import { useSyncExternalStore } from "react";
 
@@ -15,7 +27,7 @@ import {
   readSession,
   sessionCookiePrefixes,
 } from "./cabricodeSession";
-import { resolveCloudPublicConfig } from "./publicConfig";
+import { configuredHostedAppUrl, resolveCloudPublicConfig } from "./publicConfig";
 
 const REQUEST_TIMEOUT_MS = 15_000;
 
@@ -50,7 +62,7 @@ export class CloudAuthError extends Schema.TaggedError<CloudAuthError>()("CloudA
 }) {}
 const isCloudAuthError = Schema.is(CloudAuthError);
 
-function cloudAuthError({ status = 0, code, message }: AuthFailure) {
+function cloudAuthError({ status = 0, code, message, detail }: AuthFailure) {
   const text =
     status === 0
       ? msg("Could not reach the server. Check your connection and try again.")
@@ -58,7 +70,7 @@ function cloudAuthError({ status = 0, code, message }: AuthFailure) {
         ? msg("That email and password do not match an account.")
         : status === 429
           ? msg("Too many attempts. Wait a moment and try again.")
-          : message || msg("The server could not complete this. Try again.");
+          : message || detail || msg("The server could not complete this. Try again.");
   return new CloudAuthError({ ...translatableMessage(text), status, code });
 }
 
@@ -159,22 +171,45 @@ export const signOut = () =>
     () => undefined,
   );
 
-const unsettledQuery = { data: null, error: null, isPending: false };
-const readOrganizations = () => authClient?.useListOrganizations.get() ?? unsettledQuery;
-const readActiveOrganization = () => authClient?.useActiveOrganization.get() ?? unsettledQuery;
-const subscribeToOrganizations = (onChange: () => void) =>
-  authClient?.useListOrganizations.listen(onChange) ?? unsubscribed;
-const subscribeToActiveOrganization = (onChange: () => void) =>
-  authClient?.useActiveOrganization.listen(onChange) ?? unsubscribed;
-
-export function useOrganizations() {
-  const list = useSyncExternalStore(subscribeToOrganizations, readOrganizations);
-  const active = useSyncExternalStore(subscribeToActiveOrganization, readActiveOrganization);
-  return { organizations: list.data, activeOrganizationId: active.data?.id ?? null };
+/** Signs in on the web app in the system browser. Resolves without a session when it is closed. */
+export async function signInWithProvider(providerId: string): Promise<void> {
+  const appUrl = configuredHostedAppUrl();
+  const scheme = [Constants.expoConfig?.scheme].flat()[0];
+  if (appUrl === null || scheme === undefined) throw cloudAuthError({});
+  const { state, codeVerifier, codeChallenge } = createNativeSignIn(getRandomBytes);
+  const result = await openAuthSessionAsync(
+    buildNativeSignInUrl({ appUrl, scheme, signIn: { state, codeChallenge }, providerId }),
+    `${scheme}://auth/callback`,
+  );
+  if (result.type !== "success") return;
+  const token = parseNativeSignInCallbackUrl(result.url, { scheme, state });
+  if (token === null) throw cloudAuthError({ status: 400 });
+  // The answer sets the session cookie, which the Expo client stores.
+  await answered(
+    configuredClient().$fetch<unknown>("/electron/token", {
+      method: "POST",
+      body: { token, state, code_verifier: codeVerifier },
+    }),
+  );
 }
 
-export const setActiveOrganization = (organizationId: string) =>
-  answered(configuredClient().organization.setActive({ organizationId }));
+const decodeCreatedInvitation = Schema.decodeUnknownPromise(CabriCodeAdminInvitationCreated);
+
+export async function inviteMember(
+  organizationId: string,
+  input: typeof CabriCodeAdminInvitationCreateInput.Encoded,
+) {
+  const jwt = await getJwt();
+  if (jwt === null) throw cloudAuthError({ status: 401 });
+  return decodeCreatedInvitation(
+    await answered(
+      configuredClient().$fetch<unknown>(
+        `${relayUrl}/v1/admin/orgs/${encodeURIComponent(organizationId)}/invitations`,
+        { method: "POST", headers: { authorization: `Bearer ${jwt}` }, body: input },
+      ),
+    ),
+  );
+}
 
 const decodeInvitationPreview = Schema.decodeUnknownPromise(CabriCodeInvitationPreview);
 

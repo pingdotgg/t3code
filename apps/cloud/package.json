@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./testkit/cloudServer": "./src/testkit/cloudServer.ts"
+    "./testkit/cloudServer": "./src/testkit/cloudServer.ts",
+    "./testkit/oidcProvider": "./src/testkit/oidcProvider.ts"
   },
   "scripts": {
     "start": "node src/main.ts serve",

@@ -70,7 +70,13 @@ export const layer = Layer.effect(
         return yield* refuse(401, "An environment credential and a tunnel proof are required.");
       }
       const link = yield* links.authenticate(credential);
-      if (link === null) return yield* refuse(401, "The environment is not linked.");
+      if (link === null) {
+        // A host gives up on a 401, and this one shall come back once the org does.
+        if (yield* links.isSuspended({ credential })) {
+          return yield* refuse(503, "The organization is suspended.");
+        }
+        return yield* refuse(401, "The environment is not linked.");
+      }
       const verified = yield* verifyRelayJwt(CabriCodeTunnelConnectProofPayload, {
         publicKey: link.publicKey,
         token,
@@ -108,18 +114,16 @@ export const layer = Layer.effect(
     });
 
     /** Why the connection must end now, or null while it may go on. */
-    const revocation = (endpointKey: string, generation: number) =>
-      links
-        .getByEndpointKey(endpointKey)
-        .pipe(
-          Effect.map((link) =>
-            link === null
-              ? ("revoked" as const)
-              : link.allocation?.generation !== generation || link.allocation.releasedAt !== null
-                ? ("superseded" as const)
-                : null,
-          ),
-        );
+    const revocation = Effect.fnUntraced(function* (endpointKey: string, generation: number) {
+      const link = yield* links.getByEndpointKey(endpointKey);
+      if (link === null) {
+        return (yield* links.isSuspended({ endpointKey })) ? "suspended" : "revoked";
+      }
+      const { allocation } = link;
+      return allocation?.generation !== generation || allocation.releasedAt !== null
+        ? "superseded"
+        : null;
+    });
 
     const serve = Effect.fn("TunnelServer.serve")(function* (
       socket: WebSocket,
@@ -143,9 +147,8 @@ export const layer = Layer.effect(
       yield* links.markConnected(endpointKey);
       while (socket.readyState === socket.OPEN) {
         tunnel.send({ type: "ping" });
-        yield* sessions.retryPending(link, tunnel);
-        // After the first answer, or its timeout: a machine that never confirms stays reachable.
-        tunnel.admitVisitors();
+        // The sweep on connecting is only waited for. Access that ended keeps visitors out.
+        if (yield* sessions.retryPending(link, tunnel)) tunnel.admitVisitors();
         yield* Effect.sleep(HEARTBEAT);
         if (!tunnel.checkAlive()) return tunnel.terminate();
         // Bans, suspensions and removed memberships end a tunnel here.

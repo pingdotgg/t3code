@@ -1,13 +1,21 @@
+import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { parseInvitationId } from "@t3tools/client-runtime/relay";
 import type { CabriCodeInvitationPreview } from "@t3tools/contracts/cabricodeCloud";
 import type { SecureTextFieldView } from "app-t3uikit";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { joinConnectOrganization, previewInvitation, signInToConnect } from "../../state/cloud.ts";
+import {
+  cabricodeAccount,
+  joinConnectOrganization,
+  previewInvitation,
+  signInToConnect,
+  startProviderSignIn,
+} from "../../state/cloud.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -77,6 +85,11 @@ function SignInPage(props: { readonly onSignedIn: () => void; readonly onInvitat
   const [email, setEmail] = useState("");
   const [hasPassword, setHasPassword] = useState(false);
   const ready = email !== "" && hasPassword && !pending;
+  // The password still works when this read fails, so there is nothing to report.
+  const providers = AsyncResult.getOrElse(
+    useAtomValue(cabricodeAccount.ssoProvidersAtom),
+    () => [],
+  );
 
   const submit = async () => {
     if (!ready) return;
@@ -124,6 +137,15 @@ function SignInPage(props: { readonly onSignedIn: () => void; readonly onInvitat
         disabled={!ready}
         onPress={() => void submit()}
       />
+      {providers.map(({ providerId, displayName }) => (
+        <Button
+          key={`provider:${providerId}`}
+          label={m(msg`Continue with ${{ provider: displayName }}`)}
+          fullWidth
+          disabled={pending}
+          onPress={() => startProviderSignIn(providerId)}
+        />
+      ))}
       <Button
         key="invitation"
         label={m(msg("I have an invitation"))}

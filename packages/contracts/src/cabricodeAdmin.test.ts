@@ -12,11 +12,15 @@ import {
   CabriCodeAdminAuth,
   CabriCodeAdminPrincipal,
   type CabriCodeAdminEnvironmentQuery,
+  CabriCodeAdminSsoProvider,
+  CabriCodeAdminSsoProviderCreateInput,
+  CabriCodeAdminSsoProviderUpdateInput,
   CabriCodeAuditLogPage,
   type CabriCodeAuditLogQuery,
   CabriCodeEnvironmentGrantCreateInput,
 } from "./cabricodeAdmin.ts";
 import {
+  CabriCodeAccountSession,
   CabriCodeAuthError,
   CabriCodeCloudApi,
   CabriCodeOrgId,
@@ -192,6 +196,76 @@ describe("shared conversations", () => {
     expect(accepts({ ...input, visibility: "link", expiresInDays: 7 })).toBe(true);
     expect(accepts({ ...input, visibility: "link", expiresInDays: null })).toBe(false);
     expect(accepts({ ...input, visibility: "org", expiresInDays: 365 })).toBe(false);
+  });
+});
+
+const encodeSession = Schema.encodeSync(CabriCodeAccountSession);
+
+describe("the signed-in person's account", () => {
+  const { account, ssoDiscovery } = CabriCodeCloudApi.groups;
+
+  it("takes a person's session only, and lists sign-in providers to anyone", () => {
+    for (const endpoint of Object.values(account.endpoints)) {
+      expect([...endpoint.middlewares]).toEqual([CabriCodeSessionAuth]);
+    }
+    expect([...ssoDiscovery.endpoints.list.middlewares]).toEqual([]);
+  });
+
+  it("drops a session's token when a handler passes the whole row", () => {
+    const session = {
+      id: "s-1",
+      createdAt: "2026-12-27T00:00:00.000Z",
+      updatedAt: "2026-12-27T00:00:00.000Z",
+      expiresAt: "2027-01-03T00:00:00.000Z",
+      ipAddress: null,
+      userAgent: null,
+      current: true,
+    };
+    const row = { ...session, token: "secret" };
+    expect(encodeSession(row)).toEqual(session);
+  });
+});
+
+describe("single sign-on providers", () => {
+  const provider = {
+    providerId: "acme",
+    displayName: "Acme",
+    issuer: "https://id.acme.com/realms/main",
+    clientId: "client",
+    domains: ["acme.com"],
+  };
+  const creates = Schema.decodeUnknownOption(CabriCodeAdminSsoProviderCreateInput);
+  const accepts = (changes: object) =>
+    creates({ ...provider, clientSecret: "secret", ...changes })._tag === "Some";
+
+  it("need a domain, a safe issuer and an id no other sign-in uses", () => {
+    expect(accepts({})).toBe(true);
+    expect(accepts({ domains: [] })).toBe(false);
+    expect(accepts({ domains: ["*"] })).toBe(false);
+    expect(accepts({ domains: ["Acme.com"] })).toBe(false);
+    expect(accepts({ issuer: "http://localhost:8080/realms/main" })).toBe(true);
+    for (const issuer of [
+      "http://id.acme.com",
+      "http://localhost.evil.com",
+      "https://user:pass@id.acme.com",
+      "https://id.acme.com?x=1",
+    ]) {
+      expect(accepts({ issuer }), issuer).toBe(false);
+    }
+    // Better Auth's name for an account with a password.
+    expect(accepts({ providerId: "credential" })).toBe(false);
+    expect(accepts({ providerId: "credential-2" })).toBe(true);
+    expect(accepts({ defaultRole: "owner" })).toBe(false);
+  });
+
+  it("never return their secret, and keep their id and issuer", () => {
+    expect(Object.keys(CabriCodeAdminSsoProvider.fields)).not.toContain("clientSecret");
+    const fields = Object.keys(CabriCodeAdminSsoProviderUpdateInput.fields);
+    expect(fields).not.toContain("issuer");
+    expect(fields).not.toContain("providerId");
+    const update = Schema.is(CabriCodeAdminSsoProviderUpdateInput);
+    expect(update({ enabled: true })).toBe(true);
+    expect(update({ domains: [] })).toBe(false);
   });
 });
 

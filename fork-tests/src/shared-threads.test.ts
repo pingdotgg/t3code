@@ -200,16 +200,20 @@ describe("one person cannot wear the server out", () => {
   it("H1: by creating without end", async () => {
     const hasty = await newMember("Hasty");
     const statuses: Array<number> = [];
-    let refusal = "";
+    let refusal: Awaited<ReturnType<typeof hasty.api>> | undefined;
     // Two limits' worth, because the clock may start a new minute on the way.
-    while (!statuses.includes(400) && statuses.length < 41) {
+    while (!statuses.includes(429) && statuses.length < 41) {
       const reply = await hasty.api("POST", sharePath(), draft());
       statuses.push(reply.status);
-      refusal = reply.text;
+      refusal = reply;
     }
     expect(statuses.length).toBeGreaterThan(20);
-    expect(statuses.at(-1)).toBe(400);
-    expect(refusal).toContain("too quickly");
+    expect(statuses.at(-1)).toBe(429);
+    expect(refusal!.json).toMatchObject({
+      _tag: "CabriCodeRateLimitError",
+      detail: expect.stringContaining("too quickly"),
+      retryAfterSeconds: Number(refusal!.headers["retry-after"]),
+    });
     // Theirs alone.
     await share(member);
   });

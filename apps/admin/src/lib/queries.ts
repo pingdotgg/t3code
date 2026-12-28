@@ -3,7 +3,7 @@ import type {
   CabriCodeAuditLogQuery,
 } from "@t3tools/contracts/cabricodeAdmin";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
+import type { CabriCodeIssueScopeKey, CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
 import {
   infiniteQueryOptions,
   MutationCache,
@@ -57,6 +57,32 @@ export const invitationsQuery = (orgId: CabriCodeOrgId) =>
     queryFn: ({ signal }) =>
       callAdmin((client) => client.organizations.listInvitations({ params: { orgId } }), signal),
     select: ({ invitations }) => invitations,
+  });
+
+export const ssoProvidersQuery = queryOptions({
+  queryKey: ["sso-providers"],
+  queryFn: ({ signal }) => callAdmin((client) => client.ssoProviders.list(), signal),
+  select: ({ providers }) => providers,
+});
+
+export const issueScopesQuery = (orgId: CabriCodeOrgId) =>
+  queryOptions({
+    queryKey: ["issue-scopes", orgId],
+    queryFn: ({ signal }) =>
+      callAdmin((client) => client.issueConfig.listScopes({ params: { orgId } }), signal),
+    select: ({ scopes }) => scopes,
+  });
+
+/** One issue scope, as the API's paths name it. */
+export interface ScopeParams {
+  readonly orgId: CabriCodeOrgId;
+  readonly scopeKey: CabriCodeIssueScopeKey;
+}
+
+export const issueScopeQuery = (params: ScopeParams) =>
+  queryOptions({
+    queryKey: ["issue-scope", params],
+    queryFn: ({ signal }) => callAdmin((client) => client.issueConfig.getScope({ params }), signal),
   });
 
 export const environmentsQuery = (query: CabriCodeAdminEnvironmentQuery) =>

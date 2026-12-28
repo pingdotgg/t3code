@@ -5,49 +5,38 @@ import {
 } from "@t3tools/client-runtime/state/cabricodeSharedThreads";
 import { managedRelaySessionAtom, ManagedRelaySessionError } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as HttpClient from "effect/http/HttpClient";
 import * as Atom from "effect/reactivity/Atom";
 
-import { runtime } from "../lib/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "../state/presentation";
 import { environmentSession } from "../state/session";
-import { cabricodeAuthStore, loadCabriCodeAuthClient } from "./cabricodeAuth";
-import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./publicConfig";
+import { cabricodeAccount, cloudHttpAtomRuntime, cloudRelayUrl } from "./cabricodeAccount";
+import { cabricodeAuthStore } from "./cabricodeAuth";
+import { hasCloudPublicConfig } from "./publicConfig";
 
-const cloudHttpAtomRuntime = Atom.runtime(
-  Layer.effect(
-    HttpClient.HttpClient,
-    runtime.contextEffect.pipe(
-      Effect.map((context) => Context.get(context, HttpClient.HttpClient)),
-    ),
-  ),
-);
-
-const relayUrl = () => resolveCloudPublicConfig().relayUrl ?? "";
-
-const sharing = createSharedThreadAtoms(cloudHttpAtomRuntime, { label: "cabricode", relayUrl });
+const sharing = createSharedThreadAtoms(cloudHttpAtomRuntime, {
+  label: "cabricode",
+  relayUrl: cloudRelayUrl,
+});
 export const sharedSnapshotsAtom = sharing.snapshotsAtom;
 export const publishSharedThread = sharing.publish;
 export const revokeSharedThread = sharing.revoke;
 
-/** The desktop app has no Better Auth client, so there the user names the organization. */
-const readActiveOrgId = Effect.promise(async () => {
-  if (window.desktopBridge) return null;
-  const client = await loadCabriCodeAuthClient();
-  const { data } = await client.getSession();
-  return data?.session.activeOrganizationId ?? null;
-});
-
 /** The user's organizations, and the one to share with unless they pick another. */
 export const sharingOrganizationsAtom = cloudHttpAtomRuntime
   .atom((get) =>
-    Effect.all([sharing.loadOrganizations(get(managedRelaySessionAtom)), readActiveOrgId], {
-      concurrency: 2,
-    }).pipe(
+    Effect.all(
+      [
+        sharing.loadOrganizations(get(managedRelaySessionAtom)),
+        // Only a preselection: without it the user names the organization.
+        get.result(cabricodeAccount.activeOrgAtom).pipe(
+          Effect.map(({ activeOrganizationId }) => activeOrganizationId),
+          Effect.orElseSucceed(() => null),
+        ),
+      ],
+      { concurrency: 2 },
+    ).pipe(
       Effect.map(([orgs, activeId]) => {
         const preferred =
           orgs.find((org) => org.id === activeId) ?? (orgs.length === 1 ? orgs[0] : undefined);
@@ -74,7 +63,7 @@ export const sharedThreadAtom = Atom.family(
                 new ManagedRelaySessionError({ message: "Could not read the session.", cause }),
             }));
           return yield* fetchSharedThreadSnapshot({
-            relayUrl: relayUrl(),
+            relayUrl: cloudRelayUrl(),
             snapshotId,
             credential,
           });
@@ -85,7 +74,7 @@ export const sharedThreadAtom = Atom.family(
 
 const canShareSnapshotAtom = createCanShareSnapshotAtom({
   label: "cabricode",
-  relayUrl: () => (hasCloudPublicConfig() ? relayUrl() : ""),
+  relayUrl: () => (hasCloudPublicConfig() ? cloudRelayUrl() : ""),
   serverConfigsAtom: environmentPresentations.serverConfigsAtom,
   sessionStateValueAtom: environmentSession.sessionStateValueAtom,
 });

@@ -10,12 +10,25 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { admin, bearer, jwt, organization } from "better-auth/plugins";
 import { adminAc, userAc } from "better-auth/plugins/admin/access";
 import { defaultRoles, memberAc } from "better-auth/plugins/organization/access";
-import { and, eq, exists, gt, isNull, notExists, or, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  notExists,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import * as Redacted from "effect/Redacted";
 
 import type * as CloudConfig from "../config.ts";
 import { type CloudDatabase, utcNow } from "../db.ts";
 import * as authSchema from "../persistence/auth-schema.ts";
+import { consumeRateLimit, hashSubject } from "../rateLimits.ts";
 import { type AuditEvent, CLIENT_IP_HEADER, invitationRef, recordAudit } from "./audit.ts";
 import { electron } from "./electron.ts";
 import { expo } from "./expo.ts";
@@ -27,6 +40,7 @@ import {
   isActiveUser,
   parseRoles,
 } from "./organizations.ts";
+import { type AutoProvision, autoProvision, checkSsoUser, sso } from "./sso.ts";
 
 /**
  * Audience of the JWTs `/api/auth/token` issues. The OAuth provider signs access tokens with the
@@ -40,7 +54,8 @@ export const DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 export const INVITATION_HEADER = "x-cabricode-invitation-id";
 
 /** URL schemes of the native apps. The tunnel domain must never be trusted: it serves user code. */
-const NATIVE_ORIGINS = ["cabricode:/", "cabricode://", "cabricode-dev:/", "cabricode-dev://"];
+const NATIVE_SCHEMES = ["cabricode", "cabricode-dev", "cabricode-preview"];
+const NATIVE_ORIGINS = NATIVE_SCHEMES.flatMap((scheme) => [`${scheme}:/`, `${scheme}://`]);
 
 export const trustedOrigins = (
   config: Pick<CloudConfig.CloudConfig["Service"], "publicOrigin" | "webOrigins">,
@@ -50,16 +65,32 @@ export const trustedOrigins = (
 const linked = <P>(plugin: P) => plugin as P & Omit<BetterAuthPlugin, "endpoints">;
 
 /**
- * Better Auth's own endpoints that `/v1/admin` replaces. They skip the locks behind the last owner
- * and the last superadmin, leave tunnels and grants open, and some write no audit entry.
+ * Better Auth's own endpoints that `/v1/admin` and `/v1/account` replace. They skip the locks
+ * behind the last owner and superadmin, leave tunnels and grants open, and some write no audit
+ * entry. Some also hand out session tokens, or leave API keys and machines signed in, and
+ * `verify-password` tells whether a guess is right, past our limit and without an audit entry.
  */
 const REPLACED_PATH =
-  /^\/api\/auth\/(admin|organization\/(update-member-role|remove-member|delete|leave))(\/|$)/;
+  /^\/api\/auth\/(admin|organization\/(update-member-role|remove-member|delete|leave)|change-password|verify-password|list-sessions|revoke-session|revoke-sessions|revoke-other-sessions)(\/|$)/;
+
+/** Shared by every path that is no route, or each would get a count, and a row, of its own. */
+const UNKNOWN_ROUTE_LIMIT = { max: 30, windowSeconds: 60 };
+
+/** Finds the route a path belongs to, such as `/callback/:id` for `/callback/acme`. */
+const matchRoutes = (endpoints: ReadonlyArray<{ readonly path?: string | undefined }>) => {
+  const routes = [...new Set(endpoints.flatMap(({ path }) => path ?? []))];
+  const fixed = new Set(routes.filter((route) => !route.includes(":")));
+  const patterns = routes
+    .filter((route) => route.includes(":"))
+    .map((route) => ({ route, pattern: new RegExp(`^${route.replace(/:\w+/g, "[^/]+")}$`) }));
+  return (path: string) =>
+    fixed.has(path) ? path : patterns.find(({ pattern }) => pattern.test(path))?.route;
+};
 
 const isSuperadmin = (role: string | null | undefined) => parseRoles(role ?? "").has("superadmin");
 
-/** The pending invitation `id` names, unless it expired or whoever sent it could not send it now. */
-export const findPendingInvitation = async (db: CloudDatabase, id: string) => {
+/** Pending, not expired, and from someone who could still send it, to an org not suspended. */
+const selectPendingInvitations = (db: CloudDatabase, match: SQL) => {
   const { invitation, member, organization: org, user } = authSchema;
   const inviterManagesOrg = db
     .select({ id: member.id })
@@ -77,7 +108,7 @@ export const findPendingInvitation = async (db: CloudDatabase, id: string) => {
         ),
       ),
     );
-  const [row] = await db
+  return db
     .select({
       id: invitation.id,
       email: invitation.email,
@@ -91,15 +122,81 @@ export const findPendingInvitation = async (db: CloudDatabase, id: string) => {
     .innerJoin(user, eq(user.id, invitation.inviterId))
     .where(
       and(
-        eq(invitation.id, id),
+        match,
         eq(invitation.status, "pending"),
         gt(invitation.expiresAt, utcNow),
+        isNull(org.suspendedAt),
         isActiveUser,
         or(holdsRole(user.role, "superadmin"), exists(inviterManagesOrg)),
       ),
     )
     .limit(1);
-  return row;
+};
+
+export const findPendingInvitation = async (db: CloudDatabase, id: string) =>
+  (await selectPendingInvitations(db, eq(authSchema.invitation.id, id)))[0];
+
+const isInvitedByAdmin = async (db: CloudDatabase, email: string) => {
+  const { invitation, user } = authSchema;
+  const rows = await selectPendingInvitations(
+    db,
+    and(sql`lower(${invitation.email}) = ${email}`, holdsRole(user.role, "superadmin"))!,
+  );
+  return rows.length > 0;
+};
+
+/** Organization endpoints that name no org, or where the active one is not what they act on. */
+const IGNORES_ACTIVE_ORG = new Set([
+  "/organization/create",
+  "/organization/check-slug",
+  "/organization/list",
+  "/organization/list-user-invitations",
+  "/organization/set-active",
+  "/organization/accept-invitation",
+  "/organization/reject-invitation",
+  "/organization/cancel-invitation",
+  "/organization/get-invitation",
+]);
+
+/** Whether any org the request names, by itself or through an invitation, is suspended. */
+const targetsSuspendedOrg = async (
+  db: CloudDatabase,
+  ctx: { readonly path: string; readonly body?: unknown; readonly query?: unknown },
+  activeOrganizationId: string | null,
+) => {
+  const { invitation, organization: org } = authSchema;
+  const sent = { ...(ctx.query as object | undefined), ...(ctx.body as object | undefined) };
+  const text = (name: string) => {
+    const value: unknown = Reflect.get(sent, name);
+    return typeof value === "string" && value !== "" ? value : undefined;
+  };
+  const invitationId =
+    text("invitationId") ?? (ctx.path === "/organization/get-invitation" ? text("id") : undefined);
+  const orgIds = [
+    text("organizationId"),
+    IGNORES_ACTIVE_ORG.has(ctx.path) ? undefined : activeOrganizationId,
+  ].filter((id) => id != null);
+  const slug = text("organizationSlug");
+  const named = or(
+    orgIds.length > 0 ? inArray(org.id, orgIds) : undefined,
+    slug === undefined ? undefined : eq(org.slug, slug),
+    invitationId === undefined
+      ? undefined
+      : inArray(
+          org.id,
+          db
+            .select({ id: invitation.organizationId })
+            .from(invitation)
+            .where(eq(invitation.id, invitationId)),
+        ),
+  );
+  if (named === undefined) return false;
+  const rows = await db
+    .select({ id: org.id })
+    .from(org)
+    .where(and(named, isNotNull(org.suspendedAt)))
+    .limit(1);
+  return rows.length > 0;
 };
 
 /** Whether an owner's pending invitation would be replaced or canceled by someone who is none. */
@@ -153,6 +250,8 @@ const auditedRequest = new NodeAsyncHooks.AsyncLocalStorage<{
   readonly activeOrganizationId: string | null;
   /** The instance admin invited this address, which vouches that it belongs to the invitee. */
   invitedByAdmin?: boolean;
+  /** The single sign-on provider adds the account under way to this org. */
+  autoProvision?: AutoProvision;
 }>();
 
 export const makeAuth = (
@@ -174,15 +273,45 @@ export const makeAuth = (
     });
   };
 
+  /**
+   * The transaction Better Auth has open. A check it runs inside must use that one: waiting for a
+   * second connection while holding the first locks up a busy pool.
+   */
+  const openTransaction = new NodeAsyncHooks.AsyncLocalStorage<CloudDatabase>();
+  const adapterDb: CloudDatabase = Object.assign(Object.create(db) as CloudDatabase, {
+    transaction: ((body, options) =>
+      db.transaction(
+        (tx) => openTransaction.run(tx, () => body(tx)),
+        options,
+      )) satisfies CloudDatabase["transaction"],
+  });
+
+  /** Set below, once Better Auth has said which routes there are. */
+  let routeOf: (path: string) => string | undefined = () => undefined;
   const auth = betterAuth({
     appName: "CabriCode",
     baseURL: config.publicOrigin,
     secret: Redacted.value(config.authSecret),
     trustedOrigins: [...trustedOrigins(config)],
     telemetry: { enabled: false },
-    database: drizzleAdapter(db, { provider: "pg", schema: authSchema, transaction: true }),
+    database: drizzleAdapter(adapterDb, { provider: "pg", schema: authSchema, transaction: true }),
     emailAndPassword: { enabled: true },
-    account: { encryptOAuthTokens: true },
+    account: {
+      encryptOAuthTokens: true,
+      accountLinking: { trustedProviders: [], requireLocalEmailVerified: true },
+    },
+    user: {
+      validateUserInfo: (data) => {
+        const tx = openTransaction.getStore() ?? db;
+        return checkSsoUser(tx, config, data, {
+          isInvitedByAdmin: (email) => isInvitedByAdmin(tx, email),
+          onAutoProvision: (provision) => {
+            const request = auditedRequest.getStore();
+            if (request) request.autoProvision = provision;
+          },
+        });
+      },
+    },
     session: { expiresIn: 7 * 24 * 60 * 60, updateAge: 24 * 60 * 60 },
     advanced: {
       // Pages on tunnel hostnames can set cookies for a parent domain they share with the cloud.
@@ -202,13 +331,29 @@ export const makeAuth = (
     },
     rateLimit: {
       enabled: true,
+      // Its own counting in the database blocks a client until it has been quiet for a window.
+      customStorage: {
+        consume: async (key, { max, window }) => {
+          // `address|path`; a path may hold another bar.
+          const split = key.indexOf("|");
+          const route = routeOf(key.slice(split + 1));
+          const { allowed, retryAfterSeconds } = await consumeRateLimit(db, {
+            bucket: "auth",
+            // Starts with the client's address.
+            subject: hashSubject(config, `${key.slice(0, split)}|${route ?? "unknown"}`),
+            ...(route === undefined ? UNKNOWN_ROUTE_LIMIT : { max, windowSeconds: window }),
+          });
+          return { allowed, retryAfter: allowed ? null : retryAfterSeconds };
+        },
+      },
+      // Not used; it keeps the table in the generated schema.
       storage: "database",
       window: 60,
       max: 300,
       customRules: {
         "/sign-in/*": { window: 60, max: 10 },
         "/sign-up/*": { window: 60, max: 5 },
-        "/change-password": { window: 60, max: 5 },
+        "/organization/invite-member": { window: 60, max: 20 },
         "/device/code": { window: 60, max: 10 },
         "/device/approve": { window: 60, max: 10 },
         "/electron/token": { window: 60, max: 10 },
@@ -220,6 +365,15 @@ export const makeAuth = (
       before: createAuthMiddleware(async (ctx) => {
         const request = auditedRequest.getStore();
         const text = (value: unknown) => (typeof value === "string" ? value : "");
+        if (
+          ctx.path?.startsWith("/organization/") &&
+          (await targetsSuspendedOrg(db, ctx, request?.activeOrganizationId ?? null))
+        ) {
+          throw new APIError("FORBIDDEN", {
+            code: "ORGANIZATION_SUSPENDED",
+            message: "The organization is suspended.",
+          });
+        }
         // Better Auth lets an org's admins do both to an invitation they could not have sent.
         if (
           request?.actorUserId !== undefined &&
@@ -268,6 +422,10 @@ export const makeAuth = (
               : undefined,
           after: async (user, ctx) => {
             const orgId = await ensureDefaultOrg(db, user);
+            const request = auditedRequest.getStore();
+            if (request?.autoProvision) {
+              await autoProvision(db, user.id, request.autoProvision, request.headers);
+            }
             await audit(
               {
                 action: "user.created",
@@ -378,7 +536,7 @@ export const makeAuth = (
     plugins: [
       organization({
         roles: { ...defaultRoles, viewer: memberAc },
-        // Its issues and linked machines would go with it. Phase 2 suspends orgs instead.
+        // Its issues and linked machines would go with it. Suspending the org is reversible.
         disableOrganizationDeletion: true,
         invitationExpiresIn: 7 * 24 * 60 * 60,
         cancelPendingInvitationsOnReInvite: true,
@@ -386,6 +544,7 @@ export const makeAuth = (
           organization: {
             additionalFields: {
               suspendedAt: { type: "date", required: false, input: false, returned: false },
+              suspendedReason: { type: "string", required: false, input: false, returned: false },
             },
           },
         },
@@ -511,10 +670,12 @@ export const makeAuth = (
         }),
       ),
       linked(oauthDeviceAuthorization({ verificationUri: `${webApp}/device` })),
+      sso(db, config),
       electron(),
       expo(),
     ],
   });
+  routeOf = matchRoutes(Object.values(auth.api));
   return {
     ...auth,
     handler: async (request: Request) => {

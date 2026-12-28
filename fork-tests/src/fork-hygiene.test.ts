@@ -89,6 +89,7 @@ describe("upstream's names", () => {
     "packages/client-runtime/src",
     "apps/server/src/mcp/McpClientOAuth.ts",
     ".github/workflows/release*.yml",
+    ".github/scripts/release-version.cjs",
     "scripts/build-desktop-artifact.ts",
   ];
   const COMMENT = /^[^:]+: (\/\/|\/\*|\*|#)/;
@@ -120,12 +121,16 @@ describe("upstream's names", () => {
 });
 
 it("invites with links that every client can read", () => {
-  const link = /`\$\{window\.location\.origin\}(\/accept-invitation\?id=)\$\{/.exec(
-    read("apps/web/src/components/clerk/InviteMember.tsx"),
+  // The cloud makes the link's path, which nothing on the way to the person may rebuild.
+  const path = /invitePath: `(\/accept-invitation\?id=)\$\{id\}`/.exec(
+    read("apps/cloud/src/admin/AdminService.ts"),
   );
-  expect(link, "the link that the web app shares").not.toBeNull();
+  expect(path, "the path that the cloud answers an invitation with").not.toBeNull();
   // Ids are case-sensitive.
-  expect(parseInvitationId(`https://cloud.example.com${link![1]}AbC123xyz`)).toBe("AbC123xyz");
+  expect(parseInvitationId(`https://cloud.example.com${path![1]}AbC123xyz`)).toBe("AbC123xyz");
+  expect(read("apps/web/src/components/clerk/InviteMember.tsx")).toContain(
+    "new URL(created.invitePath, configuredHostedAppUrl() ?? window.location.origin)",
+  );
   for (const client of [
     "apps/mobile/src/features/cloud/AccountView.tsx",
     "apps/mobile-nitro/src/features/settings/AccountSignInForm.tsx",

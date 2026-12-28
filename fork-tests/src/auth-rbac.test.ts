@@ -287,8 +287,12 @@ describe("an open instance", () => {
         how: "revokes that session from another device",
         revoke: async (user) => {
           const other = await signIn(cloud, user.email);
-          const token = user.sessionToken.split(".")[0]!;
-          const reply = await other.auth("POST", "/api/auth/revoke-session", { token });
+          const path = "/v1/account/sessions";
+          const { sessions } = (await user.api("GET", path)).json as {
+            sessions: Array<{ id: string; current: boolean }>;
+          };
+          const { id } = sessions.find(({ current }) => current)!;
+          const reply = await other.api("DELETE", `${path}/${id}`);
           expect(reply.status, reply.text).toBe(200);
         },
       },
@@ -308,6 +312,31 @@ describe("an open instance", () => {
       expect((await call(path)).status).toBe(401);
       expect((await callElsewhere(path)).status).toBe(403);
     });
+  });
+
+  it("has replaced Better Auth's own endpoints for passwords and sessions", async () => {
+    const user = await cloud.signUp("Raw");
+    const other = await signIn(cloud, user.email);
+    const token = other.sessionToken.split(".")[0]!;
+    const calls: ReadonlyArray<readonly [string, string, object?]> = [
+      ["POST", "change-password", { currentPassword: PASSWORD, newPassword: "another password" }],
+      ["POST", "verify-password", { password: PASSWORD }],
+      ["GET", "list-sessions"],
+      ["POST", "revoke-session", { token }],
+      ["POST", "revoke-sessions", {}],
+      ["POST", "revoke-other-sessions", {}],
+    ];
+    for (const [method, path, body] of calls) {
+      for (const by of [user.auth, cloud.client(APP_ORIGIN)]) {
+        for (const spelled of [path, `${path}/`, `/${path}`]) {
+          const reply = await by(method, `/api/auth/${spelled}`, body);
+          expect(reply.status, spelled).toBe(404);
+        }
+      }
+    }
+    // Nothing happened, and what replaces them answers.
+    expect((await other.api("GET", "/v1/account/sessions")).json.sessions).toHaveLength(2);
+    await signIn(cloud, user.email);
   });
 
   it("refuses a forged page cursor as a bad request, not a failure of its own", async () => {
@@ -374,6 +403,10 @@ describe("an open instance", () => {
       "GET /v1/issue-scopes/:scopeKey/candidates": [
         "read",
         (by, { scope }) => status(by("GET", `${scope}/candidates`)),
+      ],
+      "GET /v1/issue-scopes/:scopeKey/templates": [
+        "read",
+        (by, { scope }) => status(by("GET", `${scope}/templates`)),
       ],
       "GET /v1/issue-scopes/:scopeKey/issues/:issueKey": [
         "read",
@@ -669,29 +702,35 @@ describe("an open instance", () => {
       cutoff: string;
       /** Of the owner's own calls; a ban ends the session, and with it the token. */
       refusal: 401 | 403;
+      /** Of a new tunnel. A host stops for good on a 401, and comes back after a 503. */
+      handshake: 401 | 503;
       cut: (user: CloudUser, id: string) => Promise<unknown>;
     }> = [
       {
         cutoff: "its owner is banned",
         refusal: 401,
+        handshake: 401,
         cut: async ({ id }) =>
           expect((await root.api("POST", `/v1/admin/users/${id}/ban`, {})).status).toBe(204),
       },
       {
         cutoff: "its org is suspended",
         refusal: 403,
+        handshake: 503,
         cut: ({ orgId }) =>
           cloud.db.execute(`update organization set suspended_at = now() where id = '${orgId}'`),
       },
       {
         cutoff: "its owner left the org",
         refusal: 403,
+        handshake: 401,
         cut: ({ orgId }) =>
           cloud.db.execute(`delete from member where organization_id = '${orgId}'`),
       },
       {
         cutoff: "it is unlinked",
         refusal: 403,
+        handshake: 401,
         cut: async (user, id) =>
           expect((await user.api("DELETE", `/v1/client/environment-links/${id}`)).json).toEqual({
             ok: true,
@@ -729,7 +768,7 @@ describe("an open instance", () => {
         linked.environmentCredential,
         linked.endpointRuntime!,
       );
-      expect(await again.closed).toBe(401);
+      expect(await again.closed).toBe(row.handshake);
       host.disconnect();
     });
   });

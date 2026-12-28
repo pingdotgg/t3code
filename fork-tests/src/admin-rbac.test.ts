@@ -10,9 +10,12 @@ import {
   makeMachine,
   startCloud,
 } from "@cabricode/cloud/testkit/cloudServer";
+import { startOidcProvider } from "@cabricode/cloud/testkit/oidcProvider";
 import { CabriCodeAdminApi, CabriCodeAdminAuth } from "@t3tools/contracts/cabricodeAdmin";
 import * as HttpApi from "effect/http-api/HttpApi";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import { DEFAULT_WORKFLOW_STATES } from "../../apps/cloud/src/persistence/schema.ts";
 
 const PASSWORD = "correct horse battery";
 /** Tunnels are checked again every 15 seconds, which must not pass for closing them at once. */
@@ -29,6 +32,7 @@ let member: CloudUser;
 let viewer: CloudUser;
 /** Owns another org. */
 let outsider: CloudUser;
+let idp: Awaited<ReturnType<typeof startOidcProvider>>;
 
 type Api = CloudUser["api"];
 type Reply = Awaited<ReturnType<Api>>;
@@ -80,7 +84,8 @@ const grantsPath = (machine: Machine, orgId = owner.orgId) =>
   `/v1/admin/orgs/${orgId}/environments/${machine.environmentId}/grants`;
 
 beforeAll(async () => {
-  cloud = await startCloud({ allowPublicSignup: true });
+  [cloud, idp] = await Promise.all([startCloud({ allowPublicSignup: true }), startOidcProvider()]);
+  ssoProvider.issuer = idp.issuer;
   const email = "root@example.com";
   await done(
     cloud.client()("POST", "/v1/bootstrap/setup", {
@@ -103,7 +108,7 @@ beforeAll(async () => {
   member = await newMember("Mia", "member");
   viewer = await newMember("Vic", "viewer");
 });
-afterAll(() => cloud.stop());
+afterAll(() => Promise.all([cloud.stop(), idp.stop()]));
 
 /** Real things of one org, so that a refusal is about the caller and not about a missing row. */
 interface Target {
@@ -114,8 +119,44 @@ interface Target {
   readonly grantId: string;
   readonly userId: string;
   readonly snapshotId: string;
+  readonly scopeKey: string;
+  readonly labelId: string;
+  readonly templateId: string;
+  readonly providerId: string;
 }
 
+/** The issuer is known once the provider runs. */
+const ssoProvider = {
+  providerId: "mine",
+  issuer: "",
+  clientId: "cabricode",
+  clientSecret: "the-client-secret",
+  displayName: "Mine",
+  domains: ["example.com"],
+};
+/** In an order in which one target can take them all, like the superadmin's below. */
+const ISSUE_ROUTES: Record<string, object | undefined> = {
+  "GET /v1/admin/orgs/:orgId/issue-scopes": undefined,
+  "POST /v1/admin/orgs/:orgId/issue-scopes": { key: "MINE", name: "Mine" },
+  "GET /v1/admin/orgs/:orgId/issue-scopes/:scopeKey": undefined,
+  "PATCH /v1/admin/orgs/:orgId/issue-scopes/:scopeKey": { name: "Mine" },
+  "PUT /v1/admin/orgs/:orgId/issue-scopes/:scopeKey/states": {
+    expected: DEFAULT_WORKFLOW_STATES.map(({ name }) => name),
+    states: [
+      { name: "Mine", kind: "unstarted" },
+      { name: "Done", kind: "completed" },
+    ],
+  },
+  "POST /v1/admin/orgs/:orgId/issue-scopes/:scopeKey/labels": { name: "Mine", color: null },
+  "PATCH /v1/admin/orgs/:orgId/issue-scopes/:scopeKey/labels/:labelId": { name: "Also mine" },
+  "DELETE /v1/admin/orgs/:orgId/issue-scopes/:scopeKey/labels/:labelId": undefined,
+  "POST /v1/admin/orgs/:orgId/issue-scopes/:scopeKey/templates": { name: "Mine", body: "" },
+  "PUT /v1/admin/orgs/:orgId/issue-scopes/:scopeKey/templates/:templateId": {
+    name: "Also mine",
+    body: "",
+  },
+  "DELETE /v1/admin/orgs/:orgId/issue-scopes/:scopeKey/templates/:templateId": undefined,
+};
 /** Every admin endpoint. One that is new to the contract has to be put in its place here. */
 const ORG_ROUTES: Record<string, object | undefined> = {
   "GET /v1/admin/orgs/:orgId/members": undefined,
@@ -133,6 +174,7 @@ const ORG_ROUTES: Record<string, object | undefined> = {
   "DELETE /v1/admin/orgs/:orgId/environments/:environmentId/grants/:grantId": undefined,
   "DELETE /v1/admin/environments/:environmentId": undefined,
   "DELETE /v1/admin/shared-threads/:snapshotId": undefined,
+  ...ISSUE_ROUTES,
 };
 /** These cover every org the caller manages, or the one in `?orgId=`. */
 const SCOPED_ROUTES = [
@@ -148,6 +190,15 @@ const SUPERADMIN_ROUTES: Record<string, object | undefined> = {
   "POST /v1/admin/users/:userId/ban": {},
   "POST /v1/admin/users/:userId/unban": undefined,
   "POST /v1/admin/users/:userId/revoke-sessions": undefined,
+  "POST /v1/admin/users": { email: "mine@example.com", name: "Mine", password: PASSWORD },
+  "POST /v1/admin/users/:userId/reset-password": { password: PASSWORD },
+  "DELETE /v1/admin/users/:userId": undefined,
+  "POST /v1/admin/orgs/:orgId/suspend": {},
+  "POST /v1/admin/orgs/:orgId/unsuspend": undefined,
+  "GET /v1/admin/sso-providers": undefined,
+  "POST /v1/admin/sso-providers": ssoProvider,
+  "PATCH /v1/admin/sso-providers/:providerId": { enabled: false },
+  "DELETE /v1/admin/sso-providers/:providerId": undefined,
 };
 const ORG_LIST = "GET /v1/admin/orgs";
 const everyRoute = (): ReadonlyArray<readonly [string, object | undefined]> => [
@@ -173,7 +224,27 @@ const statusesOf = async (
 const all = (routes: ReadonlyArray<readonly [string, unknown]>, status: number) =>
   Object.fromEntries(routes.map(([route]) => [route, status]));
 
-/** An org's machine, pending invitation and grant, and someone in it. */
+let scopes = 0;
+/** A scope of the org with a label and a template. */
+const newScope = async (by: CloudUser, orgId: string) => {
+  const scopeKey = `KEY${++scopes}`;
+  const path = `/v1/admin/orgs/${orgId}/issue-scopes`;
+  await done(by.api("POST", path, { key: scopeKey, name: "Web" }));
+  const label = await done(
+    by.api("POST", `${path}/${scopeKey}/labels`, { name: "Bug", color: null }),
+  );
+  const template = await done(
+    by.api("POST", `${path}/${scopeKey}/templates`, { name: "Bug report", body: "Steps" }),
+  );
+  return { scopeKey, labelId: label.json.id, templateId: template.json.id };
+};
+let providers = 0;
+const newProvider = async () => {
+  const providerId = `acme-${++providers}`;
+  await done(root.api("POST", "/v1/admin/sso-providers", { ...ssoProvider, providerId }));
+  return providerId;
+};
+/** An org's machine, pending invitation, grant and issue scope, and someone in it. */
 const furnish = async (by: CloudUser, someone: CloudUser): Promise<Target> => {
   const { orgId } = by;
   const machine = makeMachine();
@@ -211,6 +282,8 @@ const furnish = async (by: CloudUser, someone: CloudUser): Promise<Target> => {
     environmentId: machine.environmentId,
     grantId: granted.json.id,
     userId: someone.id,
+    ...(await newScope(by, orgId)),
+    providerId: await newProvider(),
   };
 };
 /** What a refused call must not have changed. */
@@ -228,9 +301,15 @@ const stateOf = async ({ orgId, userId }: Target) => ({
   snapshots: await rows(
     `select * from cabricode_shared_thread_snapshots where org_id = '${orgId}' order by id`,
   ),
+  scopes: await rows(`select * from cabricode_issue_scopes where org_id = '${orgId}' order by id`),
+  labels: await rows("select * from cabricode_issue_labels order by id"),
+  templates: await rows("select * from cabricode_issue_templates order by id"),
+  providers: await rows("select * from cabricode_sso_providers order by provider_id"),
   user: await rows(`select role, banned from "user" where id = '${userId}'`),
+  users: await rows(`select id from "user" order by id`),
+  passwords: await rows(`select id, password from account where user_id = '${userId}' order by id`),
   sessions: await rows(`select id from session where user_id = '${userId}' order by id`),
-  orgs: await rows(`select id from organization order by id`),
+  orgs: await rows(`select id, suspended_at from organization order by id`),
 });
 
 describe("the admin API", () => {
@@ -343,15 +422,49 @@ describe("the admin API", () => {
       expect(await statusesOf(who.api, foreign, theirs)).toEqual(all(foreign, 404));
       // Nor does naming another org's things under one's own org reach them.
       const byChildId = Object.entries(ORG_ROUTES).filter(([route]) =>
-        /:orgId\/.*:(memberId|invitationId|environmentId)/u.test(route),
+        /:orgId\/.*:(memberId|invitationId|environmentId|scopeKey)/u.test(route),
       );
-      expect(byChildId).toHaveLength(6);
+      expect(byChildId).toHaveLength(15);
       expect(await statusesOf(who.api, byChildId, { ...theirs, orgId: ours.orgId })).toEqual(
         all(byChildId, 404),
+      );
+      const inScope = byChildId.filter(([route]) => /:(labelId|templateId)/u.test(route));
+      expect(inScope).toHaveLength(4);
+      const { labelId, templateId } = theirs;
+      expect(await statusesOf(who.api, inScope, { ...ours, labelId, templateId })).toEqual(
+        all(inScope, 404),
       );
     }
     expect(await stateOf(theirs)).toEqual(theirState);
     expect(await stateOf(ours)).toEqual(ourState);
+  });
+
+  it("lets an org's managers set up its issues, and a superadmin run the instance", async () => {
+    const refusals = async (by: CloudUser, routes: typeof ORG_ROUTES, target: Target) =>
+      Object.entries(await statusesOf(by.api, Object.entries(routes), target)).filter(
+        ([, status]) => status >= 300,
+      );
+    for (const who of [owner, admin, root]) {
+      const target = { ...ours, ...(await newScope(who, ours.orgId)) };
+      expect(await refusals(who, ISSUE_ROUTES, target), who.email).toEqual([]);
+      const own = `where org_id = '${ours.orgId}' and key`;
+      expect(await rows(`select name from cabricode_issue_scopes ${own} = 'MINE'`)).toHaveLength(1);
+      // The next one makes it again.
+      await cloud.db.execute(
+        `delete from cabricode_issue_scopes ${own} in ('MINE', '${target.scopeKey}')`,
+      );
+    }
+    const [boss, clerk] = [await cloud.signUp("Boss-1"), await cloud.signUp("Clerk-1")];
+    await cloud.join(boss, clerk, "member");
+    const target = await furnish(boss, clerk);
+    expect(await refusals(root, SUPERADMIN_ROUTES, target)).toEqual([]);
+    const left = await stateOf(target);
+    expect(left).toMatchObject({ user: [], sessions: [], passwords: [] });
+    expect(left.providers.map(({ provider_id }) => provider_id)).toEqual([
+      "acme-1",
+      "acme-2",
+      "mine",
+    ]);
   });
 
   it("shows no manager the instance's audit log, or another org's", async () => {

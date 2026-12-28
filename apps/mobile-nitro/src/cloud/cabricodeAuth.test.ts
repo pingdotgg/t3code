@@ -100,6 +100,41 @@ it("joins with a new account, or the invited email's own, before anyone hears of
   }
 });
 
+it("redeems a provider's one-time code, and stores nothing for a refused one", async () => {
+  const code = { token: "one-time", state: "state", code_verifier: "verifier" };
+  const { auth, items, requests, answerWith } = makeHarness();
+  answerWith(() => Response.json({ message: "Invalid or expired token." }, { status: 404 }));
+  assert.strictEqual(
+    (await auth.signInWithCode(code).catch((e) => e)).message,
+    "Invalid or expired token.",
+  );
+  assert.strictEqual(items.size, 0);
+
+  answerWith(() => Response.json({ token: "raw", user }, { headers: { "set-auth-token": "s" } }));
+  await auth.signInWithCode(code);
+  const { path, init } = requests.at(-1)!;
+  assert.strictEqual(path, "/api/auth/electron/token");
+  assert.deepStrictEqual(JSON.parse(String(init.body)), code);
+  assert.isTrue(items.has(SESSION_STORAGE_KEY));
+});
+
+it("invites with the account token and repeats the cloud's own refusal", async () => {
+  const { auth, requests, answerWith, signIn } = makeHarness();
+  await signIn();
+  const answers = [
+    () => Response.json({ token: "jwt" }),
+    () => Response.json({ detail: "Already a member." }, { status: 409 }),
+  ];
+  answerWith(() => answers.shift()!());
+  const error = await auth
+    .inviteMember("org-1", { email: "grace@example.com", role: "member" })
+    .catch((e) => e);
+  assert.strictEqual(error.message, "Already a member.");
+  const { path, init } = requests.at(-1)!;
+  assert.strictEqual(path, "/v1/admin/orgs/org-1/invitations");
+  assert.strictEqual(new Headers(init.headers).get("authorization"), "Bearer jwt");
+});
+
 it("keeps the account through an outage, and drops it once the server ends the session", async () => {
   const { auth, items, answerWith, signIn } = makeHarness();
   await signIn();

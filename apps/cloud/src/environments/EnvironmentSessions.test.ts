@@ -1,9 +1,9 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import * as Effect from "effect/Effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { member, user } from "../persistence/auth-schema.ts";
-import { auditLogs, environmentLinks } from "../persistence/schema.ts";
+import { auditLogs, environmentLinks, pendingActorRevocations } from "../persistence/schema.ts";
 import {
   type Cloud,
   type CloudUser,
@@ -88,8 +88,16 @@ const liveTunnel = async (on = machine) => {
         Effect.flatMap((sessions) => sessions.retryPending(link!, tunnel)),
       ),
     );
-  return { tunnel, retry };
+  return { retry };
 };
+/** What the machine has not confirmed. */
+const pendingOn = async (on = machine) =>
+  (
+    await cloud.db
+      .select()
+      .from(pendingActorRevocations)
+      .where(eq(pendingActorRevocations.environmentId, on.environmentId))
+  ).map(({ actor, attemptCount, lastError }) => ({ actor, attemptCount, lastError }));
 
 describe("a machine that connects", () => {
   it("first ends every grantee's sessions, which it may have been offline for", async () => {
@@ -144,8 +152,8 @@ describe("the end of a grant", () => {
   });
 
   it("is repeated until the machine confirms it", async () => {
-    const { tunnel, retry } = await liveTunnel();
-    expect([...tunnel.pendingRevocations]).toEqual([]);
+    const { retry } = await liveTunnel();
+    expect(await pendingOn()).toEqual([]);
     host.onRevoke = { status: 500 };
     await owner.api("DELETE", await grant("user", guest.id));
     expect((await auditOf()).at(-1)).toMatchObject({
@@ -153,21 +161,22 @@ describe("the end of a grant", () => {
       revoked: 0,
       delivered: false,
     });
-    await retry();
-    expect([...tunnel.pendingRevocations]).toEqual([guest.id]);
+    expect(await retry()).toBe(false);
+    expect(await pendingOn()).toEqual([
+      { actor: guest.id, attemptCount: 2, lastError: expect.stringMatching(/^[a-z_]+:500$/) },
+    ]);
     host.onRevoke = { ended: 1 };
-    await retry();
-    expect([...tunnel.pendingRevocations]).toEqual([]);
+    expect(await retry()).toBe(true);
+    expect(await pendingOn()).toEqual([]);
     expect((await auditOf()).at(-1)).toMatchObject({ revoked: 1, delivered: true });
     await retry();
     expect(revokedOn(host)).toEqual([guest.id, guest.id, guest.id]);
   });
 
   it("is settled by a machine too old to have grantees", async () => {
-    const { tunnel } = await liveTunnel();
     host.onRevoke = { status: 404 };
     await owner.api("DELETE", await grant("user", guest.id));
-    expect([...tunnel.pendingRevocations]).toEqual([]);
+    expect(await pendingOn()).toEqual([]);
     expect((await auditOf()).at(-1)).toMatchObject({
       revoked: 0,
       delivered: false,
@@ -193,7 +202,6 @@ describe("the end of a grant", () => {
   });
 
   it("reaches the machine even when the administrator hangs up and it does not answer", async () => {
-    const { tunnel } = await liveTunnel();
     const path = await grant("user", guest.id);
     host.onRevoke = "silence";
     const { request } = cloud.open("DELETE", path, {
@@ -203,8 +211,89 @@ describe("the end of a grant", () => {
     request.end();
     await expect.poll(() => revokedOn(host)).toEqual([guest.id]);
     request.destroy();
-    await expect.poll(() => [...tunnel.pendingRevocations], { timeout: 6_000 }).toEqual([guest.id]);
-    tunnel.pendingRevocations.clear();
+    await expect
+      .poll(() => pendingOn(), { timeout: 6_000 })
+      .toEqual([{ actor: guest.id, attemptCount: 1, lastError: "timeout" }]);
+    host.onRevoke = { ended: 0 };
+    const { retry } = await liveTunnel();
+    expect(await retry()).toBe(true);
+  });
+
+  it("is still pending when an answer to an earlier end of it arrives", async () => {
+    let answer = (_: { ended: number }) => {};
+    host.onRevoke = new Promise((resolve) => (answer = resolve));
+    const first = owner.api("DELETE", await grant("user", guest.id));
+    await expect.poll(() => revokedOn(host)).toEqual([guest.id]);
+    // The same access ends again, on a server that has no tunnel to the machine.
+    await cloud.db
+      .update(pendingActorRevocations)
+      .set({ requestId: sql`gen_random_uuid()` })
+      .where(eq(pendingActorRevocations.actor, guest.id));
+    answer({ ended: 1 });
+    expect((await first).status).toBe(204);
+    expect(await pendingOn()).toMatchObject([{ actor: guest.id }]);
+    const { retry } = await liveTunnel();
+    expect(await retry()).toBe(true);
+    expect(await pendingOn()).toEqual([]);
+  });
+
+  it("survives a restart, and keeps visitors out until the machine confirms it", async () => {
+    const away = makeMachine();
+    const linked = await cloud.link(owner, away);
+    const reply = await owner.api("POST", grantsPath(away), {
+      subjectType: "user",
+      subjectId: guest.id,
+      accessLevel: "connect",
+    });
+    await owner.api("DELETE", `${grantsPath(away)}/${reply.json.id}`);
+    expect(await pendingOn(away)).toEqual([{ actor: guest.id, attemptCount: 0, lastError: null }]);
+
+    const restarted = await startCloud({ allowPublicSignup: true }, cloud.db);
+    try {
+      let answer = (_: { ended: number }) => {};
+      const back = restarted.connectHost(
+        away,
+        linked.environmentCredential,
+        linked.endpointRuntime!,
+      );
+      back.onRevoke = new Promise((resolve) => (answer = resolve));
+      const { hostname } = await back.next("welcome");
+      const visit = restarted.send("GET", "/", { host: hostname });
+      await expect.poll(() => back.revocations.length).toBe(1);
+      expect(back.take("http.open")).toBeUndefined();
+      answer({ ended: 0 });
+      const { streamId } = await back.next("http.open");
+      expect(revokedOn(back)).toEqual([ALL_GRANTEES, guest.id]);
+      back.respond(streamId, "hello");
+      expect((await visit).text).toBe("hello");
+      expect(await pendingOn(away)).toEqual([]);
+      back.disconnect();
+    } finally {
+      await restarted.stop();
+    }
+  });
+
+  it.each([
+    ["a person", () => ["user", guest.id]],
+    ["a role", () => ["role", "member"]],
+  ] as const)("given to %s keeps visitors out until it is confirmed", async (_, subject) => {
+    const away = makeMachine();
+    const linked = await cloud.link(owner, away);
+    const [subjectType, subjectId] = subject();
+    const reply = await owner.api("POST", grantsPath(away), {
+      subjectType,
+      subjectId,
+      accessLevel: "connect",
+    });
+    await owner.api("DELETE", `${grantsPath(away)}/${reply.json.id}`);
+    const back = cloud.connectHost(away, linked.environmentCredential, linked.endpointRuntime!);
+    back.onRevoke = { status: 500 };
+    const { hostname } = await back.next("welcome");
+    const visit = await cloud.send("GET", "/", { host: hostname });
+    expect(visit.status).toBe(503);
+    expect(Number(visit.headers["retry-after"])).toBeGreaterThan(0);
+    expect(back.take("http.open")).toBeUndefined();
+    back.disconnect();
   });
 });
 

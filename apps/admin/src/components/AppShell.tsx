@@ -1,6 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import {
   Building2Icon,
+  CircleDotIcon,
+  KeyRoundIcon,
   LayoutDashboardIcon,
   MenuIcon,
   MonitorIcon,
@@ -28,7 +30,9 @@ const NAVIGATION = [
     icon: MessagesSquareIcon,
     superadminOnly: false,
   },
+  { to: "/issues", label: "Issues", icon: CircleDotIcon, superadminOnly: false },
   { to: "/users", label: "Users", icon: UsersIcon, superadminOnly: true },
+  { to: "/sso", label: "Single sign-on", icon: KeyRoundIcon, superadminOnly: true },
   { to: "/audit-logs", label: "Audit logs", icon: ScrollTextIcon, superadminOnly: false },
 ] as const;
 

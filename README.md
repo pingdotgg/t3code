@@ -54,9 +54,9 @@ cp .env.example .env    # then fill it in
 docker compose up -d --build
 ```
 
-This serves the cloud on `127.0.0.1:8080` for your own reverse proxy. Add `--profile caddy` to let the bundled Caddy handle TLS. [`deploy/.env.example`](./deploy/.env.example) explains every setting, including the two DNS names you need.
+This starts the database, the cloud, the web app, the administration dashboard, and Caddy for TLS. The [self-hosting guide](./docs/user/self-hosting.md) covers the DNS records, first administrator, single sign-on, your own reverse proxy, backups, and upgrades.
 
-To build clients that use your cloud, copy the root [`.env.example`](./.env.example) to `.env` and set its address before you build. On a machine without a browser, `cabricode connect` prints a code to approve on the cloud's `/device` page.
+To build desktop and mobile apps that use your cloud, copy the root [`.env.example`](./.env.example) to `.env` and set its address before you build. On a machine without a browser, `cabricode connect` prints a code to approve on the cloud's `/device` page.
 
 If you also publish mobile apps, links to threads open in them only after you replace the placeholders in [`apps/web/public/.well-known/`](./apps/web/public/.well-known) and rebuild the web app:
 
@@ -87,6 +87,7 @@ CabriCode needs one agent that is installed and signed in. For example, install 
 
 ## Documentation
 
+- [Self-hosting guide](./docs/user/self-hosting.md)
 - [Architecture and API contracts](./TRD.md)
 - [Fork maintenance and upstream syncs](./FORK.md)
 - [Development runbook](./docs/operations/00_development.md)

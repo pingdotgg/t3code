@@ -356,8 +356,12 @@ class HostTunnel {
     });
     response.on("error", () => fail("internal_error"));
     response.on("end", () => {
-      this.#send({ type: "http.end", streamId });
-      ended();
+      // Queued behind data still waiting for credit: Node can end a response that is paused.
+      sender.send({
+        data: new Uint8Array(),
+        emit: () => this.#send({ type: "http.end", streamId }),
+        done: ended,
+      });
     });
   }
 
@@ -489,7 +493,10 @@ export class CabriCodeTunnelClient extends Context.Reference<TunnelClientShape |
   { defaultValue: () => null },
 ) {}
 
-/** How long to wait before the next attempt, or null to stop. `jitter` is between 0 and 1. */
+/**
+ * How long to wait before the next attempt, or null to stop. `jitter` is between 0 and 1. A
+ * suspended org backs off like a lost connection, because the link works again once it is lifted.
+ */
 export function reconnectDelay(
   end: ConnectionEnd,
   failures: number,
@@ -644,11 +651,13 @@ const make = Effect.gen(function* () {
             });
             return yield* events.rejected("link_refused");
           }
-          yield* Effect.logWarning("Tunnel disconnected; reconnecting", {
-            tunnelId,
-            delayMs: delay,
-            ...end,
-          });
+          const suspended = "closed" in end && end.closed === CABRICODE_TUNNEL_CLOSE.suspended;
+          yield* Effect.logWarning(
+            suspended
+              ? "The organization is suspended; waiting to reconnect"
+              : "Tunnel disconnected; reconnecting",
+            { tunnelId, delayMs: delay, ...end },
+          );
           if ("refused" in end && end.refused === 409) yield* events.rejected("token_replaced");
           yield* Effect.sleep(Duration.millis(delay));
         }

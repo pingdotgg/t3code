@@ -101,8 +101,10 @@ const enter = async (who: CloudUser) => {
   const token = session.json.access_token as string;
   return { credential, machine, token, rpc: await machine.openRpc(token) };
 };
+const sessionReply = ({ machine, token }: { machine: Machines; token: string }) =>
+  machine.request("GET", "/api/auth/session", { token });
 const sessionOf = async (machine: Machines, token: string) =>
-  (await machine.request("GET", "/api/auth/session", { token })).json as {
+  (await sessionReply({ machine, token })).json as {
     authenticated: boolean;
     permissions?: ReadonlyArray<string>;
   };
@@ -666,8 +668,6 @@ describe("a machine that was offline", () => {
     },
     2 * SLOW,
   );
-  const sessionReply = ({ machine, token }: { machine: Machines; token: string }) =>
-    machine.request("GET", "/api/auth/session", { token });
 });
 
 describe("a machine that connects", () => {
@@ -754,37 +754,81 @@ describe("a machine that connects", () => {
   });
 });
 
+/** Enters a machine other than the shared one, as soon as its tunnel is up. */
+const connectTo = async (to: Host, who: CloudUser) => {
+  const browser = makeBrowser(cloud, secure.publicOrigin);
+  const call = await cloud.dpopClient(who, browser.key);
+  const reply = await vi.waitFor(
+    async () => {
+      const answer = await call(connectPath(to.environmentId));
+      expect(answer.status, answer.text).toBe(200);
+      return answer;
+    },
+    { timeout: AT_ONCE_MS, interval: 100 },
+  );
+  const machine = browser.dial(reply.json.endpoint.httpBaseUrl);
+  const session = await machine.redeem(reply.json.credential);
+  return { browser, machine, token: session.json.access_token as string, reply };
+};
+
+describe("a machine whose org is suspended", () => {
+  it(
+    "comes back by itself for its owner, and its grantees have to enter again",
+    async () => {
+      const [boss, guest] = [await cloud.signUp("Sue"), await cloud.signUp("Gus")];
+      await cloud.join(boss, guest, "member");
+      const activate = () =>
+        guest.auth("POST", "/api/auth/organization/set-active", { organizationId: boss.orgId });
+      await activate();
+      const lent = await startHost(secure);
+      try {
+        await lent.link(boss);
+        const own = await connectTo(lent, boss);
+        const org = `/v1/admin/orgs/${boss.orgId}`;
+        const input = { subjectType: "user", subjectId: guest.id, accessLevel: "operate" };
+        const grants = `${org}/environments/${lent.environmentId}/grants`;
+        expect((await boss.api("POST", grants, input)).status).toBe(200);
+        const theirs = await connectTo(lent, guest);
+        expect(await sessionOf(theirs.machine, theirs.token)).toMatchObject({
+          authenticated: true,
+        });
+
+        expect((await root.api("POST", `${org}/suspend`, {})).status).toBe(200);
+        expect((await sessionReply(own)).status).toBe(530);
+        expect((await root.api("POST", `${org}/unsuspend`)).status).toBe(200);
+        // Nobody restarts it. The first answer it gives already refuses them.
+        let first = await sessionReply(theirs);
+        await expect
+          .poll(async () => (first = await sessionReply(theirs)).status, { timeout: SLOW })
+          .toBe(200);
+        expect(first.text).toContain('"authenticated":false');
+        expect(await sessionOf(own.machine, own.token)).toMatchObject({ authenticated: true });
+        // The grant itself was never taken away.
+        await activate();
+        const again = await connectTo(lent, guest);
+        expect(await sessionOf(again.machine, again.token)).toMatchObject({ authenticated: true });
+      } finally {
+        await lent.goOffline();
+      }
+    },
+    2 * SLOW,
+  );
+});
+
 describe("a machine that changes hands", () => {
   it(
     "L7: does not take its old owner for the new one",
     async () => {
       const sold = await startHost(secure);
-      const connectTo = async (
-        who: CloudUser,
-        browser = makeBrowser(cloud, secure.publicOrigin),
-      ) => {
-        const call = await cloud.dpopClient(who, browser.key);
-        const reply = await vi.waitFor(
-          async () => {
-            const answer = await call(connectPath(sold.environmentId));
-            expect(answer.status, answer.text).toBe(200);
-            return answer;
-          },
-          { timeout: AT_ONCE_MS, interval: 100 },
-        );
-        const machine = browser.dial(reply.json.endpoint.httpBaseUrl);
-        const session = await machine.redeem(reply.json.credential);
-        return { browser, machine, token: session.json.access_token as string, reply };
-      };
       try {
         await sold.link(owner);
-        const old = await connectTo(owner);
+        const old = await connectTo(sold, owner);
         expect(await sessionOf(old.machine, old.token)).toMatchObject({ authenticated: true });
         await sold.asLocalUser("POST", "/api/connect/unlink");
 
         const buyer = await cloud.signUp("Bianca");
         await sold.link(buyer);
-        const theirs = await connectTo(buyer);
+        const theirs = await connectTo(sold, buyer);
         // The same browser and session, at the address the machine has now.
         const again = old.browser.dial(theirs.reply.json.endpoint.httpBaseUrl);
         expect(await sessionOf(again, old.token)).toMatchObject({ authenticated: false });
