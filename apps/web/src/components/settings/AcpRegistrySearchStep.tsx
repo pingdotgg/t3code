@@ -19,7 +19,7 @@ import {
   isConfiguredAcpRegistryAgent,
   isFirstClassAcpAgent,
 } from "@t3tools/client-runtime/acp-agents";
-import { ChevronDownIcon, SearchIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { type FormEvent, type Ref, useState } from "react";
 
@@ -28,7 +28,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { SettingsSearchInput } from "./SettingsSearchInput";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -201,35 +201,15 @@ export function AcpRegistrySearchStep({
       </div>
 
       <form onSubmit={handleSearch}>
-        <InputGroup>
-          <InputGroupAddon>
-            <SearchIcon />
-          </InputGroupAddon>
-          {/* Native search inputs clear on Escape even during IME composition. */}
-          <InputGroupInput
-            ref={searchInputRef}
-            aria-label={gt`Search ACP Registry`}
-            maxLength={ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH}
-            disabled={preparingId !== null}
-            enterKeyHint="search"
-            onChange={(event) => registry.type(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape" || event.defaultPrevented) return;
-              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-              const composing = event.nativeEvent.isComposing || event.keyCode === 229;
-              if (!composing && !query && !event.repeat) return;
-              event.stopPropagation();
-              if (composing) return;
-              event.preventDefault();
-              if (query) registry.type("");
-            }}
-            placeholder={gt`Search agents…`}
-            role="searchbox"
-            size="sm"
-            type="text"
-            value={query}
-          />
-        </InputGroup>
+        <SettingsSearchInput
+          inputRef={searchInputRef}
+          label={gt`Search ACP Registry`}
+          placeholder={gt`Search agents…`}
+          maxLength={ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH}
+          disabled={preparingId !== null}
+          value={query}
+          onChange={registry.type}
+        />
       </form>
 
       <div className="sr-only" role="status">

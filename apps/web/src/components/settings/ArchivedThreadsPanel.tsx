@@ -4,7 +4,7 @@ import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
-import { ArchiveIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ArchiveIcon, Trash2Icon } from "lucide-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
@@ -25,7 +25,7 @@ import { readLocalApi } from "../../localApi";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { SettingsSearchInput } from "./SettingsSearchInput";
 import { MenuItem } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -101,7 +101,6 @@ export function ArchivedThreadsPanel() {
   const { scope, groups: projectGroups, environments } = useSettingsScope();
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
   const pendingActionsRef = useRef(new Set<string>());
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
   const {
@@ -257,11 +256,6 @@ export function ArchivedThreadsPanel() {
   })();
 
   type ArchivedThread = (typeof archivedGroups)[number]["threads"][number];
-
-  const clearSearch = () => {
-    setSearchQuery("");
-    searchInputRef.current?.focus();
-  };
 
   const reportFailure = (result: AtomCommandResult<unknown, unknown> | null, title: string) => {
     if (result?._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -439,51 +433,12 @@ export function ArchivedThreadsPanel() {
     <SettingsPageContainer>
       {showSearch ? (
         <SettingsSearchTarget {...target}>
-          <InputGroup
-            onKeyDown={(event) => {
-              if (event.key !== "Escape" || event.defaultPrevented) return;
-              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-              const composing = event.nativeEvent.isComposing || event.keyCode === 229;
-              if (composing) {
-                event.stopPropagation();
-                return;
-              }
-              if (searchQuery.length === 0 && !event.repeat) return;
-              event.preventDefault();
-              event.stopPropagation();
-              clearSearch();
-            }}
-          >
-            <InputGroupAddon>
-              <SearchIcon aria-hidden />
-            </InputGroupAddon>
-            {/* Native search inputs clear on Escape even during IME composition. */}
-            <InputGroupInput
-              ref={searchInputRef}
-              type="text"
-              role="searchbox"
-              enterKeyHint="search"
-              spellCheck={false}
-              autoComplete="off"
-              aria-label={gt`Search archived threads`}
-              placeholder={gt`Search archived threads`}
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.currentTarget.value)}
-            />
-            {searchQuery.length > 0 ? (
-              <InputGroupAddon align="inline-end">
-                <Button
-                  type="button"
-                  size="icon-micro"
-                  variant="ghost-muted"
-                  aria-label={gt`Clear search`}
-                  onClick={clearSearch}
-                >
-                  <XIcon className="size-3" />
-                </Button>
-              </InputGroupAddon>
-            ) : null}
-          </InputGroup>
+          <SettingsSearchInput
+            label={gt`Search archived threads`}
+            placeholder={gt`Search archived threads`}
+            value={searchQuery}
+            onChange={setSearchQuery}
+          />
         </SettingsSearchTarget>
       ) : null}
       {filteredGroups.length === 0 ? (

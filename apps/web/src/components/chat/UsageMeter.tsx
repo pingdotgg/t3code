@@ -4,8 +4,8 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { cellAlpha, DITHER_CELL } from "~/lib/ditherCells";
 import { cn } from "~/lib/utils";
 
-/** How far a bar fades, in cells. A wide one fades longer, so its start never runs flat. */
-const REACH = { bar: 144, wide: 320 } as const;
+/** How far a bar fades, in cells. A wide one fades longer, so its start never runs flat; a short one sooner, so it fades at all. */
+const REACH = { short: 24, bar: 144, wide: 320 } as const;
 const ROWS = 8;
 /** Longer than any bar, so one image draws the whole fill and nothing meets halfway. */
 const LENGTH = 1024;
@@ -47,17 +47,17 @@ const markLeft = (mark: number) => `clamp(2px, ${mark}%, calc(100% - 2px))`;
 export function UsageMeter({
   fill,
   track = false,
-  wide = false,
+  length = "bar",
   mark = null,
 }: {
   fill: number;
   track?: boolean;
-  wide?: boolean;
+  length?: keyof typeof REACH;
   /** Cuts a small line into the bar at this percent, such as where an even pace would be. */
   mark?: number | null;
 }) {
   const dither = useClientSettings((s) => s.usageDither);
-  const reach = REACH[wide ? "wide" : "bar"];
+  const reach = REACH[length];
   return (
     <>
       {/* Without a mark the notch's position is unset, so nothing is cut. */}

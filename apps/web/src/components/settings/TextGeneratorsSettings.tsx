@@ -62,6 +62,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { SettingsSearchInput } from "./SettingsSearchInput";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { MenuItem } from "../ui/menu";
 import { Label } from "../ui/label";
@@ -751,24 +752,12 @@ function TextGeneratorModelList({
   return (
     <div className="grid gap-2">
       {models.length > 8 ? (
-        // Native search inputs clear on Escape even during IME composition.
-        <Input
-          type="text"
-          role="searchbox"
-          enterKeyHint="search"
+        <SettingsSearchInput
+          label={gt`Search models`}
           placeholder={gt`Search models`}
-          aria-label={gt`Search models`}
           autoFocus
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-            if (event.key === "Escape" && (query || event.repeat)) {
-              event.preventDefault();
-              event.stopPropagation();
-              setQuery("");
-            }
-          }}
+          onChange={setQuery}
         />
       ) : null}
       <SettingsInset divided scroll>

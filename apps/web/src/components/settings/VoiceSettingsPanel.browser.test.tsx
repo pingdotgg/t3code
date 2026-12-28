@@ -138,8 +138,6 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
         secondsPer30s,
       },
     };
-    const cpuBenchmark = `Speed: ${secondsPer30s.cpu === undefined ? "update server for this benchmark" : secondsPer30s.cpu === null ? "not benchmarked" : `${secondsPer30s.cpu} s / 30 s`}`;
-    const gpuBenchmark = `Speed: ${secondsPer30s.accelerated === null ? "not benchmarked" : `${secondsPer30s.accelerated} s / 30 s`}`;
     const fetch = globalThis.fetch;
     using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
       const url = new URL(input instanceof Request ? input.url : input, window.location.href);
@@ -172,12 +170,13 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
           </SettingsScopeProvider>
         );
         await using screen = await render(panel());
-        // Both sections stay open across destination switches.
         await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
-        await userEvent.click(
-          screen.getByRole("button", { name: "Transcription models", exact: true }),
-        );
-        await expect.element(screen.getByText(cpuBenchmark)).toBeVisible();
+        // Only the GPU was measured, so only a GPU environment can recommend the model.
+        const recommended = screen.getByRole("rowheader", { name: /^Bilingual\s*Recommended$/ });
+        await expect
+          .element(screen.getByRole("rowheader", { name: "Bilingual", exact: true }))
+          .toBeVisible();
+        await expect.element(recommended).not.toBeInTheDocument();
         const streaming = screen.getByRole("switch", { name: "Streaming transcription" });
         await expect.element(streaming).toBeEnabled();
         await expect.element(streaming).toBeChecked();
@@ -187,7 +186,6 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
         prepared = remote;
         await screen.rerender(panel());
         await remoteRequested.promise;
-        await expect.element(screen.getByText(cpuBenchmark)).not.toBeInTheDocument();
         remoteStatus.resolve(
           Response.json({
             ...status,
@@ -196,7 +194,7 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
             gpuDevices: [{ id: "gpu", name: "Remote GPU" }],
           }),
         );
-        await expect.element(screen.getByText(gpuBenchmark)).toBeVisible();
+        await expect.element(recommended).toBeVisible();
         await expect.element(streaming).toBeDisabled();
         await expect.element(streaming).not.toBeChecked();
         await expect
@@ -204,8 +202,7 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
           .toBeVisible();
         prepared = local;
         await screen.rerender(panel());
-        await expect.element(screen.getByText(cpuBenchmark)).toBeVisible();
-        await expect.element(screen.getByText(gpuBenchmark)).not.toBeInTheDocument();
+        await expect.element(recommended).not.toBeInTheDocument();
         await expect.element(streaming).toBeEnabled();
         await expect.element(streaming).not.toBeChecked();
         streaming.element().focus();
@@ -287,6 +284,7 @@ it("tests the selected model after download and preserves its transcript across 
                   }
                 : {}),
             },
+            { ...model, id: "other", name: "Other", active: false, state: "downloadable" },
           ],
         }),
       );
@@ -352,9 +350,6 @@ it("tests the selected model after download and preserves its transcript across 
           expect(screen.getByRole("button", { name: "Set up voice input" }).query()).toBeNull();
           await userEvent.click(download);
           await expect.element(screen.getByText("Ready", { exact: true })).toBeVisible();
-          await userEvent.click(
-            screen.getByRole("button", { name: "Transcription models", exact: true }),
-          );
           await expect.element(testModel).toBeVisible();
           expect(screen.getByRole("button", { name: "Set up voice input" }).query()).toBeNull();
           await userEvent.click(testModel);
@@ -381,9 +376,11 @@ it("tests the selected model after download and preserves its transcript across 
           const french = screen.getByRole("menuitemcheckbox", { name: "French", exact: true });
           await userEvent.click(french);
           await userEvent.keyboard("{Escape}");
-          await expect.element(screen.getByText("Bilingual", { exact: true })).toBeVisible();
-          await expect.element(screen.getByText("B+", { exact: true })).toBeVisible();
-          expect(screen.container.querySelector("#transcription-test")).toHaveAttribute("hidden");
+          await expect
+            .element(screen.getByRole("rowheader", { name: "Other", exact: true }))
+            .not.toBeInTheDocument();
+          // The model in use stays listed though it does not speak French.
+          await expect.element(result).toBeVisible();
           languages.element().focus();
           await userEvent.keyboard("{Enter}");
           await expect.element(languageSearch).toHaveValue("");
@@ -510,9 +507,6 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
               <VoiceSettingsPanel />
             </SettingsScopeProvider>,
           );
-          await userEvent.click(
-            screen.getByRole("button", { name: "Transcription models", exact: true }),
-          );
           await userEvent.click(screen.getByRole("button", { name: "Test model", exact: true }));
           await expect.element(screen.getByText("No speech heard", { exact: true })).toBeVisible();
           expect(screen.getByRole("button", { name: "Record again" }).query()).toBeNull();
@@ -611,13 +605,11 @@ it("loads relay models using the server tier", async () => {
   await vi.waitFor(() => expect(authorizations.length + notify.mock.calls.length).not.toBe(0));
   expect(notify).not.toHaveBeenCalled();
   expect(authorizations).toEqual(["DPoP relay-access-token"]);
-  await userEvent.click(screen.getByRole("button", { name: "Transcription models", exact: true }));
-  const region = screen.getByRole("region", { name: "Transcription models" });
-  await vi.waitFor(() => expect(region.element().textContent).toContain("CPU pick"));
   await vi.waitFor(() =>
-    expect(region.element().firstElementChild?.textContent).toContain("CPU pickRecommended"),
+    expect(screen.container.querySelector("#speech-models")?.textContent).toContain(
+      "CPU pickRecommended",
+    ),
   );
-  expect(region.element().textContent).toContain("Speed: 1 s / 30 s");
 });
 
 it("keeps punctuation in a saved dictionary term and its alias", async () => {
