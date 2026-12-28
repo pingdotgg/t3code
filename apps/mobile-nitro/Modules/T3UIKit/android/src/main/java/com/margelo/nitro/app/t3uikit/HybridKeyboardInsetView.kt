@@ -93,7 +93,8 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     set(value) {
       if (field == value) return
       field = value
-      applyInsetsToChildren()
+      // Without the keyboard, content reaches the limit only after a resize, which lays out anyway.
+      if (imeBottomPx > 0) requestLayout()
     }
 
   init {
