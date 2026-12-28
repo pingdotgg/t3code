@@ -1,14 +1,15 @@
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { T } from "gt-react";
 import { useState } from "react";
 
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ChangeBreakdownGrid } from "./ChangeBreakdownGrid";
+import { diffCountFormat } from "./diffCountFormat";
 import { PullRequestDiffStat } from "./pullRequestPresentation";
 
 /**
@@ -23,7 +24,7 @@ export function PullRequestChangeBreakdownStat({
   deletions,
   className,
   eager = false,
-  formatCount = formatDiffCount,
+  formatCount: givenFormatCount,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
@@ -33,6 +34,8 @@ export function PullRequestChangeBreakdownStat({
   eager?: boolean;
   formatCount?: (count: number) => string;
 }) {
+  const locale = useFormattingLocale();
+  const formatCount = givenFormatCount ?? diffCountFormat(locale);
   const [requested, setRequested] = useState(eager);
   const query = useEnvironmentQuery(
     requested ? pullRequestEnvironment.changeBreakdown({ environmentId, input: reference }) : null,
