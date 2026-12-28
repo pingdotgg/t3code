@@ -1,4 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { matrixCount } from "./environmentMatrix.ts";
 import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -279,16 +280,32 @@ describe("provider accounts across environments", () => {
 
     const acpRows = buildProviderRows([env], [], null)
       .filter(({ driver }) => driver === "acpRegistry")
-      .map(({ name, detail, grid }) => ({ name, detail, grid }));
+      .map(({ name, subtitle, grid }) => ({ name, subtitle, grid }));
     expect(acpRows).toEqual([
-      { name: "Alpha Agent", detail: "Local command", grid: undefined },
-      { name: "Unique Local", detail: undefined, grid: undefined },
-      { name: "Twin Local", detail: undefined, grid: undefined },
-      { name: "Twin Local", detail: undefined, grid: undefined },
-      { name: "Claude", detail: "Local command", grid: undefined },
-      { name: "Work", detail: "Local command", grid: undefined },
-      { name: "alpha agent", detail: undefined, grid: undefined },
+      {
+        name: "Alpha Agent",
+        subtitle: "Local command",
+        grid: { name: "Alpha Agent", detail: "Local command" },
+      },
+      { name: "Unique Local", subtitle: undefined, grid: undefined },
+      { name: "Twin Local", subtitle: undefined, grid: undefined },
+      { name: "Twin Local", subtitle: undefined, grid: undefined },
+      {
+        name: "Claude",
+        subtitle: "Local command",
+        grid: { name: "Claude", detail: "Local command" },
+      },
+      { name: "Work", subtitle: "Local command", grid: { name: "Work", detail: "Local command" } },
+      { name: "alpha agent", subtitle: undefined, grid: undefined },
     ]);
+
+    // Multi-environment narrow phone rows keep the trailing environment label alongside `subtitle`.
+    const multiEnv = [env, environment("mini", [])];
+    const alphaOnMac = buildProviderRows(multiEnv, [], null).find(
+      ({ driver, name }) => driver === "acpRegistry" && name === "Alpha Agent",
+    );
+    expect(alphaOnMac?.subtitle).toBe("Local command");
+    expect(matrixCount(alphaOnMac!, multiEnv)).toBe("mac");
 
     const german = ((value: unknown) =>
       value === "Local command" ? "Lokaler Befehl" : mSource(value as never)) as M;
@@ -296,6 +313,7 @@ describe("provider accounts across environments", () => {
       .filter(({ driver }) => driver === "acpRegistry")
       .find(({ name }) => name === "Alpha Agent");
     expect(localized?.name).toBe("Alpha Agent");
-    expect(localized?.detail).toBe("Lokaler Befehl");
+    expect(localized?.subtitle).toBe("Lokaler Befehl");
+    expect(localized?.grid).toEqual({ name: "Alpha Agent", detail: "Lokaler Befehl" });
   });
 });

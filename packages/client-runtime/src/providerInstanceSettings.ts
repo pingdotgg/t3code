@@ -378,25 +378,17 @@ export function providerInstanceName(instance: ProviderInstanceConfig): string {
   );
 }
 
-export const isLocalAcpRow = ({
-  driver,
-  explicitInstance,
-}: Pick<ProviderInstanceRow, "driver" | "explicitInstance">): boolean =>
-  driver === ACP_REGISTRY_DRIVER &&
-  readProviderConfigText(explicitInstance?.config, "source") === "local";
+export const isLocalAcpRow = (row: Pick<ProviderInstanceRow, "driver" | "explicitInstance">) =>
+  row.driver === ACP_REGISTRY_DRIVER &&
+  readProviderConfigText(row.explicitInstance?.config, "source") === "local";
 
-/** Returns "Local command" for local ACP rows that share a displayed name with a non-local row. */
 export function localAcpRowLabels(
-  rows: ReadonlyArray<{
-    readonly name: string;
-    readonly local: boolean;
-    readonly aliases?: ReadonlyArray<string>;
-  }>,
+  rows: ReadonlyArray<{ readonly name: string; readonly local: boolean; readonly alias?: string }>,
   resolve: M = mSource,
 ): ReadonlyArray<string | undefined> {
   const nonLocal = new Set(
     rows.flatMap((row) =>
-      row.local ? [] : [row.name, ...(row.aliases ?? [])].map((name) => name.toLowerCase()),
+      row.local ? [] : [row.name, ...(row.alias ? [row.alias] : [])].map((n) => n.toLowerCase()),
     ),
   );
   return rows.map((row) =>

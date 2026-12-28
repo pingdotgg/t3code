@@ -113,7 +113,7 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
               key={row.key}
               leading={props.renderIcon(row)}
               title={row.name}
-              {...(saysState && row.detail !== undefined ? { detail: row.detail } : {})}
+              {...(row.subtitle === undefined ? {} : { detail: row.subtitle })}
               aside={props.aside?.(row) ?? null}
               note={note}
               oneLine
@@ -450,12 +450,7 @@ export function MatrixListRow(props: {
           <MenuOverlay
             items={menu.items}
             // The menu's native button covers the row, so its label carries the row's text.
-            accessibilityTitle={[
-              props.title,
-              props.detail,
-              note == null ? undefined : m(note.text),
-              props.value,
-            ]
+            accessibilityTitle={[props.title, note == null ? undefined : m(note.text), props.value]
               .filter(Boolean)
               .join(", ")}
             onSelect={menu.onSelect}

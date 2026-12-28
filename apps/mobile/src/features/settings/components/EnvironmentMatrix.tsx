@@ -112,7 +112,7 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
                 key={row.key}
                 leading={props.renderIcon(row)}
                 title={row.name}
-                {...(saysState && row.detail !== undefined ? { detail: row.detail } : {})}
+                {...(row.subtitle === undefined ? {} : { detail: row.subtitle })}
                 aside={aside}
                 note={note === null ? null : { ...note, text: m(note.text) }}
                 oneLine
@@ -128,7 +128,7 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
                     })}
                 accessibilityLabel={
                   saysState
-                    ? [row.name, row.detail, aside?.text, aside?.notice?.text, m(note.text)]
+                    ? [row.name, row.subtitle, aside?.text, aside?.notice?.text, m(note.text)]
                         .filter(Boolean)
                         .join(", ")
                     : label

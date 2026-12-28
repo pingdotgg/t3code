@@ -404,7 +404,7 @@ export function buildProviderRows(
     rows.map((row) => ({
       name: row.name,
       local: row.cells.every(({ instance }) => isLocalAcpRow(instance)),
-      ...(row.grid === undefined ? {} : { aliases: [row.grid.name] }),
+      ...(row.grid === undefined ? {} : { alias: row.grid.name }),
     })),
     resolve,
   );
@@ -412,7 +412,11 @@ export function buildProviderRows(
     const label = labels[index];
     return label === undefined
       ? row
-      : { ...row, detail: [label, row.detail].filter(Boolean).join(" · ") };
+      : {
+          ...row,
+          subtitle: label,
+          grid: { name: row.name, detail: [label, row.detail].filter(Boolean).join(" · ") },
+        };
   });
 }
 
