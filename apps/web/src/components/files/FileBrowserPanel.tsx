@@ -466,11 +466,25 @@ export default function FileBrowserPanel({
   // Pierre merges such a chain into one row that takes its open state from the last folder.
   const openingPathsRef = useRef(new Map<string, number>());
   const manuallyOpenedPathsRef = useRef(new Set<string>());
-  const [manualLoadController] = useState(() => new AbortController());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels manual directory loads when this panel unmounts
-  useEffect(() => () => manualLoadController.abort(), [manualLoadController]);
+  const manualLoadControllerRef = useRef<{
+    root: string;
+    controller: AbortController;
+  } | null>(null);
+  // Directory listings can restart the loader effect while an ancestor request is pending.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps in-flight folder loads alive across listing updates and cancels them when the project changes
+  useEffect(() => {
+    const controller = new AbortController();
+    const current = { root: expansionRoot, controller };
+    manualLoadControllerRef.current = current;
+    return () => {
+      controller.abort();
+      if (manualLoadControllerRef.current === current) manualLoadControllerRef.current = null;
+    };
+  }, [expansionRoot]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the Pierre tree model to load directories as they are expanded
   useEffect(() => {
+    const manualLoadController = manualLoadControllerRef.current?.controller;
+    if (!manualLoadController) return;
     const currentPaths = new Set(directoryPaths);
     for (const path of expandedPathsRef.current) {
       if (!currentPaths.has(path)) expandedPathsRef.current.delete(path);
@@ -552,15 +566,7 @@ export default function FileBrowserPanel({
     });
     loadExpanded();
     return model.subscribe(loadExpanded);
-  }, [
-    directoryEntries,
-    directoryPaths,
-    expansionRoot,
-    load,
-    manualLoadController,
-    model,
-    pendingExpandedPaths,
-  ]);
+  }, [directoryEntries, directoryPaths, expansionRoot, load, model, pendingExpandedPaths]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes ignored-file status into the imperative Pierre tree model
   useEffect(() => {
     model.setGitStatus(

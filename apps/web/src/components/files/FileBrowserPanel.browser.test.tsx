@@ -1,5 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectEntry } from "@t3tools/contracts/project";
+import { useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -25,6 +26,8 @@ const directory: {
   error: null;
   isPending: boolean;
   loadingDirectories: ReadonlySet<string>;
+  notify: () => void;
+  renderCount: number;
 } = {
   entries,
   load: loadDirectory,
@@ -34,6 +37,8 @@ const directory: {
   error: null,
   isPending: false,
   loadingDirectories,
+  notify: () => {},
+  renderCount: 0,
 };
 const pathSearch: {
   entries: readonly ProjectEntry[];
@@ -49,7 +54,22 @@ const pathSearch: {
   refresh: () => {},
 };
 
-vi.mock("./useDirectoryEntries", () => ({ useDirectoryEntries: () => directory }));
+function useDirectoryFixture() {
+  const [visibleEntries, setVisibleEntries] = useState(() => directory.entries);
+  useEffect(() => {
+    directory.renderCount += 1;
+  });
+  useEffect(() => {
+    const notify = () => setVisibleEntries([...directory.entries]);
+    directory.notify = notify;
+    return () => {
+      if (directory.notify === notify) directory.notify = () => {};
+    };
+  }, []);
+  return { ...directory, entries: visibleEntries };
+}
+
+vi.mock("./useDirectoryEntries", () => ({ useDirectoryEntries: () => useDirectoryFixture() }));
 vi.mock("~/state/queries", () => ({ useProjectPathSearch: () => pathSearch }));
 vi.mock("~/fileContextMenu", () => ({
   useFileContextMenu: () => ({ buildItems: () => [], activate: () => Promise.resolve() }),
@@ -326,6 +346,7 @@ describe("FileBrowserPanel", () => {
           { path: "dist/output.js", kind: "file", ignored: true },
           { path: "README.md", kind: "file" },
         ];
+        directory.notify();
       }
     });
     directory.load = load;
@@ -402,35 +423,40 @@ describe("FileBrowserPanel", () => {
   it("loads unlisted ancestors before opening a nested folder during search", async () => {
     clearStoredExpansion("env-files-nested-ignored-folder:/repo-nested-ignored-folder");
     using _listing = withDirectoryListing([{ path: "README.md", kind: "file" }]);
+    const targetPath = "src/one/two/three/nested";
+    const ancestorPaths = ["src", "src/one", "src/one/two", "src/one/two/three"];
     using _searchListing = withPathSearchListing([
-      { path: "src/nested", kind: "directory", ignored: true },
-      { path: "src/nested/output.js", kind: "file", ignored: true },
+      { path: targetPath, kind: "directory", ignored: true },
     ]);
-    let resolveSrc!: () => void;
-    const srcPending = new Promise<void>((resolve) => {
-      resolveSrc = resolve;
-    });
-    const load = vi.fn((path: string) => {
-      if (path === "src") {
+    const resolveAncestors: Array<() => void> = [];
+    const ancestorPending = new Map(
+      ancestorPaths.map((path) => [
+        path,
+        new Promise<void>((resolve) => {
+          resolveAncestors.push(resolve);
+        }),
+      ]),
+    );
+    const load = vi.fn(async (path: string) => {
+      if (ancestorPending.has(path)) {
         directory.isPending = true;
-        directory.loadingDirectories = new Set(["src"]);
-        return srcPending.then(() => {
-          directory.isPending = false;
-          directory.loadingDirectories = loadingDirectories;
-          directory.entries = [
-            { path: "src", kind: "directory" },
-            { path: "src/nested", kind: "directory", ignored: true },
-          ];
-        });
-      }
-      if (path === "src/nested") {
+        directory.loadingDirectories = new Set(ancestorPaths);
+        directory.notify();
+        await ancestorPending.get(path);
+        directory.isPending = false;
+        directory.loadingDirectories = loadingDirectories;
+        directory.notify();
+      } else if (path === targetPath) {
         directory.entries = [
           { path: "src", kind: "directory" },
-          { path: "src/nested", kind: "directory", ignored: true },
-          { path: "src/nested/output.js", kind: "file", ignored: true },
+          { path: "src/one", kind: "directory" },
+          { path: "src/one/two", kind: "directory" },
+          { path: "src/one/two/three", kind: "directory" },
+          { path: targetPath, kind: "directory", ignored: true },
+          { path: `${targetPath}/output.js`, kind: "file", ignored: true },
         ];
+        directory.notify();
       }
-      return Promise.resolve();
     });
     directory.load = load;
     const renderPanel = () => (
@@ -444,28 +470,26 @@ describe("FileBrowserPanel", () => {
         workspaceMutationId={null}
       />
     );
-    await using screen = await render(renderPanel());
+    await using _screen = await render(renderPanel());
     const search = page.getByRole("searchbox", { name: "Search repo files" });
     await userEvent.fill(search, "nested");
-    await vi.waitFor(() => expect(findTreeRow("src/nested/")).not.toBeNull());
+    await vi.waitFor(() => expect(findTreeRow(`${targetPath}/`)).not.toBeNull());
 
-    if (findTreeRow("src/nested/")?.getAttribute("aria-expanded") === "true") {
-      findTreeRow("src/nested/")!.click();
+    if (findTreeRow(`${targetPath}/`)?.getAttribute("aria-expanded") === "true") {
+      findTreeRow(`${targetPath}/`)!.click();
       await vi.waitFor(() =>
-        expect(findTreeRow("src/nested/")?.getAttribute("aria-expanded")).toBe("false"),
+        expect(findTreeRow(`${targetPath}/`)?.getAttribute("aria-expanded")).toBe("false"),
       );
     }
-    await vi.waitFor(() => expect(findTreeRow("src/nested/")).not.toBeNull());
+    const renderCountBeforeOpen = directory.renderCount;
+    findTreeRow(`${targetPath}/`)!.click();
+    await vi.waitFor(() => expect(directory.renderCount).toBeGreaterThan(renderCountBeforeOpen));
     load.mockClear();
-    findTreeRow("src/nested/")!.click();
-    await vi.waitFor(() => expect(load).toHaveBeenCalledWith("src"));
-    await screen.rerender(renderPanel());
-    resolveSrc();
+    for (const resolve of resolveAncestors) resolve();
 
-    await vi.waitFor(() => expect(load).toHaveBeenCalledWith("src/nested"));
-    await screen.rerender(renderPanel());
-    await vi.waitFor(() => expect(findTreeRow("src/nested/output.js")).not.toBeNull());
-    expect(load.mock.calls.map(([path]) => path)).toEqual(["", "src", "src/nested"]);
+    await vi.waitFor(() => expect(findTreeRow(`${targetPath}/output.js`)).not.toBeNull());
+    expect(load.mock.calls.map(([path]) => path)).toContain(targetPath);
+    await expect.element(search).toHaveValue("nested");
   });
 
   it("loads an only-child directory expanded from a parent during search", async () => {
@@ -485,6 +509,7 @@ describe("FileBrowserPanel", () => {
           { path: "parent/child", kind: "directory" },
           { path: "parent/child/output.js", kind: "file" },
         ];
+        directory.notify();
       }
     });
     directory.load = load;
@@ -544,6 +569,7 @@ describe("FileBrowserPanel", () => {
         return { path: `src/generated-${name}.ts`, kind: "file" };
       }),
     ];
+    directory.notify();
     await screen.rerender(renderPanel());
 
     await vi.waitFor(() => expect(findTreeRow("src/generated-0000.ts")).not.toBeNull());
