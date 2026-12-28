@@ -3065,6 +3065,25 @@ export function isLiveSubagentShell(
 }
 
 /**
+ * A subagent someone pinned, which thread lists show in a row of its own. Older servers copied the
+ * parent's pin onto each new subagent; such a pin predates the subagent and does not count.
+ */
+export function isPinnedSubagent(thread: {
+  readonly lineage: OrchestrationV2AppThreadLineage;
+  readonly createdAt: DateTime.Utc | string;
+  readonly pinnedAt?: DateTime.Utc | string | null | undefined;
+}): boolean {
+  return (
+    thread.lineage.relationshipToParent === "subagent" &&
+    thread.pinnedAt != null &&
+    DateTime.isGreaterThanOrEqualTo(
+      DateTime.makeUnsafe(thread.pinnedAt),
+      DateTime.makeUnsafe(thread.createdAt),
+    )
+  );
+}
+
+/**
  * A settled top-level thread settled before `beforeMs`. Shells that omit older settled threads
  * count every such thread, so the server and clients share this one rule. A task delegated from a
  * linked environment never is: only the client knows whether it lists it under its parent.

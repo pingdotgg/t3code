@@ -251,6 +251,15 @@ describe("omitIdleSubagentShells", () => {
       // Nothing below it is live, so the whole chain waits for a wake to send it.
       row("dormant", "root"),
       row("dormant-child", "dormant"),
+      row("pinned", "root", {
+        createdAt: DateTime.makeUnsafe(1),
+        pinnedAt: DateTime.makeUnsafe(2),
+      }),
+      // Copied from its parent by an older server.
+      row("inherited-pin", "root", {
+        createdAt: DateTime.makeUnsafe(2),
+        pinnedAt: DateTime.makeUnsafe(1),
+      }),
     ];
     expect(omitIdleSubagentShells(threads).map((thread) => thread.id)).toEqual([
       "root",
@@ -260,6 +269,7 @@ describe("omitIdleSubagentShells", () => {
       "background",
       "middle",
       "grandchild",
+      "pinned",
     ]);
   });
 });
@@ -511,6 +521,12 @@ describe("omitOlderSettledShells", () => {
           settledOverride: null,
           settledAt: null,
         });
+        const pinnedChild = {
+          ...idleChild,
+          id: ThreadId.make("pinned-child"),
+          createdAt: DateTime.makeUnsafe(1),
+          pinnedAt: DateTime.makeUnsafe(2),
+        };
         const old = row("old", 30);
         const moved = row("thread:import:moved", 35);
         // Hidden from thread lists: neither counted nor among the 25 newest.
@@ -525,13 +541,22 @@ describe("omitOlderSettledShells", () => {
           });
         // "late-step" is newer than the 25th listed thread, but not among the 25 newest settled.
         const steps = [step("new-step", 0), step("late-step", 2.35), step("old-step", 30)];
-        const all = [...newest, ...steps, old, moved, remoteParent, remoteChildParent, idleChild];
+        const all = [
+          ...newest,
+          ...steps,
+          old,
+          moved,
+          remoteParent,
+          remoteChildParent,
+          idleChild,
+          pinnedChild,
+        ];
         const { snapshot } = yield* loadSubscriberShellSnapshot({
           sql,
           listShellIndex: Effect.succeed(
             all.map((thread) => ({
               ...thread,
-              pinnedAt: null,
+              pinnedAt: thread.pinnedAt ?? null,
               snoozedUntil: null,
               mayBeLive: false,
               hasRemoteTasks: thread.id.startsWith("remote-"),
@@ -556,6 +581,7 @@ describe("omitOlderSettledShells", () => {
           "thread:import:moved",
           "remote-parent",
           "remote-child-parent",
+          "pinned-child",
         ]);
         expect(snapshot.olderSettled?.counts).toEqual([{ projectId: "project-a", count: 3 }]);
         // Trimming full shells, as the HTTP snapshot does, keeps the same rows.

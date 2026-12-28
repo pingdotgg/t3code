@@ -31,6 +31,7 @@ import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
   quietThreadShellList,
+  resolveListedAncestorThreadRef,
 } from "./threadShell.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
@@ -1348,6 +1349,45 @@ describe("filterVisibleThreadListThreads", () => {
     ]);
   });
 
+  it("gives a pinned subagent the navigation row that opening it selects", () => {
+    const { registry, snapshotAtom, threads } = makeHarness();
+    const child = (id: string, parentThreadId: ThreadId, pinnedAt: DateTime.Utc | null = null) => ({
+      ...v2ThreadShell,
+      id: ThreadId.make(id),
+      createdAt: v2Now,
+      pinnedAt,
+      lineage: {
+        rootThreadId: v2ThreadShell.id,
+        parentThreadId,
+        relationshipToParent: "subagent" as const,
+      },
+    });
+    const pinned = child("thread-pinned", v2ThreadShell.id, DateTime.add(v2Now, { minutes: 1 }));
+    const nested = child("thread-nested", pinned.id);
+    // Older servers copied the parent's pin onto new subagents.
+    const inherited = child(
+      "thread-inherited",
+      v2ThreadShell.id,
+      DateTime.subtract(v2Now, { minutes: 1 }),
+    );
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [v2ThreadShell, pinned, nested, inherited],
+    });
+
+    expect(registry.get(threads.navigationThreadShellsAtom).map(({ id }) => id)).toEqual([
+      v2ThreadShell.id,
+      pinned.id,
+    ]);
+    const shells = registry.get(threads.threadShellsAtom);
+    const selectedRow = (threadId: ThreadId) =>
+      resolveListedAncestorThreadRef({ environmentId, threadId }, shells).threadId;
+    expect(selectedRow(pinned.id)).toBe(pinned.id);
+    expect(selectedRow(nested.id)).toBe(pinned.id);
+    expect(selectedRow(inherited.id)).toBe(v2ThreadShell.id);
+    registry.dispose();
+  });
+
   it("lists a moved thread once, where it continues", () => {
     const here = EnvironmentId.make("environment-here");
     const there = EnvironmentId.make("environment-there");
@@ -1356,6 +1396,8 @@ describe("filterVisibleThreadListThreads", () => {
       id: ThreadId.make(id),
       projectId: "project",
       archivedAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      pinnedAt: null,
       lineage: {
         rootThreadId: ThreadId.make(id),
         parentThreadId: null,
