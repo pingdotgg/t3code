@@ -65,6 +65,7 @@ import {
   flushComposerDrafts,
   readComposerDraft,
   registerDraftFiles,
+  scheduleDraftAttachmentFileCleanup,
   scheduleSave,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
@@ -486,9 +487,8 @@ function setDraft(
 
 function discardAttachmentFilesAfterDraftSave(attachments: ReadonlyArray<DraftAttachment>): void {
   if (attachments.length === 0) return;
-  void flushComposerDrafts().then((persisted) => {
-    if (persisted) discardAttachmentFiles(attachments);
-  });
+  scheduleDraftAttachmentFileCleanup(attachments);
+  void flushComposerDrafts();
 }
 
 registerDraftFiles({

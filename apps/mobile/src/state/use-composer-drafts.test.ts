@@ -1601,11 +1601,21 @@ describe("mobile composer drafts", () => {
     });
     const deleted = "environment-1:deleted-during-load";
     const cleared = "environment-1:cleared-content-during-load";
+    const clearedWithoutLive = "environment-1:cleared-without-live-draft";
     composerDraftFileMocks.setDocument({
       schemaVersion: 1,
       drafts: {
         [deleted]: { text: "Delete this", attachments: [file("deleted")] },
-        [cleared]: { text: "Send this", attachments: [file("saved")] },
+        [cleared]: {
+          text: "Send this",
+          attachments: [file("saved")],
+          runtimeMode: "approval-required",
+        },
+        [clearedWithoutLive]: {
+          text: "Send this too",
+          attachments: [file("saved-without-live")],
+          interactionMode: "plan",
+        },
       },
     });
     composerDraftFileMocks.blockRead();
@@ -1620,6 +1630,7 @@ describe("mobile composer drafts", () => {
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6-sol" },
     });
     clearComposerDraftContent(cleared);
+    clearComposerDraftContent(clearedWithoutLive);
 
     composerDraftFileMocks.releaseRead();
     await waitForComposerDraftsLoaded();
@@ -1628,16 +1639,53 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(cleared)).toEqual({
       text: "",
       attachments: [],
+      runtimeMode: "approval-required",
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6-sol" },
     });
+    expect(getComposerDraftSnapshot(clearedWithoutLive)).toEqual({
+      text: "",
+      attachments: [],
+      interactionMode: "plan",
+    });
     await flushComposerDrafts();
+    await vi.waitFor(() => {
+      expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(file("deleted").fileUri);
+      expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(file("saved").fileUri);
+      expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(
+        file("saved-without-live").fileUri,
+      );
+    });
     const written = JSON.parse(composerDraftFileMocks.getDocument());
     expect(written.drafts[deleted]).toBeUndefined();
     expect(written.drafts[cleared]).toEqual({
       text: "",
       attachments: [],
+      runtimeMode: "approval-required",
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6-sol" },
     });
+    expect(written.drafts[clearedWithoutLive]).toEqual({
+      text: "",
+      attachments: [],
+      interactionMode: "plan",
+    });
+  });
+
+  it("keeps text typed while drafts hydrate instead of appending saved text", async () => {
+    const key = "environment-1:typed-during-load";
+    composerDraftFileMocks.setDocument({
+      schemaVersion: 1,
+      drafts: { [key]: { text: "Saved text", attachments: [] } },
+    });
+    composerDraftFileMocks.blockRead();
+    ensureComposerDraftsLoaded();
+    await Promise.resolve();
+
+    setComposerDraftText(key, "Live text");
+    composerDraftFileMocks.releaseRead();
+    await waitForComposerDraftsLoaded();
+
+    expect(getComposerDraftSnapshot(key).text).toBe("Live text");
+    await flushComposerDrafts();
   });
 
   it.each(["read", "decode"] as const)(

@@ -240,12 +240,14 @@ it("restores files with an unsent draft after relaunch", async () => {
   expect(readDraftAttachments(canceledNewChatKey)).toEqual([]);
   expect(readComposerDraft(canceledNewChatKey).newChatPicks?.attachments).toEqual([]);
   expect(readComposerDraft("relaunch:before-files-were-saved").text).toBe("Older draft");
+  // Hydration queues discarded files, then removes them only after the metadata write succeeds.
+  expect(removeCacheFiles).not.toHaveBeenCalled();
+  await flushComposerDrafts();
   expect(removeCacheFiles.mock.calls).toEqual([
     ["composer-attachments/canceled.png"],
     ["composer-attachments/canceled-new-chat.png"],
     ["composer-attachments/queued-edit.png"],
   ]);
-  await flushComposerDrafts();
   expect(JSON.parse(disk.get("composer-drafts.json")!).drafts).toEqual({
     "relaunch:thread": { text: "Keep this", attachments: [liveThreadPhoto, photo] },
     "relaunch:photo-only": { text: "", attachments: [livePhotoOnly, photoOnly] },
@@ -329,6 +331,10 @@ it("deletes removed files only after the draft metadata write succeeds", async (
   expect(removeCacheFiles).not.toHaveBeenCalled();
 
   setWriteError(null);
+  setComposerDraftText(key, "Keep the removed attachment gone");
+  await flushComposerDrafts();
+  expect(removeCacheFiles).toHaveBeenCalledWith(attachment.path);
+
   restoreDraftAttachments(key, environmentId, [attachment]);
   await flushComposerDrafts();
   removeDraftAttachment(key, environmentId, attachment.id);

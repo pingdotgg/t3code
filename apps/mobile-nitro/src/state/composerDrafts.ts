@@ -151,6 +151,43 @@ let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loading: Promise<void> | undefined;
 let writes: Promise<boolean> = Promise.resolve(true);
 let timer: ReturnType<typeof setTimeout> | undefined;
+let pendingAttachmentFileCleanup: DraftFiles = [];
+
+/** Keeps removed cache files until the draft metadata that drops them is durable. */
+export function scheduleDraftAttachmentFileCleanup(
+  attachments: ReadonlyArray<DraftFiles[number]>,
+): void {
+  if (attachments.length === 0) return;
+  pendingAttachmentFileCleanup = mergeSavedDraftAttachments(
+    pendingAttachmentFileCleanup,
+    attachments,
+  );
+}
+
+function discardPendingAttachmentFiles(
+  drafts: Readonly<Record<string, typeof SavedDraft.Type>>,
+): void {
+  if (pendingAttachmentFileCleanup.length === 0) return;
+  const paths = new Set<string>();
+  for (const draft of Object.values(drafts)) {
+    for (const attachment of [
+      ...(draft.attachments ?? []),
+      ...(draft.newChatPicks?.attachments ?? []),
+    ]) {
+      paths.add(attachment.path);
+      if (attachment.thumbnailPath !== "") paths.add(attachment.thumbnailPath);
+    }
+  }
+  const retained: Array<DraftFiles[number]> = [];
+  const discarded: Array<DraftFiles[number]> = [];
+  for (const attachment of pendingAttachmentFileCleanup) {
+    if (paths.has(attachment.path) || paths.has(attachment.thumbnailPath))
+      retained.push(attachment);
+    else discarded.push(attachment);
+  }
+  pendingAttachmentFileCleanup = retained;
+  if (discarded.length > 0) discardAttachmentFiles(discarded);
+}
 
 function mergeNewChatPicks(
   existing: ComposerDraft["newChatPicks"],
@@ -184,7 +221,7 @@ function load() {
               ? { ...draft.newChatPicks, attachments: [] }
               : draft.newChatPicks;
           if (clearedAttachments) {
-            discardAttachmentFiles(
+            scheduleDraftAttachmentFileCleanup(
               mergeSavedDraftAttachments(
                 draft.attachments ?? [],
                 draft.newChatPicks?.attachments ?? [],
@@ -227,7 +264,7 @@ function load() {
         delete files[key];
         droppedFiles.add(key);
         if (kept.length > 0 || !isEmptyComposerDraft(drafts[threadKey])) {
-          discardAttachmentFiles(added);
+          scheduleDraftAttachmentFileCleanup(added);
           continue;
         }
         files[threadKey] = added;
@@ -292,14 +329,18 @@ function save() {
       for (const [key, attachments] of Object.entries(files)) {
         if (attachments.length > 0) drafts[key] = { text: "", ...drafts[key], attachments };
       }
-      return t3Platform().writeDocumentFile(
-        DRAFTS_FILE,
-        encodeDocument({
-          version: 1,
-          drafts,
-          ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
-        }),
-      );
+      return t3Platform()
+        .writeDocumentFile(
+          DRAFTS_FILE,
+          encodeDocument({
+            version: 1,
+            drafts,
+            ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
+          }),
+        )
+        .then(() => {
+          discardPendingAttachmentFiles(drafts);
+        });
     })
     .then(() => true)
     // A failed write leaves the draft in memory; the next edit writes again. The result lets file
