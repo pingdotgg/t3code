@@ -1590,10 +1590,16 @@ function headingLineEnds(text: string): Set<number> {
 
 // Where a phrase sits in `text` at or after `from` as whole words, by the rule single
 // words follow: "JSON" is a word in "JSONSchema". `searched` is `text` folded in place.
-function findPhrase(text: string, searched: string, pattern: RegExp, from = 0): SearchRange | null {
+function findPhrase(
+  text: string,
+  searched: string,
+  pattern: RegExp,
+  from = 0,
+  knownHeadingEnds?: ReadonlySet<number>,
+): SearchRange | null {
   pattern.lastIndex = from;
   const endsWordAt = makeWordEndCheck(text);
-  let headingEnds: Set<number> | undefined;
+  let headingEnds: ReadonlySet<number> | undefined = knownHeadingEnds;
   const crossesHeading = (start: number, end: number) => {
     for (let index = text.indexOf("\n", start); index !== -1 && index < end;) {
       if ((headingEnds ??= headingLineEnds(text)).has(index)) return true;
@@ -1647,7 +1653,7 @@ function exactPhraseTokenStarts(text: string, from: number): number[] | null {
   formatting = 0;
   const tokenStarts = [cursor];
   while (isFormattingMark(text[cursor])) {
-    if (++formatting > PHRASE_FORMATTING_GAP) return null;
+    if (++formatting > PHRASE_FORMATTING_GAP) break;
     cursor++;
     tokenStarts.push(cursor);
   }
@@ -1667,10 +1673,11 @@ function exactPhraseWordRanges(
     const starts =
       index === 0 ? [range.start] : exactPhraseTokenStarts(searched, wordRanges[index - 1]!.end);
     if (starts === null) return null;
-    const wordStart = starts.find((start) => {
+    const matchingStarts = starts.filter((start) => {
       const hit = wordPattern.exec(searched.slice(start, range.end));
       return hit !== null && hit.index === 0;
     });
+    const wordStart = /^[*_~`]/.test(word) ? matchingStarts.at(-1) : matchingStarts[0];
     if (wordStart === undefined) return null;
     const start = wordStart;
     const hit = wordPattern.exec(searched.slice(wordStart, range.end));
@@ -1689,14 +1696,18 @@ interface ExactPhraseDelimiterIndex {
 function makeExactPhraseDelimiterIndex(text: string): ExactPhraseDelimiterIndex {
   const closers = new Map<string, number[]>();
   for (const match of text.matchAll(/(\*+|_+|~+|`+)/g)) {
-    const marker = match[0]!;
+    const run = match[0]!;
     const start = match.index!;
-    const before = text[start - 1] ?? "";
-    const after = text[start + marker.length] ?? "";
-    if (ALPHANUMERIC.test(before) && !ALPHANUMERIC.test(after)) {
-      const positions = closers.get(marker) ?? [];
-      positions.push(start);
-      closers.set(marker, positions);
+    const end = start + run.length;
+    const after = text[end] ?? "";
+    if (!ALPHANUMERIC.test(after) && !/\s/.test(text[end - 1] ?? "")) {
+      for (let length = 1; length <= Math.min(run.length, PHRASE_FORMATTING_GAP); length++) {
+        const marker = run.slice(run.length - length);
+        const position = end - length;
+        const positions = closers.get(marker) ?? [];
+        positions.push(position);
+        closers.set(marker, positions);
+      }
     }
   }
   const paragraphBreaks = Array.from(text.matchAll(/\n[^\S\n]*\n/g), (match) => match.index!);
@@ -1770,7 +1781,8 @@ function findExactPhrase(
   delimiters = makeExactPhraseDelimiterIndex(text),
   allowTruncated = false,
 ): SearchRange | null {
-  let found = findPhrase(text, searched, pattern, from);
+  const headingEnds = headingLineEnds(text);
+  let found = findPhrase(text, searched, pattern, from, headingEnds);
   while (found !== null) {
     const wordRanges = exactPhraseWordRanges(searched, phraseWords, found, voiced);
     if (
@@ -1782,7 +1794,7 @@ function findExactPhrase(
     // A rejected candidate may contain a valid overlapping match. Resume after its start,
     // while accepted matches keep the existing non-overlapping `found.end` behavior.
     const next = found.start + (searched.codePointAt(found.start)! > 0xffff ? 2 : 1);
-    found = findPhrase(text, searched, pattern, next);
+    found = findPhrase(text, searched, pattern, next, headingEnds);
   }
   return null;
 }
@@ -1995,6 +2007,7 @@ export function findSearchTokenRanges(
   query: string,
   // Find needs "error" in "errorerror" apart; highlights join it into one run.
   separateTouching = false,
+  snippetWasCut = false,
 ): SearchRange[] {
   const { long, words, exact } = messageSearchTokens(query);
   // An exact query lights up only where its words are written together.
@@ -2004,7 +2017,6 @@ export function findSearchTokenRanges(
     const searched = foldInPlace(text);
     const voiced = KANA_VOICING_MARK.test(text);
     const delimiters = makeExactPhraseDelimiterIndex(text);
-    const allowTruncated = text.endsWith("…");
     const ranges: SearchRange[] = [];
     for (const phraseWords of bare.join(" ") === folded.join(" ") ? [folded] : [folded, bare]) {
       const phrase = wordsTogether(phraseWords, true, voiced);
@@ -2018,7 +2030,7 @@ export function findSearchTokenRanges(
           voiced,
           0,
           delimiters,
-          allowTruncated,
+          snippetWasCut,
         );
         found !== null;
         found = findExactPhrase(
@@ -2029,7 +2041,7 @@ export function findSearchTokenRanges(
           voiced,
           found.end,
           delimiters,
-          allowTruncated,
+          snippetWasCut,
         )
       ) {
         const wordRanges = exactPhraseWordRanges(searched, phraseWords, found, voiced);

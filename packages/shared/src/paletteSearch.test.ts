@@ -857,11 +857,22 @@ describe("findSearchTokenRanges", () => {
       { start: 8, end: 11 },
     ]);
     expect(
-      findSearchTokenRanges(`Then run _vp test ${"notes ".repeat(80)}…`, '"run vp test"'),
+      findSearchTokenRanges(
+        `Then run _vp test ${"notes ".repeat(80)}…`,
+        '"run vp test"',
+        false,
+        true,
+      ),
     ).toEqual([
       { start: 5, end: 8 },
       { start: 10, end: 12 },
       { start: 13, end: 17 },
+    ]);
+    expect(findSearchTokenRanges("alpha *beta gamma…", '"alpha beta"')).toEqual([]);
+    expect(findSearchTokenRanges("foo **`* *bar`**", '"foo * *bar"')).toEqual([
+      { start: 0, end: 3 },
+      { start: 7, end: 8 },
+      { start: 9, end: 13 },
     ]);
   });
 });
@@ -963,7 +974,20 @@ describe("scoreMessageMatch", () => {
       offset: 0,
     });
     expect(scoreMessageMatch("call **kwargs and f(**opts)\n\nother**", '"call kwargs"')).toBeNull();
+    expect(scoreMessageMatch("run *vp test!*", '"run vp test"')).toEqual({
+      quality: 1.25,
+      offset: 0,
+    });
+    expect(scoreMessageMatch("*run **vp*** test", '"run vp test"')).toEqual({
+      quality: 1.25,
+      offset: 1,
+    });
+    expect(scoreMessageMatch(`foo ${"*".repeat(17)}`, '"foo ' + "*".repeat(17) + '"')).toEqual({
+      quality: 1.25,
+      offset: 0,
+    });
     expect(scoreMessageMatch("run *test ".repeat(8_000), '"run test"')).toBeNull();
+    expect(scoreMessageMatch("run\n*test ".repeat(2_000), '"run test"')).toBeNull();
     expect(
       scoreMessageMatch(
         `needle ${Array(6).fill("*".repeat(16)).join(" ")} wrong`,
