@@ -540,6 +540,7 @@ const projectAddCommand = Command.make("add", {
         );
         const path = yield* Path.Path;
         const home = yield* HostProcess.HomeDirectory;
+        const sameFolder = (left: string, right: string) => path.relative(left, right) === "";
         const named = flags.track
           .map((folder) => {
             const resolved = path.resolve(expandHomePath(folder, home));
@@ -550,7 +551,8 @@ const projectAddCommand = Command.make("add", {
             };
           })
           .filter(
-            (folder, index, all) => all.findIndex((other) => other.path === folder.path) === index,
+            (folder, index, all) =>
+              all.findIndex((other) => sameFolder(other.path, folder.path)) === index,
           );
         // Re-adding an archived project's folder restores it, matching the clients.
         if (existingProject?.archivedAt != null) {
@@ -562,7 +564,7 @@ const projectAddCommand = Command.make("add", {
             .filter((folder) => folder.discovered !== true)
             .map((folder) => ({ path: folder.path, name: folder.name }));
           const added = named.filter(
-            (folder) => !kept.some((existing) => existing.path === folder.path),
+            (folder) => !kept.some((existing) => sameFolder(existing.path, folder.path)),
           );
           if (kept.length + added.length > PROJECT_TRACKED_FOLDERS_MAX) {
             return yield* new ProjectTooManyTrackedFoldersError({
