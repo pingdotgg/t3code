@@ -1,7 +1,7 @@
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -63,6 +63,9 @@ export function useSideChat(input: {
   const m = useMessages();
   const pendingRef = useRef(false);
   const confirmSideChatTurn = useAtomCommand(threadEnvironment.confirmSideChatTurn, {
+    reportFailure: false,
+  });
+  const moveQueuedRun = useAtomCommand(threadEnvironment.moveQueuedRunToSideChat, {
     reportFailure: false,
   });
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
@@ -227,6 +230,25 @@ export function useSideChat(input: {
   };
   return {
     available: input.threadRef !== null,
+    moveQueued: useStableCallback(async (runId: RunId, sideChatId: ThreadId | null) => {
+      const { threadRef } = input;
+      if (!threadRef) return;
+      const openPanel = startPanelOpen();
+      const result = await moveQueuedRun({
+        environmentId: threadRef.environmentId,
+        input: { threadId: threadRef.threadId, runId, sideChatId },
+      });
+      if (result._tag === "Failure") {
+        reportFailure(result, m(msg("Could not move the queued message.")));
+        return;
+      }
+      const targetRef = scopeThreadRef(threadRef.environmentId, result.value);
+      if (!(await waitForThreadShell(targetRef))) {
+        input.onError(m(msg("The side chat was created, but it did not reach this client.")));
+        return;
+      }
+      openPanel(() => useRightPanelStore.getState().openThread(threadRef, result.value));
+    }),
     open: useStableCallback((message?: SideChatMessage) => begin(message ? { message } : {})),
     openDraft: useStableCallback((draft: string) => {
       if (!input.threadRef || pendingRef.current) return false;

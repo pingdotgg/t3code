@@ -243,6 +243,7 @@ export const make = Effect.gen(function* () {
       reviewFileGroups: true,
       issueTrackerAccounts: true,
       sideChats: true,
+      moveQueuedRunToSideChat: true,
       vcsBranchStatus: true,
       inlineMessageContext: true,
       requiredWorktreeBootstrap: true,

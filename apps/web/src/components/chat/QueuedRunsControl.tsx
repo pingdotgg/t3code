@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -6,13 +7,14 @@ import {
 import {
   deriveThreadQueueWorkflowState,
   queuedRunMoves,
+  queuedSideChatTargets,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
 import { collectModelMentionsOutsideCodeBlocks } from "@t3tools/client-runtime/composer-model-mentions";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { canMoveQueuedPrompt, isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
@@ -32,6 +34,7 @@ import {
   Clock3Icon,
   MessagesSquareIcon,
   PencilIcon,
+  PlusIcon,
   XIcon,
 } from "lucide-react";
 import * as DateTime from "effect/DateTime";
@@ -40,7 +43,7 @@ import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
-import { threadEnvironment } from "../../state/threads";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useQuietThreadProjection } from "../../state/entities";
 import { useThreadTitle } from "../../state/threadTitles";
 import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
@@ -51,6 +54,7 @@ import { markdownProseDirection } from "~/textDirection";
 import { trimMessageText } from "@t3tools/shared/model";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
+import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { toastManager } from "../ui/toast";
 
@@ -90,6 +94,47 @@ function queuedImageResources(projection: ThreadQueueProjection | undefined) {
   );
 }
 
+function MoveToSideChatMenu(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly disabled: boolean;
+  readonly onMove: (sideChatId: ThreadId | null) => void;
+}) {
+  const m = useMessages();
+  const sideChats = useAtomValue(
+    environmentThreadShells.sideChatsAtom(scopeThreadRef(props.environmentId, props.threadId)),
+  );
+  const label = m(msg("Move to side chat"));
+  return (
+    <Menu>
+      <SharedTooltipTrigger
+        label={label}
+        render={
+          <MenuTrigger
+            render={<Button size="icon-xs" variant="ghost-muted" aria-label={label} />}
+            disabled={props.disabled}
+          />
+        }
+      >
+        <MessagesSquareIcon />
+      </SharedTooltipTrigger>
+      <MenuPopup align="end" className="max-w-72">
+        <MenuGroup>
+          <MenuGroupLabel>{label}</MenuGroupLabel>
+          {queuedSideChatTargets(sideChats, m).map(({ id, title, sideChatId }) => (
+            <MenuItem key={id} onClick={() => props.onMove(sideChatId)}>
+              {sideChatId === null ? <PlusIcon /> : <MessagesSquareIcon />}
+              <span className="truncate" dir="auto">
+                {title}
+              </span>
+            </MenuItem>
+          ))}
+        </MenuGroup>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
 export function QueuedRunsControl({
   ref,
   ...props
@@ -110,6 +155,9 @@ export function QueuedRunsControl({
   readonly editBlockedReason: string | null;
   readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
   readonly onCancelEdit: () => void;
+  readonly onMoveToSideChat?:
+    | ((runId: RunId, sideChatId: ThreadId | null) => Promise<void>)
+    | undefined;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
@@ -463,6 +511,24 @@ export function QueuedRunsControl({
                   </>
                 ) : (
                   <>
+                    {props.onMoveToSideChat &&
+                    props.canOperateThread &&
+                    !props.workspaceMissing &&
+                    item.serverIndex !== null &&
+                    canMoveQueuedPrompt(queued[item.serverIndex]!.run, item.message) ? (
+                      <MoveToSideChatMenu
+                        environmentId={props.environmentId}
+                        threadId={props.threadId}
+                        disabled={busyRunId !== null || props.isSavingEdit === true}
+                        onMove={(sideChatId) => {
+                          if (item.runId === null || busyRunId !== null) return;
+                          setBusyRunId(item.runId);
+                          void props
+                            .onMoveToSideChat?.(item.runId, sideChatId)
+                            .finally(() => setBusyRunId(null));
+                        }}
+                      />
+                    ) : null}
                     {/* The span keeps the tooltip, and its reason, on a disabled button. */}
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}

@@ -5,7 +5,12 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import { canMoveQueuedPrompt } from "@t3tools/shared/composerTrigger";
+import {
+  canMoveQueueToSideChat,
+  queuedRunMoves,
+  queuedSideChatTargets,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -37,10 +42,15 @@ import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
+import {
+  serverEnvironment,
+  useEnvironmentScope,
+  useScheduledTaskTitle,
+} from "../../state/server.ts";
 import {
   beginQueuedRunEdit,
   isQueuedRunEditSaving,
+  moveQueuedRunToSideChat,
   removeQueuedRun,
   reorderQueuedRun,
   resumeQueue,
@@ -60,8 +70,6 @@ import { useMentionedModels } from "./mentionLinks.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
-
-type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
 
 const targetAtom = Atom.make<QueueTarget | null>(null).pipe(Atom.keepAlive);
 
@@ -125,6 +133,15 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     queuedRuns.map(({ text, message }) => message?.text ?? text).join("\n"),
   );
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const supportsMove = useAtomValue(
+    serverEnvironment.configValueAtom(target.environmentId),
+    (config) => config?.environment.capabilities.moveQueuedRunToSideChat === true,
+  );
+  const sideChats = useAtomValue(environmentThreadShells.sideChatsAtom(target));
+  const targets =
+    canOperate && !workspaceMissing && canMoveQueueToSideChat(shell, supportsMove)
+      ? queuedSideChatTargets(sideChats, m)
+      : [];
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
   const editBlockedReason = queuedRunEditBlockedReason(
     { openQuestionCount: pendingRequests?.userInputs.length ?? 0 },
@@ -139,7 +156,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     else if (hadQueuedRuns.current) uikit().dismissSheet();
   }, [queuedRuns.length]);
 
-  const act = async (runId: RunId, action: QueueAction) => {
+  const act = async (runId: RunId, action: string) => {
     if (resuming || busyRunId !== null) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     const entry = queuedRuns[index];
@@ -175,13 +192,15 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       uikit().dismissSheet();
       return;
     }
+    const sideChat = targets.find((target) => target.id === action);
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
-    if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
+    if (!sideChat && action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
     if (action === "steer" && workspaceMissing) return;
     setBusyRunId(runId);
     setFailure(null);
-    const result =
-      beforeRunId !== undefined
+    const result = sideChat
+      ? await moveQueuedRunToSideChat(target, runId, sideChat.sideChatId)
+      : beforeRunId !== undefined
         ? await reorderQueuedRun(target, runId, beforeRunId)
         : action === "remove"
           ? await removeQueuedRun(target, runId)
@@ -328,6 +347,16 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                           },
                         ]
                       : []),
+                    ...(!isEditing && canMoveQueuedPrompt(run, message)
+                      ? targets.map(({ id, title, sideChatId }) => ({
+                          id,
+                          title,
+                          group: m(msg("Move to side chat")),
+                          systemImage: sideChatId === null ? "plus" : "bubble.left",
+                          disabled: busy || savingEdit,
+                          on: false,
+                        }))
+                      : []),
                     ...movesFor(index).map(({ id, title, beforeRunId }) => ({
                       id,
                       title,
@@ -353,7 +382,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                       on: false,
                     },
                   ]}
-                  onSelect={(id) => void act(run.id, id as QueueAction)}
+                  onSelect={(id) => void act(run.id, id)}
                   onPress={() => void act(run.id, "edit")}
                 />
               </Pressable>
