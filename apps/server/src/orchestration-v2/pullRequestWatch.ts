@@ -46,6 +46,7 @@ export type PullRequestWatchChange =
 
 export interface PullRequestWatchReport {
   readonly changes: ReadonlyArray<PullRequestWatchChange>;
+  readonly currentFailures: ReadonlyArray<PullRequestCheck>;
   readonly next: ThreadPullRequestWatch;
   readonly exhausted: boolean;
 }
@@ -483,6 +484,7 @@ export function evaluatePullRequestWatch(
   const wakes = (progress ? 0 : watch.wakes) + (commentsOnly ? 1 : 0);
   return {
     changes,
+    currentFailures: failed,
     next: {
       startedAt: watch.startedAt,
       headSha,
@@ -790,12 +792,14 @@ function watchText(number: number, url: string, lines: readonly string[], exhaus
   ].join("\n");
 }
 
-export function extendQueuedApproval(
+export function combineQueuedCheckNotice(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
-  source: Extract<OrchestrationV2Notification["source"], { kind: "monitor" }>,
+  wake: PullRequestWatchWake,
 ) {
+  const { source } = wake.notification;
+  if (source.kind !== "monitor") return;
   const { pullRequest: stamp, approvalBatch: incoming } = source;
-  if (!incoming || !stamp?.headSha || source.otherPullRequests) return;
+  if ((!incoming && !source.failureBatch) || !stamp?.headSha || source.otherPullRequests) return;
   const link = threadPullRequestsOf(projection.thread).find((candidate) =>
     threadPullRequestKeysEqual(candidate, stamp),
   );
@@ -809,7 +813,6 @@ export function extendQueuedApproval(
     if (
       previous.kind !== "monitor" ||
       previous.otherPullRequests ||
-      !previous.approvalBatch ||
       !previous.pullRequest ||
       previous.pullRequest.watchStartedAt !== stamp.watchStartedAt ||
       previous.pullRequest.headSha !== stamp.headSha ||
@@ -818,6 +821,8 @@ export function extendQueuedApproval(
       continue;
     }
 
+    if (source.failureBatch && previous.failureBatch) return { ...message, ...wake };
+    if (!incoming || !previous.approvalBatch) continue;
     const batch = {
       total: previous.approvalBatch.total + incoming.total,
       lines: [...previous.approvalBatch.lines, ...incoming.lines].slice(0, LISTED_ITEMS),
@@ -849,9 +854,22 @@ export function pullRequestWatchMessage(input: {
   const only = changes.length === 1 ? changes[0] : undefined;
   const approvals =
     only?.kind === "checks-awaiting-approval" ? approvalBatch(only.checks) : undefined;
-  const lines = approvals
-    ? approvalLines(approvals, context.commit)
-    : changes.flatMap((change) => changeLines(change, context));
+  const failureBatch = changes.every(
+    (change) => change.kind === "checks-failed" || change.kind === "checks-finished",
+  );
+  // A finished report already lists every failure. While checks run, keep earlier failures
+  // visible when replacing a queued notice, with the newest ones above the list cutoff.
+  let lines: string[];
+  if (only?.kind === "checks-failed") {
+    const fresh = new Set(only.failed);
+    const failed = [
+      ...only.failed,
+      ...input.report.currentFailures.filter((check) => !fresh.has(check)),
+    ];
+    lines = changeLines({ kind: "checks-failed", failed }, context);
+  } else {
+    lines = changes.flatMap((change) => changeLines(change, context));
+  }
   const failed = changes.some(
     (change) =>
       change.kind === "checks-failed" ||
@@ -865,7 +883,11 @@ export function pullRequestWatchMessage(input: {
   return {
     text: watchText(input.number, input.url, lines, exhausted),
     notification: {
-      source: { kind: "monitor", ...(approvals && { approvalBatch: approvals }) },
+      source: {
+        kind: "monitor",
+        ...(approvals && { approvalBatch: approvals }),
+        ...(failureBatch && { failureBatch: true as const }),
+      },
       outcome: failed
         ? "failed"
         : changes.every((change) => change.kind === "checks-passed")

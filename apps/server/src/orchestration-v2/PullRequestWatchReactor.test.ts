@@ -1468,7 +1468,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     return { threadId, key, watch, snapshotSyncedAt };
   });
 
-  it.effect("combines new approvals behind a busy turn only for the same watched head", () =>
+  it.effect("batches approvals and failures separately per watched head", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const { threadId, key } = yield* createWatchedThread("approval-batches");
@@ -1480,7 +1480,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             NodeServices.layer,
             NodeCrypto.layer,
             layerWatchSource({
-              watchFingerprint: () => Effect.succeed({ status: headSha, remarks: "" }),
+              watchFingerprint: () =>
+                Effect.succeed({ status: JSON.stringify([headSha, checks]), remarks: "" }),
               detail: () =>
                 Effect.sync(() => ({
                   ...watchedPullRequestDetail({
@@ -1540,6 +1541,42 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.lengthOf(pushed, 3);
       assert.include(pushed[2]!.text, "Deploy");
       assert.notInclude(pushed[2]!.text, "Preview");
+
+      const failure = (name: string, attemptId: string) => ({
+        name,
+        status: "failure" as const,
+        description: null,
+        attemptId,
+        url: `https://github.com/o/r/actions/runs/1/job/${attemptId}`,
+      });
+      const pendingJob = { ...approval("Deploy"), status: "pending" as const };
+      checks = [failure("Lint", "1"), pendingJob];
+      yield* reactor.sweep;
+      checks = [failure("Lint", "1"), failure("Test", "2"), pendingJob];
+      yield* reactor.sweep;
+      const red = yield* notices;
+      assert.lengthOf(red, 4);
+      assert.deepEqual(red.slice(0, 3), pushed);
+      assert.include(red[3]!.text, "/job/1");
+      assert.include(red[3]!.text, "/job/2");
+
+      checks = [failure("Lint", "3"), failure("Test", "2"), { ...pendingJob, status: "success" }];
+      yield* reactor.sweep;
+      checks = [failure("Lint", "4"), ...checks.slice(1)];
+      yield* reactor.sweep;
+      const retried = yield* notices;
+      assert.lengthOf(retried, 4);
+      assert.include(retried[3]!.text, "1 passed, 2 still failing");
+      assert.include(retried[3]!.text, "/job/4");
+      assert.notInclude(retried[3]!.text, "/job/3");
+
+      headSha = "cccccccccc";
+      checks = [failure("Deploy", "5")];
+      yield* reactor.sweep;
+      const next = yield* notices;
+      assert.lengthOf(next, 5);
+      assert.include(next[4]!.text, "/job/5");
+      assert.notInclude(next[4]!.text, "/job/4");
     }),
   );
 

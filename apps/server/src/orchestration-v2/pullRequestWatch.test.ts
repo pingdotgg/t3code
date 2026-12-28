@@ -1264,6 +1264,7 @@ describe("pullRequestWatchMessage", () => {
       headSha: "0123456789abcdef",
       report: {
         changes: [{ kind: "checks-passed", count: 8, required: true }],
+        currentFailures: [],
         next: watch(),
         exhausted: false,
       },
