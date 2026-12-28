@@ -81,6 +81,12 @@ describe("add project shared logic", () => {
         "https://bitbucket.org/workspace/pull-requests",
         "https://bitbucket.org/workspace/pull-requests",
       ],
+      ["https://gitlab.com/gitlab-org/cli#installation", "https://gitlab.com/gitlab-org/cli"],
+      [
+        "https://gitlab.example.test:8443/group/sub/repo/?ref_type=heads#usage",
+        "https://gitlab.example.test:8443/group/sub/repo",
+      ],
+      ["https://git.example.test/group/repo#usage", "https://git.example.test/group/repo#usage"],
       ["https://git.cafe/pingdotgg/t3code/pull/3", "https://git.cafe/pingdotgg/t3code"],
       [
         "https://git.cafe/pingdotgg/t3code/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -111,7 +117,14 @@ describe("add project shared logic", () => {
       ["https://codeberg.org/owner/repo/src/branch/main/a.md", "https://codeberg.org/owner/repo"],
       ["https://codeberg.org/owner/wiki/issues/3", "https://codeberg.org/owner/wiki"],
       ["https://codeberg.org/owner/releases", "https://codeberg.org/owner/releases"],
+      ["https://codeberg.org/Codeberg/Design#logo", "https://codeberg.org/Codeberg/Design"],
+      [
+        "https://me:token@gitea.example.test:3000/owner/repo/?display=source#usage",
+        "https://me:token@gitea.example.test:3000/owner/repo",
+      ],
+      ["https://codeberg.org/user/settings#x", "https://codeberg.org/user/settings#x"],
       ["https://codeberg.org/user/settings/actions", "https://codeberg.org/user/settings/actions"],
+      ["https://gitea.com/owner/repo/releases", "https://gitea.com/owner/repo"],
       // Below a mount path this is a repository named `wiki`.
       [
         "https://forgejo.example.test/git/owner/wiki",
@@ -193,6 +206,7 @@ describe("add project shared logic", () => {
       "branch/feature/login",
       "pull-requests/?state=MERGED",
       "pipelines#latest",
+      "downloads/",
     ]) {
       const cloneUrl = normalizePastedCloneUrl(`https://bitbucket.org/workspace/repo/${page}`);
       expect.soft(cloneUrl, page).toBe("https://bitbucket.org/workspace/repo");

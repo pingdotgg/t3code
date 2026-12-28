@@ -66,6 +66,10 @@ export function LabsScreen() {
   const noticeDismissed = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
   const groupTint = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
+  const foldBackgroundUpdates = useAtomValue(
+    preferencesAtom,
+    (prefs) => prefs.foldBackgroundUpdates,
+  );
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
     (entry) => entry.config.environment.capabilities.threadGroups,
@@ -99,6 +103,21 @@ export function LabsScreen() {
           onChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
         />
       </GroupedSection>
+      <GroupedSection
+        key="chat"
+        title={m(msg("Chat"))}
+        footer={m(
+          msg(
+            "Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.",
+          ),
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Fold background updates"))}
+          value={foldBackgroundUpdates}
+          onChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
+        />
+      </GroupedSection>
       {threadGroups.length === 0 ? null : (
         <GroupedSection
           key="groups"
@@ -128,7 +147,7 @@ export function LabsScreen() {
           title={m(msg`Beta: ${{ feature: m(msg("Fast worktree checkout")) }}`)}
           footer={m(
             msg(
-              "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+              "On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On a Mac, clones new worktrees from a cached checkout, which is deleted when you turn this off.",
             ),
           )}
         >

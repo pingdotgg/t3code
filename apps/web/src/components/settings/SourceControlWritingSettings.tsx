@@ -19,7 +19,7 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
-import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { separateModelSeed, useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useTextGenerationTargets } from "../../textGenerators";
@@ -44,7 +44,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { AdvancedSettings } from "./AdvancedSettings";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 
 const MODE_OPTIONS: Record<SourceControlWritingStyleMode, { label: string; description: string }> =
   {
@@ -69,6 +69,7 @@ const MODE_OPTIONS: Record<SourceControlWritingStyleMode, { label: string; descr
   };
 
 export function SourceControlWritingSettingsSection() {
+  const subsection = useSettingsSubsection();
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -214,7 +215,7 @@ export function SourceControlWritingSettingsSection() {
   );
 
   return (
-    <SettingsSection id="source-control-text-generation" title={gt`Commits & pull requests`}>
+    <SettingsSection {...subsection("source-control-text-generation")}>
       <SettingsRow
         serverScoped
         settingKeys={["sourceControlWritingStyle"]}
@@ -642,29 +643,29 @@ export function SourceControlWritingSettingsSection() {
                   checked={mixedWriterModel ? false : usesDedicatedModel}
                   disabled={(mixedWriterModel || !usesDedicatedModel) && !canEnableDedicatedModel}
                   onCheckedChange={(checked) => {
-                    if (checked) {
-                      const reason = writerModelDisabledReason(
-                        defaultModelSelection.instanceId,
-                        defaultModelSelection.model,
-                      );
-                      if (reason) {
-                        toastManager.add({
-                          type: "error",
-                          title: gt`Writer model not saved`,
-                          description: reason,
-                        });
-                        return;
-                      }
+                    if (!checked) {
+                      updateSettings({ sourceControlWriterModelSelection: null });
+                      return;
                     }
-                    updateSettings({
-                      sourceControlWriterModelSelection: checked
-                        ? createModelSelection(
-                            defaultModelSelection.instanceId,
-                            defaultModelSelection.model,
-                            defaultModelSelection.options,
-                          )
-                        : null,
+                    const seed = separateModelSeed({
+                      key: "sourceControlWriterModelSelection",
+                      targets,
+                      source: target,
+                      settings,
+                      providers: projectEffectiveTextGenerationProviders,
+                      entries: writerEntries,
+                      preferred: defaultModelSelection,
                     });
+                    const reason = writerModelDisabledReason(seed.instanceId, seed.model);
+                    if (reason) {
+                      toastManager.add({
+                        type: "error",
+                        title: gt`Writer model not saved`,
+                        description: reason,
+                      });
+                      return;
+                    }
+                    updateSettings({ sourceControlWriterModelSelection: seed });
                   }}
                   aria-label={gt`Use a separate source control writer model`}
                 />

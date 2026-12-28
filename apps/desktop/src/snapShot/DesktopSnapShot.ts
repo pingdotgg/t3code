@@ -294,7 +294,11 @@ export class DesktopSnapShotSetupError extends Schema.TaggedError<DesktopSnapSho
 
 function macCommandFailure(cause: unknown) {
   const failure = Predicate.isObject(cause) ? cause : {};
-  if ("killed" in failure && failure.killed === true) return { status: "timed-out" } as const;
+  if (
+    ("killed" in failure && failure.killed === true) ||
+    ("code" in failure && failure.code === "ABORT_ERR")
+  )
+    return { status: "timed-out" } as const;
   return "code" in failure && typeof failure.code === "number"
     ? ({ status: "exited", exitCode: failure.code } as const)
     : ({ status: "failed" } as const);
