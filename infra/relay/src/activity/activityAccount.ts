@@ -39,7 +39,7 @@ import type { PresenceVisitor } from "./PresenceStore.ts";
 import type { PublishBudget } from "./publishBudget.ts";
 import type { TokenHolder } from "./PushTokenOwnerStore.ts";
 import { observePublish, type PublishObservation } from "./shadowPublish.ts";
-import { claimDeviceTokens, tokenDigest } from "./tokenClaims.ts";
+import { claimDeviceTokens, releaseDroppedTokens, tokenDigest } from "./tokenClaims.ts";
 
 const CLOCK_TOLERANCE_MS = 60_000;
 const PRUNE_INTERVAL_MS = 60 * 60_000;
@@ -134,7 +134,10 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
     yield* wakeBy(yield* ActivityDeliveryStore.markDue(deviceId, now, { resend: true }));
   });
 
-  const releaseTokens = Effect.fnUntraced(function* (device: DeviceCopy) {
+  /** For a sender, which hears of every registration first and so knows its tokens are its own. */
+  const releaseTokens = Effect.fnUntraced(function* (
+    device: Pick<DeviceCopy, "device_id" | "platform" | "push_token" | "activity_push_token">,
+  ) {
     const releasedAt = yield* Clock.currentTimeMillis;
     for (const [kind, token] of [
       ["push", device.push_token],
@@ -158,9 +161,15 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
   const applyCopy = Effect.fn("relay.activity_account.apply_copy")(function* (copy: AccountCopy) {
     const before = yield* run(ActivityAccountStore.account);
     const linkedBefore = (yield* run(ActivityAccountStore.links)).map((link) => link.environmentId);
-    if (copy.mode === "deleted") {
-      yield* Effect.forEach(yield* run(ActivityAccountStore.devices), releaseTokens, {
-        discard: true,
+    const held = yield* run(ActivityAccountStore.devices);
+    if (copy.mode === "deleted" && before.mode !== "shadow") {
+      yield* Effect.forEach(held, releaseTokens, { discard: true });
+    } else if (copy.mode === "deleted" || (copy.state !== null && before.mode !== "active")) {
+      yield* releaseDroppedTokens({
+        userId,
+        before: held,
+        after: copy.state?.devices ?? [],
+        release: (digest, release) => host.tokenOwner(digest).release(release),
       });
     }
     const claimed = copy.state === null ? null : yield* claimCopied(copy.state);
@@ -332,7 +341,7 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
         (yield* host
           .tokenOwner(yield* tokenDigest(platform, "push", pushToken))
           .claim({ holder, registeredAt: now.epochMilliseconds }));
-      yield* inTransaction(
+      const replaced = yield* inTransaction(
         Effect.gen(function* () {
           const existing = (yield* ActivityAccountStore.devices).find(
             (device) => device.device_id === deviceId,
@@ -358,8 +367,13 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
             last_live_activity_delivery_at: null,
           });
           yield* refreshDevice(deviceId);
+          return existing;
         }),
       );
+      const hasNewToken = pushToken !== undefined && pushToken !== replaced?.push_token;
+      if (replaced !== undefined && claimed && hasNewToken) {
+        yield* releaseTokens({ ...replaced, activity_push_token: null });
+      }
       yield* presence.tellHosts();
       return true;
     }),
@@ -393,6 +407,9 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
             yield* refreshDevice(deviceId);
           }),
         );
+        if (device.activity_push_token !== activityPushToken) {
+          yield* releaseTokens({ ...device, push_token: null });
+        }
         return "registered";
       },
     ),

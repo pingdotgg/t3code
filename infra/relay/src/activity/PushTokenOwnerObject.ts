@@ -10,16 +10,18 @@ export interface TokenClaim {
   readonly registeredAt: number;
 }
 
+export interface TokenRelease {
+  readonly holder: PushTokenOwnerStore.TokenHolder;
+  readonly releasedAt: number;
+}
+
 /** Decides which account and device one push token belongs to. Named by the token's digest. */
 export class PushTokenOwnerObject extends Cloudflare.DurableObject<
   PushTokenOwnerObject,
   {
     /** False when the token has a later holder. */
     readonly claim: (claim: TokenClaim) => Effect.Effect<boolean, never, Alchemy.RuntimeContext>;
-    readonly release: (release: {
-      readonly holder: PushTokenOwnerStore.TokenHolder;
-      readonly releasedAt: number;
-    }) => Effect.Effect<void, never, Alchemy.RuntimeContext>;
+    readonly release: (release: TokenRelease) => Effect.Effect<void, never, Alchemy.RuntimeContext>;
     readonly isHeldBy: (
       holder: PushTokenOwnerStore.TokenHolder,
     ) => Effect.Effect<boolean, never, Alchemy.RuntimeContext>;
@@ -38,7 +40,7 @@ export const layer = PushTokenOwnerObject.make(
         claim: Effect.fn("relay.push_token_owner.claim")((claim: TokenClaim) =>
           run(PushTokenOwnerStore.claim(claim)),
         ),
-        release: Effect.fn("relay.push_token_owner.release")((release) =>
+        release: Effect.fn("relay.push_token_owner.release")((release: TokenRelease) =>
           run(PushTokenOwnerStore.release(release)),
         ),
         isHeldBy: Effect.fn("relay.push_token_owner.is_held_by")((holder) =>

@@ -6,6 +6,9 @@ export interface TokenHolder {
   readonly deviceId: string;
 }
 
+/** Holds a token that Postgres sends to, which needs no record of whose it is. */
+export const NO_OBJECT: TokenHolder = { userId: "", deviceId: "" };
+
 interface OwnerRow {
   readonly user_id: string | null;
   readonly device_id: string | null;
@@ -56,7 +59,7 @@ export const claim = Effect.fn("PushTokenOwnerStore.claim")(function* (input: {
   return true;
 });
 
-/** Leaves an empty record, so a copy from before the sign-out can't take the token back. */
+/** Leaves an empty record, so a copy from before the release can't take the token back. */
 export const release = Effect.fn("PushTokenOwnerStore.release")(function* (input: {
   readonly holder: TokenHolder;
   readonly releasedAt: number;

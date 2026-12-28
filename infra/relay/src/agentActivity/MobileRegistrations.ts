@@ -76,17 +76,11 @@ const make = Effect.gen(function* () {
    * Once accounts can move, a phone that signs in to an account on Postgres must also take its token
    * from the object that may still send to it. If that fails, so does the registration.
    */
-  const claimForPostgres = Effect.fnUntraced(function* (input: {
-    readonly userId: string;
-    readonly deviceId: string;
-    readonly token: ActivityObjects.DeviceToken;
-  }) {
+  const claimForPostgres = Effect.fnUntraced(function* (token: ActivityObjects.DeviceToken) {
     if (activityShadowPercent === 0) return;
-    yield* objects.claimToken({
-      token: input.token,
-      holder: { userId: input.userId, deviceId: input.deviceId },
-      registeredAt: (yield* DateTime.now).epochMilliseconds,
-    });
+    // Just before Postgres records the registration, so a copy of this account can claim it later.
+    const registeredAt = (yield* DateTime.now).epochMilliseconds - 1;
+    yield* objects.claimToken({ token, registeredAt });
   });
 
   const replay = (input: { readonly userId: string; readonly deviceId: string }) =>
@@ -115,11 +109,7 @@ const make = Effect.gen(function* () {
         return ok;
       }
       if (pushToken !== undefined) {
-        yield* claimForPostgres({
-          userId,
-          deviceId,
-          token: { platform, kind: "push", token: pushToken },
-        });
+        yield* claimForPostgres({ platform, kind: "push", token: pushToken });
       }
       const displaced = yield* devices.register({ userId, registration: payload });
       yield* shadow.devicesChanged([userId, ...displaced]);
@@ -139,11 +129,7 @@ const make = Effect.gen(function* () {
           return yield* new LiveActivities.LiveActivityDeviceNotRegisteredError({ deviceId });
         }
         if (answer === "registered") return ok;
-        yield* claimForPostgres({
-          userId,
-          deviceId,
-          token: { platform: "ios", kind: "activity", token: activityPushToken },
-        });
+        yield* claimForPostgres({ platform: "ios", kind: "activity", token: activityPushToken });
         yield* liveActivities.register({ userId, registration: payload });
         yield* shadow.devicesChanged([userId]);
         if (!moved) yield* replay({ userId, deviceId });

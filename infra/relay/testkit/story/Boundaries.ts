@@ -11,7 +11,7 @@ import {
   RELAY_MINT_RESPONSE_TYP,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { eq, isNull, sql } from "drizzle-orm";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -61,9 +61,15 @@ import * as Upstream from "../../src/hooks/upstream.ts";
 import * as CloudMintSigner from "../../src/auth/CloudMintSigner.ts";
 import { refreshDeliveryProof } from "../../src/hooks/deliveryProof.ts";
 import * as MobileTelemetry from "../../src/mobileTelemetry/MobileTelemetry.ts";
-import { relayActivityAccounts, relayEnvironmentLinks } from "../../src/persistence/schema.ts";
 import * as Presence from "../../src/http/presence.ts";
+import type { LinkCopy } from "../../src/activity/accountCopy.ts";
+import {
+  relayActivityAccounts,
+  relayEnvironmentCredentials,
+  relayEnvironmentLinks,
+} from "../../src/persistence/schema.ts";
 import * as RelayRuntime from "../../src/runtime.ts";
+import * as SharedCache from "../../src/SharedCache.ts";
 import * as PGliteRelayDb from "../PGliteRelayDb.ts";
 import { makeFakeActivityWorker } from "./ActivityWorker.ts";
 import * as Crypto from "./Crypto.ts";
@@ -893,6 +899,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
   options: RelayContextOptions = {},
 ) {
   EnvironmentCredentials.__resetCredentialCachesForTest();
+  HostRequests.__resetActiveAddressesForTest();
   ApnsProviderTokens.__resetApnsProviderTokenCacheForTest();
   FcmClient.__resetFcmAccessTokensForTest();
 
@@ -957,7 +964,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
 
   const apnsJobs: Array<unknown> = [];
   const fcmJobs: Array<unknown> = [];
-  const tunnelReleaseJobs: Array<unknown> = [];
+  const tunnelReleaseJobs: Array<{ readonly body: unknown; readonly attempts: number }> = [];
   const sentEmails: Array<AccountEmails.AccountEmailMessage> = [];
   let emailFailNext: Error | null = null;
   const sourceMaps = new Map<string, string>();
@@ -990,7 +997,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
       ManagedEndpointReleaseQueue.ManagedEndpointReleaseQueueSender.of({
         sendBatch: (jobs) =>
           Effect.sync(() => {
-            tunnelReleaseJobs.push(...jobs);
+            tunnelReleaseJobs.push(...jobs.map((body) => ({ body, attempts: 1 })));
           }),
       }),
     ),
@@ -1014,10 +1021,28 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     ),
   );
 
+  const sharedEntries = new Map<string, { readonly value: string; readonly expiresAt: number }>();
+  const layerSharedCache = Layer.succeed(SharedCache.SharedCache, {
+    get: Effect.fnUntraced(function* (key) {
+      const entry = sharedEntries.get(key);
+      return entry && entry.expiresAt > (yield* Clock.currentTimeMillis) ? entry.value : undefined;
+    }),
+    put: Effect.fnUntraced(function* (key, value, ttlSeconds) {
+      const expiresAt = (yield* Clock.currentTimeMillis) + ttlSeconds * 1_000;
+      sharedEntries.set(key, { value, expiresAt });
+    }),
+  });
+
   const layerRuntime = RelayRuntime.layerRelayRuntime.pipe(
     Layer.provideMerge(cloudflare.layer.pipe(Layer.provide(CloudflareApiPause.layer))),
     Layer.provideMerge(
-      Layer.mergeAll(hookInbox.layer, activity.layer, layerAccountEmails, layerQueues),
+      Layer.mergeAll(
+        hookInbox.layer,
+        activity.layer,
+        layerAccountEmails,
+        layerQueues,
+        layerSharedCache,
+      ),
     ),
     Layer.provideMerge(identity.layer),
     Layer.provideMerge(http.layer),
@@ -1113,7 +1138,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
         .set({ mode: "shadow", generation: sql`${relayActivityAccounts.generation} + 1` })
         .where(eq(relayActivityAccounts.mode, "off")),
     );
-    yield* run(PermissionFeed.deliverRound);
+    yield* run(PermissionFeed.deliverRound(new Set()));
   }, Effect.orDie);
 
   /**
@@ -1127,28 +1152,55 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
         ? [`${userId} decided differently: ${comparison.differences.join(", ")}`]
         : [],
     );
-    for (const userId of activity.accounts.names.keys()) {
+    const active = yield* Effect.promise(() =>
+      pglite.db.select().from(relayEnvironmentLinks).where(isNull(relayEnvironmentLinks.revokedAt)),
+    );
+    const credentials = yield* Effect.promise(() =>
+      pglite.db
+        .select()
+        .from(relayEnvironmentCredentials)
+        .where(isNull(relayEnvironmentCredentials.revokedAt)),
+    );
+    const describe = (links: ReadonlyArray<LinkCopy>) =>
+      links
+        .map((link) =>
+          [
+            link.environmentId,
+            link.environmentPublicKey,
+            link.notificationsEnabled,
+            link.liveActivitiesEnabled,
+            ...link.credentials.map(({ id, hash }) => `${id}:${hash}`).toSorted(),
+          ].join(" "),
+        )
+        .toSorted()
+        .join("; ");
+    // Also accounts without an object, or a first link that skipped the outbox would go unnoticed.
+    // A link without a credential was written by the story itself.
+    const hasCredential = new Set(credentials.map((row) => row.environmentId));
+    const userIds = new Set([
+      ...activity.accounts.names.keys(),
+      ...active.flatMap((link) => (hasCredential.has(link.environmentId) ? [link.userId] : [])),
+    ]);
+    for (const userId of userIds) {
       if (activity.unreachable.has(userId)) continue;
-      const copied = yield* activity.accounts.run(userId, ActivityAccountStore.links);
-      const active = yield* Effect.promise(() =>
-        pglite.db
-          .select()
-          .from(relayEnvironmentLinks)
-          .where(
-            and(eq(relayEnvironmentLinks.userId, userId), isNull(relayEnvironmentLinks.revokedAt)),
-          ),
+      const copied = describe(yield* activity.accounts.run(userId, ActivityAccountStore.links));
+      const expected = describe(
+        active
+          .filter((link) => link.userId === userId)
+          .map((link) => ({
+            ...link,
+            leftOtherAccountAt: null,
+            credentials: credentials
+              .filter(
+                ({ environmentId, environmentPublicKey }) =>
+                  environmentId === link.environmentId &&
+                  environmentPublicKey === link.environmentPublicKey,
+              )
+              .map((row) => ({ id: row.credentialId, hash: row.credentialHash })),
+          })),
       );
-      const describeLink = (link: (typeof copied)[number] | (typeof active)[number]) =>
-        [
-          link.environmentId,
-          link.environmentPublicKey,
-          link.notificationsEnabled,
-          link.liveActivitiesEnabled,
-        ].join(" ");
-      const copiedLinks = copied.map(describeLink).toSorted().join("; ");
-      const activeLinks = active.map(describeLink).toSorted().join("; ");
-      if (copiedLinks !== activeLinks) {
-        problems.push(`${userId} links are [${activeLinks}], its object has [${copiedLinks}]`);
+      if (copied !== expected) {
+        problems.push(`${userId} has [${expected}], its object has [${copied}]`);
       }
     }
     return problems;
@@ -1223,22 +1275,25 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     return { processed: batch.length, acked, retried };
   });
 
-  /** Runs queued tunnel releases through the real consumer; retried jobs go back on the queue. */
+  /** Runs queued tunnel releases through the real consumer; retried jobs go back until they run out. */
   const drainTunnelReleaseQueue = Effect.fn("RelayStory.drainTunnelReleaseQueue")(function* () {
     const batch = tunnelReleaseJobs.splice(0, tunnelReleaseJobs.length);
     let retried = 0;
     const nowDate = DateTime.toDateUtc(yield* DateTime.now);
-    const messages: Array<Cloudflare.Queues.Message<unknown>> = batch.map((body, idx) => ({
-      id: `tunnel-release-msg-${idx + 1}`,
-      timestamp: nowDate,
-      body,
-      attempts: 1,
-      ack: () => {},
-      retry: () => {
-        retried++;
-        tunnelReleaseJobs.push(body);
-      },
-    }));
+    const messages: Array<Cloudflare.Queues.Message<unknown>> = batch.map(
+      ({ body, attempts }, idx) => ({
+        id: `tunnel-release-msg-${idx + 1}`,
+        timestamp: nowDate,
+        body,
+        attempts,
+        ack: () => {},
+        retry: () => {
+          if (attempts > ManagedEndpointReleaseQueue.RELEASE_MAX_RETRIES) return;
+          retried++;
+          tunnelReleaseJobs.push({ body, attempts: attempts + 1 });
+        },
+      }),
+    );
     const result = yield* run(
       ManagedEndpointReleaseQueue.processBatch(Stream.fromIterable(messages)),
     );

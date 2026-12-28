@@ -212,7 +212,10 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
       call("host-requests-changed", userId, (account) => account.presence.hostRequestsChanged()),
     claimToken: Effect.fnUntraced(function* ({ token, ...claim }) {
       const digest = yield* tokenDigest(token.platform, token.kind, token.token);
-      return yield* tokenOwners.run(digest, PushTokenOwnerStore.claim(claim));
+      return yield* tokenOwners.run(
+        digest,
+        PushTokenOwnerStore.claim({ holder: PushTokenOwnerStore.NO_OBJECT, ...claim }),
+      );
     }),
   });
 

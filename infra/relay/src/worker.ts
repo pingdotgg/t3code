@@ -22,6 +22,7 @@ import * as ActivityShadow from "./activity/ActivityShadow.ts";
 import * as PermissionWatermarkObject from "./activity/PermissionWatermarkObject.ts";
 import * as PushTokenOwnerObject from "./activity/PushTokenOwnerObject.ts";
 import { encodePresenceVisitor, PRESENCE_VISITOR_HEADER } from "./activity/presenceVisitor.ts";
+import { NO_OBJECT } from "./activity/PushTokenOwnerStore.ts";
 import { tokenDigest } from "./activity/tokenClaims.ts";
 import { Activity } from "./activityWorker.ts";
 import * as AgentActivityPublisher from "./agentActivity/AgentActivityPublisher.ts";
@@ -61,6 +62,7 @@ import {
   RelayTunnelReleaseQueue,
 } from "./queues.ts";
 import * as RelayRuntime from "./runtime.ts";
+import * as SharedCache from "./SharedCache.ts";
 import { ManagedEndpointZone, RelayApiZone, RelayDeploymentConfig } from "./zone.ts";
 
 const ApnsDeliveryJobSigningSecret = Alchemy.makeRandom("ApnsDeliveryJobSigningSecret", {
@@ -376,7 +378,7 @@ export const layer = Api.make(
         const digest = yield* tokenDigest(platform, kind, token);
         return yield* pushTokenOwners
           .getByName(digest, nearRelay)
-          .claim({ holder: input.holder, registeredAt: input.registeredAt })
+          .claim({ holder: NO_OBJECT, registeredAt: input.registeredAt })
           .pipe(activityCall("claim-token"));
       }),
     });
@@ -457,6 +459,7 @@ export const layer = Api.make(
           layerApnsQueueSender,
           layerFcmQueueSender,
           layerTunnelReleaseQueueSender,
+          SharedCache.layerCloudflare(relayPublicOrigin),
         ),
       ),
       Layer.provideMerge(
@@ -604,7 +607,7 @@ export const layer = Api.make(
         // Each consumer deletes ~3 tunnels a second; three keep Cloudflare calls well under the
         // account limit while one sweep's 500 jobs drain in about a minute.
         maxConcurrency: 3,
-        maxRetries: 5,
+        maxRetries: ManagedEndpointReleaseQueue.RELEASE_MAX_RETRIES,
         maxWaitTime: "5 seconds",
         retryDelay: "60 seconds",
         deadLetterQueue: tunnelReleaseDeadLetterQueue,
