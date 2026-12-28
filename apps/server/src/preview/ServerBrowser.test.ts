@@ -695,6 +695,63 @@ it.effect("a user's desktop tab outlives a stalled setup that an agent stops wai
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("an implicit open never replaces the agent's own tab while it reconnects", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      yield* ServerBrowser.ServerBrowser;
+      yield* Effect.yieldNow;
+      const stalled = Promise.withResolvers<void>();
+      const answered = Promise.withResolvers<void>();
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          vi.useRealTimers();
+          answered.resolve();
+        }),
+      );
+      const open = (session: typeof scope) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope: session,
+          operation: "open",
+          input: { open: false },
+        });
+      const other = asSession("agent-b");
+
+      desktopRendersNext = true;
+      const tabId = PreviewTabId.make((yield* open(scope)).tabId!);
+      // Reading the tab makes it the one the broker remembers for the other agent.
+      yield* broker.invoke<unknown>({ scope: other, tabId, operation: "snapshot", input: {} });
+
+      yield* Effect.promise(() => desktopDetachReady.promise);
+      desktopSetup = () => {
+        stalled.resolve();
+        return answered.promise;
+      };
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const key = { threadId: scope.thread.threadId, tabId };
+      desktopDetaches.emit("detach", key);
+      yield* Effect.promise(() => desktopReleased.promise);
+      desktopDetaches.emit("attach", key);
+      yield* Effect.promise(() => stalled.promise);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(19_000));
+
+      expect(yield* open(scope).pipe(Effect.flip)).toMatchObject({
+        _tag: "PreviewAutomationTimeoutError",
+        timeoutMs: 15_000,
+      });
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      expect(sessions.map((session) => session.tabId)).toEqual([tabId]);
+      vi.useRealTimers();
+      expect((yield* open(other)).tabId).not.toBe(tabId);
+
+      answered.resolve();
+      yield* broker.invoke<unknown>({ scope, operation: "snapshot", input: {} });
+      expect((yield* open(scope)).tabId).toBe(tabId);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("navigate returns the committed page while its load event is still pending", () =>
   Effect.scoped(
     Effect.gen(function* () {

@@ -3120,19 +3120,20 @@ const make = Effect.gen(function* () {
         const found =
           reuse && request.tabId !== undefined
             ? await runPromise(
-                findTab(request.threadId, request.tabId, ensureTabUnlessStalled).pipe(
+                findTab(request.threadId, request.tabId, (snapshot) =>
+                  // Only a tab the agent named or owns gets reused, so do not wait for another.
+                  request.tabIdExplicit || snapshot.automationOwner === request.agentSessionId
+                    ? ensureTabUnlessStalled(snapshot)
+                    : Promise.reject(new ServerBrowserTabNotFoundError(snapshot)),
+                ).pipe(
                   Effect.catchTags({
                     ServerBrowserTabNotFoundError: () => Effect.void,
-                    ServerBrowserLaunchError: (error) => {
-                      const { cause } = error;
-                      if (
-                        !ServerBrowserPage.isServerBrowserOperationError(cause) ||
-                        cause.tag !== "PreviewAutomationTimeoutError"
-                      )
-                        return Effect.fail(error);
-                      // Nobody asked for this tab by name, so a new one serves as well.
-                      return request.tabIdExplicit ? Effect.fail(cause) : Effect.void;
-                    },
+                    ServerBrowserLaunchError: (error) =>
+                      Effect.fail(
+                        ServerBrowserPage.isServerBrowserOperationError(error.cause)
+                          ? error.cause
+                          : error,
+                      ),
                   }),
                 ),
               )
