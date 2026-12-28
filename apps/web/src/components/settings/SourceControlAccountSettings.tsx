@@ -26,7 +26,6 @@ import {
   emptyHostAccountGroup,
   newOverrideAccount,
   nextHostAccountChoices,
-  projectRepositoryOn,
   withSavedRuleHosts,
 } from "./SourceControlAccountSettings.logic";
 import { SettingsInset } from "./SettingsInset";
@@ -34,6 +33,8 @@ import { SettingsItem } from "./SettingsItem";
 import { SettingsNote } from "./SettingsNote";
 import { SettingsInertControl, SettingsRow, SettingsSection } from "./settingsLayout";
 import {
+  accountRuleLabels,
+  projectRepositoryOn,
   readHostCredentialSettings,
   sourceControlClients,
   type SourceControlDefinition,
@@ -336,12 +337,13 @@ export function SourceControlAccountSettings({
         const stalePin =
           choice?.account !== undefined && !group.selectable.includes(choice.account);
         const disabled = saving || !enabled || !writable;
-        const overrides = accountOverrides(choice);
+        const labels = accountRuleLabels(definition.kind, group.host, identities);
+        const overrides = accountOverrides(labels, choice);
         // Overrides only matter where there is more than one login; saved ones stay visible.
         const showOverrides =
           credentials.accountRules === true &&
           (group.selectable.length > 1 || overrides.length > 0);
-        const candidates = accountRuleCandidates(definition.kind, group.host, identities, choice);
+        const candidates = accountRuleCandidates(labels, choice);
         const notes = [
           ...(stalePin
             ? [
@@ -569,10 +571,10 @@ export function ProjectSourceControlAccountRow({
     return null;
   }
   const choice = settings.hosts[target.host];
-  const rule = choice?.repositories?.[target.repository];
+  const rule = choice?.repositories?.[target.repository.toLowerCase()];
   if (group.selectable.length < 2 && rule === undefined) return null;
   const stale = rule !== undefined && !group.selectable.includes(rule);
-  const owner = target.repository.split("/")[0]!;
+  const { owner, repository } = target;
   const save = async (account: string | null) => {
     setSaving(true);
     await updateSettings({
@@ -582,7 +584,7 @@ export function ProjectSourceControlAccountRow({
           sourceControlHosts: {
             [ruled.kind]: {
               hosts: nextHostAccountChoices(settings.hosts, target.host, {
-                repositories: nextAccountRules(choice?.repositories, target.repository, account),
+                repositories: nextAccountRules(choice?.repositories, repository, account),
               }),
             },
           },
@@ -624,7 +626,7 @@ export function ProjectSourceControlAccountRow({
         }
         revealed={revealed}
         disabled={saving || !writable || choice?.enabled === false}
-        ariaLabel={gt`${{ label }} account for ${{ repository: target.repository }}`}
+        ariaLabel={gt`${{ label }} account for ${{ repository }}`}
         onChange={(account) => void save(account)}
       />
     </div>
@@ -642,7 +644,7 @@ export function ProjectSourceControlAccountRow({
           ? gt`${{ variable: group.environmentVariable }} is set on the server, so it overrides this choice until it is unset.`
           : stale
             ? gt`The chosen login is no longer signed in, so the default account is used.`
-            : gt`Reads and writes pull requests in ${{ repository: target.repository }}. Default follows the ${{ owner }} owner.`
+            : gt`Reads and writes pull requests in ${{ repository }}. Default follows the ${{ owner }} owner.`
       }
       control={
         writable ? (

@@ -1,6 +1,7 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestDetailView, PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { cloneElement } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -654,6 +655,45 @@ it("comes back at the diff scroll position it left when remounted", async () => 
   await using screen = await render(tab(0), { container: pagedContainer() });
   await expect.element(screen.getByText(/\.ts$/).first()).toBeInTheDocument();
   await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
+});
+
+it("comes back at each commit's own scroll position when switching between loaded commits", async () => {
+  const { tab } = setup({ paged: true });
+  const surface = () => document.querySelector<HTMLElement>(".diff-render-surface")!;
+  const element = tab(0);
+  const at = (selectedCommitOid: string | null) =>
+    cloneElement(element, {
+      selectedCommitOid,
+      detail: {
+        ...element.props.detail,
+        commits: [
+          { oid: "abc1234", messageHeadline: "One commit", committedDate: "2026-09-01T00:00:00Z" },
+        ],
+      },
+    });
+  const scrollTo = async (scrollTop: number) => {
+    surface().scrollTop = scrollTop;
+    surface().dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => expect(surface().scrollTop).toBe(scrollTop));
+  };
+  await using screen = await render(at(null), { container: pagedContainer() });
+  await expect.element(screen.getByText("early-0.ts", { exact: true })).toBeVisible();
+  await scrollTo(600);
+
+  await screen.rerender(at("abc1234"));
+  await expect
+    .element(screen.getByRole("button", { name: "Diff scope: One commit" }))
+    .toBeVisible();
+  await scrollTo(300);
+
+  await screen.rerender(at(null));
+  await expect
+    .element(screen.getByRole("button", { name: "Diff scope: All commits" }))
+    .toBeVisible();
+  await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
+
+  await screen.rerender(at("abc1234"));
+  await vi.waitFor(() => expect(surface().scrollTop).toBe(300));
 });
 
 it("refreshes inline review pagination when comment count or cursor changes", async () => {

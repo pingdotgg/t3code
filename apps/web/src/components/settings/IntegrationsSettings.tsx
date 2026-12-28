@@ -127,7 +127,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { SettingsItem } from "./SettingsItem";
 import { FieldProblem } from "./SettingsItemRow";
 import { SettingsNote } from "./SettingsNote";
@@ -1709,6 +1709,7 @@ function RenameProfileDialog({
 }
 
 export function BrowserSettingsPanel() {
+  const subsection = useSettingsSubsection();
   const gt = useGT();
   const desktopOnly = !isElectron;
 
@@ -1725,13 +1726,13 @@ export function BrowserSettingsPanel() {
         </SettingsNote>
       ) : null}
       <BrowserProfilesSetting disabled={desktopOnly} />
-      <SettingsSection id="browser-new-tabs" title={gt`New tabs`}>
+      <SettingsSection {...subsection("browser-new-tabs")}>
         <BrowserViewportSetting disabled={desktopOnly} />
         <BrowserZoomSetting disabled={desktopOnly} />
         <BrowserAppearanceSetting disabled={desktopOnly} />
         <BrowserAutoShowFloatingPreviewSetting disabled={desktopOnly} />
       </SettingsSection>
-      <SettingsSection id="browser-recordings" title={gt`Recordings`}>
+      <SettingsSection {...subsection("browser-recordings")}>
         <BrowserRecordingFrameRateSetting disabled={desktopOnly} />
         <BrowserRecordingInputSettings disabled={desktopOnly} />
       </SettingsSection>

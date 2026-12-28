@@ -1,3 +1,4 @@
+import { useSettingsSubsection } from "./settingsSearch";
 import { useState, useRef } from "react";
 import { foldSearchText } from "@t3tools/shared/path";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -114,15 +115,12 @@ export function ProjectsSettings() {
 }
 
 function NewProjectsSection() {
+  const subsection = useSettingsSubsection();
   const gt = useGT();
   const { environment } = useSettingsScope();
   if (!environment) return null;
   return (
-    <SettingsSection
-      id="new-projects"
-      title={gt`New projects`}
-      headerAction={<SettingsEnvironmentPicker />}
-    >
+    <SettingsSection {...subsection("new-projects")} headerAction={<SettingsEnvironmentPicker />}>
       <NewProjectRows />
       <SettingsRow
         title={gt`Import projects and their threads`}

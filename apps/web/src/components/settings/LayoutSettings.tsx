@@ -9,7 +9,7 @@ import {
   type PageStyle,
 } from "../../workspaceLayoutPreference";
 import { SettingsSection } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 
 const ROW_WIDTHS = ["w-full", "w-4/5", "w-11/12", "w-3/5"];
 
@@ -118,12 +118,13 @@ function LayoutChoice<Value extends string>({
 
 /** Each drawing shows its own choice together with the other one as it is now. */
 export function LayoutSettings() {
+  const subsection = useSettingsSubsection();
   const gt = useGT();
   const setting = useSearchableSetting();
   const [pageStyle, setPageStyle] = usePageStyle();
   const [navigation, setNavigation] = useNavigationPosition();
   return (
-    <SettingsSection id="appearance-layout" title={gt`Layout`} variant="plain">
+    <SettingsSection {...subsection("appearance-layout")} variant="plain">
       <div className="grid w-full gap-4 @lg/settings-page:grid-cols-2">
         <LayoutChoice<PageStyle>
           {...setting("page-style")}

@@ -34,7 +34,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import {
   FontSmoothingRow,
@@ -81,6 +81,7 @@ function environmentIdentificationOptions(
 }
 
 export function AppearanceSettingsPanel() {
+  const subsection = useSettingsSubsection();
   const searchableSetting = useSearchableSetting();
   const {
     appearanceMode,
@@ -178,7 +179,7 @@ export function AppearanceSettingsPanel() {
 
       <TypographySection separate={separateFonts.enabled} />
 
-      <SettingsSection id="appearance-interface" title={gt`Interface`}>
+      <SettingsSection {...subsection("appearance-interface")}>
         <SettingsRow
           {...searchableSetting("setting-appearance-contrast")}
           description={gt`How strongly colors and borders stand out.`}
@@ -260,8 +261,7 @@ export function AppearanceSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection
-        id="appearance-advanced"
-        title={gt`Advanced`}
+        {...subsection("appearance-advanced")}
         collapsible
         summary={
           advancedChanged.length > 0

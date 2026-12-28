@@ -61,6 +61,7 @@ import { SettingsListIntro } from "./SettingsListIntro";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { SettingsNote } from "./SettingsNote";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
+import { useSettingsSubsection } from "./settingsSearch";
 import { SimlockDeviceHostEditor } from "./SimlockDeviceHostEditor";
 import {
   newSimlockDeviceHost,
@@ -189,6 +190,7 @@ export function DeviceSourcesSettings(props: {
   /** What goes above the list, on the same page. */
   readonly children: ReactNode;
 }) {
+  const subsection = useSettingsSubsection();
   const gt = useGT();
   const m = useMessages();
   const { scope, environments, connectedEnvironments, environment: primary } = useSettingsScope();
@@ -669,7 +671,7 @@ export function DeviceSourcesSettings(props: {
       }
     >
       {props.children}
-      <SettingsSection id="device-sources" title={gt`Device sources`}>
+      <SettingsSection {...subsection("device-sources")}>
         {projectScope ? (
           <SettingsNote className="my-3">
             <T>These apply to every project. Choose All projects above to change them.</T>

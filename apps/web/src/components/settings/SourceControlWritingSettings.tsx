@@ -43,7 +43,7 @@ import {
 } from "./settingsLayout";
 import { InstructionsRow } from "./InstructionsRow";
 import { SettingsScopePicker } from "./SettingsScopeSentence";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 
 const MODE_OPTIONS: Record<SourceControlWritingStyleMode, { label: string; description: string }> =
   {
@@ -123,6 +123,7 @@ function useWriterModel() {
 }
 
 export function SourceControlWritingSettingsSection() {
+  const subsection = useSettingsSubsection();
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -148,8 +149,7 @@ export function SourceControlWritingSettingsSection() {
 
   return (
     <SettingsSection
-      id="source-control-text-generation"
-      title={gt`Commits and pull requests`}
+      {...subsection("source-control-text-generation")}
       description={
         <T>
           The model that writes them is set in{" "}
@@ -438,6 +438,7 @@ export function SourceControlWriterModelRow() {
 
 /** Guides save per environment and project, so the section brings its own picker. */
 export function ReviewGuideSettings() {
+  const subsection = useSettingsSubsection();
   const setting = useSearchableSetting();
   const gt = useGT();
   const settings = useScopedSettings();
@@ -495,8 +496,7 @@ export function ReviewGuideSettings() {
 
   return (
     <SettingsSection
-      id="review-guides-section"
-      title={gt`Pull requests`}
+      {...subsection("review-guides-section")}
       headerAction={
         <SettingsScopePicker
           sharedByProjects={!settings.reviewGuidesEnabled && !mixedReviewGuidesEnabled}

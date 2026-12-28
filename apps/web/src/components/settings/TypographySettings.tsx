@@ -36,6 +36,7 @@ import {
   isAdvancedTypographyTarget,
   revealSettingsSearchTarget,
   useSearchableSetting,
+  useSettingsSubsection,
 } from "./settingsSearch";
 
 let fontDefaultFamilies: { readonly sans: string | null; readonly code: string | null } | undefined;
@@ -337,9 +338,9 @@ export function useSeparateFonts() {
 }
 
 export function TypographySection({ separate }: { readonly separate: boolean }) {
-  const gt = useGT();
+  const subsection = useSettingsSubsection();
   return (
-    <SettingsSection id="typography" title={gt`Typography`}>
+    <SettingsSection {...subsection("typography")}>
       {separate ? <FontSettingsGroup /> : <SimpleFontRows />}
     </SettingsSection>
   );

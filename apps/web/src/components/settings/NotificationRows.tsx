@@ -1,4 +1,5 @@
-import { T, useGT } from "gt-react";
+import { useSettingsSubsection } from "./settingsSearch";
+import { T } from "gt-react";
 
 import { isElectron } from "../../env";
 import { NotificationSettings } from "./NotificationSettings";
@@ -7,10 +8,10 @@ import { SettingsSection } from "./settingsLayout";
 import { useScopedSettings } from "./useScopedSettings";
 
 export function NotificationRows() {
-  const gt = useGT();
+  const subsection = useSettingsSubsection();
   const mode = useScopedSettings((settings) => settings.notificationMode);
   return (
-    <SettingsSection id="notifications" title={gt`Notifications`}>
+    <SettingsSection {...subsection("notifications")}>
       <NotificationSettings />
       {mode === "off" ? null : (
         <DeviceSwitchRow

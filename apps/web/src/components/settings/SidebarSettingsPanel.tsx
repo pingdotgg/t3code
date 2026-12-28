@@ -24,7 +24,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { EmbeddedEnvironmentScope } from "./SettingsScopeContext";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -40,6 +40,7 @@ const PROJECT_ORDER_OPTIONS = SidebarProjectSortOrder.literals.map((value) => ({
 }));
 
 export function SidebarSettingsPanel() {
+  const subsection = useSettingsSubsection();
   const gt = useGT();
   const setting = useSearchableSetting();
   const settings = useScopedSettings();
@@ -104,7 +105,7 @@ export function SidebarSettingsPanel() {
         />
         <GitHubActivitySettingsRows />
       </SettingsSection>
-      <SettingsSection id="sidebar-groups" title={gt`Folders & groups`}>
+      <SettingsSection {...subsection("sidebar-groups")}>
         <DeviceSwitchRow
           id="boring-sidebar"
           settingKey="boringSidebarEnabled"
