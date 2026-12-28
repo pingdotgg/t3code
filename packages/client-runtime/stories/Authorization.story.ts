@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Base64Url from "effect/encoding/Base64Url";
 
-import type { StoryStep } from "../testkit/story/Runner.ts";
+import type { HostRef, StoryStep } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth } = Story;
@@ -586,6 +587,21 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     },
   );
 
+  const storedToken = (box: HostRef) => {
+    let before: string | undefined;
+    return {
+      remember: Story.do(`remember the token stored for ${box.environmentId}`, (state) => {
+        before = state.storage.dpopTokens.get(box.environmentId)?.accessToken;
+        expect(before).toBeDefined();
+      }),
+      expectRenewed: Story.do(`a new token is stored for ${box.environmentId}`, (state) => {
+        const token = state.storage.dpopTokens.get(box.environmentId)?.accessToken;
+        expect(token).toBeDefined();
+        expect(token).not.toBe(before);
+      }),
+    };
+  };
+
   it.effect("hosts connected at the same moment renew minutes apart, without a reconnect", () => {
     const boxes = [1, 2, 3, 4].map((index) =>
       Story.Host.define(`env-renewal-spread-${index}`, {
@@ -594,6 +610,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         dpopEnabled: true,
       }),
     );
+    const stored = boxes.map(storedToken);
     const connects: Array<number> = [];
     return Story.make({
       name: "relay-dpop-renewal-spread",
@@ -606,6 +623,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Story.Client.awaitConnected(box, { minGeneration: 1 }),
       ]),
       ...boxes.map((box) => Auth.rememberCounts(box)),
+      ...stored.map((token) => token.remember),
       Story.advance("50 minutes"),
       ...boxes.map((box) => Auth.expectCounts(box, { tokenExchangesDelta: 0 })),
       // The last moment is still a minute before the hour is over.
@@ -616,6 +634,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         }),
       ]),
       ...boxes.map((box) => Auth.expectCounts(box, { tokenExchangesDelta: 1, socketsDelta: 0 })),
+      ...stored.map((token) => token.expectRenewed),
       Story.do("no minute has them all", () => {
         const perMinute = connects.map((count, index) => count - (connects[index - 1] ?? 4));
         expect(Math.max(...perMinute)).toBeLessThan(boxes.length);
@@ -623,69 +642,182 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     );
   });
 
+  const renewalBox = Story.Host.define("env-renewal", {
+    label: "Renewal Box",
+    httpBaseUrl: "https://renewal.example.test",
+    dpopEnabled: true,
+  });
+  /** Seconds before the token's expiry at which each renewal try reached the relay. */
+  const recordTries = (box: HostRef) => {
+    let expiresAt = 0;
+    return {
+      start: Story.do("record renewal tries from here", (state) => {
+        expiresAt = state.storage.dpopTokens.get(box.environmentId)!.expiresAtEpochMs;
+        state.relay.connectCalls.length = 0;
+      }),
+      expect: (verify: (secondsBeforeExpiry: ReadonlyArray<number>) => void) =>
+        Story.do("verify when renewals were tried", (state) =>
+          verify(
+            state.relay.connectCalls
+              .filter((call) => call.environmentId === box.environmentId)
+              .map((call) => Math.round((expiresAt - call.atMillis) / 1_000)),
+          ),
+        ),
+    };
+  };
+  const connectedRenewalBox = (name: string, accessToken?: string) => [
+    Story.Relay.linkHost(renewalBox),
+    ...(accessToken === undefined
+      ? []
+      : [
+          Auth.authorize(renewalBox, { mode: "dpop" }),
+          Auth.setRelayDpop(renewalBox, { accessToken, expiresInMs: 3_600_000 }),
+        ]),
+    Story.Client.registerRelay(renewalBox),
+    Story.Client.awaitConnected(renewalBox, { minGeneration: 1 }),
+    Auth.saveRelayToken(renewalBox, name),
+    Auth.rememberCounts(renewalBox),
+  ];
+  // Requests share one relay token, and queue for it, only when the account is readable.
+  const clerkToken = ['{"alg":"RS256"}', '{"sub":"account-1"}', "signature"]
+    .map((part) => Base64Url.encode(part))
+    .join(".");
+  const renewalStory = (name: string) =>
+    Story.make({
+      name,
+      initialCloudAccount: { accountId: "account-1", clerkToken },
+      hosts: [renewalBox],
+    });
+
   it.effect(
-    "a token's renewal does not move, leaves it in use, and is retried until it works",
+    "a relay that keeps failing costs one early try, and the last minute is as before",
     () => {
-      const early = Story.Host.define("env-renewal-early", {
-        label: "Connected all along",
-        httpBaseUrl: "https://early.example.test",
-        dpopEnabled: true,
-      });
-      const late = Story.Host.define("env-renewal-late", {
-        label: "Reconnected later",
-        httpBaseUrl: "https://late.example.test",
-        dpopEnabled: true,
-      });
-      const both = [early, late];
-      const tries: Array<ReadonlyArray<number>> = [];
-      return Story.make({
-        name: "relay-dpop-renewal-moment",
-        initialCloudAccount: { accountId: "account-1" },
-        hosts: both,
-      })(
-        ...both.flatMap((box) => [
-          Story.Relay.linkHost(box),
-          Auth.authorize(box, { mode: "dpop" }),
-          Auth.setRelayDpop(box, { accessToken: "same-token", expiresInMs: 3_600_000 }),
-          Auth.saveRelayToken(box, "current"),
-          Auth.setRelay(box, { connectFault: { kind: "silent" } }),
-        ]),
-        Auth.startProactiveRenewal(early, { mode: "relay" }),
-        Story.advance("30 minutes"),
-        Auth.startProactiveRenewal(late, { mode: "relay" }),
-        Story.advance("20 minutes"),
-        // Up to a minute before the token expires, requests go out with it at once, even while a
-        // renewal is waiting for the relay.
-        ...Array.from({ length: 53 }).flatMap(() => [
-          Story.advance("10 seconds"),
-          Auth.authorize(early, { mode: "dpop-http", expectSameTokenAs: "current" }),
-          Story.do("record the tries so far", (state) => {
-            tries.push(
-              both.map(
-                (box) =>
-                  state.relay.connectCalls.filter(
-                    (call) => call.environmentId === box.environmentId,
-                  ).length - 1,
-              ),
-            );
-          }),
-        ]),
-        Story.do("verify when they tried", () => {
-          const first = both.map((_, box) => tries.findIndex((counts) => counts[box]! > 0));
-          expect(first[0]).toBeGreaterThanOrEqual(0);
-          expect(first[1]).toBe(first[0]);
-          // Retries are paced over the time left, not every few seconds for minutes.
-          expect(tries.at(-1)![0]).toBeGreaterThan(1);
-          expect(tries.at(-1)![0]).toBeLessThan(12);
+      const tries = recordTries(renewalBox);
+      return renewalStory("early-renewal-503")(
+        ...connectedRenewalBox("current"),
+        tries.start,
+        Auth.setRelay(renewalBox, { connectFault: { kind: "unavailable", status: 503 } }),
+        Story.advance("3535 seconds"),
+        ...Array.from({ length: 12 }, () => Story.advance("5 seconds")),
+        tries.expect(([early, ...lastMinute]) => {
+          expect(early).toBeGreaterThan(60);
+          expect(early).toBeLessThanOrEqual(600);
+          expect(lastMinute).toEqual([60, 55, 50, 45, 40, 35, 30, 25, 20, 15, 10, 5]);
         }),
-        ...both.map((box) => Auth.setRelay(box, { connectFault: null })),
-        ...both.map((box) => Auth.rememberCounts(box)),
-        Story.advance("30 seconds"),
-        // Not checked with a request: this close to expiry, a request renews the token by itself.
-        ...both.map((box) => Auth.expectCounts(box, { tokenExchangesDelta: 1 })),
       );
     },
   );
+
+  it.effect("an early try that hangs does not hold up the last minute or a late recovery", () => {
+    const tries = recordTries(renewalBox);
+    const stored = storedToken(renewalBox);
+    return renewalStory("early-renewal-hangs")(
+      // This token's moment comes a few seconds before its last minute.
+      ...connectedRenewalBox("current", "late-moment-93"),
+      stored.remember,
+      tries.start,
+      Auth.setRelay(renewalBox, { connectFault: { kind: "silent" } }),
+      Story.advance("3584 seconds"),
+      Auth.setRelay(renewalBox, { connectFault: { kind: "delay", delay: "9 seconds" } }),
+      Story.advance("11 seconds"),
+      tries.expect(([early, ...lastMinute]) => {
+        expect(early).toBeGreaterThan(60);
+        expect(early).toBeLessThan(70);
+        expect(lastMinute).toEqual([60, 45, 30, 15]);
+      }),
+      stored.expectRenewed,
+      Auth.expectCounts(renewalBox, { tokenExchangesDelta: 1, socketsDelta: 0 }),
+    );
+  });
+
+  it.effect("the last minute does not queue behind an early try stuck on the relay's token", () => {
+    const tries = recordTries(renewalBox);
+    const setHangs = (hangs: boolean) =>
+      Story.do(`relay token exchange hangs: ${hangs}`, (state) => {
+        state.relay.tokenExchangeHangs = hangs;
+      });
+    return renewalStory("early-renewal-holds-relay-token")(
+      ...connectedRenewalBox("current", "late-moment-93"),
+      tries.start,
+      setHangs(true),
+      Story.advance("3536 seconds"),
+      // The early try is on its way. Only requests sent from here on get an answer.
+      setHangs(false),
+      Story.advance("6 seconds"),
+      tries.expect((seconds) => expect(seconds).toEqual([60])),
+      Auth.expectCounts(renewalBox, { tokenExchangesDelta: 1, socketsDelta: 0 }),
+    );
+  });
+
+  it.effect.each([
+    {
+      by: "relay",
+      refuse: Auth.setRelay(renewalBox, { connectFault: { kind: "not_authorized" } }),
+      allow: Auth.setRelay(renewalBox, { connectFault: null }),
+    },
+    {
+      by: "host",
+      refuse: Auth.setHostFault(renewalBox, { tokenExchange: { status: 401 } }),
+      allow: Auth.setHostFault(renewalBox, { tokenExchange: null }),
+    },
+  ])(
+    "an early try the $by refuses changes nothing until the last minute",
+    ({ by, refuse, allow }) => {
+      const tries = recordTries(renewalBox);
+      return renewalStory(`early-renewal-refused-by-${by}`)(
+        ...connectedRenewalBox("current"),
+        tries.start,
+        refuse,
+        Story.advance("3530 seconds"),
+        tries.expect((seconds) => expect(seconds).toHaveLength(1)),
+        // The refused login still works, without asking anyone for a new one.
+        Auth.authorize(renewalBox, { mode: "dpop-http", expectSameTokenAs: "current" }),
+        Story.Client.expectConnected(renewalBox, { generation: 1 }),
+        allow,
+        Story.advance("20 seconds"),
+        tries.expect((seconds) => expect(seconds.slice(1)).toEqual([60])),
+        Auth.authorize(renewalBox, { mode: "dpop-http", expectDifferentTokenFrom: "current" }),
+        Story.Client.expectConnected(renewalBox, { generation: 1 }),
+        Auth.expectCounts(renewalBox, { socketsDelta: 0 }),
+      );
+    },
+  );
+
+  it.effect("a connection that keeps dropping tries early once, at the same moment", () => {
+    const tries = recordTries(renewalBox);
+    let moment = 0;
+    const reconnect = (generation: number) => [
+      Story.Host.dropSockets(renewalBox),
+      Story.Client.awaitPhase(renewalBox, "backoff"),
+      Story.advance("2 seconds"),
+      Story.Client.awaitConnected(renewalBox, { minGeneration: generation }),
+    ];
+    return renewalStory("early-renewal-flapping")(
+      ...connectedRenewalBox("current", "same-token"),
+      tries.start,
+      Auth.setRelay(renewalBox, { connectFault: { kind: "unavailable", status: 503 } }),
+      Story.advance("3530 seconds"),
+      tries.expect((seconds) => {
+        expect(seconds).toHaveLength(1);
+        moment = seconds[0]!;
+      }),
+
+      // The same token once more, on a connection that drops every minute.
+      Auth.setRelayDpop(renewalBox, { accessToken: "same-token", expiresInMs: 3_600_000 }),
+      ...reconnect(2),
+      tries.start,
+      Story.advance("48 minutes"),
+      ...Array.from({ length: 10 }).flatMap((_, index) => [
+        ...reconnect(index + 3),
+        Story.advance("58 seconds"),
+      ]),
+      tries.expect((seconds) => {
+        expect(seconds).toHaveLength(1);
+        // The story clock runs on while a request settles, so a try is recorded seconds late.
+        expect(Math.abs(seconds[0]! - moment)).toBeLessThan(5);
+      }),
+    );
+  });
 
   it.effect(
     "runs proactive direct DPoP renewal and keeps retrying past expiry until host recovers",

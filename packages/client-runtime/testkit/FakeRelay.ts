@@ -87,6 +87,7 @@ export interface LinkedRelayEnvironment {
     | null
     | { readonly kind: "tunnel_not_enabled"; readonly traceId?: string }
     | { readonly kind: "unavailable"; readonly status?: number }
+    | { readonly kind: "not_authorized" }
     | { readonly kind: "silent" }
     | { readonly kind: "delay"; readonly delay: Duration.Input }
     | { readonly kind: "gate"; readonly gate: Deferred.Deferred<void> };
@@ -96,8 +97,14 @@ export interface FakeRelay {
   readonly relayUrl: string;
   readonly origin: string;
   readonly environments: Map<EnvironmentId, LinkedRelayEnvironment>;
+  /** Leaves `/v1/client/dpop-token` unanswered. */
+  tokenExchangeHangs: boolean;
   readonly bootstrapCredentials: Array<string>;
-  readonly connectCalls: Array<{ readonly environmentId: EnvironmentId; readonly count: number }>;
+  readonly connectCalls: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly count: number;
+    readonly atMillis: number;
+  }>;
   readonly listCalls: Array<{ readonly atMillis: number }>;
   readonly statusCalls: Array<{ readonly environmentId: EnvironmentId }>;
   /** Link a `FakeHost` into this relay (defaulting to its primary or specified endpoint). */
@@ -167,7 +174,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
   const scope = yield* Effect.scope;
   const origin = new URL(relayUrl).origin;
   const environments = new Map<EnvironmentId, LinkedRelayEnvironment>();
-  const connectCalls: Array<{ readonly environmentId: EnvironmentId; readonly count: number }> = [];
+  const connectCalls: FakeRelay["connectCalls"][number][] = [];
   const listCalls: Array<{ readonly atMillis: number }> = [];
   const statusCalls: Array<{ readonly environmentId: EnvironmentId }> = [];
   let tokenSeq = 0;
@@ -201,6 +208,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
       const now = yield* Clock.currentTimeMillis;
 
       if (url.pathname === "/v1/client/dpop-token") {
+        if (relay.tokenExchangeHangs) return yield* Effect.never;
         let requestedScope = "environment:connect";
         const bodyText = readFetchBody(init.body);
         if (bodyText !== null) {
@@ -221,7 +229,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
           access_token: `relay-dpop-access-${++tokenSeq}`,
           issued_token_type: RelayAccessTokenType,
           token_type: "DPoP",
-          expires_in: 3_600,
+          expires_in: 1_800,
           scope: requestedScope,
         });
       }
@@ -271,7 +279,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
       const connectMatch = /^\/v1\/environments\/([^/]+)\/connect$/u.exec(url.pathname);
       if (connectMatch?.[1] !== undefined) {
         const environmentId = EnvironmentId.make(decodeURIComponent(connectMatch[1]));
-        connectCalls.push({ environmentId, count: connectCalls.length + 1 });
+        connectCalls.push({ environmentId, count: connectCalls.length + 1, atMillis: now });
         const env = environments.get(environmentId);
         if (env === undefined) {
           return Response.json(
@@ -302,6 +310,16 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
                 traceId: fault.traceId ?? "trace-tunnel-not-enabled",
               },
               { status: 403 },
+            );
+          } else if (fault.kind === "not_authorized") {
+            return Response.json(
+              {
+                _tag: "RelayAuthInvalidError",
+                code: "auth_invalid",
+                reason: "not_authorized",
+                traceId: "trace-relay-not-authorized",
+              },
+              { status: 401 },
             );
           } else if (fault.kind === "unavailable") {
             return Response.json(
@@ -334,6 +352,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
     relayUrl,
     origin,
     environments,
+    tokenExchangeHangs: false,
     connectCalls,
     bootstrapCredentials,
     listCalls,

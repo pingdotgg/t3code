@@ -142,8 +142,8 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
 const CACHED_ENDPOINT_SOCKET_TIMEOUT_MS = 3_000;
 const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
 // Clients that reconnect together, such as after an outage, hold tokens that expire together. Each
-// T3 Connect token renews up to this long before its refresh skew, so that the renewals do not
-// reach the relay together too. A directly paired token renews at its own host instead.
+// T3 Connect token is first renewed up to this long before its refresh skew, so that the renewals
+// do not reach the relay together too. A directly paired token renews at its own host instead.
 const DPOP_RENEWAL_SPREAD_MS = 9 * 60_000;
 const CLOUD_SESSION_LOAD_GRACE_NANOS = 30_000_000_000n;
 const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
@@ -160,8 +160,11 @@ interface IssuedDpopToken {
 const renewalHeadStartMs = (accessToken: string) =>
   (Hash.string(accessToken) >>> 0) % DPOP_RENEWAL_SPREAD_MS;
 
-const pendingTokenKey = (environmentId: EnvironmentId, directHttpBaseUrl: string | undefined) =>
-  JSON.stringify([environmentId, directHttpBaseUrl ?? null]);
+const pendingTokenKey = (
+  environmentId: EnvironmentId,
+  directHttpBaseUrl: string | undefined,
+  earlyRenewalOf: string | undefined,
+) => JSON.stringify([environmentId, directHttpBaseUrl ?? null, earlyRenewalOf ?? null]);
 
 function mapDpopSocketError(
   error: RemoteEnvironmentAuthError | ConnectionAttemptError,
@@ -503,8 +506,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
 
   const getDpopToken = Effect.fn("clientRuntime.connection.remote.getDpopToken")(function* (
     input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpopHttp"]>[0] & {
-      /** Asks for a newer token than this one, which stays in use until there is one. */
-      readonly renewsAccessToken?: string;
+      /**
+       * Asks for a newer token than this one, which stays in use until there is one. Other callers
+       * never wait on the request this sends, so interrupting it cancels that request too.
+       */
+      readonly earlyRenewalOf?: string;
     },
   ) {
     const session = yield* cloudSession.identity;
@@ -537,7 +543,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           token.dpopThumbprint === thumbprint &&
           token.expiresAtEpochMs > now + DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS &&
           token.accessToken !== input.rejectedAccessToken &&
-          token.accessToken !== input.renewsAccessToken &&
+          token.accessToken !== input.earlyRenewalOf &&
           (owner?.accessToken !== token.accessToken || owner.identity === identity),
       );
     });
@@ -558,7 +564,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         if (input.rejectedAccessToken !== undefined) {
           yield* removeRejectedToken(input.expectedEnvironmentId, input.rejectedAccessToken);
         }
-        const key = pendingTokenKey(input.expectedEnvironmentId, input.directHttpBaseUrl);
+        const key = pendingTokenKey(
+          input.expectedEnvironmentId,
+          input.directHttpBaseUrl,
+          input.earlyRenewalOf,
+        );
         const pending = pendingTokens.get(key);
         if (pending?.identity === identity && pending.thumbprint === thumbprint) {
           return { issued: pending.issued, fromCache: false };
@@ -627,7 +637,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           // One caller's timeout must not cancel renewal for other HTTP requests.
           Effect.forkIn(serviceScope),
         );
-        const issued = Fiber.join(fiber);
+        const issued =
+          input.earlyRenewalOf === undefined
+            ? Fiber.join(fiber)
+            : Fiber.join(fiber).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)));
         pendingTokens.set(key, { id, identity, thumbprint, issued });
         return { issued, fromCache: false };
       }),
@@ -868,6 +881,27 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     return socket.success;
   });
 
+  /**
+   * One try at the token's own moment. It never fails and never repeats: without a new token it
+   * waits, and the caller goes on as if there had been no early try. A connection that opens after
+   * the moment gets none, or one that keeps dropping would add a try each time.
+   */
+  const renewEarly = (
+    input: Parameters<RemoteEnvironmentAuthorization["Service"]["renewDpopBeforeExpiry"]>[0],
+    accessToken: string,
+    untilSkewMs: number,
+  ) => {
+    const untilMomentMs = untilSkewMs - renewalHeadStartMs(accessToken);
+    if (untilMomentMs <= 0) return Effect.never;
+    return getDpopToken({ ...input, earlyRenewalOf: accessToken }).pipe(
+      Effect.map(({ token }) => token),
+      Effect.withSpan("environment.authorization.renewSocketEarly"),
+      withRelayClientTracing,
+      Effect.catchCause(() => Effect.never),
+      Effect.delay(untilMomentMs),
+    );
+  };
+
   return RemoteEnvironmentAuthorization.of({
     authorizeBearer,
     // Untraced: it runs on every route and host check.
@@ -907,32 +941,34 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       // Past expiry the server has closed a T3 Connect socket. A direct socket stays open for
       // its session's whole renewal window, so it keeps retrying until a blocked credential.
       while (direct !== undefined || now < expiresAtEpochMs) {
-        const untilSkew = expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS - now;
-        const untilRenewal =
-          direct === undefined ? untilSkew - renewalHeadStartMs(accessToken) : untilSkew;
+        // getDpopToken reuses a cached token until it is within the skew of expiry.
         // The floor spaces out retries and keeps a wall-clock jump from spinning.
         const floor = now < expiresAtEpochMs ? 5_000 : DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS;
-        // Past its moment, each try waits half the time left until the skew. Waiting for the skew
-        // itself would gather everyone whose renewal failed at the same instant again.
-        yield* Effect.sleep(Math.max(floor, untilRenewal > 0 ? untilRenewal : untilSkew / 2));
-        const renewal: Effect.Effect<
-          Pick<DpopConnectionCredential, "accessToken" | "expiresAtEpochMs">,
-          ConnectionAttemptError
-        > = direct === undefined
-          ? getDpopToken({ ...input, renewsAccessToken: accessToken }).pipe(
-              Effect.map(({ token }) => token),
-            )
-          : directDpopToken(direct);
-        const renewed = yield* renewal.pipe(
+        const untilSkew = expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS - now;
+        const early = yield* (
+          direct === undefined ? renewEarly(input, accessToken, untilSkew) : Effect.never
+        ).pipe(Effect.timeoutOption(Math.max(floor, untilSkew)));
+        if (Option.isSome(early)) {
+          ({ accessToken, expiresAtEpochMs } = early.value);
+          now = yield* Clock.currentTimeMillis;
+          continue;
+        }
+        const renewed = yield* (
+          direct === undefined
+            ? getDpopToken(input).pipe(
+                Effect.map(({ token }) => {
+                  accessToken = token.accessToken;
+                  return token.expiresAtEpochMs;
+                }),
+              )
+            : directDpopToken(direct).pipe(Effect.map((credential) => credential.expiresAtEpochMs))
+        ).pipe(
           Effect.withSpan("environment.authorization.renewSocket"),
           withRelayClientTracing,
           // A relay blip retries until expiry; a blocked credential ends the loop.
-          Effect.catchTags({
-            ConnectionTransientError: () => Effect.succeed({ accessToken, expiresAtEpochMs }),
-          }),
+          Effect.catchTags({ ConnectionTransientError: () => Effect.succeed(expiresAtEpochMs) }),
         );
-        accessToken = renewed.accessToken;
-        expiresAtEpochMs = Math.max(expiresAtEpochMs, renewed.expiresAtEpochMs);
+        expiresAtEpochMs = Math.max(expiresAtEpochMs, renewed);
         now = yield* Clock.currentTimeMillis;
       }
     }),
