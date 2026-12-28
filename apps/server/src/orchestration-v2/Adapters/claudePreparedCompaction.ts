@@ -549,6 +549,17 @@ const entriesLoadedThroughCut = (
   const throughCut = loadedChain.slice(0, end + 1);
   const boundaryIndex = throughCut.findLastIndex(isCompactBoundary);
   const boundary = boundaryIndex < 0 ? undefined : throughCut[boundaryIndex];
+  const metadata = field(boundary, "compactMetadata");
+  const preservedMessages =
+    field(metadata, "preservedMessages") ?? field(metadata, "preserved_messages");
+  const preservedIds = field(preservedMessages, "allUuids") ?? field(preservedMessages, "uuids");
+  if (
+    (field(metadata, "preservedSegment") !== undefined ||
+      field(metadata, "preserved_segment") !== undefined) &&
+    !Array.isArray(preservedIds)
+  ) {
+    return null;
+  }
   const preserved = preservedUuids(entries, boundary);
   if (preserved.unknown) return null;
   const retained = preserved.uuids;

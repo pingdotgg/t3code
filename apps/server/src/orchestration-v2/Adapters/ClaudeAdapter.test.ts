@@ -4261,9 +4261,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     ];
     assert.isFalse(
       claudeCompactionCutIsThinkingOnly(
-        readClaudeTranscriptText(
-          rewoundBranchEntries.map((entry) => encodeJsonString(entry)).join("\n"),
-        ).entries,
+        readClaudeTranscriptText(rewoundBranchEntries.join("\n")).entries,
         "active-answer",
       ),
       "a thinking-only reply on a rewound branch is not loaded",
