@@ -6,8 +6,15 @@
 // Inference is not owner truth: generated contracts are candidates with
 // compatibility "unknown" until the repository owner confirms consumers.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export const SRP_GENERATED_BY = "srp-engine";
 export const PROVISIONAL_AUTHORITY = "srp.example.org";
@@ -86,6 +93,8 @@ export interface ApplyResult {
   readonly written: readonly string[];
   readonly unchanged: readonly string[];
   readonly conflicts: readonly string[];
+  /** Engine-generated files no longer in the proposal. Reported, never deleted. */
+  readonly stale: readonly string[];
 }
 
 export interface PreflightWarning {
@@ -121,15 +130,35 @@ const stableJson = (value: unknown): string => `${JSON.stringify(value, null, 2)
 const readJson = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
 
 const listFiles = (dir: string, suffix: string): string[] => {
-  if (!existsSync(dir)) return [];
+  if (!existsSync(dir) || lstatSync(dir).isSymbolicLink()) return [];
   return readdirSync(dir)
     .filter((name) => name.endsWith(suffix))
     .sort()
-    .map((name) => join(dir, name));
+    .map((name) => join(dir, name))
+    .filter((path) => !lstatSync(path).isSymbolicLink());
 };
 
-const SECRET_PATTERN =
-  /(api[_-]?key|client[_-]?secret|password|private[_-]?key|access[_-]?token)\s*[:=]\s*["'][^"'\s]{8,}["']/i;
+const assertDirectory = (root: string): string => {
+  const resolved = resolve(root);
+  if (!existsSync(resolved) || !lstatSync(resolved).isDirectory()) {
+    throw new Error(`repository root is not an existing directory: ${root}`);
+  }
+  return resolved;
+};
+
+const SECRET_ASSIGNMENT =
+  /(?:^|[\s{,])["']?(api[_-]?key|client[_-]?secret|password|passwd|private[_-]?key|access[_-]?token|auth[_-]?token)["']?\s*[:=]\s*(?:"([^"\n]{8,})"|'([^'\n]{8,})'|([^\s,}\]]{8,}))/gim;
+const SECRET_PLACEHOLDER =
+  /^(unknown|example|redacted|placeholder|change[-_]?me|your[-_]|<|\$\{|vault:|env:|ref:|reference[:/]|x{4,}|\*{4,})/i;
+
+/** Clear-text secret value in text, or undefined. References/placeholders pass. */
+export const findClearTextSecret = (text: string): string | undefined => {
+  for (const match of text.matchAll(SECRET_ASSIGNMENT)) {
+    const value = match[2] ?? match[3] ?? match[4] ?? "";
+    if (value && !SECRET_PLACEHOLDER.test(value)) return match[1];
+  }
+  return undefined;
+};
 
 // Minimal YAML subset parser: nested maps, scalar lists, quoted scalars,
 // folded blocks (>-). Enough for SRP manifests/agent-contracts; anything
@@ -143,6 +172,13 @@ export const parseYamlSubset = (text: string): Record<string, unknown> => {
 
   const scalar = (raw: string): unknown => {
     const value = raw.trim();
+    if (value.startsWith("[") && value.endsWith("]")) {
+      const inner = value.slice(1, -1).trim();
+      return inner === "" ? [] : inner.split(",").map((part) => scalar(part));
+    }
+    if (value.startsWith("{") || value.startsWith("&") || value.startsWith("*")) {
+      throw new Error(`unsupported YAML value: ${value}`);
+    }
     if (value === "null" || value === "~") return null;
     if (value === "true") return true;
     if (value === "false") return false;
@@ -166,7 +202,11 @@ export const parseYamlSubset = (text: string): Record<string, unknown> => {
       while (index < lines.length) {
         const line = lines[index];
         if (line === undefined || indentOf(line) !== indent || !line.trimStart().startsWith("- ")) break;
-        items.push(scalar(line.trimStart().slice(2)));
+        const item = line.trimStart().slice(2).trim();
+        if (/^[^"'][^:]*:\s/.test(item)) {
+          throw new Error(`unsupported YAML list of maps: ${item}`);
+        }
+        items.push(scalar(item));
         index += 1;
       }
       return items;
@@ -177,12 +217,14 @@ export const parseYamlSubset = (text: string): Record<string, unknown> => {
       if (line === undefined || indentOf(line) !== indent) break;
       const match = /^([^:]+):(?:\s+(.*))?$/.exec(line.trim());
       if (!match) throw new Error(`unsupported YAML line: ${line.trim()}`);
-      const key = (match[1] ?? "").trim();
+      const key = (match[1] ?? "").trim().replace(/^["']|["']$/g, "");
+      if (key in map) throw new Error(`duplicate YAML key: ${key}`);
       const rest = match[2];
       index += 1;
       if (rest === undefined || rest === "") {
         const next = lines[index];
-        map[key] = next === undefined ? null : parseBlock(indentOf(next));
+        map[key] =
+          next === undefined || indentOf(next) <= indent ? null : parseBlock(indentOf(next));
       } else if (rest === ">-" || rest === ">" || rest === "|-" || rest === "|") {
         const parts: string[] = [];
         while (index < lines.length) {
@@ -343,17 +385,33 @@ export const validateSrp = (root: string): ValidationResult => {
   const walk = (dir: string): void => {
     for (const name of readdirSync(dir).sort()) {
       const path = join(dir, name);
-      if (statSync(path).isDirectory()) walk(path);
+      const stat = lstatSync(path);
+      if (stat.isSymbolicLink()) {
+        warnings.push(`${relative(root, path)}: symlink inside .srp/ is not followed or checked`);
+      } else if (stat.isDirectory()) walk(path);
       else {
         filesChecked += 1;
-        const text = readFileSync(path, "utf8");
-        if (SECRET_PATTERN.test(text)) {
-          errors.push(`${relative(root, path)}: possible clear-text secret; secrets only by reference`);
+        if (!/\.(json|ya?ml|md|txt)$/i.test(name)) continue;
+        if (stat.size > 1_000_000) {
+          warnings.push(`${relative(root, path)}: over 1 MB, secret scan skipped`);
+          continue;
+        }
+        const secretKey = findClearTextSecret(readFileSync(path, "utf8"));
+        if (secretKey) {
+          errors.push(
+            `${relative(root, path)}: possible clear-text secret (${secretKey}); secrets only by reference`,
+          );
         }
       }
     }
   };
   walk(srpDir);
+  if (!existsSync(join(srpDir, "agent-contract.yaml"))) {
+    warnings.push(".srp/agent-contract.yaml is missing; agent limits are undeclared");
+  }
+  if (!existsSync(join(srpDir, "discovery.json"))) {
+    warnings.push(".srp/discovery.json is missing; discovery terms are undeclared");
+  }
 
   if (!read.repositoryId) errors.push(".srp/manifest.yaml: repository.id is missing");
   else if (!URN_PATTERN.test(read.repositoryId)) {
@@ -375,7 +433,23 @@ export const validateSrp = (root: string): ValidationResult => {
       errors.push(`${String(identity["__file"])}: identity reused: ${id}`);
     } else knownIds.add(id);
   }
+  const contractIdsSeen = new Set<string>();
   for (const contract of read.contracts) {
+    if (contractIdsSeen.has(contract.identity)) {
+      errors.push(`${contract.file}: contract identity reused: ${contract.identity}`);
+    }
+    contractIdsSeen.add(contract.identity);
+    if (!["compatible", "incompatible", "unknown"].includes(contract.compatibility)) {
+      errors.push(
+        `${contract.file}: compatibility must be compatible, incompatible or unknown, got ${contract.compatibility}`,
+      );
+    }
+    if (!contract.provider) {
+      warnings.push(`${contract.file}: no provider declared; ownership is undeclared`);
+    }
+    if (new Set(contract.consumers).size !== contract.consumers.length) {
+      warnings.push(`${contract.file}: duplicate consumers declared`);
+    }
     if (!URN_PATTERN.test(contract.identity)) {
       errors.push(`${contract.file}: contract identity is not a canonical SRP urn`);
     }
@@ -395,7 +469,14 @@ export const validateSrp = (root: string): ValidationResult => {
     }
   }
   const contractIds = new Set(read.contracts.map((c) => c.identity));
+  const changeIds = new Set<string>();
   for (const change of read.changes) {
+    const changeId = change["identity"];
+    if (typeof changeId !== "string" || !URN_PATTERN.test(changeId)) {
+      errors.push(`${String(change["__file"])}: system change identity is not a canonical SRP urn`);
+    } else if (changeIds.has(changeId) || knownIds.has(changeId)) {
+      errors.push(`${String(change["__file"])}: identity reused: ${changeId}`);
+    } else changeIds.add(changeId);
     for (const affected of asStringArray(change["affects"])) {
       if (!contractIds.has(affected)) {
         errors.push(`${String(change["__file"])}: affects reference does not resolve: ${affected}`);
@@ -423,7 +504,8 @@ const readPackageJson = (dir: string): Record<string, unknown> | undefined => {
   }
 };
 
-export const collectEvidence = (root: string): Evidence => {
+export const collectEvidence = (inputRoot: string): Evidence => {
+  const root = assertDirectory(inputRoot);
   const facts: EvidenceFact[] = [];
   const rootPackage = readPackageJson(root);
   const rootName =
@@ -438,12 +520,23 @@ export const collectEvidence = (root: string): Evidence => {
     if (!existsSync(groupDir)) continue;
     for (const name of readdirSync(groupDir).sort()) {
       const dir = join(groupDir, name);
-      if (!statSync(dir).isDirectory()) continue;
+      const stat = lstatSync(dir);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) continue;
+      if (existsSync(join(dir, "package.json")) && !readPackageJson(dir)) {
+        facts.push({
+          kind: "invalid-package-json",
+          value: `${group}/${name}/package.json is not valid JSON; component skipped`,
+          source: `${group}/${name}/package.json`,
+        });
+        continue;
+      }
       const pkg = readPackageJson(dir);
       if (!pkg) continue;
       const deps = {
         ...(isRecord(pkg["dependencies"]) ? pkg["dependencies"] : {}),
         ...(isRecord(pkg["devDependencies"]) ? pkg["devDependencies"] : {}),
+        ...(isRecord(pkg["peerDependencies"]) ? pkg["peerDependencies"] : {}),
+        ...(isRecord(pkg["optionalDependencies"]) ? pkg["optionalDependencies"] : {}),
       };
       components.push({
         name,
@@ -490,6 +583,14 @@ export const collectEvidence = (root: string): Evidence => {
   for (const name of ["build", "test", "lint", "check", "dev", "start"]) {
     const script = scripts[name];
     if (typeof script === "string") {
+      if (findClearTextSecret(script)) {
+        facts.push({
+          kind: "command-redacted",
+          value: `${name}: script contains a possible clear-text secret and was not copied`,
+          source: "package.json",
+        });
+        continue;
+      }
       commands[name] = script;
       facts.push({ kind: "command", value: `${name}: ${script}`, source: "package.json" });
     }
@@ -505,13 +606,31 @@ export interface GenerateOptions {
   readonly repositoryName?: string;
 }
 
+const AUTHORITY_PATTERN = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/;
+
 export const generateProposal = (root: string, options: GenerateOptions = {}): Proposal => {
   const evidence = collectEvidence(root);
   const authority = options.authority ?? PROVISIONAL_AUTHORITY;
+  if (!AUTHORITY_PATTERN.test(authority)) {
+    throw new Error(
+      `invalid SRP authority "${authority}": use a lowercase domain-like authority, e.g. example.org`,
+    );
+  }
   const repoSlug = slug(options.repositoryName ?? evidence.rootName);
   const repositoryId = `urn:srp:${authority}:repository:${repoSlug}`;
+  // Slug collisions (apps/server vs packages/server) must never reuse an
+  // identity or overwrite a file: colliding components get path-qualified
+  // local names, deterministically.
+  const slugCounts = new Map<string, number>();
+  for (const component of evidence.components) {
+    slugCounts.set(slug(component.name), (slugCounts.get(slug(component.name)) ?? 0) + 1);
+  }
+  const localName = (component: ComponentEvidence): string =>
+    (slugCounts.get(slug(component.name)) ?? 0) > 1
+      ? slug(component.path)
+      : slug(component.name);
   const componentId = (component: ComponentEvidence): string =>
-    `urn:srp:${authority}:component:${repoSlug}/${slug(component.name)}`;
+    `urn:srp:${authority}:component:${repoSlug}/${localName(component)}`;
 
   const files: Record<string, string> = {};
   const unknowns: SrpUnknown[] = [];
@@ -537,10 +656,10 @@ export const generateProposal = (root: string, options: GenerateOptions = {}): P
     "  evidence: true",
     "  governance: true",
     "commands:",
-    `  build: ${build ? `"${build.replaceAll('"', "'")}"` : '"unknown"'}`,
+    `  build: ${build ? JSON.stringify(build) : '"unknown"'}`,
     "  run: null",
-    `  test: ${test ? `"${test.replaceAll('"', "'")}"` : '"unknown"'}`,
-    `  lint: ${lint ? `"${lint.replaceAll('"', "'")}"` : "null"}`,
+    `  test: ${test ? JSON.stringify(test) : '"unknown"'}`,
+    `  lint: ${lint ? JSON.stringify(lint) : "null"}`,
     "paths:",
     '  identity: ".srp/identity"',
     '  knowledge: ".srp/knowledge"',
@@ -556,7 +675,7 @@ export const generateProposal = (root: string, options: GenerateOptions = {}): P
   ].join("\n");
 
   for (const component of evidence.components) {
-    files[`.srp/identity/${slug(component.name)}.json`] = stableJson({
+    files[`.srp/identity/${localName(component)}.json`] = stableJson({
       identity: componentId(component),
       name: component.packageName ?? component.name,
       description: `Component at ${component.path}, inferred from ${component.source}.`,
@@ -568,9 +687,29 @@ export const generateProposal = (root: string, options: GenerateOptions = {}): P
   // Contract candidates: components other components depend on, plus any
   // component literally named *contracts*. Consumers come from declared
   // workspace dependencies — evidence, not a guess about external users.
+  const packageNameCounts = new Map<string, number>();
+  for (const component of evidence.components) {
+    if (component.packageName) {
+      packageNameCounts.set(
+        component.packageName,
+        (packageNameCounts.get(component.packageName) ?? 0) + 1,
+      );
+    }
+  }
+  for (const [packageName, count] of [...packageNameCounts].sort()) {
+    if (count > 1) {
+      unknowns.push({
+        id: `duplicate-package-name-${slug(packageName)}`,
+        question: `${count} components declare package name ${packageName}; which one do dependents mean?`,
+        owner: "repository owner",
+        resolutionCondition: "Owner renames or removes the duplicate package declaration.",
+        source: "package.json",
+      });
+    }
+  }
   const byPackageName = new Map(
     evidence.components
-      .filter((c) => c.packageName)
+      .filter((c) => c.packageName && packageNameCounts.get(c.packageName) === 1)
       .map((c) => [c.packageName as string, c] as const),
   );
   const consumersOf = new Map<string, string[]>();
@@ -588,7 +727,7 @@ export const generateProposal = (root: string, options: GenerateOptions = {}): P
     const consumers = [...new Set(consumersOf.get(component.path) ?? [])].sort();
     const isContractBoundary = /contracts?$/.test(component.name) || consumers.length > 0;
     if (!isContractBoundary) continue;
-    const contractSlug = slug(component.name);
+    const contractSlug = localName(component);
     files[`.srp/contracts/${contractSlug}.json`] = stableJson({
       identity: `urn:srp:${authority}:contract:${repoSlug}/${contractSlug}`,
       provider: componentId(component),
@@ -734,7 +873,13 @@ export const generateProposal = (root: string, options: GenerateOptions = {}): P
     generated_by: SRP_GENERATED_BY,
   });
 
-  return { repositoryId, authority, files, unknowns, evidence };
+  const sortedFiles = Object.fromEntries(
+    Object.entries(files).sort(([a], [b]) => a.localeCompare(b)),
+  );
+  const dedupedUnknowns = [...new Map(unknowns.map((u) => [u.id, u] as const)).values()].sort(
+    (a, b) => a.id.localeCompare(b.id),
+  );
+  return { repositoryId, authority, files: sortedFiles, unknowns: dedupedUnknowns, evidence };
 };
 
 // --------------------------------------------------------------------- apply
@@ -744,23 +889,89 @@ export interface ApplyOptions {
   readonly approved: boolean;
 }
 
-export const applyProposal = (root: string, proposal: Proposal, options: ApplyOptions): ApplyResult => {
+const GENERATED_MARKER = /("generated_by"\s*:\s*"srp-engine"|# Generated by srp-engine)/;
+const PROPOSAL_PATH = /^\.srp\/[A-Za-z0-9._/-]+$/;
+
+const hasSymlinkParent = (root: string, relativePath: string): boolean => {
+  let current = root;
+  for (const segment of relativePath.split("/").slice(0, -1)) {
+    current = join(current, segment);
+    if (existsSync(current) && lstatSync(current).isSymbolicLink()) return true;
+  }
+  return false;
+};
+
+const listStaleGenerated = (root: string, proposal: Proposal): string[] => {
+  const stale: string[] = [];
+  const walk = (dir: string): void => {
+    if (!existsSync(dir) || lstatSync(dir).isSymbolicLink()) return;
+    for (const name of readdirSync(dir).sort()) {
+      const path = join(dir, name);
+      const stat = lstatSync(path);
+      if (stat.isSymbolicLink()) continue;
+      if (stat.isDirectory()) walk(path);
+      else {
+        const rel = relative(root, path).split(sep).join("/");
+        if (!(rel in proposal.files) && GENERATED_MARKER.test(readFileSync(path, "utf8"))) {
+          stale.push(rel);
+        }
+      }
+    }
+  };
+  walk(join(root, ".srp"));
+  return stale.sort();
+};
+
+export const applyProposal = (
+  inputRoot: string,
+  proposal: Proposal,
+  options: ApplyOptions,
+): ApplyResult => {
   if (!options.approved) {
     throw new Error("srp_apply requires explicit human approval; proposal was not written");
+  }
+  const root = assertDirectory(inputRoot);
+  // Validate every path before writing anything: a proposal is data, and
+  // data must never write outside <root>/.srp/.
+  for (const [relativePath, content] of Object.entries(proposal.files)) {
+    if (
+      isAbsolute(relativePath) ||
+      relativePath.includes("\\") ||
+      relativePath.split("/").includes("..") ||
+      !PROPOSAL_PATH.test(relativePath)
+    ) {
+      throw new Error(`refusing to write outside .srp/: ${relativePath}`);
+    }
+    if (typeof content !== "string") {
+      throw new Error(`proposal file is not text: ${relativePath}`);
+    }
+    const target = resolve(root, relativePath);
+    if (!target.startsWith(`${resolve(root, ".srp")}${sep}`)) {
+      throw new Error(`refusing to write outside .srp/: ${relativePath}`);
+    }
   }
   const written: string[] = [];
   const unchanged: string[] = [];
   const conflicts: string[] = [];
   for (const [relativePath, content] of Object.entries(proposal.files).sort()) {
     const target = join(root, relativePath);
+    if (hasSymlinkParent(root, relativePath)) {
+      conflicts.push(relativePath);
+      continue;
+    }
     if (existsSync(target)) {
+      if (lstatSync(target).isSymbolicLink()) {
+        conflicts.push(relativePath);
+        continue;
+      }
       const existing = readFileSync(target, "utf8");
       if (existing === content) {
         unchanged.push(relativePath);
         continue;
       }
       // Preserve human edits: only engine-generated files may be updated.
-      if (!existing.includes(SRP_GENERATED_BY)) {
+      // A passing mention of the engine is not the generated marker.
+      if (!GENERATED_MARKER.test(existing)) {
         conflicts.push(relativePath);
         continue;
       }
@@ -769,15 +980,47 @@ export const applyProposal = (root: string, proposal: Proposal, options: ApplyOp
     writeFileSync(target, content);
     written.push(relativePath);
   }
-  return { written, unchanged, conflicts };
+  return { written, unchanged, conflicts, stale: listStaleGenerated(root, proposal) };
 };
 
 // ----------------------------------------------------------------- preflight
 
-const isHypothetical = (change: Record<string, unknown>): boolean =>
-  /hipot|hypothetical/i.test(
-    `${String(change["title"] ?? "")} ${String(change["description"] ?? "")}`,
+const isHypothetical = (change: Record<string, unknown>): boolean => {
+  // Local id only: the provisional authority srp.example.org must not
+  // make every change look like an example.
+  const localId = String(change["identity"] ?? "").split(":").at(-1) ?? "";
+  return /hipot|hypothetical|example|exemplo/i.test(
+    `${localId} ${String(change["title"] ?? "")} ${String(change["description"] ?? "")}`,
   );
+};
+
+// A pending/draft/hypothetical System Change declares intent, not cover:
+// only an approved (or legacy unmarked) change silences the warning.
+const changeCovers = (change: Record<string, unknown>): boolean => {
+  if (isHypothetical(change)) return false;
+  const state = `${String(change["approval"] ?? "")} ${String(change["status"] ?? "")}`.toLowerCase();
+  return !/(pending|draft|proposed|rejected|awaiting)/.test(state);
+};
+
+const normalizeChangedPath = (changedPath: string): string | undefined => {
+  const slashed = changedPath.replaceAll("\\", "/");
+  if (slashed.startsWith("/") || /^[a-z]:\//i.test(slashed)) return undefined;
+  const segments: string[] = [];
+  for (const segment of slashed.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      if (segments.length === 0) return undefined;
+      segments.pop();
+    } else segments.push(segment);
+  }
+  return segments.join("/");
+};
+
+const pathUnderPrefix = (path: string, prefix: string): boolean => {
+  const clean = normalizeChangedPath(prefix);
+  if (!clean) return false;
+  return path === clean || path.startsWith(`${clean}/`);
+};
 
 export const preflight = (root: string, changedPaths: readonly string[]): PreflightResult => {
   const read = readSrp(root);
@@ -787,17 +1030,21 @@ export const preflight = (root: string, changedPaths: readonly string[]): Prefli
   const touched = new Set<string>();
   const warnings: PreflightWarning[] = [];
   const coveredBy = new Set<string>();
-  for (const changedPath of changedPaths) {
-    const normalized = changedPath.replace(/^\.\//, "");
+  const normalizedPaths = [
+    ...new Set(
+      changedPaths
+        .map(normalizeChangedPath)
+        .filter((path): path is string => path !== undefined && path !== ""),
+    ),
+  ].sort();
+  for (const normalized of normalizedPaths) {
     for (const contract of read.contracts) {
-      const hit = contract.paths.some(
-        (prefix) => normalized === prefix.replace(/\/$/, "") || normalized.startsWith(prefix),
-      );
+      const hit = contract.paths.some((prefix) => pathUnderPrefix(normalized, prefix));
       if (!hit) continue;
       touched.add(contract.identity);
       const covering = read.changes.filter(
         (change) =>
-          asStringArray(change["affects"]).includes(contract.identity) && !isHypothetical(change),
+          asStringArray(change["affects"]).includes(contract.identity) && changeCovers(change),
       );
       if (covering.length > 0) {
         for (const change of covering) {
@@ -821,9 +1068,9 @@ export const preflight = (root: string, changedPaths: readonly string[]): Prefli
 };
 
 // ------------------------------------------------------- operation surface
-// The four operations the internal MCP tools wrap (srp_generate,
-// srp_apply, srp_preflight, srp_validate). Keeping them transport-free
-// lets the server service, MCP toolkit and CLI share one implementation.
+// The four operations the native server integration wraps (generate,
+// apply, preflight, validate). Keeping them transport-free lets the
+// server service and the demo CLI share one implementation.
 
 export const srpGenerate = generateProposal;
 export const srpApply = applyProposal;

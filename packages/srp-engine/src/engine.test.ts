@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,7 +7,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyProposal,
+  findClearTextSecret,
   generateProposal,
+  parseYamlSubset,
   preflight,
   readSrp,
   validateSrp,
@@ -125,5 +127,106 @@ describe("srp-engine", () => {
     const validation = validateSrp(forkRoot);
     expect(validation.errors).toEqual([]);
     expect(validation.ok).toBe(true);
+  });
+
+  it("refuses proposal paths outside .srp/ and never follows symlinks on apply", () => {
+    const root = fixtureRepo();
+    const proposal = generateProposal(root);
+    const evil = { ...proposal, files: { "../escape.json": "{}", ...proposal.files } };
+    expect(() => applyProposal(root, evil, { approved: true })).toThrow();
+    expect(existsSync(join(root, "..", "escape.json"))).toBe(false);
+    const outside = mkdtempSync(join(tmpdir(), "srp-outside-"));
+    symlinkSync(outside, join(root, ".srp"));
+    const result = applyProposal(root, proposal, { approved: true });
+    expect(result.written).toEqual([]);
+    expect(result.conflicts.length).toBeGreaterThan(0);
+  });
+
+  it("detects clear-text secrets in JSON and YAML, ignores references", () => {
+    expect(findClearTextSecret('{"password": "hunter2hunter2"}')).toBe("password");
+    expect(findClearTextSecret("api_key: abcdefgh1234")).toBe("api_key");
+    expect(findClearTextSecret('password: "vault:prod/db"')).toBe(undefined);
+    expect(findClearTextSecret('api_key: "example-key-here"')).toBe(undefined);
+    const root = fixtureRepo();
+    applyProposal(root, generateProposal(root), { approved: true });
+    writeFileSync(join(root, ".srp", "knowledge", "leak.json"), '{"access_token": "tok_123456789"}\n');
+    expect(validateSrp(root).ok).toBe(false);
+  });
+
+  it("yaml subset: inline lists parse, duplicate keys and nested maps error", () => {
+    expect(parseYamlSubset("a: [1, two]\nb:\n  c: true\n")).toEqual({ a: [1, "two"], b: { c: true } });
+    expect(parseYamlSubset("empty:\nother: 1\n")).toEqual({ empty: null, other: 1 });
+    expect(() => parseYamlSubset("a: 1\na: 2\n")).toThrow();
+    expect(() => parseYamlSubset("items:\n  - name: x\n")).toThrow();
+  });
+
+  it("slug collisions get distinct identities and files", () => {
+    const root = fixtureRepo();
+    mkdirSync(join(root, "packages", "server"), { recursive: true });
+    writeFileSync(
+      join(root, "packages", "server", "package.json"),
+      JSON.stringify({ name: "@fixture/server-pkg" }),
+    );
+    const proposal = generateProposal(root);
+    const identities = Object.keys(proposal.files).filter((f) => f.includes("/identity/"));
+    expect(identities).toContain(".srp/identity/apps-server.json");
+    expect(identities).toContain(".srp/identity/packages-server.json");
+    const ids = identities.map(
+      (f) => (JSON.parse(proposal.files[f] ?? "{}") as { identity: string }).identity,
+    );
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("rejects invalid authority and missing repository root", () => {
+    const root = fixtureRepo();
+    expect(() => generateProposal(root, { authority: "Example Org" })).toThrow();
+    expect(() => generateProposal(join(root, "does-not-exist"))).toThrow();
+  });
+
+  it("preflight: prefix boundary, traversal and pending change do not cover", () => {
+    const root = fixtureRepo();
+    applyProposal(root, generateProposal(root), { approved: true });
+    expect(preflight(root, ["packages/contracts2/src/index.ts"]).warnings).toEqual([]);
+    expect(preflight(root, ["packages/contracts/../../etc/passwd"]).warnings).toEqual([]);
+    expect(
+      preflight(root, ["./packages/contracts/src/index.ts", "packages/contracts/src/index.ts"])
+        .warnings.length,
+    ).toBe(1);
+    mkdirSync(join(root, ".srp", "changes"), { recursive: true });
+    const touched = preflight(root, ["packages/contracts/src/index.ts"]).touchedContracts;
+    writeFileSync(
+      join(root, ".srp", "changes", "pending.json"),
+      JSON.stringify({
+        identity: "urn:srp:srp.example.org:system-change:fixture-monorepo/pending",
+        title: "Pending change",
+        approval: "pending-human-approval",
+        affects: touched,
+      }),
+    );
+    expect(preflight(root, ["packages/contracts/src/index.ts"]).warnings.length).toBe(1);
+  });
+
+  it("human file merely mentioning srp-engine is preserved; stale generated reported", () => {
+    const root = fixtureRepo();
+    applyProposal(root, generateProposal(root), { approved: true });
+    const identityPath = join(root, ".srp", "identity", "server.json");
+    writeFileSync(identityPath, '{"note":"hand-written, mentions srp-engine in prose"}\n');
+    writeFileSync(
+      join(root, ".srp", "knowledge", "old.json"),
+      '{"generated_by": "srp-engine", "id": "old"}\n',
+    );
+    const result = applyProposal(root, generateProposal(root), { approved: true });
+    expect(result.conflicts).toContain(".srp/identity/server.json");
+    expect(result.stale).toContain(".srp/knowledge/old.json");
+    expect(existsSync(join(root, ".srp", "knowledge", "old.json"))).toBe(true);
+  });
+
+  it("generation is deterministic", () => {
+    const root = fixtureRepo();
+    const a = generateProposal(root);
+    const b = generateProposal(root);
+    expect(a.files).toEqual(b.files);
+    expect(Object.keys(a.files)).toEqual([...Object.keys(a.files)].sort());
+    expect(a.unknowns).toEqual(b.unknowns);
   });
 });
