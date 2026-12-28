@@ -63,16 +63,6 @@ import { LoadBalancingSettings } from "./LoadBalancingSettings";
 import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
 import { Input } from "../ui/input";
 import {
-  Dialog,
-  DialogClose,
-  DialogFooter,
-  DialogDescription,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
-import {
   AlertDialog,
   AlertDialogClose,
   AlertDialogDescription,
@@ -697,7 +687,7 @@ function ConnectionsSettingsContent({
     const confirmed = await requestConfirmDialog(
       gt`Remove ${{ environment: environment.label }} from this device?
 This forgets its pairing, credentials, and cached threads here. Switch it off instead to keep it saved.`,
-      { variant: "destructive" },
+      { variant: "destructive", confirmLabel: gt`Remove` },
     );
     if (confirmed === true) await removeSavedBackend(environment);
   };
@@ -953,12 +943,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 handleSelectWslMode(value);
               }}
             >
-              <SelectTrigger
-                size="sm"
-                className="w-full sm:w-56"
-                aria-label={gt`WSL backend`}
-                disabled={isUpdatingWslBackend}
-              >
+              <SelectTrigger size="sm" aria-label={gt`WSL backend`} disabled={isUpdatingWslBackend}>
                 <SelectValue>{selectLabel}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -1355,7 +1340,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               <AlertDialogFooter>
                 <AlertDialogClose
                   disabled={isUpdatingDesktopServerExposure}
-                  render={<Button variant="outline" disabled={isUpdatingDesktopServerExposure} />}
+                  render={<Button variant="soft" disabled={isUpdatingDesktopServerExposure} />}
                 >
                   <span className="[text-box:trim-both_cap_alphabetic]">
                     <T>Cancel</T>
@@ -1389,7 +1374,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               if (!open) setPendingWslChange(null);
             }}
           >
-            <AlertDialogPopup>
+            <AlertDialogPopup className="max-w-lg">
               <AlertDialogHeader>
                 <AlertDialogTitle>
                   {pendingWslChange?.kind === "disable"
@@ -1421,14 +1406,14 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               <AlertDialogFooter>
                 <AlertDialogClose
                   disabled={isUpdatingWslBackend}
-                  render={<Button variant="outline" disabled={isUpdatingWslBackend} />}
+                  render={<Button variant="soft" disabled={isUpdatingWslBackend} />}
                 >
                   <T>Cancel</T>
                 </AlertDialogClose>
                 {pendingWslChange?.kind === "enable" ? (
                   <>
                     <Button
-                      variant="outline"
+                      variant="soft"
                       onClick={() => handleConfirmEnableWsl("wsl-only")}
                       disabled={isUpdatingWslBackend || !canManageLocalBackend}
                     >
@@ -1461,7 +1446,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                     variant={
                       pendingWslChange?.kind === "disable" ||
                       (pendingWslChange?.kind === "wsl-only" && pendingWslChange.nextValue)
-                        ? "destructive"
+                        ? "destructive-soft"
                         : "default"
                     }
                     onClick={handleConfirmWslChange}
@@ -1509,12 +1494,12 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               <AlertDialogFooter>
                 <AlertDialogClose
                   disabled={isUpdatingTailscaleServe}
-                  render={<Button variant="outline" disabled={isUpdatingTailscaleServe} />}
+                  render={<Button variant="soft" disabled={isUpdatingTailscaleServe} />}
                 >
                   <T>Cancel</T>
                 </AlertDialogClose>
                 <Button
-                  variant="destructive"
+                  variant="destructive-soft"
                   onClick={() => void handleConfirmTailscaleServeDisable()}
                   disabled={isUpdatingTailscaleServe || !canManageLocalBackend}
                 >
@@ -1530,55 +1515,57 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               </AlertDialogFooter>
             </AlertDialogPopup>
           </AlertDialog>
-          <Dialog
+          <AlertDialog
             open={pendingTailscaleServeSetup !== null}
             onOpenChange={(open) => {
               if (isUpdatingTailscaleServe) return;
               if (!open) setPendingTailscaleServeSetup(null);
             }}
           >
-            <DialogPopup className="max-w-md">
-              <DialogHeader>
-                <DialogTitle>
+            <AlertDialogPopup>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
                   <T>Set up Tailscale HTTPS?</T>
-                </DialogTitle>
-                <DialogDescription>
+                </AlertDialogTitle>
+                <AlertDialogDescription>
                   <T>
                     T3 Code will restart the local backend with Tailscale Serve enabled and ask
                     Tailscale to proxy HTTPS traffic to this backend.
                   </T>
-                </DialogDescription>
-              </DialogHeader>
-              <DialogPanel>
-                <label className="block">
-                  <span className="text-sm font-medium text-foreground">
-                    <T>HTTPS port</T>
-                  </span>
-                  <Input
-                    className="mt-2"
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    max={65_535}
-                    step={1}
-                    value={tailscaleServePortInput}
-                    onChange={(event) => setTailscaleServePortInput(event.target.value)}
-                    disabled={isUpdatingTailscaleServe}
-                  />
-                </label>
-                {!isTailscaleServePortValid ? (
-                  <p className="mt-2 text-xs text-destructive">
-                    <T>Enter a port from 1 to 65535.</T>
-                  </p>
-                ) : null}
-                <div className="rounded-md border border-border/70 bg-muted/20 px-3 py-2">
-                  <p className="text-xs font-medium text-muted-foreground">
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <div className="flex flex-col gap-4 px-6 pb-6">
+                <div>
+                  <label className="block">
+                    <span className="text-sm font-medium text-foreground">
+                      <T>HTTPS port</T>
+                    </span>
+                    <Input
+                      className="mt-2"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={65_535}
+                      step={1}
+                      value={tailscaleServePortInput}
+                      onChange={(event) => setTailscaleServePortInput(event.target.value)}
+                      disabled={isUpdatingTailscaleServe}
+                    />
+                  </label>
+                  {!isTailscaleServePortValid ? (
+                    <p className="mt-2 text-xs text-destructive">
+                      <T>Enter a port from 1 to 65535.</T>
+                    </p>
+                  ) : null}
+                </div>
+                <div>
+                  <p className="text-sm font-medium text-foreground">
                     <T>HTTPS endpoint</T>
                   </p>
                   <Tooltip>
                     <TooltipTrigger
                       render={
-                        <p className="mt-1 truncate text-sm text-foreground">
+                        <p className="mt-1 truncate text-sm text-muted-foreground">
                           {pendingTailscaleServeBaseUrl ?? gt`Pending MagicDNS endpoint`}
                         </p>
                       }
@@ -1588,14 +1575,14 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                     ) : null}
                   </Tooltip>
                 </div>
-              </DialogPanel>
-              <DialogFooter>
-                <DialogClose
+              </div>
+              <AlertDialogFooter>
+                <AlertDialogClose
                   disabled={isUpdatingTailscaleServe}
-                  render={<Button variant="outline" disabled={isUpdatingTailscaleServe} />}
+                  render={<Button variant="soft" disabled={isUpdatingTailscaleServe} />}
                 >
                   <T>Cancel</T>
-                </DialogClose>
+                </AlertDialogClose>
                 <Button
                   onClick={() => void handleConfirmTailscaleServeSetup()}
                   disabled={isUpdatingTailscaleServe || !isTailscaleServePortValid}
@@ -1609,9 +1596,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                     gt`Enable`
                   )}
                 </Button>
-              </DialogFooter>
-            </DialogPopup>
-          </Dialog>
+              </AlertDialogFooter>
+            </AlertDialogPopup>
+          </AlertDialog>
         </>
       ) : (
         <SettingsSection {...searchableSetting("connections-environment")}>

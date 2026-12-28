@@ -203,7 +203,7 @@ describe("SidebarUpdatePill install", () => {
     button.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, detail: 1 }));
     button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
 
-    await expect.element(page.getByRole("button", { name: "Confirm" })).toHaveFocus();
+    await expect.element(page.getByRole("button", { name: "Install and restart" })).toHaveFocus();
     const notes = page.getByText("Faster sidebar scrolling.");
     await expect
       .element(

@@ -199,6 +199,7 @@ export function ProviderModelsSection({
     const consequence = gt`This also removes its options, favorite and place in the list.`;
     const confirmed = await ensureLocalApi().dialogs.confirm(`${question}\n${consequence}`, {
       variant: "destructive",
+      confirmLabel: gt`Remove`,
     });
     if (confirmed) await removeModel(slug);
   };

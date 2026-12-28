@@ -31,7 +31,7 @@ export function SidebarEnvironmentFilter(props: {
         aria-expanded={expanded}
         aria-controls={panelId}
         onClick={() => setExpanded((value) => !value)}
-        className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-left text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:min-h-7 sm:text-sm"
+        className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-2 py-1 text-left text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:min-h-7 sm:text-sm"
       >
         <ServerIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         <span dir="auto" className="min-w-0 flex-1 truncate">
@@ -50,7 +50,7 @@ export function SidebarEnvironmentFilter(props: {
           aria-label={gt`Filter environments`}
           className="max-h-[min(14rem,calc(var(--available-height)-10rem))] overflow-y-auto"
         >
-          <label className="flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-base hover:bg-accent sm:min-h-7 sm:text-sm">
+          <label className="flex min-h-8 cursor-pointer items-center gap-2 rounded-(--control-radius) px-2 py-1 text-base hover:bg-accent sm:min-h-7 sm:text-sm">
             <Checkbox
               checked={allSelected}
               indeterminate={!allSelected && props.selectedCount > 0}
@@ -70,7 +70,7 @@ export function SidebarEnvironmentFilter(props: {
           {props.environments.map((environment) => (
             <label
               key={environment.environmentId}
-              className="flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-base hover:bg-accent sm:min-h-7 sm:text-sm"
+              className="flex min-h-8 cursor-pointer items-center gap-2 rounded-(--control-radius) px-2 py-1 text-base hover:bg-accent sm:min-h-7 sm:text-sm"
             >
               <Checkbox
                 checked={!props.excludedEnvironmentIds.has(environment.environmentId)}

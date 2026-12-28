@@ -345,7 +345,7 @@ export function ResetCreditDialog({
           <AlertDialogDescription>{choice?.confirmDescription}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="outline" />}>
+          <AlertDialogClose render={<Button variant="soft" />}>
             <T>Cancel</T>
           </AlertDialogClose>
           <Button disabled={disabled} onClick={onConfirm}>

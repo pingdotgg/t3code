@@ -32,7 +32,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { useCloudRead } from "./CloudVoiceConfiguration";
+import { RemoveSpeechKeyDialog, useCloudRead } from "./CloudVoiceConfiguration";
 import { OpenRouterSignIn } from "./OpenRouterSignIn";
 import { SecretInput } from "./SecretInput";
 import { SecretSourceSelect } from "./SecretSourceInput";
@@ -115,160 +115,147 @@ export function ReadAloudKeyDialog({
       <DialogPopup className="max-w-md" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>
-            {remove
-              ? gt`Remove the ${{ company }} key?`
-              : active
-                ? gt`Manage ${{ company }} key`
-                : gt`Read replies aloud with ${{ name }}?`}
+            {active ? gt`Manage ${{ company }} key` : gt`Read replies aloud with ${{ name }}?`}
           </DialogTitle>
           <DialogDescription>
-            {remove ? (
-              <T>
-                Everyone using <Var>{company}</Var> for dictation or read aloud on{" "}
-                <strong className="font-medium text-foreground">
-                  <Var>{environment.label}</Var>
-                </strong>{" "}
-                will lose access.
-              </T>
-            ) : (
-              <T>
-                Replies you play are sent to <Var>{company}</Var> through{" "}
-                <strong className="font-medium text-foreground">
-                  <Var>{environment.label}</Var>
-                </strong>
-                , which bills its API key. The key is shared with dictation.
-              </T>
-            )}
+            <T>
+              Replies you play are sent to <Var>{company}</Var> through{" "}
+              <strong className="font-medium text-foreground">
+                <Var>{environment.label}</Var>
+              </strong>
+              , which bills its API key. The key is shared with dictation.
+            </T>
           </DialogDescription>
         </DialogHeader>
-        {!remove && (
-          <DialogPanel>
-            {!connected ? (
-              <p>
-                <T>
-                  Connect to <Var>{environment.label}</Var> to continue.
-                </T>
-              </p>
-            ) : AsyncResult.isFailure(presence) && saved === undefined ? (
-              <Button size="sm" variant="outline" onClick={refresh}>
-                <T>Retry loading API key</T>
-              </Button>
-            ) : saved === undefined ? (
-              <p role="status">
-                <T>Checking for an API key…</T>
-              </p>
-            ) : editingKey ? (
-              <div className="grid gap-4">
-                {provider === "openrouter" && (
-                  <OpenRouterSignIn
-                    prepared={prepared}
-                    disabled={busy}
-                    onSignedIn={() => {
-                      refresh();
-                      if (!active) onEnable();
-                      close();
-                    }}
-                  />
-                )}
-                <form
-                  id={formId}
-                  className="grid gap-2"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (credential !== undefined) void saveKey(credential, !active);
+        <DialogPanel>
+          {!connected ? (
+            <p>
+              <T>
+                Connect to <Var>{environment.label}</Var> to continue.
+              </T>
+            </p>
+          ) : AsyncResult.isFailure(presence) && saved === undefined ? (
+            <Button size="sm" variant="outline" onClick={refresh}>
+              <T>Retry loading API key</T>
+            </Button>
+          ) : saved === undefined ? (
+            <p role="status">
+              <T>Checking for an API key…</T>
+            </p>
+          ) : editingKey ? (
+            <div className="grid gap-4">
+              {provider === "openrouter" && (
+                <OpenRouterSignIn
+                  prepared={prepared}
+                  disabled={busy}
+                  onSignedIn={() => {
+                    refresh();
+                    if (!active) onEnable();
+                    close();
                   }}
-                >
-                  {/* With sign-in offered, its divider names the key field instead. */}
-                  {provider !== "openrouter" && (
-                    <Label htmlFor="read-aloud-cloud-key">
-                      <T>API key</T>
-                    </Label>
+                />
+              )}
+              <form
+                id={formId}
+                className="grid gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (credential !== undefined) void saveKey(credential, !active);
+                }}
+              >
+                {/* With sign-in offered, its divider names the key field instead. */}
+                {provider !== "openrouter" && (
+                  <Label htmlFor="read-aloud-cloud-key">
+                    <T>API key</T>
+                  </Label>
+                )}
+                <div className="flex min-w-0 items-start gap-2">
+                  {sources.length > 0 && (
+                    <SecretSourceSelect
+                      value={sourceId}
+                      sources={sources}
+                      label={gt`${{ company }} API key`}
+                      disabled={busy}
+                      onValueChange={(next) => {
+                        setSourceId(next);
+                        setDraft("");
+                        setError("");
+                      }}
+                    />
                   )}
-                  <div className="flex min-w-0 items-start gap-2">
-                    {sources.length > 0 && (
-                      <SecretSourceSelect
-                        value={sourceId}
-                        sources={sources}
-                        label={gt`${{ company }} API key`}
+                  <div className="min-w-0 flex-1">
+                    {sourceId !== null ? (
+                      <Input
+                        key={sourceId}
+                        id="read-aloud-cloud-key"
+                        aria-label={gt`${{ company }} API key reference`}
+                        autoFocus
+                        placeholder={source?.referencePlaceholder}
+                        value={draft}
                         disabled={busy}
-                        onValueChange={(next) => {
-                          setSourceId(next);
-                          setDraft("");
-                          setError("");
-                        }}
+                        autoComplete="off"
+                        spellCheck={false}
+                        onChange={(event) => setDraft(event.target.value)}
+                      />
+                    ) : (
+                      <SecretInput
+                        id="read-aloud-cloud-key"
+                        aria-label={gt`${{ company }} API key`}
+                        autoFocus
+                        placeholder={gt`Enter API key`}
+                        value={draft}
+                        configured={saved}
+                        disabled={busy}
+                        maxLength={4096}
+                        onChange={(event) => setDraft(event.target.value)}
                       />
                     )}
-                    <div className="min-w-0 flex-1">
-                      {sourceId !== null ? (
-                        <Input
-                          key={sourceId}
-                          id="read-aloud-cloud-key"
-                          aria-label={gt`${{ company }} API key reference`}
-                          autoFocus
-                          placeholder={source?.referencePlaceholder}
-                          value={draft}
-                          disabled={busy}
-                          autoComplete="off"
-                          spellCheck={false}
-                          onChange={(event) => setDraft(event.target.value)}
-                        />
-                      ) : (
-                        <SecretInput
-                          id="read-aloud-cloud-key"
-                          aria-label={gt`${{ company }} API key`}
-                          autoFocus
-                          placeholder={gt`Enter API key`}
-                          value={draft}
-                          configured={saved}
-                          disabled={busy}
-                          maxLength={4096}
-                          onChange={(event) => setDraft(event.target.value)}
-                        />
-                      )}
-                    </div>
                   </div>
-                  {draft.trim() && !credential ? (
-                    <p className="text-sm text-muted-foreground">
-                      {source?.invalidReferenceMessage ??
-                        gt`Enter an API key, not a URL or secret reference.`}
-                    </p>
-                  ) : active ? (
-                    <p className="text-sm text-muted-foreground">
-                      {gt`Updating the key keeps read aloud on.`}
-                    </p>
-                  ) : null}
-                </form>
-              </div>
-            ) : !saved ? (
-              <p>
-                <T>
-                  Ask an administrator on <Var>{environment.label}</Var> to add an API key.
-                </T>
-              </p>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                <T>
-                  Uses the API key saved on <Var>{environment.label}</Var>. This choice applies only
-                  to this device.
-                </T>
-              </p>
-            )}
-          </DialogPanel>
-        )}
-        {error && (
+                </div>
+                {draft.trim() && !credential ? (
+                  <p className="text-sm text-muted-foreground">
+                    {source?.invalidReferenceMessage ??
+                      gt`Enter an API key, not a URL or secret reference.`}
+                  </p>
+                ) : active ? (
+                  <p className="text-sm text-muted-foreground">
+                    {gt`Updating the key keeps read aloud on.`}
+                  </p>
+                ) : null}
+              </form>
+            </div>
+          ) : !saved ? (
+            <p>
+              <T>
+                Ask an administrator on <Var>{environment.label}</Var> to add an API key.
+              </T>
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              <T>
+                Uses the API key saved on <Var>{environment.label}</Var>. This choice applies only
+                to this device.
+              </T>
+            </p>
+          )}
+        </DialogPanel>
+        {error && !remove && (
           <p className="px-6 text-sm text-destructive" role="alert">
             {error}
           </p>
         )}
         <DialogFooter>
-          {connected && canManage && saved && active && !remove && (
+          {connected && canManage && saved && active && (
             <div className="sm:mr-auto">
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
                 disabled={busy}
-                onClick={() => setRemove(true)}
+                onClick={() => {
+                  setError("");
+                  setRemove(true);
+                }}
               >
                 <T>Remove key…</T>
               </Button>
@@ -278,17 +265,7 @@ export function ReadAloudKeyDialog({
             <T>Cancel</T>
           </Button>
           {connected &&
-            (remove ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="destructive"
-                disabled={busy}
-                onClick={() => void saveKey(null, false)}
-              >
-                <T>Remove key</T>
-              </Button>
-            ) : editingKey ? (
+            (editingKey ? (
               <Button type="submit" form={formId} size="sm" disabled={busy || !credential}>
                 {active ? gt`Save key` : gt`Save and enable`}
               </Button>
@@ -307,6 +284,27 @@ export function ReadAloudKeyDialog({
               </Button>
             ) : null)}
         </DialogFooter>
+        <RemoveSpeechKeyDialog
+          open={remove}
+          onOpenChange={(open) => {
+            setError("");
+            setRemove(open);
+          }}
+          company={company}
+          description={
+            <T>
+              Everyone using <Var>{company}</Var> for dictation or read aloud on{" "}
+              <strong className="font-medium text-foreground">
+                <Var>{environment.label}</Var>
+              </strong>{" "}
+              will lose access.
+            </T>
+          }
+          error={error}
+          busy={busy}
+          disabled={!connected || !canManage}
+          onConfirm={() => void saveKey(null, false)}
+        />
       </DialogPopup>
     </Dialog>
   );

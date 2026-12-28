@@ -673,11 +673,10 @@ export function ThreadDetailsPrRow({
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogClose render={<Button variant="outline" size="sm" />}>
+              <AlertDialogClose render={<Button variant="soft" />}>
                 <T>Cancel</T>
               </AlertDialogClose>
               <Button
-                size="sm"
                 disabled={actionPending}
                 onClick={() => {
                   setConfirmingMerge(false);

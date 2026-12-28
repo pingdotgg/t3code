@@ -77,10 +77,10 @@ function LabsNotice() {
     <Alert variant="warning" controlAlignment="first-line">
       <TriangleAlertIcon />
       <AlertTitle>
-        <T>These are EXPERIMENTAL features.</T>
+        <T>Experimental features</T>
       </AlertTitle>
       <AlertDescription>
-        <T>Things here can break, change and disappear at any point</T>
+        <T>These may change, break, or be removed at any time.</T>
       </AlertDescription>
       <AlertAction>
         <Button

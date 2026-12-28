@@ -47,8 +47,6 @@ import {
   CheckIcon,
   CircleAlertIcon,
   CircleCheckIcon,
-  CircleDashedIcon,
-  CircleDotDashedIcon,
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
@@ -104,6 +102,8 @@ import {
   ShieldAlertFilledIcon,
   UserAlertFilledIcon,
   UserFilledIcon,
+  WaitingDotsIcon,
+  WorkingDotsIcon,
 } from "../Icons";
 import {
   hasUnseenCompletion,
@@ -593,7 +593,16 @@ type SortableThreadRowBag = Pick<
 export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
 /** Stronger inside a colored group, whose own tint mutes the amber. */
 const groupedDraftSurfaceClassName = "bg-warning/8 hover:bg-warning/12";
-export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
+export function DraftPenIcon() {
+  return (
+    <span
+      aria-hidden
+      className="inline-flex size-5 shrink-0 items-center justify-center text-warning-foreground"
+    >
+      <SquarePenIcon className="size-3.5" />
+    </span>
+  );
+}
 
 /** A card's height in rem, from the lines it shows; summed in px at the 16px default. */
 export function sidebarCardHeightRem(input: {
@@ -707,8 +716,8 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
 
 const TOP_STATUS_ICONS = {
   connection: UnplugIcon,
-  working: CircleDashedIcon,
-  waiting: CircleDotDashedIcon,
+  working: WorkingDotsIcon,
+  waiting: WaitingDotsIcon,
   input: CircleHelpFilledIcon,
   action: UserAlertFilledIcon,
   request: UserFilledIcon,
@@ -1134,6 +1143,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isActive: props.isActive,
     isSelected,
   });
+  // Selection shows in the row fill; only the thread's own state makes its title heavier.
+  const titleIsEmphasized = !shouldRecedeThreadListRow({
+    status,
+    isUnread,
+    isWoke,
+    isActive: false,
+    isSelected: false,
+  });
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -1306,27 +1323,30 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const groupTint =
     variant === "outline" && props.dragInGroup == null ? props.groupTint : undefined;
   const rowSurfaceClassName = cn(
-    "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+    "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-(--control-radius) text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     variantAction === "unsettle" &&
       !props.isActive &&
       "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
     props.isActive
-      ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+      ? "bg-sidebar-row-active default-light:bg-sidebar-border text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 default-light:ring-0 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
       : isSelected || props.sweepAction !== null
-        ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+        ? "bg-sidebar-row-selected default-light:bg-sidebar-border text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 default-light:ring-0"
         : hasUnsentDraft
           ? cn(
               groupTint ? groupedDraftSurfaceClassName : draftSurfaceClassName,
               "text-sidebar-foreground",
             )
           : shouldRecede
-            ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-            : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
+            ? "text-sidebar-muted-foreground/75 default-light:hover:bg-input/24 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+            : "bg-transparent text-sidebar-foreground default-light:hover:bg-input/24 hover:bg-sidebar-row-hover",
     shouldRecede &&
       (status === "preparing" || status === "working") &&
       "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
     isFileDragOver && "ring-1 ring-inset ring-primary/70",
-    isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",
+    isFileDragOver &&
+      !props.isActive &&
+      !isSelected &&
+      "bg-sidebar-row-hover default-light:bg-input/24",
     props.sortable?.isDragging &&
       "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg",
   );
@@ -1404,7 +1424,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
-        shouldRecede ? "font-normal" : "font-medium",
+        titleIsEmphasized ? "font-medium" : "font-normal",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
           : variant !== "slim"
@@ -1510,7 +1530,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         </>
       }
     >
-      <SquarePenIcon aria-hidden className={draftPenClassName} />
+      <DraftPenIcon />
     </SharedTooltipTrigger>
   ) : null;
   const showPin =
@@ -1932,7 +1952,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           groupTint &&
             cn(
               "isolate before:absolute before:inset-x-0 before:-top-px before:bottom-0 before:-z-10",
-              props.lastInGroup && "before:rounded-b-md",
+              props.lastInGroup && "before:rounded-b-(--control-radius)",
               projectIconTintClassName(groupTint),
             ),
         )}
@@ -2533,16 +2553,18 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               );
             }}
             className={cn(
-              "group/sidebar-row flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm outline-none",
+              "group/sidebar-row flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 py-1 text-left text-sm outline-none",
               props.isHighlighted || props.isRouteActive
-                ? "bg-sidebar-row-active text-sidebar-foreground"
-                : "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                ? "bg-sidebar-row-active default-light:bg-sidebar-border text-sidebar-foreground"
+                : "text-sidebar-muted-foreground/75 default-light:hover:bg-input/24 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
               // Show the focus ring only for keyboard navigation; keep the forced-colors outline for active selection.
               props.isKeyboardHighlighted && "ring-2 ring-inset ring-ring",
               props.isHighlighted &&
                 "forced-colors:outline-solid forced-colors:outline-2 forced-colors:-outline-offset-2",
               isFileDragOver && "ring-1 ring-inset ring-primary/70",
-              isFileDragOver && !props.isRouteActive && "bg-sidebar-row-hover",
+              isFileDragOver &&
+                !props.isRouteActive &&
+                "bg-sidebar-row-hover default-light:bg-input/24",
             )}
           />
         }

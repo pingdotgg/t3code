@@ -38,7 +38,7 @@ import type {
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { ArrowDownUpIcon, LayersIcon, Plug2Icon } from "lucide-react";
+import { ArrowDownUpIcon, LayersIcon, Plug2Icon, TriangleAlertIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 
 import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
@@ -112,6 +112,7 @@ import { registerCommands } from "~/shortcuts/dispatcher";
 import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { PanelLayoutControls, RightPanelMaximizeControl } from "../chat/PanelLayoutControls";
+import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { SidebarInset, useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
@@ -1424,9 +1425,10 @@ export function PullRequestsPage() {
       )}
 
       {listError && shownCount > 0 ? (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-xs">
-          <span>{gt`${{ error: listError }} Showing the last pull requests loaded.`}</span>
-          <div className="flex shrink-0 items-center gap-2">
+        <Alert role="status" size="compact" variant="warning">
+          <TriangleAlertIcon />
+          <AlertDescription>{gt`${{ error: listError }} Showing the last pull requests loaded.`}</AlertDescription>
+          <AlertAction>
             {settingsEnvironmentId ? (
               <Button
                 size="xs"
@@ -1441,8 +1443,8 @@ export function PullRequestsPage() {
             <Button size="xs" variant="outline" onClick={listQuery.retry}>
               <T>Retry</T>
             </Button>
-          </div>
-        </div>
+          </AlertAction>
+        </Alert>
       ) : null}
       {listData?.truncated && shownCount > 0 ? (
         <div className="flex justify-center py-3 text-xs text-muted-foreground">

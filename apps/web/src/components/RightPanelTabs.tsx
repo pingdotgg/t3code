@@ -1134,29 +1134,12 @@ function RightPanelTab(
   const tabActivityState = sideChatState ?? subagentsTabState;
   const content = (
     <>
-      <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
-        <SurfaceIcon
-          surface={surface}
-          previewUrl={props.previewUrl}
-          previewCapturedUrl={props.previewCapturedUrl}
-          theme={props.theme}
-          environmentId={props.environmentId}
-          pullRequestStatusSeed={props.pullRequestStatusSeed}
-          subagentsStatus={props.subagentsStatus}
-        />
-        {props.pending ? (
-          <span
-            className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-current"
-            aria-hidden
-          />
-        ) : null}
-      </PanelTabCloseButton>
       {audio === "none" || !audioRuntimeTabId ? null : (
         <SharedTooltipTrigger
           render={
             <button
               type="button"
-              className="cursor-pointer flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted"
+              className="cursor-pointer flex size-4 shrink-0 items-center justify-center rounded-full hover:bg-muted light:hover:bg-foreground/10"
               aria-label={audio === "muted" ? gt`Unmute ${{ title }}` : gt`Mute ${{ title }}`}
               onPointerDown={(event) => event.stopPropagation()}
               onClick={(event) => {
@@ -1180,7 +1163,7 @@ function RightPanelTab(
         <input
           aria-label={gt`Device tab name`}
           dir={textDirection(title) ?? "auto"}
-          className="w-24 min-w-0 rounded-sm bg-background px-1 outline-none ring-1 ring-inset ring-ring"
+          className="w-24 min-w-0 rounded-sm bg-background pl-1 pr-5 outline-none ring-1 ring-inset ring-ring"
           defaultValue={title}
           ref={(element) => {
             element?.focus();
@@ -1227,7 +1210,10 @@ function RightPanelTab(
               onClick={(event) => onActivate(surface, event.shiftKey)}
             >
               <span
-                className={cn("truncate", isPreviewFileSurface(surface) && "italic")}
+                className={cn(
+                  "truncate group-hover/tab:panel-tab-label-fade group-has-[[data-tab-close]:focus-visible]/tab:panel-tab-label-fade pointer-coarse:panel-tab-label-fade",
+                  isPreviewFileSurface(surface) && "italic",
+                )}
                 dir={
                   sideChatTitle === null && surface.kind !== "device"
                     ? "auto"
@@ -1253,10 +1239,29 @@ function RightPanelTab(
           }
         />
       )}
+      <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
+        <SurfaceIcon
+          surface={surface}
+          previewUrl={props.previewUrl}
+          previewCapturedUrl={props.previewCapturedUrl}
+          theme={props.theme}
+          environmentId={props.environmentId}
+          pullRequestStatusSeed={props.pullRequestStatusSeed}
+          subagentsStatus={props.subagentsStatus}
+        />
+        {props.pending ? (
+          <span
+            className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-current"
+            aria-hidden
+          />
+        ) : null}
+      </PanelTabCloseButton>
     </>
   );
   return (
     <div
+      // Mirrors the row, so the close button and the fade cover the end of the title.
+      dir={textDirection(title)}
       data-active-tab={props.active}
       data-selected-tab={props.selected || undefined}
       onClick={(event) => {
@@ -1270,7 +1275,7 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+        "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-xs",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
         props.active
           ? "bg-accent text-foreground"
@@ -1853,7 +1858,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                     side="bottom"
                     disabled={addSurfaceMenuOpen}
                   >
-                    <Plus className="size-3.5" />
+                    <Plus className="size-4" />
                   </SharedTooltipTrigger>
                   <MenuPopup
                     align="start"

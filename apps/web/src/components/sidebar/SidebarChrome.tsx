@@ -54,6 +54,40 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+const desktopControlsInset = "ml-(--workspace-controls-left)";
+const webBrandInset =
+  "ml-[calc(var(--workspace-controls-left)+var(--workspace-titlebar-control-size))] pl-1";
+
+export function SidebarToggleButton({
+  variant,
+}: {
+  variant: "ghost" | "media-navigation" | "sidebar-navigation";
+}) {
+  const gt = useGT();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
+  const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
+    context: { usagePageOpen },
+  });
+  return (
+    <SharedTooltipTrigger
+      render={
+        <SidebarTrigger
+          variant={variant}
+          className="pointer-events-auto relative top-auto translate-y-0"
+          aria-label={gt`Toggle main sidebar`}
+        />
+      }
+      label={
+        shortcutLabel
+          ? gt`Toggle main sidebar (${{ shortcut: shortcutLabel }})`
+          : gt`Toggle main sidebar`
+      }
+      side="bottom"
+    />
+  );
+}
+
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
 }: {
@@ -75,26 +109,40 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     <div
       className={cn(
         "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-3",
+        isElectron && "md:gap-1",
         isElectron && "drag-region",
       )}
     >
       {backdropVariant ? <SidebarStageBackdrop variant={backdropVariant} /> : null}
       <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
         <SidebarTrigger
-          variant={backdropVariant ? "media-navigation" : "ghost"}
+          variant={backdropVariant ? "media-navigation" : "sidebar-navigation"}
           className="relative top-auto translate-y-0"
           aria-label={gt`Toggle main sidebar`}
         />
       </div>
-      <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
-        <div className="flex shrink-0 items-center gap-1">
-          <SidebarBrand onBackdrop={backdropVariant !== null} />
-          {isElectron ? (
-            <div className="hidden items-center md:flex">
-              <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
-              <HistoryNavigationButton direction="forward" onBackdrop={backdropVariant !== null} />
-            </div>
-          ) : null}
+      {isElectron ? (
+        <div
+          className={cn(
+            desktopControlsInset,
+            "relative z-10 hidden shrink-0 items-center gap-1 md:flex",
+          )}
+        >
+          <SidebarToggleButton
+            variant={backdropVariant ? "media-navigation" : "sidebar-navigation"}
+          />
+          <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
+          <HistoryNavigationButton direction="forward" onBackdrop={backdropVariant !== null} />
+        </div>
+      ) : null}
+      <div
+        className={cn(
+          "relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5",
+          isElectron && "md:flex-row-reverse",
+        )}
+      >
+        <div className={cn(!isElectron && webBrandInset, "hidden shrink-0 md:flex")}>
+          <SidebarBrand isElectron={isElectron} onBackdrop={backdropVariant !== null} />
         </div>
         {pillLabel ? (
           <div className="ml-1 flex h-7 items-center">
@@ -127,9 +175,17 @@ export function SidebarBrandWidthProbe({
       className="pointer-events-none invisible fixed top-0 left-0 flex w-max border-r border-transparent pr-3"
       ref={observeWidth}
     >
-      <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
-        <SidebarBrandMark onBackdrop={false} />
-        {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
+      <div
+        className={cn(isElectron ? desktopControlsInset : webBrandInset, "flex items-center gap-1")}
+      >
+        <SidebarBrandMark isElectron={isElectron} onBackdrop={false} />
+        {isElectron ? (
+          <>
+            <div className="w-[var(--workspace-titlebar-control-size)]" />
+            <div className="w-[var(--workspace-titlebar-control-size)]" />
+            <div className="w-[var(--workspace-titlebar-control-size)]" />
+          </>
+        ) : null}
       </div>
     </div>
   );
@@ -163,7 +219,7 @@ function HistoryNavigationButton({
           disabled={!enabled}
           onClick={() => navigateHistory(direction)}
           size="icon-sm"
-          variant={onBackdrop ? "media-navigation" : "ghost"}
+          variant={onBackdrop ? "media-navigation" : "sidebar-navigation"}
         />
       }
       label={
@@ -179,15 +235,19 @@ function HistoryNavigationButton({
   );
 }
 
-function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
+type SidebarBrandProps = { isElectron: boolean; onBackdrop: boolean };
+
+function SidebarBrand({ isElectron, onBackdrop }: SidebarBrandProps) {
   const gt = useGT();
   const router = useRouter();
   return (
     <Link
       aria-label={gt`T3 Code home`}
       className={cn(
-        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
-        onBackdrop ? "text-white" : "text-foreground",
+        "relative z-10 flex h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-(--control-radius) outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset",
+        onBackdrop
+          ? "text-white hover:bg-white/10"
+          : "text-foreground hover:bg-sidebar-row-hover default-light:hover:bg-sidebar-border",
       )}
       onClick={(event) => {
         // Modified clicks open another tab or window.
@@ -197,14 +257,19 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
       }}
       to="/"
     >
-      <SidebarBrandMark onBackdrop={onBackdrop} />
+      <SidebarBrandMark isElectron={isElectron} onBackdrop={onBackdrop} />
     </Link>
   );
 }
 
-function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
+function SidebarBrandMark({ isElectron, onBackdrop }: SidebarBrandProps) {
   return (
-    <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
+    <span
+      className={cn(
+        "inline-flex min-w-0 items-baseline gap-1 px-2 font-medium tracking-tight",
+        isElectron ? "text-sidebar-brand" : "text-sm",
+      )}
+    >
       <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
       <span
         className={cn(

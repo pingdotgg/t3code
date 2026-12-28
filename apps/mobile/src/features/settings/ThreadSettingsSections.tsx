@@ -57,8 +57,8 @@ export function SettingsLabsRouteScreen() {
           <Notice
             tone="warning"
             icon="exclamationmark.triangle"
-            title={gt`These are EXPERIMENTAL features.`}
-            message={gt`Things here can break, change and disappear at any point`}
+            title={gt`Experimental features`}
+            message={gt`These may change, break, or be removed at any time.`}
             dismissLabel={gt`Dismiss`}
             onDismiss={() => void savePreferences({ labsWarningAccepted: true })}
           />

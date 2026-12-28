@@ -1471,6 +1471,8 @@ export type ConfirmDialogVariant = "default" | "destructive";
 
 export interface ConfirmDialogOptions {
   readonly variant?: ConfirmDialogVariant;
+  /** Names the action on the confirming button, such as "Delete". Defaults to "Confirm". */
+  readonly confirmLabel?: string;
   /** Which button takes focus on open. Defaults to Cancel; destructive confirms always keep Cancel. */
   readonly initialFocus?: "confirm" | "cancel";
 }

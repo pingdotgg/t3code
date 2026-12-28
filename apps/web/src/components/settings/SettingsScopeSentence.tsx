@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { fileDisplayName, foldSearchText } from "@t3tools/shared/path";
-import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
+import { CheckIcon, FolderIcon, LayersIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
@@ -21,7 +21,7 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
 import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
-import { Button } from "../ui/button";
+import { SelectButton } from "../ui/select";
 import {
   Combobox,
   ComboboxEmpty,
@@ -286,20 +286,16 @@ function ScopeMenu({
   const trigger = (
     <Trigger
       aria-label={`${ariaLabel}: ${label}`}
-      render={<Button variant="outline" size="sm" />}
       // A percentage max-width is ignored when sizing the wrapping group, so the group would
       // reserve the full label width. A fixed cap plus shrink keeps narrow rows inside the page.
-      className="min-w-0 max-w-72 shrink"
+      render={<SelectButton variant="settings" size="sm" className="ms-0 max-w-72 shrink" />}
     >
-      {icon}
-      <span className="min-w-0 truncate" dir={textDirection(label)}>
-        {label}
+      <span className="flex min-w-0 items-center gap-1.5">
+        {icon}
+        <span className="min-w-0 truncate" dir={textDirection(label)}>
+          {label}
+        </span>
       </span>
-      <ChevronDownIcon
-        aria-hidden
-        strokeWidth={1.75}
-        className="-me-0.5 size-3.5 shrink-0 text-muted-foreground opacity-70"
-      />
     </Trigger>
   );
 
@@ -385,6 +381,7 @@ function ScopeMenu({
         {trigger}
         <ComboboxPopup align="start" className="w-80 overflow-hidden">
           <ComboboxSearchInput
+            fullWidthDivider
             aria-label={searchLabel}
             placeholder={searchLabel}
             value={query}
@@ -427,6 +424,7 @@ function ScopeMenu({
                     <div aria-hidden="true" className="mx-2 my-1 h-px bg-border" />
                   ) : null}
                   <ComboboxItem
+                    variant="workspace"
                     index={index}
                     aria-posinset={index + 1}
                     aria-setsize={filteredValues.length}
@@ -490,6 +488,7 @@ function ScopeMenu({
                 <Fragment key={option.value}>
                   {showPinnedBreak ? <MenuSeparator /> : null}
                   <MenuRadioItem
+                    variant="settings"
                     value={option.value}
                     data-pin-item-id={option.pin ? option.value : undefined}
                     closeOnClick

@@ -241,11 +241,11 @@ function RemoveSecretProviderButton({
             <SecretProviderUses environmentId={environmentId} id={id} label={label} />
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
+            <AlertDialogClose render={<Button variant="soft" />}>
               <T>Cancel</T>
             </AlertDialogClose>
             <Button
-              variant="destructive"
+              variant="destructive-soft"
               onClick={() => {
                 setOpen(false);
                 onConfirm();

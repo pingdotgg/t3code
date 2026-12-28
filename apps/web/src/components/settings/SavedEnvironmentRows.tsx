@@ -792,6 +792,7 @@ function ConfiguredCloudLinkRow({
     if (question !== null) {
       const confirmed = await requestConfirmDialog(`${question.title}\n${question.message}`, {
         variant: "destructive",
+        confirmLabel: question.confirm,
       });
       if (confirmed !== true) return;
     }

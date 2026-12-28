@@ -330,7 +330,7 @@ function UpdateEverythingDialogContent({
                   )}`}`}
           </p>
         ) : null}
-        <AlertDialogClose ref={cancelRef} render={<Button variant="outline" disabled={busy} />}>
+        <AlertDialogClose ref={cancelRef} render={<Button variant="soft" disabled={busy} />}>
           <T>Cancel</T>
         </AlertDialogClose>
         <Button

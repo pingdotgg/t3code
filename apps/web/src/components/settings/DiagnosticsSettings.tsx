@@ -891,7 +891,7 @@ function DiagnosticsSettingsBody() {
       try {
         confirmed = await ensureLocalApi().dialogs.confirm(
           gt`Send SIGKILL to process ${{ pid }}? This cannot be handled by the process.`,
-          { variant: "destructive" },
+          { variant: "destructive", confirmLabel: gt`Kill` },
         );
       } catch (error) {
         clearSignaling();

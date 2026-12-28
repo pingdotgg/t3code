@@ -85,11 +85,11 @@ export function LocalEnvironmentSetting() {
           </AlertDialogHeader>
           {error ? <p className="px-6 pb-4 text-sm text-destructive">{error}</p> : null}
           <AlertDialogFooter>
-            <AlertDialogClose disabled={isUpdating} render={<Button variant="outline" />}>
+            <AlertDialogClose disabled={isUpdating} render={<Button variant="soft" />}>
               <T>Cancel</T>
             </AlertDialogClose>
             <Button
-              variant={enabled ? "destructive" : "default"}
+              variant={enabled ? "destructive-soft" : "default"}
               disabled={isUpdating}
               onClick={() => void applyChange()}
             >

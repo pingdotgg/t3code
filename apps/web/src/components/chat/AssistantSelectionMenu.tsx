@@ -34,7 +34,7 @@ export function AssistantSelectionMenu({
       data-assistant-selection-menu=""
       tabIndex={-1}
       aria-label={gt`Selection actions`}
-      className={`${className} z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg`}
+      className={`${className} z-50 flex flex-wrap gap-0.5 dropdown-glass rounded-menu p-1 text-popover-foreground shadow-dropdown dark:shadow-dropdown-dark`}
       onPointerDown={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         event.stopPropagation();

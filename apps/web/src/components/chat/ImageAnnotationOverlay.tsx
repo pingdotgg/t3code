@@ -632,7 +632,7 @@ export function ImageAnnotationOverlay({
         </div>
       ) : null}
       {/* Floats above the image and takes no layout space, so entering edit mode moves nothing. */}
-      <div className="absolute bottom-full left-1/2 z-10 mb-2 flex w-max max-w-[calc(100vw-7rem)] -translate-x-1/2 flex-col items-center gap-1 rounded-lg border border-border bg-popover/95 p-1 text-popover-foreground shadow-lg backdrop-blur-xl">
+      <div className="absolute bottom-full left-1/2 z-10 mb-2 flex w-max max-w-[calc(100vw-7rem)] -translate-x-1/2 flex-col items-center gap-1 dropdown-glass rounded-menu p-1 text-popover-foreground shadow-dropdown dark:shadow-dropdown-dark">
         <div className="flex flex-wrap items-center justify-center gap-1">
           <ToggleGroup
             variant="default"
@@ -687,7 +687,7 @@ export function ImageAnnotationOverlay({
                   });
                 }}
                 className={cn(
-                  "flex size-7 items-center justify-center rounded-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                  "flex size-7 items-center justify-center rounded-(--control-radius) outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                   color === swatch &&
                     "bg-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                 )}

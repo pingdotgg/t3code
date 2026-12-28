@@ -6,7 +6,7 @@ import { MiddleTruncate } from "./ui/middle-truncate";
 export function PreviousWorktreeItemContent({ branch }: { branch: string | null }) {
   return (
     <span className="flex min-w-0 items-start gap-1.5">
-      <HistoryIcon className="mt-1 size-3" />
+      <HistoryIcon className="mt-0.75 size-3.5" />
       <span className="flex min-w-0 flex-col">
         <span>
           <T>Previous worktree</T>

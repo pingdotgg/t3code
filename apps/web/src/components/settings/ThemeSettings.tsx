@@ -965,7 +965,7 @@ export function ThemeLibrary({
         open={isImportOpen}
       />
       <AlertDialog open={isThemeRemovalOpen} onOpenChange={setIsThemeRemovalOpen}>
-        <AlertDialogPopup>
+        <AlertDialogPopup className={canRemoveCollection ? "max-w-lg" : undefined}>
           <AlertDialogHeader>
             <AlertDialogTitle>
               {canRemoveCollection
@@ -993,7 +993,7 @@ export function ThemeLibrary({
                     <span className="absolute right-2 top-2 inline-grid size-5 grid-cols-1 sm:size-4">
                       <input
                         checked={checked}
-                        className="col-start-1 row-start-1 size-full appearance-none rounded-sm border border-input bg-background outline-none checked:border-primary checked:bg-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring checked:focus-visible:inset-ring-3 checked:focus-visible:inset-ring-background dark:not-checked:bg-input/32 forced-colors:appearance-auto"
+                        className="col-start-1 row-start-1 size-full appearance-none rounded-sm border border-border bg-background outline-none checked:border-primary checked:bg-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring checked:focus-visible:inset-ring-3 checked:focus-visible:inset-ring-background dark:not-checked:bg-input/32 forced-colors:appearance-auto"
                         id={checkboxId}
                         name="themes-to-remove"
                         type="checkbox"
@@ -1032,12 +1032,12 @@ export function ThemeLibrary({
             </div>
           ) : null}
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
+            <AlertDialogClose render={<Button variant="soft" />}>
               <T>Cancel</T>
             </AlertDialogClose>
             <Button
               disabled={themeIdsToRemove.length === 0}
-              variant="destructive"
+              variant="destructive-soft"
               onClick={handleConfirmRemoveTheme}
             >
               {canRemoveCollection

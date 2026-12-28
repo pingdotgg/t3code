@@ -15,8 +15,8 @@ import {
   FolderIcon,
   ImageIcon,
   KeyRoundIcon,
-  PaperclipIcon,
   PlayIcon,
+  PlusIcon,
   XIcon,
 } from "lucide-react";
 import { type ComponentProps, type Ref, useLayoutEffect, useRef } from "react";
@@ -49,7 +49,7 @@ import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
 import { isQueuedFileAttachment } from "./queuedMessageEdit";
 import { fileFitsUploadLimit } from "./composerAttachmentFiles";
@@ -866,8 +866,7 @@ export function ComposerAttachButton({
   readonly onAddSecret?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  // The clip's weight sits in its upper loop; 1px down reads as centered on the row.
-  const icon = <PaperclipIcon className="translate-y-px" />;
+  const icon = <PlusIcon />;
   if (onPickFolder === undefined && onAddSecret === undefined) {
     return (
       <SharedTooltipTrigger
@@ -910,24 +909,31 @@ export function ComposerAttachButton({
         {icon}
       </SharedTooltipTrigger>
       <MenuPopup align="start" {...composerFloatingLayerProps}>
-        <MenuItem onClick={onOpenPicker}>
-          <FileIcon />
-          <T context="attach menu item, opens a file picker">Files…</T>
-        </MenuItem>
-        {onPickFolder ? (
-          <MenuItem onClick={onPickFolder}>
-            <FolderIcon />
-            <T context="attach menu item, opens a folder picker">Folder…</T>
-          </MenuItem>
-        ) : null}
-        {onAddSecret ? (
-          <MenuItem onClick={onAddSecret}>
-            <KeyRoundIcon />
-            <T context="attach menu item, opens a dialog to add an API key or password to the message">
-              Secret…
+        <MenuGroup>
+          <MenuGroupLabel>
+            <T context="attach menu heading, above the kinds of things to add to the message">
+              Add
             </T>
+          </MenuGroupLabel>
+          <MenuItem onClick={onOpenPicker}>
+            <FileIcon className="size-3.5" />
+            <T context="attach menu item, opens a file picker">Files</T>
           </MenuItem>
-        ) : null}
+          {onPickFolder ? (
+            <MenuItem onClick={onPickFolder}>
+              <FolderIcon className="size-3.5" />
+              <T context="attach menu item, opens a folder picker">Folder</T>
+            </MenuItem>
+          ) : null}
+          {onAddSecret ? (
+            <MenuItem onClick={onAddSecret}>
+              <KeyRoundIcon className="size-3.5" />
+              <T context="attach menu item, opens a dialog to add an API key or password to the message">
+                Secret
+              </T>
+            </MenuItem>
+          ) : null}
+        </MenuGroup>
       </MenuPopup>
     </Menu>
   );

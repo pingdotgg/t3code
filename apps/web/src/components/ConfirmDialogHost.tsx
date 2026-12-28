@@ -67,6 +67,7 @@ export function ConfirmDialogHost() {
   const confirmVariant = state.status === "idle" ? "default" : state.variant;
   const focusConfirm = state.status !== "idle" && state.initialFocus === "confirm";
   const details = state.status === "idle" ? null : state.details;
+  const confirmLabel = (state.status === "idle" ? undefined : state.confirmLabel) ?? <T>Confirm</T>;
   const onCancel = () => queue.respond(state, false);
   const onConfirm = () => queue.respond(state, true);
 
@@ -80,7 +81,7 @@ export function ConfirmDialogHost() {
         if (!open) queue.completeClose(state);
       }}
     >
-      <AlertDialogPopup>
+      <AlertDialogPopup className={details ? "max-w-lg" : undefined}>
         <AlertDialogHeader className={details ? "shrink-0" : undefined}>
           <AlertDialogTitle>{copy.title}</AlertDialogTitle>
           {copy.description ? (
@@ -95,16 +96,17 @@ export function ConfirmDialogHost() {
           </ScrollArea>
         ) : null}
         <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="outline" />}>
+          <AlertDialogClose render={<Button variant="soft" />}>
             <T>Cancel</T>
           </AlertDialogClose>
           {focusConfirm && confirmVariant === "default" ? (
-            <AlertDialogAction onClick={onConfirm}>
-              <T>Confirm</T>
-            </AlertDialogAction>
+            <AlertDialogAction onClick={onConfirm}>{confirmLabel}</AlertDialogAction>
           ) : (
-            <Button variant={confirmVariant} onClick={onConfirm}>
-              <T>Confirm</T>
+            <Button
+              variant={confirmVariant === "destructive" ? "destructive-soft" : "default"}
+              onClick={onConfirm}
+            >
+              {confirmLabel}
             </Button>
           )}
         </AlertDialogFooter>

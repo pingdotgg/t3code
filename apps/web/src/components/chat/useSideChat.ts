@@ -117,7 +117,10 @@ export function useSideChat(input: {
           .filter(Boolean)
           .join("\n\n");
         const question = `${m(FORGET_SIDE_CHAT_ATTEMPT)}\n${warning}`;
-        const confirmation = requestConfirmDialog(question, { variant: "destructive" });
+        const confirmation = requestConfirmDialog(question, {
+          variant: "destructive",
+          confirmLabel: m(msg("Forget")),
+        });
         if (!confirmation) input.onError(warning);
         void confirmation?.then((forget) => {
           if (forget) unconfirmedForks.clear(threadRef, commandId, turnKey);

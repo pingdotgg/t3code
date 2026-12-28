@@ -250,11 +250,7 @@ export function SourceControlWritingSettingsSection() {
               });
             }}
           >
-            <SelectTrigger
-              size="sm"
-              className="w-full sm:w-56"
-              aria-label={gt`Commit and pull request writing`}
-            >
+            <SelectTrigger size="sm" aria-label={gt`Commit and pull request writing`}>
               <SelectValue>
                 {(value: SourceControlWritingStyleMode | null) =>
                   value === null ? gt`Mixed` : messages(MODE_OPTIONS[value].label)

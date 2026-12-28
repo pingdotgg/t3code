@@ -739,7 +739,6 @@ export function PreviewView({
             children: revealInFileExplorerLabel(navigator.platform, messages),
             onClick: () => void bridge.revealArtifact(artifact.path),
           },
-          secondaryActionVariant: "outline",
         },
       });
     const renderCaptureToast = () => toastManager.update(toastId, captureToast());

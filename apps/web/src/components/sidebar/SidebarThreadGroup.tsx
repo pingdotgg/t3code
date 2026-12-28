@@ -354,11 +354,11 @@ export function SidebarThreadGroup(props: {
         "group/thread-group relative flex h-9 shrink-0 list-none items-center pt-1",
         props.tint &&
           cn(
-            "isolate before:absolute before:inset-x-0 before:top-1 before:bottom-0 before:-z-10 before:rounded-t-md",
-            collapsed && "before:rounded-b-md",
+            "isolate before:absolute before:inset-x-0 before:top-1 before:bottom-0 before:-z-10 before:rounded-t-(--control-radius)",
+            collapsed && "before:rounded-b-(--control-radius)",
             projectIconTintClassName(props.tint),
           ),
-        dragging && "z-20 rounded-md bg-sidebar shadow-lg",
+        dragging && "z-20 rounded-(--control-radius) bg-sidebar shadow-lg",
       )}
       style={{
         transform: props.contextDrag ? undefined : CSS.Translate.toString(transform),
@@ -393,7 +393,7 @@ export function SidebarThreadGroup(props: {
         onClick={props.onToggle}
         className={cn(
           // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
-          "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-(--control-radius) ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none default-light:hover:bg-input/24 hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           active
             ? "text-sidebar-foreground"
             : "text-sidebar-foreground/75 hover:text-sidebar-foreground",

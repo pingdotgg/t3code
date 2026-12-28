@@ -861,6 +861,8 @@ export function BranchToolbarBranchSelector({
     if (checkoutPullRequestItemValue && itemValue === checkoutPullRequestItemValue) {
       return (
         <ComboboxItem
+          variant="workspace"
+          className="sm:min-h-8"
           hideIndicator
           key={itemValue}
           index={index}
@@ -892,6 +894,8 @@ export function BranchToolbarBranchSelector({
     if (createBranchItemValue && itemValue === createBranchItemValue) {
       return (
         <ComboboxItem
+          variant="workspace"
+          className="sm:min-h-8"
           hideIndicator
           key={itemValue}
           index={index}
@@ -1031,7 +1035,7 @@ export function BranchToolbarBranchSelector({
           >
             <GitBranchIcon
               className={cn(
-                "size-3 shrink-0",
+                "size-3.5 shrink-0",
                 displayMode === "panel" && THREAD_DETAILS_PANEL_ICON_CLASS,
               )}
             />

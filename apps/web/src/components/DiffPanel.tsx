@@ -1480,7 +1480,7 @@ export default function DiffPanel({
                         <div
                           key={commit.sha}
                           className={cn(
-                            "flex items-center rounded-sm hover:bg-accent has-data-highlighted:bg-accent has-focus-visible:bg-accent [&_[data-checked]]:bg-transparent [&_[data-highlighted]]:bg-transparent",
+                            "flex items-center rounded-(--control-radius) hover:bg-accent has-data-highlighted:bg-accent has-focus-visible:bg-accent [&_[data-checked]]:bg-transparent [&_[data-highlighted]]:bg-transparent",
                             selectedCommitSha === commit.sha && "bg-foreground/[0.08]",
                           )}
                         >
@@ -1716,6 +1716,7 @@ export default function DiffPanel({
                 className="w-72 min-w-0 max-w-[calc(100vw-1rem)] overflow-hidden"
               >
                 <ComboboxSearchInput
+                  fullWidthDivider
                   dir="ltr"
                   pending={isLoadingBaseRefs}
                   placeholder={gt`Search refs...`}
@@ -1744,7 +1745,7 @@ export default function DiffPanel({
                       return (
                         <ComboboxItem
                           key={AUTOMATIC_BASE_REF}
-                          className="w-full min-w-0 grid-cols-[1rem_minmax(0,1fr)]"
+                          className="w-full min-w-0 grid-cols-[1rem_minmax(0,1fr)] sm:min-h-8"
                           value={AUTOMATIC_BASE_REF}
                         >
                           <span className="block min-w-0 truncate">
@@ -1760,7 +1761,7 @@ export default function DiffPanel({
                     return (
                       <ComboboxItem
                         key={choice.id}
-                        className="w-full min-w-0 grid-cols-[1rem_minmax(0,1fr)]"
+                        className="w-full min-w-0 grid-cols-[1rem_minmax(0,1fr)] sm:min-h-8"
                         value={item}
                       >
                         <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_2rem] items-center overflow-hidden">

@@ -639,12 +639,12 @@ function RemoveMcpServer({
           <AlertDialogFooter>
             <AlertDialogClose
               disabled={removing === "busy"}
-              render={<Button variant="outline" disabled={removing === "busy"} />}
+              render={<Button variant="soft" disabled={removing === "busy"} />}
             >
               <T>Cancel</T>
             </AlertDialogClose>
             <Button
-              variant="destructive"
+              variant="destructive-soft"
               disabled={removing === "busy"}
               onClick={() => void remove()}
             >

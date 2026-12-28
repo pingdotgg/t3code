@@ -573,7 +573,7 @@ function createField(
 
 function createStyleSection(): HTMLElement {
   const section = document.createElement("section");
-  section.className = "grid gap-1 border-t border-border py-2";
+  section.className = "grid gap-1 border-border py-2 not-first:border-t";
   return section;
 }
 
@@ -637,7 +637,7 @@ function startAnnotation(
   const toolbar = document.createElement("div");
   toolbar.setAttribute(OVERLAY_ATTRIBUTE, "");
   toolbar.className =
-    "pointer-events-auto fixed top-2.5 left-1/2 flex -translate-x-1/2 gap-0.5 rounded-lg border border-border bg-popover/95 p-1 text-popover-foreground shadow-lg backdrop-blur-xl";
+    "pointer-events-auto fixed top-2.5 left-1/2 flex -translate-x-1/2 gap-1 rounded-xl border border-border bg-popover/95 p-1 text-popover-foreground shadow-lg backdrop-blur-xl";
   toolbar.style.zIndex = String(CHROME_LAYER_Z_INDEX);
   root.appendChild(toolbar);
 
@@ -649,25 +649,32 @@ function startAnnotation(
   root.appendChild(editor);
 
   const composerRow = document.createElement("div");
-  composerRow.className = "flex items-start gap-2 p-2";
+  composerRow.className = "flex items-center gap-2 p-2";
 
-  const adjust = createButton("", "Expand annotation editor");
-  adjust.setAttribute("aria-label", "Expand annotation editor");
+  const createComposerIconButton = (label: string) => {
+    const button = createButton("", label);
+    button.setAttribute("aria-label", label);
+    button.classList.replace("px-2", "p-0");
+    button.classList.replace("rounded-md", "rounded-lg");
+    button.classList.replace("text-foreground", "text-muted-foreground");
+    button.className += " w-7 shrink-0 hover:text-accent-foreground";
+    return button;
+  };
+
+  const adjust = createComposerIconButton("Expand annotation editor");
   adjust.setAttribute("aria-expanded", "false");
-  adjust.className +=
-    " h-8 w-8 shrink-0 bg-muted p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground";
   adjust.replaceChildren(
     createSvg(document, [
       "svg",
-      { viewBox: "0 0 20 20", width: "15", height: "15", "aria-hidden": "true" },
+      { viewBox: "0 0 24 24", width: "16", height: "16", "aria-hidden": "true" },
       [
         [
           "path",
           {
-            d: "M4 5h12M4 10h12M4 15h12M7 3v4M13 8v4M9 13v4",
+            d: "M3 5h18M3 12h18M3 19h18M8 2v6M16 9v6M10 16v6",
             fill: "none",
             stroke: "currentColor",
-            "stroke-width": "1.6",
+            "stroke-width": "2",
             "stroke-linecap": "round",
           },
         ],
@@ -681,15 +688,14 @@ function startAnnotation(
   comment.setAttribute("dir", "auto");
   comment.rows = 1;
   comment.className =
-    "min-h-8 max-h-24 min-w-0 flex-1 resize-none overflow-y-hidden border-0 border-b border-b-transparent bg-transparent px-0 py-1.5 font-sans text-sm leading-5 text-foreground outline-none ring-0 placeholder:text-muted-foreground focus:border-b-primary focus:outline-none focus:ring-0";
+    "block min-h-7 max-h-24 w-full resize-none overflow-y-hidden border-0 bg-transparent px-0 py-1 font-sans text-sm leading-5 text-foreground outline-none ring-0 placeholder:text-muted-foreground focus:outline-none focus:ring-0";
   // The textarea keeps its place and height under the level bars; only its text hides.
   const commentField = document.createElement("div");
   commentField.className = "min-w-0 flex-1";
   commentField.style.position = "relative";
-  comment.classList.add("w-full");
   const levelCanvas = document.createElement("canvas");
   levelCanvas.className =
-    "pointer-events-none absolute inset-x-0 top-0 h-8 w-full text-muted-foreground";
+    "pointer-events-none absolute inset-x-0 top-0 h-7 w-full text-muted-foreground";
   levelCanvas.setAttribute("aria-hidden", "true");
   levelCanvas.hidden = true;
   commentField.append(comment, levelCanvas);
@@ -725,14 +731,12 @@ function startAnnotation(
       ["rect", { x: "9", y: "2", width: "6", height: "13", rx: "3" }],
     ],
   ];
-  const voiceButton = createButton("", "Start voice input");
+  const voiceButton = createComposerIconButton("Start voice input");
   voiceButton.replaceChildren(createSvg(document, micIcon));
-  voiceButton.className += " h-8 w-8 shrink-0 p-0 text-muted-foreground";
   voiceButton.hidden = true;
-  voiceButton.setAttribute("aria-label", "Start voice input");
   composerRow.appendChild(voiceButton);
   const voiceSkip = createButton("Skip", "Skip transcript cleanup");
-  voiceSkip.className += " h-8 shrink-0 px-2.5";
+  voiceSkip.className += " shrink-0 px-2.5";
   voiceSkip.hidden = true;
   composerRow.insertBefore(voiceSkip, voiceButton);
   // Only an error has a row of its own: what went wrong and a way to dismiss it.
@@ -972,14 +976,6 @@ function startAnnotation(
     }
   };
 
-  const dragHandle = document.createElement("button");
-  dragHandle.type = "button";
-  dragHandle.textContent = "⠿";
-  dragHandle.title = "Drag annotation editor";
-  dragHandle.className =
-    "hidden h-8 w-6 shrink-0 cursor-grab select-none border-0 bg-transparent p-0 font-sans text-lg font-bold leading-5 text-muted-foreground";
-  composerRow.appendChild(dragHandle);
-
   const submit = createButton("Attach", "Attach annotation and screenshot (Enter)");
   const updateSendHint = () => {
     submit.title = sendEnabled
@@ -987,9 +983,30 @@ function startAnnotation(
       : "Attach annotation and screenshot (Enter)";
   };
   updateSendHint();
+  submit.classList.replace("rounded-md", "rounded-lg");
   submit.className +=
-    " h-8 shrink-0 border-primary bg-primary px-3 text-primary-foreground shadow-sm hover:bg-primary/90";
-  composerRow.appendChild(submit);
+    " shrink-0 border-primary bg-primary px-3 text-primary-foreground shadow-sm hover:bg-primary/90";
+
+  const dragHandle = createComposerIconButton("Drag annotation editor");
+  dragHandle.classList.replace("cursor-pointer", "cursor-grab");
+  dragHandle.classList.add("select-none");
+  dragHandle.hidden = true;
+  dragHandle.appendChild(
+    createSvg(document, [
+      "svg",
+      {
+        viewBox: "0 0 16 16",
+        width: "16",
+        height: "16",
+        fill: "currentColor",
+        "aria-hidden": "true",
+      },
+      [3, 8, 13].flatMap((y) =>
+        [5.5, 10.5].map((x) => ["circle", { cx: String(x), cy: String(y), r: "1.4" }] as const),
+      ),
+    ]),
+  );
+  composerRow.append(submit, dragHandle);
   editor.append(composerRow, voiceRow, voiceProgress);
 
   const stylePanel = document.createElement("div");
@@ -1063,6 +1080,7 @@ function startAnnotation(
     for (const [candidate, button] of toolButtons) {
       const active = candidate === tool;
       button.classList.toggle("bg-primary/10", active);
+      button.classList.toggle("hover:bg-accent", !active);
       button.classList.toggle("text-primary", active);
       button.classList.toggle("text-foreground", !active);
     }
@@ -1412,7 +1430,8 @@ function startAnnotation(
   ];
   for (const [candidate, label, title] of tools) {
     const button = createButton(label, title);
-    button.className += " h-8 px-2.5 text-sm";
+    button.classList.replace("rounded-md", "rounded-lg");
+    button.className += " px-2.5 text-sm";
     button.addEventListener("click", () => {
       tool = candidate;
       refreshToolButtons();
@@ -1502,7 +1521,7 @@ function startAnnotation(
       editorExpanded = true;
       editorPosition = { left: rect.left, top: rect.top };
       stylePanel.style.display = selected.size > 0 ? "grid" : "none";
-      dragHandle.style.display = "block";
+      dragHandle.hidden = false;
       adjust.setAttribute("aria-expanded", "true");
       adjust.title = "Collapse annotation editor";
       adjust.setAttribute("aria-label", "Collapse annotation editor");
@@ -1511,7 +1530,7 @@ function startAnnotation(
       editorExpanded = false;
       editorPosition = null;
       stylePanel.style.display = "none";
-      dragHandle.style.display = "none";
+      dragHandle.hidden = true;
       adjust.setAttribute("aria-expanded", "false");
       adjust.title = "Expand annotation editor";
       adjust.setAttribute("aria-label", "Expand annotation editor");

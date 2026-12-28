@@ -379,7 +379,6 @@ function ProjectBindings({
               >
                 <SelectTrigger
                   aria-label={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
-                  className="w-full @min-[32rem]/settings-row:w-56"
                   size="sm"
                 >
                   <SelectValue>

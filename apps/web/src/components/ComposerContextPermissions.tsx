@@ -79,7 +79,7 @@ export function ComposerContextPermissions(props: {
           </>
         }
       >
-        <Icon aria-hidden="true" className="size-3" />
+        <Icon aria-hidden="true" className="size-3.5" />
         <ComposerContextLabel>{label}</ComposerContextLabel>
       </SharedTooltipTrigger>
       <MenuPopup side="top" align="end" {...composerMenuProps}>

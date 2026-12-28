@@ -1,5 +1,6 @@
 import React, { type ReactNode, type SVGProps, useId } from "react";
 import { cn } from "~/lib/utils";
+import { observeSyncedAnimation } from "~/lib/visibleAnimation";
 
 import { CLAUDE_LOGO_PATH, OPENAI_LOGO_PATH } from "./logoPaths";
 
@@ -616,6 +617,29 @@ function FilledGlyphIcon({
 }
 
 const DISC = <circle cx="12" cy="12" r="10" />;
+
+const RING_DOT_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
+
+/** A ring of dots that gathers into one dot and spreads out again. */
+export const WorkingDotsIcon: Icon = (props) => (
+  <svg ref={observeSyncedAnimation} viewBox="-12 -12 24 24" fill="currentColor" {...props}>
+    {RING_DOT_ANGLES.map((angle) => (
+      <g key={angle} transform={`rotate(${angle})`}>
+        <circle r="1.5" className="working-dot" />
+      </g>
+    ))}
+  </svg>
+);
+
+/** The working ring held still around a center dot. */
+export const WaitingDotsIcon: Icon = (props) => (
+  <svg viewBox="-12 -12 24 24" fill="currentColor" {...props}>
+    {RING_DOT_ANGLES.map((angle) => (
+      <circle key={angle} cy="-9.5" r="1.5" transform={`rotate(${angle})`} />
+    ))}
+    <circle r="2" />
+  </svg>
+);
 
 export const CircleCheckFilledIcon: Icon = (props) => (
   <FilledGlyphIcon shape={DISC} glyph="m7.5 12 3 3 6-6" {...props} />

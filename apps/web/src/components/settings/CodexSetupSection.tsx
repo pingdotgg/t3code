@@ -546,6 +546,7 @@ function ManagedCodexSetup({
   const signOut = async () => {
     const confirmed = await ensureLocalApi().dialogs.confirm(
       gt`Sign out of ${{ provider: name }}? This stops running threads that share this sign-in. Thread history is kept.`,
+      { variant: "destructive", confirmLabel: gt`Sign out` },
     );
     if (confirmed && (await run("signOut", () => logoutAuth(target)))) {
       toastManager.add({ type: "success", title: gt`Signed out of ${{ provider: name }}` });
@@ -557,7 +558,7 @@ function ManagedCodexSetup({
     if (connection === undefined) return;
     const confirmed = await ensureLocalApi().dialogs.confirm(
       gt`Remove the connection to ${{ connection }}? You can sign in with that account again.`,
-      { variant: "destructive" },
+      { variant: "destructive", confirmLabel: gt`Remove` },
     );
     if (confirmed) {
       await run("removeMethod", () =>

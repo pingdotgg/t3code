@@ -3,7 +3,7 @@ import { useRender } from "@base-ui/react/use-render";
 import { cva, type VariantProps } from "class-variance-authority";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type M, T, useGT, useMessages } from "gt-react";
-import { PanelLeftCloseIcon, PanelLeftIcon } from "lucide-react";
+import { PanelLeftIcon } from "lucide-react";
 import * as React from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
@@ -488,7 +488,7 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
       variant="ghost"
       {...props}
     >
-      {isOpen ? <PanelLeftCloseIcon className="size-4" /> : <PanelLeftIcon className="size-4" />}
+      <PanelLeftIcon className="size-4" />
       <span className="sr-only">
         <T>Toggle Sidebar</T>
       </span>
@@ -887,7 +887,10 @@ function SidebarGroup({ className, ...props }: React.ComponentProps<"div">) {
 function SidebarMenu({ className, ...props }: React.ComponentProps<"ul">) {
   return (
     <ul
-      className={cn("flex w-full min-w-0 flex-col gap-1", className)}
+      className={cn(
+        "flex w-full min-w-0 flex-col gap-1 in-data-[sidebar=footer]:px-0.5",
+        className,
+      )}
       data-sidebar="menu"
       data-slot="sidebar-menu"
       {...props}
@@ -916,13 +919,15 @@ const sidebarMenuButtonVariants = cva(
     variants: {
       size: {
         default:
-          "h-8 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-1.5 text-sm",
-        icon: "size-8 justify-center rounded-[var(--control-radius)] p-0",
+          "h-8 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-1.5 text-sm in-data-[sidebar=footer]:h-7 in-data-[sidebar=footer]:py-1 in-data-[sidebar=footer]:default-light:hover:bg-sidebar-border",
+        icon: "size-7 justify-center rounded-[var(--control-radius)] p-0 default-light:hover:bg-sidebar-border",
         lg: "h-12 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-sm group-data-[collapsible=icon]:p-0!",
         sm: "h-7 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-xs",
       },
       variant: {
         default: "font-medium text-sidebar-muted-foreground/80",
+        settings:
+          "font-medium text-sidebar-muted-foreground/80 not-forced-colors:default-light:data-[active=true]:bg-sidebar-border not-forced-colors:default-light:data-[active=false]:hover:bg-input/24",
         outline: "bg-sidebar-control-surface ring-1 ring-sidebar-border",
       },
     },

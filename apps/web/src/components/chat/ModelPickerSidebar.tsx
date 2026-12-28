@@ -229,7 +229,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
                   </TooltipPopup>
                 </Tooltip>
               </div>
-              <div className="border-b border-border/70" aria-hidden="true" />
+              <div className="-mx-1 border-b border-border/70" aria-hidden="true" />
             </>
           ) : null}
 

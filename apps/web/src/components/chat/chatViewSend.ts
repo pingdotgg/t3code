@@ -144,9 +144,10 @@ export async function startFanoutThread(input: {
                       ?.dialogs.confirm(
                         m(
                           msg(
-                            "The previous request may already be running. Check its thread first. Allow another send that could create a duplicate thread?",
+                            "Allow retry?\nThe previous request may already be running. Check its thread first. Retrying could create a duplicate thread.",
                           ),
                         ),
+                        { confirmLabel: m(msg("Allow retry")) },
                       )
                       .then(
                         (confirmed) => {

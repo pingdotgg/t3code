@@ -226,10 +226,10 @@ function LabsNotice() {
       </View>
       <View layout={{ flex: 1, gap: 2 }}>
         <Text fontSize={16} fontWeight="bold" color={theme.warningForeground} numberOfLines={0}>
-          {m(msg("These are EXPERIMENTAL features."))}
+          {m(msg("Experimental features"))}
         </Text>
         <Text fontSize={14} color={theme.warningForeground} numberOfLines={0}>
-          {m(msg("Things here can break, change and disappear at any point"))}
+          {m(msg("These may change, break, or be removed at any time."))}
         </Text>
       </View>
       <Pressable

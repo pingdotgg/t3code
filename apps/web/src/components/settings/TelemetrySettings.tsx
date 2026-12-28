@@ -149,7 +149,7 @@ function TelemetryChangeDialog({
 
   return (
     <AlertDialog open onOpenChange={(open) => (open || saving ? undefined : onClose([]))}>
-      <AlertDialogPopup>
+      <AlertDialogPopup className="max-w-lg">
         <AlertDialogHeader>
           <AlertDialogTitle>
             {tier === "off"
@@ -193,7 +193,7 @@ function TelemetryChangeDialog({
           </p>
         </div>
         <AlertDialogFooter>
-          <AlertDialogClose disabled={saving} render={<Button variant="outline" />}>
+          <AlertDialogClose disabled={saving} render={<Button variant="soft" />}>
             <T>Cancel</T>
           </AlertDialogClose>
           <Button disabled={saving} onClick={confirm}>
@@ -269,27 +269,25 @@ export function TelemetrySettings() {
         </>
       }
       control={
-        <div className="w-full sm:w-40">
-          <Select
-            value={tier}
-            disabled={tier === null || lock !== null}
-            onValueChange={(next) => {
-              const chosen = TIERS.find((candidate) => candidate === next);
-              if (chosen !== undefined) choose(chosen);
-            }}
-          >
-            <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Telemetry level`}>
-              <SelectValue>{tier === null ? null : m(TIER_LABELS[tier])}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {TIERS.map((candidate) => (
-                <SelectItem key={candidate} value={candidate}>
-                  {m(TIER_LABELS[candidate])}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        </div>
+        <Select
+          value={tier}
+          disabled={tier === null || lock !== null}
+          onValueChange={(next) => {
+            const chosen = TIERS.find((candidate) => candidate === next);
+            if (chosen !== undefined) choose(chosen);
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt`Telemetry level`}>
+            <SelectValue>{tier === null ? null : m(TIER_LABELS[tier])}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {TIERS.map((candidate) => (
+              <SelectItem key={candidate} value={candidate}>
+                {m(TIER_LABELS[candidate])}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
       }
     >
       {failed.length > 0 || differing.length > 0 || canApplyAgain ? (

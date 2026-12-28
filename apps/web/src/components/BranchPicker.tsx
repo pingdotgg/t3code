@@ -109,6 +109,7 @@ export function BranchPicker({
       {children}
       <ComboboxPopup {...popupProps}>
         <ComboboxSearchInput
+          fullWidthDivider
           dir="ltr"
           pending={isLoadingRefs || isFetchingNextPage}
           placeholder={gt`Search refs...`}
@@ -135,8 +136,8 @@ export function BranchPicker({
           <ComboboxEmpty>
             {isLoadingRefs ? gt`Loading refs...` : <T>No refs found.</T>}
           </ComboboxEmpty>
-          <div className="relative flex min-h-0 w-full max-h-56 flex-1 flex-col overflow-hidden">
-            <ComboboxListVirtualized className="flex size-full min-h-0 min-w-0 flex-col">
+          <div className="relative flex min-h-0 w-full max-h-56 flex-1 flex-col overflow-hidden pe-0.5 pt-0.5">
+            <ComboboxListVirtualized flush className="flex size-full min-h-0 min-w-0 flex-col">
               <LegendList<string>
                 ref={branchScrollRef}
                 data={filteredItems}
@@ -145,7 +146,7 @@ export function BranchPicker({
                 {...(getItemType ? { getItemType } : {})}
                 renderItem={({ item, index }) => renderItem(item, index)}
                 extraData={renderItem}
-                estimatedItemSize={28}
+                estimatedItemSize={32}
                 drawDistance={336}
                 onScroll={updateBranchListScrollFades}
                 onLayout={updateBranchListScrollFades}
@@ -153,7 +154,7 @@ export function BranchPicker({
                 onEndReached={fetchNextBranchPage}
                 onEndReachedThreshold={0.5}
                 className={cn(
-                  "min-h-0 max-h-56 scrollbar-gutter-stable overflow-x-hidden overscroll-y-contain ps-1 pe-0 py-2",
+                  "min-h-0 max-h-56 scrollbar-gutter-stable overflow-x-hidden overscroll-y-contain ps-2 pe-0.5 pt-2.5 pb-3",
                   getVirtualizedScrollFadeClassName({
                     top: showTopBranchScrollFade,
                     bottom: showBottomBranchScrollFade,
@@ -240,6 +241,8 @@ export function BranchPickerRefItem({
           : null;
   return (
     <ComboboxItem
+      variant="workspace"
+      className="sm:min-h-8"
       disabled={disabled}
       hideIndicator
       key={itemValue}
@@ -250,7 +253,7 @@ export function BranchPickerRefItem({
     >
       <div className="flex w-full min-w-0 items-center justify-between gap-2">
         <MiddleTruncate value={itemValue} className="flex-1" />
-        {badge && <span className="shrink-0 text-3xs text-muted-foreground/45">{badge}</span>}
+        {badge && <span className="shrink-0 text-2xs text-muted-foreground/45">{badge}</span>}
       </div>
     </ComboboxItem>
   );

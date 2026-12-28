@@ -377,7 +377,7 @@ export function TimelineMinimap({
               className="absolute left-8 w-80 -translate-y-1/2"
               style={{ top: `${activeTopPercent}%` }}
             >
-              <span className="dropdown-glass block rounded-xl p-3 text-left text-popover-foreground shadow-xl shadow-black/25">
+              <span className="dropdown-glass block rounded-xl p-3 text-left text-popover-foreground shadow-dropdown dark:shadow-dropdown-dark">
                 <span
                   dir="auto"
                   className="block max-w-full truncate text-sm font-medium leading-5"
