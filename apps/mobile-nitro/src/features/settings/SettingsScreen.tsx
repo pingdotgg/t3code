@@ -466,6 +466,7 @@ function settingsSections(input: {
           terms: [
             msg("Auto-settle"),
             msg("Usage limits"),
+            msg("Default machine"),
             msg({ context: "settings search keyword" })`new threads`,
             msg({ context: "settings search keyword" })`default workspace`,
             msg({ context: "settings search keyword" })`default permissions`,

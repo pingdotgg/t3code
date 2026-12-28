@@ -34,7 +34,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { useProjects, useServerConfigs } from "../../state/entities";
-import { readNewThreadProject } from "../../state/new-thread-project";
+import { readDraftProject, readNewThreadProject } from "../../state/new-thread-project";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
@@ -175,7 +175,14 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const m = useMessages();
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
-  const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
+  const {
+    projectScopes,
+    selectedEnvironmentId,
+    manualEnvironmentId,
+    selectedProject,
+    selectedProjectKey,
+    setProject,
+  } = useNewTaskFlow();
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
@@ -253,19 +260,22 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   }, []);
   useFocusEffect(useCallback(() => cancelPendingScratch, [cancelPendingScratch]));
 
-  async function selectProject(project: EnvironmentProject, signal?: AbortSignal): Promise<void> {
+  async function selectProject(
+    picked: EnvironmentProject,
+    scratchSignal?: AbortSignal,
+  ): Promise<void> {
     if (incomingShare?.destination && !reservedDestinationProject) {
       try {
         await releaseShareReservation(incomingShare.id, incomingShare.destination);
       } catch (error) {
-        if (signal?.aborted) return;
+        if (scratchSignal?.aborted) return;
         Dialog.alert(
           gt`Could not change project`,
           errorDisplayMessage(error, m) ?? gt`The shared content reservation could not be updated.`,
         );
         return;
       }
-      if (signal?.aborted) return;
+      if (scratchSignal?.aborted) return;
     }
     const root = navigation.getState()?.routeNames.includes("NewTaskProject")
       ? navigation
@@ -273,10 +283,20 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     const rootState = root?.getState();
     const threadRoute = rootState?.routes[rootState.index - 1];
     if (routeDraftId === undefined && isDraftThreadRoute(threadRoute)) {
-      setProject(project);
+      const target = scratchSignal
+        ? { project: picked, manualEnvironment: picked.environmentId === manualEnvironmentId }
+        : readDraftProject(picked, {
+            draftProject: selectedProjectKey === null ? null : selectedProject,
+            manualEnvironmentId,
+          });
+      setProject(target.project, undefined, target.manualEnvironment);
       root?.goBack();
       return;
     }
+    await openDraft(scratchSignal ? picked : readNewThreadProject(picked), scratchSignal);
+  }
+
+  async function openDraft(project: EnvironmentProject, signal?: AbortSignal): Promise<void> {
     // Restamp only on choice, so backing out leaves the draft as it was.
     const retargeted =
       routeDraftId === undefined
@@ -310,7 +330,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
 
   function chooseProject(project: EnvironmentProject): void {
     cancelPendingScratch();
-    void selectProject(readNewThreadProject(project));
+    void selectProject(project);
   }
 
   async function startScratch(): Promise<void> {

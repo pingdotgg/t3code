@@ -1,5 +1,6 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import type { NewThreadProjectScope } from "@t3tools/client-runtime/state/new-thread-project";
 import {
   isPickableProjectMember,
   isRepositoryRootProject,
@@ -249,9 +250,13 @@ export function newTaskDestination(options: {
   readonly useLastProject: boolean | undefined;
   readonly currentProject: ProjectRef | undefined;
   readonly filteredProject: ProjectRef | undefined;
+  readonly filteredEnvironmentId?: EnvironmentId | null;
   readonly lastProject: ProjectRef | undefined;
   /** Moves the pick off a machine that cannot run a thread. */
-  readonly onReadyMachine: (project: EnvironmentProject) => EnvironmentProject;
+  readonly onReadyMachine: (
+    project: EnvironmentProject,
+    scope?: NewThreadProjectScope,
+  ) => EnvironmentProject;
 }) {
   const find = (ref: ProjectRef | undefined) =>
     ref &&
@@ -266,7 +271,12 @@ export function newTaskDestination(options: {
       : (find(options.currentProject) ??
         find(options.filteredProject) ??
         (last?.archivedAt == null ? last : undefined));
-  const project = picked && options.onReadyMachine(picked);
+  const project =
+    picked &&
+    options.onReadyMachine(
+      picked,
+      options.filteredEnvironmentId === picked.environmentId ? { projects: [picked] } : undefined,
+    );
   return project
     ? {
         draft: {

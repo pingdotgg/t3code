@@ -7,12 +7,19 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
 import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
-import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadProject.ts";
+import {
+  projectHasReadyProvider,
+  projectMachineOptions,
+  resolveDraftProject,
+  resolveNewThreadProject,
+  withProjectDefaultEnvironment,
+} from "./newThreadProject.ts";
 import {
   buildProjectGroups,
   derivePhysicalProjectKey,
   isRepositoryRootProject,
   isSubfolderOfRepositoryGroup,
+  projectGroupMembers,
   resolveGroupDefaultProject,
   resolveScratchProjectScopeKey,
   type ProjectGroupingSettings,
@@ -282,6 +289,168 @@ describe("buildProjectGroups", () => {
       "remote-root",
     );
     expect(resolveGroupDefaultProject(archivedTool, all, settings("separate")).id).toBe("old-tool");
+  });
+
+  it("prefers a ready checkout on the saved machine, falling back without moving unrelated projects", () => {
+    const local = makeProject("local", "/work/demo");
+    const remote = makeProject("remote", "/srv/demo", {
+      environmentId: EnvironmentId.make("remote"),
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/srv/demo" },
+    });
+    const nested = { ...remote, id: ProjectId.make("nested"), workspaceRoot: "/srv/demo/app" };
+    const archived = { ...remote, archivedAt: "2026-04-01T00:00:00.000Z" };
+    const other = makeProject("other", "/other", { environmentId: EnvironmentId.make("other") });
+    const scratch = { ...remote, isScratch: true as const };
+    const projects = [local, nested, remote, other];
+    const groupKey = repositoryIdentity.canonicalKey;
+    const projectDefaultEnvironmentIds = { [groupKey]: remote.environmentId };
+    const input = {
+      project: local,
+      projects,
+      settings: settings("repository"),
+      projectDefaultEnvironmentIds,
+      hasReadyProvider: () => true,
+    };
+    expect(resolveNewThreadProject(input)).toBe(remote);
+    const manual = { ...input, project: remote, manualEnvironmentId: local.environmentId };
+    expect(resolveNewThreadProject(manual)).toBe(local);
+    expect(resolveNewThreadProject({ ...manual, projectDefaultEnvironmentIds: {} })).toBe(local);
+    expect(resolveNewThreadProject({ ...manual, projects: [remote] })).toBe(remote);
+    expect(
+      resolveNewThreadProject({ ...manual, hasReadyProvider: (p) => (p === local ? null : true) }),
+    ).toBe(local);
+    expect(resolveNewThreadProject({ ...manual, hasReadyProvider: (p) => p !== local })).toBe(
+      remote,
+    );
+    expect(
+      resolveDraftProject({ ...manual, project: local, hasReadyProvider: () => false }),
+    ).toEqual({
+      project: local,
+      manualEnvironment: false,
+    });
+    expect(resolveNewThreadProject({ ...input, draftProject: local })).toBe(local);
+    const reselected = { ...input, draftProject: local, project: remote };
+    expect(resolveNewThreadProject({ ...reselected, hasReadyProvider: (p) => p !== local })).toBe(
+      remote,
+    );
+    expect(
+      resolveNewThreadProject({
+        ...reselected,
+        hasReadyProvider: (p) => (p === local ? null : true),
+      }),
+    ).toBe(local);
+    expect(resolveDraftProject({ ...manual, draftProject: local })).toEqual({
+      project: local,
+      manualEnvironment: true,
+    });
+    expect(
+      resolveNewThreadProject({
+        ...input,
+        draftProject: makeProject("unrelated", "/unrelated", { repositoryIdentity: null }),
+      }),
+    ).toBe(remote);
+    expect(resolveNewThreadProject({ ...input, project: nested })).toBe(nested);
+    expect(resolveNewThreadProject({ ...input, settings: settings("separate") })).toBe(local);
+    expect(resolveNewThreadProject({ ...input, projects: [local, archived, scratch] })).toBe(local);
+    expect(resolveNewThreadProject({ ...input, project: { ...local, isScratch: true } }).id).toBe(
+      local.id,
+    );
+    for (const unavailable of [null, false]) {
+      const hasReadyProvider = (project: EnvironmentProject) =>
+        project.environmentId === remote.environmentId ? unavailable : true;
+      expect(resolveNewThreadProject({ ...input, hasReadyProvider })).toBe(local);
+      expect(resolveNewThreadProject({ ...input, project: remote, hasReadyProvider })).toBe(local);
+      expect(
+        resolveNewThreadProject({
+          ...input,
+          hasReadyProvider: (project) => (project === other ? true : unavailable),
+        }),
+      ).toBe(other);
+    }
+    expect(resolveNewThreadProject({ ...input, hasReadyProvider: () => null })).toBe(local);
+  });
+
+  it.each([
+    { saved: "workshop", workshopReady: null },
+    { saved: "studio", workshopReady: false },
+  ])(
+    "prefers a ready visible machine when the saved machine is $saved",
+    ({ saved, workshopReady }) => {
+      const machine = (id: string) =>
+        makeProject(id, `/${id}/demo`, { environmentId: EnvironmentId.make(id) });
+      const studio = machine("studio");
+      const workshop = machine("workshop");
+      const laptop = machine("laptop");
+      const input = {
+        project: workshop,
+        projects: [studio, workshop, laptop],
+        visibleProjects: [workshop, laptop],
+        settings: settings("repository"),
+        projectDefaultEnvironmentIds: {
+          [repositoryIdentity.canonicalKey]: EnvironmentId.make(saved),
+        },
+        hasReadyProvider: (project: EnvironmentProject) =>
+          project === workshop ? workshopReady : true,
+      };
+      expect(resolveNewThreadProject(input)).toBe(laptop);
+      expect(resolveNewThreadProject({ ...input, visibleProjects: [workshop] })).toBe(studio);
+      expect(resolveNewThreadProject({ ...input, projectDefaultEnvironmentIds: {} })).toBe(
+        workshopReady === null ? workshop : studio,
+      );
+    },
+  );
+
+  it("keeps a missing machine clearable while editing only the selected logical group", () => {
+    const project = makeProject("local", "/work/demo");
+    const remote = makeProject("remote", "/srv/demo", {
+      environmentId: EnvironmentId.make("remote"),
+    });
+    const input = {
+      project,
+      settings: settings("repository"),
+      projects: [
+        project,
+        remote,
+        { ...remote, id: ProjectId.make("app"), workspaceRoot: "/srv/demo/app" },
+      ],
+    };
+    const groupKey = repositoryIdentity.canonicalKey;
+    const other = { other: environmentId };
+    const first = withProjectDefaultEnvironment(other, groupKey, environmentId);
+    const saved = withProjectDefaultEnvironment(first, groupKey, remote.environmentId);
+    expect(first).toEqual({ ...other, [groupKey]: environmentId });
+    expect(
+      projectMachineOptions(projectGroupMembers(project, input.projects, input.settings)),
+    ).toEqual({
+      groupKey,
+      environmentIds: [environmentId, remote.environmentId],
+      defaultEnvironmentId: null,
+      visible: true,
+    });
+    const isolated = {
+      ...input,
+      settings: settings("repository", { [derivePhysicalProjectKey(remote)]: "separate" }),
+      projects: [
+        project,
+        remote,
+        { ...remote, isScratch: true as const, workspaceRoot: "/scratch" },
+        { ...remote, archivedAt: "2026-04-01T00:00:00.000Z", workspaceRoot: "/old" },
+      ],
+    };
+    const isolatedGroup = projectGroupMembers(project, isolated.projects, isolated.settings);
+    expect(
+      projectMachineOptions({ ...isolatedGroup, projectDefaultEnvironmentIds: saved }),
+    ).toEqual({
+      groupKey,
+      environmentIds: [environmentId],
+      defaultEnvironmentId: remote.environmentId,
+      visible: true,
+    });
+    const cleared = withProjectDefaultEnvironment(saved, groupKey, null);
+    expect(cleared).toEqual(other);
+    expect(
+      projectMachineOptions({ ...isolatedGroup, projectDefaultEnvironmentIds: cleared }).visible,
+    ).toBe(false);
   });
 
   it("moves a new thread off a machine only once none of its providers can run it", () => {

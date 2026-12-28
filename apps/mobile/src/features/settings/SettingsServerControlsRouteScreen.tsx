@@ -1,3 +1,12 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  projectMachineSetting,
+  withProjectDefaultEnvironment,
+} from "@t3tools/client-runtime/state/new-thread-project";
+import type { ProjectGroup } from "@t3tools/client-runtime/state/project-grouping";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useEnvironments } from "../../state/environments";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
@@ -59,6 +68,47 @@ import {
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
+
+function ProjectMachineSection({ group }: { group: ProjectGroup }) {
+  const m = useMessages();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const { presentationById } = useEnvironments();
+  if (!AsyncResult.isSuccess(preferences)) return null;
+  const { projectDefaultEnvironmentIds } = preferences.value;
+  const setting = projectMachineSetting(
+    {
+      groupKey: group.key,
+      members: group.members.map((member) => member.project),
+      projectDefaultEnvironmentIds,
+    },
+    (id) => presentationById.get(id)?.entry.target.label,
+    m,
+  );
+  if (!setting) return null;
+  return (
+    <SettingsSection title={setting.title} footer={setting.description}>
+      {setting.choices.map((choice, index) => (
+        <SettingsChoiceRow
+          key={choice.environmentId ?? ""}
+          label={choice.label}
+          separated={index > 0}
+          selected={setting.defaultEnvironmentId === choice.environmentId}
+          disabled={choice.disabled}
+          onPress={() =>
+            void savePreferences({
+              projectDefaultEnvironmentIds: withProjectDefaultEnvironment(
+                projectDefaultEnvironmentIds,
+                group.key,
+                choice.environmentId,
+              ),
+            })
+          }
+        />
+      ))}
+    </SettingsSection>
+  );
+}
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
@@ -344,6 +394,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             ) : null}
             {props.page === "threads" ? (
               <>
+                {selectedProject ? <ProjectMachineSection group={selectedProject} /> : null}
                 <SettingsSection
                   title={gt`Default workspace`}
                   footer={managed("defaultThreadEnvMode")}

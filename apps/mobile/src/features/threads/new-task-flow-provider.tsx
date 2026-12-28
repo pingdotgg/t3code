@@ -146,6 +146,7 @@ type NewTaskFlowContextValue = {
   readonly activeNewTask: { readonly pendingKey: string | null } | null;
   readonly projectScopes: ReadonlyArray<HomeProjectScope>;
   readonly selectedEnvironmentId: EnvironmentId | null;
+  readonly manualEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
   readonly selectedModelKey: string | null;
   readonly workspaceMode: WorkspaceMode;
@@ -192,7 +193,11 @@ type NewTaskFlowContextValue = {
   readonly selectedProviderStatus: ServerProvider | null;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
   /** `group` is the group a new draft's thread joins; an existing draft keeps its own. */
-  readonly setProject: (project: EnvironmentProject, group?: ThreadGroup) => void;
+  readonly setProject: (
+    project: EnvironmentProject,
+    group?: ThreadGroup,
+    manualEnvironment?: boolean,
+  ) => void;
   /** The flow's project, read when a continuation resumes after an await. */
   readonly getSelectedProjectKey: () => string | null;
   /**
@@ -611,10 +616,15 @@ export function NewTaskFlowProvider(
     return createNewTaskDraft(target, group);
   };
 
-  const setProject = (project: EnvironmentProject, group?: ThreadGroup) => {
+  const setProject = (
+    project: EnvironmentProject,
+    group?: ThreadGroup,
+    manualEnvironment = false,
+  ) => {
     updateFlow({
       draftKey: carryDraftContentTo(project, undefined, group),
       environmentId: project.environmentId,
+      manualEnvironment,
       projectKey: scopedProjectKey(project.environmentId, project.id),
     });
   };
@@ -634,6 +644,7 @@ export function NewTaskFlowProvider(
     updateFlow({
       draftKey,
       environmentId,
+      manualEnvironment: true,
       projectKey: match ? scopedProjectKey(match.environmentId, match.id) : null,
     });
     const base =
@@ -672,6 +683,7 @@ export function NewTaskFlowProvider(
     if (routeDraftAwaitsProject || environmentId === selectedEnvironmentId) {
       latestSwitchRef.current = null;
       setSwitchingToEnvironmentId(null);
+      if (!routeDraftAwaitsProject) updateFlow({ environmentId, manualEnvironment: true });
       return true;
     }
     if (!isScratchDraft) {
@@ -702,7 +714,7 @@ export function NewTaskFlowProvider(
         const nextText = replaceTriagePlaybookLink(text, triage.value.prompt);
         if (nextText !== text) setComposerDraftText(draftKey, nextText);
       }
-      setProject(result.value);
+      setProject(result.value, undefined, true);
       return true;
     }
     if (!isAtomCommandInterrupted(result)) {
@@ -984,6 +996,10 @@ export function NewTaskFlowProvider(
     activeNewTask,
     projectScopes,
     selectedEnvironmentId,
+    manualEnvironmentId:
+      flowState.manualEnvironment && selectedEnvironmentIdOverride === selectedEnvironmentId
+        ? selectedEnvironmentId
+        : null,
     selectedProjectKey,
     selectedModelKey,
     workspaceMode,

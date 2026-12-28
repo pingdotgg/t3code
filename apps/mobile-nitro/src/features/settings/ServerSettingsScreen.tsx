@@ -1,3 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  projectMachineSetting,
+  withProjectDefaultEnvironment,
+} from "@t3tools/client-runtime/state/new-thread-project";
+import type { ProjectGroup } from "@t3tools/client-runtime/state/project-grouping";
+import { environmentPresentations } from "../../state/environments.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import {
   T3_TOOLS_TITLE,
@@ -44,7 +52,7 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { prompt } from "../../ui/uikit.ts";
+import { confirmAlert, prompt } from "../../ui/uikit.ts";
 import { ChoiceRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
@@ -63,6 +71,58 @@ import {
 } from "./scopedServerSettings.ts";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
+
+function ProjectMachineSection({ group }: { group: ProjectGroup }) {
+  const m = useMessages();
+  const preferences = useAtomValue(preferencesAtom);
+  const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
+  const { projectDefaultEnvironmentIds } = preferences;
+  const setting = projectMachineSetting(
+    {
+      groupKey: group.key,
+      members: group.members.map((member) => member.project),
+      projectDefaultEnvironmentIds,
+    },
+    (id) => presentationById.get(id)?.entry.target.label,
+    m,
+  );
+  if (!setting) return null;
+  async function saveMachine(environmentId: EnvironmentId | null) {
+    const current = () => readPreferences().projectDefaultEnvironmentIds;
+    const stillSelected = () => (current()[group.key] ?? null) === environmentId;
+    try {
+      await savePreferences({
+        projectDefaultEnvironmentIds: withProjectDefaultEnvironment(
+          current(),
+          group.key,
+          environmentId,
+        ),
+      });
+    } catch {
+      if (!stillSelected()) return;
+      const retry = await confirmAlert({
+        title: m(msg("Could not save settings")),
+        message: m(msg("Default machine")),
+        confirmTitle: m(msg("Retry")),
+      });
+      if (retry && stillSelected()) void saveMachine(environmentId);
+    }
+  }
+
+  return (
+    <GroupedSection title={setting.title} footer={setting.description}>
+      {setting.choices.map((choice) => (
+        <ChoiceRow
+          key={choice.environmentId ?? ""}
+          title={choice.label}
+          selected={setting.defaultEnvironmentId === choice.environmentId}
+          disabled={choice.disabled}
+          onPress={() => void saveMachine(choice.environmentId)}
+        />
+      ))}
+    </GroupedSection>
+  );
+}
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
@@ -716,6 +776,7 @@ export function ServerSettingsScreen() {
 
         {page === "threads" ? (
           <>
+            {selectedProject ? <ProjectMachineSection group={selectedProject} /> : null}
             {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
             {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
             {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}

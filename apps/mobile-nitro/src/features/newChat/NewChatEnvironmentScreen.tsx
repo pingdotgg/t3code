@@ -162,7 +162,9 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
     props.draft,
   );
   const select = (chosen: EnvironmentId) => {
-    if (chosen !== environmentId) {
+    if (chosen === environmentId) {
+      updateNewChat({ environmentId: chosen, manualEnvironment: true });
+    } else {
       // The same project on the other machine, matched by title as apps/mobile falls back to.
       const match = allProjects.find(
         (entry) => entry.environmentId === chosen && entry.title === project?.title,
@@ -174,6 +176,7 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
           : null;
       updateNewChat({
         environmentId: chosen,
+        manualEnvironment: true,
         projectId: match?.id ?? null,
         baseBranch: base,
         repositories: null,

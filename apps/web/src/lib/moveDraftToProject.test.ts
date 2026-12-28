@@ -9,23 +9,28 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
+import { openPullRequestQuestion } from "../components/pullRequest/usePullRequestActions";
 import {
   addPreparingComposerImages,
   cancelPreparingComposerImages,
 } from "../components/chat/preparingComposerImages";
 import { composerTargetKey, DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { getClientSettings } from "../hooks/useSettings";
+import type { NewThreadHandler } from "../hooks/useHandleNewThread";
+import * as settings from "../hooks/useSettings";
+import * as entities from "../state/entities";
+import * as routing from "@t3tools/client-runtime/state/new-thread-project";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { startFollowingWorkspaceDefaults } from "./followWorkspaceDefaults";
-import { moveDraftToProject } from "./moveDraftToProject";
+import { moveDraftToProject, switchDraftProject } from "./moveDraftToProject";
+import * as newThreadProject from "./newThreadProject";
 
 const destinationWorkspace = vi.hoisted(() => ({
   read: null as Promise<{ envMode?: "local" | "worktree" }> | null,
@@ -64,6 +69,14 @@ const current = makeProject("current");
 const added = makeProject("added");
 const currentRef = scopeProjectRef(environmentId, current.id);
 const addedRef = scopeProjectRef(environmentId, added.id);
+const repositoryIdentity = {
+  canonicalKey: "repo",
+  locator: {
+    source: "git-remote" as const,
+    remoteName: "origin",
+    remoteUrl: "https://example.org/repo.git",
+  },
+};
 
 beforeEach(() => {
   destinationWorkspace.read = null;
@@ -77,7 +90,106 @@ beforeEach(() => {
   useComposerDraftStore.getState().setProjectDraftThreadId(currentRef, draftId);
 });
 
+it.each([false, true])(
+  "routes PR questions to the project default unless a machine was picked (%s)",
+  async (picked) => {
+    const preferred = scopeProjectRef(EnvironmentId.make("remote"), added.id);
+    using _preferred = vi
+      .spyOn(newThreadProject, "readNewThreadProjectRef")
+      .mockReturnValue(preferred);
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(draftId, "Existing notes");
+    const open = vi
+      .fn<NewThreadHandler>()
+      .mockResolvedValue({ draftId, threadId: ThreadId.make("question") });
+    await openPullRequestQuestion(open, currentRef, picked, { prompt: "Explain the change" });
+    expect(open).toHaveBeenCalledExactlyOnceWith(
+      ...(picked ? [currentRef, { environmentSelection: "manual" }] : [preferred]),
+    );
+    expect(store.getComposerDraft(draftId)?.prompt).toBe("Existing notes\n\nExplain the change");
+    expect(readPendingWorkspaceDefault(draftId)).toBeNull();
+  },
+);
+
+it("keeps the machine filter when an older registration identifies the repository", async () => {
+  const older = {
+    ...added,
+    id: ProjectId.make("older"),
+    updatedAt: "2026-02-01T00:00:00.000Z",
+    repositoryIdentity,
+  };
+  const remote = { ...older, environmentId: EnvironmentId.make("remote") };
+  using _projects = vi.spyOn(entities, "readProjects").mockReturnValue([older, added, remote]);
+  using _project = vi.spyOn(entities, "readProject").mockReturnValue(added);
+  using _settings = vi.spyOn(settings, "getClientSettings").mockReturnValue({
+    ...settings.getClientSettings(),
+    projectDefaultEnvironmentIds: { repo: remote.environmentId },
+  });
+  using _ready = vi.spyOn(routing, "projectHasReadyProvider").mockReturnValue(true);
+  const open = vi.fn<NewThreadHandler>().mockResolvedValue(null);
+  await newThreadProject.openScopedNewThread(open, addedRef, new Set([remote.environmentId]));
+  expect(open).toHaveBeenCalledWith(addedRef, { environmentSelection: "filter" });
+});
+
 describe("moveDraftToProject", () => {
+  it.each(["empty", "populated"] as const)(
+    "keeps the manually selected machine when switching projects on a draft (%s)",
+    async (content) => {
+      const store = useComposerDraftStore.getState();
+      const local = { ...added, repositoryIdentity };
+      const remote = { ...local, environmentId: EnvironmentId.make("remote") };
+      using _projects = vi
+        .spyOn(entities, "readProjects")
+        .mockReturnValue([current, local, remote]);
+      using _settings = vi.spyOn(settings, "getClientSettings").mockReturnValue({
+        ...settings.getClientSettings(),
+        projectDefaultEnvironmentIds: { repo: remote.environmentId },
+      });
+      using _ready = vi.spyOn(routing, "projectHasReadyProvider").mockReturnValue(true);
+      const open = vi.fn<NewThreadHandler>().mockResolvedValue(null);
+      store.setDraftThreadContext(draftId, {
+        environmentSelection: "manual",
+        branch: "old",
+        worktreePath: "/old",
+      });
+      if (content === "populated") store.setPrompt(draftId, "Keep this");
+      await switchDraftProject(draftId, local, open);
+      if (content === "empty") {
+        expect(open).toHaveBeenCalledWith(addedRef, { environmentSelection: "manual" });
+        expect(store.getDraftSessionByProjectRef(currentRef)?.draftId).toBe(draftId);
+      } else {
+        expect(store.getDraftSession(draftId)).toMatchObject({
+          environmentId,
+          projectId: local.id,
+          environmentSelection: "manual",
+          branch: null,
+          worktreePath: null,
+        });
+        expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this");
+      }
+      expect(newThreadProject.readNewThreadProject(local)).toBe(remote);
+    },
+  );
+
+  it.each([
+    [environmentId, "manual"],
+    [EnvironmentId.make("remote"), "auto"],
+  ] as const)(
+    "keeps a manual choice only on the same scratch machine (%s)",
+    async (target, selection) => {
+      const store = useComposerDraftStore.getState();
+      store.setDraftThreadContext(draftId, { environmentSelection: "manual" });
+      store.setPrompt(draftId, "Keep this");
+      const scratch = { ...added, environmentId: target, isScratch: true as const };
+      await switchDraftProject(draftId, scratch, vi.fn<NewThreadHandler>(), true);
+      expect(store.getDraftSession(draftId)).toMatchObject({
+        projectId: scratch.id,
+        environmentId: target,
+        environmentSelection: selection,
+      });
+    },
+  );
+
   it("moves a draft the user wrote in, leaving no draft behind in its old project", () => {
     const store = useComposerDraftStore.getState();
     store.setPrompt(draftId, "Plan the next project");
@@ -103,7 +215,7 @@ describe("moveDraftToProject", () => {
     store.setLogicalProjectDraftThreadId(
       deriveLogicalProjectKeyFromSettings(
         added,
-        selectProjectGroupingSettings(getClientSettings()),
+        selectProjectGroupingSettings(settings.getClientSettings()),
       ),
       addedRef,
       destinationDraftId,
@@ -141,8 +253,16 @@ describe("moveDraftToProject", () => {
   it("keeps the draft's multiple-model selections when the project is on another machine", () => {
     const store = useComposerDraftStore.getState();
     store.setPrompt(draftId, "Plan the next project");
+    store.setDraftThreadContext(draftId, { environmentSelection: "manual" });
     const threadId = store.getDraftSession(draftId)!.threadId;
     const remote = { ...added, environmentId: EnvironmentId.make("environment-remote") };
+    const client = settings.getClientSettings();
+    const key = deriveLogicalProjectKeyFromSettings(remote, selectProjectGroupingSettings(client));
+    using _settings = vi.spyOn(settings, "getClientSettings").mockReturnValue({
+      ...client,
+      projectDefaultEnvironmentIds: { [key]: remote.environmentId },
+    });
+    using _ready = vi.spyOn(routing, "projectHasReadyProvider").mockReturnValue(true);
     const selectionsOn = (id: EnvironmentId) =>
       draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(id, threadId)));
     const selections = ["model-a", "model-b"].map((model) =>
@@ -153,8 +273,18 @@ describe("moveDraftToProject", () => {
 
     moveDraftToProject(draftId, remote);
 
-    expect(store.getDraftSession(draftId)?.environmentId).toBe(remote.environmentId);
+    expect(store.getDraftSession(draftId)).toMatchObject({
+      environmentId: remote.environmentId,
+      environmentSelection: "project-default",
+      loadBalancedEnvironmentId: null,
+    });
     expect(appAtomRegistry.get(selectionsOn(remote.environmentId))).toEqual(selections);
+    expect(moveDraftToProject(draftId, current, true)).toBe(true);
+    expect(store.getDraftSession(draftId)).toMatchObject({
+      environmentId,
+      environmentSelection: "manual",
+    });
+    expect(store.getComposerDraft(draftId)?.prompt).toBe("Plan the next project");
   });
 
   it("applies the destination's workspace default, which a send waits for", async () => {

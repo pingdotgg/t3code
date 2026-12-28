@@ -33,9 +33,10 @@ import { useProjects } from "~/state/entities";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
+import { type NewThreadHandler, useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { usePreparePullRequestThreadAction } from "~/state/sourceControlActions";
 import { trackPendingDraftCheckout } from "~/lib/draftWorkspaceDefaults";
+import { readNewThreadProjectRef } from "~/lib/newThreadProject";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 
@@ -394,6 +395,21 @@ export function writeHandoffToComposer(
   );
   store.setPrompt(target, next.prompt);
   store.setReviewComments(target, next.reviewComments);
+}
+
+export async function openPullRequestQuestion(
+  newThread: NewThreadHandler,
+  projectRef: ScopedProjectRef,
+  machineExplicit: boolean,
+  task: PullRequestThreadTask,
+) {
+  const opened = await (
+    machineExplicit
+      ? newThread(projectRef, { environmentSelection: "manual" })
+      : newThread(readNewThreadProjectRef(projectRef))
+  ).catch(() => null);
+  if (opened) writeHandoffToComposer(opened.draftId, task);
+  return opened;
 }
 
 type PreparedCheckout = Awaited<

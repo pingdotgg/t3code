@@ -1,5 +1,6 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
@@ -9,6 +10,21 @@ import { readProject } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
 import { trackPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { retargetDraftWorkspace } from "./retargetDraftWorkspace";
+
+/** Register after the move so a send and any branch check wait on the same workspace read. */
+export function trackDestinationWorkspace(
+  draftId: DraftId,
+  draft: DraftThreadState,
+  projectRef: ScopedProjectRef,
+) {
+  const current = { envMode: draft.envMode, startFromOrigin: draft.startFromOrigin };
+  const workspace = retargetDraftWorkspace(draft, projectRef).then((resolved) => ({
+    ...current,
+    ...resolved,
+  }));
+  trackPendingWorkspaceDefault(draftId, projectRef, current, workspace);
+  return workspace;
+}
 
 function workspaceDefaultChanged(
   draft: DraftThreadState,
@@ -48,16 +64,7 @@ export function startFollowingWorkspaceDefaults(): () => void {
           )
             continue;
           const projectRef = scopeProjectRef(draft.environmentId, draft.projectId);
-          const current = { envMode: draft.envMode, startFromOrigin: draft.startFromOrigin };
-          // Leaves sent drafts and workspaces the user chose alone, and makes a send wait for the rest.
-          trackPendingWorkspaceDefault(
-            DraftId.make(key),
-            projectRef,
-            current,
-            retargetDraftWorkspace(draft, projectRef, AbortSignal.timeout(5_000)).then(
-              (workspace) => ({ ...current, ...workspace }),
-            ),
-          );
+          trackDestinationWorkspace(DraftId.make(key), draft, projectRef);
         }
       }
     },

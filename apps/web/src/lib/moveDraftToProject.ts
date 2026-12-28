@@ -16,17 +16,41 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { getClientSettings } from "../hooks/useSettings";
+import type { NewThreadHandler } from "../hooks/useHandleNewThread";
 import { hasActiveVoiceInput } from "../speech/voiceInputSession";
-import { trackPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
-import { retargetDraftWorkspace } from "./retargetDraftWorkspace";
+import { trackDestinationWorkspace } from "./followWorkspaceDefaults";
+import { readDraftEnvironmentSelection, readDraftProject } from "./newThreadProject";
 import { seedDraftModelSelection } from "./seedDraftModelSelection";
+
+export function switchDraftProject(
+  draftId: DraftId,
+  picked: EnvironmentProject,
+  openProjectDraft: NewThreadHandler,
+  scratch = false,
+) {
+  const session = useComposerDraftStore.getState().getDraftSession(draftId);
+  const manualEnvironmentId =
+    session?.environmentSelection === "manual" ? session.environmentId : null;
+  const { project, manualEnvironment } = scratch
+    ? { project: picked, manualEnvironment: picked.environmentId === manualEnvironmentId }
+    : readDraftProject(picked, manualEnvironmentId);
+  if (moveDraftToProject(draftId, project, manualEnvironment)) return;
+  return openProjectDraft(scopeProjectRef(project.environmentId, project.id), {
+    ...(session?.group ? { group: session.group } : {}),
+    ...(manualEnvironment ? { environmentSelection: "manual" } : {}),
+  });
+}
 
 /**
  * Moves an unsent draft with content, preparing images, pending keys or active dictation to
  * `project`. For an empty draft with none of these, the caller should open the project's own
  * draft to avoid replacing it and stranding browser tabs on it.
  */
-export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject): boolean {
+export function moveDraftToProject(
+  draftId: DraftId,
+  project: EnvironmentProject,
+  machineExplicit = false,
+): boolean {
   const store = useComposerDraftStore.getState();
   const session = store.getDraftSession(draftId);
   const draft = store.getComposerDraft(draftId);
@@ -44,26 +68,21 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
   }
   const projectRef = scopeProjectRef(project.environmentId, project.id);
   carryFanoutSelections(session, project.environmentId);
-  store.setLogicalProjectDraftThreadId(
-    deriveLogicalProjectKeyFromSettings(
-      project,
-      selectProjectGroupingSettings(getClientSettings()),
-    ),
-    projectRef,
-    draftId,
+  const settings = getClientSettings();
+  const logicalProjectKey = deriveLogicalProjectKeyFromSettings(
+    project,
+    selectProjectGroupingSettings(settings),
   );
+  store.setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
+    environmentSelection: readDraftEnvironmentSelection(
+      project,
+      settings.projectDefaultEnvironmentIds?.[logicalProjectKey],
+      machineExplicit ? "manual" : "auto",
+    ),
+    loadBalancedEnvironmentId: null,
+  });
   if (session.environmentId !== project.environmentId || session.projectId !== project.id) {
-    const current = { envMode: session.envMode, startFromOrigin: session.startFromOrigin };
-    // A send waits on this; a read stuck on a reconnecting machine falls back to no project file.
-    trackPendingWorkspaceDefault(
-      draftId,
-      projectRef,
-      current,
-      retargetDraftWorkspace(session, projectRef, AbortSignal.timeout(5_000)).then((workspace) => ({
-        ...current,
-        ...workspace,
-      })),
-    );
+    trackDestinationWorkspace(draftId, session, projectRef);
   }
   seedDraftModelSelection(draftId, projectRef);
   return true;

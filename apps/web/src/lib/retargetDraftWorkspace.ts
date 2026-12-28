@@ -71,7 +71,7 @@ async function newThreadWorkspace(projectRef: ScopedProjectRef, signal: AbortSig
 export async function retargetDraftWorkspace(
   draft: Pick<DraftSessionState, "workspaceExplicit" | "worktreePath">,
   projectRef: ScopedProjectRef,
-  signal: AbortSignal,
+  signal: AbortSignal = AbortSignal.timeout(5_000),
 ): Promise<{ envMode?: DraftSessionState["envMode"]; startFromOrigin?: boolean }> {
   return draft.workspaceExplicit || draft.worktreePath !== null
     ? {}

@@ -12,6 +12,7 @@ import { CommandPalette } from "./CommandPaletteHost";
 import { toastManager } from "./ui/toast";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId } from "../composerDraftStore";
+import type { NewThreadHandler } from "../hooks/useHandleNewThread";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { filesystemEnvironment } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
@@ -33,7 +34,7 @@ const scopes = vi.hoisted(() => ({
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
   moveWorkspace: vi.fn().mockResolvedValue({ _tag: "Success" }),
   createNewProject: vi.fn<() => Promise<typeof createdProject>>(),
-  openDraft: vi.fn<(projectRef?: ReturnType<typeof scopeProjectRef>) => Promise<void>>(),
+  openDraft: vi.fn<NewThreadHandler>(),
   addProject:
     vi.fn<
       (command?: {
@@ -52,7 +53,7 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.browse.mockClear();
   scopes.moveWorkspace.mockClear();
   scopes.createNewProject.mockReset().mockResolvedValue(createdProject);
-  scopes.openDraft.mockReset().mockResolvedValue(undefined);
+  scopes.openDraft.mockReset().mockResolvedValue(null);
   scopes.addProject.mockReset().mockResolvedValue({
     _tag: "Success",
     value: { id: ProjectId.make("project-cloned") },
@@ -298,6 +299,7 @@ it.each([
   );
   expect(scopes.openDraft).toHaveBeenLastCalledWith(
     expect.objectContaining({ environmentId, projectId: opened?.input.projectId }),
+    { environmentSelection: "manual" },
   );
 });
 

@@ -172,6 +172,12 @@ describe("resolveIdleCompaction", () => {
   });
 });
 
+it("round-trips logical project machines on this client and defaults older settings", () => {
+  expect(decodeClientSettings({}).projectDefaultEnvironmentIds).toEqual({});
+  const saved = { projectDefaultEnvironmentIds: { repo: "remote" }, speechCorrectionWord: "keep" };
+  expect(encodeClientSettings(decodeClientSettings(saved))).toMatchObject(saved);
+});
+
 describe("ClientSettings quit confirmation", () => {
   it.each([
     [true, "hold"],

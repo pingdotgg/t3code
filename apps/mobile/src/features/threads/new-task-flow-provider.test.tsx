@@ -445,6 +445,11 @@ it("owns a status stream only while the draft is active, retaining draft choices
 
   await screen.render(true);
   expect(screen.events).toEqual(["start:/a"]);
+  expect(screen.current.manualEnvironmentId).toBeNull();
+  await act(async () => {
+    await screen.current.switchEnvironment(EnvironmentId.make("one"));
+  });
+  expect(screen.current.manualEnvironmentId).toBe("one");
   const draftKey = screen.current.draftKey!;
   act(() => screen.current.setPrompt("keep this draft"));
 
@@ -453,6 +458,7 @@ it("owns a status stream only while the draft is active, retaining draft choices
   expect(screen.current.draftKey).toBe(draftKey);
   expect(screen.events).toEqual(["start:/a", "start:/b"]);
   await act(async () => screen.current.selectEnvironment(EnvironmentId.make("two")));
+  expect(screen.current.manualEnvironmentId).toBe("two");
   expect(screen.current.selectedProject).toEqual(screen.projects[2]);
   expect(screen.snapshot(draftKey).project).toEqual({
     environmentId: "two",

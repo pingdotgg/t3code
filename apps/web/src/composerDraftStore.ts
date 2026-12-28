@@ -487,12 +487,22 @@ type LegacyPersistedComposerDraftStoreState = PersistedComposerDraftStoreState &
   LegacyStickyModelFields &
   LegacyV2StoreFields;
 
+const DraftEnvironmentSelection = Schema.Literals([
+  "auto",
+  "user-auto",
+  "manual",
+  "filter",
+  "project-default",
+]);
+export type DraftEnvironmentSelection = typeof DraftEnvironmentSelection.Type;
+const isDraftEnvironmentSelection = Schema.is(DraftEnvironmentSelection);
+
 const PersistedDraftThreadState = Schema.Struct({
   threadId: ThreadId,
   environmentId: Schema.String,
   projectId: ProjectId,
   logicalProjectKey: Schema.optionalKey(Schema.String),
-  environmentSelection: Schema.optionalKey(Schema.Literals(["auto", "manual"])),
+  environmentSelection: Schema.optionalKey(DraftEnvironmentSelection),
   loadBalancedEnvironmentId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   createdAt: Schema.String,
   runtimeMode: RuntimeMode,
@@ -598,7 +608,7 @@ export interface DraftSessionState {
   environmentId: EnvironmentId;
   projectId: ProjectId;
   logicalProjectKey: string;
-  environmentSelection?: "auto" | "manual";
+  environmentSelection?: DraftEnvironmentSelection;
   loadBalancedEnvironmentId?: EnvironmentId | null;
   createdAt: string;
   runtimeMode: RuntimeMode;
@@ -625,6 +635,16 @@ export interface DraftSessionState {
 }
 
 export type DraftThreadState = DraftSessionState;
+
+export function isAutomaticDraftEnvironment(draft: DraftSessionState | null | undefined) {
+  const selection = draft?.environmentSelection;
+  return (
+    !draft?.worktreePath &&
+    (selection === "auto" ||
+      selection === "user-auto" ||
+      (selection === undefined && !draft?.branch))
+  );
+}
 
 export interface DraftCheckoutPullRequest {
   readonly url: string;
@@ -697,7 +717,7 @@ interface ComposerDraftStoreState {
       workspaceExplicit?: boolean;
       runtimeMode?: RuntimeMode;
       interactionMode?: ProviderInteractionMode;
-      environmentSelection?: "auto" | "manual";
+      environmentSelection?: DraftEnvironmentSelection;
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
       /** Omitted keeps the draft's group. */
@@ -717,7 +737,7 @@ interface ComposerDraftStoreState {
       workspaceExplicit?: boolean;
       runtimeMode?: RuntimeMode;
       interactionMode?: ProviderInteractionMode;
-      environmentSelection?: "auto" | "manual";
+      environmentSelection?: DraftEnvironmentSelection;
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
     },
@@ -734,7 +754,7 @@ interface ComposerDraftStoreState {
       workspaceExplicit?: boolean;
       runtimeMode?: RuntimeMode;
       interactionMode?: ProviderInteractionMode;
-      environmentSelection?: "auto" | "manual";
+      environmentSelection?: DraftEnvironmentSelection;
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
       worktreeRepositories?: ReadonlyArray<string> | null;
@@ -1860,7 +1880,7 @@ function createDraftThreadState(
     workspaceExplicit?: boolean;
     runtimeMode?: RuntimeMode;
     interactionMode?: ProviderInteractionMode;
-    environmentSelection?: "auto" | "manual";
+    environmentSelection?: DraftEnvironmentSelection;
     loadBalancedEnvironmentId?: EnvironmentId | null;
     checkoutPullRequest?: DraftCheckoutPullRequest | null;
     group?: ThreadGroup | null;
@@ -1887,7 +1907,10 @@ function createDraftThreadState(
       ? (existingThread?.startFromOrigin ?? false)
       : options.startFromOrigin;
   const environmentSelection =
-    options?.environmentSelection ?? existingThread?.environmentSelection;
+    options?.environmentSelection ??
+    (existingThread?.logicalProjectKey === logicalProjectKey
+      ? existingThread.environmentSelection
+      : undefined);
   const checkoutPullRequest = resolveCheckoutPullRequest(
     existingThread,
     options?.checkoutPullRequest,
@@ -2166,8 +2189,7 @@ function normalizePersistedDraftThreads(
         envMode: normalizeDraftThreadEnvMode(candidateDraftThread.envMode, normalizedWorktreePath),
         startFromOrigin,
         ...(candidateDraftThread.workspaceExplicit === true ? { workspaceExplicit: true } : {}),
-        ...(candidateDraftThread.environmentSelection === "manual" ||
-        candidateDraftThread.environmentSelection === "auto"
+        ...(isDraftEnvironmentSelection(candidateDraftThread.environmentSelection)
           ? { environmentSelection: candidateDraftThread.environmentSelection }
           : {}),
         ...(typeof candidateDraftThread.loadBalancedEnvironmentId === "string" &&
