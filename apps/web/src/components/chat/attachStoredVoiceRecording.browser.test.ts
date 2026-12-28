@@ -7,6 +7,7 @@ import { encodeSpeechWav } from "@t3tools/shared/speech";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { fileContextReference } from "../../lib/composerContextRecords";
 import { expect, it, vi } from "vite-plus/test";
+import { fakeTimers } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { forgetVoiceRecording, readVoiceRecording } from "../../lib/voiceRecordingStore";
 import { attachStoredVoiceRecording } from "./attachStoredVoiceRecording";
@@ -15,51 +16,75 @@ import {
   removePreparingComposerImages,
 } from "./preparingComposerImages";
 
-it("places the recording before a later file in both the stored prompt and the file list", () => {
-  const store = useComposerDraftStore.getState();
-  const target = DraftId.make("voice-before-file");
-  store.setPrompt(target, "Listen first");
-  const addition = beginAttachmentAddition();
-  const later = beginAttachmentAddition();
-  using _cleanup = {
-    [Symbol.dispose]() {
-      endAttachmentAddition(addition);
-      for (const file of store.getComposerDraft(target)?.files ?? [])
-        if (file.mimeType === "audio/wav") forgetVoiceRecording(file.name);
-      store.clearComposerContent(target);
-    },
-  };
-  const file = new File(["text"], "after.txt", { type: "text/plain" });
-  store.addFiles(
-    target,
-    [
-      {
-        id: "after",
-        type: "file",
-        name: file.name,
-        sizeBytes: file.size,
-        mimeType: file.type,
-        file,
+it.each(["new file", "replacement"])(
+  "keeps the recording before a later file in the prompt and file list (%s)",
+  (kind) => {
+    const store = useComposerDraftStore.getState();
+    const target = DraftId.make("voice-before-file");
+    store.setPrompt(target, "Listen first");
+    using _clock = fakeTimers();
+    const recordedAt = 1_800_000_000_000;
+    vi.setSystemTime(recordedAt);
+    const wav = encodeSpeechWav(Float32Array.of(0.5));
+    if (kind === "replacement") {
+      store.addFiles(
+        target,
+        [
+          {
+            id: "missing",
+            type: "file",
+            name: `recording-${recordedAt}.wav`,
+            mimeType: "audio/wav",
+            sizeBytes: wav.byteLength,
+            file: null,
+          },
+        ],
+        { appendReference: true },
+      );
+    }
+    const addition = beginAttachmentAddition();
+    const later = beginAttachmentAddition();
+    using _cleanup = {
+      [Symbol.dispose]() {
+        endAttachmentAddition(addition);
+        for (const file of store.getComposerDraft(target)?.files ?? [])
+          if (file.mimeType === "audio/wav") forgetVoiceRecording(file.name);
+        store.clearComposerContent(target);
       },
-    ],
-    { addition: later, appendReference: true },
-  );
-  endAttachmentAddition(later);
-  expect(
-    attachStoredVoiceRecording({
+    };
+    const file = new File(["text"], "after.txt", { type: "text/plain" });
+    store.addFiles(
       target,
-      wav: encodeSpeechWav(Float32Array.of(0.5)),
-      addition,
-      pendingImports: new Map(),
-      readFileStagingLimit: () => 1024,
-    }),
-  ).toBe(true);
-  const draft = store.getComposerDraft(target)!;
-  expect(draft.files.map((entry) => entry.mimeType)).toEqual(["audio/wav", "text/plain"]);
-  expect(collectComposerContextReferences(draft.prompt).map((ref) => ref.contextId)).toEqual(
-    draft.files.map((entry) => fileContextReference(entry).contextId),
-  );
-});
+      [
+        {
+          id: "after",
+          type: "file",
+          name: file.name,
+          sizeBytes: file.size,
+          mimeType: file.type,
+          file,
+        },
+      ],
+      { addition: later, appendReference: true },
+    );
+    endAttachmentAddition(later);
+    expect(
+      attachStoredVoiceRecording({
+        target,
+        wav,
+        addition,
+        pendingImports: new Map(),
+        readFileStagingLimit: () => 1024,
+      }),
+    ).toBe(true);
+    const draft = store.getComposerDraft(target)!;
+    expect(draft.files[0]?.file).toBeInstanceOf(File);
+    expect(draft.files.map((entry) => entry.mimeType)).toEqual(["audio/wav", "text/plain"]);
+    expect(collectComposerContextReferences(draft.prompt).map((ref) => ref.contextId)).toEqual(
+      draft.files.map((entry) => fileContextReference(entry).contextId),
+    );
+  },
+);
 
 it("keeps the original prompt and recoverable WAV without taking a reserved slot or recreating a discarded draft", async () => {
   const store = useComposerDraftStore.getState();

@@ -1,8 +1,4 @@
 import type { AttachmentAddition } from "@t3tools/client-runtime/state/attachments";
-import {
-  firstLaterAttachmentPosition,
-  insertInlineContextReference,
-} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import {
   composerTargetKey,
@@ -11,7 +7,6 @@ import {
   type ComposerThreadTarget,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import { fileContextReference } from "../../lib/composerContextRecords";
 import { randomUUID } from "../../lib/utils";
 import { saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { recordingFile } from "../files/voiceWaveform";
@@ -48,19 +43,11 @@ export function attachStoredVoiceRecording(input: {
     sizeBytes: file.size,
     file,
   };
-  const prompt = draft?.prompt ?? "";
-  const before = firstLaterAttachmentPosition(prompt, input.addition.later);
   const { committedIds } = store.addFiles(live, [recording], {
     addition: input.addition,
-    appendReference: before === undefined,
+    appendReference: true,
   });
   if (committedIds.length === 0) return false;
-  if (before !== undefined) {
-    store.setPrompt(
-      live,
-      insertInlineContextReference(prompt, before, fileContextReference(recording)).prompt,
-    );
-  }
   saveVoiceRecording(file);
   return true;
 }

@@ -175,13 +175,19 @@ export function removeInlineContextReference(
 export function ensureInlineContextReferences(
   prompt: string,
   references: ReadonlyArray<ComposerContextReference>,
+  laterAttachmentIds?: ReadonlySet<string>,
 ): string {
   const referenced = new Set(collectInlineContextIds(prompt));
+  let cursor = laterAttachmentIds
+    ? (firstLaterAttachmentPosition(prompt, laterAttachmentIds) ?? prompt.length)
+    : prompt.length;
   let result = prompt;
   for (const reference of references) {
     if (referenced.has(reference.contextId)) continue;
     referenced.add(reference.contextId);
-    result = appendInlineContextReference(result, reference);
+    const inserted = insertInlineContextReference(result, cursor, reference);
+    result = inserted.prompt;
+    cursor = inserted.cursor;
   }
   return result;
 }
