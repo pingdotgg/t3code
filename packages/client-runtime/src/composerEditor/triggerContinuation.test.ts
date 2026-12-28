@@ -106,21 +106,6 @@ describe("settleComposerSearch", () => {
     expect(items).toEqual([]);
   });
 
-  it("offers threads found by a typo only when nothing contains the typed text", () => {
-    const trigger = typeSequence("@Astra").at(-1)!;
-    const typo = { label: "Trial attract demos", matchedByTypo: true };
-    const thread = { label: "Astral plane", matchedByTypo: false };
-    const model = { label: "GPT-6.3-Astra", modelSearchText: "gpt-6.3-astra codex" };
-    const file = { label: "index.ts", path: "src/astra/index.ts" };
-    const unrelated = { label: "aStreamReader.ts", path: "src/aStreamReader.ts" };
-    const offered = (...results: Array<{ label: string; path?: string }>) =>
-      settleComposerSearch({ trigger, results, isPending: false }).items;
-    expect(offered(typo, model, unrelated)).toEqual([model, unrelated]);
-    expect(offered(typo, file)).toEqual([file]);
-    expect(offered(thread, model)).toEqual([thread, model]);
-    expect(offered(typo, unrelated)).toEqual([typo, unrelated]);
-  });
-
   it.each([
     ["@don\u2019t me", "Don't merge yet"],
     ["@ada's mac", "Ada\u2019s MacBook Pro"],

@@ -8,6 +8,7 @@ import {
   type ComposerProjectCandidate,
   type ComposerThreadCandidate,
 } from "./composerThreadItems.ts";
+import { settleComposerSearch } from "./composerEditor/triggerContinuation.ts";
 import { makeThreadOpenLedger } from "./state/threadSearch.ts";
 
 const environmentId = EnvironmentId.make("env-composer");
@@ -164,9 +165,9 @@ it("also offers threads on linked machines, naming the machine, but no other mac
   ]);
 });
 
-it("marks threads that match only by allowing for a typo", () => {
-  const typoMatches = (query: string) =>
-    matchComposerThreadItems({
+it("offers a thread found by a typo only when no other result holds the typed text", () => {
+  const offered = (query: string, others: ReadonlyArray<{ label: string; path?: string }>) => {
+    const threads = matchComposerThreadItems({
       threadOpens: makeThreadOpenLedger(),
       shells: [shell("attract", "Trial attract demos"), shell("remodel", "Remodel settings")],
       environmentId,
@@ -174,11 +175,19 @@ it("marks threads that match only by allowing for a typo", () => {
       excludeThreadId: null,
       query,
       now: Date.parse("2026-10-23T00:00:00.000Z"),
-    }).map((item) => [item.label, item.matchedByTypo]);
-  expect(typoMatches("astra")).toEqual([["Trial attract demos", true]]);
-  expect(typoMatches("attract")).toEqual([["Trial attract demos", false]]);
-  // A match inside a word also comes from the typo pass, but it holds the typed text.
-  expect(typoMatches("model")).toEqual([["Remodel settings", false]]);
+    });
+    return settleComposerSearch({
+      trigger: { kind: "path", query, rangeStart: 0, rangeEnd: query.length + 1 },
+      results: [...threads, ...others],
+      isPending: false,
+    }).items.map((item) => item.label);
+  };
+  const file = { label: "index.ts", path: "src/astra/index.ts" };
+  const unrelated = { label: "aStreamReader.ts", path: "src/aStreamReader.ts" };
+  expect(offered("astra", [file])).toEqual(["index.ts"]);
+  expect(offered("astra", [unrelated])).toEqual(["Trial attract demos", "aStreamReader.ts"]);
+  // The typo pass also finds text inside a word, which is a real match.
+  expect(offered("model", [{ label: "model.ts" }])).toEqual(["Remodel settings", "model.ts"]);
 });
 
 describe("matchComposerEnvironmentItems", () => {
