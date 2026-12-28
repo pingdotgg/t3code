@@ -309,11 +309,18 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
               .where(eq(RelaySchema.relayEnvironmentCredentials.environmentId, box.id)),
           ),
         ),
-        // Using the shared entry does not extend it.
+        // Using the shared entry does not extend it, and neither does a cache that keeps it too long.
+        Story.do("hold the shared entry past its lifetime", ({ ctx }) =>
+          Effect.sync(() => {
+            for (const [key, { value }] of ctx.sharedCacheEntries) {
+              ctx.sharedCacheEntries.set(key, { value, expiresAt: Infinity });
+            }
+          }),
+        ),
         Story.advance("20 seconds"),
         authIs(true),
 
-        // At 30s, re-queries DB and caches the rejection for minutes.
+        // 30s after the last DB check, re-queries DB and caches the rejection for minutes.
         Story.advance("10 seconds"),
         authIs(false),
 

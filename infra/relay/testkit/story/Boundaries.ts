@@ -1178,6 +1178,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     config,
     db: pglite.db,
     pg: pglite.pg,
+    sharedCacheEntries: sharedEntries,
     identity,
     cloudflare: cloudflare.state,
     http,
