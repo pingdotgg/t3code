@@ -375,7 +375,7 @@ function preserveRegexWhitespace(query: string): string {
       result += raw;
     } else {
       const encoded = raw.replaceAll(" ", "\\x20").replaceAll("\t", "\\x09");
-      result += isGrepFilterWord(encoded) ? raw : encoded;
+      result += isGrepFilterWord(encoded) ? `\\x00{0}${encoded}` : encoded;
     }
     runStart = -1;
     hasFilterEscape = false;
