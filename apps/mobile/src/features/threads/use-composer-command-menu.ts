@@ -3,6 +3,7 @@ import {
   composerSearchQuery,
   type ComposerTriggerSnapshot,
   continueComposerTrigger,
+  isInlineComposerCommand,
   sameComposerTrigger,
   settleComposerSearch,
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
@@ -780,9 +781,7 @@ export function useComposerCommandMenu({
       active = mapped;
       if (
         (item.type === "provider-slash-command" ||
-          (item.type === "slash-command" &&
-            item.command !== "model" &&
-            item.command !== "secret")) &&
+          (item.type === "slash-command" && !isInlineComposerCommand(item.command))) &&
         !isTriggerAtPromptStart(text, active)
       )
         return;
