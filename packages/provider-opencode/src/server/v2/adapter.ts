@@ -400,8 +400,8 @@ interface ThreadState {
   readonly deliveredAppNotes: DeliveredAppNotes;
   /** Prompts carrying recorded notes that OpenCode has not yet read from its inbox. */
   readonly unreadNotePrompts: Set<string>;
-  /** When OpenCode last read one of T3's prompts, on its clock. A later compaction drops the notes. */
-  appNotesReadAt?: number;
+  /** OpenCode's clock when it last read a T3 prompt or compacted. A later compaction went unseen. */
+  appNotesCheckedAt?: number;
 }
 
 type AskedRequest =
@@ -1332,7 +1332,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   ...(state.unreadNotePrompts.size === 0
                     ? {}
                     : { unreadPromptIds: [...state.unreadNotePrompts] }),
-                  ...(state.appNotesReadAt === undefined ? {} : { readAt: state.appNotesReadAt }),
+                  ...(state.appNotesCheckedAt === undefined
+                    ? {}
+                    : { checkedAt: state.appNotesCheckedAt }),
                 },
               }
             : {}),
@@ -4558,7 +4560,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       if (event.type === "session.compaction.ended") {
         const compacted = threads.get(event.data.sessionID);
-        if (compacted !== undefined) yield* forgetAppNotes(compacted);
+        if (compacted !== undefined) {
+          compacted.appNotesCheckedAt = event.created;
+          yield* forgetAppNotes(compacted);
+        }
       }
       const sessionId = sessionOfEvent(event);
       const cleared = sessionId === undefined ? undefined : clearing.get(sessionId);
@@ -4738,7 +4743,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         state.unreadNotePrompts.delete(event.data.inboxID);
         if (event.type === "session.inbox.delivered" && isOwnPrompt(event.data.inboxID)) {
-          state.appNotesReadAt = event.created;
+          state.appNotesCheckedAt = event.created;
         }
         const report = state.reports.get(event.data.inboxID);
         state.reports.delete(event.data.inboxID);
@@ -5571,7 +5576,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state.deliveredAppNotes.set(key, digest);
         }
         for (const id of recorded.unreadPromptIds ?? []) state.unreadNotePrompts.add(id);
-        if (recorded.readAt !== undefined) state.appNotesReadAt = recorded.readAt;
+        if (recorded.checkedAt !== undefined) state.appNotesCheckedAt = recorded.checkedAt;
       }
       state.model = native.model;
       state.agent = native.agent ?? state.agent;
@@ -5719,7 +5724,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           .list({ sessionID, type: "compaction", order: "desc", limit: 1 })
           .pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT));
         const compactedAt = data[0] && DateTime.toEpochMillis(data[0].time.created);
-        if (compactedAt !== undefined && compactedAt > (state.appNotesReadAt ?? 0)) {
+        if (compactedAt !== undefined && compactedAt > (state.appNotesCheckedAt ?? 0)) {
+          state.appNotesCheckedAt = compactedAt;
           yield* forgetAppNotes(state);
         }
       },
