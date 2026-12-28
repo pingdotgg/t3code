@@ -368,7 +368,25 @@ export default function FileBrowserPanel({
 
   const loadingDirectoriesRef = useRef(loadingDirectories);
   const revalidateDirectory = useStableCallback(revalidate);
-  const dragMention = createFileTreeDragMentionController({ mentionPath: panelPath });
+  const stablePanelPath = useStableCallback(panelPath);
+  const [dragMention] = useState(() =>
+    createFileTreeDragMentionController({ mentionPath: stablePanelPath }),
+  );
+  const handleSelectionChange = useStableCallback((selectedPaths: ReadonlyArray<string>) => {
+    // Update drag selection even for reveals so subsequent drags cannot use stale paths.
+    dragMention.handleSelectionChange(selectedPaths);
+    selectedFilesRef.current = selectedPaths.filter((path) => !path.endsWith("/"));
+    onSelectedFilesChange?.(selectedFilesRef.current.map(panelPath));
+    if (syncingSelectionRef.current) return;
+    if (dragMention.isDragInProgress()) {
+      return;
+    }
+    const selectedPath = selectedPaths.at(-1)?.replace(/\/$/, "");
+    if (selectedPath && entryKindsRef.current.get(selectedPath) === "file") {
+      treeSelectionPathRef.current = selectedPath;
+      onOpenFile(panelPath(selectedPath), "preview");
+    }
+  });
   const { model } = useFileTree({
     composition: {
       contextMenu: {
@@ -384,21 +402,7 @@ export default function FileBrowserPanel({
     flattenEmptyDirectories: true,
     initialExpansion: "closed",
     icons: T3_PIERRE_ICONS,
-    onSelectionChange: (selectedPaths) => {
-      // Update drag selection even for reveals so subsequent drags cannot use stale paths.
-      dragMention.handleSelectionChange(selectedPaths);
-      selectedFilesRef.current = selectedPaths.filter((path) => !path.endsWith("/"));
-      onSelectedFilesChange?.(selectedFilesRef.current.map(panelPath));
-      if (syncingSelectionRef.current) return;
-      if (dragMention.isDragInProgress()) {
-        return;
-      }
-      const selectedPath = selectedPaths.at(-1)?.replace(/\/$/, "");
-      if (selectedPath && entryKindsRef.current.get(selectedPath) === "file") {
-        treeSelectionPathRef.current = selectedPath;
-        onOpenFile(panelPath(selectedPath), "preview");
-      }
-    },
+    onSelectionChange: handleSelectionChange,
     paths: [],
     renderRowDecoration: ({ item, row }) => {
       const path = item.path.replace(/\/$/, "");
@@ -719,7 +723,12 @@ export default function FileBrowserPanel({
       }}
       // Capture dragstart before the tree selects the row so selection sees the drag flag.
       onDragStartCapture={(event) => dragMention.handleDragStart(event.nativeEvent)}
-      onDragEnd={() => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect())}
+      onDragEnd={() =>
+        dragMention.handleDragEnd(
+          (path) => model.getItem(path)?.deselect(),
+          (path) => model.getItem(path)?.select(),
+        )
+      }
       onWheel={stopFollowingReveal}
       onPointerDown={stopFollowingReveal}
       onTouchStart={stopFollowingReveal}
