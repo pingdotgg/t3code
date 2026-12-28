@@ -184,10 +184,55 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           }),
           Connection.stepUntil(box, { step: "100 millis", maxSteps: 30, connected: true }),
           Connection.expectState(box, { phase: "connected" }),
+
+          // Android stops the timers of a closed app, so nothing waits for one there.
+          Story.advance("1 hour"),
+          Story.do("the app is left", (state) => state.platform.appState.set("background")),
+          Story.Host.dropSockets(box, { code: 1012 }),
+          Story.Client.awaitPhase(box, "backoff"),
+          Story.advance("400 millis"),
+          Story.Client.awaitConnected(box, { minGeneration: 3 }),
         );
       },
     );
   }
+
+  it.effect("a slow host that ignores header sockets connects within the setup time", () => {
+    const box = Story.Host.define("env-slow-setup", {
+      label: "Slow Setup",
+      httpBaseUrl: "http://100.64.1.62:3773",
+      dpopEnabled: true,
+    });
+    return Story.make({
+      name: "ignored-header-upgrade-slow-setup",
+      connection: { directWebSocketHeaders: "dpop" },
+      hosts: [box],
+    })(
+      Story.Client.pair(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Connection.setEndpoint(box, { httpSilent: true }),
+      Story.Host.dropSockets(box, { code: 1012 }),
+      Story.advance("65 minutes"),
+      Connection.setEndpoint(box, {
+        httpSilent: false,
+        httpDelay: "9 seconds",
+        headerSockets: "ignored",
+      }),
+      Story.Network.setStatus("offline"),
+      Story.Network.setStatus("online"),
+      Story.Client.awaitPhase(box, "connecting"),
+
+      // The descriptor and a new token take 14.5 of the 15 s for setup. The ticket is still in
+      // time, so its socket may open after them.
+      Story.advance("5 seconds"),
+      Connection.setEndpoint(box, { httpDelay: "5500 millis" }),
+      Story.advance("4 seconds"),
+      Connection.setEndpoint(box, { httpDelay: null }),
+      Story.advance("5500 millis"),
+      Connection.stepUntil(box, { step: "100 millis", maxSteps: 12, connected: true }),
+      Connection.expectState(box, { phase: "connected" }),
+    );
+  });
 
   // A ticket for a new token has 10 s, one for a cached token 3 s. The header socket mints the
   // token, and its ticket must not count that as cached.
