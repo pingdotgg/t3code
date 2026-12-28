@@ -6,7 +6,8 @@ appear in the sidebar's update popup, in the GitHub release and on
 notice, in a few plain words. Leave out changes nobody sees.
 
 Start each release with `## Month day, year: Title`. A picture or a short text can come before its lines.
-Put the best lines first: the website's popup shows three. Pictures are dark windows of 2880 × 1620.
+Put the best lines first. Pictures are dark windows of 2880 × 1620, and the website's home page shows the
+top right part of the newest one.
 Don't reword a line once it is published: it would show up as new again. Add missing ones as text.
 Updates that only keep up with T3 Code don't need an entry.
 
