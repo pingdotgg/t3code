@@ -728,16 +728,26 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const readGroup = Effect.fn("PullRequestWatchReactor.readGroup")(function* (
     group: WatchGroup,
     fingerprint: ProviderChangeRequestWatchFingerprint | null,
+    hostChanged = false,
   ) {
     const now = yield* Clock.currentTimeMillis;
     const last = lastReads.get(group.key);
-    const plan = planRead(group, last, fingerprint, now);
+    // A live event can precede snapshot sync. Without a fingerprint only a read can rule it out.
+    const unconfirmedChange = hostChanged && fingerprint === null;
+    const plan = unconfirmedChange
+      ? { detail: true, activity: true }
+      : planRead(group, last, fingerprint, now);
     if (!plan.detail) return;
     const newWatch =
       last === undefined || group.targets.some((target) => !last.watches.has(watchKey(target)));
     let pending = newWatch ? undefined : last.pending;
     const restart = last?.remarksComplete === false && !pending;
-    if (newWatch || restart || (fingerprint !== null && last.remarks !== fingerprint.remarks)) {
+    if (
+      newWatch ||
+      restart ||
+      unconfirmedChange ||
+      (fingerprint !== null && last.remarks !== fingerprint.remarks)
+    ) {
       // A new watch or changed host remarks needs a fresh view of every tail.
       threadTails.delete(group.key);
     }
@@ -1097,7 +1107,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
             fingerprint === "paused"
               ? endMergedSnapshots(group).pipe(Effect.asVoid)
               : reads.withPermit(
-                  readGroup(group, fingerprint).pipe(
+                  readGroup(group, fingerprint, trigger !== "sweep").pipe(
                     Effect.catchCause(
                       logFailure("pull request watch check failed", { pullRequest: group.key }),
                     ),

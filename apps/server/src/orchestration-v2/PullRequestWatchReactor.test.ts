@@ -1005,7 +1005,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           { name: "lint", status: "pending", description: null, url: null, required: true },
         ];
         let headSha = "aaaaaaaaaa";
-        let status = "pending";
+        let status: string | null = "pending";
+        const noFingerprint = yield* Queue.unbounded<void>();
         const events = yield* Queue.unbounded<void>();
         const following = yield* Deferred.make<void>();
         const detailReads = yield* Queue.unbounded<void>();
@@ -1037,7 +1038,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                 reviewThreads: [],
                 commits: [],
               }),
-            watchFingerprint: () => Effect.succeed({ status, remarks: "", checksTruncated: true }),
+            watchFingerprint: () =>
+              status === null
+                ? Queue.offer(noFingerprint, undefined).pipe(Effect.as(null))
+                : Effect.succeed({ status, remarks: "", checksTruncated: true }),
             invalidate: () => Effect.void,
             changes: () =>
               Effect.gen(function* () {
@@ -1157,6 +1161,19 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         yield* TestClock.adjust("2 minutes");
         yield* reactor.sweep;
         assert.isFalse((yield* watch)?.checksPending);
+
+        // A quiet snapshot cannot disprove a live event when the fingerprint is unavailable.
+        const before = (yield* wakes).length;
+        status = null;
+        checks = [{ ...lint, attemptId: "CR_9", url: null }];
+        for (let delivery = 0; delivery < 2; delivery++) {
+          yield* Queue.offer(events, undefined);
+          yield* Queue.take(noFingerprint);
+          yield* reactor.sweep;
+          yield* Queue.clear(noFingerprint);
+          yield* worker.drain();
+          assert.lengthOf(yield* wakes, before + 1);
+        }
 
         yield* orchestrator.dispatch({
           type: "thread.pull-request.watch",
