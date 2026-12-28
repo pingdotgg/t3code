@@ -1252,7 +1252,9 @@ it.live(
 it.live("removes a subfolder project's worktree once its ignored repositories hold no work", () =>
   runCleanupTest(
     Effect.gen(function* () {
-      const { service, fs, repo, worktree, command, setProjectRoots } = yield* cleanupFixture();
+      const fixture = yield* cleanupFixture();
+      const { service, fs, repo, worktree, command, setProjectRoots } = fixture;
+      const { setOnLiveCheck, setOpenSessionCwd, setSessionLive } = fixture;
       yield* fs.makeDirectory(`${repo}/app`);
       yield* fs.writeFileString(`${repo}/.gitignore`, "dist/\ndeps/\n");
       yield* fs.writeFileString(`${repo}/app/mix.exs`, "defmodule App.MixProject do\nend\n");
@@ -1288,20 +1290,51 @@ it.live("removes a subfolder project's worktree once its ignored repositories ho
       yield* expectKept();
       yield* fs.remove(outside, { recursive: true });
 
-      yield* fs.writeFileString(`${vendored}/new.txt`, "irreplaceable work\n");
+      yield* fs.writeFileString(`${vendored}/.fetch`, "irreplaceable work\n");
       yield* expectKept();
-      yield* command(vendored, ["add", "new.txt"]);
-      yield* command(vendored, [
-        "-c",
-        "user.name=Cleanup test",
-        "-c",
-        "user.email=cleanup@example.test",
-        "commit",
-        "-m",
-        "unpushed",
-      ]);
+      yield* fs.remove(`${vendored}/.fetch`);
+
+      yield* command(vendored, ["update-index", "--assume-unchanged", "tracked.txt"]);
+      yield* fs.writeFileString(`${vendored}/tracked.txt`, "hidden edit\n");
       yield* expectKept();
+      yield* command(vendored, ["update-index", "--no-assume-unchanged", "tracked.txt"]);
+
+      // Work that only the stopped merge's autostash holds.
+      yield* command(vendored, ["config", "user.name", "Cleanup test"]);
+      yield* command(vendored, ["config", "user.email", "cleanup@example.test"]);
+      yield* fs.writeFileString(`${vendored}/.git/MERGE_AUTOSTASH`, "0".repeat(40) + "\n");
+      yield* command(vendored, ["checkout", "--", "tracked.txt"]);
+      yield* expectKept();
+      yield* fs.remove(`${vendored}/.git/MERGE_AUTOSTASH`);
+
+      // Reset away, the commit is left in the reflog, then only under a local tag.
+      yield* command(vendored, ["commit", "--allow-empty", "-m", "unpushed"]);
+      yield* command(vendored, ["tag", "local"]);
       yield* command(vendored, ["reset", "--hard", "origin/main"]);
+      yield* expectKept();
+      yield* command(vendored, ["reflog", "expire", "--expire=now", "--all"]);
+      yield* expectKept();
+      yield* command(vendored, ["tag", "-d", "local"]);
+
+      // A deinitialized submodule keeps its commits in the store.
+      const store = `${vendored}/.git/modules/library`;
+      yield* command(repo, ["clone", "--bare", "--no-hardlinks", repo, store]);
+      yield* expectKept();
+      yield* fs.remove(store, { recursive: true });
+
+      // The session is looked up before the measurement and again after it.
+      setOpenSessionCwd(worktree);
+      setSessionLive(false);
+      let lookups = 0;
+      setOnLiveCheck(
+        Effect.suspend(() =>
+          ++lookups === 2
+            ? fs.writeFileString(`${vendored}/late.txt`, "irreplaceable work\n")
+            : Effect.void,
+        ).pipe(Effect.orDie),
+      );
+      yield* expectKept();
+      yield* fs.remove(`${vendored}/late.txt`);
 
       const report = yield* service.runNow;
       expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({

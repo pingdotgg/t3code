@@ -145,7 +145,12 @@ const REBUILDABLE_MIN_BYTES = 50 * 1024 * 1024;
 const CACHE_TAG_SIGNATURE = "Signature: 8a477f597d28d172789f06886806bc55";
 const CACHE_TAG_MAX_BYTES = 4096n;
 /** Where a worktree came from. Without `repositoryRoot`, the repository the project is in. */
-type WorktreeSource = { readonly projectRoot: string; readonly repositoryRoot?: string };
+type WorktreeSource = {
+  readonly projectRoot: string;
+  readonly repositoryRoot?: string;
+  /** Filled with the ignored repositories found disposable, to check again before removal. */
+  readonly disposable?: string[];
+};
 const isGitCommandError = Schema.is(GitCommandError);
 const errorCode = (error: PlatformError.PlatformError) =>
   error.cause instanceof Error && "code" in error.cause ? error.cause.code : undefined;
@@ -489,51 +494,6 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed((): ReadonlyArray<string> => []),
   );
 
-  // Leaving a repository out of the project does not make work done in it disposable.
-  const holdsOnlyFetchedCommits = Effect.fn("storageCleanup.holdsOnlyFetchedCommits")(
-    function* (repository: string) {
-      const read = (args: ReadonlyArray<string>, allowNonZeroExit = false) =>
-        git.execute({
-          operation: "StorageCleanup.ignoredRepository",
-          cwd: repository,
-          // Explicit, so a broken repository fails here instead of resolving to the worktree's.
-          args: [
-            `--git-dir=${path.join(repository, ".git")}`,
-            `--work-tree=${repository}`,
-            ...args,
-          ],
-          allowNonZeroExit,
-          maxOutputBytes: 64 * 1024,
-          appendTruncationMarker: true,
-        });
-      const changes = yield* read([
-        "status",
-        "--porcelain",
-        "--untracked-files=all",
-        "--",
-        ".",
-        // Older Mix versions leave this empty marker in every dependency they fetch.
-        ":(exclude,glob)**/.fetch",
-      ]);
-      if (changes.stdout !== "") return false;
-      // A shallow fetch of one commit, as Mix does for `depth`, records it only in FETCH_HEAD.
-      const fetched = yield* read(["rev-parse", "--verify", "--quiet", "FETCH_HEAD"], true);
-      const unfetched = yield* read([
-        "rev-list",
-        "--max-count=1",
-        "HEAD",
-        "--exclude=refs/t3/*",
-        "--all",
-        "--not",
-        "--remotes",
-        "--tags",
-        ...(fetched.exitCode === 0 ? ["FETCH_HEAD"] : []),
-      ]);
-      return unfetched.stdout === "";
-    },
-    Effect.orElseSucceed(() => false),
-  );
-
   const measureWorktree = Effect.fn("storageCleanup.measureWorktree")(
     function* (
       worktreePath: string,
@@ -659,7 +619,8 @@ const make = Effect.gen(function* () {
         const key = pathKey(target);
         if (!ignoredRoots.some((ignored) => key === pathKey(ignored) || inside(ignored, target)))
           return false;
-        if (!(yield* holdsOnlyFetchedCommits(target))) return false;
+        if (!(yield* holdsNoLocalWork(target))) return false;
+        source.disposable?.push(target);
         repositories.add(pathKey(path.join(target, ".git")));
         moduleStores.push(pathKey(path.join(target, ".git", "modules")));
         return true;
@@ -1284,7 +1245,7 @@ const make = Effect.gen(function* () {
 
   const localChangesReason = Effect.fn("StorageCleanup.localChangesReason")(function* (
     cwd: string,
-    rules: WorktreeCleanupRules,
+    rules: Pick<WorktreeCleanupRules, "worktreeKeepWhen">,
     /** Paths of checkouts inspected on their own; a gitlink there may differ only on disk. */
     nestedCheckouts: ReadonlySet<string> = new Set(),
     /** Reuse the streamed index listing when submodule inspection follows. */
@@ -1553,7 +1514,7 @@ const make = Effect.gen(function* () {
   const submoduleRemoval = Effect.fn("StorageCleanup.submoduleRemoval")(
     function* (
       cwd: string,
-      rules: WorktreeCleanupRules,
+      rules: Pick<WorktreeCleanupRules, "worktreeKeepWhen">,
       gitlinks: Gitlink[],
       nestedCheckouts?: ReadonlySet<string>,
     ) {
@@ -1676,6 +1637,70 @@ const make = Effect.gen(function* () {
       return { force, reason: null };
     },
     Effect.orElseSucceed(() => ({ force: false, reason: "submodules could not be inspected" })),
+  );
+
+  // Leaving a repository out of the project does not make work done in it disposable.
+  const holdsNoLocalWork = Effect.fn("StorageCleanup.holdsNoLocalWork")(
+    function* (repository: string) {
+      const read = (args: ReadonlyArray<string>, stdin?: string) =>
+        git.execute({
+          operation: "StorageCleanup.ignoredRepository",
+          cwd: repository,
+          // Explicit, so a broken repository fails here instead of resolving to the worktree's.
+          args: [
+            `--git-dir=${path.join(repository, ".git")}`,
+            `--work-tree=${repository}`,
+            ...args,
+          ],
+          ...(stdin === undefined ? {} : { stdin }),
+          maxOutputBytes: 64 * 1024,
+        });
+      const status = yield* read([
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--ignore-submodules=none",
+        "--untracked-files=all",
+      ]);
+      for (const record of status.stdout.split("\0").filter(Boolean)) {
+        // Older Mix versions leave this empty marker in every dependency they fetch.
+        if (!record.startsWith("?? ") || path.basename(record.slice(3)) !== ".fetch") return false;
+        const marker = yield* fs.lstat(path.join(repository, record.slice(3)));
+        if (marker.type !== "File" || marker.size !== 0n) return false;
+      }
+      const gitlinks: Gitlink[] = [];
+      if ((yield* hiddenTrackedChange(repository, gitlinks)) !== null) return false;
+      const moved = yield* branchChanged(repository, undefined);
+      // Dependencies are checked out detached; the commits are checked below.
+      if (moved !== false && moved !== "detached") return false;
+      // A shallow fetch of one commit, as Mix does for `depth`, records it only here. A tag proves
+      // nothing: it may be local.
+      const fetched = yield* fs
+        .readFileString(path.join(repository, ".git", "FETCH_HEAD"))
+        .pipe(Effect.orElseSucceed(() => ""));
+      const unfetched = yield* read(
+        [
+          "rev-list",
+          "--max-count=1",
+          "HEAD",
+          "--exclude=refs/t3/*",
+          "--all",
+          "--reflog",
+          "--not",
+          "--remotes",
+          "--stdin",
+        ],
+        Array.from(fetched.matchAll(/^[0-9a-f]{40,64}(?=\t)/gmu), ([id]) => `^${id}\n`).join(""),
+      );
+      if (unfetched.stdout !== "") return false;
+      const submodules = yield* submoduleRemoval(
+        repository,
+        { worktreeKeepWhen: "uncommitted-changes" },
+        gitlinks,
+      );
+      return submodules.reason === null;
+    },
+    Effect.orElseSucceed(() => false),
   );
 
   const cleanupGit = Effect.fn("StorageCleanup.cleanupGit")(function* (
@@ -2930,8 +2955,10 @@ const make = Effect.gen(function* () {
         const blocked = yield* blockedSinceCheck(false);
         if (blocked !== null) return keep(blocked);
         // Inspect before the lease; provider startup must not wait for directory traversal.
+        const disposable: string[] = [];
         const inspection = yield* measureWorktree(worktreePath, true, undefined, undefined, {
           projectRoot: project.workspaceRoot,
+          disposable,
         });
         if (inspection.reason !== null) return keep(inspection.reason);
         const bytes = inspection.bytes;
@@ -2964,6 +2991,14 @@ const make = Effect.gen(function* () {
               const changes = yield* localChangesReason(worktreePath, settings);
               if (changes !== null) return keep(changes);
             }
+            // The status above cannot see into ignored repositories, which may have changed since.
+            const stillDisposable = yield* Effect.forEach(disposable, holdsNoLocalWork, {
+              concurrency: 4,
+            }).pipe(
+              Effect.map((results) => results.every(Boolean)),
+              Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => Effect.succeed(false) }),
+            );
+            if (!stillDisposable) return keep("contains a nested Git repository");
             const repository = yield* worktreeRepository(worktreePath);
             const adminDir = yield* worktreeAdminDir(worktreePath);
             yield* removeLinkedWorktree({
