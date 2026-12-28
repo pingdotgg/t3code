@@ -474,6 +474,18 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   };
 });
 
+/** The folders a project's `t3.json` leaves out of its repositories, as absolute paths. */
+export const ignoredRepositoryPaths = Effect.fnUntraced(function* (root: string) {
+  const path = yield* Path.Path;
+  return (
+    parseT3ProjectFile(
+      yield* readRegularFile(path.join(root, T3_PROJECT_FILE_NAME)).pipe(
+        Effect.orElseSucceed(() => ""),
+      ),
+    )?.ignoreRepositories ?? []
+  ).map((entry) => path.resolve(root, entry));
+});
+
 /**
  * The repositories inside a project folder, read from disk: the ones a scan finds there, less
  * those the project's `t3.json` leaves out. A folder outside it is never found this way, since
@@ -492,13 +504,7 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
   const declaredSubmodules: DeclaredSubmodules = (filePath) => Cache.get(declarations, filePath);
   const { realPath, ownsHistory } = yield* folderProbes(declaredSubmodules);
   const root = path.resolve(expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory));
-  const ignored = (
-    parseT3ProjectFile(
-      yield* readRegularFile(path.join(root, T3_PROJECT_FILE_NAME)).pipe(
-        Effect.orElseSucceed(() => ""),
-      ),
-    )?.ignoreRepositories ?? []
-  ).map((entry) => path.resolve(root, entry));
+  const ignored = yield* ignoredRepositoryPaths(root);
   // Everything the scan could find would be dropped, so skip the walk.
   if (ignored.some((entry) => isWithinRoot(path, root, entry))) return [];
   // Uncapped: the folders outside the project are dropped below, and must not use up the room.
