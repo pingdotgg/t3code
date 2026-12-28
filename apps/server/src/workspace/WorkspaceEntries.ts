@@ -170,6 +170,29 @@ const MAX_PENDING_SYMLINK_TARGET_STATS = 2;
 // instead of rebuilding them after every turn for the full idle TTL.
 const PASSIVE_REFRESH_ACTIVE_WINDOW = Duration.minutes(2);
 
+/** Lower is closer. Query and path must be in the same Unicode form. */
+function scoreEntryMatch(entry: ProjectEntry, query: string): number {
+  const entryPath = entry.path.toLowerCase();
+  const basename = entryPath.slice(entryPath.lastIndexOf("/") + 1);
+  let total = 0;
+  for (const word of query.toLowerCase().split(/\s+/)) {
+    const scores = [entryPath, basename].map(
+      (value) =>
+        scoreQueryMatch({
+          value,
+          query: word,
+          exactBase: 0,
+          prefixBase: 10,
+          boundaryBase: 20,
+          includesBase: 30,
+          fuzzyBase: 40,
+        }) ?? Number.POSITIVE_INFINITY,
+    );
+    total += Math.min(...scores);
+  }
+  return total;
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
@@ -193,59 +216,17 @@ export const make = Effect.gen(function* () {
   };
   const vcsProcess = yield* VcsProcess.VcsProcess;
 
-  // macOS stores many file names in NFD, while the UI and keyboard input use NFC.
-  const normalizeDisplayPath = (filePath: string) =>
+  // macOS opens a name in either Unicode form but lists it as it was saved, often decomposed (NFD).
+  // Keyboards and Git on macOS use the composed form (NFC), so clients only ever see that one.
+  const composePath = (filePath: string) =>
     hostPlatform === "darwin" ? filePath.normalize("NFC") : filePath;
-  const normalizeFilesystemPath = (filePath: string) =>
-    hostPlatform === "darwin" ? filePath.normalize("NFD") : filePath;
-  const normalizeComparablePath = (filePath: string) =>
-    hostPlatform === "darwin" ? filePath.normalize("NFC") : filePath;
-  const searchQueryVariants = (query: string) =>
+  const composePaths = <T extends { readonly path: string }>(items: ReadonlyArray<T>) =>
     hostPlatform === "darwin"
-      ? [...new Set([query, query.normalize("NFC"), query.normalize("NFD")])]
-      : [query];
-  const scoreSearchEntry = (entry: ProjectEntry, query: string) => {
-    const normalizedPath = normalizeComparablePath(entry.path).toLowerCase();
-    const normalizedQuery = normalizeComparablePath(query).trim().toLowerCase();
-    if (normalizedQuery === "") return 0;
-    const basename = normalizedPath.slice(normalizedPath.lastIndexOf("/") + 1);
-    const scoreValue = (value: string, term: string) =>
-      scoreQueryMatch({
-        value,
-        query: term,
-        exactBase: 0,
-        prefixBase: 10,
-        boundaryBase: 20,
-        includesBase: 30,
-        fuzzyBase: 40,
-      });
-    const scoreTerm = (term: string) => {
-      const pathScore = scoreValue(normalizedPath, term);
-      const basenameScore = scoreValue(basename, term);
-      return Math.min(
-        pathScore ?? Number.POSITIVE_INFINITY,
-        basenameScore ?? Number.POSITIVE_INFINITY,
-      );
-    };
-    const terms = normalizedQuery.split(/\s+/u).filter(Boolean);
-    const termScores = terms.map(scoreTerm);
-    if (termScores.some((score) => !Number.isFinite(score))) return Number.POSITIVE_INFINITY;
-    return termScores.reduce((total, score) => total + score, 0);
-  };
-  const normalizeProjectEntriesResult = <
-    T extends { readonly entries: ReadonlyArray<ProjectEntry> },
-  >(
-    result: T,
-  ): T =>
-    hostPlatform === "darwin"
-      ? {
-          ...result,
-          entries: result.entries.map((entry) => ({
-            ...entry,
-            path: normalizeDisplayPath(entry.path),
-          })),
-        }
-      : result;
+      ? items.map((item) => {
+          const composed = composePath(item.path);
+          return composed === item.path ? item : { ...item, path: composed };
+        })
+      : items;
 
   // Git uses `cwd/.git` once it holds HEAD, objects and refs. `worktree list` then lists cwd
   // itself plus registrations under `.git/worktrees`, so with neither that nor a `commondir`
@@ -458,73 +439,41 @@ export const make = Effect.gen(function* () {
       const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
       const result = yield* Effect.gen(function* () {
         const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
-        if (hostPlatform !== "darwin") {
-          return yield* searchIndex.search(
-            normalizedQuery,
-            input.limit,
-            input.kind,
-            input.imageOnly,
-          );
-        }
-        const queryVariants = searchQueryVariants(normalizedQuery);
-        if (queryVariants.length === 1) {
-          return yield* searchIndex.search(
-            queryVariants[0]!,
-            input.limit,
-            input.kind,
-            input.imageOnly,
-          );
-        }
-        const results = yield* Effect.forEach(
-          queryVariants,
-          (query) => searchIndex.search(query, input.limit, input.kind, input.imageOnly),
-          { concurrency: 1 },
+        const searchForm = Effect.fnUntraced(function* (query: string) {
+          const found = yield* searchIndex.search(query, input.limit, input.kind, input.imageOnly);
+          return { ...found, entries: composePaths(found.entries) };
+        });
+        const composedQuery = composePath(normalizedQuery);
+        const composed = yield* searchForm(composedQuery);
+        const decomposedQuery = composedQuery.normalize("NFD");
+        // The index compares names as saved, so only a query with two forms needs a second search.
+        if (hostPlatform !== "darwin" || decomposedQuery === composedQuery) return composed;
+        const decomposed = yield* searchForm(decomposedQuery);
+        if (decomposed.entries.length === 0) return composed;
+        if (composed.entries.length === 0) return decomposed;
+        const byPath = new Map(
+          [...composed.entries, ...decomposed.entries].map((entry) => [entry.path, entry]),
         );
-        const candidates = new Map<
-          string,
-          { readonly entry: ProjectEntry; readonly score: number; readonly order: number }
-        >();
-        let order = 0;
-        for (const searchResult of results) {
-          for (const entry of searchResult.entries) {
-            const key = normalizeComparablePath(entry.path);
-            const candidate = {
-              entry,
-              score: Math.min(...queryVariants.map((query) => scoreSearchEntry(entry, query))),
-              order: order++,
-            };
-            const existing = candidates.get(key);
-            if (
-              existing === undefined ||
-              candidate.score < existing.score ||
-              (candidate.score === existing.score && candidate.order < existing.order)
-            ) {
-              candidates.set(key, candidate);
-            }
-          }
-        }
-        const ranked = [...candidates.values()].toSorted(
-          (left, right) => left.score - right.score || left.order - right.order,
-        );
+        const ranked = [...byPath.values()]
+          .map((entry) => ({ entry, score: scoreEntryMatch(entry, composedQuery) }))
+          .toSorted((left, right) => (left.score === right.score ? 0 : left.score - right.score));
         return {
-          entries: ranked.slice(0, input.limit).map((candidate) => candidate.entry),
-          truncated:
-            results.some((searchResult) => searchResult.truncated) || ranked.length > input.limit,
+          entries: ranked.slice(0, input.limit).map(({ entry }) => entry),
+          truncated: composed.truncated || decomposed.truncated || ranked.length > input.limit,
         };
       }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
-      const normalizedResult = normalizeProjectEntriesResult(result);
-      if (input.kind === "directory" || input.imageOnly) return normalizedResult;
+      if (input.kind === "directory" || input.imageOnly) return result;
       const worktreeFiles = yield* findNestedWorktreeFiles(
         normalizedCwd,
         input.query,
-        normalizedResult.entries,
+        result.entries,
       );
-      if (worktreeFiles.length === 0) return normalizedResult;
-      const entries = [...worktreeFiles, ...normalizedResult.entries];
-      return normalizeProjectEntriesResult({
+      if (worktreeFiles.length === 0) return result;
+      const entries = [...worktreeFiles, ...result.entries];
+      return {
         entries: entries.slice(0, input.limit),
-        truncated: normalizedResult.truncated || entries.length > input.limit,
-      });
+        truncated: result.truncated || entries.length > input.limit,
+      };
     },
   );
 
@@ -538,17 +487,12 @@ export const make = Effect.gen(function* () {
     // Like the index query, ./src/a.ts names src/a.ts. Only Windows treats \ as a separator.
     const trimmed = query.trim();
     const hostPath = (yield* HostProcess.isWindows) ? trimmed.replaceAll("\\", "/") : trimmed;
-    const relativePath = hostPath.replace(/^(?:\.\/)+/, "");
-    const isIndexed = (filePath: string) => {
-      const comparable = normalizeComparablePath(filePath);
-      return indexed.some((entry) => {
-        const indexedPath = normalizeComparablePath(entry.path);
-        return (
-          entry.kind === "file" &&
-          (indexedPath === comparable || indexedPath.endsWith(`/${comparable}`))
-        );
-      });
-    };
+    const relativePath = composePath(hostPath.replace(/^(?:\.\/)+/, ""));
+    const isIndexed = (filePath: string) =>
+      indexed.some(
+        (entry) =>
+          entry.kind === "file" && (entry.path === filePath || entry.path.endsWith(`/${filePath}`)),
+      );
     if (
       !relativePath.includes("/") ||
       relativePath.endsWith("/") ||
@@ -589,10 +533,7 @@ export const make = Effect.gen(function* () {
       // A `prunable` record's directory is gone; another checkout may now sit there.
       if (worktree === undefined || fields.some((field) => field.startsWith("prunable"))) return [];
       const root = worktree.slice("worktree ".length);
-      const relativeRoot = path.relative(
-        normalizeComparablePath(realCwd),
-        normalizeComparablePath(root),
-      );
+      const relativeRoot = path.relative(composePath(realCwd), composePath(root));
       return relativeRoot === "" ||
         relativeRoot === ".." ||
         relativeRoot.startsWith(`..${path.sep}`) ||
@@ -602,21 +543,17 @@ export const make = Effect.gen(function* () {
     });
     const isFile = (candidate: string) =>
       Effect.promise(async () => {
-        const filesystemPath = normalizeFilesystemPath(candidate);
-        const stat = await NodeFSP.stat(path.join(realCwd, filesystemPath)).catch(() => null);
-        return stat?.isFile() ? filesystemPath : null;
+        const stat = await NodeFSP.stat(path.join(realCwd, candidate)).catch(() => null);
+        return stat?.isFile() ? candidate : null;
       });
     const findFiles = Effect.fnUntraced(function* (filePath: string) {
       // A pasted workspace-relative path may already name the worktree. A checkout can also
       // hold a directory of its own name, so a miss still searches inside each worktree.
-      const comparableFilePath = normalizeComparablePath(filePath);
-      const directFile = worktreeRoots.some((root) =>
-        comparableFilePath.startsWith(`${normalizeComparablePath(root)}/`),
-      )
-        ? yield* isFile(filePath)
-        : null;
-      if (directFile !== null) {
-        return [{ path: directFile, kind: "file" } satisfies ProjectEntry];
+      if (
+        worktreeRoots.some((root) => filePath.startsWith(`${root}/`)) &&
+        (yield* isFile(filePath)) !== null
+      ) {
+        return [{ path: filePath, kind: "file" } satisfies ProjectEntry];
       }
       const matches = yield* Effect.forEach(
         worktreeRoots,
@@ -643,7 +580,8 @@ export const make = Effect.gen(function* () {
     const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "content");
     return yield* Effect.gen(function* () {
       const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
-      return yield* searchIndex.searchContents(input);
+      const result = yield* searchIndex.searchContents(input);
+      return { ...result, matches: composePaths(result.matches) };
     }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
   });
 
@@ -760,7 +698,9 @@ export const make = Effect.gen(function* () {
                 ];
               }),
               // Git refuses to classify paths beyond a symbolic link.
-              throughSymlink: relative !== target.relativePath.split("/").join(path.sep),
+              throughSymlink:
+                composePath(relative) !==
+                composePath(target.relativePath.split("/").join(path.sep)),
             };
           },
           catch: toError,
@@ -798,10 +738,10 @@ export const make = Effect.gen(function* () {
           !/[*?[\\]/.test(directoryGitPath) &&
           (yield* checkIgnore([target.relativePath]))?.exitCode === 0
         ) {
-          return normalizeProjectEntriesResult({
-            entries: entries.map((entry) => ({ ...entry, ignored: true })),
+          return {
+            entries: composePaths(entries).map((entry) => ({ ...entry, ignored: true })),
             truncated: false,
-          });
+          };
         }
         // check-ignore reads each path as a glob pathspec when it looks for tracked files, so
         // `[id]/page.tsx` counts as tracked when `i/page.tsx` is. status takes literal pathspecs.
@@ -927,20 +867,19 @@ export const make = Effect.gen(function* () {
             }
           }
         }
-        return normalizeProjectEntriesResult({
-          entries: entries.map((entry) =>
-            ignored.has(entry.path) ? { ...entry, ignored: true } : entry,
+        return {
+          entries: composePaths(
+            entries.map((entry) => (ignored.has(entry.path) ? { ...entry, ignored: true } : entry)),
           ),
           truncated: false,
-        });
+        };
       }
       const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
-      return normalizeProjectEntriesResult(
-        yield* Effect.gen(function* () {
-          const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
-          return yield* searchIndex.list();
-        }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey))),
-      );
+      return yield* Effect.gen(function* () {
+        const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
+        const result = yield* searchIndex.list();
+        return { ...result, entries: composePaths(result.entries) };
+      }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
     },
   );
 

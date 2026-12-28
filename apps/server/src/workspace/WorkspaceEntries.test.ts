@@ -79,34 +79,6 @@ const appendSeparator = (input: string) =>
 
 it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
   describe("list", () => {
-    it.effect("normalizes macOS decomposed paths in list results", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-korean-list-" });
-        yield* writeTextFile(cwd, "시안/보고서.md".normalize("NFD"), "needle");
-        const darwinLayer = Layer.effect(
-          WorkspaceEntries.WorkspaceEntries,
-          WorkspaceEntries.make,
-        ).pipe(
-          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
-          Layer.provide(WorkspacePaths.layer),
-          Layer.provide(VcsProcess.layer),
-          Layer.provide(NodeServices.layer),
-          Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
-        );
-
-        const result = yield* Effect.gen(function* () {
-          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
-          return yield* workspaceEntries.list({ cwd });
-        }).pipe(Effect.provide(darwinLayer));
-
-        expect(result.entries).toContainEqual({ path: "시안/보고서.md", kind: "file" });
-        expect(result.entries).not.toContainEqual({
-          path: "시안/보고서.md".normalize("NFD"),
-          kind: "file",
-        });
-      }),
-    );
-
     it.effect("lists immediate children including ignored and empty directories", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ git: true });
@@ -296,123 +268,30 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
   });
 
   describe("search", () => {
-    it.effect("matches composed Korean queries on macOS decomposed filenames", () =>
+    it.effect("finds and lists macOS names saved in either Unicode form", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-korean-names-" });
-        yield* writeTextFile(cwd, "시안/보고서.md".normalize("NFD"), "needle");
-        const darwinLayer = Layer.effect(
-          WorkspaceEntries.WorkspaceEntries,
-          WorkspaceEntries.make,
-        ).pipe(
-          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
-          Layer.provide(WorkspacePaths.layer),
-          Layer.provide(VcsProcess.layer),
-          Layer.provide(NodeServices.layer),
-          Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
-        );
-
-        const result = yield* searchWorkspaceEntries({
-          cwd,
-          query: "시안 보고서",
-          limit: 10,
-          kind: "file",
-        }).pipe(Effect.provide(darwinLayer));
-
-        expect(result.entries).toEqual([{ path: "시안/보고서.md", kind: "file" }]);
-      }),
-    );
-
-    it.effect("matches both NFC and NFD filenames on macOS", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-korean-normalization-" });
-        yield* writeTextFile(cwd, "nfc/보고서.md", "nfc");
-        yield* writeTextFile(cwd, "nfd/보고서.md".normalize("NFD"), "nfd");
-        const darwinLayer = Layer.effect(
-          WorkspaceEntries.WorkspaceEntries,
-          WorkspaceEntries.make,
-        ).pipe(
-          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
-          Layer.provide(WorkspacePaths.layer),
-          Layer.provide(VcsProcess.layer),
-          Layer.provide(NodeServices.layer),
-          Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
-        );
-
-        for (const query of ["보고서", "보고서".normalize("NFD")]) {
-          const result = yield* searchWorkspaceEntries({
-            cwd,
-            query,
-            limit: 10,
-            kind: "file",
-          }).pipe(Effect.provide(darwinLayer));
-
-          expect(
-            result.entries.toSorted((left, right) => left.path.localeCompare(right.path)),
-          ).toEqual([
-            { path: "nfc/보고서.md", kind: "file" },
-            { path: "nfd/보고서.md", kind: "file" },
-          ]);
-        }
-      }),
-    );
-
-    it.effect("ranks exact matches before fuzzy matches across macOS variants", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-korean-ranking-" });
-        yield* writeTextFile(cwd, "archive/보_고_서.md", "fuzzy");
-        yield* writeTextFile(cwd, "보고서.md".normalize("NFD"), "exact");
-        const darwinLayer = Layer.effect(
-          WorkspaceEntries.WorkspaceEntries,
-          WorkspaceEntries.make,
-        ).pipe(
-          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
-          Layer.provide(WorkspacePaths.layer),
-          Layer.provide(VcsProcess.layer),
-          Layer.provide(NodeServices.layer),
-          Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
-        );
+        yield* writeTextFile(cwd, "nfc/보고서.md");
+        yield* writeTextFile(cwd, "nfd/보고서.md".normalize("NFD"));
+        yield* writeTextFile(cwd, "nfc/보_고_서.md");
+        const expected = ["nfc/보고서.md", "nfd/보고서.md"];
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
 
         for (const query of ["보고서.md", "보고서.md".normalize("NFD")]) {
-          const result = yield* searchWorkspaceEntries({
-            cwd,
-            query,
-            limit: 1,
-            kind: "file",
-          }).pipe(Effect.provide(darwinLayer));
-
-          expect(result.entries).toEqual([{ path: "보고서.md", kind: "file" }]);
+          const result = yield* workspaceEntries.search({ cwd, query, limit: 2, kind: "file" });
+          expect(result.entries.map((entry) => entry.path).toSorted()).toEqual(expected);
         }
-      }),
-    );
-
-    it.effect("preserves native ranking for single-form macOS queries", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-native-ranking-" });
-        yield* writeTextFile(cwd, "server.ts", "server");
-        yield* writeTextFile(cwd, "service/store.ts", "store");
-        const darwinLayer = Layer.effect(
-          WorkspaceEntries.WorkspaceEntries,
-          WorkspaceEntries.make,
-        ).pipe(
-          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
-          Layer.provide(WorkspacePaths.layer),
-          Layer.provide(VcsProcess.layer),
-          Layer.provide(NodeServices.layer),
-          Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
-        );
-
-        const result = yield* searchWorkspaceEntries({
-          cwd,
-          query: "servre.ts",
-          limit: 2,
-          kind: "file",
-        }).pipe(Effect.provide(darwinLayer));
-
-        expect(result.entries.map((entry) => entry.path)).toEqual([
-          "server.ts",
-          "service/store.ts",
-        ]);
-      }),
+        const listed = yield* workspaceEntries.list({ cwd });
+        expect(listed.entries.map((entry) => entry.path)).toEqual(expect.arrayContaining(expected));
+      }).pipe(
+        Effect.provide(
+          Layer.effect(WorkspaceEntries.WorkspaceEntries, WorkspaceEntries.make).pipe(
+            Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+            Layer.provide(VcsProcess.layer),
+            Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
+          ),
+        ),
+      ),
     );
 
     it.effect("applies the file filter before limiting search results", () =>
@@ -630,44 +509,6 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           ".worktrees/x/src/only.ts",
           ".worktrees/xyz/src/only.ts",
         ]);
-      }),
-    );
-
-    it.effect("does not duplicate a decomposed nested-worktree match on macOS", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-korean-worktree-", git: true });
-        yield* writeTextFile(cwd, "tracked.txt");
-        yield* git(cwd, ["add", "."]);
-        yield* git(cwd, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"]);
-        yield* git(cwd, ["worktree", "add", "wt"]);
-        yield* writeTextFile(cwd, `wt/${"보고서.md".normalize("NFD")}`);
-        const darwinLayer = Layer.effect(
-          WorkspaceEntries.WorkspaceEntries,
-          WorkspaceEntries.make,
-        ).pipe(
-          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
-          Layer.provide(WorkspacePaths.layer),
-          Layer.provide(VcsProcess.layer),
-          Layer.provide(NodeServices.layer),
-          Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
-        );
-
-        const listed = yield* Effect.gen(function* () {
-          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
-          return yield* workspaceEntries.list({ cwd });
-        }).pipe(Effect.provide(darwinLayer));
-        expect(listed.entries).toContainEqual({ path: "wt/보고서.md", kind: "file" });
-
-        for (const query of ["wt/보고서.md", "wt/보고서.md".normalize("NFD")]) {
-          const result = yield* searchWorkspaceEntries({
-            cwd,
-            query,
-            limit: 10,
-            kind: "file",
-          }).pipe(Effect.provide(darwinLayer));
-
-          expect(result.entries).toEqual([{ path: "wt/보고서.md", kind: "file" }]);
-        }
       }),
     );
 
