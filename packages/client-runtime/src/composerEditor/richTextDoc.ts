@@ -1991,10 +1991,16 @@ export function serializeSelection(doc: ProseMirrorNode, from: number, to: numbe
     }
   }
   const { runs, value } = serializeEditorDoc(doc.type.create(null, content));
-  if (!endsBeforeMarkedText(doc.resolve(to))) return value;
+  // Nothing of the first block is selected when the selection starts at its end, so skip its markers.
+  const { parent, parentOffset } = $from;
+  const start =
+    parent.isTextblock && parentOffset > 0 && parentOffset === parent.content.size
+      ? (runs.find((run) => run.kind === "break")?.mdStart ?? 0)
+      : 0;
+  if (!endsBeforeMarkedText(doc.resolve(to))) return value.slice(start);
   // Nothing of the last block is selected, so keep the line break before it but not its markers.
   const lineBreak = runs.findLast((run) => run.kind === "break");
-  return lineBreak ? value.slice(0, lineBreak.mdStart + lineBreak.mdLen) : value;
+  return value.slice(start, lineBreak ? lineBreak.mdStart + lineBreak.mdLen : undefined);
 }
 
 function endsBeforeMarkedText($to: ResolvedPos): boolean {
