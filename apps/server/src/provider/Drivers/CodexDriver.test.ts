@@ -232,9 +232,13 @@ it.layer(layerTest)("CodexDriver", (it) => {
           ),
           Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make(() =>
+            ChildProcessSpawner.make((command) =>
               Effect.gen(function* () {
-                if (replacementTiming === "during-probe") {
+                if (
+                  replacementTiming === "during-probe" &&
+                  ChildProcess.isStandardCommand(command) &&
+                  command.args.includes("app-server")
+                ) {
                   yield* Deferred.succeed(probeEntered, undefined);
                   yield* Deferred.await(resumeProbe);
                 }

@@ -159,13 +159,12 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
         );
         const candidatePath = path.join(candidateDirectory, "catalog.json");
         yield* fs.writeFileString(candidatePath, contents);
-        // Codex refuses to start on a static catalog it cannot parse, so it loads each new one first.
-        const loaded = yield* runCodex(executable.executablePath, environment, [
-          "-c",
-          modelCatalogOverride(candidatePath),
-          "features",
-          "list",
-        ]);
+        // Codex will not start on a catalog it cannot parse; config.toml errors must not reject a good one.
+        const loaded = yield* runCodex(
+          executable.executablePath,
+          { ...environment, CODEX_HOME: candidateDirectory },
+          ["-c", modelCatalogOverride(candidatePath), "features", "list"],
+        );
         if (Option.isNone(loaded)) return false;
         yield* writeFileStringAtomically({ filePath: catalogPath, contents });
         return true;
@@ -181,8 +180,7 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
         Effect.orElseSucceed(() => false),
       );
       if (refreshed) return catalogPath;
-      // Without a catalog Codex fetches its own, which brings audio back. Keep the last one, or
-      // start from the one built into this Codex.
+      // Without a catalog Codex fetches its own, which brings audio back.
       if (!(yield* fs.exists(catalogPath).pipe(Effect.orElseSucceed(() => false)))) {
         const bundled = yield* runCodex(executable.executablePath, environment, [
           "debug",
