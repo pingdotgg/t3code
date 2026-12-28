@@ -11191,24 +11191,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           env,
           stdin: batch.join("\n") + "\n",
           allowNonZeroExit: true,
-          timeoutMs: FETCH_REMOTE_TIMEOUT_MS,
-        });
-        if (result.exitCode !== 0) {
-          const detail = fetchFailureDetail(result.stderr);
-          if (!detail && isInterruptedObjectFetch(result.stderr) && failures < 3) {
+          // Handle the deadline here so a stalled batch can retry at a smaller size.
+          timeoutMs: null,
+        }).pipe(Effect.timeoutOption(FETCH_REMOTE_TIMEOUT_MS), Effect.map(Option.getOrUndefined));
+        if (result?.exitCode !== 0) {
+          const stderr = result?.stderr ?? "";
+          const detail = fetchFailureDetail(stderr);
+          if (!detail && (!result || isInterruptedObjectFetch(stderr)) && failures < 3) {
             size = Math.max(1, Math.ceil(batch.length / 2));
             yield* Effect.sleep(250 * 2 ** failures);
             failures++;
             continue;
           }
-          const reason = classifyGitFailure(result.stderr);
+          const reason = classifyGitFailure(stderr);
           return yield* new GitCommandError({
             ...gitCommandContext({ operation, cwd, args }),
             ...(reason === null ? {} : { reason }),
             detail:
               detail ??
               "Git could not finish downloading the worktree files. Retry to fetch the remaining files.",
-            exitCode: result.exitCode,
+            ...(result ? { exitCode: result.exitCode } : {}),
           });
         }
         completed += batch.length;

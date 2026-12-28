@@ -9247,6 +9247,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
           const interrupted =
             "error: RPC failed; HTTP 408 curl 22 The requested URL returned error: 408\n";
+          const batchStarted = yield* Deferred.make<void>();
           let adds = 0;
           let fetches = 0;
           const spawner = ChildProcessSpawner.make((command) => {
@@ -9273,7 +9274,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                     ),
                   );
                 }
-                if (outcome === "exhausted" || fetches === 1) {
+                if (outcome === "exhausted") {
+                  return Deferred.succeed(batchStarted, undefined).pipe(
+                    Effect.andThen(Effect.never),
+                  );
+                }
+                if (fetches === 1) {
                   return Effect.succeed(makeFailedHandle(interrupted));
                 }
               }
@@ -9287,26 +9293,30 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const path = yield* Path.Path;
           const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "recovered");
           const downloaded: number[] = [];
-          const create = TestClock.withLive(
-            driver.createWorktree(
-              {
-                cwd,
-                path: worktreePath,
-                refName: initialBranch,
-                newRefName: "t3/recovered",
+          const create = driver.createWorktree(
+            {
+              cwd,
+              path: worktreePath,
+              refName: initialBranch,
+              newRefName: "t3/recovered",
+            },
+            {
+              progress: {
+                onCheckoutProgress: ({ completed, percent }) =>
+                  Effect.sync(() => {
+                    if (percent <= 50) downloaded.push(completed);
+                  }),
               },
-              {
-                progress: {
-                  onCheckoutProgress: ({ completed, percent }) =>
-                    Effect.sync(() => {
-                      if (percent <= 50) downloaded.push(completed);
-                    }),
-                },
-              },
-            ),
+            },
           );
           if (outcome !== "recovered") {
-            const failure = yield* Effect.flip(create);
+            const failed = yield* Effect.flip(create).pipe(Effect.forkChild);
+            if (outcome === "exhausted") {
+              yield* Deferred.await(batchStarted);
+              // Stop at the last deadline so the clock does not time out real Git cleanup.
+              yield* TestClock.adjust(4 * 300_000 + 250 + 500 + 1_000);
+            }
+            const failure = yield* Fiber.join(failed);
             assert.equal(adds, 1);
             assert.equal(fetches, outcome === "authentication" ? 1 : 4);
             assert.notInclude(failure.message, "secret");
@@ -9317,7 +9327,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             assert.equal(yield* git(cwd, ["branch", "--list", "t3/recovered"]), "");
             return;
           }
-          yield* create;
+          yield* TestClock.withLive(create);
           assert.equal(adds, 2);
           assert.equal(fetches, 4);
           assert.deepStrictEqual(downloaded.slice(0, 3), [64, 128, 131]);
