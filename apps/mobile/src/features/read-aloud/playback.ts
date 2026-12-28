@@ -216,9 +216,11 @@ export const readAloudController = createReadAloudController(
           status.playing &&
           session.requested &&
           readAloudController.getSnapshot().status === "paused"
-        )
-          void readAloudController.resume();
-        else if (
+        ) {
+          // System controls stay for a paused reply, so a hold silences what they start.
+          if (readAloudController.getSnapshot().held) session.pause();
+          else void readAloudController.resume();
+        } else if (
           session.requested &&
           status.isLoaded &&
           // ExoPlayer can be ready with no known duration for streamed speech.
@@ -240,7 +242,7 @@ export const readAloudController = createReadAloudController(
           player.setActiveForLockScreen(true, { title: "T3 Code", artist: "Read aloud" });
         if (!(await session.play())) throw new Error("Finish recording before reading aloud.");
       },
-      pause: (deactivateSession) => (deactivateSession ? session.stop() : session.pause()),
+      pause: () => session.pause(),
       stop: () => {
         timed?.stop();
         stopWatching();

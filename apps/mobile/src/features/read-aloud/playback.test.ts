@@ -222,7 +222,7 @@ it.each(["ios", "android"] as const)("syncs system controls on %s", async (os) =
   }
 });
 
-it("removes system controls during a hold and resumes only what the hold paused", async () => {
+it("keeps a paused reply on system controls through a dictation that fails to start", async () => {
   using _os = vi.spyOn(Platform, "OS", "get").mockReturnValue("ios");
   const player = {
     play: vi.fn(),
@@ -230,17 +230,20 @@ it("removes system controls during a hold and resumes only what the hold paused"
     release: vi.fn(),
     setPlaybackRate: vi.fn(),
     setActiveForLockScreen: vi.fn(),
-    addListener: vi.fn(),
+    addListener:
+      vi.fn<(_event: string, listener: (status: Partial<AudioStatus>) => void) => void>(),
   };
   vi.mocked(createAudioPlayer).mockReturnValue(
     player as unknown as ReturnType<typeof createAudioPlayer>,
   );
   const playing = Promise.withResolvers<void>();
   const resumed = Promise.withResolvers<void>();
+  const resumedAgain = Promise.withResolvers<void>();
   const unsubscribe = readAloudController.subscribe(() => {
     if (readAloudController.getSnapshot().status !== "playing") return;
     playing.resolve();
-    if (player.play.mock.calls.length === 3) resumed.resolve();
+    if (player.play.mock.calls.length === 2) resumed.resolve();
+    if (player.play.mock.calls.length === 3) resumedAgain.resolve();
   });
   const run = readAloudController.start("hold", "reply", {
     ...DEFAULT_READ_ALOUD_SETTINGS,
@@ -250,17 +253,27 @@ it("removes system controls during a hold and resumes only what the hold paused"
   });
   try {
     await playing.promise;
+    const nativePlay = () =>
+      player.addListener.mock.calls[0]![1]({ playing: true, isLoaded: true });
     readAloudController.pause();
-    expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(true, expect.anything());
-    readAloudController.hold()(true);
-    expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(false);
-    expect(readAloudController.getSnapshot().status).toBe("paused");
 
-    await readAloudController.resume();
-    const release = readAloudController.hold();
-    expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(false);
-    release(true);
+    const failedStart = readAloudController.hold();
+    player.pause.mockClear();
+    nativePlay();
+    expect(player.pause).toHaveBeenCalledOnce();
+    failedStart(true);
+    expect(readAloudController.getSnapshot().status).toBe("paused");
+    expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(true, expect.anything());
+    nativePlay();
     await resumed.promise;
+
+    // Recording takes the session from a reply that only the hold paused, then fails.
+    const release = readAloudController.hold();
+    const recorder = acquireAudioSession("recording");
+    expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(false);
+    await releaseAudioSession(recorder);
+    release(true);
+    await resumedAgain.promise;
     expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(true, expect.anything());
   } finally {
     readAloudController.stop();

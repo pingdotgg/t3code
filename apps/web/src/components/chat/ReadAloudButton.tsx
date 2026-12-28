@@ -46,18 +46,15 @@ function EnabledReadAloudButton({
     const state = readAloudController.getSnapshot();
     return state.id === id ? state.error : undefined;
   });
-  const held = useSyncExternalStore(
-    readAloudController.subscribe,
-    () => readAloudController.getSnapshot().held,
-  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loading the environment's local model while replies are on screen hides its startup from the first click.
   useEffect(() => warmReadAloud(settings), [settings]);
   const gt = useGT();
-  const reading = action !== "read";
+  const disabled = action === "held" || action === "unavailable";
+  const reading = action !== "read" && action !== "unavailable";
   const label =
     action === "stop" || action === "cancel"
       ? gt`Stop reading`
-      : action === "resume"
+      : action === "resume" || action === "held"
         ? gt`Resume reading`
         : gt`Read aloud`;
   return (
@@ -71,7 +68,7 @@ function EnabledReadAloudButton({
             variant={reading ? "ghost" : "ghost-muted"}
             aria-label={label}
             aria-pressed={reading}
-            disabled={held}
+            disabled={disabled}
             onClick={async () => {
               await readAloudController.toggle(id, text, settings, {
                 windowsDrivePaths,

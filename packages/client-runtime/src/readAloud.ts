@@ -80,8 +80,7 @@ export type SpokenWord = { readonly start: number; readonly end: number };
 
 export type SpeechPlayback = {
   play: () => Promise<void>;
-  /** `deactivateSession` also removes system controls, which could play during dictation. */
-  pause: (deactivateSession?: boolean) => void;
+  pause: () => void;
   stop: () => void;
   finished: Promise<void>;
   /** Reports each word as it is spoken, and null when none is; returns the unsubscribe. */
@@ -476,9 +475,14 @@ export type ReadAloudState = {
 
 /**
  * What message `id`'s read-aloud button does now: read it, resume it, stop it, or cancel the
- * speech still being made for it.
+ * speech still being made for it. During a hold it does nothing, whether the message is the one
+ * paused ("held") or another ("unavailable").
  */
 export function readAloudButtonAction(state: ReadAloudState, id: string) {
+  if (state.held)
+    return state.id === id && state.status === "paused"
+      ? ("held" as const)
+      : ("unavailable" as const);
   if (state.id !== id) return "read" as const;
   if (state.status === "loading") return "cancel" as const;
   if (state.status === "playing") return "stop" as const;
@@ -718,7 +722,7 @@ export function createReadAloudController(
           if (active !== owner) return;
           starting = false;
           if (paused) {
-            next.pause(holds > 0);
+            next.pause();
             await waitForResume();
             if (active !== owner) return;
           } else break;
@@ -782,6 +786,7 @@ export function createReadAloudController(
       if (state.status !== "playing" && state.status !== "loading") return;
       paused = true;
       publish({ ...state, status: "paused" });
+      // Interrupting a pending `play` can reject it, so a start still activating pauses after it.
       if (!starting) playback?.pause();
     },
     async resume() {
@@ -806,7 +811,7 @@ export function createReadAloudController(
         await playback.play();
         if (active === owner) {
           starting = false;
-          if (paused) playback.pause(holds > 0);
+          if (paused) playback.pause();
           else publish({ ...state, status: "playing" });
         }
       } catch {
@@ -827,12 +832,9 @@ export function createReadAloudController(
     hold() {
       holds++;
       if (state.status === "playing" || state.status === "loading") {
-        paused = true;
+        controller.pause();
         pausedByHold = true;
-        publish({ ...state, status: "paused" });
       } else publish(state);
-      // Interrupting a pending `play` can reject it, so a start still activating pauses after it.
-      if (!starting) playback?.pause(true);
       let released = false;
       return (resume: boolean) => {
         if (released) return;
@@ -854,7 +856,8 @@ export function createReadAloudController(
       const action = readAloudButtonAction(state, id);
       if (action === "stop" || action === "cancel") stop();
       else if (action === "resume") await controller.resume();
-      else await start(id, markdown, settings, undefined, false, undefined, host);
+      else if (action === "read")
+        await start(id, markdown, settings, undefined, false, undefined, host);
     },
     /** Whether message `id` is being read, paused, or made into speech. */
     isReading,
