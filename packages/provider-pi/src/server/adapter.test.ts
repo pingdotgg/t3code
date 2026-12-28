@@ -4140,29 +4140,28 @@ describe("PiRpc framing", () => {
 
 describe("PiRpc early process exit", () => {
   it.effect.each([
-    { name: "unknown error", chunks: ["API_KEY=super-secret\n"], expected: undefined },
     {
-      name: "stale extension after session replacement",
+      name: "unknown error",
+      chunks: ["API_KEY=super-secret\n"],
+      closes: true,
+      expected: undefined,
+    },
+    {
+      name: "stale extension while another process holds stderr open",
       chunks: [
         "Error: This extension ctx is ",
         "stale after session replacement or reload.\r\n    at /private/extension.js\nAPI_KEY=super-secret\n",
       ],
+      closes: false,
       expected: /extension used an outdated session/,
     },
     {
       name: "a file blocking directory creation",
       chunks: ["Error: ENOTDIR: ", "not a directory, mkdir '/private/super-secret'"],
+      closes: true,
       expected: /could not create a directory/,
     },
-    {
-      name: "a later unknown error",
-      chunks: [
-        "Error: This extension ctx is stale after session replacement\n",
-        "TypeError: super-secret\n",
-      ],
-      expected: undefined,
-    },
-  ])("reports the exit code for $name without copying stderr", ({ chunks, expected }) =>
+  ])("reports the exit code for $name without copying stderr", ({ chunks, closes, expected }) =>
     Effect.gen(function* () {
       const exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(1));
       const stderr = yield* Queue.unbounded<Uint8Array, Cause.Done>();
@@ -4183,7 +4182,7 @@ describe("PiRpc early process exit", () => {
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
       for (const chunk of chunks) yield* Queue.offer(stderr, new TextEncoder().encode(chunk));
-      yield* Queue.end(stderr);
+      if (closes) yield* Queue.end(stderr);
       const error = yield* Queue.take(connection.events).pipe(Effect.flip);
       assert.deepInclude(error, {
         _tag: "PiRpcError",

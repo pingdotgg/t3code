@@ -35,7 +35,7 @@ export class PiRpcError extends Schema.TaggedError<PiRpcError>()("PiRpcError", {
 }) {
   override get message(): string {
     const message = `Pi RPC ${this.operation} failed${this.detail === undefined ? "" : `: ${this.detail}`}.`;
-    return this.exitHint === undefined ? message : message + " " + this.exitHint;
+    return this.exitHint === undefined ? message : `${message} ${this.exitHint}`;
   }
 }
 
@@ -499,7 +499,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
           new PiRpcError({
             operation: "read",
             detail: describePiStdoutClosure(exitCode),
-            exitHint: exitCode && Number.isFinite(exitCode) ? stderrDiagnostic.finish() : undefined,
+            exitHint: exitCode ? stderrDiagnostic.finish() : undefined,
           }),
         );
       }),
