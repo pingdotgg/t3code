@@ -151,7 +151,8 @@ export function useVoiceInputController(input: {
     draftHadText: owns && global.draftHadText,
     rawAudio: owns && global.rawAudio,
     isBusy,
-    freezesEditor: isBusy && (!input.readResetGeneration || sendPending),
+    // The 2.6.2 editor does not report which transcript it applied, so typing could drop one.
+    freezesEditor: isBusy,
     canApplySuggestion: () =>
       !latestInput.current.disabled &&
       latestInput.current.ownerKey === input.ownerKey &&
