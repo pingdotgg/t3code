@@ -85,9 +85,9 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 const NEARBY_ROUTE_GRACE_MS = 100;
 
 const TICKET_ADDRESS_TTL_NANOS = Duration.toNanosUnsafe("1 hour");
-// As long as the ticket request that a socket with headers replaces, so that a route that stopped
-// answering makes way for the next one no later.
-const HEADER_SOCKET_OPEN_TIMEOUT = "10 seconds";
+// A socket with headers gets as long as the ticket request it replaces, so that a route that
+// stopped answering makes way for the next one no later.
+const HEADER_SOCKET_OPEN_TIMEOUT_MS = 10_000;
 
 export interface ConnectionConnectOptions {
   /** Cooled-down routes attempted only after every non-cooled route fails. */
@@ -512,7 +512,7 @@ export const make = Effect.gen(function* () {
           const opened = yield* open(first).pipe(Scope.provide(firstScope));
           yield* opened.session.socketOpened.pipe(
             Effect.timeoutOrElse({
-              duration: HEADER_SOCKET_OPEN_TIMEOUT,
+              duration: first.socketOpenTimeoutMs ?? HEADER_SOCKET_OPEN_TIMEOUT_MS,
               orElse: () =>
                 Effect.fail(
                   new ConnectionTransientError({

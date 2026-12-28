@@ -176,6 +176,8 @@ export interface PreparedConnection {
   readonly httpBaseUrl: string;
   readonly socketUrl: string;
   readonly socketHeaders?: Readonly<Record<string, string>>;
+  /** How long the host has to accept a socket with headers, when not the usual 10 s. */
+  readonly socketOpenTimeoutMs?: number;
   readonly httpAuthorization: PreparedHttpAuthorization | null;
   readonly target: ConnectionTarget;
   /** What the server said about itself while this connection was prepared. */
