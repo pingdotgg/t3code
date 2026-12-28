@@ -60,12 +60,12 @@ export function extractFenceTitle(meta: string | undefined): string | null {
   );
 }
 
-const FENCE_OPENING_META_REGEX = /^(?:`{3,}|~{3,})[ \t]*\S+[ \t]+(.+)$/;
+const FENCE_LANGUAGE_PREFIX_REGEX = /^(?:`{3,}|~{3,})[ \t]*\S+/;
 const FENCE_ESCAPE_REGEX = /\\([!-/:-@[-`{-~])|&(?:#(?:[xX][\da-fA-F]+|\d+)|[a-zA-Z][a-zA-Z\d]*);/g;
-const FENCE_WORD_PREFIX_REGEX = /^(?:[^\s="'\\]+=)?["']?/;
+const FENCE_WORD_PREFIX_REGEX = /^(?:[^\s="'\\]+=)?(["']?)/;
 const WINDOWS_ROOT_REGEX = /^(?:[A-Za-z]:|\.{1,2})\\/;
 const SURVIVING_BACKSLASH_REGEX = /\\(?![!-/:-@[-`{-~])/;
-const FILE_EXTENSION_END_REGEX = /\.[A-Za-z0-9]+["']?$/;
+const FILE_EXTENSION_END_REGEX = /\.[A-Za-z0-9]+$/;
 
 function decodeFenceText(raw: string, keepBackslashes: boolean): string {
   return raw.replace(FENCE_ESCAPE_REGEX, (match, escaped: string | undefined) =>
@@ -74,26 +74,37 @@ function decodeFenceText(raw: string, keepBackslashes: boolean): string {
 }
 
 // Markdown reads `\.` and `\_` as escapes, so `C:\repo\.env` arrives as `C:\repo.env`. A drive or dot
-// root, or a backslash Markdown leaves alone, marks a Windows path, which runs on over spaces until a
-// file extension or the next attribute; a lone escape such as `a\_b.ts` and a doubled `C:\\a` stay decoded.
+// root, or a backslash Markdown leaves alone, marks a Windows path. One that opens a quote runs to the
+// closing quote; any other runs on over spaces until a file extension. A lone escape such as `a\_b.ts`
+// and a doubled `C:\\a` stay decoded.
 function restoreWindowsPaths(meta: string, info: string): string {
-  const raw = FENCE_OPENING_META_REGEX.exec(info)?.[1]?.trim();
-  if (!raw) return meta;
+  const language = FENCE_LANGUAGE_PREFIX_REGEX.exec(info)?.[0];
+  if (!language) return meta;
+  let quote = "";
+  let quotedPath = false;
   let inPath = false;
   let restored = "";
   let end = 0;
-  for (const [word] of raw.matchAll(/\S+/g)) {
+  for (const [word] of info.slice(language.length).matchAll(/\S+/g)) {
     const text = decodeHTMLStrict(word);
-    const prefix = FENCE_WORD_PREFIX_REGEX.exec(text)?.[0] ?? "";
-    if (prefix.includes("=")) inPath = false;
+    const [prefix = "", mark = ""] = FENCE_WORD_PREFIX_REGEX.exec(text) ?? [];
     const value = text.slice(prefix.length);
+    const opens = quote === "" && prefix !== "";
+    if (opens) inPath = false;
     const single = value.includes("\\") && !value.includes("\\\\");
     const rooted = single && WINDOWS_ROOT_REGEX.test(value);
     const survives = single && SURVIVING_BACKSLASH_REGEX.test(value);
-    const keep = single && (inPath || rooted || survives);
+    const continues = single && inPath && !value.includes("/");
     inPath ||= rooted || (survives && WINDOWS_PATH_START_REGEX.test(value));
-    if (FILE_EXTENSION_END_REGEX.test(value)) inPath = false;
-    if (!keep) continue;
+    if (opens) {
+      quote = mark;
+      quotedPath = mark !== "" && inPath;
+    }
+    const closes = quote === "" ? opens : (opens ? value : text).includes(quote);
+    if (closes) quote = "";
+    if (closes || (!quotedPath && FILE_EXTENSION_END_REGEX.test(value))) inPath = false;
+    if (closes) quotedPath = false;
+    if (!rooted && !survives && !continues) continue;
     const parsed = decodeFenceText(word, false);
     const start = meta.indexOf(parsed, end);
     if (start === -1) continue;
