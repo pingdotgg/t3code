@@ -28,25 +28,21 @@ class PageCacheError extends Schema.TaggedError<PageCacheError>()("PageCacheErro
   }
 }
 
-const make = Effect.sync(() => {
-  const attempt = <A>(operation: PageCacheError["operation"], run: (cache: Cache) => Promise<A>) =>
-    Effect.tryPromise({
-      try: () => caches.open("status").then(run),
-      catch: (cause) => new PageCacheError({ operation, cause }),
-    }).pipe(
-      Effect.tapError((error) => Effect.logWarning(error.message, { cause: error.cause })),
-      Effect.option,
-    );
+const attempt = <A>(operation: PageCacheError["operation"], run: (cache: Cache) => Promise<A>) =>
+  Effect.tryPromise({
+    try: () => caches.open("status").then(run),
+    catch: (cause) => new PageCacheError({ operation, cause }),
+  }).pipe(
+    Effect.tapError((error) => Effect.logWarning(error.message, { cause: error.cause })),
+    Effect.option,
+  );
 
-  return PageCache.of({
-    get: Effect.fn("PageCache.get")(function* (url) {
-      const hit = yield* attempt("read", (cache) => cache.match(url));
-      return hit.pipe(Option.flatMap(Option.fromNullishOr), Option.map(HttpServerResponse.fromWeb));
-    }),
-    set: Effect.fn("PageCache.set")(function* (url, response) {
-      yield* attempt("write", (cache) => cache.put(url, HttpServerResponse.toWeb(response)));
-    }),
-  });
+export const layer = Layer.succeed(PageCache, {
+  get: Effect.fn("PageCache.get")(function* (url) {
+    const hit = yield* attempt("read", (cache) => cache.match(url));
+    return hit.pipe(Option.flatMap(Option.fromNullishOr), Option.map(HttpServerResponse.fromWeb));
+  }),
+  set: Effect.fn("PageCache.set")(function* (url, response) {
+    yield* attempt("write", (cache) => cache.put(url, HttpServerResponse.toWeb(response)));
+  }),
 });
-
-export const layer = Layer.effect(PageCache, make);
