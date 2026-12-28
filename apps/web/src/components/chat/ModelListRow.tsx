@@ -104,7 +104,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
           ) : null}
         </div>
         {props.showSubProvider && props.subProvider ? (
-          <div className="truncate text-xs leading-snug text-muted-foreground/70">
+          <div dir="auto" className="truncate text-xs leading-snug text-muted-foreground/70">
             {props.subProvider}
           </div>
         ) : null}
