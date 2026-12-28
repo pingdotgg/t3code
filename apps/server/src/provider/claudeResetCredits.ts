@@ -121,7 +121,7 @@ const RESET_KINDS = {
   fable: {
     label: "Fable reset",
     description:
-      "Refills your 5-hour limit and your Fable allowance, and gives back what Fable used on your weekly limit. It doesn't reset your whole week.",
+      "Refills your Fable allowance and your 5-hour limit, if you have one, and gives back what Fable used on your weekly limit. It doesn't reset your whole week.",
     windowIds: ["five_hour", claudeScopedWindowId("Fable")],
   },
   full: { label: "Full reset", description: "Refills your 5-hour and weekly limits." },
