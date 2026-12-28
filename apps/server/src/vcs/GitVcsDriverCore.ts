@@ -1654,7 +1654,13 @@ const windowsLongPathConfigEnv = (
 ): NodeJS.ProcessEnv =>
   platform === "win32" ? gitConfigEnv(env, "core.longpaths", "true", platform) : {};
 
-export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* () {
+export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* (options?: {
+  /** Told of each new worktree's index refresh that outlives its creation. */
+  readonly onIndexRefresh?: (
+    worktreePath: string,
+    refresh: Fiber.Fiber<void>,
+  ) => Effect.Effect<void>;
+}) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -1666,6 +1672,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const serviceScope = yield* Effect.scope;
   // Keyed by worktree path: a refresh writes beside the index, so removal stops it first.
   const indexRefreshes = yield* FiberMap.make<string>();
+  const onIndexRefresh = options?.onIndexRefresh;
   // Drive-mount index path -> its stamp when a refresh failed. Retrying the same index would
   // re-read the whole checkout on every poll.
   const failedDriveRefreshes = new Map<string, string>();
@@ -10812,6 +10819,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }).pipe(
       Effect.ignore({ log: "Debug" }),
       FiberMap.run(indexRefreshes, path.resolve(worktreePath)),
+      Effect.tap((refresh) => onIndexRefresh?.(worktreePath, refresh) ?? Effect.void),
     );
   });
 

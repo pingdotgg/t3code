@@ -952,7 +952,8 @@ const make = Effect.gen(function* () {
         }
         // A fetch, for the base or its fallback, can create a parent through the remote's refspecs.
         const parentExists =
-          startFromOrigin || !recordedBaseResolves ? yield* branchParentExists : localParentExists;
+          localParentExists ||
+          ((startFromOrigin || !recordedBaseResolves) && (yield* branchParentExists));
         if (branch !== null && parentExists) {
           branch = generatedTemporaryBranch
             ? branch.replaceAll("/", "-")
