@@ -62,7 +62,7 @@ import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts
 import * as TerminalManager from "./terminal/Manager.ts";
 import { ServerActivation } from "./serverActivation.ts";
 import { withTurnStartLease } from "./workspace/workspaceLease.ts";
-import { describe, expect, it } from "@effect/vitest";
+import { beforeAll, describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import { storageCleanupPullRequestMerged, storageCleanupThreadIdle } from "./storageCleanup.ts";
 import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -352,6 +352,45 @@ const allocatedBytes = (fs: FileSystem.FileSystem, file: string) =>
     ),
   );
 
+const cleanupTestLayer = GitVcsDriver.layer.pipe(
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "storage-cleanup-" })),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+// GitCommandError keeps stderr out of its message; a setup step that fails names Git's reason.
+const cleanupCommand =
+  (git: GitVcsDriver.GitVcsDriver["Service"]) => (cwd: string, args: string[]) =>
+    git.execute({ operation: "cleanup-test", cwd, args, allowNonZeroExit: true }).pipe(
+      Effect.filterOrFail(
+        (result) => result.exitCode === 0,
+        (result) =>
+          new GitCommandError({
+            operation: "cleanup-test",
+            command: `git ${args.join(" ")}`,
+            cwd,
+            detail: `exit ${result.exitCode}: ${result.stderr}`,
+          }),
+      ),
+    );
+
+// Each test copies only the initial commit. Worktrees and changes stay in its own repository.
+let cleanupRepo: string;
+beforeAll(() =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const command = cleanupCommand(yield* GitVcsDriver.GitVcsDriver);
+    cleanupRepo = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-template-" });
+    yield* command(cleanupRepo, ["init", "-b", "main", "--template="]);
+    yield* command(cleanupRepo, ["config", "user.email", "cleanup@example.test"]);
+    yield* command(cleanupRepo, ["config", "user.name", "Cleanup test"]);
+    yield* command(cleanupRepo, ["config", "maintenance.auto", "false"]);
+    yield* fs.writeFileString(`${cleanupRepo}/tracked.txt`, "original\n");
+    yield* fs.writeFileString(`${cleanupRepo}/.gitignore`, ".env\ndist/\nnode_modules/\n");
+    yield* command(cleanupRepo, ["add", "."]);
+    yield* command(cleanupRepo, ["commit", "-m", "initial"]);
+  }).pipe(Effect.provide(cleanupTestLayer)),
+);
+
 const cleanupFixture = (
   storageCleanup: StorageCleanupSettings = {
     ...DEFAULT_SERVER_SETTINGS.storageCleanup,
@@ -365,27 +404,8 @@ const cleanupFixture = (
     const config = yield* ServerConfig.ServerConfig;
     const git = yield* GitVcsDriver.GitVcsDriver;
     const repo = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-repo-" }));
-    // GitCommandError keeps stderr out of its message; a setup step that fails names Git's reason.
-    const command = (cwd: string, args: string[]) =>
-      git.execute({ operation: "cleanup-test", cwd, args, allowNonZeroExit: true }).pipe(
-        Effect.filterOrFail(
-          (result) => result.exitCode === 0,
-          (result) =>
-            new GitCommandError({
-              operation: "cleanup-test",
-              command: `git ${args.join(" ")}`,
-              cwd,
-              detail: `exit ${result.exitCode}: ${result.stderr}`,
-            }),
-        ),
-      );
-    yield* command(repo, ["init", "-b", "main"]);
-    yield* command(repo, ["config", "user.email", "cleanup@example.test"]);
-    yield* command(repo, ["config", "user.name", "Cleanup test"]);
-    yield* fs.writeFileString(`${repo}/tracked.txt`, "original\n");
-    yield* fs.writeFileString(`${repo}/.gitignore`, ".env\ndist/\nnode_modules/\n");
-    yield* command(repo, ["add", "."]);
-    yield* command(repo, ["commit", "-m", "initial"]);
+    const command = cleanupCommand(git);
+    yield* fs.copy(cleanupRepo, repo);
     yield* fs.makeDirectory(config.worktreesDir, { recursive: true });
     const worktree = `${config.worktreesDir}/feature`;
     yield* command(repo, ["worktree", "add", "-b", "feature", worktree]);
@@ -753,10 +773,6 @@ const withBigFiles = (onWalk: () => Effect.Effect<unknown> = () => Effect.void) 
       }),
     );
   });
-const cleanupTestLayer = GitVcsDriver.layer.pipe(
-  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "storage-cleanup-" })),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
 const annexWorktree = Effect.fnUntraced(function* (
   fixture: Effect.Success<ReturnType<typeof cleanupFixture>>,
   worktree: string,
@@ -908,6 +924,22 @@ describe("checkpoint ref cleanup", () => {
         const child = yield* addThread("child", { archived: true, source: "intermediate" });
         yield* service.runNow;
         expect(yield* listRefs()).toEqual([...root, ...intermediate, ...child].sort());
+        // A damaged fork row no longer names its source, but its transfer does.
+        yield* sql`INSERT INTO orchestration_v2_projection_context_transfers ${sql.insert({
+          context_transfer_id: "transfer:intermediate",
+          source_thread_id: "root",
+          target_thread_id: "intermediate",
+          type: "fork",
+          status: "consumed",
+          updated_at: DateTime.formatIso(at(0)),
+          payload_json: "{}",
+        })}`;
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = '!' || payload_json WHERE thread_id = 'intermediate'`;
+        yield* service.runNow;
+        expect(yield* listRefs()).toEqual([...root, ...intermediate, ...child].sort());
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = substr(payload_json, 2) WHERE thread_id = 'intermediate'`;
         yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = 'deleted' WHERE thread_id = 'child'`;
         yield* service.runNow;
         expect(yield* listRefs()).toEqual([]);
@@ -1090,6 +1122,30 @@ describe("checkpoint ref cleanup", () => {
         expect(plan).not.toContain("SCAN t");
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
+  );
+
+  it.live.each(["threads", "checkpoint_scopes"] as const)(
+    "cleans other deleted threads when a deleted thread's %s row is damaged",
+    (table) =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const { service, sql, addThread, listRefs } = yield* checkpointCleanupFixture();
+          const damaged = yield* addThread("damaged", { deleted: true });
+          const deleted = yield* addThread("deleted", { deleted: true });
+          const active = yield* addThread("active");
+          yield* sql`UPDATE ${sql(`orchestration_v2_projection_${table}`)}
+            SET payload_json = '' WHERE thread_id = 'damaged'`;
+          yield* service.runNow;
+          // Whether the damaged thread's own refs go is left open.
+          const left = (yield* listRefs()).filter((ref) => !damaged.includes(ref));
+          expect(left.filter((ref) => deleted.includes(ref))).toEqual([]);
+          expect(left).toEqual(active.toSorted());
+          expect(
+            yield* sql`SELECT scope_id FROM orchestration_v2_projection_checkpoint_scopes
+              WHERE thread_id = 'deleted'`,
+          ).toEqual([]);
+        }).pipe(Effect.provide(Sqlite.layerMemory)),
+      ),
   );
 
   it.live("cleans many deleted checkpoint scopes without removing live refs", () =>
