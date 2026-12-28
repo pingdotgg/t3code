@@ -107,7 +107,7 @@ const make = Effect.gen(function* () {
       yield* runGit(
         "fetchSource",
         staging,
-        ["fetch", "--depth", "1", "--filter=blob:none", "--", "origin", commit],
+        ["fetch", "--depth", "1", "--filter=blob:none", "origin", commit],
         600_000,
       );
       yield* runGit("checkoutSource", staging, ["checkout", "--quiet", "FETCH_HEAD"], 600_000);
@@ -134,7 +134,7 @@ const make = Effect.gen(function* () {
     const listed = yield* runGit(
       "resolveSourceRef",
       sourceDir,
-      ["ls-remote", "--", T3CODE_REPOSITORY_URL, tag, `${tag}^{}`, "refs/heads/main"],
+      ["ls-remote", T3CODE_REPOSITORY_URL, tag, `${tag}^{}`, "refs/heads/main"],
       // Triage still starts without source; a dead network should not stall it.
       5_000,
     );

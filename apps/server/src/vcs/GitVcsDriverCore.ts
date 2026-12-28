@@ -74,7 +74,7 @@ import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { decodeUtf16, utf16ReviewDiff } from "./utf16ReviewDiff.ts";
-import { GitRemoteEnvironment } from "./GitRemoteEnvironment.ts";
+import * as GitRemoteEnvironment from "./GitRemoteEnvironment.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
@@ -914,10 +914,12 @@ const GIT_FAILURE_REASON_PATTERNS: ReadonlyArray<readonly [RegExp, GitCommandFai
   ],
 ];
 
+const REMOTE_INACCESSIBLE_DETAIL =
+  "Git could not access the remote repository. Check the remote URL and repository permissions on the server.";
+
 // Reasons the user can act on get a sentence in place of the generic detail.
 const GIT_FAILURE_REASON_DETAILS: Partial<Record<GitCommandFailureReason, string>> = {
-  remote_unreachable:
-    "Git could not access the remote repository. Check the remote URL and that the server's Git account can access it.",
+  remote_unreachable: REMOTE_INACCESSIBLE_DETAIL,
   push_rejected_by_remote:
     "The remote rejected the push. Push this branch from a terminal to see the server's message.",
   push_rejected_non_fast_forward:
@@ -963,7 +965,7 @@ const GIT_DIAGNOSTIC_LINE_PATTERN = /^(?:fatal|error):|^!\s|^\s+!\s/;
 const SSH_TRANSPORT_REFUSAL_PATTERN =
   /Permission denied \((?:publickey|password|keyboard-interactive)|Permission denied, please try again|Host key verification failed/i;
 
-/** What a Git command contacts; null for one that stays local or does not say. */
+/** What a Git command contacts; null for one that stays local or names no remote after `--`. */
 function contactedRemote(args: ReadonlyArray<string>) {
   let index = 0;
   while (args[index]?.startsWith("-")) {
@@ -977,8 +979,8 @@ function contactedRemote(args: ReadonlyArray<string>) {
   const separator = args.indexOf("--", index);
   const name = separator === -1 ? undefined : args[separator + 1];
   const push = command === "push";
-  // Git alone picks where a bare push goes, and that can differ from the remote it fetches from.
-  if (push && name === undefined) return null;
+  // Only a bare pull is sure to contact the remote `ls-remote --get-url` answers for.
+  if (name === undefined && command !== "pull") return null;
   return { globalArgs: args.slice(0, index), push, name };
 }
 
@@ -1167,7 +1169,7 @@ function fetchFailureDetail(stderr: string): string | undefined {
       ),
     )
   ) {
-    return "Git could not access the remote repository. Check the remote URL and repository permissions on the server.";
+    return REMOTE_INACCESSIBLE_DETAIL;
   }
   if (isRefLockFailure(stderr)) {
     return "Git could not update a local reference. Another Git operation or a stale lock may be blocking the fetch; check the repository on the server, then retry.";
@@ -1743,7 +1745,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // re-read the whole checkout on every poll.
   const failedDriveRefreshes = new Map<string, string>();
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
-  const remoteEnvironment = yield* GitRemoteEnvironment;
+  const remoteEnvironment = yield* GitRemoteEnvironment.GitRemoteEnvironment;
   // WSL Git reading an index Git for Windows wrote on a drive mount sees every inode, owner and
   // ctime differ and re-reads every file, which can outlast a status poll.
   const driveMountInfo =
@@ -2302,9 +2304,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       cwd,
       args: [
         ...globalArgs,
-        ...(push && name !== undefined
-          ? ["remote", "get-url", "--push", "--all", "--", name]
-          : ["ls-remote", "--get-url", ...(name === undefined ? [] : ["--", name])]),
+        ...(push ? ["remote", "get-url", "--push", "--all"] : ["ls-remote", "--get-url"]),
+        ...(name === undefined ? [] : ["--", name]),
       ],
       timeoutMs: 5_000,
     }).pipe(
