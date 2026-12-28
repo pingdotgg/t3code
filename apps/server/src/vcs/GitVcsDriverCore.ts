@@ -5197,10 +5197,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       cwd,
       ref,
       file,
+      limit,
     }: {
       cwd: string;
       ref: string;
-      file?: string;
+      file: string | undefined;
+      limit: number;
     }) {
       let oid = ref;
       if (file !== undefined) {
@@ -5212,16 +5214,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "--",
           file,
         ]);
-        if (!entry) return "";
+        if (!entry) return { text: "", size: 0 };
         const match = /^100[0-7]{3} blob ([a-f0-9]+)\t/.exec(entry);
-        if (!match) return null;
+        if (!match) return { text: null, size: 0 };
         oid = match[1]!;
       }
+      let size = 0;
       const result = yield* executeGit("GitVcsDriver.utf16Blob", cwd, ["cat-file", "blob", oid], {
-        maxOutputBytes: REVIEW_FILE_FINGERPRINT_MAX_BYTES,
-        decodeStdout: (bytes) => (bytes.length === 0 ? "" : (decodeUtf16(bytes) ?? "\0")),
+        maxOutputBytes: limit,
+        appendTruncationMarker: true,
+        stopAtOutputLimit: true,
+        decodeStdout: (bytes) => {
+          size = bytes.byteLength;
+          return size === 0 ? "" : (decodeUtf16(bytes) ?? "\0");
+        },
       });
-      return result.stdout === "\0" ? null : result.stdout;
+      return {
+        text: result.stdoutTruncated || result.stdout === "\0" ? null : result.stdout,
+        size,
+      };
     }),
     {
       capacity: UTF16_REVIEW_CANDIDATE_LIMIT,
@@ -5243,6 +5254,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   ) {
     const patches = new Map<string, string>();
     let remaining = REVIEW_FILE_FINGERPRINT_TOTAL_BYTES;
+    // Charge raw bytes, including the BOM and blobs that turn out to be binary.
+    const readBlob = Effect.fnUntraced(function* (ref: string, file?: string) {
+      if (remaining <= 0) return null;
+      const limit = Math.min(remaining, REVIEW_FILE_FINGERPRINT_MAX_BYTES);
+      const blob = yield* Cache.get(utf16Blobs, { cwd, ref, file, limit });
+      remaining -= blob.size;
+      return blob.text;
+    });
     let candidates = 0;
     for (const [index, file] of parsed.files.entries()) {
       if (
@@ -5265,9 +5284,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const oid =
             typeof confirmed === "string" ? confirmed : options.commit ? meta?.newOid : undefined;
           if (oid !== undefined) {
-            after = yield* Cache.get(utf16Blobs, { cwd, ref: oid });
+            after = yield* readBlob(oid);
             if (after === null) return null;
-            remaining -= after.length * 2;
           } else if (meta || (yield* fileSystem.exists(path.resolve(cwd, file.path)))) {
             const bytes = yield* readWorkingTreeReviewBytes(
               { cwd, newPath: file.path },
@@ -5282,17 +5300,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
         let before: string | null = "";
         if (meta && file.changeType !== "new") {
-          before = yield* Cache.get(utf16Blobs, { cwd, ref: meta.oldOid });
+          before = yield* readBlob(meta.oldOid);
         } else if (options.base) {
-          before = yield* Cache.get(utf16Blobs, {
-            cwd,
-            ref: options.base,
-            file: file.previousPath ?? file.path,
-          });
+          before = yield* readBlob(options.base, file.previousPath ?? file.path);
         }
         if (before === null || (!before && !after)) return null;
-        remaining -= before.length * 2;
-        if (remaining < 0) return null;
         return utf16ReviewDiff(file, before, after, options);
       }).pipe(Effect.orElseSucceed(() => null));
       if (converted === null) continue;
@@ -10168,7 +10180,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     const tooLarge = () =>
       fileError("fs.stat", `Diff file '${input.newPath}' exceeds the 1 MB expansion limit.`);
-    if (info.size > BigInt(limit)) return yield* tooLarge();
+    if (info.size > BigInt(limit) || (confirmed && confirmed.byteLength > limit))
+      return yield* tooLarge();
     if (confirmed) return confirmed;
     const chunks = yield* Stream.runCollect(
       fileSystem.stream(realTarget, { bytesToRead: limit + 1 }),
