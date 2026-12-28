@@ -4897,15 +4897,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         ? undefined
         : terminalViewers.get(sessionKey)?.get(viewerId)?.delivered;
     if (
+      delivered !== undefined &&
       session.omittedQueries.length > 0 &&
-      (delivered === undefined ||
-        delivered.generation === null ||
-        delivered.generation === session.sessionGeneration)
+      (delivered.generation === null || delivered.generation === session.sessionGeneration)
     ) {
-      session.omittedQueries =
-        delivered === undefined
-          ? []
-          : session.omittedQueries.filter((query) => query.sequence > delivered.sequence);
+      session.omittedQueries = session.omittedQueries.filter(
+        (query) => query.sequence > delivered.sequence,
+      );
     }
     const writeError = (cause: unknown) =>
       new TerminalWriteError({
@@ -4919,6 +4917,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         try: () => {
           session.inputCount += 1;
           process.write(PtyAdapter.ptyInput(data, binary));
+          // Without a viewer there is no delivery to compare, and a refused write must retire nothing.
+          if (viewerId === undefined) session.omittedQueries = [];
         },
         catch: writeError,
       });

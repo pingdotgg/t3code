@@ -3077,7 +3077,11 @@ it.layer(
     }),
   );
 
-  it.effect("does not resend a missed query another viewer answered with an unmarked write", () =>
+  it.effect.each([
+    { writer: "no viewer", resent: false },
+    { writer: "a refused caller", resent: true },
+    { writer: "an unattached viewer", resent: true },
+  ])("a write from $writer leaves a missed query to resend: $resent", ({ writer, resent }) =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager(5, { historyByteLimit: 1024 });
       const input = openInput();
@@ -3086,7 +3090,6 @@ it.layer(
       const query = "\u001b]11;?\u001b\\";
       const isOutput = (text: string) => (event: TerminalAttachStreamEvent) =>
         event.type === "output" && event.data.includes(text);
-      const snapshot = (event: TerminalAttachStreamEvent) => event.type === "snapshot";
       const pullUntil = Effect.fnUntraced(function* <E>(
         pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, E>,
         done: (event: TerminalAttachStreamEvent) => boolean,
@@ -3104,14 +3107,18 @@ it.layer(
       yield* mobile;
       process.emitData(query);
       yield* pullUntil(mobile, isOutput(query));
-      yield* manager.write({
-        threadId: input.threadId,
-        terminalId: input.terminalId,
-        data: "\u001b]11;rgb:0/0/0\u001b\\",
-      });
 
-      const recovered = yield* pullUntil(web, snapshot);
-      expect(recovered.some(isOutput(query))).toBe(false);
+      const write = { threadId: input.threadId, terminalId: input.terminalId, data: "ls\r" };
+      if (writer === "a refused caller") {
+        expect(yield* manager.writeAuthorized(write, Effect.succeed(false))).toBe(false);
+      } else {
+        yield* manager.write(write, writer === "no viewer" ? undefined : "unattached");
+      }
+
+      const recovered = yield* pullUntil(web, (event) => event.type === "snapshot");
+      process.emitData("done");
+      recovered.push(...(yield* pullUntil(web, isOutput("done"))));
+      expect(recovered.some(isOutput(query))).toBe(resent);
     }),
   );
 
