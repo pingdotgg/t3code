@@ -63,7 +63,7 @@ import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
-import { useClientSettings } from "./useSettings";
+import { updateClientSettings, useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 
 function failureToast(title: string, error: unknown, m: M) {
@@ -114,6 +114,7 @@ export function useThreadActionMenu(input: {
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const threadPopoutWindowsEnabled = useClientSettings((s) => s.threadPopoutWindowsEnabled);
+  const summarizeRunningCommands = useClientSettings((s) => s.summarizeRunningCommands);
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onError: (error) => failureToast(m(msg("Failed to copy path")), error, m),
   });
@@ -153,6 +154,7 @@ export function useThreadActionMenu(input: {
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
         canTriage: threadTriagePermitted(threadRef.environmentId),
         canFind: onFind !== undefined,
+        summarizeRunningCommands,
         // With Labs off, an open window still offers its way back.
         canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
         isPoppedOut: wasPoppedOut,
@@ -236,6 +238,9 @@ export function useThreadActionMenu(input: {
           return;
         case "find":
           onFind?.(threadRef);
+          return;
+        case "summarize-running-commands":
+          await updateClientSettings({ summarizeRunningCommands: !summarizeRunningCommands });
           return;
         case "popout":
           if (!wasPoppedOut) {

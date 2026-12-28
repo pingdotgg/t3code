@@ -10,6 +10,7 @@ import {
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
+  summarizeRunningCommands: false,
   branch: null,
   isPinned: false,
   isSettled: false,

@@ -18,6 +18,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { serverEnvironment, useEnvironmentScopeDenied } from "../../state/server.ts";
 import { useNowAfter, useThreadListNow } from "../../state/threadList.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
@@ -32,6 +33,7 @@ export function useThreadTitleMenu(
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const summaries = useAtomValue(preferencesAtom, (prefs) => prefs.summarizeRunningCommands);
   const listNow = useThreadListNow(thread ? [thread] : []);
   const gateNow = useNowAfter(threadTitleDeadline(thread));
   const now = new Date(Math.max(Date.parse(listNow), gateNow)).toISOString();
@@ -42,12 +44,20 @@ export function useThreadTitleMenu(
   const ports = { id: "ports", title: m(msg("Servers and ports")), group: "thread", on: false };
   const openPorts = () =>
     navigation.push("SystemMonitor", { environmentId, threadId: thread.id, ports: true });
+  const commands = {
+    id: "summarize-running-commands",
+    title: m(msg("Summarize running commands")),
+    group: "thread",
+    on: summaries,
+  };
+  const localItems = [details, commands, ports];
+  const selectLocal = (id: string) => {
+    if (id === commands.id) return savePreferences({ summarizeRunningCommands: !summaries });
+    if (id === ports.id) return openPorts();
+    if (id === details.id) return openDetails();
+  };
   const menu = threadTitleActions(thread, now);
-  if (!menu || denied || !config)
-    return {
-      items: [details, ports],
-      onSelect: (id: string) => (id === ports.id ? openPorts() : openDetails()),
-    };
+  if (!menu || denied || !config) return { items: localItems, onSelect: selectLocal };
   const pin = {
     id: menu.pin,
     title:
@@ -69,13 +79,11 @@ export function useThreadTitleMenu(
   const items = menu.snooze ? [reference, pin, snooze, primary] : [reference, pin, primary];
   return {
     items: [
-      details,
-      ports,
+      ...localItems,
       ...items.map(({ id, title }) => ({ id, title, group: "thread", on: false })),
     ],
     onSelect: async (id: string) => {
-      if (id === ports.id) return openPorts();
-      if (id === details.id) return openDetails();
+      if (localItems.some((item) => item.id === id)) return selectLocal(id);
       if (id === reference.id) {
         const ref = { environmentId, threadId: thread.id };
         const references = threadReferenceChoices({

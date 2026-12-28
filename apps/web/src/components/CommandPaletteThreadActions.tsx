@@ -67,6 +67,7 @@ const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set([
 ]);
 
 const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> = {
+  "summarize-running-commands": ["raw commands", "summaries", "tool calls", "terminal"],
   popout: ["popout", "pop out", "detach", "window", "new window", "main window"],
 };
 

@@ -16,6 +16,7 @@ function deferred<T>() {
 
 const state = vi.hoisted(() => ({
   granted: new Set<string>(),
+  summaries: false,
   effects: [] as string[],
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
   completed: deferred<void>(),
@@ -135,8 +136,12 @@ vi.mock("./useHandleNewThread", () => ({
   useNewThreadHandler: () => async () => recordEffect("draft"),
 }));
 vi.mock("./useSettings", () => ({
+  updateClientSettings: async (patch: { summarizeRunningCommands: boolean }) => {
+    state.summaries = patch.summarizeRunningCommands;
+  },
   useClientSettings: (select: (settings: unknown) => unknown) =>
     select({
+      summarizeRunningCommands: state.summaries,
       confirmThreadDelete: true,
       confirmThreadArchive: true,
       timestampFormat: "12-hour",
@@ -185,6 +190,7 @@ const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => v
 
 beforeEach(() => {
   state.granted = new Set(["primary"]);
+  state.summaries = false;
   state.effects = [];
   state.latestRun = null;
   state.completed = deferred<void>();
@@ -192,6 +198,19 @@ beforeEach(() => {
 });
 
 describe("thread menu permissions", () => {
+  it("toggles device command summaries from a read-only remote thread", async () => {
+    const id = "summarize-running-commands";
+    for (const checked of [false, true]) {
+      const menu = createMenu().readMenu()!;
+      const item = menu.items.find((entry) => entry.id === id);
+      expect(item?.disabled).not.toBe(true);
+      expect(item?.checked).toBe(checked);
+      await menu.run(id);
+      expect(state.summaries).toBe(!checked);
+    }
+    expect(state.effects).toEqual([]);
+  });
+
   it.each(["delete"] as const)("%s rechecks after the menu closes", async (action) => {
     state.granted.add("secondary");
     const choice = deferred<ThreadActionMenuId | null>();

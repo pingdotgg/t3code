@@ -8,6 +8,7 @@ import type { MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
   | "find"
+  | "summarize-running-commands"
   | "popout"
   | "new-thread-on-branch"
   | "turn-into-project"
@@ -108,6 +109,7 @@ export interface ThreadActionMenuState {
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
   readonly canFind?: boolean;
+  readonly summarizeRunningCommands: boolean;
   /** Labs pop-out windows are on, or the thread has a window to return from. */
   readonly canPopout?: boolean;
   readonly isPoppedOut?: boolean;
@@ -152,7 +154,7 @@ export interface ThreadActionMenuState {
  */
 export type SidebarThreadMenuState = Omit<
   ThreadActionMenuState,
-  "canFind" | "autoSettleEnabled" | "groups" | "supports"
+  "canFind" | "summarizeRunningCommands" | "autoSettleEnabled" | "groups" | "supports"
 > & {
   readonly supports: Omit<ThreadActionMenuState["supports"], "autoSettleOptOut">;
   /** Delete asks first only while the confirm setting is on, so only then does it read Delete…. */
@@ -166,6 +168,7 @@ export type SidebarThreadMenuState = Omit<
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![
     "find",
+    "summarize-running-commands",
     "organize",
     "hand-off",
     "popout",
@@ -553,6 +556,12 @@ export function buildThreadActionMenuItems(
     ...(state.canFind
       ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]
       : []),
+    {
+      id: "summarize-running-commands",
+      label: resolve(msg("Summarize running commands")),
+      detail: resolve(msg("This device")),
+      checked: state.summarizeRunningCommands,
+    },
     ...(state.canPopout && !state.isPoppedOut
       ? [
           {

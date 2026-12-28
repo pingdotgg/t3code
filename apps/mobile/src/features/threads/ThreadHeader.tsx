@@ -42,6 +42,7 @@ import { useThreadListActions } from "../home/useThreadListActions";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
@@ -88,6 +89,10 @@ export function ThreadHeader(props: {
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const summaries = useAtomValue(mobilePreferencesAtom, (prefs) =>
+    AsyncResult.isSuccess(prefs) ? prefs.value.summarizeRunningCommands === true : null,
+  );
+  const savePreferences = useAtomCommand(saveMobilePreferences);
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const thread = !denied && serverConfig ? props.thread : undefined;
   const triage = useThreadListActions();
@@ -106,6 +111,14 @@ export function ThreadHeader(props: {
       title: gt`Thread details`,
       icon: "info.circle",
       onPress: () => navigation.navigate("ThreadDetails", { environmentId, threadId: details.id }),
+    });
+    titleMenu.push({
+      id: "summarize-running-commands",
+      title: gt`Summarize running commands`,
+      subtitle: gt`This device`,
+      selected: summaries === true,
+      disabled: summaries === null,
+      onPress: () => void savePreferences({ summarizeRunningCommands: !summaries }),
     });
     titleMenu.push({
       id: "ports",
