@@ -36,6 +36,7 @@ describe("thread details items", () => {
     expect(visibility.branch).toBe(true);
     expect(visibility.changes).toBe(true);
     expect(visibility.repositories).toBe(row.repositories);
+    expect(visibility.tokenRate).toBe(true);
   });
 
   it.each([{}, { gitActions: false }, { gitActions: true, repositories: false }])(
@@ -63,6 +64,7 @@ describe("thread details items", () => {
       "tasks",
       "usage",
       "context",
+      "tokenRate",
       "machineLoad",
       "environment",
       "workspace",
