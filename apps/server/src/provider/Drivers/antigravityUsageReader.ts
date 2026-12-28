@@ -431,16 +431,10 @@ const readDatabase = Effect.fn("readDatabase")(function* (
             if (entry.modelId > 0 && isConcreteModel(entry.model))
               rememberModel(models, entry.modelId, entry.model);
           }
-          return {
-            candidates: usageCandidates(
-              sessionId,
-              generations,
-              steps,
-              trajectoryTimestamp,
-              fallbackTimestamp,
-            ),
+          return foldDatabase(
+            usageCandidates(sessionId, generations, steps, trajectoryTimestamp, fallbackTimestamp),
             models,
-          };
+          );
         });
       }),
     (db) =>
@@ -520,7 +514,7 @@ function usageCandidates(
       }
     }
   }
-  return foldRepeatedCandidates(records);
+  return records;
 }
 
 /** Merges two candidates for the same request; `first` is the one read earlier. */
@@ -552,34 +546,39 @@ function mergeCandidates(first: UsageCandidate, second: UsageCandidate) {
   };
 }
 
+const sameKeys = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((key, index) => key === b[index]);
+
 // A row folds into an earlier one with the same keys only when it can never supply the model, so
 // `resolveCandidates` returns what it would for the raw rows, whatever other databases add.
-function foldRepeatedCandidates(candidates: readonly UsageCandidate[]): UsageCandidate[] {
+function foldDatabase(
+  candidates: readonly UsageCandidate[],
+  models: ReadonlyMap<number, string | null>,
+) {
   const kept: UsageCandidate[] = [];
-  const indexesByKeys = new Map<string, number[]>();
+  const latestByFirstKey = new Map<string, number>();
+  // Folding keeps the earlier time of two rows, but retention goes by the latest one.
+  let latestTimestampMs: number | null = null;
   for (const candidate of candidates) {
-    if (candidate.keys.length === 0) {
-      kept.push(candidate);
+    latestTimestampMs = Math.max(latestTimestampMs ?? -Infinity, candidate.record.timestampMs);
+    const firstKey = candidate.keys[0];
+    const index = firstKey === undefined ? undefined : latestByFirstKey.get(firstKey);
+    const earlier = index === undefined ? undefined : kept[index];
+    if (
+      index !== undefined &&
+      earlier !== undefined &&
+      (earlier.modelQuality === 4 ||
+        (earlier.modelId === candidate.modelId &&
+          earlier.modelQuality >= candidate.modelQuality)) &&
+      sameKeys(earlier.keys, candidate.keys)
+    ) {
+      kept[index] = { ...earlier, ...mergeCandidates(earlier, candidate) };
       continue;
     }
-    const signature = JSON.stringify(candidate.keys);
-    const indexes = indexesByKeys.get(signature) ?? [];
-    const match = indexes.find((index) => {
-      const { modelId, modelQuality } = kept[index]!;
-      return (
-        modelQuality === 4 ||
-        (modelId === candidate.modelId && modelQuality >= candidate.modelQuality)
-      );
-    });
-    if (match === undefined) {
-      indexes.push(kept.length);
-      indexesByKeys.set(signature, indexes);
-      kept.push(candidate);
-    } else {
-      kept[match] = { ...kept[match]!, ...mergeCandidates(kept[match]!, candidate) };
-    }
+    if (firstKey !== undefined) latestByFirstKey.set(firstKey, kept.length);
+    kept.push(candidate);
   }
-  return kept;
+  return { candidates: kept, models, latestTimestampMs };
 }
 
 export type AntigravityDatabaseData = Effect.Success<ReturnType<typeof readDatabase>>;
@@ -683,6 +682,7 @@ function decodeCandidateKeys(raw: unknown): readonly string[] | undefined {
 interface SerializedDatabaseEntry {
   readonly f: string;
   readonly n?: true;
+  readonly t?: number | null;
   readonly m?: readonly (readonly [number, number | null])[];
   readonly c?: readonly SerializedCandidate[];
 }
@@ -711,6 +711,7 @@ export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): strin
     }
     databases[canonical] = {
       f: entry.fingerprint,
+      t: entry.data.latestTimestampMs,
       m: models,
       c: entry.data.candidates.map((candidate) => [
         candidate.record.timestampMs,
@@ -768,6 +769,9 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
       continue;
     }
     if (!Array.isArray(entry.m) || !Array.isArray(entry.c)) continue;
+    const unfolded = root.version === ANTIGRAVITY_UNFOLDED_CACHE_VERSION;
+    const latestTimestampMs = entry.t;
+    if (!unfolded && latestTimestampMs !== null && !isFiniteNumber(latestTimestampMs)) continue;
     const models = new Map<number, string | null>();
     let valid = true;
     for (const row of entry.m) {
@@ -859,13 +863,10 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
     if (!valid) continue;
     databases.set(canonical, {
       fingerprint: entry.f,
-      data: {
-        candidates:
-          root.version === ANTIGRAVITY_UNFOLDED_CACHE_VERSION
-            ? foldRepeatedCandidates(candidates)
-            : candidates,
-        models,
-      },
+      data:
+        unfolded || latestTimestampMs === undefined
+          ? foldDatabase(candidates, models)
+          : { candidates, models, latestTimestampMs },
     });
   }
   return databases;
@@ -1235,7 +1236,9 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       const root = roots.find((candidate) => isWithin(pathService, canonical, candidate));
       if (
         root !== undefined &&
-        entry.data?.candidates.some(({ record }) => record.timestampMs >= retentionCutoffMs)
+        entry.data &&
+        entry.data.latestTimestampMs !== null &&
+        entry.data.latestTimestampMs >= retentionCutoffMs
       ) {
         retained.push({ root, canonical, data: entry.data });
         continue;

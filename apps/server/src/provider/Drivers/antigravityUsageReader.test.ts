@@ -715,8 +715,9 @@ describe("readAntigravityUsage", () => {
 
   it.effect("keeps a deleted database's usage from an unfolded version 3 cache", () =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* tempDir;
+      const dir = yield* fs.realPath(yield* tempDir);
       const file = path.join(dir, "deleted-session.db");
       const sharedKeys = ["antigravity:11:a", "antigravity:12:a", "antigravity:7:a"];
       const splitKeys = ["antigravity:11:b"];
@@ -735,7 +736,7 @@ describe("readAntigravityUsage", () => {
             f: "deleted",
             m: [[9002, 0]],
             c: [
-              [2000, 0, 1, 100, 0, 0, 40, 0, sharedKeys[0], 0, 4, 2, sharedKeys],
+              [5000, 0, 1, 100, 0, 0, 40, 0, sharedKeys[0], 0, 4, 2, sharedKeys],
               [1000, 2, 1, 120, 0, 0, 30, 0, sharedKeys[0], 0, 0, 2, sharedKeys],
               // Only the second model id is known, so folding these rows would lose the model.
               [3000, 2, 1, 50, 0, 0, 0, 0, splitKeys[0], 9001, 0, 2, splitKeys],
@@ -764,7 +765,35 @@ describe("readAntigravityUsage", () => {
       const encoded = JSON.parse(encodeAntigravityUsageCache(cache));
       assert.strictEqual(encoded.version, 4);
       assert.deepStrictEqual(encoded.databases[file].c[0].at(-1), [7, "a"]);
-      assert.deepStrictEqual(load(encoded).databases, cache.databases);
+      const reloaded = load(encoded);
+      assert.deepStrictEqual(reloaded.databases, cache.databases);
+
+      // A folded row reports its earlier time, but its later raw time still keeps the deleted
+      // database, whose model names price the live one.
+      yield* seedDatabase(path.join(dir, "live-session.db"), (db) =>
+        Effect.gen(function* () {
+          yield* createTables(db);
+          yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+            0,
+            new Uint8Array(
+              protoBytes(9, [
+                ...protoNumber(1, 9002),
+                ...protoNumber(2, 10),
+                ...protoText(11, "live"),
+              ]),
+            ),
+          ]);
+        }),
+      );
+      const liveModel = (cutoffMs: number) =>
+        readAntigravityUsage(dir, 0, reloaded, cutoffMs).pipe(
+          Effect.map(
+            (result) =>
+              records(result).find(({ dedupeKey }) => dedupeKey === "antigravity:11:live")?.model,
+          ),
+        );
+      assert.strictEqual(yield* liveModel(4000), "gemini-3-pro");
+      assert.strictEqual(yield* liveModel(6000), "antigravity-model-9002");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
