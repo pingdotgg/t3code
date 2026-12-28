@@ -250,3 +250,23 @@ fragment WatchFields on PullRequest {
     }
   }
 }
+
+# The REST files list omits modes and cannot distinguish binary files from empty ones.
+query DiffFileEntry($owner: String!, $name: String!, $revision: GitObjectID!, $path: String!) {
+  repository(owner: $owner, name: $name) {
+    object(oid: $revision) {
+      ... on Commit {
+        file(path: $path) {
+          mode
+          oid
+          object {
+            ... on Blob {
+              byteSize
+              isBinary
+            }
+          }
+        }
+      }
+    }
+  }
+}

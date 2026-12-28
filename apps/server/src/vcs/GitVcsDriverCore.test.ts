@@ -4295,6 +4295,26 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             "gone.txt",
           ]);
         }
+
+        // The UTF-16 input exceeds 1 MiB but its UTF-8 patch fits. Omit files for
+        // retry instead of answering with binary patches after the read limit.
+        const added = Array.from({ length: 9 }, (_, i) => ({
+          path: `utf16-${i}.txt`,
+          previousPath: null,
+          sourceKind,
+          changeType: "new" as const,
+        }));
+        const bytes = Buffer.from("\ufeff" + "x".repeat(60 * 1024) + "\n", "utf16le");
+        for (const file of added) {
+          yield* fileSystem.writeFile(NodePath.join(cwd, file.path), bytes);
+        }
+        const batch = yield* driver.getReviewDiffPreview({ ...comparison, files: added });
+        assert.isAbove(batch.sources.length, 0);
+        assert.isBelow(batch.sources.length, added.length);
+        for (const source of batch.sources) {
+          assert.equal(source.files![0]!.additions, 1);
+          assert.include(source.diff, "\n+xxx");
+        }
       }),
     );
 
@@ -6141,6 +6161,60 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         assert.strictEqual(contents.oldContents, "# test\n");
         assert.strictEqual(contents.newContents, "# changed\nunchanged context\n");
+      }),
+    );
+
+    it.effect("reviews UTF-16 without running textconv or converting the staged patch", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fs = yield* FileSystem.FileSystem;
+        const file = "example.txt";
+        const write = (text: string) =>
+          fs.writeFile(NodePath.join(cwd, file), Buffer.from("\ufeff" + text, "utf16le"));
+        yield* writeTextFile(cwd, ".gitattributes", "*.txt diff=utf16\n");
+        yield* git(cwd, ["config", "diff.utf16.textconv", "false"]);
+        yield* write("One\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "add UTF-16 file"]);
+        yield* write("One\nTwo\nThree\n");
+        yield* git(cwd, ["add", file]);
+
+        const preview = yield* driver.getReviewDiffPreview({
+          cwd,
+          sourceKind: "working-tree",
+          metadataOnly: true,
+        });
+        const stat = preview.sources[0]!.files![0]!;
+        assert.deepStrictEqual([stat.additions, stat.deletions], [2, 0]);
+        const read = yield* driver.getReviewDiffPreview({
+          cwd,
+          file: { path: file, previousPath: null, sourceKind: "working-tree" },
+          includeFileFingerprints: true,
+        });
+        assert.include(read.sources[0]!.diff, " One\n+Two\n+Three\n");
+        const contents = yield* driver.getReviewDiffFileContents(
+          makeReviewDiffFileContentsInput(cwd, { oldPath: file, newPath: file }),
+        );
+        assert.deepStrictEqual(contents, {
+          oldContents: "One\n",
+          newContents: "One\nTwo\nThree\n",
+        });
+        const status = yield* driver.statusDetailsLocal(cwd);
+        assert.strictEqual(status.workingTree.insertions, 2);
+        const context = yield* driver.prepareCommitContext(cwd);
+        assert.include(context?.stagedPatch, "Binary files a/example.txt and b/example.txt differ");
+
+        yield* write("O ne\nTwo words\n");
+        const ignored = yield* driver.getReviewDiffPreview({
+          cwd,
+          sourceKind: "working-tree",
+          ignoreWhitespace: true,
+        });
+        const filtered = ignored.sources[0]!;
+        assert.deepInclude(filtered.files![0]!, { additions: 1, deletions: 0 });
+        assert.include(filtered.diff, "+Two words\n");
       }),
     );
 

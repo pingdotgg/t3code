@@ -1411,7 +1411,7 @@ function detachedLaunchCall(message: ChildMessage, rootSessionId: string) {
     : undefined;
 }
 
-const messageTime = (message: ChildMessage, missing: number) => {
+const messageTime = (message: Pick<ChildMessage, "timestamp">, missing: number) => {
   const time = message.timestamp === undefined ? Number.NaN : Date.parse(message.timestamp);
   return Number.isNaN(time) ? missing : time;
 };
@@ -1792,14 +1792,19 @@ const decodeInboxPriorityMessage = Schema.decodeUnknownOption(
     Schema.Struct({
       id: Schema.optional(Schema.String),
       priority: Schema.optional(Schema.String),
+      timestamp: Schema.optional(Schema.String),
     }),
   ),
 );
 
-/** Whether a high-priority message waits unread; `undefined` when the inbox cannot be read in full. */
+/**
+ * Whether a high-priority message no older than `since` waits unread; `undefined` when the inbox
+ * cannot be read in full.
+ */
 async function readUnreadWakingInboxMessage(
   profileRoot: string,
   sessionId: string,
+  since = Number.NEGATIVE_INFINITY,
 ): Promise<boolean | undefined> {
   const directory = ["antigravity-acp", "brain", sessionId, ".system_generated", "messages"];
   const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
@@ -1829,16 +1834,14 @@ async function readUnreadWakingInboxMessage(
       continue;
     }
     if (decoded.value.id !== undefined && readReceipts[decoded.value.id] === true) continue;
-    if (decoded.value.priority === HIGH_PRIORITY_MESSAGE) return true;
+    if (
+      decoded.value.priority === HIGH_PRIORITY_MESSAGE &&
+      messageTime(decoded.value, Number.POSITIVE_INFINITY) >= since
+    ) {
+      return true;
+    }
   }
   return unreadable ? undefined : false;
-}
-
-async function hasUnreadWakingInboxMessage(
-  profileRoot: string,
-  sessionId: string,
-): Promise<boolean> {
-  return (await readUnreadWakingInboxMessage(profileRoot, sessionId)) === true;
 }
 
 async function readLastTranscriptLine(
@@ -2002,12 +2005,22 @@ export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedMo
  * Fails closed when records are missing, linked, or unreadable.
  */
 export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingReply")(
-  function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly sessionId: string;
+    readonly promptSentAt?: number | undefined;
+  }) {
     if (!NATIVE_ID.test(input.sessionId)) return false;
     const read = async (): Promise<boolean> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return false;
-      if (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId)) return true;
+      // agy can leave a wake unread for good; one the latest prompt did not drain owes no reply.
+      if (
+        (await readUnreadWakingInboxMessage(profileRoot, input.sessionId, input.promptSentAt)) ===
+        true
+      ) {
+        return true;
+      }
       const lastStep = await readLastTranscriptLine(profileRoot, input.sessionId, true);
       if (lastStep === undefined) return false;
       if (lastStep.compacted && !NON_TOOL_RESULT_STEP_TYPES.has(lastStep.type)) {
