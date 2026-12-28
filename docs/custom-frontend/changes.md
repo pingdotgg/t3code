@@ -6,6 +6,7 @@ appear in the sidebar's update popup, in the GitHub release and on
 notice, in a few plain words. Leave out changes nobody sees.
 
 Start each release with `## Month day, year: Title`. A picture or a short text can come before its lines.
+Put the best lines first: the website's popup shows three. Pictures are dark windows of 2880 × 1620.
 Don't reword a line once it is published: it would show up as new again. Add missing ones as text.
 Updates that only keep up with T3 Code don't need an entry.
 
@@ -13,17 +14,19 @@ Updates that only keep up with T3 Code don't need an entry.
 
 ![The Usage page, with a bar for each day split between Claude Code and Codex](../../.github/readme/better-t3/usage-dark.webp)
 
-- Finished steps in a chat show only their small shape, without the faint grid around it
-- Choose squares or icons for finished steps in Settings → Chat → Finished step marks
-- Keep Needs you and Working above project folders in Settings → Sidebar
-- DM Sans is the new default font. SF Pro and Geist Mono are in Settings → Appearance
-- Memory and disk show a percentage beside longer bars. Hover them for the amounts
-- Compact appears in place of the context percentage when you point at it
-- Long model names slide into view when you point at them or reach them with the arrow keys
 - The Usage page opens on bars of the amounts you used. Switch to shares with the % button
+- DM Sans is the new default font. SF Pro and Geist Mono are in Settings → Appearance
 - Compare every transcription model by accuracy, speed and size in Settings → Voice
+- Keep Needs you and Working above project folders in Settings → Sidebar
+- Choose squares or icons for finished steps in Settings → Chat → Finished step marks
+- Finished steps in a chat show only their small shape, without the faint grid around it
+- Memory and disk show a percentage beside longer bars. Hover them for the amounts
+- Long model names slide into view when you point at them or reach them with the arrow keys
+- Compact appears in place of the context percentage when you point at it
 
 ## December 27, 2026: Choose your layout
+
+![A chat with the page links in a narrow column left of the sidebar](../../.github/readme/better-t3/rail-window-dark.webp)
 
 - Choose rounded or edge-to-edge pages in Settings → Appearance → Layout
 - Put the page links left of the sidebar or at its bottom
@@ -36,6 +39,8 @@ Updates that only keep up with T3 Code don't need an entry.
 - Dialogs are tidier and more alike
 
 ## December 27, 2026: Pages in a rounded card
+
+![The Appearance settings, on a rounded page beside the sidebar](../../.github/readme/better-t3/settings-dark.webp)
 
 - Turn automatic updates on or off in Settings → About
 - Every page sits in a rounded card beside the sidebar
