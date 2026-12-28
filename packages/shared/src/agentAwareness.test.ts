@@ -170,25 +170,23 @@ describe("projectThreadAwarenessV2", () => {
   });
 
   it.each([
-    ["completed", "completed", false],
-    ["monitor-held", "completed", true],
-  ] as const)("removes settled %s work", (_, status, latestRunBackgroundWake) => {
+    ["completed", false, { taskId: "watch", kind: "monitor" }],
+    ["monitor-held", true, { taskId: "watch", kind: "monitor" }],
+    [
+      "pull request watch",
+      false,
+      { taskId: "pull-request-watch:github.com/owner/repo#7", kind: "monitor", awaited: true },
+    ],
+  ] as const)("removes settled %s work", (_, latestRunBackgroundWake, task) => {
     expect(
       projectThreadAwarenessV2({
         environmentId: "env-1" as EnvironmentId,
         project,
         thread: v2Thread({
-          status,
+          status: "completed",
           settledOverride: "settled",
           latestRunBackgroundWake,
-          pendingBackgroundTasks: [
-            { taskId: "watch", kind: "monitor" },
-            {
-              taskId: "pull-request-watch:github.com/owner/repo#7",
-              kind: "monitor",
-              awaited: true,
-            },
-          ],
+          pendingBackgroundTasks: [task],
         }),
       }),
     ).toBeNull();
