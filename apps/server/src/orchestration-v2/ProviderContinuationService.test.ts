@@ -140,6 +140,64 @@ describe("ProviderContinuationService", () => {
     }).pipe(Effect.provide(harnessLayer("continuation-message-text")), Effect.scoped),
   );
 
+  it.effect("releases a wake whose provider session the thread has moved on from", () =>
+    Effect.gen(function* () {
+      yield* createThread(threadId);
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      for (const [ordinal, id] of [
+        providerThreadId,
+        ProviderThreadId.make("provider-thread:replacement"),
+      ].entries()) {
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`evt:${id}`),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id,
+                driver,
+                providerInstanceId: instanceId,
+                providerSessionId: null,
+                appThreadId: threadId,
+                ownerNodeId: null,
+                nativeThreadRef: null,
+                nativeConversationHeadRef: null,
+                status: "idle",
+                firstRunOrdinal: ordinal + 1,
+                lastRunOrdinal: ordinal + 1,
+                handoffIds: [],
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+      }
+      const wakeReleased = yield* Deferred.make<void>();
+      const runCreated = yield* awaitEvent(
+        (event) => event.type === "run.created" && event.threadId === threadId,
+      );
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      yield* requests.offer({
+        threadId,
+        providerThreadId,
+        driver,
+        detail: "Background command completed.",
+        clearIfCurrent: () => Effect.asVoid(Deferred.succeed(wakeReleased, undefined)),
+      });
+      const outcome = yield* Effect.raceFirst(
+        Fiber.join(runCreated).pipe(Effect.as("ran on the replacement session")),
+        Deferred.await(wakeReleased).pipe(Effect.as("released")),
+      );
+
+      assert.equal(outcome, "released");
+    }).pipe(Effect.provide(harnessLayer("continuation-replaced-session")), Effect.scoped),
+  );
+
   it.effect("shortens an over-limit buffered wake and still refuses an over-limit prompt", () =>
     Effect.gen(function* () {
       yield* createThread(threadId);
