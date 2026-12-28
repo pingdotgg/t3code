@@ -11758,6 +11758,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       { cwd, remoteName, ref },
       { exclusions, recurseSubmodules },
     );
+    if (recurseSubmodules) {
+      // The dry run below refuses a clean submodule whose index has stale timestamps.
+      yield* executeGit(
+        "GitVcsDriver.prepareFastForward.refreshSubmodules",
+        cwd,
+        [
+          "submodule",
+          "--quiet",
+          "foreach",
+          "--recursive",
+          "git status --porcelain --untracked-files=no >/dev/null || :",
+        ],
+        { env: { GIT_OPTIONAL_LOCKS: "1" } },
+      );
+    }
     // A full clone can still have a blob-filtered submodule.
     if (
       recurseSubmodules ||
@@ -12890,6 +12905,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ),
       );
       if (target.recurseSubmodules) {
+        // Existing submodules are already fetched. Only one this pull adds still needs the remote,
+        // and it cannot be cloned before the merge.
         yield* executeGit(
           "GitVcsDriver.fastForward.submodules",
           cwd,
@@ -12897,7 +12914,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           {
             timeoutMs: null,
             appendTruncationMarker: true,
-            env: { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
+            env: { ...(yield* upstreamRefreshEnvironment), GIT_NO_LAZY_FETCH: "1" },
           },
         );
       }
