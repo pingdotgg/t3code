@@ -32,6 +32,7 @@ import { threadPendingMessageAtom } from "../../state/threadOutbox.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
@@ -194,7 +195,7 @@ function AttachmentContent(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const { attachment } = props;
-  const { state: asset, refused } = useShownAssetUrl(
+  const { state: asset } = useShownAssetUrl(
     props.environmentId,
     "id" in attachment
       ? {
@@ -207,9 +208,10 @@ function AttachmentContent(props: {
       : null,
   );
   const url = asset._tag === "Success" ? asset.url : null;
-  // The host refused the file (deleted, or unreachable): say so instead of loading forever. A
-  // dropped connection is not that, and must not close a viewer that is already open.
-  const unavailable = refused && !props.localAudioUrl;
+  // The file cannot be had (refused, or never loaded and the environment is away): say so instead
+  // of loading forever. A URL that already resolved stays a Success through a dropped connection,
+  // so a viewer that is already open does not close.
+  const unavailable = asset._tag === "Failure" && !props.localAudioUrl;
   const viewer = attachmentViewer(attachment);
   const textual = viewer === "text" || viewer === "markdown" || viewer === "svg";
   const subtitle =
@@ -296,6 +298,7 @@ function AttachmentText(props: {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right");
+  const markdownBottomPadding = useListBottomPadding(32);
   const [rendered, setRendered] = useState(true);
   const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
@@ -392,7 +395,7 @@ function AttachmentText(props: {
           <ScrollViewContent
             layout={{
               paddingTop: 12,
-              paddingBottom: 32,
+              paddingBottom: markdownBottomPadding,
               paddingLeft: insets.left + 16,
               paddingRight: insets.right + 16,
             }}
