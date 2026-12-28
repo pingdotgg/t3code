@@ -10,10 +10,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type {
-  ScheduledTask,
-  ScheduledTaskWebhookDeliverySummary,
-} from "@t3tools/contracts/scheduledTask";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -51,31 +48,6 @@ const task: ScheduledTask = {
   runCount: 0,
 };
 
-const webhookTask: ScheduledTask = {
-  ...task,
-  schedule: { type: "webhook", signature: null },
-  webhook: { path: "hook-token", url: null, hasSecret: false },
-};
-
-function webhookDelivery(
-  id: string,
-  receivedAt: string,
-  method: string,
-): ScheduledTaskWebhookDeliverySummary {
-  return {
-    id: id as ScheduledTaskWebhookDeliverySummary["id"],
-    taskId: webhookTask.id,
-    receivedAt,
-    method,
-    contentType: "application/json",
-    bodyBytes: 0,
-    outcome: "accepted",
-    signatureVerified: true,
-    missingFields: [],
-    error: null,
-  };
-}
-
 // Stands in for the thread family read the editor makes when the shell lacks the bound thread.
 const threadFamilyRead = {
   snapshotSequence: 1,
@@ -94,10 +66,6 @@ const state = vi.hoisted(() => ({
   tasksLoaded: true,
   remove: vi.fn(),
   tasks: [] as ScheduledTask[],
-  webhookDeliveriesQuery: {} as object,
-  webhookDeliveries: null as {
-    deliveries: ReadonlyArray<ScheduledTaskWebhookDeliverySummary>;
-  } | null,
   secondary: false,
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   settings: null as unknown as UnifiedSettings,
@@ -122,7 +90,6 @@ function setup() {
   state.tasksLoaded = true;
   state.remove.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
   state.tasks = [task];
-  state.webhookDeliveries = null;
   state.secondary = false;
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>([]);
   state.settings = DEFAULT_UNIFIED_SETTINGS;
@@ -190,7 +157,6 @@ vi.mock(import("../../state/server"), async (original) => {
       },
       scheduledTasksLive: (({ environmentId }: { environmentId: string }) =>
         taskList(environmentId)) as never,
-      scheduledTaskWebhookDeliveries: (() => state.webhookDeliveriesQuery) as never,
       upsertScheduledTask: {
         ...actual.serverEnvironment.upsertScheduledTask,
         run: state.upsert,
@@ -213,9 +179,7 @@ vi.mock(import("../../state/query"), async (original) => ({
     data:
       request === null || request === threadFamilyRead
         ? request
-        : request === state.webhookDeliveriesQuery
-          ? state.webhookDeliveries
-          : { tasks: state.tasksLoaded ? state.tasks : [] },
+        : { tasks: state.tasksLoaded ? state.tasks : [] },
     error: null,
     isPending: false,
     refresh: vi.fn(),
@@ -234,10 +198,6 @@ vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useEnvironmentSettings: (() => state.settings) as never,
 }));
-vi.mock(import("../../hooks/useNowMinute"), () => ({
-  useNowMinute: () => "2026-12-23T20:03",
-}));
-
 function setupEffortTask() {
   setup();
   const selection = {
@@ -292,24 +252,6 @@ async function fillTitleAndPrompt() {
 }
 
 describe("ScheduledTasksSettings", () => {
-  it("labels current-minute webhook deliveries as just now", async () => {
-    setup();
-    state.tasks = [webhookTask];
-    state.webhookDeliveries = {
-      deliveries: [
-        webhookDelivery("delivery-minute-boundary", "2026-12-23T20:02:59.999Z", "POST"),
-        webhookDelivery("delivery-current-minute", "2026-12-23T20:03:30.500Z", "GET"),
-      ],
-    };
-    using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-23T20:03:45.123Z"));
-    await using screen = await render(<ScheduledTasksSettings />);
-    await userEvent.click(screen.getByRole("button", { name: "Actions for Review issues" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "Deliveries", exact: true }));
-    await expect.element(page.getByRole("dialog")).toBeVisible();
-    await expect.element(page.getByRole("button", { name: /POST.*just now/ })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: /GET.*just now/ })).toBeVisible();
-  });
-
   it("only deletes a scheduled task after confirmation, including after cancelling", async () => {
     setup();
     await using screen = await render(
