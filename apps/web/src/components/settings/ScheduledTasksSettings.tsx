@@ -103,6 +103,7 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { RelativeTime } from "../RelativeTime";
 import { ScheduledRelativeLabel } from "./ScheduledRelativeLabel";
 import {
   useEnvironment,
@@ -1249,7 +1250,7 @@ function WebhookDeliveriesDialog({
                   {webhookDeliveryLabel(selected, messages)}
                 </Badge>
                 <span>
-                  {selected.method} · <ScheduledRelativeLabel value={selected.receivedAt} />
+                  {selected.method} · <RelativeTime timestamp={selected.receivedAt} />
                 </span>
                 {selected.signatureVerified ? (
                   <span className="text-muted-foreground">
@@ -1319,7 +1320,7 @@ function WebhookDeliveriesDialog({
                     </Badge>
                     <span>{delivery.method}</span>
                     <span className="text-muted-foreground">
-                      <ScheduledRelativeLabel value={delivery.receivedAt} />
+                      <RelativeTime timestamp={delivery.receivedAt} />
                     </span>
                     {delivery.outcome === "filtered" && delivery.error ? (
                       <span className="text-muted-foreground">{delivery.error}</span>
