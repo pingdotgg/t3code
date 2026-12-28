@@ -60,13 +60,12 @@ export function extractFenceTitle(meta: string | undefined): string | null {
   return (
     tokens.find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(fencePathToken(candidate))) ??
     tokens.find((candidate) => FENCE_DOTFILE_TOKEN_REGEX.test(fencePathToken(candidate))) ??
-    // Last, so a plain name wins. The shared check tells `app.ts:12` from `example.com:8080`.
-    tokens.find(
-      (token) =>
-        FENCE_POSITION_REGEX.test(token) &&
-        inlineCodeFilePathCandidate(token) &&
-        extractFenceTitle(token.replace(FENCE_POSITION_REGEX, "")),
-    ) ??
+    // Last, so a plain name wins. Without a folder, `example.com:8080` may be a host and port.
+    tokens.find((token) => {
+      const name = fencePathToken(token.replace(FENCE_POSITION_REGEX, ""));
+      const isFile = FENCE_FILENAME_TOKEN_REGEX.test(name) || FENCE_DOTFILE_TOKEN_REGEX.test(name);
+      return isFile && (name.includes("/") || inlineCodeFilePathCandidate(token) !== null);
+    }) ??
     null
   );
 }

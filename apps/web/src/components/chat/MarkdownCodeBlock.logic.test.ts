@@ -81,6 +81,8 @@ describe("extractFenceTitle", () => {
     ["C:\\repo\\src\\App.tsx:12", "C:\\repo\\src\\App.tsx:12"],
     ["./.npmrc:2", "./.npmrc:2"],
     ["src/driver.68k:12", "src/driver.68k:12"],
+    ["my.app/src/main.ts:12", "my.app/src/main.ts:12"],
+    ["src/app.ts:1:1:1", null],
     ["example.com:8080 app.ts", "app.ts"],
     ["example.com:8080 src/app.ts:12", "src/app.ts:12"],
     ["example.com:8080", null],
