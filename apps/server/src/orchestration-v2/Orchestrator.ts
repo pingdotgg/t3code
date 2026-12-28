@@ -9965,6 +9965,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (command.notification?.source.kind === "monitor" &&
           command.notification.source.pullRequest !== undefined &&
           !command.notification.source.failureBatch));
+    // Failure-only watch notices are long-running work too, but only Persistent turns should read
+    // them before the current turn ends. Active goals keep the 55085 queue behavior for these.
+    const persistentNotice =
+      command.creationSource === "server" &&
+      command.notification?.source.kind === "monitor" &&
+      command.notification.source.pullRequest !== undefined &&
+      command.notification.source.failureBatch === true;
     if (
       !freshContext &&
       // A steer follow-up was declined by the active turn; steering it again loses it.
@@ -9976,7 +9983,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (id) =>
               projection.subagents.find((task) => task.id === id)?.completionWake === "always",
           )
-        : noticeKind === "delegated_task" || launchNotice || goalNotice)
+        : noticeKind === "delegated_task" || launchNotice || goalNotice || persistentNotice)
     ) {
       const active = projection.runs.find((run) => run.status === "running");
       const providerThread = projection.providerThreads.find(
@@ -9988,15 +9995,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const activeMessage = projection.messages.find(
         (message) => message.id === active?.userMessageId,
       );
+      const persistentTurn =
+        active !== undefined &&
+        getModelSelectionStringOptionValue(active.modelSelection, "reasoningEffort") ===
+          "persistent";
       if (
         active !== undefined &&
         activeTurn !== undefined &&
         providerThread?.providerSessionId != null &&
         // Ordinary turns end soon enough for these to wait. A goal or Persistent can run for hours.
-        (!goalNotice ||
-          providerThread.goal?.status === "active" ||
-          getModelSelectionStringOptionValue(active.modelSelection, "reasoningEffort") ===
-            "persistent") &&
+        (!goalNotice || providerThread.goal?.status === "active" || persistentTurn) &&
+        (!persistentNotice || persistentTurn) &&
         (!launchNotice ||
           unattendedSteerAllowed(
             projection,

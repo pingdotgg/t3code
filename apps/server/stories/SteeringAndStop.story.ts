@@ -1014,12 +1014,19 @@ describe("Regressions: Steering & Stop Safety", () => {
   );
 
   it.effect.each([
-    { effort: "persistent", joins: true },
-    { effort: "high", joins: false },
+    { effort: "persistent", notice: "checks", joins: true },
+    { effort: "persistent", notice: "failure", joins: true },
+    { effort: "persistent", notice: "command", joins: true },
+    { effort: "high", notice: "checks", joins: false },
+    { effort: "high", notice: "failure", joins: false },
+    { effort: "high", notice: "command", joins: false },
   ])(
-    "a pull request update joins a running turn at $effort effort: $joins",
-    ({ effort, joins }) => {
+    "a $notice background notice joins a running turn at $effort effort: $joins",
+    ({ effort, notice, joins }) => {
       const t = Thread.ref("watched-pull-request");
+      const isCommand = notice === "command";
+      const isFailure = notice === "failure";
+      const text = isCommand ? "Command finished" : "Checks passed";
       return story(
         Story.when(Thread.create(t)),
         Story.when(
@@ -1033,28 +1040,36 @@ describe("Regressions: Steering & Stop Safety", () => {
         ),
         Story.turnStarts(t, "work through the list"),
         Story.when(
-          Thread.queue(t, "Checks passed", {
+          Thread.queue(t, text, {
             createdBy: "agent",
             creationSource: "server",
             notification: {
               source: {
-                kind: "monitor",
-                pullRequest: {
-                  host: "github.com",
-                  repository: "pingdotgg/t3code",
-                  number: 42,
-                  watchStartedAt: "2026-01-01T00:00:00.000Z",
-                  headSha: null,
-                },
+                kind: isCommand ? "command" : "monitor",
+                ...(isCommand
+                  ? {}
+                  : {
+                      pullRequest: {
+                        host: "github.com",
+                        repository: "pingdotgg/t3code",
+                        number: 42,
+                        watchStartedAt: "2026-01-01T00:00:00.000Z",
+                        headSha: null,
+                      },
+                      ...(isFailure && { failureBatch: true as const }),
+                    }),
               },
               outcome: "updated",
-              summary: "Checks passed",
+              summary: `${notice} update`,
             },
           }),
         ),
         ...(joins
           ? [
-              Story.call(Provider.steerTurn, { threadId: t, text: /Checks passed/ }),
+              Story.call(Provider.steerTurn, {
+                threadId: t,
+                text: /(?:Checks passed|Command finished)/,
+              }),
               Story.succeed(Provider.steerTurn),
             ]
           : []),
