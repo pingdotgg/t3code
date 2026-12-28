@@ -11,6 +11,23 @@ top right part of the newest one.
 Don't reword a line once it is published: it would show up as new again. Add missing ones as text.
 Updates that only keep up with T3 Code don't need an entry.
 
+## December 28, 2026: Groups you can shape
+
+![Edit group with the custom color picker open beside the icon categories](../../.github/readme/better-t3/group-icons-dark.webp)
+
+- Groups in the sidebar have one connecting line, and fold behind the open chat when closed
+- Select several chats to drag, pin or move them together
+- Browse project and group icons by category and choose a custom color on this device
+- Pick a day or duration in Custom snooze and see the return time on a clock
+- ⌘9 opens the last chat in the sidebar, like the last tab in a browser. It is Ctrl+9 on Windows and Linux
+- Drag a group above the Active line to pin it, and back below to unpin it
+- See which threads will leave a group before you ungroup them
+- New threads show the group icon and name above the project question
+- A comment on part of a picture shows that part and your words, without position numbers
+- Rows name the environment only when you have more than one
+- A resumed thread shows a play mark, and a finished compaction rests as a diamond
+- The Horizon theme is now called Better T3
+
 ## December 28, 2026: Usage opens on bars, and a new font
 
 ![The Usage page, with a bar for each day split between Claude Code and Codex](../../.github/readme/better-t3/usage-dark.webp)
@@ -24,7 +41,6 @@ Updates that only keep up with T3 Code don't need an entry.
 - Memory and disk show a percentage beside longer bars. Hover them for the amounts
 - Long model names slide into view when you point at them or reach them with the arrow keys
 - Compact appears in place of the context percentage when you point at it
-- A comment on part of a picture shows that part and your words, without position numbers
 
 ## December 27, 2026: Choose your layout
 

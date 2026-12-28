@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type { ProjectIconColor, ProjectIconOverride } from "@t3tools/contracts/project";
 import { msg, type Msg } from "gt-react";
 
@@ -157,9 +158,17 @@ const PROJECT_ICON_TINT_CLASSES = Object.fromEntries(
   PROJECT_ICON_COLORS.map(({ value, tintClassName }) => [value, tintClassName]),
 ) as Record<ProjectIconColor, string>;
 
-/** Gives the sidebar surfaces inside the element shades of the color. */
-export function projectIconTintClassName(color: ProjectIconColor): string {
-  return `sidebar-group-tint ${PROJECT_ICON_TINT_CLASSES[color]}`;
+export type IconTint = ProjectIconColor | `#${string}`;
+
+export function projectIconTintStyle(tint: IconTint | undefined) {
+  return tint?.startsWith("#") ? ({ "--group-tint": tint } as CSSProperties) : undefined;
+}
+
+/** Gives the sidebar surfaces inside the element shades of the color. Custom shades also need `projectIconTintStyle`. */
+export function projectIconTintClassName(color: IconTint): string {
+  return color.startsWith("#")
+    ? "sidebar-group-tint"
+    : `sidebar-group-tint ${PROJECT_ICON_TINT_CLASSES[color as ProjectIconColor]}`;
 }
 
 /** The color behind a group, or undefined for no icon or an emoji, which have no color. */

@@ -12,6 +12,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { projectFaviconCache } from "../assets/projectFaviconCache";
 import { projectFaviconUrlAtom, refreshProjectFaviconUrl } from "../state/assets";
 import { deriveProjectIdentity } from "../projectIdentity";
+import { useIconColors, projectColorKey, iconShade } from "../iconColorStore";
 import { projectIconColorClassName } from "../projectIconColors";
 import { ProjectMonogram } from "./ProjectMonogram";
 import { observeIntersection } from "~/lib/observeIntersection";
@@ -58,9 +59,11 @@ const isNoProjectIcon = (icon: { readonly name: string; readonly color: string }
 function renderExplicitProjectIcon(
   icon: ProjectIconOverride | null | undefined,
   className?: string,
+  hex?: string,
+  fallback: ReactNode = <DynamicProjectIconFallback />,
 ): ReactNode | null {
   if (icon?.kind === "monogram") {
-    return <ProjectMonogram text={icon.text} color={icon.color} className={className} />;
+    return <ProjectMonogram text={icon.text} color={icon.color} hex={hex} className={className} />;
   }
   if (icon?.kind === "emoji") {
     return (
@@ -68,18 +71,18 @@ function renderExplicitProjectIcon(
     );
   }
   if (icon?.kind === "lucide") {
-    const colorClassName = projectIconColorClassName(icon.color);
+    const colorClassName = hex ? "text-inherit" : projectIconColorClassName(icon.color);
     const iconClassName = cn(
       "inline-flex size-3.5 shrink-0 items-center justify-center",
       colorClassName,
       className,
     );
     return (
-      <span aria-hidden="true" className={iconClassName}>
+      <span aria-hidden="true" className={iconClassName} style={{ color: hex }}>
         {isNoProjectIcon(icon) ? (
           <SquareDashedIcon className={cn("size-full", colorClassName)} />
         ) : (
-          <Suspense fallback={<DynamicProjectIconFallback />}>
+          <Suspense fallback={fallback}>
             <LucideProjectIcon name={icon.name} className={cn("size-full", colorClassName)} />
           </Suspense>
         )}
@@ -89,9 +92,15 @@ function renderExplicitProjectIcon(
   return null;
 }
 
+function ExplicitProjectIcon({ project, className }: ProjectFaviconProps) {
+  const hex = useIconColors(({ shades }) =>
+    iconShade(shades, projectColorKey(project), project.projectIcon),
+  );
+  return renderExplicitProjectIcon(project.projectIcon, className, hex);
+}
+
 export function ProjectFavicon(input: ProjectFaviconProps) {
-  const explicit = renderExplicitProjectIcon(input.project.projectIcon, input.className);
-  if (explicit !== null) return explicit;
+  if (input.project.projectIcon) return <ExplicitProjectIcon {...input} />;
   if (input.defer) return <DeferredAutomaticProjectFavicon {...input} />;
   return <AutomaticProjectFavicon {...input} />;
 }
@@ -101,8 +110,8 @@ function previewProjectIcon(input: ProjectFaviconProps): ReactNode {
     ? [input.project, ...input.fallbackProjects]
     : [input.project];
   for (const candidate of candidates) {
-    const explicit = renderExplicitProjectIcon(candidate.projectIcon, input.className);
-    if (explicit !== null) return explicit;
+    if (candidate.projectIcon)
+      return <ExplicitProjectIcon project={candidate} className={input.className} />;
     const cached = projectFaviconCache.peek({
       environmentId: candidate.environmentId,
       cwd: candidate.workspaceRoot,
@@ -324,13 +333,19 @@ function ProjectFaviconImage({
   );
 }
 
-export function ProjectIconGlyph(props: { icon: ProjectIconOverride; className: string }) {
-  return renderExplicitProjectIcon(props.icon, props.className);
+export function ProjectIconGlyph(props: {
+  icon: ProjectIconOverride;
+  className: string;
+  hex?: string | undefined;
+}) {
+  return renderExplicitProjectIcon(props.icon, props.className, props.hex);
 }
 
-export function ThreadGroupIcon(props: { icon: ThreadGroup["icon"]; className: string }) {
-  return props.icon ? (
-    <ProjectIconGlyph icon={props.icon} className={props.className} />
+export function ThreadGroupIcon(props: { group: ThreadGroup; className: string }) {
+  const { group } = props;
+  const hex = useIconColors(({ shades }) => iconShade(shades, group.id, group.icon));
+  return group.icon ? (
+    renderExplicitProjectIcon(group.icon, props.className, hex, null)
   ) : (
     <ListTreeIcon className={props.className} />
   );

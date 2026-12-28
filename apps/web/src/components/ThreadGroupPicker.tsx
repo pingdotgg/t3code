@@ -3,7 +3,7 @@ import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { part, plural, T, useGT } from "gt-react";
 import { CornerDownLeftIcon, LayersIcon, PlusIcon } from "lucide-react";
 
-import { ProjectIconGlyph } from "./ProjectFavicon";
+import { ThreadGroupIcon } from "./ProjectFavicon";
 import {
   Command,
   CommandDialog,
@@ -16,6 +16,18 @@ import {
 import { Kbd } from "./ui/kbd";
 
 type Thread = EnvironmentThreadShell;
+
+export function GroupTile({ group }: { group: ThreadGroup }) {
+  return (
+    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-foreground/5 text-secondary-label ring-1 ring-foreground/5 ring-inset">
+      {group.icon ? (
+        <ThreadGroupIcon group={group} className="size-4" />
+      ) : (
+        <LayersIcon className="size-4 text-secondary-label" />
+      )}
+    </span>
+  );
+}
 
 function ReturnHint() {
   return (
@@ -94,13 +106,7 @@ export function ThreadGroupPicker(props: {
                       className="group"
                       onClick={() => !busy && props.onJoin(group)}
                     >
-                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-foreground/5 text-secondary-label ring-1 ring-foreground/5 ring-inset">
-                        {group.icon ? (
-                          <ProjectIconGlyph icon={group.icon} className="size-4" />
-                        ) : (
-                          <LayersIcon className="size-4 text-secondary-label" />
-                        )}
-                      </span>
+                      <GroupTile group={group} />
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span dir="auto" className="truncate font-medium">
                           {group.name}
