@@ -461,7 +461,11 @@ export const McpToolUseCase = Schema.Struct({
     ),
     /** The thread is a side chat's first turn: T3 puts the parent's digest ahead of `prompt`. */
     sideChat: Schema.optional(
-      Schema.Struct({ parentThreadId: Schema.String, digest: Schema.Array(Schema.String) }),
+      Schema.Struct({
+        parentThreadId: Schema.String,
+        digest: Schema.Array(Schema.String),
+        copiedMidTurn: Schema.optional(Schema.Boolean),
+      }),
     ),
   }),
   /** Empty to resume a top-level thread without side-chat context after its last tool result. */
@@ -1408,6 +1412,9 @@ export const buildMessages = (sample: Sample) => {
       : makeSideChatContext({
           parentThreadId: ThreadId.make(sideChat.parentThreadId),
           digest: sideChat.digest,
+          ...(sideChat.copiedMidTurn === undefined
+            ? {}
+            : { copiedMidTurn: sideChat.copiedMidTurn }),
         });
   const native = role === "native-subagent";
   const notes = [

@@ -2670,15 +2670,30 @@ export const layer: Layer.Layer<
         Effect.succeed(false);
       const loadProviderThread = Effect.gen(function* () {
         if (nativeForkTransfer !== undefined) {
+          // A side chat opened during the parent's first turn forks the parent's live head.
           const sourceRunId = nativeForkTransfer.sourcePoint.runId;
+          const forksSourceHead = sourceRunId === undefined;
           const sourceProjection = yield* projectionStore.getThreadRecords(
             nativeForkTransfer.sourceThreadId,
             ["runs", "providerThreads", "attempts", "providerTurns"],
-            sourceRunId === undefined
-              ? { runIds: [], providerThreadIds: [], attemptIds: [], providerTurnIds: [] }
+            forksSourceHead
+              ? {
+                  providerThreadIds:
+                    providerThread.forkedFrom == null
+                      ? []
+                      : [providerThread.forkedFrom.providerThreadId],
+                  attemptIds: [],
+                  providerTurnIds: [],
+                }
               : { forkSource: { point: { type: "run", runId: sourceRunId }, withLaterWork: true } },
           );
-          const sourceRun = sourceProjection.runs.find((candidate) => candidate.id === sourceRunId);
+          const sourceRun = forksSourceHead
+            ? sourceProjection.runs.findLast(
+                (candidate) =>
+                  candidate.startedAt !== null &&
+                  candidate.providerThreadId === providerThread.forkedFrom?.providerThreadId,
+              )
+            : sourceProjection.runs.find((candidate) => candidate.id === sourceRunId);
           const sourceProviderThread = sourceProjection.providerThreads.find(
             (candidate) => candidate.id === sourceRun?.providerThreadId,
           );
@@ -2702,12 +2717,14 @@ export const layer: Layer.Layer<
           );
           let nativeForkFailure: string | undefined;
           if (
-            (sourceRun.status === "completed" || sourceRun.status === "waiting") &&
-            (!sourceBusy ||
-              canForkBusySourceNatively(
-                session.providerSession.capabilities,
-                sourceProviderTurn?.nativeTurnRef != null,
-              ))
+            forksSourceHead
+              ? session.providerSession.capabilities.threads.canForkWhileSourceRunning === true
+              : (sourceRun.status === "completed" || sourceRun.status === "waiting") &&
+                (!sourceBusy ||
+                  canForkBusySourceNatively(
+                    session.providerSession.capabilities,
+                    sourceProviderTurn?.nativeTurnRef != null,
+                  ))
           ) {
             const sourceMessage = (yield* projectionStore.getThreadRecords(
               nativeForkTransfer.sourceThreadId,
@@ -2755,29 +2772,34 @@ export const layer: Layer.Layer<
             }).message;
           }
           const nativeForkFailed = nativeForkFailure !== undefined;
-          const history = yield* ContextHandoffService.readForkHistoryItems(
-            projectionStore,
-            sourceRun,
-            projection.thread,
-          );
           const createdAt = yield* DateTime.now;
-          const handoff = yield* contextHandoffService.prepareProviderHandoff({
-            threadId: projection.thread.id,
-            targetRunId: run.id,
-            transferId: nativeForkTransfer.id,
-            fromProviderThreadIds: [sourceProviderThread.id],
-            toProviderThreadId: providerThread.id,
-            fromProviderInstanceId: sourceRun.providerInstanceId,
-            toProviderInstanceId: run.providerInstanceId,
-            coveredRunOrdinals: ContextHandoffService.visibleDeltaRunOrdinals(
-              history,
-              history.items,
-            ),
-            strategy: "full_thread_summary",
-            items: history.items,
-            runs: history.runs,
-            createdAt,
+          // The stored digest already covers a source without a finished run.
+          const sourceDigest = forksSourceHead ? sideChatHandoff : undefined;
+          const prepareForkHistory = Effect.gen(function* () {
+            const history = yield* ContextHandoffService.readForkHistoryItems(
+              projectionStore,
+              sourceRun,
+              projection.thread,
+            );
+            return yield* contextHandoffService.prepareProviderHandoff({
+              threadId: projection.thread.id,
+              targetRunId: run.id,
+              transferId: nativeForkTransfer.id,
+              fromProviderThreadIds: [sourceProviderThread.id],
+              toProviderThreadId: providerThread.id,
+              fromProviderInstanceId: sourceRun.providerInstanceId,
+              toProviderInstanceId: run.providerInstanceId,
+              coveredRunOrdinals: ContextHandoffService.visibleDeltaRunOrdinals(
+                history,
+                history.items,
+              ),
+              strategy: "full_thread_summary",
+              items: history.items,
+              runs: history.runs,
+              createdAt,
+            });
           });
+          const handoff = sourceDigest ?? (yield* prepareForkHistory);
           const loaded = yield* loadFromProvider(
             session.ensureThread({
               threadId: projection.thread.id,
@@ -2794,7 +2816,7 @@ export const layer: Layer.Layer<
           );
           if (loaded === undefined) return undefined;
           portableForkFallback = handoff;
-          effectiveHandoffs = [handoff, ...effectiveHandoffs];
+          if (sourceDigest === undefined) effectiveHandoffs = [handoff, ...effectiveHandoffs];
           yield* eventSink.write({
             events: [
               {
@@ -2857,7 +2879,7 @@ export const layer: Layer.Layer<
                         completedAt: createdAt,
                         updatedAt: createdAt,
                         type: "system_notice" as const,
-                        message: `Could not fork the source conversation natively (${nativeForkFailure}). Started a fresh session with its history.`,
+                        message: `Could not fork the source conversation natively (${nativeForkFailure}). Started a fresh session with ${sourceDigest === undefined ? "its history" : "a summary of it, without tool results"}.`,
                       },
                     },
                   ]),
@@ -3329,7 +3351,7 @@ export const layer: Layer.Layer<
         handoffIds:
           portableForkFallback === undefined
             ? providerThread.handoffIds
-            : [...providerThread.handoffIds, portableForkFallback.id],
+            : Array.from(new Set([...providerThread.handoffIds, portableForkFallback.id])),
         forkedFrom: portableForkFallback === undefined ? providerThread.forkedFrom : null,
         status: "active",
         createdAt: providerThread.createdAt,

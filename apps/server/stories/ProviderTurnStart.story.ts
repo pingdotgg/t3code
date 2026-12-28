@@ -102,7 +102,10 @@ describe("Spec: Provider turn startup", () => {
   it.effect("carries side-chat context past a rejected prompt and delivers it once", () => {
     const parent = Thread.ref("parent");
     const side = Thread.ref("side");
-    return story(
+    return Story.make({
+      name: "side-chat-digest",
+      providers: { codex: { capabilities: { threads: { canForkWhileSourceRunning: false } } } },
+    })(
       Story.runningTurn(parent, "Investigate the workspace"),
       Story.emit(Provider.assistantMessage(parent, "SIDE_CHAT_FINDING")),
       Story.when(Thread.fork(parent, side, { sideChat: true })),
@@ -158,6 +161,39 @@ describe("Spec: Provider turn startup", () => {
       }),
     );
   });
+
+  it.effect(
+    "[#55369] says a side chat only got a summary when the running parent cannot fork",
+    () => {
+      const parent = Thread.ref("unforkable-parent");
+      const side = Thread.ref("unforkable-side");
+      return story(
+        Story.runningTurn(parent, "Investigate the workspace"),
+        Story.emit(Provider.assistantMessage(parent, "EARLY_FINDING")),
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "What did the parent find?")),
+        ...Array.from({ length: 4 }, () => [
+          Story.call(Provider.forkThread, { threadId: side }),
+          Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
+          Story.advance("1 second"),
+        ]).flat(),
+        Story.call(Provider.forkThread, { threadId: side }),
+        Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
+        ...Story.turnStarts(side, /EARLY_FINDING[\s\S]*What did the parent find\?$/),
+        Story.projection(side, ({ contextTransfers, contextHandoffs, turnItems }) => {
+          assert.equal(contextTransfers[0]?.resolution?.strategy, "portable_context");
+          assert.lengthOf(contextHandoffs, 1);
+          assert.isTrue(
+            turnItems.some(
+              (item) =>
+                item.type === "system_notice" &&
+                item.message.includes("a summary of it, without tool results"),
+            ),
+          );
+        }),
+      );
+    },
+  );
 
   it.effect.each([true, false])(
     "uses the last kept fork boundary while the parent is busy (native capability = %s)",

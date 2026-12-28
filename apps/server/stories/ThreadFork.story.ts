@@ -82,7 +82,11 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
     const parent = Thread.ref("side-digest-parent");
     const child = Thread.ref("side-digest-child");
     const side = Thread.ref("side-digest-side");
-    return story(
+    return Story.make({
+      name: "side-chat-inherited-digest",
+      threadGroupsEnabled: true,
+      providers: { codex: { capabilities: { threads: { canForkWhileSourceRunning: false } } } },
+    })(
       Story.runningTurn(parent, "run every step"),
       ...Array.from({ length: 257 }, (_, index) =>
         Story.emit(

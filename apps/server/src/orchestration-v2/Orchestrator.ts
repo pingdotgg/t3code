@@ -7857,7 +7857,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
-    // A side chat may open during the parent's first turn; it starts from a digest instead.
+    // A side chat may open during the parent's first turn, before any run is stable.
     if (
       sourceRun === null &&
       !(command.sideChat === true && command.sourcePoint.type === "latest_stable")
@@ -11161,7 +11161,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               pendingForkTransfer.sourceThreadId,
               ["runs", "attempts", "providerThreads", "providerTurns", "providerSessions"],
               pendingForkTransfer.sourcePoint.runId === undefined
-                ? { supersededAttemptsOnly: true, providerThreadIds: [], providerTurnIds: [] }
+                ? { supersededAttemptsOnly: true, providerTurnIds: [] }
                 : {
                     forkSource: {
                       point: { type: "run", runId: pendingForkTransfer.sourcePoint.runId },
@@ -11184,10 +11184,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : (sourceProjection.runs.find(
             (candidate) => candidate.id === pendingForkTransfer.sourcePoint.runId,
           ) ?? null);
-    const sourceProviderThread =
-      sourceProjection === null || sourceRun === null
+    // Without a finished run, a side chat can fork the parent's live conversation. A fresh-context
+    // run may own a private session or have cleared that conversation, so it keeps the digest.
+    const sourceHeadRun =
+      sourceRun ??
+      (sourceProjection === null || sourceProjection.runs.some((run) => run.freshContext === true)
         ? undefined
-        : providerThreadForRun(sourceProjection, sourceRun);
+        : sourceProjection.runs.findLast(
+            (run) =>
+              run.startedAt !== null &&
+              run.providerThreadId !== null &&
+              run.status !== "rolled_back",
+          ));
+    const sourceProviderThread =
+      sourceProjection === null || sourceHeadRun === undefined
+        ? undefined
+        : providerThreadForRun(sourceProjection, sourceHeadRun);
     const sourceProviderTurnId =
       sourceProjection === null || sourceRun === null || sourceRun.activeAttemptId === null
         ? undefined
@@ -11198,7 +11210,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           undefined);
     const sideChatFork =
       pendingForkTransfer !== undefined && projection.thread.lineage.sideChat === true;
-    // Opened during the parent's first turn: the digest is the whole context.
+    // Opened during the parent's first turn: there is no finished run to fork from.
     const sideChatWithoutSource =
       sideChatFork && pendingForkTransfer.sourcePoint.runId === undefined;
     if (pendingForkTransfer !== undefined) {
@@ -11318,7 +11330,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               sourceBusy: sourceRunsAfterFork.some(isActiveRun),
             }),
           );
-    const canResolveForkNatively = forkExecution === "native_fork";
+    const forksSourceHead =
+      sideChatWithoutSource &&
+      sourceProviderThread?.providerInstanceId === modelSelection.instanceId &&
+      sourceProviderThread.nativeThreadRef?.strength === "strong" &&
+      forkCapabilities.threads.canForkWhileSourceRunning === true;
+    const canResolveForkNatively = forksSourceHead || forkExecution === "native_fork";
     const requiresPortableFork = forkExecution === "portable_context";
 
     if (canResolveForkNatively) {
@@ -11328,7 +11345,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           providerInstanceId: modelSelection.instanceId,
           capabilities: forkCapabilities,
-          fromSpecificTurn: forkFromSpecificTurn,
+          fromSpecificTurn: forkFromSpecificTurn && !forksSourceHead,
         }),
       );
     }
@@ -11468,6 +11485,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ...sideChatInheritedItems.flatMap((item) => ("unread" in item ? [] : [item])),
                 ...sideChatDigest.map(({ line }) => line),
               ],
+              copiedMidTurn:
+                forksSourceHead && sourceHeadRun !== undefined && isActiveRun(sourceHeadRun),
               createdAt: now,
             })
             .pipe(mapDispatchError(command));
@@ -11950,7 +11969,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerThreadRef: providerThread.nativeThreadRef,
           };
     const portableForkContext =
-      portableForkHandoff ?? (sideChatWithoutSource ? sideChatContextHandoff : null);
+      portableForkHandoff ??
+      (sideChatWithoutSource && !forksSourceHead ? sideChatContextHandoff : null);
     const portableForkResolution: OrchestrationV2ContextTransferResolution | null =
       pendingForkTransfer === undefined || portableForkContext === null
         ? null
