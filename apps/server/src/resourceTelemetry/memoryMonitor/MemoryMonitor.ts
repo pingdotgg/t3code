@@ -14,6 +14,7 @@ import type {
 } from "@t3tools/contracts/resourceTelemetry";
 import type { MemoryMonitorMode } from "@t3tools/contracts/settings";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -150,7 +151,8 @@ function parseMeminfo(text: string): {
 
 /** Zero-spawn in-process macOS reader with reused buffers; only reads launch/footprint under agent roots. */
 const makeMacProbes = Effect.fn("MemoryMonitor.makeMacProbes")(function* () {
-  if (process.platform !== "darwin") return undefined;
+  const platform = yield* HostProcess.Platform;
+  if (platform !== "darwin") return undefined;
   const binding = yield* MacProcessEnvironment.NativeBinding;
   if (binding === null) return undefined;
   const { processes: agents } = yield* AgentScope;
@@ -165,7 +167,12 @@ const makeMacProbes = Effect.fn("MemoryMonitor.makeMacProbes")(function* () {
 
   const cachedInfo = new Map<
     number,
-    { readonly ppid: number; readonly startedAtMicros: number; args?: ReadonlyArray<string>; threadId?: string | undefined }
+    {
+      readonly ppid: number;
+      readonly startedAtMicros: number;
+      args?: ReadonlyArray<string>;
+      threadId?: string | undefined;
+    }
   >();
   const unreadable = new Set<number>();
 
@@ -364,6 +371,7 @@ const makeMacProbes = Effect.fn("MemoryMonitor.makeMacProbes")(function* () {
 
 const makeFallbackProbes = Effect.fn("MemoryMonitor.makeFallbackProbes")(function* () {
   const fs = yield* FileSystem.FileSystem;
+  const platform = yield* HostProcess.Platform;
   const hostResources = yield* Effect.serviceOption(HostResources.HostResources);
   const telemetry = yield* Effect.serviceOption(ResourceTelemetry.ResourceTelemetry);
 
@@ -373,14 +381,16 @@ const makeFallbackProbes = Effect.fn("MemoryMonitor.makeFallbackProbes")(functio
         ? yield* hostResources.value.readPressure.pipe(Effect.orElseSucceed(() => undefined))
         : undefined;
       const pressure = pressureSnapshot?.memory ?? "none";
-      if (process.platform === "linux") {
+      if (platform === "linux") {
         const parsed = parseMeminfo(
           yield* fs.readFileString("/proc/meminfo").pipe(Effect.orElseSucceed(() => "")),
         );
         if (parsed !== null) return { ...parsed, pressure };
       }
       if (Option.isSome(hostResources)) {
-        const snapshot = yield* hostResources.value.read.pipe(Effect.orElseSucceed(() => undefined));
+        const snapshot = yield* hostResources.value.read.pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
         if (snapshot !== undefined) {
           return {
             totalBytes: snapshot.totalMemoryBytes,
@@ -632,7 +642,8 @@ const make = Effect.fn("makeMemoryMonitor")(function* (
 
       const allCommands = filtered
         .flatMap((entry) => {
-          const runGrowth = state.tracked.get(entry.key)?.runGrowth ?? new Map<string, number | null>();
+          const runGrowth =
+            state.tracked.get(entry.key)?.runGrowth ?? new Map<string, number | null>();
           return entry.runs.map((run) => toInspectRun(run, runGrowth));
         })
         .toSorted((a, b) => b.memoryBytes - a.memoryBytes);
@@ -827,7 +838,16 @@ const hubThreads = Effect.gen(function* () {
   const service: MemoryMonitorThreads = {
     titles: Effect.fn("MemoryMonitor.titles")(function* (threadIds) {
       if (threadIds.length === 0) return new Map();
-      return yield* threads.getThreadTitles(threadIds).pipe(Effect.orElseSucceed(() => new Map()));
+      const empty: Record<ThreadId, string> = {};
+      const record = yield* threads
+        .getThreadTitles(threadIds)
+        .pipe(Effect.orElseSucceed(() => empty));
+      return new Map(
+        threadIds.flatMap((id) => {
+          const title = record[id];
+          return title === undefined ? [] : ([[id, title]] as const);
+        }),
+      );
     }),
     notify: Effect.fn("MemoryMonitor.notify")(
       function* (note) {
@@ -837,7 +857,10 @@ const hubThreads = Effect.gen(function* () {
           "providerSessions",
         ]);
         const turns = providerSessions.at(-1)?.capabilities.turns;
-        if (turns?.supportsActiveSteering !== true || turns.activeSteeringInterruptsTools === true) {
+        if (
+          turns?.supportsActiveSteering !== true ||
+          turns.activeSteeringInterruptsTools === true
+        ) {
           return;
         }
         yield* threads.sendToThread({

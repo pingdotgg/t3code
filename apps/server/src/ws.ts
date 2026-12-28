@@ -4742,9 +4742,9 @@ const layerWsRpc = (
                   message: "Memory monitor is unavailable on this server.",
                 }),
               onSome: (monitor) =>
-                monitor.stopRun({ ...input, notifyThread: true }).pipe(
-                  Effect.map(({ stopped, message }) => ({ stopped, message })),
-                ),
+                monitor
+                  .stopRun({ ...input, notifyThread: true })
+                  .pipe(Effect.map(({ stopped, message }) => ({ stopped, message }))),
             }),
           [WS_METHODS.cloudGetRelayClientStatus]: (_input) => relayClient.resolve,
           [WS_METHODS.cloudInstallRelayClient]: (_input) =>

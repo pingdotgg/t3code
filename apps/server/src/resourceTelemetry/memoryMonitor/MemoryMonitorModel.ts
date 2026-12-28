@@ -232,6 +232,49 @@ export function classifyMemoryRun(args: ReadonlyArray<string>): ClassifiedRun {
   }
   const program = programName(rawPath);
   if (SHELLS.has(program)) return { kind: "command", label: program, shell: true };
+  if (PACKAGE_EXECUTORS.has(program)) {
+    const tool = rest.findIndex((arg) => !arg.startsWith("-"));
+    return tool < 0
+      ? { kind: "command", label: program, shell: false }
+      : classifyMemoryRun(rest.slice(tool));
+  }
+  if (RUNTIMES.has(program)) {
+    const runtimeValueFlags = new Set([
+      "-r",
+      "--require",
+      "--import",
+      "--loader",
+      "--conditions",
+      "-C",
+    ]);
+    let script = -1;
+    for (let index = 0; index < rest.length; index++) {
+      const arg = rest[index]!;
+      if (arg === "-e" || arg === "--eval" || arg === "-p" || arg === "--print") break;
+      if (runtimeValueFlags.has(arg)) {
+        index++;
+        continue;
+      }
+      if (!arg.startsWith("-")) {
+        script = index;
+        break;
+      }
+    }
+    if (script >= 0) {
+      const scriptPath = rest[script]!;
+      const tool = classifyMemoryRun([scriptPath, ...rest.slice(script + 1)]);
+      if (tool.kind !== "command") return tool;
+      const scriptName = programName(scriptPath);
+      if (/(?:^|\/)scripts\/[^/]+$/.test(scriptPath)) return classifyScriptName(scriptName);
+      if (HELPER_SCRIPT.test(scriptName)) {
+        return { kind: "helper", label: scriptName, shell: false };
+      }
+      return { kind: "command", label: safeLabel(program, scriptName), shell: false };
+    }
+  }
+  if (/^python[\d.]*$/i.test(program) && rest[0] === "-m") {
+    return classifyMemoryRun(rest.slice(1));
+  }
   if (rest.some((arg) => HELPER_FLAGS.has(arg))) {
     return { kind: "helper", label: program, shell: false };
   }
@@ -244,27 +287,8 @@ export function classifyMemoryRun(args: ReadonlyArray<string>): ClassifiedRun {
   if (PACKAGE_MANAGERS.has(program) && !(program === "bun" && /[./]/.test(rest[0] ?? ""))) {
     return classifyPackageManager(program, rest);
   }
-  if (PACKAGE_EXECUTORS.has(program)) {
-    const tool = rest.findIndex((arg) => !arg.startsWith("-"));
-    return tool < 0
-      ? { kind: "command", label: program, shell: false }
-      : classifyMemoryRun(rest.slice(tool));
-  }
-  if (RUNTIMES.has(program)) {
-    const script = rest.findIndex((arg) => /\.[cm]?[jt]s$|\/\.bin\/|\/bin\//.test(arg));
-    if (script < 0) return { kind: "command", label: program, shell: false };
-    const scriptPath = rest[script]!;
-    const tool = classifyMemoryRun([scriptPath, ...rest.slice(script + 1)]);
-    if (tool.kind !== "command") return tool;
-    const scriptName = programName(scriptPath);
-    if (/(?:^|\/)scripts\/[^/]+$/.test(scriptPath)) return classifyScriptName(scriptName);
-    if (HELPER_SCRIPT.test(scriptName)) return { kind: "helper", label: scriptName, shell: false };
-    return { kind: "command", label: safeLabel(program, scriptName), shell: false };
-  }
-  if (/^python[\d.]*$/i.test(program)) {
-    return rest[0] === "-m"
-      ? classifyMemoryRun(rest.slice(1))
-      : { kind: "command", label: program, shell: false };
+  if (RUNTIMES.has(program) || /^python[\d.]*$/i.test(program)) {
+    return { kind: "command", label: program, shell: false };
   }
   const [subcommand] = positionals(rest);
   if (TARGET_RUNNERS.has(program)) return classifyTargetRunner(program, rest);
@@ -298,7 +322,7 @@ export function classifyMemoryRun(args: ReadonlyArray<string>): ClassifiedRun {
   return { kind: "command", label: safeLabel(program, subcommand), shell: false };
 }
 
-export const isStoppableMemoryRunKind = (kind: MemoryRunKind): boolean =>
+const isStoppableMemoryRunKind = (kind: MemoryRunKind): boolean =>
   kind !== "agent" && kind !== "helper";
 
 export interface BuiltRun {
@@ -419,7 +443,10 @@ export function buildAgentMemorySnapshots(
         memoryBytes: agentMemoryBytes,
         startedAt: Math.floor(rootSample.startedAtMicros / 1000),
         stoppable: false,
-        pids: agentMembers.map((item) => ({ pid: item.pid, startedAtMicros: item.startedAtMicros })),
+        pids: agentMembers.map((item) => ({
+          pid: item.pid,
+          startedAtMicros: item.startedAtMicros,
+        })),
         processes: toProcessNodes(agentMembers),
       });
     }
@@ -644,7 +671,7 @@ export interface MemoryAlertDecision {
   } | null;
 }
 
-export function isSeriousHostPressure(host: MemoryHostSummary): boolean {
+function isSeriousHostPressure(host: MemoryHostSummary): boolean {
   if (host.pressure === "severe") return true;
   const availableShare = host.totalBytes > 0 ? host.availableBytes / host.totalBytes : 1;
   const swapShare =
@@ -694,17 +721,22 @@ export function evaluateMemoryAlerts(input: {
 
   const serious = isSeriousHostPressure(host);
   const escalateToPill =
-    serious && input.threads.length > 0 && now - cooldowns.lastPillAt >= PILL_COOLDOWN_MS;
+    serious &&
+    input.threads.length > 0 &&
+    (cooldowns.lastPillAt === 0 || now - cooldowns.lastPillAt >= PILL_COOLDOWN_MS);
 
   let autoStop: MemoryAlertDecision["autoStop"] = null;
   if (
     input.mode === "limit" &&
     host.pressure === "severe" &&
     availableShare < 0.1 &&
-    now - cooldowns.lastAutoStopAt >= AUTO_STOP_COOLDOWN_MS
+    (cooldowns.lastAutoStopAt === 0 || now - cooldowns.lastAutoStopAt >= AUTO_STOP_COOLDOWN_MS)
   ) {
-    let best: { readonly threadKey: string; readonly threadId: ThreadId; readonly run: BuiltRun } | null =
-      null;
+    let best: {
+      readonly threadKey: string;
+      readonly threadId: ThreadId;
+      readonly run: BuiltRun;
+    } | null = null;
     for (const thread of input.threads) {
       const candidate = thread.heaviestStoppable;
       if (candidate === undefined || candidate.memoryBytes < AUTO_STOP_MIN_RUN_BYTES) continue;
@@ -729,16 +761,16 @@ export function buildRecommendations(input: {
   readonly heavyRunQueueEnabled?: boolean;
 }): ReadonlyArray<string> {
   const tips: Array<string> = [];
-  const stoppable = input.topCommands.find(
-    (run) => run.stoppable && run.memoryBytes >= 1 * GiB,
-  );
+  const stoppable = input.topCommands.find((run) => run.stoppable && run.memoryBytes >= 1 * GiB);
   if (stoppable !== undefined) {
     tips.push(
       `Stop runaway ${stoppable.kind} \`${stoppable.label}\` (${formatGiB(stoppable.memoryBytes)}) with memory_stop_run(runId: "${stoppable.runId}").`,
     );
   }
   if (input.topCommands.some((run) => run.kind === "test")) {
-    tips.push("Limit test parallelism (for example `--maxWorkers=2` or running only changed test files).");
+    tips.push(
+      "Limit test parallelism (for example `--maxWorkers=2` or running only changed test files).",
+    );
   }
   if (input.topCommands.some((run) => run.kind === "build" || run.kind === "test")) {
     tips.push("Cap Node heap per run with `NODE_OPTIONS=--max-old-space-size=4096`.");

@@ -26,21 +26,17 @@ export const layer = McpToolAccess.toLayer(MemoryToolkit, {
           const scope = yield* McpInvocationContext.McpInvocationContext;
           const targetThreadId = input.threadId ?? scope.thread?.threadId;
           if (targetThreadId === undefined) {
-            return yield* Effect.fail(
-              new OrchestratorMcpFailure({
-                code: "invalid_input",
-                message:
-                  "Pass threadId when calling memory_stop_run outside a thread. Call memory_inspect_host to see threadId and runId pairs.",
-              }),
-            );
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "Pass threadId when calling memory_stop_run outside a thread. Call memory_inspect_host to see threadId and runId pairs.",
+            });
           }
           if (scope.thread?.subagent === true && targetThreadId !== scope.thread.threadId) {
-            return yield* Effect.fail(
-              new OrchestratorMcpFailure({
-                code: "capability_denied",
-                message: `Delegated subagents may only stop runs on their own thread (${scope.thread.threadId}).`,
-              }),
-            );
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: `Delegated subagents may only stop runs on their own thread (${scope.thread.threadId}).`,
+            });
           }
           const monitor = yield* MemoryMonitor.MemoryMonitor;
           return yield* monitor.stopRun({

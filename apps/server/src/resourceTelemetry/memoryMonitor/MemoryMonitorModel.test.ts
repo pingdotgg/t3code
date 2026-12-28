@@ -66,10 +66,34 @@ describe("buildAgentMemorySnapshots", () => {
     ]);
     const samples: ReadonlyArray<ProcessSample> = [
       { pid: 100, ppid: 1, startedAtMicros: 5_000_000, memoryBytes: 400 * MiB, args: ["claude"] },
-      { pid: 101, ppid: 100, startedAtMicros: 6_000_000, memoryBytes: 10 * MiB, args: ["/bin/zsh", "-c", "vp test"] },
-      { pid: 102, ppid: 101, startedAtMicros: 7_000_000, memoryBytes: 1 * GiB, args: ["vp", "test", "run"] },
-      { pid: 103, ppid: 102, startedAtMicros: 8_000_000, memoryBytes: 2 * GiB, args: ["node", "/w/node_modules/.bin/vitest", "worker"] },
-      { pid: 104, ppid: 100, startedAtMicros: 9_000_000, memoryBytes: 500 * MiB, args: ["tsgo", "--lsp", "--stdio"] },
+      {
+        pid: 101,
+        ppid: 100,
+        startedAtMicros: 6_000_000,
+        memoryBytes: 10 * MiB,
+        args: ["/bin/zsh", "-c", "vp test"],
+      },
+      {
+        pid: 102,
+        ppid: 101,
+        startedAtMicros: 7_000_000,
+        memoryBytes: 1 * GiB,
+        args: ["vp", "test", "run"],
+      },
+      {
+        pid: 103,
+        ppid: 102,
+        startedAtMicros: 8_000_000,
+        memoryBytes: 2 * GiB,
+        args: ["node", "/w/node_modules/.bin/vitest", "worker"],
+      },
+      {
+        pid: 104,
+        ppid: 100,
+        startedAtMicros: 9_000_000,
+        memoryBytes: 500 * MiB,
+        args: ["tsgo", "--lsp", "--stdio"],
+      },
       // User's own process (never under any agent root).
       { pid: 500, ppid: 1, startedAtMicros: 5_000_000, memoryBytes: 8 * GiB, args: ["Chrome"] },
       // Reused PID started after registration.
@@ -81,11 +105,13 @@ describe("buildAgentMemorySnapshots", () => {
     const thread = threads[0]!;
     expect(thread.threadId).toBe(ThreadId.make("thread:a"));
     expect(thread.memoryBytes).toBe(3 * GiB + 910 * MiB);
-    expect(thread.runs.map((run) => [run.kind, run.label, run.stoppable, run.memoryBytes])).toEqual([
-      ["test", "vp test", true, 3 * GiB],
-      ["helper", "tsgo", false, 500 * MiB],
-      ["agent", "claude", false, 410 * MiB],
-    ]);
+    expect(thread.runs.map((run) => [run.kind, run.label, run.stoppable, run.memoryBytes])).toEqual(
+      [
+        ["test", "vp test", true, 3 * GiB],
+        ["helper", "tsgo", false, 500 * MiB],
+        ["agent", "claude", false, 410 * MiB],
+      ],
+    );
     expect(thread.runs[0]!.pids.map((entry) => entry.pid)).toEqual([102, 103]);
   });
 });

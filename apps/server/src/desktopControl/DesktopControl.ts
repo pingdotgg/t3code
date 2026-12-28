@@ -2471,7 +2471,7 @@ export const layerLauncher = Layer.unwrap(
           DesktopLauncher,
           DesktopLauncher.of({
             open: Effect.fail(launcherOff()),
-            pingPill: () => Effect.void,
+            pingPill: Effect.fn("DesktopLauncher.pingPill")(() => Effect.void),
           }),
         ),
   ),

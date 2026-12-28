@@ -1,11 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import {
-  NonNegativeInt,
-  PositiveInt,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "./baseSchemas.ts";
+import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { HostPressureLevel, MemoryRunKind } from "./resourceTelemetry.ts";
 import { MemoryMonitorMode } from "./settings.ts";
 

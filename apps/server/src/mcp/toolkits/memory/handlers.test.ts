@@ -106,7 +106,8 @@ it.layer(NodeServices.layer)("MemoryMonitor service", (it) => {
       const layer = MemoryMonitor.layerWithThreads(
         Effect.succeed({
           titles: () => Effect.succeed(new Map([[threadId, "Run tests"]])),
-          notify: (note) => Effect.sync(() => void notes.push({ threadId: note.threadId, text: note.text })),
+          notify: (note) =>
+            Effect.sync(() => void notes.push({ threadId: note.threadId, text: note.text })),
           pingPill: () => Effect.void,
         }),
       ).pipe(
@@ -165,7 +166,7 @@ it.layer(NodeServices.layer)("MemoryMonitor service", (it) => {
         Layer.provide(
           Layer.succeed(McpInvocationContext.McpInvocationContext, {
             environmentId: EnvironmentId.make("env:local"),
-            capabilities: new Set(),
+            capabilities: new Set<McpInvocationContext.McpCapability>(),
             issuedAt: 0,
             requestNamespace: "test",
             thread: undefined,

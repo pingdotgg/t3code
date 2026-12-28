@@ -1,8 +1,5 @@
 import { ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
-import {
-  MemoryInspectHostResult,
-  MemoryStopRunMcpResult,
-} from "@t3tools/contracts/memoryMonitor";
+import { MemoryInspectHostResult, MemoryStopRunMcpResult } from "@t3tools/contracts/memoryMonitor";
 import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -11,12 +8,14 @@ import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as MemoryMonitor from "../../../resourceTelemetry/memoryMonitor/MemoryMonitor.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { describedField } from "../../advertisedJsonSchema.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
+  ThreadManagementService.ThreadManagementService,
   MemoryMonitor.MemoryMonitor,
 ];
 
