@@ -127,7 +127,12 @@ export const describeBrowser = Effect.gen(function* () {
     Effect.map(({ os }) => OS_NAMES[os] ?? os),
     Effect.orElseSucceed(() => "unknown"),
   );
-  const browserName = browserNameOf(globalThis.navigator?.userAgent ?? "");
+  // Zen's user agent says only Firefox.
+  const isZen = yield* call("runtime.getBrowserInfo", async () => {
+    const info = await api.runtime.getBrowserInfo?.();
+    return info?.name === "Zen" || info?.zen !== undefined;
+  }).pipe(Effect.orElseSucceed(() => false));
+  const browserName = isZen ? "Zen" : browserNameOf(globalThis.navigator?.userAgent ?? "");
   return { browserName, os: platform, label: `${browserName} on ${platform}` };
 });
 
