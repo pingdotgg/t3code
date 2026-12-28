@@ -145,13 +145,19 @@ export function ThreadMarkdownImageView(props: {
   const [decoded, setDecoded] = useState<{ sourceKey: string; size: ImageSize } | null>(null);
   const decodedSize =
     svgDocument?.size ?? (decoded?.sourceKey === props.sourceKey ? decoded.size : null);
-  // A failure belongs to one URI; any URI change, including through null, retries.
+  // A failure belongs to one URI; any URI change, including through null, loads again.
   const [failure, setFailure] = useState({ uri: props.uri, failed: false });
   if (failure.uri !== props.uri) setFailure({ uri: props.uri, failed: false });
-  // One retry until the image loads again, not one per URI: copies of an unreadable image share
-  // a URI, so each copy's re-signing would grant the others another retry without end.
+  // One retry per source, not per URI: copies of an unreadable image share a URI, so each copy's
+  // re-signing would grant the others another retry without end.
   const [retry, setRetry] = useState<"ready" | "pending" | "spent">("ready");
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const source = props.uri === null ? null : props.sourceKey;
+  const [retrySource, setRetrySource] = useState(source);
+  if (source !== retrySource) {
+    setRetrySource(source);
+    setRetry("ready");
+  }
   const retryLoad = async () => {
     setRetry("pending");
     await props.onRetry?.();

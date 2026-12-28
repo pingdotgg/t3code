@@ -1435,6 +1435,7 @@ function EnvironmentMessageImage(props: {
   const url = state._tag === "Success" ? state.url + props.srcFragment : null;
   const bitmap = useAssetImageLoader(props.environmentId, props.resource, props.svg ? null : state);
   const loader = props.svg && url !== null ? svgImageLoaderFor(url) : bitmap;
+  const revision = state._tag === "Success" ? state.fileRevision : undefined;
   const serverDimensions = state._tag === "Success" ? state.imageDimensions : undefined;
   const [measured, setMeasured] = useState<{
     readonly key: string;
@@ -1446,16 +1447,18 @@ function EnvironmentMessageImage(props: {
     (measured?.key === cacheKey ? measured.dimensions : undefined) ??
     cachedImageDimensions(cacheKey);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const retrySpent = useRef(false);
+  const retrySpent = useRef<string | null>(null);
   // The view does not ask its loader again by itself after a failed load.
   const [reloaded, setReloaded] = useState(false);
 
   // Only probe dimensions via loadImage() when the server didn't provide them (e.g. SVG or older server).
   useEffect(() => {
+    if (loader === null) retrySpent.current = null;
     if (loader === null || knownDimensions !== undefined) return;
     let live = true;
     void loadWithOneRetry({
       load: () => loader.loadImage(),
+      source: `${cacheKey}@${revision}`,
       spent: retrySpent,
       refresh: () => refreshAssetUrl(environmentId, resource),
       isLive: () => live,
@@ -1465,6 +1468,7 @@ function EnvironmentMessageImage(props: {
         rememberImageDimensions(cacheKey, dimensions);
         if (!live) return;
         setMeasured({ key: cacheKey, dimensions });
+        setFailedUrl(null);
         if (retried) setReloaded(true);
       },
       () => {
@@ -1474,7 +1478,7 @@ function EnvironmentMessageImage(props: {
     return () => {
       live = false;
     };
-  }, [cacheKey, environmentId, knownDimensions, loader, resource, url]);
+  }, [cacheKey, environmentId, knownDimensions, loader, resource, revision, url]);
 
   if (state._tag === "Failure") {
     const detail =
@@ -1559,6 +1563,7 @@ function DirectMessageImage(props: {
   if (forgeAsset._tag === "Success" && forgeAsset.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, forgeAsset.imageDimensions);
   }
+  const revision = forgeAsset._tag === "Success" ? forgeAsset.fileRevision : undefined;
   const serverDimensions = forgeAsset._tag === "Success" ? forgeAsset.imageDimensions : undefined;
   const [measured, setMeasured] = useState<{
     readonly key: string;
@@ -1569,16 +1574,18 @@ function DirectMessageImage(props: {
     (measured?.key === cacheKey ? measured.dimensions : undefined) ??
     cachedImageDimensions(cacheKey);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const retrySpent = useRef(false);
+  const retrySpent = useRef<string | null>(null);
   // The view does not ask its loader again by itself after a failed load.
   const [reloaded, setReloaded] = useState(false);
 
   useEffect(() => {
+    if (effectiveUrl === null) retrySpent.current = null;
     if (effectiveUrl === null || knownDimensions !== undefined) return;
     let live = true;
     const loader = props.svg ? svgImageLoaderFor(effectiveUrl) : imageLoaderFor(effectiveUrl);
     void loadWithOneRetry({
       load: () => loader.loadImage(),
+      source: `${cacheKey}@${revision}`,
       spent: retrySpent,
       refresh: async () => {
         if (forgeResource !== undefined) await refreshAssetUrl(environmentId, forgeResource);
@@ -1590,6 +1597,7 @@ function DirectMessageImage(props: {
         rememberImageDimensions(cacheKey, dimensions);
         if (!live) return;
         setMeasured({ key: cacheKey, dimensions });
+        setFailedUrl(null);
         if (retried) setReloaded(true);
       },
       () => {
@@ -1599,7 +1607,7 @@ function DirectMessageImage(props: {
     return () => {
       live = false;
     };
-  }, [cacheKey, effectiveUrl, environmentId, forgeResource, knownDimensions, props.svg]);
+  }, [cacheKey, effectiveUrl, environmentId, forgeResource, knownDimensions, props.svg, revision]);
 
   if (resolved.unavailable || (effectiveUrl !== null && failedUrl === effectiveUrl)) {
     return <ImageUnavailableBox width={props.width} alt={props.alt} />;

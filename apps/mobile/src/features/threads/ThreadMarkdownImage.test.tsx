@@ -155,10 +155,10 @@ it("retries a failed image once, and again once its URI comes back through null"
   const container = document.createElement("div");
   const root = createRoot(container);
   const onRetry = vi.fn(async () => {});
-  const view = (uri: string | null) => (
+  const view = (uri: string | null, sourceKey = "workspace:a@1") => (
     <ThreadMarkdownImageView
       uri={uri}
-      sourceKey="attachment:a"
+      sourceKey={sourceKey}
       unavailable={false}
       alt={null}
       onPressPreview={() => {}}
@@ -181,6 +181,22 @@ it("retries a failed image once, and again once its URI comes back through null"
     await act(async () => root.render(view("https://example.test/a.png")));
     expect(container.textContent).not.toContain("Image unavailable");
     expect(container.querySelector("img")).not.toBeNull();
+    await act(async () => harness.failImage());
+    expect(onRetry).toHaveBeenCalledTimes(2);
+    await act(async () => harness.failImage());
+    expect(container.textContent).toContain("Image unavailable");
+
+    // A re-signed URI of the same file loads, but only a changed file gets another retry.
+    await act(async () => root.render(view("https://example.test/a.png?signed=2")));
+    await act(async () => harness.failImage());
+    expect(onRetry).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain("Image unavailable");
+    await act(async () =>
+      root.render(view("https://example.test/a.png?signed=3", "workspace:a@2")),
+    );
+    await act(async () => harness.failImage());
+    expect(onRetry).toHaveBeenCalledTimes(3);
+    expect(container.textContent).not.toContain("Image unavailable");
   } finally {
     await act(async () => root.unmount());
   }

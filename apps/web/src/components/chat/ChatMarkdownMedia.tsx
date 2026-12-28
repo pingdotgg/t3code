@@ -253,6 +253,8 @@ export function ChatMarkdownImage(props: {
   readonly actionsSource: MediaActionSource;
   readonly originalUrl?: string | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
+  /** The file's revision, which a re-signed URL keeps while the file is unchanged. */
+  readonly revision?: string | undefined;
   /** Runs before a failed image loads again, to sign its URL anew. */
   readonly onRetry?: (() => Promise<unknown>) | undefined;
 }) {
@@ -260,10 +262,17 @@ export function ChatMarkdownImage(props: {
   const m = useMessages();
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  // One retry until the image shows again, not one per URL: copies of an unreadable image share
-  // a URL, so each copy's re-signing would grant the others another retry without end.
+  // One retry per file revision, not per URL: copies of an unreadable image share a URL, so each
+  // copy's re-signing would grant the others another retry without end.
   const [retry, setRetry] = useState<"ready" | "pending" | "spent">("ready");
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const source = props.src === null ? null : (props.revision ?? "");
+  const [retrySource, setRetrySource] = useState(source);
+  if (source !== retrySource) {
+    setRetrySource(source);
+    setFailedSrc(null);
+    setRetry("ready");
+  }
   const src = props.src ?? loadedSrc;
   const failed = props.sourceFailed === true || (src !== null && failedSrc === src);
   const settled =
@@ -627,6 +636,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       actionsSource={actionsSource}
       originalUrl={props.originalUrl}
       onImageExpand={props.onImageExpand}
+      revision={assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined}
       onRetry={assetUrl._tag === "Success" ? refreshAssetUrl : undefined}
     />
   );

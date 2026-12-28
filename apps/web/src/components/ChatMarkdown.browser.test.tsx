@@ -668,7 +668,7 @@ describe("an image that fails to load", () => {
 
     const dropped = shot.element();
     dropped.dispatchEvent(new Event("error"));
-    await expect.poll(() => shot.query()).not.toBe(dropped);
+    await vi.waitFor(() => expect(shot.query()).not.toBe(dropped));
     await expect.element(shot).toBeVisible();
     expect(onSign).toHaveBeenCalledTimes(2);
     expect(screen.container.textContent).not.toContain("Image unavailable");
@@ -683,6 +683,40 @@ describe("an image that fails to load", () => {
     await expect.element(screen.getByText("Image unavailable · First")).toBeVisible();
     await expect.element(screen.getByText("Image unavailable · Second")).toBeVisible();
     expect(onSign).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries again for a changed file or a source that returns, but not a re-signed URL", async () => {
+    setup();
+    const onRetry = vi.fn(async () => {});
+    const image = (src: string | null, revision: string) => (
+      <ChatMarkdownImage
+        src={src}
+        revision={revision}
+        alt="Shot"
+        copyMarkdown={undefined}
+        standalone
+        actionsSource={{ kind: "image", name: "Shot", src }}
+        onRetry={onRetry}
+      />
+    );
+    const unavailable = () =>
+      expect.element(screen.getByText("Image unavailable · Shot")).toBeVisible();
+    await using screen = await render(image(unreadable(0), "a"));
+    await unavailable();
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    await screen.rerender(image(unreadable(1), "a"));
+    await unavailable();
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    await screen.rerender(image(unreadable(2), "b"));
+    await unavailable();
+    expect(onRetry).toHaveBeenCalledTimes(2);
+
+    await screen.rerender(image(null, "b"));
+    await screen.rerender(image(unreadable(2), "b"));
+    await unavailable();
+    expect(onRetry).toHaveBeenCalledTimes(3);
   });
 });
 
