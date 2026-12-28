@@ -7926,17 +7926,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           string,
           Extract<SDKMessage, { readonly subtype: "task_notification" }>
         >();
-        // Each roster's tasks by owning subagent, kept in step with it so a notice needs no scan.
-        const ownedBackgroundTasksByNativeThread = new Map<string, Map<string, Set<string>>>();
-        const indexOwnedBackgroundTask = (
-          index: Map<string, Set<string>>,
-          task: OrchestrationV2PendingBackgroundTask,
-        ) => {
-          if (task.parentTaskId === undefined) return;
-          const owned = index.get(task.parentTaskId);
-          if (owned === undefined) index.set(task.parentTaskId, new Set([task.taskId]));
-          else owned.add(task.taskId);
+        // How many of each roster's tasks a subagent started, counted as the roster is written so a
+        // notice needs no scan. A roster without such tasks has no entry.
+        const ownedBackgroundTaskCountsByNativeThread = new Map<string, Map<string, number>>();
+        const ownsLiveBackgroundTask = (subagentTaskId: string) => {
+          for (const counts of ownedBackgroundTaskCountsByNativeThread.values()) {
+            if (counts.has(subagentTaskId)) return true;
+          }
+          return false;
         };
+        // Wait notices that a finished turn has already seen, so the wake that reports one is over.
+        const waitingSubagentNoticesPastATurn = new WeakSet<SDKMessage>();
+        // Its wait is over and it did not resume, so the notice was its final report after all.
+        const isEndedSubagentWait = (subagentTaskId: string) =>
+          waitingSubagentNotices.has(subagentTaskId) && !ownsLiveBackgroundTask(subagentTaskId);
         // A forked skill's frames arrive only after its task_notification; hold that until they are in.
         const forkedSkillToolUseIdsByTaskId = new Map<string, string>();
         const heldForkedSkillNotifications = new Map<string, SDKMessage>();
@@ -8307,7 +8310,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           moveMapKey(pdfBudgets, fromId, toId);
           moveMapKey(deliveredAppContext, fromId, toId);
           moveMapKey(heldTurnNotificationsByNativeThread, fromId, toId);
-          moveMapKey(ownedBackgroundTasksByNativeThread, fromId, toId);
+          moveMapKey(ownedBackgroundTaskCountsByNativeThread, fromId, toId);
           moveMapKey(goalsByNativeThread, fromId, toId);
           moveMapKey(appliedSessionTitles, fromId, toId);
           moveMapKey(settledTurnByNativeThread, fromId, toId);
@@ -9078,8 +9081,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             nativeThreadId: string,
             tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
           ) {
-            const owned = new Map<string, Set<string>>();
+            let owned: Map<string, number> | undefined;
             yield* Ref.update(pendingBackgroundTasksByNativeThread, (current) => {
+              owned = undefined;
               const updated = new Map(current);
               if (tasks.length === 0) {
                 updated.delete(nativeThreadId);
@@ -9090,7 +9094,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     tasks.map((task) => {
                       const previous = current.get(nativeThreadId)?.get(task.taskId);
                       const listed = { ...previous, ...task };
-                      indexOwnedBackgroundTask(owned, listed);
+                      if (listed.parentTaskId !== undefined) {
+                        owned ??= new Map();
+                        owned.set(listed.parentTaskId, (owned.get(listed.parentTaskId) ?? 0) + 1);
+                      }
                       return [task.taskId, listed] as const;
                     }),
                   ),
@@ -9098,8 +9105,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
               return updated;
             });
-            if (owned.size === 0) ownedBackgroundTasksByNativeThread.delete(nativeThreadId);
-            else ownedBackgroundTasksByNativeThread.set(nativeThreadId, owned);
+            if (owned === undefined) ownedBackgroundTaskCountsByNativeThread.delete(nativeThreadId);
+            else ownedBackgroundTaskCountsByNativeThread.set(nativeThreadId, owned);
             yield* rememberOpaqueTasks(tasks);
             if (tasks.length > 0) {
               yield* markWakeEligibleOpaqueBackgroundTasks(
@@ -9128,7 +9135,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             nativeThreadId: string,
             task: OrchestrationV2PendingBackgroundTask,
           ) {
-            const [startedWait, listed] = yield* Ref.modify(
+            const [startedWait, newOwner] = yield* Ref.modify(
               pendingBackgroundTasksByNativeThread,
               (current) => {
                 const roster = new Map(rosterForNativeThread(current, nativeThreadId));
@@ -9146,18 +9153,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     : task;
                 roster.set(task.taskId, listed);
                 return [
-                  [startedWait, listed] as const,
+                  [
+                    startedWait,
+                    previous?.parentTaskId === undefined ? listed.parentTaskId : undefined,
+                  ] as const,
                   new Map(current).set(nativeThreadId, roster),
                 ] as const;
               },
             );
-            if (listed.parentTaskId !== undefined) {
-              let owned = ownedBackgroundTasksByNativeThread.get(nativeThreadId);
+            if (newOwner !== undefined) {
+              let owned = ownedBackgroundTaskCountsByNativeThread.get(nativeThreadId);
               if (owned === undefined) {
                 owned = new Map();
-                ownedBackgroundTasksByNativeThread.set(nativeThreadId, owned);
+                ownedBackgroundTaskCountsByNativeThread.set(nativeThreadId, owned);
               }
-              indexOwnedBackgroundTask(owned, listed);
+              owned.set(newOwner, (owned.get(newOwner) ?? 0) + 1);
             }
             if (startedWait) {
               yield* addTaskIdsToNativeThreadSet(
@@ -9190,10 +9200,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             Effect.map((removed) => {
               const owner = removed?.parentTaskId;
               if (owner !== undefined) {
-                const index = ownedBackgroundTasksByNativeThread.get(nativeThreadId);
-                const owned = index?.get(owner);
-                if (owned?.delete(taskId) === true && owned.size === 0) index?.delete(owner);
-                if (index?.size === 0) ownedBackgroundTasksByNativeThread.delete(nativeThreadId);
+                const owned = ownedBackgroundTaskCountsByNativeThread.get(nativeThreadId);
+                const left = (owned?.get(owner) ?? 0) - 1;
+                if (left > 0) owned?.set(owner, left);
+                else owned?.delete(owner);
+                if (owned?.size === 0)
+                  ownedBackgroundTaskCountsByNativeThread.delete(nativeThreadId);
               }
               return removed !== undefined;
             }),
@@ -9224,7 +9236,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               updated.delete(nativeThreadId);
               return updated;
             });
-            ownedBackgroundTasksByNativeThread.delete(nativeThreadId);
+            ownedBackgroundTaskCountsByNativeThread.delete(nativeThreadId);
             yield* clearNativeThreadTaskIdSet(awaitedBackgroundTasksByNativeThread, nativeThreadId);
             yield* clearNativeThreadTaskIdSet(
               userActionBackgroundTasksByNativeThread,
@@ -16827,6 +16839,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           for (const [taskId, subagent] of yield* Ref.get(sessionSubagentsByTaskId)) {
             if (
               subagent.task.status === "running" &&
+              !isEndedSubagentWait(taskId) &&
               !live.subagentsFromEarlierProcesses.has(subagent) &&
               (options?.forGoalCheck !== true ||
                 subagent.nativeTaskType === undefined ||
@@ -17761,9 +17774,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     if (
                       message.status === "completed" &&
                       !launchedInForeground &&
-                      ownedBackgroundTasksByNativeThread
-                        .get(context.nativeThreadId)
-                        ?.has(message.task_id) === true
+                      ownsLiveBackgroundTask(message.task_id)
                     ) {
                       appliedSubagentOutcomes.add(message);
                       waitingSubagentNotices.set(message.task_id, message);
@@ -17782,6 +17793,28 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   if (endsTurn) context.endedTurn = true;
                   yield* handleSdkMessage({ query: querySession, message });
                   if (endsTurn) context.unprovenInit = undefined;
+                  // Claude resumes a waiting subagent as its work ends. One that has not resumed by
+                  // the end of a turn after the wake for its notice had given its final report.
+                  if (endsTurn && waitingSubagentNotices.size > 0 && context.lastTurn !== null) {
+                    for (const [taskId, notice] of waitingSubagentNotices) {
+                      if (!waitingSubagentNoticesPastATurn.has(notice)) {
+                        waitingSubagentNoticesPastATurn.add(notice);
+                        continue;
+                      }
+                      if (ownsLiveBackgroundTask(taskId)) continue;
+                      const waiting = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
+                      if (waiting === undefined) continue;
+                      yield* updateClaudeSubagentNode({
+                        context: context.lastTurn,
+                        taskId,
+                        workflowFrame: notice,
+                        nativeOutcome: notice,
+                        result: claudeNotificationResult(notice.summary, waiting.task.title),
+                        status: "completed",
+                        onlyIfRunningInRun: waiting.task.runId,
+                      });
+                    }
+                  }
                   if (isInit) {
                     const turn = yield* Ref.get(activeTurn);
                     if (turn !== null) yield* announceAutoFallback(turn, context);
@@ -19452,8 +19485,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return true;
               }
             }
-            for (const subagent of (yield* Ref.get(sessionSubagentsByTaskId)).values()) {
-              if (subagent.task.status === "running") {
+            for (const [taskId, subagent] of yield* Ref.get(sessionSubagentsByTaskId)) {
+              if (subagent.task.status === "running" && !isEndedSubagentWait(taskId)) {
                 return true;
               }
             }

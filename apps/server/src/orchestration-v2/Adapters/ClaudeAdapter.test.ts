@@ -12470,6 +12470,61 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
   );
 
   it.effect(
+    "finishes a background subagent that reported with a command running and never resumed",
+    () =>
+      Effect.gen(function* () {
+        const TASK_ID = "task-left-server";
+        const LAUNCH = "toolu-left-server";
+        const SHELL = { taskId: "left-server", toolUseId: "toolu-left-server-shell" };
+        const agentEntry = { task_id: TASK_ID, task_type: "local_agent", description: "Audit" };
+        const shellEntry = {
+          task_id: SHELL.taskId,
+          task_type: "local_bash",
+          parent_task_id: TASK_ID,
+        };
+        const h = yield* makeClaudeHarness();
+        const latest = () => h.harness.eventsOf("subagent.updated").at(-1)?.subagent;
+
+        const launch = yield* h.startTurn("Launch a background agent.");
+        yield* h.claude.emitAndWait(F.bgTasksChanged([agentEntry]));
+        yield* h.claude.emitAndWait(subagentStarted({ taskId: TASK_ID, toolUseId: LAUNCH }));
+        yield* h.finishTurn("LAUNCHED");
+        for (const frame of [
+          F.assistantToolUse(
+            { id: SHELL.toolUseId, name: "Bash", input: { command: "npm run dev" } },
+            { parentToolUseId: LAUNCH },
+          ),
+          F.bgTasksChanged([agentEntry, shellEntry]),
+          F.taskStarted({ ...SHELL, taskType: "local_bash", isBackgrounded: true }),
+          F.taskNotification({ taskId: TASK_ID, toolUseId: LAUNCH, summary: "The server is up." }),
+          F.bgTasksChanged([shellEntry]),
+          wakeTurnInit,
+        ]) {
+          yield* h.claude.emitAndWait(frame);
+        }
+        yield* h.awaitContinuation(1);
+        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+        yield* h.finishTurn("NOTED");
+        assert.equal(latest()?.status, "running");
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+        // The command ends and Claude does not resume the subagent: it had finished.
+        yield* h.claude.emitAndWait(F.taskNotification({ ...SHELL, ownedBySubagent: true }));
+        yield* h.claude.emitAndWait(F.bgTasksChanged([]));
+        assert.isFalse(yield* h.hasPendingBackgroundWork);
+
+        yield* h.startTurn("Ping", { providerTurnOrdinal: 3 });
+        yield* h.finishTurn("PONG");
+        yield* h.harness.awaitEventOf("subagent.updated", (e) => e.subagent.status !== "running");
+        assert.deepInclude(latest(), {
+          status: "completed",
+          result: "The server is up.",
+          runId: launch.runId,
+        });
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
     "resumes a waiting background subagent under a new run_id in its own run while root is idle",
     () =>
       Effect.gen(function* () {
