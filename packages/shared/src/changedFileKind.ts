@@ -117,7 +117,7 @@ const CPP_UNITTEST_NAME = /_unittests?\.[^.]+$/i;
 // `ut_host` or `UnitTests_Control`.
 const CPP_CLASS_TEST_NAME = /Tests?\.(cc|cpp|cxx)$/;
 const CPP_CLASS_TEST_DIR = /^(ut|ft|unittests|localtests)_/;
-const STANDALONE_JS_TEST = /^(test|spec)\.([cm]?[jt]s|[jt]sx)$/i;
+const JS_TEST_NAME = /^(test|spec)\.([cm]?[jt]s|[jt]sx)$|-test\.[cm]?[jt]s$/i;
 // Perl keeps its tests in `t/`, and tests only the author runs in `xt/`.
 const PERL_TEST_PATH = /(^|\/)x?t\/(?:.+\/)?[^/]+\.t$/;
 // Gradle source sets such as `src/androidTest/kotlin`. `src/speedTest/index.ts` can be product code.
@@ -198,7 +198,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   if (
     TEST_NAME.test(name) ||
     CLASS_TEST_NAME.test(name) ||
-    STANDALONE_JS_TEST.test(name) ||
+    JS_TEST_NAME.test(name) ||
     inDir(TEST_DIRS) ||
     (inDir(SPEC_DIRS) && !SPEC_DOC_NAME.test(name)) ||
     segments.some((segment) => DOTNET_TEST_DIR.test(segment)) ||
