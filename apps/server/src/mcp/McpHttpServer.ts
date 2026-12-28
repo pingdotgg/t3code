@@ -303,6 +303,16 @@ const withSenderThread = (
     : { ...invocation, client: { ...invocation.client, senderThread: decoded.value } };
 };
 
+/** Marks a request a linked environment makes for one of its agents. */
+const withAgentCall = (
+  invocation: McpInvocationContext.McpInvocationScope,
+  request: HttpServerRequest.HttpServerRequest,
+): McpInvocationContext.McpInvocationScope =>
+  request.headers[McpInvocationContext.AGENT_CALL_HEADER] !== "1" ||
+  invocation.client?.linked !== true
+    ? invocation
+    : { ...invocation, client: { ...invocation.client, agentCall: true } };
+
 /** Same bound as a client name at registration (`McpOAuth`). */
 const LINK_LABEL_MAX_LENGTH = 100;
 
@@ -468,7 +478,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       });
     }
     const asked = withModeLimit(
-      withLinkLabel(withSenderThread(invocation, request), request),
+      withLinkLabel(withAgentCall(withSenderThread(invocation, request), request), request),
       request,
     );
     if (asked === undefined) return invalidModeLimit;
