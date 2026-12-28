@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettings, UsageLimitSourceConfig } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { parseUrl } from "@t3tools/shared/url";
+import { isLocalUsageEndpoint } from "@t3tools/shared/usageLimits";
 import { type M, mSource, msg } from "gt-i18n";
 
 import {
@@ -141,8 +142,13 @@ export const usageSourceError = ({ environment, id, source }: UsageSourceCell) =
     ? environment.config?.usageLimitSources?.find((reading) => reading.id === id)?.error
     : undefined;
 
-const usageSourceKey = ({ kind, url }: Pick<UsageLimitSourceConfig, "kind" | "url">) =>
-  `${kind}:${url}`;
+const isLocalHttpSource = ({ kind, url }: Pick<UsageLimitSourceConfig, "kind" | "url">) =>
+  kind === "http" && isLocalUsageEndpoint(url);
+
+const usageSourceKey = (source: UsageLimitSourceConfig, environmentId: EnvironmentId) =>
+  isLocalHttpSource(source)
+    ? JSON.stringify([source.kind, source.url, environmentId])
+    : `${source.kind}:${source.url}`;
 
 export function buildUsageSourceRows(
   environments: ReadonlyArray<ProvidersEnvironment>,
@@ -152,7 +158,7 @@ export function buildUsageSourceRows(
     for (const [id, source] of Object.entries(
       environment.config?.settings.usageLimitSources ?? {},
     )) {
-      const key = usageSourceKey(source);
+      const key = usageSourceKey(source, environment.environmentId);
       const cells = found.get(key) ?? [];
       cells.push({ environment, id: UsageLimitSourceId.make(id), source });
       found.set(key, cells);
@@ -165,7 +171,11 @@ export function buildUsageSourceRows(
   );
   return sortMatrixRows(
     [...found].map(([key, cells]): UsageSourceRow => {
-      const { kind, url } = cells[0]!.source;
+      const { environment, source } = cells[0]!;
+      const { kind, url } = source;
+      // Offline machines have neither a grid column nor a label from matrixCount.
+      const owner =
+        !environment.online && isLocalHttpSource(source) ? environment.label : undefined;
       const label = cells.map(({ source }) => source.label?.trim()).find(Boolean);
       const name = usageSourceName({ label, url });
       return {
@@ -175,7 +185,8 @@ export function buildUsageSourceRows(
         cells,
         name,
         // Two unnamed sources on one host only differ in their address.
-        grid: { name, detail: url },
+        detail: owner,
+        grid: { name, detail: owner === undefined ? url : `${owner} · ${url}` },
         states: new Map<EnvironmentId, MatrixState>([
           ...unread,
           ...cells.map((cell): readonly [EnvironmentId, MatrixState] => [
