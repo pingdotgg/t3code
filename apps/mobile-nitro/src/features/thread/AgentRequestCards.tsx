@@ -20,6 +20,7 @@ import {
   secretRequestLink,
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
+  secretRequestReasonLinks,
   secretRequestReference,
   configuredSecretSources,
   type SecretRequestItem,
@@ -79,6 +80,7 @@ import { HandoffRequestCard } from "./HandoffRequestCard.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
 import {
   Card,
+  CopyLinkMenu,
   RequestError,
   RequestField,
   RequestNote,
@@ -276,6 +278,7 @@ function PendingSecretRequest(props: {
   const privacyLabel = secretRequestPrivacyLabel(item, m, persistence);
   const privacyNote = secretRequestPrivacyNote(item, m, persistence);
   const link = secretRequestLink(item);
+  const { url } = item;
   const alertTitle = withTextDirectionMark(item.label);
 
   const send = async (reply: SecretRequestReply) => {
@@ -375,7 +378,15 @@ function PendingSecretRequest(props: {
 
   return (
     <Card>
-      <RequestTitle title={item.label} detail={item.reason} singleLine />
+      <RequestTitle
+        title={item.label}
+        detail={item.reason}
+        // A reason without a link gets no menu.
+        detailLinks={
+          item.reason.includes("://") ? () => secretRequestReasonLinks(item.reason) : undefined
+        }
+        singleLine
+      />
       {link !== null ? (
         <View layout={{ gap: 6 }}>
           <Button
@@ -385,10 +396,12 @@ function PendingSecretRequest(props: {
             onPress={() => openUrl(link.href)}
           />
           {/* A link found in the reason is already shown there. */}
-          {item.url !== undefined ? (
-            <Text fontSize={12} color={theme.muted}>
-              {item.url}
-            </Text>
+          {url !== undefined ? (
+            <CopyLinkMenu links={() => [url]}>
+              <Text fontSize={12} color={theme.muted}>
+                {url}
+              </Text>
+            </CopyLinkMenu>
           ) : null}
         </View>
       ) : null}

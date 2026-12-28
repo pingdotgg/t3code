@@ -3023,10 +3023,16 @@ const make = Effect.gen(function* () {
     const input = request.input;
     switch (request.operation) {
       case "status": {
-        const tab =
+        const requested =
           request.tabId === undefined
-            ? latestThreadTab(request.threadId, request.agentSessionId)
+            ? undefined
             : tabs.get(tabKey(request.threadId, request.tabId));
+        // An implicit tabId is the broker's remembered pick, which the user may have closed since.
+        const tab =
+          requested ??
+          (request.tabIdExplicit
+            ? undefined
+            : latestThreadTab(request.threadId, request.agentSessionId));
         // The tool icon only needs the URL. A busy renderer can hold up title and viewport reads.
         if ((input as { urlOnly?: boolean } | undefined)?.urlOnly === true) {
           tab?.control.assertOpen();

@@ -10822,7 +10822,6 @@
   "6dc60d2bf74253b3": "Pokaż wszystkie elementy nawigacji",
   "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
   "e164e8883d084536": "Wybierz linki widoczne na pasku bocznym. Ustawienia są zawsze widoczne. Zapisano na tym urządzeniu.",
-  "7d79f3ae32610465": [{ "i": 1, "v": "v" }, " z ", { "i": 2, "v": "v" }, " włączonych"],
   "f9f538bd9cc68303": "Wybierz, co i gdzie pokazują karty wątków na pasku bocznym.",
   "333f3ccf5decfe2b": "Przywróć domyślny układ wierszy wątków na pasku bocznym",
   "5493cf82a84deb83": ["Usunięto: ", ["item"], "."],
@@ -11166,8 +11165,6 @@
   "d2ec244eb75fd586": "Artefakty przeglądarki",
   "a799e6d770a336e4": ["zwolniono ", ["size"]],
   "13e7faef464f6529": [["omitted", "plural", { "few": [["environment"], ": jeszcze ", ["count"], " wyniki."], "many": [["environment"], ": jeszcze ", ["count"], " wyników."], "one": [["environment"], ": jeszcze ", ["count"], " wynik."], "other": [["environment"], ": jeszcze ", ["count"], " wyników."] }]],
-  "6281b40ab653c771": [["removed"], " usunięte, ", ["kept"], " zachowane, ", ["failed"], " nieudane"],
-  "4892f236ea587340": [["removed"], " usunięte, ", ["kept"], " zachowane"],
   "a34c210fdd0ac8e8": [
     [
       "count",
@@ -13704,6 +13701,7 @@
   "ea392c91790a45b5": ["Zaktualizuj S3 Code na ", ["host"], " ręcznie; nie może zaktualizować się samodzielnie."],
   "e9def18ad0e6bcfe": [["host"], " nie wrócił na zgodną wersję S3 Code."],
   "f0666ad06a60dad7": "Twoje DNS lub zapora sieciowa może blokować S3 Connect. Spróbuj innej sieci, na przykład innego Wi-Fi lub danych komórkowych.",
+  "7c255fd0f7d4cda8": "S3 Connect może teraz działać wolno albo Twoja sieć może go blokować. Spróbuj ponownie za kilka minut lub użyj innej sieci.",
   "8ebfc6aae617e565": "Relay nie ma aktywnego powiązania dla tego środowiska. Jeśli zostało wyrejestrowane z S3 Connect, powiąż je ponownie na tej maszynie.",
   "13fb120bc8f4a8b2": "Tunel S3 Connect tego środowiska jest nadal konfigurowany.",
   "2951a42f0f31bd66": "To środowisko jest powiązane tylko do publikowania aktywności agenta, więc nie może przyjmować połączeń. Na tym komputerze otwórz Ustawienia > Udostępnianie i dostęp i włącz S3 Connect.",
@@ -14542,5 +14540,18 @@
   "1efc27b64e766b80": "Shift + kliknięcie",
   "7a2493dfdff37ce4": "Wybierz kilka",
   "6fa638815c0e59ea": "Nowy sandbox dla każdego modelu",
-  "6ca48c4f3f6c2a83": "Nie udało się otworzyć sandboxa."
+  "6ca48c4f3f6c2a83": "Nie udało się otworzyć sandboxa.",
+  "951641cc8515a07a": [["enabled"], " z ", ["total"], " włączonych"],
+  "99c7db649ad351d3": [
+    ["removed", "plural", { "few": [["removed"], " usunięte"], "many": [["removed"], " usuniętych"], "one": [["removed"], " usunięty"], "other": [["removed"], " usuniętych"] }],
+    ", ",
+    ["kept", "plural", { "few": [["kept"], " zachowane"], "many": [["kept"], " zachowanych"], "one": [["kept"], " zachowany"], "other": [["kept"], " zachowanych"] }],
+    ", ",
+    ["failed", "plural", { "few": [["failed"], " nieudane"], "many": [["failed"], " nieudanych"], "one": [["failed"], " nieudany"], "other": [["failed"], " nieudanych"] }]
+  ],
+  "4005eb60365acc88": [
+    ["removed", "plural", { "few": [["removed"], " usunięte"], "many": [["removed"], " usuniętych"], "one": [["removed"], " usunięty"], "other": [["removed"], " usuniętych"] }],
+    ", ",
+    ["kept", "plural", { "few": [["kept"], " zachowane"], "many": [["kept"], " zachowanych"], "one": [["kept"], " zachowany"], "other": [["kept"], " zachowanych"] }]
+  ]
 }

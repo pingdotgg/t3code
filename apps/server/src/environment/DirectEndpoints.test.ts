@@ -3,6 +3,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
 import { it as effectIt } from "@effect/vitest";
 import * as NodeNet from "node:net";
 import type * as NodeOS from "node:os";
@@ -540,17 +541,27 @@ describe("DirectEndpoints over T3 Connect", () => {
       expect(yield* service.resolve()).toEqual([]);
       expect(yield* Queue.take(listened)).toEqual([]);
 
+      // A client that connected before the link hears about each change.
+      const discovery = yield* DirectEndpoints.startDiscovery(service);
+      const seen = yield* Queue.unbounded<ReadonlyArray<ServerDirectEndpoint>>();
+      yield* discovery.updates.pipe(
+        Stream.runForEach((endpoints) => Queue.offer(seen, endpoints)),
+        Effect.forkScoped,
+      );
+      expect(yield* Queue.take(seen)).toEqual([]);
+      expect(yield* Queue.take(listened)).toEqual([]);
+
       // The listeners open with the link, before any device asks for an address.
       yield* Queue.offer(tunnelWanted, true);
       expect(yield* Queue.take(listened)).toEqual(["192.168.1.10", "100.101.102.103"]);
-      expect(yield* service.resolve()).toEqual([
+      expect(yield* Queue.take(seen)).toEqual([
         { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
       ]);
       yield* Queue.take(listened);
 
       yield* Queue.offer(tunnelWanted, false);
       expect(yield* Queue.take(listened)).toEqual([]);
-      expect(yield* service.resolve()).toEqual([]);
+      expect(yield* Queue.take(seen)).toEqual([]);
     }),
   );
 

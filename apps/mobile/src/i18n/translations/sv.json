@@ -7442,7 +7442,6 @@
   "aabe73827bb155fc": "Visas i väljaren",
   "f96e428a9455fea1": "Återställ",
   "414fa5c5df73621c": "Inga leverantörer konfigurerade.",
-  "09455633d6d8eb3a": "Accentfärg",
   "f817505ada9990ba": "Inställningarna nedan gäller hela miljön. Välj Alla projekt för att ändra dem.",
   "c2beebce85252a36": "Visningsnamn",
   "612826ff2fa83b90": "Alternativ som visas i inmatningsfältet",
@@ -7668,8 +7667,6 @@
   "e99d1c1b9af739ef": "När du lägger till agenten laddas den ned till varje miljö du valt, vilket kan ta några minuter.",
   "92dc35c84197a455": "Accentfärg",
   "96e93f6b3214eaaf": "Källa",
-  "340fc68974240080": "Anpassad hexadecimal accentfärg",
-  "0c2070457f10893f": "Rensa färg",
   "d625821545e3ae43": "Inbyggda sessioner",
   "fc45acbd69f5f629": "Använd befintlig CLI för att själv ange sökväg och hemmapp.",
   "69e76525c4ea77a0": ["Ta bort argument ", ["number"]],
@@ -8073,6 +8070,7 @@
   "ea392c91790a45b5": ["Uppdatera S3 Code på ", ["host"], " manuellt; det kan inte uppdatera sig självt."],
   "e9def18ad0e6bcfe": [["host"], " kom inte tillbaka med en kompatibel version av S3 Code."],
   "f0666ad06a60dad7": "Din DNS eller brandvägg kanske blockerar S3 Connect. Prova ett annat nätverk, till exempel ett annat wifi eller mobildata.",
+  "7c255fd0f7d4cda8": "S3 Connect kan vara långsamt just nu, eller så kanske ditt nätverk blockerar det. Försök igen om några minuter eller prova ett annat nätverk.",
   "8ebfc6aae617e565": "Reläet har ingen aktiv länk för den här miljön. Om den avregistrerades från S3 Connect, länka den igen på den datorn.",
   "13fb120bc8f4a8b2": "Miljöns S3 Connect-tunnel håller fortfarande på att konfigureras.",
   "2951a42f0f31bd66": "Den här miljön är bara länkad för att publicera agentaktivitet, så den kan inte ta emot anslutningar. Öppna Inställningar > Delning och åtkomst på den datorn och aktivera S3 Connect.",
@@ -8374,5 +8372,6 @@
   "2ddaa623d3856038": "Välj tillgängliga modeller och ett Git-projekt.",
   "6fa638815c0e59ea": "Ny sandlåda per modell",
   "d15d4ce9981708e9": "Avbryt",
-  "c1432981b7df3abf": ["Leverantören för ", ["model"], " är inte tillgänglig."]
+  "c1432981b7df3abf": ["Leverantören för ", ["model"], " är inte tillgänglig."],
+  "1d2712edba0b66f1": "Standard"
 }

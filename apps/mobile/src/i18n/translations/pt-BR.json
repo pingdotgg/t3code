@@ -7617,7 +7617,6 @@
   "aabe73827bb155fc": "Mostrado no seletor",
   "f96e428a9455fea1": "Redefinir",
   "414fa5c5df73621c": "Nenhum provedor configurado.",
-  "09455633d6d8eb3a": "Cor de destaque",
   "f817505ada9990ba": "As configurações abaixo se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-las.",
   "c2beebce85252a36": "Nome de exibição",
   "612826ff2fa83b90": "Opções mostradas no editor de mensagens",
@@ -7843,8 +7842,6 @@
   "e99d1c1b9af739ef": "Ao adicionar, o agente é baixado para cada ambiente que você escolheu, o que pode levar alguns minutos.",
   "92dc35c84197a455": "Cor de destaque",
   "96e93f6b3214eaaf": "Origem",
-  "340fc68974240080": "Cor de destaque hexadecimal personalizada",
-  "0c2070457f10893f": "Limpar cor",
   "d625821545e3ae43": "Sessões nativas",
   "fc45acbd69f5f629": "Use a CLI existente para definir você mesmo o caminho e a pasta inicial.",
   "69e76525c4ea77a0": ["Remover argumento ", ["number"]],
@@ -8254,6 +8251,7 @@
   "ea392c91790a45b5": ["Atualize o S3 Code em ", ["host"], " manualmente; ele não consegue se atualizar sozinho."],
   "e9def18ad0e6bcfe": [["host"], " não voltou em uma versão compatível do S3 Code."],
   "f0666ad06a60dad7": "Seu DNS ou firewall pode estar bloqueando o S3 Connect. Tente outra rede, como outro Wi-Fi ou dados móveis.",
+  "7c255fd0f7d4cda8": "O S3 Connect pode estar lento agora, ou sua rede pode estar bloqueando-o. Tente novamente em alguns minutos ou tente outra rede.",
   "8ebfc6aae617e565": "O relay não tem vínculo ativo para este ambiente. Se ele foi removido do S3 Connect, vincule-o novamente naquela máquina.",
   "13fb120bc8f4a8b2": "O túnel do S3 Connect do ambiente ainda está sendo configurado.",
   "2951a42f0f31bd66": "Este ambiente está vinculado apenas para publicar a atividade dos agentes, então não aceita conexões. Naquele computador, abra Configurações > Compartilhamento e acesso e ative o S3 Connect.",
@@ -8578,5 +8576,6 @@
   "2ddaa623d3856038": "Escolha modelos disponíveis e um projeto Git.",
   "6fa638815c0e59ea": "Um novo sandbox por modelo",
   "d15d4ce9981708e9": "Cancelar",
-  "c1432981b7df3abf": ["O provedor de ", ["model"], " não está disponível."]
+  "c1432981b7df3abf": ["O provedor de ", ["model"], " não está disponível."],
+  "1d2712edba0b66f1": "Padrão"
 }

@@ -20,7 +20,8 @@ import { isLiquidGlassSupported } from "nitro-ui-glass";
 import { useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
-import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { copyText } from "../../platform/native.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
   dismissUserInput,
@@ -33,6 +34,7 @@ import {
   userInputDraftsAtom,
 } from "../../state/threadRequests.ts";
 import { Button } from "../../ui/Button.tsx";
+import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -101,12 +103,46 @@ export function RequestOutcome(props: {
 // A label aligns to the layout's direction, not its text's; every interface language is left to right.
 const textAlignOf = (text: string) => (textDirection(text) === "rtl" ? "end" : undefined);
 
+// Room for the lifted preview's rounded corners, taken back so the card's layout stays the same.
+// No more than the 6pt gap under the Open button, whose taps it would take.
+const COPY_LINK_LAYOUT = { padding: 6, margin: -6 } as const;
+
+/** Long press copies a link its text shows: Nitro's Text cannot be selected. No links, no menu. */
+export function CopyLinkMenu(props: {
+  readonly links: () => ReadonlyArray<string>;
+  readonly children: React.ReactNode;
+}) {
+  return (
+    <ContextMenu
+      items={() =>
+        props.links().map((link, _index, links) => ({
+          id: link,
+          title: mNow(msg("Copy link")),
+          systemImage: "link",
+          ...(links.length > 1 ? { subtitle: link } : {}),
+        }))
+      }
+      onSelect={copyText}
+      layout={COPY_LINK_LAYOUT}
+    >
+      {props.children}
+    </ContextMenu>
+  );
+}
+
 export function RequestTitle(props: {
   readonly title: string;
   readonly detail?: string;
+  /** The links in `detail` that a long press on it offers to copy. */
+  readonly detailLinks?: () => ReadonlyArray<string>;
   readonly singleLine?: boolean;
 }) {
   const theme = useTheme();
+  const detail = props.detail?.trim() ? (
+    <Text fontSize={14} lineHeight={20} color={theme.muted} textAlign={textAlignOf(props.detail)}>
+      {withTextDirectionMark(props.detail)}
+    </Text>
+  ) : null;
   return (
     <View layout={{ gap: 4 }}>
       <Text
@@ -118,16 +154,11 @@ export function RequestTitle(props: {
       >
         {withTextDirectionMark(props.title)}
       </Text>
-      {props.detail?.trim() ? (
-        <Text
-          fontSize={14}
-          lineHeight={20}
-          color={theme.muted}
-          textAlign={textAlignOf(props.detail)}
-        >
-          {withTextDirectionMark(props.detail)}
-        </Text>
-      ) : null}
+      {detail !== null && props.detailLinks !== undefined ? (
+        <CopyLinkMenu links={props.detailLinks}>{detail}</CopyLinkMenu>
+      ) : (
+        detail
+      )}
     </View>
   );
 }

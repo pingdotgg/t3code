@@ -36,6 +36,7 @@ import { msg } from "gt-i18n";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { OutboxPairings } from "../connection/storage.ts";
 import { m as mNow } from "../i18n/messages.ts";
+import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
 import { unsentAttachmentsAtom, uploadAttachmentsForSend } from "./composerAttachments.ts";
@@ -59,7 +60,7 @@ import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.
  * apps/mobile's thread outbox, for new threads only: a new thread is saved here first and sent
  * once its environment is connected, its thread list live and this session may operate it, so a
  * task typed offline starts when the machine is back. apps/mobile keeps one file per message with
- * Expo's file system; the trial keeps one file beside its caches, as it does its preferences.
+ * Expo's file system; the trial keeps one documents file, which the OS never purges.
  */
 const OUTBOX_FILE = "thread-outbox.json";
 
@@ -249,7 +250,7 @@ function publishOutbox(chats: ReadonlyArray<QueuedNewChat>) {
 }
 
 async function writeOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
-  await t3Platform().writeCacheFile(OUTBOX_FILE, encodeFile({ chats }));
+  await t3Platform().writeDocumentFile(OUTBOX_FILE, encodeFile({ chats }));
   if (pendingDiskCleanup) {
     // Chats sent to several models at once share their attachment files.
     const retained = new Set(
@@ -646,50 +647,48 @@ function readPairings() {
  * resolves false and is retried by the next send, so the saved file is never overwritten unread.
  */
 export function startThreadOutbox(): Promise<boolean> {
-  started ??= t3Platform()
-    .readCacheFile(OUTBOX_FILE)
-    .then(
-      async (raw) => {
-        const saved = raw === undefined ? Option.none() : decodeFile(raw);
-        // One unreadable chat drops only itself.
-        const chats = Option.isSome(saved) ? saved.value.chats.filter(isQueuedNewChat) : [];
-        if (chats.length > 0) {
-          const pairings = await readPairings();
-          if (pairings === null) {
-            started = undefined;
-            return false;
-          }
-          const outbox = readOutbox();
-          const ids = new Set(outbox.map((chat) => chat.messageId));
-          const restored = [...outbox];
-          for (const chat of chats) {
-            if (pairings.get(chat.environmentId) !== (chat.pairingId ?? null)) {
-              (pendingDiskCleanup ??= []).push(...chat.attachments);
-            } else if (!ids.has(chat.messageId)) restored.push(chat);
-          }
-          if (pendingDiskCleanup) await writeOutbox(restored).catch(() => undefined);
-          if (restored.length > outbox.length) publishOutbox(restored);
+  started ??= readDocumentFileMovedFromCache(t3Platform(), OUTBOX_FILE).then(
+    async (raw) => {
+      const saved = raw === undefined ? Option.none() : decodeFile(raw);
+      // One unreadable chat drops only itself.
+      const chats = Option.isSome(saved) ? saved.value.chats.filter(isQueuedNewChat) : [];
+      if (chats.length > 0) {
+        const pairings = await readPairings();
+        if (pairings === null) {
+          started = undefined;
+          return false;
         }
-        appAtomRegistry.subscribe(
-          sendableChatsAtom,
-          (chats) => {
-            appAtomRegistry.set(unsentAttachmentsAtom, chats);
-            setBackgroundUse(
-              "messages",
-              chats.map(({ environmentId }) => environmentId),
-            );
-          },
-          { immediate: true },
-        );
-        appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
-        appAtomRegistry.subscribe(wakeablePendingChatsAtom, wakePendingChats, { immediate: true });
-        return true;
-      },
-      () => {
-        started = undefined;
-        return false;
-      },
-    );
+        const outbox = readOutbox();
+        const ids = new Set(outbox.map((chat) => chat.messageId));
+        const restored = [...outbox];
+        for (const chat of chats) {
+          if (pairings.get(chat.environmentId) !== (chat.pairingId ?? null)) {
+            (pendingDiskCleanup ??= []).push(...chat.attachments);
+          } else if (!ids.has(chat.messageId)) restored.push(chat);
+        }
+        if (pendingDiskCleanup) await writeOutbox(restored).catch(() => undefined);
+        if (restored.length > outbox.length) publishOutbox(restored);
+      }
+      appAtomRegistry.subscribe(
+        sendableChatsAtom,
+        (chats) => {
+          appAtomRegistry.set(unsentAttachmentsAtom, chats);
+          setBackgroundUse(
+            "messages",
+            chats.map(({ environmentId }) => environmentId),
+          );
+        },
+        { immediate: true },
+      );
+      appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
+      appAtomRegistry.subscribe(wakeablePendingChatsAtom, wakePendingChats, { immediate: true });
+      return true;
+    },
+    () => {
+      started = undefined;
+      return false;
+    },
+  );
   return started;
 }
 

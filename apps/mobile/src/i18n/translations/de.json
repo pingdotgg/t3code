@@ -7811,7 +7811,6 @@
   "aabe73827bb155fc": "In der Auswahl angezeigt",
   "f96e428a9455fea1": "Zurücksetzen",
   "414fa5c5df73621c": "Keine Anbieter konfiguriert.",
-  "09455633d6d8eb3a": "Akzentfarbe",
   "f817505ada9990ba": "Die folgenden Einstellungen gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
   "c2beebce85252a36": "Anzeigename",
   "612826ff2fa83b90": "Im Eingabefeld angezeigte Optionen",
@@ -8037,8 +8036,6 @@
   "e99d1c1b9af739ef": "Beim Hinzufügen wird der Agent auf jede ausgewählte Umgebung heruntergeladen. Das kann einige Minuten dauern.",
   "92dc35c84197a455": "Akzentfarbe",
   "96e93f6b3214eaaf": "Quelle",
-  "340fc68974240080": "Eigene Akzentfarbe als Hex-Wert",
-  "0c2070457f10893f": "Farbe entfernen",
   "d625821545e3ae43": "Native Sitzungen",
   "fc45acbd69f5f629": "Verwende die vorhandene CLI, um Pfad und Home-Ordner selbst festzulegen.",
   "69e76525c4ea77a0": ["Argument ", ["number"], " entfernen"],
@@ -8448,6 +8445,7 @@
   "ea392c91790a45b5": ["Aktualisiere S3 Code auf ", ["host"], " manuell; es kann sich nicht selbst aktualisieren."],
   "e9def18ad0e6bcfe": [["host"], " ist nicht mit einer kompatiblen T3-Code-Version zurückgekommen."],
   "f0666ad06a60dad7": "Dein DNS oder deine Firewall blockiert möglicherweise S3 Connect. Versuche ein anderes Netzwerk, etwa ein anderes WLAN oder mobile Daten.",
+  "7c255fd0f7d4cda8": "S3 Connect ist gerade möglicherweise langsam, oder dein Netzwerk blockiert es möglicherweise. Versuche es in ein paar Minuten erneut oder probiere ein anderes Netzwerk.",
   "8ebfc6aae617e565": "Das Relay hat keine aktive Verknüpfung für diese Umgebung. Falls sie bei S3 Connect abgemeldet wurde, verknüpfe sie auf diesem Rechner erneut.",
   "13fb120bc8f4a8b2": "Der T3-Connect-Tunnel der Umgebung wird noch eingerichtet.",
   "2951a42f0f31bd66": "Diese Umgebung ist nur zum Veröffentlichen von Agentenaktivität verknüpft und kann daher keine Verbindungen annehmen. Öffne auf diesem Computer Einstellungen > Freigabe & Zugriff und aktiviere S3 Connect.",
@@ -8774,5 +8772,6 @@
   "2ddaa623d3856038": "Wähle verfügbare Modelle und ein Git-Projekt aus.",
   "6fa638815c0e59ea": "Neue Sandbox pro Modell",
   "d15d4ce9981708e9": "Abbrechen",
-  "c1432981b7df3abf": ["Der Anbieter für ", ["model"], " ist nicht verfügbar."]
+  "c1432981b7df3abf": ["Der Anbieter für ", ["model"], " ist nicht verfügbar."],
+  "1d2712edba0b66f1": "Standard"
 }

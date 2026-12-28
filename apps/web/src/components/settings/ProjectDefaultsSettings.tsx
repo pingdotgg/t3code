@@ -233,6 +233,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
               instanceEntries={entries}
               modelOptionsByInstance={modelOptions}
               triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+              settingLabel={gt`Default model`}
               {...(mixedModel
                 ? {
                     triggerLabel: automaticModel
@@ -351,7 +352,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
               instanceEntries={entries}
               modelOptionsByInstance={fallbackModelOptions}
               triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-              triggerAriaLabel={gt`Fallback model`}
+              settingLabel={gt`Fallback model`}
               {...(mixedFallback
                 ? { triggerLabel: gt({ context: "values differ across targets" })`Mixed` }
                 : settings.fallbackModelSelection === null
@@ -443,7 +444,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
               instanceEntries={entries}
               modelOptionsByInstance={sideChatModelOptions}
               triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-              triggerAriaLabel={gt`Side chat model`}
+              settingLabel={gt`Side chat model`}
               {...(mixedSideChat
                 ? { triggerLabel: gt({ context: "values differ across targets" })`Mixed` }
                 : settings.sideChatModelSelection === null

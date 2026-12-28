@@ -134,6 +134,8 @@ function curatedCauseMessages(cause: unknown): {
   readonly known: string | undefined;
   readonly category: string | undefined;
   readonly code?: string;
+  readonly class?: OrchestrationV2ProviderFailureClass;
+  readonly resetAt?: string | undefined;
 } {
   const seen = new Set<unknown>();
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
@@ -167,6 +169,13 @@ function curatedCauseMessages(cause: unknown): {
             known: stringField(cause, "message"),
             category: categoryMessage(),
             code: ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+          };
+        case "ClaudeCodeLaunchQuotaError":
+          return {
+            known: stringField(cause, "message"),
+            category: categoryMessage(),
+            class: "usage_limit",
+            resetAt: stringField(cause, "resetAt"),
           };
         case "AcpModelSelectionError":
         case "ClaudeAppendSystemPromptFileError":
@@ -332,7 +341,7 @@ export function knownProviderFailureMessage(cause: unknown): string | undefined 
 
 function stringField(
   value: unknown,
-  key: "message" | "errorMessage" | "code" | "details",
+  key: "message" | "errorMessage" | "code" | "details" | "resetAt",
 ): string | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   try {
@@ -424,17 +433,18 @@ export function makeProviderFailure(input: {
   const rawCode = input.code ?? stringField(input.cause, "code") ?? curated.code ?? null;
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
+  // Callers name the stage that failed; a curated class names why it did.
+  const failureClass = curated.class ?? input.class ?? "unknown";
+  const resetAt = input.resetAt ?? curated.resetAt;
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));
 
   return {
-    class: input.class ?? "unknown",
+    class: failureClass,
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
     code,
     retryable: requestTooLarge ? false : (input.retryable ?? null),
-    ...(input.class === "usage_limit" &&
-    input.resetAt != null &&
-    Number.isFinite(Date.parse(input.resetAt))
-      ? { resetAt: DateTime.formatIso(DateTime.makeUnsafe(input.resetAt)) }
+    ...(failureClass === "usage_limit" && resetAt != null && Number.isFinite(Date.parse(resetAt))
+      ? { resetAt: DateTime.formatIso(DateTime.makeUnsafe(resetAt)) }
       : {}),
     ...(verificationUrl === undefined ? {} : { verificationUrl }),
   };

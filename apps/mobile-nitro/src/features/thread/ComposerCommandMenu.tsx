@@ -810,7 +810,18 @@ const menuRenderers: ListRenderers<MenuRows> = {
 
 /** A long result list, mounting only the rows near its viewport. */
 function VirtualizedRows(props: { readonly rows: ReadonlyArray<MenuRows["row"]> }) {
-  const [source] = useState(() => new ListDataSource<MenuRows>());
+  const [source] = useState(
+    () =>
+      new ListDataSource<MenuRows>({
+        // Rows are rebuilt on every render of the menu; unchanged ones keep their native cells.
+        isContentEqualByType: {
+          row: (left, right) =>
+            left.data.item === right.data.item &&
+            left.data.slashSkill === right.data.slashSkill &&
+            left.data.isFirst === right.data.isFirst,
+        },
+      }),
+  );
   // The native List owns its rows outside React; a layout effect fills it in the frame that mounts it.
   useLayoutEffect(() => {
     source.replaceData(props.rows.map((row) => ({ type: "row", key: row.item.id, data: row })));

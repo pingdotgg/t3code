@@ -7687,7 +7687,6 @@
   "aabe73827bb155fc": "Affiché dans le sélecteur",
   "f96e428a9455fea1": "Réinitialiser",
   "414fa5c5df73621c": "Aucun fournisseur configuré.",
-  "09455633d6d8eb3a": "Couleur d’accent",
   "f817505ada9990ba": "Les paramètres ci-dessous s’appliquent à tout l’environnement. Sélectionnez Tous les projets pour les modifier.",
   "c2beebce85252a36": "Nom affiché",
   "612826ff2fa83b90": "Options affichées dans la zone de saisie",
@@ -7913,8 +7912,6 @@
   "e99d1c1b9af739ef": "L’ajout télécharge l’agent sur chaque environnement choisi, ce qui peut prendre quelques minutes.",
   "92dc35c84197a455": "Couleur d’accent",
   "96e93f6b3214eaaf": "Source",
-  "340fc68974240080": "Couleur d’accent hexadécimale personnalisée",
-  "0c2070457f10893f": "Effacer la couleur",
   "d625821545e3ae43": "Sessions natives",
   "fc45acbd69f5f629": "Utilisez la CLI existante pour définir vous-même son chemin et son dossier.",
   "69e76525c4ea77a0": ["Supprimer l’argument ", ["number"]],
@@ -8324,6 +8321,7 @@
   "ea392c91790a45b5": ["Mettez à jour S3 Code sur ", ["host"], " manuellement ; il ne peut pas se mettre à jour seul."],
   "e9def18ad0e6bcfe": [["host"], " n’est pas revenu sur une version compatible de S3 Code."],
   "f0666ad06a60dad7": "Votre DNS ou votre pare-feu bloque peut-être S3 Connect. Essayez un autre réseau, comme un autre Wi-Fi ou les données mobiles.",
+  "7c255fd0f7d4cda8": "S3 Connect est peut-être lent en ce moment, ou votre réseau le bloque peut-être. Réessayez dans quelques minutes ou essayez un autre réseau.",
   "8ebfc6aae617e565": "Le relais n’a aucune association active pour cet environnement. S’il a été désinscrit de S3 Connect, associez-le à nouveau sur cette machine.",
   "13fb120bc8f4a8b2": "Le tunnel S3 Connect de l’environnement est encore en cours de configuration.",
   "2951a42f0f31bd66": "Cet environnement est associé uniquement pour publier l’activité des agents ; il ne peut donc pas accepter de connexions. Sur cet ordinateur, ouvrez Paramètres > Partage et accès et activez S3 Connect.",
@@ -8634,5 +8632,6 @@
   "2ddaa623d3856038": "Choisissez des modèles disponibles et un projet Git.",
   "6fa638815c0e59ea": "Un nouveau bac à sable par modèle",
   "d15d4ce9981708e9": "Annuler",
-  "c1432981b7df3abf": ["Le fournisseur de ", ["model"], " est indisponible."]
+  "c1432981b7df3abf": ["Le fournisseur de ", ["model"], " est indisponible."],
+  "1d2712edba0b66f1": "Par défaut"
 }

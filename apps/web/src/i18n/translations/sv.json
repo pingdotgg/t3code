@@ -9916,7 +9916,6 @@
   "6dc60d2bf74253b3": "Visa alla navigeringsposter",
   "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
   "e164e8883d084536": "Välj länkarna i sidofältet. Inställningar visas alltid. Sparas på den här enheten.",
-  "7d79f3ae32610465": [{ "i": 1, "v": "v" }, " av ", { "i": 2, "v": "v" }, " på"],
   "f9f538bd9cc68303": "Välj vad sidofältets trådkort visar och var.",
   "333f3ccf5decfe2b": "Återställ sidofältets trådrader till standard",
   "5493cf82a84deb83": [["item"], " borttagen."],
@@ -10277,8 +10276,6 @@
   "d2ec244eb75fd586": "Webbläsarartefakter",
   "a799e6d770a336e4": [["size"], " frigjort"],
   "13e7faef464f6529": [["omitted", "plural", { "one": [["environment"], ": ", ["count"], " resultat till."], "other": [["environment"], ": ", ["count"], " resultat till."] }]],
-  "6281b40ab653c771": [["removed"], " borttagna, ", ["kept"], " behållna, ", ["failed"], " misslyckades"],
-  "4892f236ea587340": [["removed"], " borttagna, ", ["kept"], " behållna"],
   "a34c210fdd0ac8e8": [["count", "plural", { "one": ["Senast körd ", ["when"], ". ", ["bytes"], " återvunnet. ", ["count"], " objekt kunde inte tas bort."], "other": ["Senast körd ", ["when"], ". ", ["bytes"], " återvunnet. ", ["count"], " objekt kunde inte tas bort."] }]],
   "25e962f28e8be4fb": ["Senast körd ", ["when"], ". ", ["bytes"], " återvunnet."],
   "04c843c8b869cb4d": "Kunde inte läsa in den senaste körningen.",
@@ -12643,6 +12640,7 @@
   "ea392c91790a45b5": ["Uppdatera S3 Code på ", ["host"], " manuellt; det kan inte uppdatera sig självt."],
   "e9def18ad0e6bcfe": [["host"], " kom inte tillbaka med en kompatibel version av S3 Code."],
   "f0666ad06a60dad7": "Din DNS eller brandvägg kanske blockerar S3 Connect. Prova ett annat nätverk, till exempel ett annat wifi eller mobildata.",
+  "7c255fd0f7d4cda8": "S3 Connect kan vara långsamt just nu, eller så kanske ditt nätverk blockerar det. Försök igen om några minuter eller prova ett annat nätverk.",
   "8ebfc6aae617e565": "Reläet har ingen aktiv länk för den här miljön. Om den avregistrerades från S3 Connect, länka den igen på den datorn.",
   "13fb120bc8f4a8b2": "Miljöns S3 Connect-tunnel håller fortfarande på att konfigureras.",
   "2951a42f0f31bd66": "Den här miljön är bara länkad för att publicera agentaktivitet, så den kan inte ta emot anslutningar. Öppna Inställningar > Delning och åtkomst på den datorn och aktivera S3 Connect.",
@@ -13457,5 +13455,8 @@
   "1efc27b64e766b80": "Skift-klick",
   "7a2493dfdff37ce4": "Välj flera",
   "6fa638815c0e59ea": "Ny sandlåda per modell",
-  "6ca48c4f3f6c2a83": "Kunde inte öppna sandlådan."
+  "6ca48c4f3f6c2a83": "Kunde inte öppna sandlådan.",
+  "951641cc8515a07a": [["enabled"], " av ", ["total"], " på"],
+  "99c7db649ad351d3": [["removed", "plural", { "one": [["removed"], " borttagen"], "other": [["removed"], " borttagna"] }], ", ", ["kept", "plural", { "one": [["kept"], " behållen"], "other": [["kept"], " behållna"] }], ", ", ["failed"], " misslyckades"],
+  "4005eb60365acc88": [["removed", "plural", { "one": [["removed"], " borttagen"], "other": [["removed"], " borttagna"] }], ", ", ["kept", "plural", { "one": [["kept"], " behållen"], "other": [["kept"], " behållna"] }]]
 }

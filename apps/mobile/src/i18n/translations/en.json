@@ -7200,7 +7200,6 @@
   "aabe73827bb155fc": "Shown in picker",
   "f96e428a9455fea1": "Reset",
   "414fa5c5df73621c": "No providers configured.",
-  "09455633d6d8eb3a": "Accent color",
   "f817505ada9990ba": "The settings below apply to the whole environment. Select All projects to change them.",
   "c2beebce85252a36": "Display name",
   "612826ff2fa83b90": "Options shown in the composer",
@@ -7426,8 +7425,6 @@
   "e99d1c1b9af739ef": "Adding it downloads the agent onto each environment you chose, which can take a few minutes.",
   "92dc35c84197a455": "Accent color",
   "96e93f6b3214eaaf": "Source",
-  "340fc68974240080": "Custom hex accent color",
-  "0c2070457f10893f": "Clear color",
   "d625821545e3ae43": "Native sessions",
   "fc45acbd69f5f629": "Use the existing CLI to set its path and home folder yourself.",
   "69e76525c4ea77a0": ["Remove argument ", ["number"]],
@@ -7831,6 +7828,7 @@
   "ea392c91790a45b5": ["Update S3 Code on ", ["host"], " manually; it cannot update itself."],
   "e9def18ad0e6bcfe": [["host"], " did not come back on a compatible S3 Code version."],
   "f0666ad06a60dad7": "Your DNS or firewall may be blocking S3 Connect. Try another network, such as a different Wi-Fi or mobile data.",
+  "7c255fd0f7d4cda8": "S3 Connect may be slow right now, or your network may be blocking it. Try again in a few minutes, or try another network.",
   "8ebfc6aae617e565": "Relay has no active link for this environment. If it was deregistered from S3 Connect, link it again on that machine.",
   "13fb120bc8f4a8b2": "The environment's S3 Connect tunnel is still being set up.",
   "2951a42f0f31bd66": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn S3 Connect on.",
@@ -8122,5 +8120,6 @@
   "2ddaa623d3856038": "Choose available models and a Git project.",
   "6fa638815c0e59ea": "Fresh sandbox per model",
   "d15d4ce9981708e9": "Cancel",
-  "c1432981b7df3abf": ["Provider for ", ["model"], " is unavailable."]
+  "c1432981b7df3abf": ["Provider for ", ["model"], " is unavailable."],
+  "1d2712edba0b66f1": "Default"
 }
