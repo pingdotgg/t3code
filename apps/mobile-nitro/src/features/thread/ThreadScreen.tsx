@@ -778,6 +778,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const showBackgroundWork = useCallback(() => setAccessory("background"), []);
   const hideAccessory = useCallback(() => setAccessory(null), []);
   const activityMenuItems = [
+    ...(hasSubagents && inspectorPreview === undefined
+      ? [
+          {
+            id: "thread-agents",
+            title: m(msg("Agents")),
+            icon: "person.2",
+            onPress: openAgents,
+          },
+        ]
+      : []),
     ...(canShowSideChats
       ? [
           {
@@ -804,7 +814,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
-    ...activityMenuItems,
     ...(hasDevin && editorCwd !== null
       ? [
           {
@@ -814,16 +823,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             ...(environmentLabel === undefined ? {} : { subtitle: environmentLabel }),
             disabled: !canOperate,
             onPress: () => void openInDevin(),
-          },
-        ]
-      : []),
-    ...(hasSubagents
-      ? [
-          {
-            id: "thread-agents",
-            title: m(msg("Agents")),
-            icon: "person.2",
-            onPress: openAgents,
           },
         ]
       : []),
@@ -1201,6 +1200,32 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       ? [{ id: "inspector", title: m(msg("Toggle inspector")), systemImage: "sidebar.right" }]
       : []),
   ];
+  const openFiles = () => {
+    if (canUseInspector) toggleInspectorMode("files");
+    else navigation.push("ThreadFiles", { environmentId, threadId });
+  };
+  const barButtonCount =
+    headerActions.length +
+    1 +
+    Number(terminalMenuItems.length > 0) +
+    Number(activityMenuItems.length > 0);
+  // Like apps/mobile's AppBar: a fourth button leaves an iPhone's title one letter wide.
+  const foldFiles =
+    Platform.OS === "ios" &&
+    !posture.startsWith("duo") &&
+    contentSides.contentWidth < 600 &&
+    activityMenuItems.length > 0 &&
+    barButtonCount > 3 &&
+    headerActions.some((action) => action.id === "files");
+  const barActions = foldFiles
+    ? headerActions.filter((action) => action.id !== "files")
+    : headerActions;
+  const moreMenuItems = foldFiles
+    ? [
+        { id: "thread-files", title: m(msg("Files")), icon: "folder", onPress: openFiles },
+        ...activityMenuItems,
+      ]
+    : activityMenuItems;
 
   // Held while equal, so a tool call's start and finish renders the timeline pane alone.
   const selectActivity = useMemo(
@@ -1256,7 +1281,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           title,
           subtitle,
           contentSides.contentWidth,
-          headerActions.length + 1 + Number(terminalMenuItems.length > 0),
+          barButtonCount - Number(foldFiles),
         )
       : { title, subtitle };
 
@@ -1385,8 +1410,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             subtitle: header.subtitle,
             ...(titleMenu ? { menu: titleMenu } : {}),
           }}
+          {...(moreMenuItems.length === 0
+            ? {}
+            : { menu: { title: m(msg("More actions")), items: moreMenuItems } })}
           {...(inspectorPreview !== undefined
-            ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }
+            ? {}
             : {
                 menus: [
                   {
@@ -1407,11 +1435,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       ]),
                 ],
               })}
-          {...(headerActions.length === 0
+          {...(barActions.length === 0
             ? {}
             : {
                 actions: {
-                  items: headerActions,
+                  items: barActions,
                   onSelect: (id) => {
                     if (id === "back-to-agents") {
                       inspectorPreview?.onBackToAgents?.();
@@ -1432,8 +1460,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     } else if (id === "inspector") {
                       toggleInspectorMode(activeInspectorMode);
                     } else if (id === "files") {
-                      if (canUseInspector) toggleInspectorMode("files");
-                      else navigation.push("ThreadFiles", { environmentId, threadId });
+                      openFiles();
                     }
                   },
                 },
