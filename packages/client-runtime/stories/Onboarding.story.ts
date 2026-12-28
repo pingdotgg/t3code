@@ -177,6 +177,49 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
     },
   );
 
+  it.effect("tries T3 Connect when SSH preparation used the entire setup budget", () => {
+    const host = Story.Host.define("env-ssh-fallback", {
+      label: "Devbox",
+      httpBaseUrl: "https://devbox.example.test",
+      dpopEnabled: true,
+      acceptedBearerTokens: ["ssh-token"],
+    });
+
+    const expectFallback = () => [
+      Story.advance("30 seconds"),
+      Connection.expectState(host, { failure: { reason: "timeout" } }),
+      // Keep SSH stalled for the retry too.
+      Onboarding.configureSsh(host, { prepare: { firstAttemptDelay: "4 minutes" } }),
+      Connection.stepUntil(host, { step: "1 second", maxSteps: 15, connected: true }),
+      Connection.expectState(host, {
+        phase: "connected",
+        prepared: { targetTag: "RelayConnectionTarget" },
+      }),
+    ];
+
+    return Story.make({
+      name: "ssh-prepare-timeout-fallback",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [host],
+    })(
+      Story.Relay.linkHost(host),
+      Story.Client.registerRelay(host),
+      Story.Client.awaitConnected(host),
+      Onboarding.configureSsh(host, {
+        provision: { label: "Devbox", bearerToken: "ssh-token" },
+        prepare: { firstAttemptDelay: "4 minutes" },
+      }),
+      Onboarding.registerSsh({ expectedEnvironmentId: host.environmentId }),
+      Connection.expectEntry(host, { targetTag: "SshConnectionTarget", alternateRouteCount: 1 }),
+      Story.Client.awaitPhase(host, "connecting"),
+      ...expectFallback(),
+      // Even a relay cooling down from a brief drop must get another turn.
+      Story.Host.dropSockets(host),
+      Connection.stepUntil(host, { step: "1 second", maxSteps: 5, phase: "connecting" }),
+      ...expectFallback(),
+    );
+  });
+
   it.effect(
     "rolls back mismatched SSH provision and connects after 4-minute slow prepare rotating bearer token",
     () => {
