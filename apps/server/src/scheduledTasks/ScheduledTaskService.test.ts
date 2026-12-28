@@ -1196,6 +1196,131 @@ it.effect("a one-time task is removed once its turn completes", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect.each([
+  { name: "keeps its scheduled run after an early Run now", early: true },
+  { name: "is still followed to its continuation after an edit", early: false },
+])("a one-time task that hit a usage limit $name", ({ early }) =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:test");
+    const threadId = ThreadId.make("thread:once-limit");
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* seedThread(threadId, projectId);
+      const input = {
+        id: ScheduledTaskId.make("task:once-limit"),
+        title: "Release notes",
+        prompt: "Draft the release notes",
+        enabled: true,
+        schedule: { type: "once", runAt: "2026-11-01T07:10:00.000Z" },
+        projectId,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      } as const;
+      yield* service.upsert(input);
+      const awaitStatus = (status: "succeeded" | "failed", runCount: number) =>
+        service.subscribeList().pipe(
+          Stream.filter(
+            ({ tasks }) => tasks[0]?.lastRunStatus === status && tasks[0].runCount === runCount,
+          ),
+          Stream.runHead,
+        );
+      if (early) yield* service.runNow({ id: input.id });
+      else {
+        const sent = yield* Effect.forkChild(awaitStatus("succeeded", 1));
+        yield* TestClock.adjust("11 minutes");
+        yield* Fiber.join(sent);
+      }
+      const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+      const run = runs[0]!;
+      const failedAt = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("seed:once-limit:error"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: failedAt,
+            payload: {
+              id: TurnItemId.make("turn-item:once-limit:error"),
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId!,
+              providerThreadId: run.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 99,
+              status: "failed",
+              title: null,
+              startedAt: failedAt,
+              completedAt: failedAt,
+              updatedAt: failedAt,
+              type: "error",
+              failure: {
+                class: "usage_limit",
+                message: "Weekly usage limit reached",
+                code: null,
+                retryable: true,
+              },
+            },
+          },
+          {
+            id: EventId.make("seed:once-limit:failed"),
+            type: "run.updated",
+            threadId,
+            occurredAt: failedAt,
+            payload: { ...run, status: "failed", completedAt: failedAt },
+          },
+        ],
+      });
+      yield* awaitStatus("failed", 1);
+
+      if (early) {
+        const sent = yield* Effect.forkChild(awaitStatus("succeeded", 2));
+        yield* TestClock.adjust("11 minutes");
+        yield* Fiber.join(sent);
+        const { messages } = yield* threads.getThreadRecords(threadId, ["messages"]);
+        assert.lengthOf(
+          messages.filter((message) => message.scheduledTaskId === input.id),
+          2,
+        );
+        return;
+      }
+      yield* service.upsert({ ...input, title: "Renamed" });
+      const [kept] = yield* sql<{ pending: string | null }>`
+        SELECT pending_outcome_message_id AS pending FROM scheduled_tasks`;
+      assert.isNotNull(kept?.pending);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("seed:once-limit:continuation"),
+            type: "run.created",
+            threadId,
+            occurredAt: failedAt,
+            payload: makeRun(threadId, RunId.make("run:continuation"), failedAt, {
+              ordinal: run.ordinal + 1,
+              status: "completed",
+              userMessageId: MessageId.make("message:continuation"),
+              usageLimitContinuationOfRunId: run.id,
+            }),
+          },
+        ],
+      });
+      yield* service.subscribeList().pipe(
+        Stream.filter(({ tasks }) => tasks.length === 0),
+        Stream.runHead,
+      );
+    }).pipe(Effect.provide(makeScheduledTaskServiceLayer({ sql })));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a one-time run whose worktree fetch cannot reach the remote is tried again", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));

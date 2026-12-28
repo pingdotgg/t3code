@@ -672,6 +672,16 @@ export const layer = Layer.effect(
       Effect.asVoid,
     );
 
+    // A failed one-time task keeps its outcome for two reasons: its worktree is tried again, or
+    // its run waits for a usage limit. Only the first moves the next run past `runAt`.
+    const waitsForPreparationRetry = sql`(
+      scheduled_tasks.last_run_status = 'failed'
+      AND json_extract(scheduled_tasks.schedule_json, '$.type') = 'once'
+      AND scheduled_tasks.next_run_at IS NOT NULL
+      AND julianday(scheduled_tasks.next_run_at)
+        > julianday(json_extract(scheduled_tasks.schedule_json, '$.runAt'))
+    )`;
+
     const selectAllRows = () =>
       sql<ScheduledTaskRow>`
       SELECT
@@ -927,13 +937,11 @@ export const layer = Layer.effect(
           END,
           -- An edited task runs as saved instead of retrying the worktree of its failed run.
           pending_outcome_thread_id = CASE
-            WHEN scheduled_tasks.last_run_status = 'failed'
-              AND json_extract(scheduled_tasks.schedule_json, '$.type') = 'once' THEN NULL
+            WHEN ${waitsForPreparationRetry} THEN NULL
             ELSE scheduled_tasks.pending_outcome_thread_id
           END,
           pending_outcome_message_id = CASE
-            WHEN scheduled_tasks.last_run_status = 'failed'
-              AND json_extract(scheduled_tasks.schedule_json, '$.type') = 'once' THEN NULL
+            WHEN ${waitsForPreparationRetry} THEN NULL
             ELSE scheduled_tasks.pending_outcome_message_id
           END,
           -- Only rotate changes a live token, so a save racing a rotation
@@ -1263,8 +1271,10 @@ export const layer = Layer.effect(
       // Each wait is bounded, so a message can wait in the queue or a turn for any length of
       // time. A newer run of the task replaces this watch, and a deleted task ends it.
       while (true) {
-        const [stillThisRun] = yield* sql`
-          SELECT 1 AS present FROM scheduled_tasks
+        const [stillThisRun] = yield* sql<{ once_run_at: string | null }>`
+          SELECT CASE json_extract(schedule_json, '$.type')
+            WHEN 'once' THEN json_extract(schedule_json, '$.runAt') END AS once_run_at
+          FROM scheduled_tasks
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
             AND pending_outcome_message_id = ${messageId}
         `;
@@ -1405,10 +1415,9 @@ export const layer = Layer.effect(
           (run.status === "completed"
             ? "The turn ended without reading this prompt."
             : UNSUCCESSFUL_RUN_ERRORS[run.status]);
-        const task = isUnreachableRemoteFailure(failure) ? yield* findTask(taskId) : null;
         const retryAt =
-          task?.schedule.type === "once"
-            ? preparationRetryAt(task.schedule.runAt, yield* Clock.currentTimeMillis)
+          stillThisRun.once_run_at !== null && isUnreachableRemoteFailure(failure)
+            ? preparationRetryAt(stillThisRun.once_run_at, yield* Clock.currentTimeMillis)
             : null;
         // Clears Queued in the same write, so no read sees the run as succeeded meanwhile.
         const updated = yield* sql<{ next_run_at: string | null }>`
@@ -1615,11 +1624,15 @@ export const layer = Layer.effect(
           return { task, threadId: null, dispatchFailed: false };
         }
         const { task: active, pendingMessageId, pendingThreadId } = found;
-        // Only a one-time task waiting to retry its worktree keeps the outcome of a failed run.
+        const parsedNextRunAt =
+          active.nextRunAt === null ? Option.none() : DateTime.make(active.nextRunAt);
+        // Matches waitsForPreparationRetry: the slot at runAt itself always sends the prompt.
         const failedPreparation =
           trigger === "scheduled" &&
           active.schedule.type === "once" &&
           active.lastRunStatus === "failed" &&
+          Option.isSome(parsedNextRunAt) &&
+          DateTime.toEpochMillis(parsedNextRunAt.value) > Date.parse(active.schedule.runAt) &&
           pendingThreadId !== null &&
           pendingMessageId !== null
             ? { threadId: pendingThreadId, messageId: pendingMessageId }
@@ -1635,8 +1648,6 @@ export const layer = Layer.effect(
             threadId: null,
             dispatchFailed: false,
           };
-        const parsedNextRunAt =
-          active.nextRunAt === null ? Option.none() : DateTime.make(active.nextRunAt);
         if (
           trigger === "scheduled" &&
           (!active.enabled ||
@@ -1720,8 +1731,11 @@ export const layer = Layer.effect(
           }
         }
         // Run now and webhook deliveries are explicit requests, so only timed runs check first.
-        if (trigger === "scheduled" && active.gateScript !== undefined) {
-          const gate = yield* checkGate(active, active.gateScript);
+        // A retry belongs to a run that was already let through.
+        const gateScript =
+          trigger === "scheduled" && failedPreparation === null ? active.gateScript : undefined;
+        if (gateScript !== undefined) {
+          const gate = yield* checkGate(active, gateScript);
           if (gate !== "passed") {
             yield* rescheduleMissedRun(
               active,
@@ -1735,7 +1749,7 @@ export const layer = Layer.effect(
         }
         // A pause or edit while the checks above awaited wins; the next poll reads the saved task.
         if (
-          (checksQueuedRun || (trigger === "scheduled" && active.gateScript !== undefined)) &&
+          (checksQueuedRun || gateScript !== undefined) &&
           (yield* findTask(active.id))?.updatedAt !== active.updatedAt
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
@@ -2346,8 +2360,7 @@ export const layer = Layer.effect(
       FROM scheduled_tasks
       WHERE pending_outcome_message_id IS NOT NULL AND last_run_at IS NOT NULL
         -- A one-time task waiting to retry its worktree is followed again once it does.
-        AND NOT (last_run_status = 'failed' AND next_run_at IS NOT NULL
-          AND json_extract(schedule_json, '$.type') = 'once')
+        AND NOT ${waitsForPreparationRetry}
     `.pipe(
       Effect.flatMap((rows) =>
         Effect.forEach(
