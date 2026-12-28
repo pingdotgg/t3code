@@ -108,6 +108,8 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     configuration.cornerStyle = .capsule
     configuration.baseForegroundColor = .label
     configuration.image = tabIcon(UIImage(systemName: "square.and.pencil"))
+    // square.and.pencil sits about 1 pt below the center of its image; the tab symbols do not.
+    configuration.contentInsets.bottom += 2
     composeButton.configuration = configuration
   }
 
