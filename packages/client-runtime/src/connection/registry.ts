@@ -493,16 +493,16 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const run: EnvironmentRegistry["Service"]["run"] = Effect.fn("EnvironmentRegistry.run")(
-    function* <A, E, R>(environmentId: EnvironmentId, effect: Effect.Effect<A, E, R>) {
-      const supervisor = yield* acquireSupervisor(environmentId);
-      return yield* Effect.provideService(
-        effect,
-        EnvironmentSupervisor.EnvironmentSupervisor,
-        supervisor,
-      );
-    },
-  );
+  const run: EnvironmentRegistry["Service"]["run"] = Effect.fn("EnvironmentRegistry.run", {
+    attributes: routineSpan,
+  })(function* <A, E, R>(environmentId: EnvironmentId, effect: Effect.Effect<A, E, R>) {
+    const supervisor = yield* acquireSupervisor(environmentId);
+    return yield* Effect.provideService(
+      effect,
+      EnvironmentSupervisor.EnvironmentSupervisor,
+      supervisor,
+    );
+  });
 
   const runStream: EnvironmentRegistry["Service"]["runStream"] = <A, E, R>(
     environmentId: EnvironmentId,
@@ -1376,7 +1376,9 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const state = Effect.fn("EnvironmentRegistry.state")(function* (environmentId: EnvironmentId) {
+  const state = Effect.fn("EnvironmentRegistry.state", { attributes: routineSpan })(function* (
+    environmentId: EnvironmentId,
+  ) {
     const supervisor = yield* acquireSupervisor(environmentId);
     return yield* SubscriptionRef.get(supervisor.state);
   });

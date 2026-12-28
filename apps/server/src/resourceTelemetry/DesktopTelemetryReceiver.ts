@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts/resourceTelemetry";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { routineSpan } from "@t3tools/shared/observability";
 import { applyShellEnvironment } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -350,6 +351,7 @@ function normalizeReceiverError(error: unknown): DesktopTelemetryReceiverError {
 
 export const writeAllToFileDescriptor = Effect.fn(
   "resourceTelemetry.desktopTelemetryReceiver.writeAllToFileDescriptor",
+  { attributes: routineSpan },
 )(function* (fd: number, payload: Buffer) {
   let offset = 0;
   while (offset < payload.byteLength) {

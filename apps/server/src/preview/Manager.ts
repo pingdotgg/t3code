@@ -14,6 +14,7 @@ import {
   PreviewSessionLookupError,
   PreviewControlRequiredError,
 } from "@t3tools/contracts/preview";
+import { routineSpan } from "@t3tools/shared/observability";
 import {
   isPreviewUrlNormalizationError,
   newPreviewTabId,
@@ -156,7 +157,11 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       }
       return mutator(session).pipe(
         Effect.flatMap(
-          Effect.fn("PreviewManager.commitMutation")(function* ({ next, emit, result }) {
+          Effect.fn("PreviewManager.commitMutation", { attributes: routineSpan })(function* ({
+            next,
+            emit,
+            result,
+          }) {
             const revision = emit ? state.revision + 1 : state.revision;
             if (emit) {
               yield* PubSub.publish(eventsPubSub, {
@@ -223,52 +228,55 @@ export const make = Effect.gen(function* PreviewManagerMake() {
 
   const reportStatus: PreviewManager["Service"]["reportStatus"] = Effect.fn(
     "PreviewManager.reportStatus",
+    { attributes: routineSpan },
   )(function* (input) {
     yield* mutateExistingSession(
       input.threadId,
       input.tabId,
-      Effect.fn("PreviewManager.reportSessionStatus")(function* (session) {
-        if (session.runtime === "server" && !input.serverControlled)
-          return yield* new PreviewControlRequiredError({ tabId: input.tabId });
-        const updatedAt = yield* currentIsoTimestamp;
-        const snapshot: PreviewSessionSnapshot = {
-          ...session,
-          navStatus: input.navStatus,
-          canGoBack: input.canGoBack,
-          canGoForward: input.canGoForward,
-          viewport: session.viewport ?? FILL_PREVIEW_VIEWPORT,
-          updatedAt,
-        };
-        const emit: PreviewEventDraft =
-          input.navStatus._tag === "LoadFailed"
-            ? {
-                type: "failed",
-                threadId: session.threadId,
-                tabId: session.tabId,
-                createdAt: snapshot.updatedAt,
-                url: input.navStatus.url,
-                title: input.navStatus.title,
-                code: input.navStatus.code,
-                description: input.navStatus.description,
-                ...(input.navStatus.download === undefined
-                  ? {}
-                  : { download: input.navStatus.download }),
-                canGoBack: input.canGoBack,
-                canGoForward: input.canGoForward,
-              }
-            : {
-                type: "navigated",
-                threadId: session.threadId,
-                tabId: session.tabId,
-                createdAt: snapshot.updatedAt,
-                snapshot,
-              };
-        return {
-          next: snapshot,
-          emit,
-          result: undefined as void,
-        };
-      }),
+      Effect.fn("PreviewManager.reportSessionStatus", { attributes: routineSpan })(
+        function* (session) {
+          if (session.runtime === "server" && !input.serverControlled)
+            return yield* new PreviewControlRequiredError({ tabId: input.tabId });
+          const updatedAt = yield* currentIsoTimestamp;
+          const snapshot: PreviewSessionSnapshot = {
+            ...session,
+            navStatus: input.navStatus,
+            canGoBack: input.canGoBack,
+            canGoForward: input.canGoForward,
+            viewport: session.viewport ?? FILL_PREVIEW_VIEWPORT,
+            updatedAt,
+          };
+          const emit: PreviewEventDraft =
+            input.navStatus._tag === "LoadFailed"
+              ? {
+                  type: "failed",
+                  threadId: session.threadId,
+                  tabId: session.tabId,
+                  createdAt: snapshot.updatedAt,
+                  url: input.navStatus.url,
+                  title: input.navStatus.title,
+                  code: input.navStatus.code,
+                  description: input.navStatus.description,
+                  ...(input.navStatus.download === undefined
+                    ? {}
+                    : { download: input.navStatus.download }),
+                  canGoBack: input.canGoBack,
+                  canGoForward: input.canGoForward,
+                }
+              : {
+                  type: "navigated",
+                  threadId: session.threadId,
+                  tabId: session.tabId,
+                  createdAt: snapshot.updatedAt,
+                  snapshot,
+                };
+          return {
+            next: snapshot,
+            emit,
+            result: undefined as void,
+          };
+        },
+      ),
     );
   });
 
