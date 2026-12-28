@@ -158,6 +158,16 @@ type HookInput = {
   readonly persistentDraft?: VoiceInputPersistentDraft | undefined;
 };
 
+function requireAudioAttachment(input: HookInput | null) {
+  if (!input?.attachAudio || input.disabled) {
+    throw new VoiceTranscriptionError({
+      code: "unavailable",
+      ...translatableMessage(msg("This draft is no longer available.")),
+    });
+  }
+  return input.attachAudio;
+}
+
 /**
  * Dictation audio leaves this device only for the environment the person chose, and the
  * recording is abandoned the moment that choice changes or its connection drops. Apple Speech
@@ -443,16 +453,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
               const response = await fetch(uri, { signal });
               const samples = new Float32Array(await response.arrayBuffer());
               signal.throwIfAborted();
-              const current = latestRef.current.input;
-              if (!live() || current.disabled || !current.attachAudio) {
-                throw new VoiceTranscriptionError({
-                  code: "unavailable",
-                  ...translatableMessage(msg("This draft is no longer available.")),
-                });
-              }
               const wav = encodeSpeechWav(samples);
               try {
-                await current.attachAudio(wav, addition);
+                const attachAudio = requireAudioAttachment(live() ? latestRef.current.input : null);
+                await attachAudio(wav, addition);
               } catch (error) {
                 if (!signal.aborted) {
                   const file = new File([wav], `recording-${Date.now()}.wav`, {

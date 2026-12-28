@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
-import { hideVoicePill, showVoicePill } from "../../ui/uikit.ts";
+import { hideVoicePill, showToast, showVoicePill } from "../../ui/uikit.ts";
 import { formatVoiceElapsed, resolveVoiceComposerPresentation } from "./voiceInputPresentation.ts";
 import { useGlobalVoiceInput } from "./voiceSession.ts";
 
@@ -18,6 +18,7 @@ export function GlobalVoiceInputControl() {
   const shownRef = useRef(false);
   const presentation = resolveVoiceComposerPresentation(voice.state, m);
   const visible =
+    !voice.state.waitingForExport &&
     presentation.statusLabel !== null &&
     !(voice.ownerKey !== null && voice.focusedOwners.has(voice.ownerKey));
 
@@ -34,6 +35,18 @@ export function GlobalVoiceInputControl() {
 
   // The hook returns a new object on every level update; the session behind it never changes.
   const { session } = voice;
+
+  useEffect(() => {
+    if (!voice.state.waitingForExport) return;
+    return showToast({
+      message: m(msg("Finishing previous audio export…")),
+      actionTitle: m(msg("Cancel")),
+      onAction: () => {
+        if (session.getSnapshot().state.waitingForExport) session.cancel();
+      },
+      onDismiss: () => {},
+    });
+  }, [m, session, voice.state.waitingForExport]);
 
   useEffect(() => {
     if (!visible) {

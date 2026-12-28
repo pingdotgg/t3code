@@ -141,7 +141,7 @@ describe("environment voice input", () => {
     });
   });
 
-  it("aborts a pending recording export when cancelled", async () => {
+  it("aborts an export on cancel and signals why a restart is waiting", async () => {
     const preparing = deferred<AbortSignal>();
     const ready = deferred<void>();
     const { controller, deleted } = createHarness({
@@ -159,10 +159,25 @@ describe("environment voice input", () => {
     expect(signal.aborted).toBe(false);
     controller.cancel();
     expect(signal.aborted).toBe(true);
+    expect(controller.currentState.phase).toBe("idle");
+    const cancelled = controller.start();
+    expect(controller.currentState.waitingForExport).toBe(true);
+    controller.cancel();
+    const next = createHarness();
+    const restarting = next.controller.start();
+    expect(next.controller.currentState).toMatchObject({
+      phase: "preparing",
+      waitingForExport: true,
+    });
+    expect(next.recorder.record).not.toHaveBeenCalled();
+    expect(deleted).toEqual([]);
     ready.resolve();
-    await stopped;
+    await Promise.all([stopped, cancelled, restarting]);
     expect(controller.currentState.phase).toBe("idle");
     expect(deleted).toEqual(["file:///voice.m4a"]);
+    expect(next.controller.currentState.waitingForExport).toBeUndefined();
+    expect(next.controller.currentState.phase).toBe("recording");
+    await next.controller.stop();
   });
 
   it("commits raw audio in the background while the microphone is still releasing", async () => {
@@ -184,6 +199,7 @@ describe("environment voice input", () => {
     const next = createHarness();
     const restarting = next.controller.start();
     expect(next.controller.currentState.phase).toBe("preparing");
+    expect(next.controller.currentState.waitingForExport).toBeUndefined();
     releasing.resolve();
     await stopped;
     expect(deleted).toEqual(["file:///voice.m4a"]);

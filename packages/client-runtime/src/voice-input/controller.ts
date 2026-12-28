@@ -63,6 +63,7 @@ export type VoiceInputErrorCode =
 
 export type VoiceInputState = {
   readonly phase: VoiceInputPhase;
+  readonly waitingForExport?: boolean;
   readonly error: string | null;
   readonly i18nMessage?: MarkedText;
   readonly errorAction: "retry" | "settings" | null;
@@ -301,6 +302,7 @@ export function resolveTranscriptCommit(
 
 type VoiceInputSession = {
   abandoned: boolean;
+  exporting?: boolean;
   readonly released: Promise<void>;
   readonly release: () => void;
 };
@@ -426,7 +428,12 @@ export class VoiceInputController {
     }
     let sessionToken: VoiceInputSession | null = null;
     const operationToken = ++this.operationToken;
-    this.setState({ phase: "preparing", error: null, errorAction: null });
+    const preparing = { phase: "preparing", error: null, errorAction: null } as const;
+    this.setState(
+      activeSession?.abandoned && activeSession.exporting
+        ? { ...preparing, waitingForExport: true }
+        : preparing,
+    );
 
     try {
       for (
@@ -435,6 +442,10 @@ export class VoiceInputController {
         previousSession = activeSession
       ) {
         await previousSession.released;
+        if (!this.isCurrent(operationToken)) return;
+      }
+      if (this.state.waitingForExport) {
+        this.setState(preparing);
         if (!this.isCurrent(operationToken)) return;
       }
       sessionToken = acquireSession();
@@ -688,10 +699,18 @@ export class VoiceInputController {
             signal,
           });
         } catch (error) {
-          if (this.isCurrent(operationToken) && !signal.aborted) {
+          const session = this.sessionToken;
+          if (
+            session &&
+            this.dependencies.exportRejectedRecording &&
+            this.isCurrent(operationToken) &&
+            !signal.aborted
+          ) {
+            session.exporting = true;
             try {
-              await this.dependencies.exportRejectedRecording?.(recordingUri, signal);
+              await this.dependencies.exportRejectedRecording(recordingUri, signal);
             } catch {}
+            session.exporting = false;
           }
           throw error;
         }
