@@ -298,7 +298,11 @@ export function DevicePanel(props: {
               />
             ))}
           </div>
-          <DeviceHostUpdates state={state} environmentId={environmentId} />
+          <DeviceHostUpdates
+            state={state}
+            environmentId={environmentId}
+            activeHostId={activeDevice?.hostId}
+          />
           {bootingDevices.length > 0 ? (
             <div role="status" className="border-b px-3 py-2 text-xs text-muted-foreground">
               <T>

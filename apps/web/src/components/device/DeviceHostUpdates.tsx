@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { DeviceServiceState } from "@t3tools/contracts/device";
+import type { DeviceHostId, DeviceServiceState } from "@t3tools/contracts/device";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import { Button } from "~/components/ui/button";
@@ -9,9 +9,12 @@ import { useAtomCommand } from "~/state/use-atom-command";
 export function DeviceHostUpdates({
   state,
   environmentId,
+  activeHostId,
 }: {
   state: DeviceServiceState;
   environmentId: EnvironmentId;
+  /** Host of the device on screen; other hosts' updates stay in the picker. */
+  activeHostId?: DeviceHostId | undefined;
 }) {
   const gt = useGT();
   const retry = useAtomCommand(deviceEnvironment.list);
@@ -20,6 +23,7 @@ export function DeviceHostUpdates({
   return (
     <div className="space-y-2">
       {state.hosts.map((host) => {
+        if (activeHostId !== undefined && host.id !== activeHostId) return null;
         const status = state.hostStatuses[host.id];
         if (!status || !["installing", "starting", "failed"].includes(status.status)) return null;
         const failed = status.status === "failed";
