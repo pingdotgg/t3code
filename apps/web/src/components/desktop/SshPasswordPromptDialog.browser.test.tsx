@@ -1,5 +1,6 @@
 import type { DesktopSshPasswordPromptRequest } from "@t3tools/contracts/ipc";
 import { expect, it } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { render, stubGlobal } from "../../../test/render";
 import { SshPasswordPromptDialog, startSshPasswordPromptQueue } from "./SshPasswordPromptDialog";
@@ -16,7 +17,9 @@ function stubPromptBridge() {
       settledListeners.push(listener);
       return () => settledListeners.splice(settledListeners.indexOf(listener), 1);
     },
-    resolveSshPasswordPrompt: async () => undefined,
+    resolveSshPasswordPrompt: async () => {
+      throw new Error("SSH askpass helper is not reachable.");
+    },
   });
   return {
     prompt: (requestId: string, destination: string) => {
@@ -37,7 +40,7 @@ function stubPromptBridge() {
   };
 }
 
-it("drops a prompt the desktop ended, whether it is on screen or still waiting", async () => {
+it("announces a refused answer and drops a prompt the desktop ended, on screen or waiting", async () => {
   using bridge = stubPromptBridge();
   const stopQueue = startSshPasswordPromptQueue();
   using _queue = { [Symbol.dispose]: stopQueue };
@@ -53,6 +56,11 @@ it("drops a prompt the desktop ended, whether it is on screen or still waiting",
   bridge.settle("ssh-2");
   bridge.settle("ssh-1");
   await expect.element(screen.getByText("julius@third-host")).toBeVisible();
+
+  await screen.getByLabelText("julius@third-host's password:").fill("hunter2");
+  await userEvent.keyboard("{Enter}");
+  const error = "SSH askpass helper is not reachable.";
+  await expect.element(screen.getByRole("alert")).toHaveTextContent(error);
 
   bridge.settle("ssh-3");
   await expect.element(screen.getByText("SSH verification required")).not.toBeInTheDocument();

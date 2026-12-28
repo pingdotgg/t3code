@@ -125,7 +125,12 @@ describe("AddProjectToMachineDialog", () => {
     await using screen = await render(<AddProjectToMachineDialogHost />);
 
     await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId, onReady }));
-    await screen.getByRole("textbox", { name: /^Folder on/ }).fill("/checkout");
+    const folder = screen.getByRole("textbox", { name: /^Folder on/ });
+    await folder.fill("");
+    await userEvent.keyboard("{Enter}");
+    const error = "Choose a folder on the other machine.";
+    await expect.element(screen.getByRole("alert")).toHaveTextContent(error);
+    await folder.fill("/checkout");
     await userEvent.keyboard("{Enter}");
     await expect.element(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
     expect(onReady).not.toHaveBeenCalled();
