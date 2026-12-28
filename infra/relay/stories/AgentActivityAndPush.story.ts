@@ -163,11 +163,10 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           expect(state.ctx.queues.fcmJobs).toEqual([]);
         }),
 
-        // Draining delivers production Live Activity update; quiet device gets nothing; redelivery is deduplicated.
+        // Draining delivers production Live Activity update; quiet device gets nothing.
         Story.drainApns(),
-        Story.expect("prod LA update delivered, quiet skipped, duplicate batch ignored", (state) =>
+        Story.expect("prod LA update delivered without an attempt row, quiet skipped", (state) =>
           Effect.gen(function* () {
-            expect(state.lastApnsBatch.length).toBeGreaterThan(0);
             const prodUpdate = state.ctx.http.apnsRequests.find((req) =>
               req.url.includes("api.push.apple.com/3/device/la-prod-token-1"),
             );
@@ -177,16 +176,11 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
             expect(
               state.ctx.http.apnsRequests.filter((req) => req.url.includes("push-quiet-1")),
             ).toHaveLength(0);
-
-            const beforeDup = state.ctx.http.apnsRequests.length;
-            yield* state.ctx.run(
-              Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (deliveries) =>
-                deliveries.processBatch(
-                  Stream.fromIterable(state.lastApnsBatch.map((body) => ({ body }))),
-                ),
+            expect(
+              yield* Effect.promise(() =>
+                state.ctx.db.select().from(RelaySchema.relayDeliveryAttempts),
               ),
-            );
-            expect(state.ctx.http.apnsRequests.length).toBe(beforeDup);
+            ).toEqual([]);
           }),
         ),
 
@@ -205,6 +199,20 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
             ctx.http.apnsRequests.filter((req) => req.url.includes("push-quiet-1")),
           ).toHaveLength(0);
         }),
+        Story.expect("redelivered jobs that alert do not ring twice", (state) =>
+          Effect.gen(function* () {
+            const sent = state.ctx.http.apnsRequests.map((req) => req.url);
+            expect(sent.some((url) => url.includes("la-prod-token-1"))).toBe(true);
+            yield* state.ctx.run(
+              Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (deliveries) =>
+                deliveries.processBatch(
+                  Stream.fromIterable(state.lastApnsBatch.map((body) => ({ body }))),
+                ),
+              ),
+            );
+            expect(state.ctx.http.apnsRequests).toHaveLength(sent.length);
+          }),
+        ),
 
         // APNs 410 Unregistered clears the dead Live Activity token in Postgres.
         Story.External.setApnsResponder((req) =>
