@@ -16,6 +16,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -321,29 +322,34 @@ it.effect("a confirmed gateway limit holds every upstream until its own reset", 
       status: "authenticated",
       type: "customEndpoint",
     });
-    const report = (usedPercent: number) =>
-      Effect.gen(function* () {
-        const now = yield* DateTime.now;
-        const checkedAt = DateTime.formatIso(now);
-        yield* SubscriptionRef.update(snapshot, (provider) => ({
-          ...provider,
-          checkedAt,
-          usageLimits: {
-            checkedAt,
-            windows: [
-              {
-                id: "weekly",
-                kind: "weekly" as const,
-                label: "Weekly",
-                usedPercent,
-                resetsAt: DateTime.formatIso(DateTime.add(now, { hours: 2 })),
-              },
-            ],
-          },
-        }));
-        yield* TestClock.adjust(1);
-      });
-    yield* report(100);
+    const now = yield* DateTime.now;
+    const checkedAt = DateTime.formatIso(now);
+    const weekly = (hours: number) => [
+      {
+        id: "weekly",
+        kind: "weekly" as const,
+        label: "Weekly",
+        usedPercent: 100,
+        resetsAt: DateTime.formatIso(DateTime.add(now, { hours })),
+      },
+    ];
+    yield* SubscriptionRef.update(snapshot, (provider) => ({
+      ...provider,
+      checkedAt,
+      usageLimits: { checkedAt, windows: weekly(2) },
+    }));
+    yield* TestClock.adjust(1);
+    // A tick from a running turn is not a full check, so it cannot extend the limit.
+    const tickedAt = DateTime.formatIso(yield* DateTime.now);
+    yield* SubscriptionRef.update(snapshot, (provider) => ({
+      ...provider,
+      usageLimits: applyUsageLimitsUpdate({
+        previous: provider.usageLimits,
+        update: { windows: weekly(48) },
+        checkedAt: tickedAt,
+      }),
+    }));
+    yield* TestClock.adjust(1);
     assert.deepEqual(yield* launches.quotaBlocks, [[gatewayId, null]]);
     const refusedAt = yield* DateTime.now;
     const resetAt = DateTime.formatIso(DateTime.add(refusedAt, { days: 6 }));
@@ -377,17 +383,24 @@ it.effect("a newer success lifts a gateway's model limit for that model only", (
       type: "customEndpoint",
     });
     yield* succeed(limitedModel, failedAt + 1);
+    const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 3 }));
+    const refuse = Effect.gen(function* () {
+      const at = yield* DateTime.now;
+      yield* launches.observe(
+        gatewayId,
+        { ...refusal, startedAt: at, updatedAt: at },
+        {
+          model: limitedModel,
+          timedRetries: new Map(),
+          modelCooldown: { model: limitedModel, resetAt },
+        },
+      );
+    });
+    yield* refuse;
+    yield* TestClock.adjust(10);
     const refusedAt = yield* DateTime.now;
-    const resetAt = DateTime.formatIso(DateTime.add(refusedAt, { days: 3 }));
-    yield* launches.observe(
-      gatewayId,
-      { ...refusal, startedAt: refusedAt, updatedAt: refusedAt },
-      {
-        model: limitedModel,
-        timedRetries: new Map(),
-        modelCooldown: { model: limitedModel, resetAt },
-      },
-    );
+    yield* refuse;
+    yield* succeed(limitedModel, DateTime.toEpochMillis(refusedAt) - 1);
     const waiting = yield* start(limitedModel).pipe(Effect.forkScoped);
     yield* succeed("codex/another-model", DateTime.toEpochMillis(refusedAt) + 1);
     yield* TestClock.adjust("1 minute");

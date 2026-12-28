@@ -167,6 +167,10 @@ interface QuotaHold {
   readonly reset: number;
 }
 
+function isGateway(auth: Pick<ServerProvider["auth"], "endpoint" | "type">) {
+  return auth.endpoint !== undefined || auth.type === "customEndpoint";
+}
+
 function quotaDeadline(hold: QuotaHold | undefined) {
   return Math.max(hold?.probeUntil ?? 0, hold?.reset ?? 0);
 }
@@ -257,6 +261,8 @@ function reconcileQuota(
       continue;
     }
     if (!Number.isFinite(reset) || (!confirmed && reset <= (next?.reset ?? 0))) continue;
+    // A confirmed gateway limit blocks every route, so a partial tick cannot extend it.
+    if (!confirmed && next?.confirmed && isGateway({ ...next.auth, ...auth })) continue;
     next = {
       at: confirmedAt,
       auth,
@@ -443,7 +449,7 @@ const make = Effect.gen(function* () {
         (providers && (yield* providers.getProviders).find((p) => p.instanceId === id)?.auth) ??
         auth;
     }
-    if (auth.endpoint || auth.type === "customEndpoint") {
+    if (isGateway(auth)) {
       const key = endpointKey(id);
       knownAccounts.set(instance, key);
       return { key, provider };
@@ -990,8 +996,11 @@ const make = Effect.gen(function* () {
         const { model, resetAt, windowId } = modelCooldown;
         const end = Date.parse(resetAt);
         const id = windowId ?? model;
-        if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
+        const previous = account.modelResets.get(id);
+        if (end > Math.max(now, previous?.reset ?? 0))
           account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
+        else if (gateway && previous && end > now)
+          account.modelResets.set(id, { ...previous, at: Math.max(previous.at, at) });
       }
       if (current) reconcileModels(account, current, now, at);
       shareConfirmed(key, account);
