@@ -518,6 +518,33 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
   );
 
   it.effect(
+    "[#67638] offers a result again when a restart cuts the run that was reading it",
+    () => {
+      const parent = Thread.ref("cut-read-parent");
+      const child = Thread.ref("cut-read-child");
+      return autoContinueStory(
+        Story.runningTurn(parent, "delegate a review"),
+        Story.when(Thread.delegate(parent, "review", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.assistantMessage(child, "REVIEW_RESULT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.call(Provider.steerTurn, { threadId: parent, text: /REVIEW_RESULT/ }),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        Story.runs(parent, ["running", "queued"]),
+
+        // task_status commits its acknowledgement, then the server stops before it answers.
+        Story.when(Thread.acknowledgeDelegated(parent, child)),
+        Story.reconcile("startup", { abortInFlightCalls: true }),
+        Story.turnStarts(parent, /Continue where you left off/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.turnStarts(parent, /REVIEW_RESULT/),
+        Story.emit(Provider.turnCompleted(parent)),
+      );
+    },
+  );
+
+  it.effect(
     "[PR #15323] holds a restart-cancelled child for its continuation's result before waking the parent",
     () => {
       const parent = Thread.ref("hold-child-parent");
