@@ -30,18 +30,22 @@ describe("checksState", () => {
 
 describe("originCheck", () => {
   it("tells a run updated in place from the attempt it replaced", () => {
-    const attempt = (updatedAt?: string) =>
-      originCheck({
-        id: "run-1",
-        name: "ci",
-        status: "completed",
-        conclusion: "success",
-        updatedAt,
-      }).attemptFingerprint;
+    const attempt = (updatedAt?: string, checksTruncated = false) =>
+      originCheck(
+        {
+          id: "run-1",
+          name: "ci",
+          status: "completed",
+          conclusion: "success",
+          updatedAt,
+        },
+        checksTruncated,
+      ).attemptFingerprint;
     const first = attempt("2026-10-08T04:06:10Z");
     assert.isDefined(first);
     assert.notStrictEqual(attempt("2026-10-08T04:08:10Z"), first);
     assert.isUndefined(attempt());
+    assert.isUndefined(attempt("2026-10-08T04:06:10Z", true));
   });
 });
 

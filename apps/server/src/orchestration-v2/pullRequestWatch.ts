@@ -254,7 +254,7 @@ export function evaluatePullRequestWatch(
     | "mergeQueueRemoval"
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
-  now: number,
+  { now, reviewsComplete }: { readonly now: number; readonly reviewsComplete: boolean },
 ): PullRequestWatchReport {
   const changes: Array<PullRequestWatchChange> = [];
   // A read without a head says nothing about pushes, so it keeps the last known one.
@@ -479,6 +479,7 @@ export function evaluatePullRequestWatch(
     detail.mergeability === "mergeable" &&
     !detail.rebaseRequired &&
     !unread &&
+    (detail.reviewDecision !== undefined || reviewsComplete) &&
     checks.length > 0 &&
     unfinished.length === 0 &&
     checks.every((check) => check.attemptFingerprint !== undefined)

@@ -12,8 +12,8 @@ import {
 
 // These cases read the head once or at one moment, so the no-checks notice never comes due.
 const evaluatePullRequestWatch = (
-  ...args: Parameters<typeof evaluate> extends [...infer Head, number] ? Head : never
-) => evaluate(...args, 0);
+  ...args: Parameters<typeof evaluate> extends [...infer Head, unknown] ? Head : never
+) => evaluate(...args, { now: 0, reviewsComplete: true });
 
 const STARTED = "2026-10-02T12:00:00.000Z";
 
@@ -1277,7 +1277,10 @@ The guide gains a section called Failed checks.
     const kinds: Array<ReadonlyArray<string>> = [];
     let current = first;
     for (let minute = 0; minute <= 60; minute += 10) {
-      const { changes, next } = evaluate(current, read, noRemarks, minute * 60_000);
+      const { changes, next } = evaluate(current, read, noRemarks, {
+        now: minute * 60_000,
+        reviewsComplete: true,
+      });
       kinds.push(changes.map((change) => change.kind));
       current = next;
     }

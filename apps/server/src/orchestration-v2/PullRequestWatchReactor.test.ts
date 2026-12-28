@@ -1468,7 +1468,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     return { threadId, key, watch, snapshotSyncedAt };
   });
 
-  it.effect("reports an identical bot save when a retry succeeds during the activity read", () =>
+  it.effect("reports an identical bot save on a concurrent retry or incomplete reviews", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const { threadId, key, watch } = yield* createWatchedThread("bot-retry");
@@ -1488,6 +1488,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         path: null,
         reviewState: null,
       };
+      let reviewsTruncated = false;
       let attemptFingerprint = "first";
       let editedAt: string | null = null;
       const source = layerWatchSource({
@@ -1496,7 +1497,6 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         detail: () =>
           Effect.sync(() => ({
             ...detail,
-            reviewDecision: "approved" as const,
             checks: [{ ...detail.checks[0]!, status: "success" as const, attemptFingerprint }],
           })),
         activity: (ref) =>
@@ -1506,7 +1506,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             return {
               comments: [{ ...comment, editedAt }],
               commentCount: 1,
-              commentsTruncated: false,
+              commentsTruncated: reviewsTruncated,
+              reviewThreadsTruncated: false,
               reviewThreads: [],
               commits: [],
             };
@@ -1529,6 +1530,12 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       editedAt = DateTime.formatIso(yield* DateTime.now);
       yield* reactor.sweep;
       assert.lengthOf((yield* records).runs, 2);
+
+      reviewsTruncated = true;
+      yield* TestClock.adjust("1 second");
+      editedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* reactor.sweep;
+      assert.lengthOf((yield* records).runs, 3);
     }),
   );
 

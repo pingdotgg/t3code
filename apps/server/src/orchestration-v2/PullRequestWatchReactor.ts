@@ -798,6 +798,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const page = Exit.isSuccess(activityRead)
       ? Option.getOrUndefined(activityRead.value)
       : undefined;
+    // A continued scan keeps only recent remarks, so it cannot establish the full review history.
+    const reviewsComplete = page?.commentsTruncated === false && !pending;
     let remarks: ReadonlyArray<PullRequestComment> | null = null;
     let reread = false;
     let deferredThrough = last?.deferredThrough;
@@ -907,15 +909,17 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           Effect.option,
         ),
     );
+    const reportFor = (watch: WatchTarget["watch"], snapshot: typeof detail) =>
+      evaluatePullRequestWatch(watch, snapshot, remarks, { now, reviewsComplete });
     const evaluate = Effect.fnUntraced(function* ({ watch }: WatchTarget) {
-      const report = evaluatePullRequestWatch(watch, detail, remarks, now);
+      const report = reportFor(watch, detail);
       if (!report.repeatedSave) return report;
       // The detail was read alongside the remarks, so a retry could have finished before the save
       // without showing in it. Only this rare case pays for a second read.
       const latest = yield* detailAfterRemarks;
       return Option.isSome(latest)
-        ? evaluatePullRequestWatch(watch, latest.value, remarks, now)
-        : evaluatePullRequestWatch({ ...watch, botUpdate: undefined }, detail, remarks, now);
+        ? reportFor(watch, latest.value)
+        : reportFor({ ...watch, botUpdate: undefined }, detail);
     });
     const apply = Effect.fnUntraced(function* (target: WatchTarget) {
       const report = yield* evaluate(target);

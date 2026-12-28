@@ -318,6 +318,7 @@ export function toOriginChangeRequest(pullRequest: OriginPullRequest): ChangeReq
 
 export function originCheck(
   run: NonNullable<(typeof OriginCheckRunListSchema.Type)["checkRuns"]>[number],
+  checksTruncated = false,
 ): ProviderCheck {
   const status: PullRequestCheckStatus =
     run.status !== "completed"
@@ -340,8 +341,10 @@ export function originCheck(
     status,
     description: run.output?.title ?? null,
     url: run.detailsUrl ?? null,
-    // An app can answer a re-request by updating the same run, so its ID alone is not enough.
-    ...(run.id && run.updatedAt ? { attemptFingerprint: `${run.id}/${run.updatedAt}` } : {}),
+    // A retry can update a run in place or appear beyond the last page we read.
+    ...(!checksTruncated && run.id && run.updatedAt
+      ? { attemptFingerprint: `${run.id}/${run.updatedAt}` }
+      : {}),
   };
 }
 

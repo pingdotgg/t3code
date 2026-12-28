@@ -320,7 +320,10 @@ export const make = Effect.gen(function* () {
         OriginCheckRunListSchema,
         (page) => page.checkRuns,
       ).pipe(
-        Effect.map((page) => ({ checks: page.items.map(originCheck), truncated: page.truncated })),
+        Effect.map(({ items, truncated }) => ({
+          checks: items.map((run) => originCheck(run, truncated)),
+          truncated,
+        })),
       );
     },
     { capacity: 256, timeToLive: (exit) => (Exit.isSuccess(exit) ? "1 second" : 0) },
