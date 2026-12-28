@@ -40,6 +40,11 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   a manual step. It never adds a T3 Connect route to an environment saved over another route. The
   catalog records each removal so a removed environment is not saved again; registering it by hand
   or the sign-out cleanup forgets the record.
+- The same listing drops the T3 Connect route of every saved environment missing from it, and what
+  was learned through that route. Only a list that loaded with the signed-in account's own token
+  counts. This is not an explicit removal: other routes, caches and drafts stay, and a machine
+  linked again is saved again. The catalog remembers a dropped environment only so that sign-out
+  clears its data like that of the listed ones.
 
 ## HTTP authorization vs. socket lifetime
 
