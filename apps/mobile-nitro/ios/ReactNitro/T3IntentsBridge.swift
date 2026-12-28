@@ -39,7 +39,7 @@ enum T3IntentsBridge {
       let byID = threads.sorted { $0.id < $1.id }
       if let indexedThreads, indexedThreads.elementsEqual(byID, by: sameSpotlightRecord) { return }
 
-      // Either operation can partially change the index. Retry after any failure.
+      // A failed write can leave the index partly changed, so the next catalog change rebuilds it.
       indexedThreads = nil
       let index = CSSearchableIndex.default()
       let deleted = (try? await index.deleteAppEntities(ofType: ThreadEntity.self)) != nil
@@ -49,9 +49,6 @@ enum T3IntentsBridge {
   }
 
   private static func sameSpotlightRecord(_ lhs: ThreadEntity, _ rhs: ThreadEntity) -> Bool {
-    lhs.environmentId.utf8.elementsEqual(rhs.environmentId.utf8)
-      && lhs.threadId.utf8.elementsEqual(rhs.threadId.utf8)
-      && lhs.title.utf8.elementsEqual(rhs.title.utf8)
-      && lhs.detail.utf8.elementsEqual(rhs.detail.utf8)
+    lhs.id == rhs.id && lhs.title == rhs.title && lhs.detail == rhs.detail
   }
 }
