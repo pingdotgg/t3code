@@ -3355,33 +3355,47 @@ function windowsServerStartupGroups(context: Rolldown.PluginContext, path: Path.
   const server = entries.find((id) => path.basename(id) === "server.mjs");
   if (!server) throw new Error("Missing Windows server entry");
 
-  // Each dynamic import reachable from the CLI or a worker is a separate entry point.
-  // A nested command such as project add can share code with the server without starting it.
+  // Two modules can share a file only if they run back-to-back in every entry that
+  // reaches either one. Otherwise bundling can move code ahead of a shared side effect.
   const roots = new Set(entries);
-  const staticDependencies = new Map<string, Set<string>>();
+  const orders = new Map<string, Map<string, number>>();
   for (const root of roots) {
-    const dependencies = new Set([root]);
-    for (const id of dependencies) {
+    const seen = new Set<string>();
+    const positions = new Map<string, number>();
+    function visit(id: string) {
+      if (seen.has(id)) return;
+      seen.add(id);
       const info = context.getModuleInfo(id);
-      if (!info) continue;
-      for (const child of info.importedIds) dependencies.add(child);
+      if (!info) return;
+      for (const child of info.importedIds) visit(child);
       if (root !== server) {
         for (const child of info.dynamicallyImportedIds) roots.add(child);
       }
+      positions.set(id, positions.size);
     }
-    staticDependencies.set(root, dependencies);
+    visit(root);
+    orders.set(root, positions);
   }
 
-  // Merge only modules that are loaded together by exactly the same commands.
   const groups = new Map<string, string>();
-  const groupNames = new Map<string, string>();
-  const dependenciesByEntry = [...staticDependencies.values()];
-  for (const id of staticDependencies.get(server)!) {
+  const ordersByRoot = [...orders.values()];
+  let previous: string | undefined;
+  let group = 0;
+  for (const id of orders.get(server)!.keys()) {
     if (!path.isAbsolute(id)) continue;
-    const signature = dependenciesByEntry.map((deps) => (deps.has(id) ? "1" : "0")).join("");
-    const group = groupNames.get(signature) ?? "startup" + groupNames.size;
-    groupNames.set(signature, group);
-    groups.set(id, group);
+    const prior = previous;
+    if (
+      prior &&
+      ordersByRoot.some((order) => {
+        const a = order.get(prior);
+        const b = order.get(id);
+        return a === undefined ? b !== undefined : b !== a + 1;
+      })
+    ) {
+      group++;
+    }
+    groups.set(id, "startup" + group);
+    previous = id;
   }
   return groups;
 }
