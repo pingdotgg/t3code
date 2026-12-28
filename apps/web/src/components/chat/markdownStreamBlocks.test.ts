@@ -2,7 +2,10 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 
 import { wordsHast } from "~/markdown/wordsHast";
-import { splitMarkdownBlocks, splitMarkdownStreamBlocks } from "./markdownStreamBlocks";
+import {
+  splitMarkdownBlocks,
+  splitMarkdownStreamBlocks,
+} from "@t3tools/shared/markdownStreamBlocks";
 
 // Whitespace between top-level blocks collapses in the rendered message.
 const renderMarkdown = (source: string, math = false) =>
@@ -26,7 +29,11 @@ const fencedHtmlAfterTwoBlocks = [
   '## Edit `file`\n\nIntro\n\n```html\n<div id="edit-file">\n```\n\n[back](#edit-file)',
 ];
 
-const punctuatedHeadings = ["Step 1: Install", "Edit `markdown-stream.ts` and **wordsHast**"];
+const punctuatedHeadings = [
+  "Step 1: Install",
+  "Edit `markdown-stream.ts` and **wordsHast**",
+  "Move `src/a.ts:42` to `@scope/name`",
+];
 
 describe("splitMarkdownBlocks", () => {
   it.each([
@@ -50,6 +57,7 @@ describe("splitMarkdownBlocks", () => {
     "Look at `foo\nbar` <details><summary>More</summary> `baz`\n\nHidden body</details>",
     "a ` b\nUse `<details>` x\n\nbody</details>",
     "## `foo`\n\ntext\n\n## **foo**\n\n[back](#foo-1)",
+    "## Edit `file`\n\nUse <a\n    >word\n\nmore \\<a> here</a>",
     '## `foo`\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
     'See <a id="foo">x</a>\n\n## `foo`\n\n[foo](#foo)',
     '## Foo\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
@@ -63,6 +71,10 @@ describe("splitMarkdownBlocks", () => {
     '## Foo\n\n> See <a\n>id="foo">x</a>\n\n[foo](#foo)',
     '## Foo\n\n> > See <a\n> > id="foo">x</a>\n\n[foo](#foo)',
     '## Foo\n\n- > See <a\n  > id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\nSee <a id\n="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\nSee <a id \n  ="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\n> See <a id\n> ="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\nIntro\n\n- > See <a id\n  > ="foo">x</a>\n\n[foo](#foo)',
     ...fencedHtmlAfterTwoBlocks,
     "## Install\n\n[Plugin](#install-1)\n\n- First line\nsecond line\n\n  ```sh\n  bun install\n\t```\n  ## Install",
     "## Install\n\n[Plugin](#install-1)\n\n- ```sh\n  bun install\n  ```\n  <h3>Install</h3>",
@@ -84,9 +96,9 @@ describe("splitMarkdownBlocks", () => {
   });
 
   it.each(punctuatedHeadings)("keeps splitting headings with prose punctuation: %s", (heading) => {
-    expect(splitMarkdownBlocks(`## ${heading}\n\nNext paragraph.`)).toEqual([
+    expect(splitMarkdownBlocks(`## ${heading}\n\nStop when a < b.`)).toEqual([
       `## ${heading}\n\n`,
-      "Next paragraph.",
+      "Stop when a < b.",
     ]);
   });
 
@@ -162,6 +174,9 @@ describe("splitMarkdownBlocks", () => {
     "When x < y and Array<string>, continue.\n\n",
     'Use `<span id="title">x</span>` here.\n\n',
     'See <span data-id="title">x</span> here.\n\n',
+    'See <a data-id\n="title">x</a> here.\n\n',
+    'See <a id\nfoo="bar">x</a> here.\n\n',
+    "See <a id\n  >x</a> here.\n\n",
     'See <a href="https://example.com?id=title">link</a> here.\n\n',
     "See <https://example.com/id=title>\n\n",
     '    <a id="title">\n\n',

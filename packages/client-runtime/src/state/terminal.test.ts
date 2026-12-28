@@ -1,10 +1,10 @@
 import { it as effectIt } from "@effect/vitest";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-  EnvironmentId,
-  ProviderInstanceId,
-  ThreadId,
-  WS_METHODS,
+  TerminalWriteInput,
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalCloseInput,
@@ -12,8 +12,7 @@ import {
   type TerminalOpenInput,
   type TerminalResizeInput,
   type TerminalSessionSnapshot,
-  TerminalWriteInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -23,7 +22,9 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it } from "vite-plus/test";
 
 import {

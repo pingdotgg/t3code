@@ -6,13 +6,12 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-  type ThreadHandoffProjectChoice,
-  type TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
+import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 
@@ -50,10 +49,7 @@ export function useHandoffProject(
         ]
       : synced;
   const key = source?.repositoryIdentity?.canonicalKey;
-  const matches =
-    key && !projectChoices
-      ? synced.filter((project) => project.repositoryIdentity?.canonicalKey === key)
-      : [];
+  const matches = key && !projectChoices ? projectsWithRepository(synced, key) : [];
   const project =
     candidates.find(
       (candidate) => picked?.environmentId === targetId && picked?.projectId === candidate.id,

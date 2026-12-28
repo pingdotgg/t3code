@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { connectionCatalogDisplayUrl } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -10,28 +11,33 @@ import {
   squashAtomCommandFailure,
   type AtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
   AuthFilesystemReadScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
+import {
+  isSecretReference,
+  type SettingsSecretValue,
+} from "@t3tools/contracts/settingsSecretValue";
+import {
   CLOUD_SPEECH_LABELS,
   CLOUD_SPEECH_PROVIDER_NAMES,
   CloudSpeechApiKey,
   CloudSpeechModelId,
   CloudSpeechProvider,
-  isSecretReference,
   type CloudSpeechModel,
-  type EnvironmentId,
   type EnvironmentSpeechModel,
-  type SecretProviderId,
-  type SettingsSecretValue,
   type SpeechBenchmarkTier,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { useEffect, useState } from "react";
@@ -42,6 +48,7 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import {
   preferencesAtom,
@@ -64,6 +71,7 @@ import {
   removeVoiceModel,
   selectVoiceModel,
   setCloudVoiceKey,
+  unloadVoiceModel,
   voiceBenchmarksAtom,
   voiceConnectionAtom,
   voiceGrantAtom,
@@ -89,6 +97,7 @@ import {
   ChoiceRow,
   ConfirmRow,
   Note,
+  SETTINGS_SECTION_GAP,
   SettingsPage,
   TextBlock,
   ToggleRow,
@@ -277,6 +286,73 @@ function LocalModelMethodRow(props: {
   );
 }
 
+/** Frees the environment's loaded model on demand; it stays installed and reloads on next use. */
+function ModelMemorySection(props: { readonly environmentId: EnvironmentId }) {
+  const m = useMessages();
+  const focused = useIsFocused();
+  const connection = useAtomValue(voiceConnectionAtom(props.environmentId));
+  const statusAtom = voiceStatusAtom(props.environmentId);
+  const statusResult = useAtomValue(statusAtom);
+  const status = AsyncResult.getOrElse(statusResult, () => null);
+  const refreshStatus = useAtomRefresh(statusAtom);
+  const models =
+    AsyncResult.getOrElse(useAtomValue(voiceModelsAtom(props.environmentId)), () => null)?.models ??
+    [];
+  const canManage = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
+  const [busy, setBusy] = useState(false);
+  const disabled = !canManage || busy || models.some(isDownloading);
+  const loadState = status?.supported ? status.modelLoadState : undefined;
+  const tracked = status?.supported === true && status.modelLoadState !== undefined;
+
+  // The environment changes model memory on its own (idle unload, dictation), so poll while
+  // shown, one request at a time: refreshing cancels a pending one.
+  useEffect(() => {
+    if (!tracked || disabled || !focused || statusResult.waiting) return;
+    const timer = setTimeout(refreshStatus, 1_000);
+    return () => clearTimeout(timer);
+  }, [tracked, disabled, focused, statusResult.waiting, refreshStatus]);
+
+  if (connection === null || !tracked) return null;
+
+  const unload = async () => {
+    if (disabled) return;
+    setBusy(true);
+    const result = await runAtomCommand(appAtomRegistry, unloadVoiceModel, connection);
+    setBusy(false);
+    if (result._tag === "Failure") {
+      const failure = squashAtomCommandFailure(result);
+      alert(
+        m(msg("Could not unload the model")),
+        failure instanceof Error
+          ? (errorDisplayMessage(failure) ?? failure.message)
+          : String(failure),
+      );
+    }
+    refreshStatus();
+  };
+
+  return (
+    <GroupedSection
+      title={m(msg("Model memory"))}
+      footer={
+        loadState === "busy"
+          ? m(msg("The speech engine is busy."))
+          : loadState === "unloaded"
+            ? m(msg("No speech model is loaded."))
+            : m(msg("The model reloads the next time you transcribe."))
+      }
+    >
+      <ActionRow
+        icon="brain"
+        title={m(msg("Unload now"))}
+        busy={busy}
+        disabled={disabled || loadState !== "loaded"}
+        onPress={() => void unload()}
+      />
+    </GroupedSection>
+  );
+}
+
 function MicrophoneOrderRow(props: {
   readonly entry: MicrophoneEntry;
   readonly position: number;
@@ -343,15 +419,6 @@ function MicrophoneOrderRow(props: {
       {row}
     </SwipeActions>
   );
-}
-
-const languageNames = new Map<string, Intl.DisplayNames>();
-function languageLabel(code: string, locale: string) {
-  if (typeof Intl.DisplayNames !== "function") return code.toUpperCase();
-  let names = languageNames.get(locale);
-  if (!names)
-    languageNames.set(locale, (names = new Intl.DisplayNames([locale], { type: "language" })));
-  return names.of(code) ?? code.toUpperCase();
 }
 
 /** The device's language, which the recommended model must transcribe. */
@@ -545,7 +612,7 @@ function RecommendedModelRows(props: {
         subtitle={
           choice.language
             ? m(
-                msg`Recommended for ${{ language: languageLabel(choice.language, props.locale) }} · ${{ size }}`,
+                msg`Recommended for ${{ language: speechLanguageLabel(choice.language, props.locale) }} · ${{ size }}`,
               )
             : size
         }
@@ -599,8 +666,9 @@ function EnvironmentMethodSections(props: {
   const m = useMessages();
   const cloudUsable = useAtomValue(cloudVoiceConnectionAtom(props.environmentId)) !== null;
 
+  // SettingsPage spaces only its own blocks, and this component is one block.
   return (
-    <>
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       <GroupedSection title={m(msg("Models"))}>
         <LocalModelMethodRow
           environmentId={props.environmentId}
@@ -610,6 +678,7 @@ function EnvironmentMethodSections(props: {
           onOpenModels={props.onOpenModels}
         />
       </GroupedSection>
+      <ModelMemorySection environmentId={props.environmentId} />
       {props.cloudCapable ? (
         <GroupedSection title={m(msg("Cloud provider"))}>
           <GroupedRow
@@ -632,7 +701,7 @@ function EnvironmentMethodSections(props: {
           />
         </GroupedSection>
       ) : null}
-    </>
+    </View>
   );
 }
 
@@ -941,10 +1010,10 @@ function CloudModelPickerSection(props: {
   const m = useMessages();
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
-  const needle = query.trim().toLowerCase();
+  const needle = foldSearchText(query.trim());
   const selected = props.models.find((model) => model.id === props.value);
   const matches = props.models.filter((model) =>
-    `${model.name} ${model.id}`.toLowerCase().includes(needle),
+    foldSearchText(`${model.name} ${model.id}`).includes(needle),
   );
   const shown = showAll ? matches : matches.slice(0, MODEL_ROWS);
   const delisted =

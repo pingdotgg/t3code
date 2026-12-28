@@ -22,11 +22,23 @@ import {
   DIALOG_SURFACE_CLASS,
 } from "~/components/ui/dialog-styles";
 import { Button } from "~/components/ui/button";
-import { closeOpenPopups } from "~/components/ui/open-popups";
+import {
+  closeOpenPopups,
+  PopupActionsProvider,
+  renderWithCloseOnBack,
+  usePopupActionsRef,
+} from "~/components/ui/open-popups";
 import { Kbd, KbdGroup } from "./kbd";
 import { usePortalContainer } from "./portal-container";
 
-const CommandDialog = CommandDialogPrimitive.Root;
+function CommandDialog<Payload>(props: CommandDialogPrimitive.Root.Props<Payload>) {
+  const actionsRef = usePopupActionsRef(props.actionsRef);
+  return (
+    <PopupActionsProvider value={actionsRef}>
+      <CommandDialogPrimitive.Root {...props} actionsRef={actionsRef} />
+    </PopupActionsProvider>
+  );
+}
 
 function CommandDialogPortal(props: CommandDialogPrimitive.Portal.Props) {
   return <CommandDialogPrimitive.Portal container={usePortalContainer()} {...props} />;
@@ -141,6 +153,7 @@ function CommandDialogPopup({
             className,
           )}
           data-slot="command-dialog-popup"
+          render={renderWithCloseOnBack}
           {...props}
         >
           {children}
@@ -196,7 +209,7 @@ function CommandInput({
       <AutocompleteInput
         autoFocus
         className={cn(
-          "border-transparent! bg-transparent! shadow-none before:hidden has-focus-visible:ring-0 placeholder:text-placeholder *:data-[slot=autocomplete-input]:ps-9! sm:*:data-[slot=autocomplete-input]:ps-[calc(var(--command-shell-inset)+1.5rem)]!",
+          "border-transparent! bg-transparent! shadow-none before:hidden has-focus-visible:ring-0 placeholder:text-placeholder *:data-[slot=autocomplete-input]:pl-9! sm:*:data-[slot=autocomplete-input]:pl-[calc(var(--command-shell-inset)+1.5rem)]!",
           className,
         )}
         placeholder={placeholder}
@@ -283,7 +296,8 @@ function CommandItem({
           "forced-colors:bg-[Highlight]! forced-colors:text-[HighlightText]! forced-colors:forced-color-adjust-none forced-colors:[&_*]:text-[HighlightText]! forced-colors:[&_[data-slot=kbd]]:bg-transparent!",
         active !== undefined &&
           "cursor-pointer hover:bg-transparent hover:text-inherit data-highlighted:bg-transparent data-highlighted:text-inherit data-selected:bg-transparent data-selected:text-inherit [&[data-highlighted][data-selected]]:bg-transparent [&[data-highlighted][data-selected]]:text-inherit",
-        active && "bg-accent! text-accent-foreground! dark:not-forced-colors:bg-foreground/8!",
+        active &&
+          "bg-accent! text-accent-foreground! dark:not-forced-colors:bg-foreground/8! dark:not-forced-colors:text-foreground!",
         className,
       )}
       data-active={active || undefined}

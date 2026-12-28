@@ -2,10 +2,12 @@ import type {
   PullRequestAction,
   PullRequestMergeMethod,
   PullRequestStackHead,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
-import { GraphQLClient, GraphQLClientError, GraphQLResolver } from "effect/graphql";
+import * as GraphQLClient from "effect/graphql/GraphQLClient";
+import * as GraphQLClientError from "effect/graphql/GraphQLClientError";
+import * as GraphQLResolver from "effect/graphql/GraphQLResolver";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
