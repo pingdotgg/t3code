@@ -353,6 +353,7 @@ export const make = (input: {
               ...threadOf(rollback.providerThread),
               target: rollback.target,
               turnCount: rollback.providerThreadTurns.length,
+              restoredTaskListId: rollback.restoredTaskList?.id ?? null,
             })
             .pipe(
               Effect.map(

@@ -524,6 +524,7 @@ export const layer: Layer.Layer<
       // Work an earlier rewind to this point left running could overwrite the restored files.
       const endsKeptWork =
         nothingToDiscard && restoreFiles && providerThread.rollbackKeptBackgroundWork === true;
+      const restoredTaskList = context.restoredTaskLists?.[0];
       const snapshot =
         (nothingToDiscard && !endsKeptWork) || providerNeverStarted
           ? { providerThread }
@@ -534,6 +535,7 @@ export const layer: Layer.Layer<
                 target: rollbackTarget,
                 providerThreadTurns,
                 restoreFiles,
+                ...(restoredTaskList?.kind === "todo_list" ? { restoredTaskList } : {}),
               });
       if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });

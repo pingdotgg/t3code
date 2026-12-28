@@ -91,6 +91,8 @@ export interface RollbackThreadCallView extends CallViewBase {
   readonly providerThreadId: ProviderThreadId;
   readonly target: ProviderAdapter.ProviderAdapterRollbackTarget;
   readonly turnCount: number;
+  /** The task list the provider is asked to put back, or null when it is asked for none. */
+  readonly restoredTaskListId: string | null;
 }
 
 export interface ApplyModelSelectionCallView extends CallViewBase {

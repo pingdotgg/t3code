@@ -495,6 +495,7 @@ export const ProviderEvents = {
           readonly id: string;
           readonly kind: "todo_list";
           readonly steps: ReadonlyArray<StoryPlanStep>;
+          readonly status?: "active" | "superseded";
           /** The previous turn's task list, which this one retires as Claude does. */
           readonly replaces?: { readonly id: string; readonly steps: ReadonlyArray<StoryPlanStep> };
         },
@@ -535,7 +536,12 @@ export const ProviderEvents = {
             plan:
               input.kind === "proposed_plan"
                 ? { ...scope, kind: "proposed_plan", markdown: input.markdown }
-                : { ...scope, kind: "todo_list", steps: [...input.steps] },
+                : {
+                    ...scope,
+                    kind: "todo_list",
+                    status: input.status ?? "active",
+                    steps: [...input.steps],
+                  },
           },
         ],
         ingested: (event) =>

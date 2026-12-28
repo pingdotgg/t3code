@@ -66,9 +66,9 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
           expected,
         );
       });
-    const rollbackTo = (ordinal: number) => [
+    const rollbackTo = (ordinal: number, restoredTaskListId: string | null) => [
       Story.when(Thread.rollback(t1, ordinal, { restoreFiles: false })),
-      Story.call(Provider.rollbackThread, { threadId: t1 }),
+      Story.call(Provider.rollbackThread, { threadId: t1, restoredTaskListId }),
       Story.succeed(Provider.rollbackThread),
     ];
     const first = { id: "step-1", text: "First", status: "pending" } as const;
@@ -103,11 +103,11 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
       Story.emit(Provider.turnCompleted(t1)),
       statuses({ "tasks-1": "superseded", "tasks-2": "superseded", "tasks-3": "active" }),
 
-      ...rollbackTo(2),
+      ...rollbackTo(2, "tasks-2"),
       // Turn 2's list is current again; turn 1's stays replaced by the kept turn 2.
       statuses({ "tasks-1": "superseded", "tasks-2": "completed", "tasks-3": "superseded" }),
 
-      ...rollbackTo(1),
+      ...rollbackTo(1, "tasks-1"),
       statuses({ "tasks-1": "active", "tasks-2": "superseded", "tasks-3": "superseded" }),
 
       // Claude's session still remembers the discarded list and retires it again.
@@ -122,7 +122,7 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
         }),
       ),
       Story.emit(Provider.turnCompleted(t1)),
-      ...rollbackTo(1),
+      ...rollbackTo(1, null),
       statuses({
         "tasks-1": "active",
         "tasks-2": "superseded",
@@ -131,6 +131,48 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
       }),
     );
   });
+
+  it.effect(
+    "never hands the provider an older task list than the newest one a kept turn wrote",
+    () => {
+      const t1 = Thread.ref("rollback-keeps-newer-tasks");
+      const step = { id: "step-1", text: "First", status: "pending" } as const;
+      return story(
+        Story.runningTurn(t1, "turn 1"),
+        Story.emit(Provider.plan(t1, { id: "tasks-1", kind: "todo_list", steps: [step] })),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        // No discarded run retired this list, so nothing says which list Claude still holds.
+        Story.when(Thread.send(t1, "turn 2")),
+        Story.turnStarts(t1, "turn 2"),
+        Story.emit(Provider.plan(t1, { id: "tasks-2", kind: "todo_list", steps: [step] })),
+        Story.emit(
+          Provider.plan(t1, {
+            id: "tasks-2",
+            kind: "todo_list",
+            status: "superseded",
+            steps: [step],
+          }),
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        Story.when(Thread.send(t1, "turn 3")),
+        Story.turnStarts(t1, "turn 3"),
+        Story.emit(Provider.plan(t1, { id: "tasks-3", kind: "todo_list", steps: [step] })),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        Story.when(Thread.rollback(t1, 2, { restoreFiles: false })),
+        Story.call(Provider.rollbackThread, { threadId: t1, restoredTaskListId: null }),
+        Story.succeed(Provider.rollbackThread),
+        Story.projection(t1, (p) => {
+          assert.deepStrictEqual(
+            Object.fromEntries(p.plans.map((plan) => [plan.id, plan.status])),
+            { "tasks-1": "active", "tasks-2": "superseded", "tasks-3": "superseded" },
+          );
+        }),
+      );
+    },
+  );
 
   it.effect("shows, protects and stops background work that a rewind kept running", () => {
     const keeps = Story.make({

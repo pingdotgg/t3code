@@ -591,7 +591,7 @@ export interface ProjectionCheckpointRollbackContext {
   readonly rootNodes: ReadonlyArray<OrchestrationV2ExecutionNode>;
   /** Task lists and proposed plans of the runs being rolled back that are not yet superseded. */
   readonly discardedPlans?: ReadonlyArray<OrchestrationV2PlanArtifact>;
-  /** Task lists of kept runs that a run being rolled back replaced or removed. */
+  /** Task lists of kept runs that a run being rolled back replaced or removed, newest run first. */
   readonly restoredTaskLists?: ReadonlyArray<OrchestrationV2PlanArtifact>;
   /** Ready checkpoints of the target scope and of repository scopes that the rollback discards. */
   readonly staleCheckpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
@@ -10137,7 +10137,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND plan.run_id NOT IN ${sql.in(rolledBackRunIds)}
               AND json_extract(plan.payload_json, '$.reportedByRunId')
                 IN ${sql.in(rolledBackRunIds)}
-            ORDER BY plan.plan_id ASC`,
+              -- A newer kept list is the current one; an older list must not replace it.
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_plans AS newer
+                INNER JOIN orchestration_v2_projection_runs AS newer_owner
+                  ON newer_owner.thread_id = newer.thread_id AND newer_owner.run_id = newer.run_id
+                WHERE newer.thread_id = ${threadId} AND newer.kind = 'todo_list'
+                  AND newer_owner.status <> 'rolled_back'
+                  AND newer.run_id NOT IN ${sql.in(rolledBackRunIds)}
+                  AND newer_owner.ordinal > owner.ordinal
+              )
+            ORDER BY owner.ordinal DESC, plan.plan_id ASC`,
             ]);
             return {
               ...context,

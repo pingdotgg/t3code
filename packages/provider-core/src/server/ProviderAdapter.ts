@@ -806,6 +806,8 @@ export interface ProviderAdapterRollbackThreadInput {
   readonly providerThreadTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
   /** Whether files are restored next, which background work left running could overwrite. */
   readonly restoreFiles?: boolean;
+  /** The kept task list that a discarded run replaced, for agents that store their list natively. */
+  readonly restoredTaskList?: Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
 }
 
 export interface ProviderAdapterForkThreadInput {

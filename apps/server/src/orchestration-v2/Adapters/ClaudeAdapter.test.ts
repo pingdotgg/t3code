@@ -29,6 +29,7 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
+  PlanId,
   ProviderSessionId,
   ProviderTurnId,
   RunAttemptId,
@@ -8664,6 +8665,102 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
             { id: "task-1", text: "Inspect", status: "completed" },
             { id: "task-2", text: "Implement", status: "completed" },
           ],
+        ]);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { store: "thread", restored: true },
+    { store: "shared", restored: false },
+  ] as const)(
+    "a rewind puts the restored task list back in Claude's $store task store",
+    ({ store, restored }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const configDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-tasks-" });
+        const h = yield* makeClaudeHarness({
+          environment: {
+            CLAUDE_CONFIG_DIR: path.relative(CLAUDE_TEST_RUNTIME_POLICY.cwd ?? ".", configDir),
+            ...(store === "shared" ? { CLAUDE_CODE_TASK_LIST_ID: "shared-list" } : {}),
+          },
+        });
+        const tasksDir = `${configDir}/tasks/${store === "shared" ? "shared-list" : h.threadId}`;
+        yield* fs.makeDirectory(tasksDir, { recursive: true });
+        const discardedState = [
+          { id: "1", subject: "Inspect", status: "completed", description: "Look around" },
+          { id: "2", subject: "Implement", status: "in_progress", description: "" },
+          { id: "3", subject: "Discarded", status: "pending", description: "" },
+          { id: "4", subject: "Internal", status: "pending", metadata: { _internal: true } },
+        ];
+        for (const task of discardedState) {
+          yield* fs.writeFileString(
+            `${tasksDir}/${task.id}.json`,
+            encodeJsonString({ blocks: [], blockedBy: [], ...task }),
+          );
+        }
+        const stored = Effect.gen(function* () {
+          const names = (yield* fs.readDirectory(tasksDir)).toSorted();
+          return yield* Effect.forEach(names, (name) =>
+            fs.readFileString(`${tasksDir}/${name}`).pipe(
+              Effect.map((contents) => {
+                const task = JSON.parse(contents);
+                return `${task.id}:${task.status}:${task.description ?? ""}`;
+              }),
+            ),
+          );
+        });
+
+        yield* h.startTurn("Work on tasks.");
+        yield* h.claude.emitAndWait(
+          F.assistantText("Done.", { uuid: "00000000-0000-4000-8000-000000067475" }),
+        );
+        yield* h.finishTurn();
+        const turn = h.lastProviderTurn();
+        yield* h.runtime.rollbackThread({
+          providerThread: h.lastProviderThread(),
+          target: {
+            type: "provider_turn",
+            checkpointId: CheckpointId.make("cp-restored-tasks"),
+            appRunOrdinal: 1,
+            providerTurn: turn,
+          },
+          providerThreadTurns: [turn, { ...turn, id: ProviderTurnId.make("next"), ordinal: 2 }],
+          restoredTaskList: {
+            id: PlanId.make("plan-restored"),
+            threadId: h.threadId,
+            runId: null,
+            nodeId: NodeId.make("node-restored"),
+            kind: "todo_list",
+            status: "active",
+            steps: [
+              { id: "task-1", text: "Inspect", status: "running" },
+              { id: "task-2", text: "Implement", status: "pending" },
+            ],
+          },
+        });
+        assert.deepEqual(
+          yield* stored,
+          restored
+            ? ["1:in_progress:Look around", "2:pending:", "4:pending:"]
+            : ["1:completed:Look around", "2:in_progress:", "3:pending:", "4:pending:"],
+        );
+        if (!restored) return;
+
+        yield* h.startTurn("Add a task.", { nativeThreadHasTurns: true });
+        yield* emitTaskCall(h, {
+          name: "TaskCreate",
+          input: { subject: "Review", description: "Review." },
+          output: { task: { id: "3", subject: "Review" } },
+        });
+        yield* h.finishTurn();
+        const lists = h.harness
+          .eventsOf("plan.updated")
+          .flatMap((e) => (e.plan.kind === "todo_list" ? [e.plan.steps] : []));
+        assert.deepEqual(lists.at(-1), [
+          { id: "task-1", text: "Inspect", status: "running" },
+          { id: "task-2", text: "Implement", status: "pending" },
+          { id: "task-3", text: "Review", status: "pending" },
         ]);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
