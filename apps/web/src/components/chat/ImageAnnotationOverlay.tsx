@@ -666,13 +666,28 @@ export function ImageAnnotationOverlay({
             </ToggleGroupItem>
           </ToggleGroup>
           <div role="radiogroup" aria-label={gt`Stroke color`} className="flex items-center px-1">
-            {STROKE_COLORS.map((swatch) => (
+            {STROKE_COLORS.map((swatch, index) => (
               <button
                 key={swatch}
                 type="button"
                 role="radio"
                 aria-checked={color === swatch}
                 aria-label={colorLabels[swatch]}
+                tabIndex={color === swatch ? 0 : -1}
+                onKeyDown={(event) => {
+                  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                  const previous = event.key === "ArrowLeft" || event.key === "ArrowUp";
+                  if (!previous && event.key !== "ArrowRight" && event.key !== "ArrowDown") return;
+                  event.preventDefault();
+                  const count = STROKE_COLORS.length;
+                  const next = (index + (previous ? -1 : 1) + count) % count;
+                  const button =
+                    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+                      '[role="radio"]',
+                    )[next];
+                  button?.focus();
+                  button?.click();
+                }}
                 onClick={() => {
                   setColor(swatch);
                   if (tool === "erase") setTool("draw");
