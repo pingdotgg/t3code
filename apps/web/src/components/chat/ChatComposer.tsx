@@ -2452,6 +2452,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             const live = resolveLiveComposerDraftTarget(composerDraftTarget);
             if (live !== null) setComposerDraftPrompt(live, text);
           },
+          attachStoredAudio: (wav, addition) => {
+            const live = resolveLiveComposerDraftTarget(composerDraftTarget);
+            const file = recordingFile(wav);
+            const fits = fileStagingLimit !== null && file.size <= fileStagingLimit;
+            const attachment: ComposerFileAttachment = {
+              type: "file",
+              id: randomUUID(),
+              name: file.name,
+              mimeType: file.type,
+              sizeBytes: file.size,
+              file,
+            };
+            if (
+              live === null ||
+              !fits ||
+              addComposerDraftFiles(live, [attachment], { appendReference: true, addition })
+                .committedIds.length === 0
+            ) {
+              throw new Error(gt`Could not finish voice recording.`);
+            }
+            saveVoiceRecording(file);
+          },
           // The route, not the draft target: a queued-message edit has a draft id but no route.
           open: openDraftRoute,
         },

@@ -109,6 +109,8 @@ type DraftInput = {
 export type VoiceInputPersistentDraft = {
   readonly readStoredText: () => string | null;
   readonly commitStoredText: (text: string) => void;
+  /** Takes a raw recording that ends while no editor shows the draft; throws if it cannot. */
+  readonly attachStoredAudio?: (wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => void;
   readonly open: () => void;
 };
 
@@ -152,7 +154,7 @@ type HookInput = {
   readonly presented?: boolean | undefined;
   /**
    * A draft that is stored outside its editor keeps recording when the editor shows another
-   * owner or unmounts; the transcript lands in the stored draft instead.
+   * owner or unmounts; the transcript or raw recording lands in the stored draft instead.
    */
   readonly persistentDraft?: VoiceInputPersistentDraft | undefined;
 };
@@ -442,6 +444,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
               const response = await fetch(uri, { signal });
               const samples = new Float32Array(await response.arrayBuffer());
               signal.throwIfAborted();
+              if (!live() && persistent?.attachStoredAudio) {
+                persistent.attachStoredAudio(encodeSpeechWav(samples), addition);
+                return;
+              }
               const current = latestRef.current.input;
               if (!live() || current.disabled || !current.attachAudio) {
                 throw new VoiceTranscriptionError({
