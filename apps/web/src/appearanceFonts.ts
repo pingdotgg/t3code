@@ -10,12 +10,28 @@ import {
   MIN_PROMPT_FONT_SIZE,
 } from "@t3tools/contracts/settings";
 
-/** Bundled with the app, so every machine shows the same default font. */
-export const BUNDLED_FONT_FAMILY = "Geist Mono Variable";
-const BUNDLED_FONT_LABEL = "Geist Mono";
+/** Bundled with the app, so every machine shows the same default fonts. */
+export const BUNDLED_FONT_FAMILIES = ["DM Sans Variable", "Geist Mono Variable"] as const;
+
+const IS_APPLE_DEVICE = /mac|iphone|ipad|ipod/i.test(globalThis.navigator?.platform ?? "");
+
+/** Fonts to offer even where the installed ones can't be listed, or don't include them. */
+export const OFFERED_MONO_FONTS: readonly string[] = ["Geist Mono"];
+export const OFFERED_FONTS: readonly string[] = [
+  "DM Sans",
+  ...OFFERED_MONO_FONTS,
+  ...(IS_APPLE_DEVICE ? ["SF Pro"] : []),
+];
+
+// CSS knows these under other names than the ones people pick.
+const CSS_FAMILIES_BY_LABEL = new Map([
+  ["dm sans", '"DM Sans Variable", "DM Sans"'],
+  ["geist mono", '"Geist Mono Variable", "Geist Mono"'],
+  ["sf pro", '-apple-system, BlinkMacSystemFont, "SF Pro"'],
+]);
 
 export const DEFAULT_SANS_FONT_STACK =
-  '"Geist Mono Variable", "Geist Mono", -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif';
+  '"DM Sans Variable", "DM Sans", -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif';
 
 // Some engines map `ui-monospace` to a proportional font, so prefer concrete names.
 export const DEFAULT_CODE_FONT_STACK =
@@ -44,6 +60,8 @@ export function resolveTerminalFontSizePreference(input: {
 function quoteFontFamilyName(name: string): string {
   const bare = name.trim();
   if (bare.length === 0) return "";
+  const known = CSS_FAMILIES_BY_LABEL.get(bare.replace(/^(['"])(.*)\1$/, "$2").toLowerCase());
+  if (known !== undefined) return known;
   if (/^(['"]).*\1$/.test(bare)) return bare;
   if (/^[a-zA-Z][a-zA-Z0-9-]*$/.test(bare)) return bare;
   return `"${bare.replaceAll('"', "")}"`;
@@ -272,7 +290,7 @@ function resolveGenericFamilyLabel(generic: string): string | null {
     }
   }
   // Unnameable Apple faces need -apple-system metrics to distinguish the UI face from SF Mono.
-  if (/mac|iphone|ipad|ipod/i.test(navigator.platform)) {
+  if (IS_APPLE_DEVICE) {
     const systemWidth = measureDomProbeWidth("-apple-system");
     if (systemWidth !== null && widthsMatch(genericWidth, systemWidth)) return "SF Pro";
     return monoLike ? "SF Mono" : "SF Pro";
@@ -287,9 +305,7 @@ export function displayFontFamily(family: string): string {
     .replace(/^(['"])(.*)\1$/, "$2")
     .trim()
     .toLowerCase();
-  if (label === "sf pro") return appearanceFontStack(family, DEFAULT_SANS_FONT_STACK);
-  if (label === "sf mono" || label === BUNDLED_FONT_LABEL.toLowerCase())
-    return DEFAULT_CODE_FONT_STACK;
+  if (label === "sf mono") return DEFAULT_CODE_FONT_STACK;
   return cssFontFamilies(family) ?? "";
 }
 
@@ -307,7 +323,7 @@ export function resolveDefaultFamilyLabel(stack: string): string | null {
       continue;
     }
     if (isFontFamilyAvailable(family)) {
-      return family === BUNDLED_FONT_FAMILY ? BUNDLED_FONT_LABEL : family;
+      return family.replace(/ Variable$/, "");
     }
   }
   return null;

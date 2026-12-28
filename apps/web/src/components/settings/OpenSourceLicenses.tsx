@@ -3,7 +3,7 @@ import {
   translatableMessage,
   thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
-import { ChevronRightIcon, SearchIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -25,7 +25,7 @@ import {
 
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { SettingsSearchInput } from "./SettingsSearchInput";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { Skeleton } from "../ui/skeleton";
 import { SettingsEmpty } from "./SettingsEmpty";
@@ -164,25 +164,14 @@ export function OpenSourceLicensesPanel() {
         {manifest ? (
           <>
             <div className="flex items-center justify-between gap-4 py-3">
-              <InputGroup className="max-w-72">
-                <InputGroupAddon>
-                  <SearchIcon aria-hidden />
-                </InputGroupAddon>
-                <InputGroupInput
-                  aria-label={gt`Search open-source licenses`}
-                  onChange={(event) => setQuery(event.currentTarget.value)}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Escape" || query === "") return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setQuery("");
-                  }}
+              <div className="w-full max-w-72">
+                <SettingsSearchInput
+                  label={gt`Search open-source licenses`}
                   placeholder={gt`Search licenses`}
-                  size="sm"
-                  type="search"
                   value={query}
+                  onChange={setQuery}
                 />
-              </InputGroup>
+              </div>
               <p role="status" className="shrink-0 text-xs text-muted-foreground tabular-nums">
                 {filteredEntries.length === entries.length
                   ? gt`${plural(

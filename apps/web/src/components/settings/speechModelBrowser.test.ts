@@ -62,21 +62,22 @@ const models: readonly EnvironmentSpeechModel[] = [
   },
 ];
 
-it("combines text, all selected languages, and completed downloads without retaining the active model", () => {
+it("combines text and all selected languages, ordered by the chosen column", () => {
   const options = {
     search: "  LOCAL  ",
     locale: "en",
     languages: ["en", "fr"],
-    downloadedOnly: true,
     sort: "size",
-    accuracyLanguage: "en",
     benchmarkTier: "accelerated",
   } as const;
-  expect(filterSpeechModels(models, options).map((entry) => entry.id)).toEqual(["fast", "active"]);
+  expect(filterSpeechModels(models, options).map((entry) => entry.id)).toEqual([
+    "small",
+    "fast",
+    "active",
+  ]);
   expect(
     filterSpeechModels(models, { ...options, search: "fast" }).map((entry) => entry.id),
   ).toEqual(["fast"]);
-  expect(filterSpeechModels(models, { ...options, search: "small" })).toEqual([]);
 });
 
 it("matches ASCII and Turkish capital I queries under a Turkish locale", () => {
@@ -90,9 +91,7 @@ it("matches ASCII and Turkish capital I queries under a Turkish locale", () => {
   const options = {
     locale: "en",
     languages: [],
-    downloadedOnly: false,
     sort: "size",
-    accuracyLanguage: "en",
     benchmarkTier: "accelerated",
   } as const;
 
@@ -104,9 +103,7 @@ it("matches ASCII and Turkish capital I queries under a Turkish locale", () => {
 it("matches a supported language by its localized name", () => {
   const options = {
     languages: [],
-    downloadedOnly: false,
     sort: "size",
-    accuracyLanguage: "en",
     benchmarkTier: "accelerated",
   } as const;
   const english = [{ ...model, languages: ["en"] }];

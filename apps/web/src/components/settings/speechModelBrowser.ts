@@ -1,52 +1,57 @@
 import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@t3tools/contracts/speech";
 import { speechModelMatchesSearch } from "@t3tools/client-runtime/speech-model-search";
-import { recommendSpeechModels } from "@t3tools/shared/speech";
 
-export type SpeechModelSort = "recommended" | "size" | "accuracy" | "speed";
+export type SpeechModelSort = "accuracy" | "speed" | "size";
 
-const modelSortOrder = (model: EnvironmentSpeechModel) => {
-  if (model.active) return 0;
-  if (model.state === "installed") return 1;
-  if (model.state === "downloading" || model.state === "verifying") return 2;
-  return 3;
-};
+export interface SpeechModelFigures {
+  /** Share of words it gets right in the chosen languages, 0 to 1. */
+  readonly accuracy: number | null;
+  /** How many times faster than speech it runs on the reference hardware. */
+  readonly speed: number | null;
+}
 
+/** What a model scored on the reference benchmark. A figure is null when any part went unmeasured. */
+export function speechModelFigures(
+  model: EnvironmentSpeechModel,
+  languages: readonly string[],
+  tier: SpeechBenchmarkTier | undefined,
+): SpeechModelFigures {
+  const compared = languages.length > 0 ? languages : ["en"];
+  const errors = compared.flatMap(
+    (language) => model.benchmark?.accuracy[language]?.errorPercent ?? [],
+  );
+  const seconds = tier === undefined ? null : model.benchmark?.secondsPer30s[tier];
+  // Recommendations weigh several languages by this same geometric mean.
+  const error = Math.exp(
+    errors.reduce((sum, value) => sum + Math.log(Math.max(value, 0.1)), 0) / errors.length,
+  );
+  return {
+    accuracy: errors.length < compared.length ? null : Math.max(0, 1 - error / 100),
+    speed: seconds ? 30 / seconds : null,
+  };
+}
+
+/** The models that speak every chosen language and match the search, best first in one column. */
 export function filterSpeechModels(
   models: readonly EnvironmentSpeechModel[],
   options: {
     readonly search: string;
     readonly locale: string;
     readonly languages: readonly string[];
-    readonly downloadedOnly: boolean;
     readonly sort: SpeechModelSort;
-    readonly accuracyLanguage: string;
     readonly benchmarkTier: SpeechBenchmarkTier | undefined;
   },
-  recommendations = recommendSpeechModels(models, options.languages, options.benchmarkTier),
 ) {
-  const ranks = new Map([...recommendations.keys()].map((id, index) => [id, index]));
   const score = (model: EnvironmentSpeechModel) => {
-    switch (options.sort) {
-      case "size":
-        return model.size;
-      case "accuracy":
-        return model.benchmark?.accuracy[options.accuracyLanguage]?.errorPercent ?? Infinity;
-      case "speed":
-        return options.benchmarkTier === undefined
-          ? Infinity
-          : (model.benchmark?.secondsPer30s[options.benchmarkTier] ?? Infinity);
-      case "recommended":
-        return modelSortOrder(model) * 4 + (ranks.get(model.id) ?? 3);
-    }
+    if (options.sort === "size") return -model.size;
+    const figures = speechModelFigures(model, options.languages, options.benchmarkTier);
+    return figures[options.sort] ?? -1;
   };
   return models
     .filter(
       (model) =>
         options.languages.every((language) => model.languages.includes(language)) &&
-        (!options.downloadedOnly || model.state === "installed") &&
         speechModelMatchesSearch(model, options.search, options.locale),
     )
-    .toSorted(
-      (left, right) => score(left) - score(right) || modelSortOrder(left) - modelSortOrder(right),
-    );
+    .toSorted((left, right) => score(right) - score(left));
 }

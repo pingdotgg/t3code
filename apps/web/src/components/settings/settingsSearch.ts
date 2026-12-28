@@ -467,6 +467,12 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "finished-step-marks",
+    title: msg("Finished step marks"),
+    to: "/settings/chat",
+    searchTerms: [msg("tool call icons squares dots grid pixel marks symbols finished done steps")],
+  },
+  {
     id: "chat-width",
     title: msg("Chat width"),
     to: "/settings/chat",
@@ -655,6 +661,14 @@ const SETTINGS_ROWS = [
     title: msg("Group color background"),
     to: "/settings/sidebar",
     searchTerms: [msg("beta thread group tint colour background highlight sidebar")],
+  },
+  {
+    id: "boring-sidebar-status-sections",
+    title: msg("Needs you and Working above folders"),
+    to: "/settings/sidebar",
+    // Shown only while the boring sidebar is on, so search lands on the parent.
+    targetId: "boring-sidebar",
+    searchTerms: [msg("beta boring sidebar folders status sections top running attention")],
   },
   {
     id: "boring-sidebar-multiline",
@@ -1972,6 +1986,7 @@ const SETTINGS_SUBSECTIONS = {
     title: msg("Messages"),
     rows: [
       "tool-call-visibility",
+      "finished-step-marks",
       "chat-width",
       "html-preview-width",
       "thread-details-items",

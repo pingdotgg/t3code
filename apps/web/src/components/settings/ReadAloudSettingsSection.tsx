@@ -1,8 +1,7 @@
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { plural, part, T, useGT, useLocale, Var } from "gt-react";
+import { T, useGT, useLocale, Var } from "gt-react";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
@@ -30,7 +29,6 @@ import {
   type SpeechSynthesisProvider,
 } from "@t3tools/contracts/readAloud";
 import { CLOUD_SPEECH_PROVIDER_NAMES } from "@t3tools/contracts/speech";
-import { foldSearchText } from "@t3tools/shared/path";
 import {
   getClientSettings,
   useClientSettings,
@@ -41,16 +39,7 @@ import { useEnvironments } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import { readAloudController } from "../../speech/readAloud";
-import {
-  CheckIcon,
-  DownloadIcon,
-  KeyRoundIcon,
-  StarIcon,
-  Trash2Icon,
-  UnplugIcon,
-  XIcon,
-} from "lucide-react";
-import { Badge } from "../ui/badge";
+import { DownloadIcon, KeyRoundIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
@@ -73,12 +62,22 @@ import {
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useCloudRead } from "./CloudVoiceConfiguration";
 import { CatalogCombobox } from "./CatalogCombobox";
-import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
-import { orderSpeechLanguages, useSpeechModelSizeFormatter } from "./SpeechModelComparison";
+import {
+  ModelCancelButton,
+  ModelDownloadButton,
+  ModelProgress,
+  ModelRemoveButton,
+  ModelRow,
+} from "./ModelCatalog";
+import { ModelLanguageFilter } from "./ModelLanguageFilter";
+import {
+  ModelDetails,
+  orderSpeechLanguages,
+  useSpeechModelSizeFormatter,
+} from "./SpeechModelComparison";
 import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages";
 import { ReadAloudKeyDialog } from "./ReadAloudKeyDialog";
 import { SpeechProviderIcon } from "./SpeechProviderIcon";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 function LocalSpeechModel({
   prepared,
@@ -105,16 +104,12 @@ function LocalSpeechModel({
 }) {
   const formatSize = useSpeechModelSizeFormatter();
   const gt = useGT();
-  const locale = useLocale();
-  const languages = model.languages ?? [];
   const canManage = useEnvironmentScope(prepared.environmentId, AuthSettingsWriteScope);
+  const canReadFiles = useEnvironmentScope(prepared.environmentId, AuthFilesystemReadScope);
   const [requesting, setRequesting] = useState(false);
   const [error, setError] = useState("");
   const install = model.install;
   const downloading = install?.state === "downloading" || install?.state === "verifying";
-  const removeLabel = install?.linkedFrom
-    ? gt`Stop using your ${{ name: model.name }} file; the file stays on disk`
-    : gt`Delete ${{ name: model.name }}`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Poll the environment's download progress while it runs.
   useEffect(() => {
     if ((!downloading && !requesting) || refreshing) return;
@@ -154,95 +149,44 @@ function LocalSpeechModel({
       ? 0
       : Math.min(100, (install.downloaded / install.size) * 100);
   return (
-    <div className="py-3.5">
-      <div className="flex flex-col gap-2.5 @min-[28rem]/voice-models:flex-row @min-[28rem]/voice-models:items-start @min-[28rem]/voice-models:gap-4">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-sm font-medium leading-5">{model.name}</span>
-            {recommended && (
-              <Badge variant="outline">
-                <StarIcon className="mr-1 size-3" />
-                {gt`Recommended`}
-              </Badge>
-            )}
-          </div>
-          {model.description ? (
-            <p className="mt-0.5 text-xs leading-normal text-muted-foreground">
-              {model.description}
-            </p>
+    <ModelRow
+      name={model.name}
+      details={<ModelDetails languages={model.languages ?? []} linkedFrom={install.linkedFrom} />}
+      role={recommended ? gt`Recommended` : undefined}
+      selected={selected && install.state === "installed"}
+      line={model.description}
+      download={
+        downloading
+          ? { percent: Math.round(progress), verifying: install.state === "verifying" }
+          : undefined
+      }
+      actions={
+        <>
+          {install.state === "installed" ? (
+            <span className="flex opacity-0 transition-opacity group-focus-within/settings-row:opacity-100 group-hover/settings-row:opacity-100 pointer-coarse:opacity-100">
+              <ModelRemoveButton
+                name={model.name}
+                linked={canReadFiles ? install.linkedFrom !== undefined : undefined}
+                space={formatSize(install.size)}
+                disabled={!canManage || requesting}
+                onRemove={() => void run("remove")}
+              />
+            </span>
           ) : null}
-          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
-            {languages.length > 1 ? (
-              <span>
-                {gt`${plural({ count: languages.length }, { one: part`${{ count: languages.length }} language`, other: part`${{ count: languages.length }} languages` })}`}
-              </span>
-            ) : languages[0] ? (
-              <span>{speechLanguageLabel(languages[0], locale)}</span>
-            ) : null}
-            <span>{formatSize(install.size)}</span>
-          </div>
-          {install.linkedFrom && (
-            <p className="mt-0.5 break-all text-xs text-muted-foreground">
-              <T>
-                Using your file at <Var>{install.linkedFrom}</Var>
-              </T>
-            </p>
-          )}
-          {downloading && (
-            <div className="mt-2">
-              <div
-                role="progressbar"
-                aria-label={gt`${{ name: model.name }} download progress`}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(progress)}
-                className="h-1 overflow-hidden rounded-full bg-muted forced-colors:border"
-              >
-                <div
-                  className="h-full bg-primary transition-[width] duration-200 forced-colors:bg-[Highlight]"
-                  style={{ width: `${progress}%` }}
-                />
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {install.state === "verifying"
-                  ? gt`Verifying download…`
-                  : gt`${{ percent: Math.round(progress) }}% downloaded`}
-              </p>
-            </div>
-          )}
-          {error && (
-            <p role="alert" className="mt-1 text-xs text-destructive">
-              {error}
-            </p>
-          )}
-        </div>
-        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
           {downloading ? (
-            <Button
-              size="icon-sm"
-              variant="outline"
-              aria-label={gt`Cancel ${{ name: model.name }} download`}
+            <ModelCancelButton
+              name={model.name}
               disabled={!canManage}
               onClick={() => void run("cancel")}
-            >
-              <XIcon className="size-3.5" />
-            </Button>
+            />
           ) : install.state === "downloadable" ? (
-            <Button
-              size="sm"
-              variant="outline"
+            <ModelDownloadButton
+              name={model.name}
+              size={formatSize(install.size)}
               disabled={!canManage || requesting}
               onClick={() => void run("download")}
-            >
-              <DownloadIcon />
-              <T>Download</T>
-            </Button>
-          ) : selected ? (
-            <span className="flex h-7 items-center gap-1.5 px-2 text-sm text-muted-foreground">
-              <CheckIcon aria-hidden className="size-3.5" />
-              <T>Selected</T>
-            </span>
-          ) : selectLock === undefined ? (
+            />
+          ) : selected ? null : selectLock === undefined ? (
             <Button size="sm" variant="outline" onClick={onSelect}>
               <T>Use model</T>
             </Button>
@@ -253,25 +197,15 @@ function LocalSpeechModel({
               </Button>
             </SettingsInertControl>
           )}
-          {install.state === "installed" && (
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="outline"
-                  disabled={!canManage || requesting}
-                  aria-label={removeLabel}
-                  onClick={() => void run("remove")}
-                />
-              }
-              label={removeLabel}
-            >
-              {install.linkedFrom ? <UnplugIcon /> : <Trash2Icon />}
-            </SharedTooltipTrigger>
-          )}
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    >
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </ModelRow>
   );
 }
 
@@ -337,11 +271,11 @@ function WordTimingRow({
             {error}
           </span>
         ) : downloading ? (
-          install.state === "verifying" ? (
-            gt`Verifying download…`
-          ) : (
-            gt`${{ percent: Math.round(progress) }}% downloaded`
-          )
+          <ModelProgress
+            name={gt`Word timing`}
+            percent={Math.round(progress)}
+            verifying={install.state === "verifying"}
+          />
         ) : (
           gt`Highlights each word exactly as it is spoken. For non-commercial use only.`
         )
@@ -358,20 +292,13 @@ function WordTimingRow({
             <XIcon className="size-3.5" />
           </Button>
         ) : install.state === "installed" ? (
-          <SharedTooltipTrigger
-            render={
-              <Button
-                size="icon-sm"
-                variant="outline"
-                disabled={!canManage || requesting}
-                aria-label={gt`Delete the word timing model`}
-                onClick={() => void run("remove")}
-              />
-            }
-            label={gt`Delete the word timing model`}
-          >
-            <Trash2Icon />
-          </SharedTooltipTrigger>
+          <ModelRemoveButton
+            name={gt`Word timing`}
+            linked={false}
+            space={formatSize(install.size)}
+            disabled={!canManage || requesting}
+            onRemove={() => void run("remove")}
+          />
         ) : (
           <Button
             size="sm"
@@ -405,7 +332,7 @@ function LocalSpeechModelLink({
   if (!canManage || !canReadFiles) return null;
   return (
     <form
-      className="flex flex-col items-start gap-2 border-t border-border/60 pt-3.5 @min-[28rem]/voice-models:flex-row @min-[28rem]/voice-models:items-center"
+      className="flex flex-col items-start gap-2 pt-3 @min-[28rem]/voice-models:flex-row @min-[28rem]/voice-models:items-center"
       onSubmit={(event) => {
         event.preventDefault();
         setLinking(true);
@@ -449,7 +376,6 @@ function LocalSpeechModelLink({
   );
 }
 
-type LocalModelSort = "recommended" | "size";
 type LocalModelEntry = SpeechSynthesisCatalog["models"][number];
 
 /** Read aloud's local models, browsed like transcription models: by name, language, and size. */
@@ -471,15 +397,11 @@ function LocalSpeechModelBrowser({
   const gt = useGT();
   const locale = useLocale();
   const { reason: selectLock } = useSettingsControlLock({ devicePreference: true });
-  const [search, setSearch] = useState("");
-  const [sort, setSort] = useState<LocalModelSort>("recommended");
-  const [downloadedOnly, setDownloadedOnly] = useState(false);
   const [selection, setSelection] = useState<string[] | null>(null);
   const [preferred] = useState(preferredSpeechLanguages);
   const spoken = [...new Set(models.flatMap((entry) => entry.languages ?? []))];
   const defaultLanguage = preferred.find((code) => spoken.includes(code));
   const selectedLanguages = selection ?? (defaultLanguage ? [defaultLanguage] : []);
-  const query = foldSearchText(search.trim());
   const order = (entry: LocalModelEntry) =>
     entry.id === selectedModel
       ? 0
@@ -491,52 +413,39 @@ function LocalSpeechModelBrowser({
   const shown = models
     .filter(
       (entry) =>
-        selectedLanguages.every((code) => entry.languages?.includes(code) ?? true) &&
-        (!downloadedOnly || entry.install?.state === "installed") &&
-        (!query || foldSearchText(`${entry.name} ${entry.description ?? ""}`).includes(query)),
+        // The one in use stays in view even when it does not speak the chosen languages.
+        entry.id === selectedModel ||
+        selectedLanguages.every((code) => entry.languages?.includes(code) ?? true),
     )
-    .toSorted((left, right) =>
-      sort === "size"
-        ? (left.install?.size ?? 0) - (right.install?.size ?? 0)
-        : order(left) - order(right) ||
-          Number(right.recommended === true) - Number(left.recommended === true),
+    .toSorted(
+      (left, right) =>
+        order(left) - order(right) ||
+        Number(right.recommended === true) - Number(left.recommended === true),
     );
-  const selected = models.find((entry) => entry.id === selectedModel);
-  const rendered = selected && !shown.includes(selected) ? [selected, ...shown] : shown;
-  const sortLabels: Record<LocalModelSort, string> = {
-    recommended: gt`Recommended`,
-    size: gt`Smallest`,
-  };
   return (
     <SettingsRow
       title={gt`Models`}
       description={gt`Run on the environment, so the text never leaves it.`}
       className="@container/voice-models"
+      control={
+        <ModelLanguageFilter
+          languages={orderSpeechLanguages(spoken, preferred, locale)}
+          selected={selectedLanguages}
+          onSelect={setSelection}
+        />
+      }
     >
-      <ModelCatalogToolbar
-        searchLabel={gt`Search speech models`}
-        search={search}
-        onSearch={setSearch}
-        languages={orderSpeechLanguages(spoken, preferred, locale)}
-        selectedLanguages={selectedLanguages}
-        onSelectLanguages={setSelection}
-        sort={sort}
-        sortLabels={sortLabels}
-        onSort={setSort}
-        downloadedOnly={downloadedOnly}
-        onDownloadedOnly={setDownloadedOnly}
-      />
       <div
-        className="mt-1 divide-y divide-border/60"
         role="region"
         aria-label={gt`Read-aloud models`}
+        className="mt-2 divide-y divide-border/50"
       >
-        {shown.length === 0 && (
+        {shown.length === 0 ? (
           <p className="py-3.5 text-sm text-muted-foreground">
             <T>No models match.</T>
           </p>
-        )}
-        {rendered.map((entry) => (
+        ) : null}
+        {shown.map((entry) => (
           <LocalSpeechModel
             key={`${prepared.environmentId}:${entry.id}`}
             prepared={prepared}

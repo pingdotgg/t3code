@@ -750,6 +750,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   ? "fail"
                   : tracePattern(entryIconName)
               }
+              icon={entryIconName}
               className={iconClassName}
             />
           </span>

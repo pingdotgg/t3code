@@ -1,3 +1,5 @@
+import type { FinishedStepMarks } from "@t3tools/contracts/settings";
+import { TraceSignal } from "../chat/TraceSignal";
 import { cn } from "../../lib/utils";
 
 export function ChatWidthPreview({ width }: { width: "comfortable" | "wide" | "full" }) {
@@ -18,6 +20,26 @@ export function ChatWidthPreview({ width }: { width: "comfortable" | "wide" | "f
           <span className="size-2 rounded-full bg-foreground/70" />
         </span>
       </span>
+    </span>
+  );
+}
+
+const finishedSteps = [
+  { pattern: "think", icon: "brain", width: "w-1/3" },
+  { pattern: "look", icon: "search", width: "w-3/5" },
+  { pattern: "command", icon: "terminal", width: "w-2/5" },
+  { pattern: "work", icon: "square-pen", width: "w-1/2" },
+] as const;
+
+export function FinishedStepMarksPreview({ marks }: { marks: FinishedStepMarks }) {
+  return (
+    <span className="flex flex-col gap-2 rounded-md border border-border/60 bg-background p-3 shadow-xs">
+      {finishedSteps.map(({ pattern, icon, width }) => (
+        <span key={pattern} className="flex items-center gap-2">
+          <TraceSignal pattern={pattern} icon={icon} finishedAs={marks} />
+          <span className={cn("h-1 rounded-full bg-foreground/25", width)} />
+        </span>
+      ))}
     </span>
   );
 }

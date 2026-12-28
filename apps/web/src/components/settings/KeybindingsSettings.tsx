@@ -10,7 +10,6 @@ import {
   MinusIcon,
   MoreVertical,
   PlusIcon,
-  SearchIcon,
   TriangleAlertIcon,
 } from "lucide-react";
 import { useLocation } from "@tanstack/react-router";
@@ -64,6 +63,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { SettingsSearchInput } from "./SettingsSearchInput";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { Label } from "../ui/label";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -153,31 +153,19 @@ function KeybindingsSearchInput({
 }) {
   const gt = useGT();
   return (
-    <InputGroup className="min-w-56 flex-1">
-      <InputGroupAddon>
-        <SearchIcon aria-hidden className="size-3.5" />
-      </InputGroupAddon>
-      {/* Native search inputs clear on Escape even during IME composition. */}
-      <InputGroupInput
-        type="text"
-        role="searchbox"
-        enterKeyHint="search"
-        value={query}
-        onChange={(event) => onChange(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (!isBareEscape(event) || event.nativeEvent.isComposing || event.keyCode === 229)
-            return;
-          event.preventDefault();
-          if (query.length > 0 || event.repeat) {
-            event.stopPropagation();
-            onChange("");
-          } else event.currentTarget.blur();
-        }}
+    <div className="min-w-56 flex-1">
+      <SettingsSearchInput
+        label={gt`Search keybindings`}
         placeholder={gt`Search by name or keys`}
-        aria-label={gt`Search keybindings`}
-        size="sm"
+        value={query}
+        onChange={onChange}
+        onKeyDown={(event) => {
+          if (!isBareEscape(event)) return;
+          event.preventDefault();
+          event.currentTarget.blur();
+        }}
       />
-    </InputGroup>
+    </div>
   );
 }
 

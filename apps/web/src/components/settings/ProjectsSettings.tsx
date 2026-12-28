@@ -1,13 +1,13 @@
 import { useSettingsSubsection } from "./settingsSearch";
-import { useState, useRef } from "react";
+import { useState } from "react";
 import { foldSearchText } from "@t3tools/shared/path";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { SettingsSearchInput } from "./SettingsSearchInput";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { SettingsListIntro } from "./SettingsListIntro";
-import { FolderOpenIcon, PinIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
+import { FolderOpenIcon, PinIcon, PlusIcon } from "lucide-react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
 import { useRemoveProjectMembers } from "../../hooks/useRemoveProjectMembers";
@@ -140,7 +140,6 @@ function NewProjectsSection() {
 }
 
 function ProjectList({ query, setQuery }: { query: string; setQuery: (value: string) => void }) {
-  const input = useRef<HTMLInputElement>(null);
   const gt = useGT();
   const { groups: allGroups, search, environment, selectScope } = useSettingsScope();
   // A picked machine narrows every row, so nothing done from here reaches the other ones.
@@ -178,48 +177,12 @@ function ProjectList({ query, setQuery }: { query: string; setQuery: (value: str
       ) : null}
       {groups.length > 3 || query ? (
         <div className="py-3">
-          <InputGroup>
-            <InputGroupAddon>
-              <SearchIcon aria-hidden />
-            </InputGroupAddon>
-            <InputGroupInput
-              ref={input}
-              role="searchbox"
-              value={query}
-              aria-label={gt`Search projects`}
-              placeholder={gt`Search projects`}
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(event) => setQuery(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Escape" || event.defaultPrevented) return;
-                if (event.nativeEvent.isComposing || event.keyCode === 229) {
-                  event.stopPropagation();
-                  return;
-                }
-                if (query || event.repeat) {
-                  event.stopPropagation();
-                  event.preventDefault();
-                  setQuery("");
-                }
-              }}
-            />
-            {query ? (
-              <InputGroupAddon align="inline-end">
-                <Button
-                  size="icon-micro"
-                  variant="ghost-muted"
-                  aria-label={gt`Clear search`}
-                  onClick={() => {
-                    setQuery("");
-                    input.current?.focus();
-                  }}
-                >
-                  <XIcon />
-                </Button>
-              </InputGroupAddon>
-            ) : null}
-          </InputGroup>
+          <SettingsSearchInput
+            label={gt`Search projects`}
+            placeholder={gt`Search projects`}
+            value={query}
+            onChange={setQuery}
+          />
         </div>
       ) : null}
       {ordered.length === 0 && term ? (

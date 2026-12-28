@@ -299,8 +299,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 @theme {
   --font-system: system-ui, sans-serif;
   --font-sans:
-    "Geist Mono Variable", "Geist Mono", -apple-system, BlinkMacSystemFont, "Inter Variable",
-    "Segoe UI", system-ui, sans-serif;
+    "DM Sans Variable", "DM Sans", -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI",
+    system-ui, sans-serif;
   --font-mono:
     "Geist Mono Variable", "Geist Mono", ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas,
     "Liberation Mono", monospace;
@@ -835,6 +835,25 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   animation: var(--animate-spin);
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
+}
+
+/* The query container is the space left between the logo and the row controls. */
+@media (prefers-reduced-motion: no-preference) and (not (pointer: coarse)) {
+  /* The name keeps its full width until it has slid back. */
+  .model-picker-name {
+    transition:
+      translate 200ms ease-out,
+      width 0s 200ms allow-discrete;
+  }
+
+  [data-slot="combobox-item"]:is(:hover, :focus-within) .model-picker-name,
+  [data-model-picker-keyboard] [data-slot="combobox-item"][data-highlighted] .model-picker-name {
+    width: max-content;
+    translate: min(0px, 100cqw - 100%);
+    /* A steady reading speed: about 20 characters are in view, and each hidden one adds time. */
+    transition: translate max(600ms, (var(--name-length) - 20) * 75ms)
+      cubic-bezier(0.3, 0.1, 0.7, 0.9) 250ms;
+  }
 }
 
 @keyframes live-activity-focus {
