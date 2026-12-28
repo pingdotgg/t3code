@@ -165,6 +165,14 @@ export const resolveServiceLauncherMode = Effect.fn("cloud.service_launcher_clie
   },
 );
 
+/** Whether the launcher can still roll this start back to the version before an update. */
+export const isUpdateTrial = Effect.fn("cloud.service_launcher_client.is_update_trial")(
+  function* () {
+    const { context } = yield* resolveStartup();
+    return context?.update?.status === "pending";
+  },
+);
+
 const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_windows_shims")(
   function* (input: { readonly baseDir: string; readonly targetVersion: string }) {
     const fs = yield* FileSystem.FileSystem;

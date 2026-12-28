@@ -1,18 +1,23 @@
+import * as NodeSqlite from "node:sqlite";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
+import { replaceDatabaseFile } from "./rewriteNoCopyOnWrite.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
 const makeRecordingSqliteClientLayer = () => {
@@ -217,3 +222,48 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
     }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
   );
 });
+
+it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  "replaces the database file without letting another connection write to the old one",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-replace-" });
+      const dbPath = path.join(directory, "statev2.sqlite");
+      const inode = Effect.map(fs.stat(dbPath), (info) => info.ino);
+      const openIdle = Effect.acquireRelease(
+        Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath, { timeout: 0 })),
+        (database) => Effect.sync(() => database.close()),
+      );
+
+      const original = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA journal_mode = WAL`;
+        yield* sql`CREATE TABLE kept (body TEXT)`;
+        yield* sql`INSERT INTO kept VALUES ('kept')`;
+        yield* sql`CREATE TABLE filler AS SELECT randomblob(500000)`;
+        const before = yield* inode;
+        const refused = yield* Effect.flip(Effect.scoped(replaceDatabaseFile(dbPath)));
+        assert.equal(refused._tag, "DatabaseRewriteError");
+        assert.deepEqual(yield* inode, before);
+        return before;
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+      // It holds no SQLite lock before its first query, so the replacement cannot see it.
+      const idle = yield* openIdle;
+      const serverScope = yield* Scope.make();
+      yield* replaceDatabaseFile(dbPath).pipe(Scope.provide(serverScope));
+
+      assert.notDeepEqual(yield* inode, original);
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO kept VALUES ('new')`;
+        assert.throws(() => idle.exec("INSERT INTO kept VALUES ('lost')"), /locked/);
+        // Without the lock, a checkpoint would move the new file's WAL into the old file.
+        yield* Scope.close(serverScope, Exit.void);
+        assert.throws(() => idle.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get(), /malformed/);
+        assert.deepEqual(yield* sql`SELECT body FROM kept`, [{ body: "kept" }, { body: "new" }]);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

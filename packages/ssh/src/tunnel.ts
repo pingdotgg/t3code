@@ -906,11 +906,12 @@ server_running() {
     *Z*) return 1 ;;
   esac
 }
-# Only a fresh launch owns this log. A migration can take minutes before HTTP starts.
+# Only a fresh launch owns this log. A migration can take minutes before HTTP starts, and a
+# file rewrite can finish before the migrations start, so only the last line counts.
 server_migrating() {
   server_running "$REMOTE_PID" &&
-    grep -Fq -e ${shellSingleQuote(DATABASE_MIGRATIONS_STARTED_MESSAGE)} -e ${shellSingleQuote(DATABASE_MIGRATION_PROGRESS_MESSAGE)} "$LOG_FILE" &&
-    ! grep -Fq ${shellSingleQuote(DATABASE_MIGRATIONS_FINISHED_MESSAGE)} "$LOG_FILE"
+    grep -F -e ${shellSingleQuote(DATABASE_MIGRATIONS_STARTED_MESSAGE)} -e ${shellSingleQuote(DATABASE_MIGRATION_PROGRESS_MESSAGE)} -e ${shellSingleQuote(DATABASE_MIGRATIONS_FINISHED_MESSAGE)} "$LOG_FILE" |
+      tail -n 1 | grep -Fvq ${shellSingleQuote(DATABASE_MIGRATIONS_FINISHED_MESSAGE)}
 }
 wait_for_new_server() {
   wait_ready "@@T3_READY_TIMEOUT_MS@@" && return 0

@@ -1,0 +1,207 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no free-space query, and the lock must be a native SQLite handle.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeSqlite from "node:sqlite";
+
+import {
+  DATABASE_MIGRATIONS_FINISHED_MESSAGE,
+  formatDatabaseMigrationProgress,
+} from "@t3tools/shared/databaseMigrationLog";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+
+import { isUpdateTrial } from "../cloud/serviceLauncherClient.ts";
+import {
+  isNoCopyOnWrite,
+  markNoCopyOnWrite,
+  onBtrfs,
+  run,
+  setNoCopyOnWrite,
+} from "../noCopyOnWrite.ts";
+import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
+import { checkDatabaseFile } from "./Migrations.ts";
+
+class DatabaseRewriteError extends Schema.TaggedError<DatabaseRewriteError>()(
+  "DatabaseRewriteError",
+  { reason: Schema.String, cause: Schema.optional(Schema.Defect()) },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+const FREE_SPACE_MARGIN_BYTES = 1024 ** 3;
+const STEP = { current: 1, total: 1, long: true };
+
+/** Refuses while another connection is in use. A database outside WAL stays locked until closed. */
+const openDatabase = (dbPath: string, journalMode: "delete" | "wal") =>
+  Effect.acquireRelease(
+    Effect.try({
+      try: () => {
+        const database = new NodeSqlite.DatabaseSync(dbPath, { timeout: 0 });
+        const expectMode = (pragma: string) => {
+          const mode = database.prepare(pragma).get()?.journal_mode;
+          if (mode !== journalMode) throw new Error(`journal_mode is ${String(mode)}.`);
+        };
+        try {
+          expectMode(`PRAGMA journal_mode = ${journalMode}`);
+          if (journalMode === "delete") {
+            database.exec("BEGIN EXCLUSIVE");
+            // Another process can turn WAL back on before the lock, and a copy would miss that WAL.
+            // Exclusive locking mode has no such gap, but leaves a journal beside the new file.
+            expectMode("PRAGMA journal_mode");
+          }
+          return database;
+        } catch (cause) {
+          database.close();
+          throw cause;
+        }
+      },
+      catch: (cause) =>
+        new DatabaseRewriteError({ reason: `Could not lock or switch ${dbPath}.`, cause }),
+    }),
+    (database) => Effect.sync(() => database.close()),
+  );
+
+const attempt = <A>(evaluate: () => Promise<A>) =>
+  Effect.tryPromise({
+    try: evaluate,
+    catch: (cause) => new DatabaseRewriteError({ reason: "Could not check the database.", cause }),
+  });
+
+const syncPath = Effect.fnUntraced(function* (path: string) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* Effect.scoped(Effect.flatMap(fs.open(path, { flag: "r" }), (file) => file.sync));
+});
+
+const copyPathOf = (dbPath: string) => `${dbPath}.no-cow`;
+const oldPathOf = (dbPath: string) => `${copyPathOf(dbPath)}-old`;
+
+// With the journals, or SQLite could replay one from a killed attempt into the next copy.
+const removeLeftovers = Effect.fnUntraced(function* (dbPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* Effect.forEach(
+    ["", "-journal", "-wal", "-shm", "-old"],
+    (suffix) => fs.remove(copyPathOf(dbPath) + suffix, { force: true }),
+    { discard: true },
+  );
+});
+
+const createCopyFile = Effect.fnUntraced(function* (dbPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const copyPath = copyPathOf(dbPath);
+  const info = yield* fs.stat(dbPath);
+  const size = Number(info.size);
+  const { bavail, bsize } = yield* attempt(() => NodeFSP.statfs(path.dirname(dbPath)));
+  // The original can be compressed, but btrfs never compresses a No_COW file.
+  if (bavail * bsize < size + FREE_SPACE_MARGIN_BYTES) {
+    return yield* new DatabaseRewriteError({ reason: "Not enough free disk space for the copy." });
+  }
+  yield* fs.writeFile(copyPath, new Uint8Array(), { flag: "wx" });
+  yield* fs.chmod(copyPath, info.mode & 0o777);
+  yield* Effect.promise(() => setNoCopyOnWrite(copyPath, true));
+  const marked = yield* Effect.promise(
+    async () => !(await onBtrfs(copyPath)) || (await isNoCopyOnWrite(copyPath)),
+  );
+  if (!marked) return yield* new DatabaseRewriteError({ reason: "chattr +C did not apply." });
+});
+
+const copyAndRename = Effect.fnUntraced(function* (dbPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const copyPath = copyPathOf(dbPath);
+  // Closing a descriptor this process opens on the database would drop the lock.
+  const copied = yield* Effect.promise((signal) => run("cp", [dbPath, copyPath], signal));
+  if (copied === undefined) return yield* new DatabaseRewriteError({ reason: "cp failed." });
+  yield* syncPath(copyPath);
+  // Now, because the switch needs an exclusive lock that the server's connections would wait for.
+  yield* Effect.scoped(openDatabase(copyPath, "wal"));
+  yield* fs.link(dbPath, oldPathOf(dbPath));
+  yield* fs.rename(copyPath, dbPath);
+});
+
+/**
+ * Makes the old file unusable. SQLite would pair it with the new file's WAL in a process that
+ * opened it before the rename and queries it after the lock is gone. Cutting it also frees its
+ * space. An empty file is not an option: SQLite deletes a WAL that it finds beside one.
+ */
+const cutOldFile = Effect.fnUntraced(function* (dbPath: string) {
+  const path = yield* Path.Path;
+  // A power loss must not bring back the old file under the database's name once it is cut.
+  yield* syncPath(path.dirname(dbPath));
+  const cut = yield* Effect.promise((signal) =>
+    run("truncate", ["--no-create", "-s", "4096", oldPathOf(dbPath)], signal),
+  );
+  if (cut === undefined) return yield* new DatabaseRewriteError({ reason: "truncate failed." });
+  yield* removeLeftovers(dbPath);
+});
+
+/** Shows the copy as an upgrade step, which clients already wait for. */
+const reportProgress = Effect.fnUntraced(function* <A, E, R>(copy: Effect.Effect<A, E, R>) {
+  const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
+  const report = (step: typeof STEP | null) =>
+    Option.isSome(progress) ? Ref.set(progress.value.current, step) : Effect.void;
+  yield* report(STEP);
+  yield* Effect.log(formatDatabaseMigrationProgress(STEP)).pipe(
+    Effect.annotateLogs({ step: "Rewrite the database without btrfs copy-on-write" }),
+  );
+  return yield* copy.pipe(
+    Effect.ensuring(Effect.andThen(report(null), Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE))),
+  );
+});
+
+/**
+ * Replaces the database with a copy in a new file, which btrfs can mark No_COW while it is empty.
+ * A failure before the rename leaves the original in place. After it, the old file stays locked
+ * until the scope closes, whatever happens to the cut.
+ */
+export const replaceDatabaseFile = Effect.fn("replaceDatabaseFile")(function* (dbPath: string) {
+  const lock = yield* Scope.fork(yield* Effect.scope);
+  const undo = Effect.andThen(Effect.ignore(removeLeftovers(dbPath)), Scope.close(lock, Exit.void));
+  yield* createCopyFile(dbPath).pipe(
+    Effect.andThen(openDatabase(dbPath, "delete").pipe(Scope.provide(lock))),
+    Effect.onError(() => undo),
+  );
+  yield* copyAndRename(dbPath).pipe(
+    Effect.onError(() => undo),
+    Effect.andThen(Effect.ignore(cutOldFile(dbPath), { log: true })),
+    reportProgress,
+  );
+});
+
+/**
+ * Btrfs sets No_COW only on empty files, so a database from before its folder was marked keeps
+ * fragmenting until it is rewritten. Run while owning the T3 home, before anything opens it, in a
+ * scope that closes after the server's own connections.
+ */
+export const rewriteNoCopyOnWrite = Effect.fn("rewriteNoCopyOnWrite")(
+  function* (dbPath: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = path.dirname(dbPath);
+    if (!(yield* Effect.promise(() => onBtrfs(directory))) || !(yield* fs.exists(dbPath))) return;
+    // The trial's backup keeps the old blocks in use, and a rollback could not clone it back.
+    if (yield* isUpdateTrial()) return;
+    yield* removeLeftovers(dbPath);
+    if (!(yield* Effect.promise(() => isNoCopyOnWrite(dbPath)))) {
+      // Renaming over a symlink would replace the link.
+      if (!(yield* attempt(() => NodeFSP.lstat(dbPath))).isFile()) return;
+      // A server older than the database refuses to start; it must not copy it first.
+      yield* checkDatabaseFile(dbPath);
+      yield* replaceDatabaseFile(dbPath);
+    }
+    // Beside a No_COW database, so update backups can still clone the WAL together with it.
+    yield* Effect.promise(() => markNoCopyOnWrite(directory));
+  },
+  Effect.catch((cause) =>
+    Effect.logWarning(
+      "Could not rewrite the database without btrfs copy-on-write. The next start tries again.",
+      { cause },
+    ),
+  ),
+);

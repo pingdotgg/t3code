@@ -19,6 +19,7 @@ import {
 } from "./Migrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
+import { rewriteNoCopyOnWrite } from "./rewriteNoCopyOnWrite.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
@@ -212,16 +213,21 @@ export const layerMemory = NodeSqliteClient.layerMemory(layerSetup);
 
 const makeLayerConfig = <E, R>(
   fromPath: (dbPath: string) => Layer.Layer<SqlClient.SqlClient, E, R>,
+  options?: { readonly server?: boolean },
 ) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const { dbPath } = yield* ServerConfig.ServerConfig;
       yield* initializeV2Database(dbPath);
+      if (options?.server) yield* rewriteNoCopyOnWrite(dbPath);
       return fromPath(dbPath);
     }),
   );
 
 export const layerConfig = makeLayerConfig(layerFromPath);
+
+/** Can copy the whole database once, which a CLI command must not wait for. */
+export const layerServerConfig = makeLayerConfig(layerFromPath, { server: true });
 
 /** For CLI commands: pending migrations run only while no server owns the T3 home. */
 export const layerCliConfig = makeLayerConfig(

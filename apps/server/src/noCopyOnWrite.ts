@@ -12,9 +12,10 @@ export async function onBtrfs(target: string): Promise<boolean> {
   return stats?.type === BTRFS_SUPER_MAGIC;
 }
 
-const run = (command: string, args: ReadonlyArray<string>) =>
+/** Standard output, or undefined when the command failed. */
+export const run = (command: string, args: ReadonlyArray<string>, signal?: AbortSignal) =>
   new Promise<string | undefined>((resolve) => {
-    NodeChildProcess.execFile(command, args, (error, stdout) =>
+    NodeChildProcess.execFile(command, args, { signal }, (error, stdout) =>
       resolve(error === null ? stdout : undefined),
     );
   });
