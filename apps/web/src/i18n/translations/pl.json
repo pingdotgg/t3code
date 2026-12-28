@@ -11192,8 +11192,8 @@
   "be82bbfef472ab44": "Nie znaleziono ustawień",
   "6dc60d2bf74253b3": "Pokaż wszystkie elementy nawigacji",
   "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
+  "951641cc8515a07a": [["enabled"], " z ", ["total"], " włączonych"],
   "e164e8883d084536": "Wybierz linki widoczne na pasku bocznym. Ustawienia są zawsze widoczne. Zapisano na tym urządzeniu.",
-  "7d79f3ae32610465": [{ "i": 1, "v": "v" }, " z ", { "i": 2, "v": "v" }, " włączonych"],
   "f9f538bd9cc68303": "Wybierz, co i gdzie pokazują karty wątków na pasku bocznym.",
   "333f3ccf5decfe2b": "Przywróć domyślny układ wierszy wątków na pasku bocznym",
   "5493cf82a84deb83": ["Usunięto: ", ["item"], "."],
@@ -11545,8 +11545,18 @@
   "d2ec244eb75fd586": "Artefakty przeglądarki",
   "a799e6d770a336e4": ["zwolniono ", ["size"]],
   "13e7faef464f6529": [["omitted", "plural", { "few": [["environment"], ": jeszcze ", ["count"], " wyniki."], "many": [["environment"], ": jeszcze ", ["count"], " wyników."], "one": [["environment"], ": jeszcze ", ["count"], " wynik."], "other": [["environment"], ": jeszcze ", ["count"], " wyników."] }]],
-  "6281b40ab653c771": [["removed"], " usunięte, ", ["kept"], " zachowane, ", ["failed"], " nieudane"],
-  "4892f236ea587340": [["removed"], " usunięte, ", ["kept"], " zachowane"],
+  "99c7db649ad351d3": [
+    ["removed", "plural", { "few": [["removed"], " usunięte"], "many": [["removed"], " usuniętych"], "one": [["removed"], " usunięty"], "other": [["removed"], " usuniętych"] }],
+    ", ",
+    ["kept", "plural", { "few": [["kept"], " zachowane"], "many": [["kept"], " zachowanych"], "one": [["kept"], " zachowany"], "other": [["kept"], " zachowanych"] }],
+    ", ",
+    ["failed", "plural", { "few": [["failed"], " nieudane"], "many": [["failed"], " nieudanych"], "one": [["failed"], " nieudany"], "other": [["failed"], " nieudanych"] }]
+  ],
+  "4005eb60365acc88": [
+    ["removed", "plural", { "few": [["removed"], " usunięte"], "many": [["removed"], " usuniętych"], "one": [["removed"], " usunięty"], "other": [["removed"], " usuniętych"] }],
+    ", ",
+    ["kept", "plural", { "few": [["kept"], " zachowane"], "many": [["kept"], " zachowanych"], "one": [["kept"], " zachowany"], "other": [["kept"], " zachowanych"] }]
+  ],
   "a34c210fdd0ac8e8": [
     [
       "count",
