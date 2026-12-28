@@ -536,6 +536,8 @@ export const OrchestrationV2LimitRecovery = Schema.Struct({
   resetAt: IsoDateTime,
   autoResume: Schema.Boolean,
   snooze: Schema.optional(Schema.Boolean),
+  /** The resume was armed and then cancelled or stopped. A snooze can outlive it. */
+  resumeCancelled: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;
 

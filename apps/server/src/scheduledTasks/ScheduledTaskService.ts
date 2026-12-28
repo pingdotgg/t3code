@@ -1428,10 +1428,12 @@ export const layer = Layer.effect(
           const nowMs = yield* Clock.currentTimeMillis;
           const untilResetMs =
             spentOnce && resetAt !== null ? Date.parse(resetAt) - nowMs : Infinity;
-          // Cancel auto-resume and Stop record that this run is not to be sent again; a
-          // snooze-only record keeps `snooze` and decides nothing about sending.
+          // Cancel auto-resume and Stop record that this run is not to be sent again. A
+          // snooze-only record decides nothing about sending.
           const cancelled =
-            recovery !== undefined && !recovery.autoResume && recovery.snooze !== true;
+            recovery !== undefined &&
+            !recovery.autoResume &&
+            (recovery.snooze !== true || recovery.resumeCancelled === true);
           if (spentOnce && resetAt !== null && !cancelled && (superseded || untilResetMs <= 0)) {
             // Recovery continues only the thread's latest run, on the provider that refused it,
             // when its resume is on or, with nothing recorded yet, the setting is. Otherwise
@@ -1900,7 +1902,8 @@ export const layer = Layer.effect(
               ? null
               : limitedUntil !== null &&
                   scheduleSource.enabled &&
-                  scheduleSource.schedule.type === "once"
+                  // A time saved while this send waited is the user's, not this refusal's.
+                  isSameSchedule(active.schedule, scheduleSource.schedule)
                 ? limitedUntil
                 : nextRunAfterRun(
                     { ...scheduleSource, lastRunAt: startedAtIso },

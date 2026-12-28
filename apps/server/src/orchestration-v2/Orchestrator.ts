@@ -1488,19 +1488,23 @@ function usageLimitHoldsQueue(
 }
 
 /**
- * The reported reset, while still ahead, of the usage limit that ended this provider's latest
- * run. A limit on another model is not this one's: Claude reports model-only weekly limits.
+ * The reported reset, while still ahead, of the usage limit that ended the thread's latest run
+ * on this provider. A limit on another model is not this one's: Claude reports model-only
+ * weekly limits.
  */
 function usageLimitResetAhead(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  latest: OrchestrationV2Run,
+  turnItems: OrchestrationV2ThreadProjection["turnItems"],
   selection: ModelSelection,
   now: DateTime.Utc,
 ): string | null {
-  const limited = latestExecutedRun(
-    projection.runs.filter((run) => run.providerInstanceId === selection.instanceId),
-  );
-  if (limited === null || limited.modelSelection.model !== selection.model) return null;
-  const failure = latestRootProviderFailure(limited, projection.turnItems);
+  if (
+    latest.providerInstanceId !== selection.instanceId ||
+    latest.modelSelection.model !== selection.model
+  ) {
+    return null;
+  }
+  const failure = latestRootProviderFailure(latest, turnItems);
   return failure?.class === "usage_limit" &&
     failure.resetAt != null &&
     Date.parse(failure.resetAt) > DateTime.toEpochMillis(now)
@@ -6753,6 +6757,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             thread.limitRecovery?.resetAt === command.limitRecovery?.resetAt
               ? thread.limitRecovery
               : null;
+          const autoResume =
+            command.limitRecovery?.autoResume ?? previousRecovery?.autoResume ?? false;
           const limitRecovery =
             command.limitRecovery === undefined
               ? thread.limitRecovery
@@ -6760,10 +6766,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? null
                 : {
                     ...command.limitRecovery,
-                    autoResume:
-                      command.limitRecovery.autoResume ?? previousRecovery?.autoResume ?? false,
+                    autoResume,
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     requestId: command.commandId,
+                    ...(!autoResume &&
+                    (previousRecovery?.autoResume || previousRecovery?.resumeCancelled)
+                      ? { resumeCancelled: true as const }
+                      : {}),
                   };
           return {
             ...thread,
@@ -9191,12 +9200,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // drop a resume that is due, so it waits out the sweeps that arm and send that resume.
   const limitRecoveryDueRetryAt = Effect.fnUntraced(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
-    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "turnItems">,
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "turnItems">,
+    latest: OrchestrationV2Run,
     now: DateTime.Utc,
   ) {
-    const latest = latestExecutedRun(projection.runs);
     if (
-      latest?.providerInstanceId !== projection.thread.providerInstanceId ||
+      latest.providerInstanceId !== projection.thread.providerInstanceId ||
       latestRootProviderFailure(latest, projection.turnItems)?.class !== "usage_limit"
     ) {
       return null;
@@ -10264,16 +10273,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
     const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun;
-    // Started now it would fail and be spent. Read from records this dispatch already loaded.
+    // Started now it would fail and be spent. Decided from the latest run found above.
     if (
       command.holdForUsageLimit === true &&
       queueBehindRun === undefined &&
+      latestRun?.status === "failed" &&
       (dispatchMode.type === "start_immediately" || dispatchMode.type === "queue_after_active")
     ) {
       const now = yield* DateTime.now;
       const retryAt =
-        usageLimitResetAhead(projection, modelSelection, now) ??
-        (yield* limitRecoveryDueRetryAt(command, projection, now));
+        usageLimitResetAhead(latestRun, projection.turnItems, modelSelection, now) ??
+        (yield* limitRecoveryDueRetryAt(command, projection, latestRun, now));
       if (retryAt !== null) {
         return yield* new OrchestratorUsageLimitedError({
           commandId: command.commandId,
@@ -16820,6 +16830,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         limitRecovery: {
           ...recovery,
           autoResume: false,
+          resumeCancelled: true,
           requestId: input.command.commandId,
         },
         updatedAt: input.now,

@@ -1285,10 +1285,13 @@ it.effect("a one-time run due while its thread waits for a usage limit runs afte
 );
 
 it.effect.each([
-  { name: "is sent on a model the limit does not cover", resumeDue: false },
-  { name: "lets a resume that is due start first", resumeDue: true },
-] as const)("a one-time run due on a usage-limited thread $name", ({ resumeDue }) =>
+  { name: "is sent on a model the limit does not cover", resumeDue: false, edited: false },
+  { name: "lets a resume that is due start first", resumeDue: true, edited: false },
+  { name: "keeps a time saved while its send waited", resumeDue: false, edited: true },
+] as const)("a one-time run due on a usage-limited thread $name", ({ resumeDue, edited }) =>
   Effect.gen(function* () {
+    const beforeSend = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const limited = resumeDue || edited;
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
     const sql = yield* SqlClient.SqlClient;
     const projectId = ProjectId.make("project:test");
@@ -1298,6 +1301,11 @@ it.effect.each([
     const layer = makeScheduledTaskServiceLayer({
       sql,
       settings: { autoResumeLimitedThreads: resumeDue },
+      decorateThreadManagement: (real) => ({
+        ...real,
+        sendToThread: (input) =>
+          Effect.flatten(Ref.get(beforeSend)).pipe(Effect.andThen(real.sendToThread(input))),
+      }),
       adapters: [
         makeCapturingCodexAdapter(turns, {
           response: "ok",
@@ -1324,7 +1332,7 @@ it.effect.each([
               completedAt: limitedAt,
               modelSelection: {
                 instanceId,
-                model: resumeDue ? "gpt-5.4" : "gpt-5.4-weekly-limited",
+                model: limited ? "gpt-5.4" : "gpt-5.4-weekly-limited",
               },
             }),
           },
@@ -1354,13 +1362,13 @@ it.effect.each([
                 message: "Weekly usage limit reached",
                 code: null,
                 retryable: true,
-                resetAt: resumeDue ? "2026-11-01T08:00:00.000Z" : "2026-11-05T07:00:00.000Z",
+                resetAt: limited ? "2026-11-01T08:00:00.000Z" : "2026-11-05T07:00:00.000Z",
               },
             },
           },
         ],
       });
-      const { task } = yield* service.upsert({
+      const saved = {
         id: ScheduledTaskId.make("task:limited-model"),
         title: "Release notes",
         prompt: "Draft the release notes",
@@ -1372,7 +1380,8 @@ it.effect.each([
         modelSelection: { instanceId, model: "gpt-5.4" },
         runtimeMode: "full-access",
         interactionMode: "default",
-      });
+      } as const;
+      const { task } = yield* service.upsert(saved);
 
       const refusedTimes = (count: number) =>
         service.subscribeList().pipe(
@@ -1381,6 +1390,21 @@ it.effect.each([
           Stream.runHead,
           Effect.forkChild,
         );
+      if (edited) {
+        const postponedTo = "2026-11-02T09:00:00.000Z";
+        yield* Ref.set(
+          beforeSend,
+          service
+            .upsert({ ...saved, schedule: { type: "once", runAt: postponedTo } })
+            .pipe(Effect.orDie, Effect.asVoid),
+        );
+        const refused = yield* refusedTimes(1);
+        yield* TestClock.adjust("2 minutes");
+        assert.equal(Option.getOrThrow(yield* Fiber.join(refused))?.nextRunAt, postponedTo);
+        yield* effectWorker.drain();
+        assert.lengthOf(yield* Ref.get(turns), 0);
+        return;
+      }
       if (resumeDue) {
         // Held until the reset, then once more: recovery continues only the latest run, so
         // a start at the reset would take the place of the resume that is due.
@@ -1416,13 +1440,16 @@ it.effect.each([
 );
 
 it.effect.each([
-  { laterRun: false, autoResume: false, cancelled: false },
-  { laterRun: true, autoResume: false, cancelled: false },
-  { laterRun: false, autoResume: true, cancelled: false },
-  { laterRun: false, autoResume: false, cancelled: true },
+  { laterRun: false, autoResume: false, cancelled: false, snoozed: false },
+  { laterRun: true, autoResume: false, cancelled: false, snoozed: false },
+  { laterRun: false, autoResume: true, cancelled: false, snoozed: false },
+  { laterRun: false, autoResume: false, cancelled: true, snoozed: false },
+  // A snooze alone decides nothing; a resume cancelled while snoozed stays cancelled.
+  { laterRun: false, autoResume: false, cancelled: false, snoozed: true },
+  { laterRun: false, autoResume: false, cancelled: true, snoozed: true },
 ] as const)(
-  "a one-time run its provider refuses for a usage limit runs again at the reset (later run: $laterRun, resume setting: $autoResume, resume cancelled: $cancelled)",
-  ({ laterRun, autoResume, cancelled }) =>
+  "a one-time run its provider refuses for a usage limit runs again at the reset (later run: $laterRun, resume setting: $autoResume, resume cancelled: $cancelled, snoozed: $snoozed)",
+  ({ laterRun, autoResume, cancelled, snoozed }) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
       const sql = yield* SqlClient.SqlClient;
@@ -1527,6 +1554,15 @@ it.effect.each([
             ],
           });
           assert.equal(Option.getOrThrow(yield* Fiber.join(waiting))?.lastRunStatus, "failed");
+        }
+        if (snoozed) {
+          // As the recovery sweep records it: armed with the snooze when a resume is to follow.
+          yield* threadManagement.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("command:refused:snooze"),
+            threadId,
+            limitRecovery: { runId: run.id, resetAt, autoResume: cancelled, snooze: true },
+          });
         }
         if (cancelled) {
           yield* threadManagement.dispatch({
