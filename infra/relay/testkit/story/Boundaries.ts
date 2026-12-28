@@ -879,7 +879,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
   options: RelayContextOptions = {},
 ) {
   EnvironmentCredentials.__resetCredentialCachesForTest();
-  HostRequests.__resetActiveAddressesForTest();
+  HostRequests.__resetActiveRequestsForTest();
   ApnsProviderTokens.__resetApnsProviderTokenCacheForTest();
 
   const boundaryCalls: Array<string> = [];

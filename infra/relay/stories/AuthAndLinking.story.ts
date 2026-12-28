@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { hostKeyThumbprint } from "@t3tools/shared/hostRequest";
 import { eq, sql } from "drizzle-orm";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -582,9 +583,108 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
     );
   });
 
+  it.effect(
+    "keeps an approved request with its approver after the address changes accounts",
+    () => {
+      const email = "shared@example.test";
+      const approver = Story.User.ref("user_approver", { email });
+      const next = Story.User.ref("user_next", { email: "next@example.test" });
+      const box = Story.Host.ref("env-transferred");
+      return story(
+        Story.User.exists(approver),
+        Story.User.exists(next),
+        Story.Host.requestEnrollment(box, { address: email }),
+        Story.ok(),
+        Story.User.listHostRequests(approver),
+        Story.ok({ requests: [{ status: "pending" }] }),
+        Story.User.approveHostRequest(approver, box),
+        Story.ok(),
+        Story.User.listHostRequests(approver),
+        Story.ok({ requests: [{ status: "approved" }] }),
+
+        Story.do("move the address to the other account", ({ ctx }) =>
+          Effect.sync(() => {
+            ctx.identity.users.set(approver.userId, { primaryEmail: null, verifiedEmails: [] });
+            ctx.identity.users.set(next.userId, { primaryEmail: email, verifiedEmails: [email] });
+          }),
+        ),
+        // Every copy of the approver's old address has expired.
+        Story.advance("11 minutes"),
+        Story.User.listHostRequests(next),
+        Story.ok({ requests: [] }),
+        Story.User.approveHostRequest(next, box),
+        Story.status(404),
+        Story.User.rejectHostRequest(next, box),
+        Story.status(404),
+
+        Story.User.listHostRequests(approver),
+        Story.ok({ requests: [{ status: "approved" }] }),
+        Story.User.rejectHostRequest(approver, box),
+        Story.ok({ status: "rejected" }),
+        Story.Host.pollEnrollment(box),
+        Story.ok({ status: "rejected", challenge: null }),
+      );
+    },
+  );
+
+  it.effect("lets one of two accounts decide a request without telling the other who did", () => {
+    const email = "shared@example.test";
+    const first = Story.User.ref("user_first", { email });
+    const second = Story.User.ref("user_second", { email });
+    const approvedBox = Story.Host.ref("env-raced-approve");
+    const rejectedBox = Story.Host.ref("env-raced-reject");
+    /** Both read the request before either decides; decisions land in the order given. */
+    const race = (box: Story.HostRef, order: ReadonlyArray<"approve" | "reject">) =>
+      Story.do("both accounts decide at once", (state) =>
+        state.ctx.run(
+          Effect.gen(function* () {
+            const requests = yield* HostRequests.HostRequests;
+            const { requestId } = state.getEnrollment(box);
+            const thumbprint = hostKeyThumbprint(state.ensureHost(box).publicKeyPem)!;
+            const decide = {
+              approve: requests.approve({
+                userId: first.userId,
+                requestId,
+                hostKeyThumbprint: thumbprint,
+              }),
+              reject: requests.reject({ userId: second.userId, requestId }),
+            };
+            const [winner, loser] = yield* Effect.forEach(
+              order,
+              (decision) => Effect.result(decide[decision]),
+              { concurrency: "unbounded" },
+            );
+            expect(winner).toMatchObject({ _tag: "Success" });
+            expect(loser).toMatchObject({
+              failure:
+                order[0] === "approve"
+                  ? { _tag: "HostRequestNotFound" }
+                  : { _tag: "HostRequestConflict", status: "rejected" },
+            });
+          }),
+        ),
+      );
+    return story(
+      Story.User.exists(first),
+      Story.User.exists(second),
+      Story.Host.requestEnrollment(approvedBox, { address: email }),
+      Story.ok(),
+      race(approvedBox, ["approve", "reject"]),
+      Story.Host.pollEnrollment(approvedBox),
+      Story.ok({ status: "approved" }),
+
+      Story.Host.requestEnrollment(rejectedBox, { address: email }),
+      Story.ok(),
+      race(rejectedBox, ["reject", "approve"]),
+      Story.Host.pollEnrollment(rejectedBox),
+      Story.ok({ status: "rejected", challenge: null }),
+    );
+  });
+
   it.effect("finds a request among more than the shared list remembers", () => {
     const owner = Story.User.ref("user_flooded", { email: "owner@example.test" });
     const other = Story.User.ref("user_other", { email: "other@example.test" });
+    const box = Story.Host.ref("env-flooded");
     return story(
       Story.User.exists(owner),
       Story.User.exists(other),
@@ -597,12 +697,16 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
               true, '{}', 'pending', '2026', '2026', '2099' from generate_series(1, 2001) i`),
         ),
       ),
-      Story.Host.requestEnrollment(Story.Host.ref("env-flooded"), { hostName: "box" }),
+      Story.Host.requestEnrollment(box, { hostName: "box" }),
       Story.ok(),
       Story.User.listHostRequests(owner),
       Story.ok({ requests: [{ reported: { hostName: "box" } }] }),
       Story.User.listHostRequests(other),
       Story.ok({ requests: [] }),
+      Story.User.approveHostRequest(owner, box),
+      Story.ok(),
+      Story.User.listHostRequests(owner),
+      Story.ok({ requests: [{ status: "approved" }] }),
     );
   });
 
@@ -612,7 +716,8 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
     const listActive = Effect.fnUntraced(
       function* (digest: string) {
         const store = yield* HostRequests.HostRequestStore;
-        const rows = yield* store.listActive([digest], DateTime.formatIso(yield* DateTime.now));
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const rows = yield* store.listActive({ userId: "user", addressDigests: [digest], now });
         return rows.length;
       },
       Effect.orElseSucceed(() => "failed" as const),
@@ -625,7 +730,7 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
       const query = ctx.pg.query.bind(ctx.pg);
       const seen = { refreshes: 0 };
       ctx.pg.query = async (text, ...rest) => {
-        if (text.startsWith('select "address_digest" from "relay_host_requests"')) {
+        if (text.startsWith('select "address_digest", "approver_user_id"')) {
           seen.refreshes += 1;
           await before(seen.refreshes);
         }
