@@ -41,6 +41,7 @@ import {
 } from "./voiceConsent";
 import { getMessages, msg, useMessages } from "gt-react";
 import { translatableError } from "@t3tools/client-runtime/errors";
+import { readAloudController } from "./readAloud";
 
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 
@@ -268,6 +269,7 @@ export class VoiceInputSession {
       },
       getTranscriber: () => (key.grantId ? platform.transcriber : null),
       requestPermission: async () => ({ granted: true, canAskAgain: true }),
+      holdPlayback: readAloudController.hold,
       configureRecording: async () => undefined,
       releaseRecording: async () => platform.cancelRecording(),
       deleteRecording: platform.deleteRecording,

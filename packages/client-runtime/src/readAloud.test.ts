@@ -734,6 +734,83 @@ it("toggles a reply's reading: read, cancel while speech is made, stop, and resu
   expect(controller.getSnapshot().status).toBe("idle");
 });
 
+it("stays silent while held, even for a reply whose formulas were still loading", async () => {
+  let math = deferred<(tex: string) => string>();
+  const play = vi.fn(async () => {});
+  const prepare = vi.fn(async () => {
+    const finished = deferred<void>();
+    return { play, pause: () => {}, stop: () => finished.resolve(), finished: finished.promise };
+  });
+  const controller = createReadAloudController(prepare, undefined, () => math.promise);
+  const until = (status: string) =>
+    new Promise<void>((resolve) => {
+      const unsubscribe = controller.subscribe(() => {
+        if (controller.getSnapshot().status !== status) return;
+        unsubscribe();
+        resolve();
+      });
+    });
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
+  const run = controller.start("1", "Formula: $x$.", settings);
+  const failedStart = controller.hold();
+  const waiting = until("paused");
+  math.resolve((tex) => tex);
+  await waiting;
+  await controller.resume();
+  expect(controller.jump("1", 0)).toBeNull();
+  expect(controller.getSnapshot().status).toBe("paused");
+  expect(play).not.toHaveBeenCalled();
+
+  const playing = until("playing");
+  failedStart(true);
+  await playing;
+
+  const recorded = controller.hold();
+  await controller.toggle("2", "Another reply.", settings);
+  expect(controller.getSnapshot()).toMatchObject({ id: "1", status: "paused" });
+  expect(prepare).toHaveBeenCalledOnce();
+  recorded(false);
+  expect(controller.getSnapshot().status).toBe("paused");
+
+  // What the user paused stays paused.
+  controller.hold()(true);
+  expect(controller.getSnapshot().status).toBe("paused");
+  await controller.resume();
+  expect(controller.getSnapshot().status).toBe("playing");
+  controller.stop();
+  await run;
+
+  // A whole recording passes while the formulas load.
+  play.mockClear();
+  math = deferred();
+  const late = controller.start("2", "Formula: $y$.", settings);
+  controller.hold()(false);
+  const silent = until("paused");
+  math.resolve((tex) => tex);
+  await silent;
+  expect(play).not.toHaveBeenCalled();
+  controller.stop();
+  await late;
+});
+
+it("publishes an idle held state while dictation is preparing", () => {
+  const controller = createReadAloudController(async () => {
+    const finished = deferred<void>();
+    return {
+      play: async () => {},
+      pause: () => {},
+      stop: () => finished.resolve(),
+      finished: finished.promise,
+    };
+  });
+
+  expect(controller.getSnapshot()).toMatchObject({ status: "idle" });
+  const release = controller.hold();
+  expect(controller.getSnapshot()).toMatchObject({ status: "idle", held: true });
+  release(true);
+  expect(controller.getSnapshot()).toMatchObject({ status: "idle", held: false });
+});
+
 it("keeps reading for the reply's host when a reading jumps to another place", async () => {
   const spoken: string[] = [];
   const controller = createReadAloudController(async (text) => {

@@ -18,7 +18,8 @@ const mocks = vi.hoisted(() => ({
   pendingKey: null as Promise<void> | null,
   catalogError: "",
   connection: { environmentId: "voice-host" },
-  playback: { id: null, status: "idle" },
+  playback: { id: null as string | null, status: "idle" as string, held: false },
+  stop: vi.fn(),
 }));
 vi.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: () => null,
@@ -106,7 +107,11 @@ vi.mock("../../components/ui/Button", () => ({
   ),
 }));
 vi.mock("../read-aloud/playback", () => ({
-  readAloudController: { subscribe: () => () => {}, getSnapshot: () => mocks.playback, stop() {} },
+  readAloudController: {
+    subscribe: () => () => {},
+    getSnapshot: () => mocks.playback,
+    stop: () => mocks.stop(),
+  },
 }));
 vi.mock("@t3tools/client-runtime/voice-input", () => ({
   getSpeechSynthesisModels: () => "catalog",
@@ -225,3 +230,18 @@ it.each(["save", "remove"])(
     expect(screen.host.querySelector('[role="alert"]')).toBeNull();
   },
 );
+
+it("keeps Stop preview available while read aloud is held", async () => {
+  mocks.settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" };
+  mocks.playback = { id: "preview", status: "playing", held: true };
+  mocks.stop.mockClear();
+  await using screen = await mount();
+  const button = [...screen.host.querySelectorAll("button")].find(
+    (entry) => entry.textContent === "Stop preview",
+  );
+  expect(button).toBeDefined();
+  expect(button?.disabled).toBe(false);
+  await act(async () => button?.click());
+  expect(mocks.stop).toHaveBeenCalledOnce();
+  mocks.playback = { id: null, status: "idle", held: false };
+});

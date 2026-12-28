@@ -60,7 +60,7 @@ export function ReadAloudBar(props: {
       entering={FadeInDown.duration(180)}
       exiting={FadeOut.duration(120)}
     >
-      <ReadAloudBarControls id={id} status={state.status} />
+      <ReadAloudBarControls id={id} status={state.status} held={state.held === true} />
     </Animated.View>
   );
 }
@@ -68,8 +68,9 @@ export function ReadAloudBar(props: {
 function ReadAloudBarControls(props: {
   readonly id: string;
   readonly status: "loading" | "playing" | "paused";
+  readonly held: boolean;
 }) {
-  const { id, status } = props;
+  const { id, status, held } = props;
   const gt = useGT();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const settings = useReadAloudSettings();
@@ -114,6 +115,7 @@ function ReadAloudBarControls(props: {
           <BarButton
             label={status === "playing" ? gt`Pause reading` : gt`Resume reading`}
             icon={status === "playing" ? "pause.fill" : "play.fill"}
+            disabled={held}
             onPress={() => {
               if (status === "playing") return readAloudController.pause();
               void readAloudController.resume().then(reportError);
@@ -190,13 +192,16 @@ function ReadAloudBarControls(props: {
 function BarButton(props: {
   readonly label: string;
   readonly icon: AppSymbolName;
+  readonly disabled?: boolean;
   readonly onPress: () => void;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.label}
-      className="h-11 w-11 items-center justify-center active:opacity-70"
+      accessibilityState={{ disabled: props.disabled }}
+      className="h-11 w-11 items-center justify-center active:opacity-70 disabled:opacity-50"
+      disabled={props.disabled}
       onPress={props.onPress}
     >
       <SymbolView

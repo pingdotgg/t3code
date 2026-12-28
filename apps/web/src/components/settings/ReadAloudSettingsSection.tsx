@@ -1018,6 +1018,10 @@ export function ReadAloudSettingsSection() {
               <Button
                 size="sm"
                 variant="outline"
+                disabled={
+                  state.held === true &&
+                  !(state.id === "read-aloud-preview" && state.status !== "error")
+                }
                 onClick={() =>
                   state.id === "read-aloud-preview" && state.status !== "error"
                     ? readAloudController.stop()

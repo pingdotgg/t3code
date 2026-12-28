@@ -150,6 +150,33 @@ describe("environment voice input", () => {
     await next.controller.stop();
   });
 
+  it("keeps read aloud held until recorder shutdown and audio cleanup finish", async () => {
+    const stopping = deferred<void>();
+    const releasing = deferred<void>();
+    const releasePlayback = vi.fn();
+    const releaseRecording = vi.fn(() => releasing.promise);
+    const harness = createHarness({
+      holdPlayback: () => releasePlayback,
+      getRecordingHandler: () => async () => undefined,
+      releaseRecording,
+    });
+    harness.recorder.stop.mockImplementation(() => stopping.promise.then(() => undefined));
+
+    await harness.controller.start();
+    const finishing = harness.controller.stop();
+    expect(harness.controller.currentState.phase).toBe("transcribing");
+    expect(releasePlayback).not.toHaveBeenCalled();
+
+    stopping.resolve();
+    await vi.waitFor(() => expect(harness.recorder.stop).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(releaseRecording).toHaveBeenCalledOnce());
+    expect(releasePlayback).not.toHaveBeenCalled();
+
+    releasing.resolve();
+    await finishing;
+    expect(releasePlayback).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
   it.each([
     ["batch audio", {}],
     ["audio a live start left to the file", { start: async () => null }],
@@ -158,14 +185,19 @@ describe("environment voice input", () => {
       .fn<PreparedVoiceTranscription["transcribe"]>()
       .mockRejectedValueOnce(new Error("inference failed"))
       .mockResolvedValueOnce("recovered text");
+    const releasePlayback = vi.fn();
+    const holdPlayback = vi.fn(() => releasePlayback);
     const harness = createHarness({
+      holdPlayback,
       retryFailedRecording: true,
       getTranscriber: () => ({
         prepare: async () => ({ ...preparedTranscription(transcribe), ...live }),
       }),
     });
     await harness.controller.start();
+    expect(releasePlayback).not.toHaveBeenCalled();
     await harness.controller.stop();
+    expect(releasePlayback).toHaveBeenCalledExactlyOnceWith(false);
     expect(harness.controller.currentState.phase).toBe("error");
     expect(harness.deleted).toEqual([]);
 
@@ -176,6 +208,7 @@ describe("environment voice input", () => {
       "file:///voice.m4a",
     ]);
     expect(harness.recorder.record).toHaveBeenCalledOnce();
+    expect(holdPlayback).toHaveBeenCalledOnce();
     expect(harness.commits[0]?.text).toBe("updated recovered text");
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });

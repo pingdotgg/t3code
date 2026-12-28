@@ -51,6 +51,10 @@ function EnabledReadAloudButton({
   const action = useSyncExternalStore(readAloudController.subscribe, () =>
     readAloudButtonAction(readAloudController.getSnapshot(), id),
   );
+  const held = useSyncExternalStore(
+    readAloudController.subscribe,
+    () => readAloudController.getSnapshot().held === true,
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loading the environment's local model while replies are on screen hides its startup from the first click.
   useEffect(() => warmReadAloud(settings), [settings]);
   const gt = useGT();
@@ -67,7 +71,8 @@ function EnabledReadAloudButton({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ selected: reading }}
+      accessibilityState={{ selected: reading, disabled: held }}
+      disabled={held}
       className="items-center justify-center"
       style={{ width: buttonSize, height: buttonSize }}
       onPress={async () => {

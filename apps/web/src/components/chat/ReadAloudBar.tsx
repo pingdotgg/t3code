@@ -53,6 +53,7 @@ export function ReadAloudBar() {
           <ComposerBanner.Content className="gap-1.5">
             <BarButton
               label={toggle}
+              disabled={state.held === true}
               onClick={() =>
                 paused ? void readAloudController.resume() : readAloudController.pause()
               }
@@ -121,6 +122,7 @@ export function ReadAloudBar() {
 function BarButton(props: {
   readonly label: string;
   readonly onClick: () => void;
+  readonly disabled?: boolean;
   readonly children: React.ReactNode;
 }) {
   return (
@@ -132,6 +134,7 @@ function BarButton(props: {
             size="icon-xs"
             variant="ghost"
             aria-label={props.label}
+            disabled={props.disabled}
             onClick={props.onClick}
           >
             {props.children}
