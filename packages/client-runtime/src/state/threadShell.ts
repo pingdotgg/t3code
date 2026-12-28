@@ -969,6 +969,11 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   // A fast refusal can arrive in the first shell of a new thread, or during reconnect.
   const recentTitleFailureMs = 60_000;
+  const titleFailureDetails = {
+    timeout: msg("Timed out"),
+    "usage-limit": msg("Usage limit reached."),
+    other: null,
+  };
   const seenTitleFailure = Atom.family((_key: string) =>
     Atom.make<string | null>(null).pipe(Atom.setIdleTTL(recentTitleFailureMs)),
   );
@@ -992,13 +997,7 @@ export function createEnvironmentThreadShellAtoms(input: {
         toServerClock(thread.environmentId, now) - DateTime.toEpochMillis(last.completedAt);
       if (Math.abs(age) > recentTitleFailureMs || get.once(seen) === last.requestId) return null;
       get.set(seen, last.requestId);
-      const detail =
-        last.initialFailure === "timeout"
-          ? msg("Timed out")
-          : last.initialFailure === "usage-limit"
-            ? msg("Usage limit reached.")
-            : null;
-      return { thread, detail, until: now + 10_000 };
+      return { thread, detail: titleFailureDetails[last.initialFailure], until: now + 10_000 };
     }).pipe(Atom.setIdleTTL(0)),
   );
 

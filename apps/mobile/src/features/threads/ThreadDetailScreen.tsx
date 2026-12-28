@@ -401,19 +401,20 @@ export interface ThreadDetailScreenProps {
 // iOS questions overlay the controls; Android questions stack with child approvals.
 const ComposerPanels = Platform.OS === "android" ? Animated.ScrollView : Animated.View;
 
-function TitleFailureToast({ thread, detail, until }: TitleFailure) {
+function TitleFailureToast({ thread, detail }: TitleFailure) {
   const gt = useGT();
   const m = useMessages();
   const { regenerateThreadTitle } = useThreadListActions();
   const [dismissed, setDismissed] = useState(false);
-  if (useDeadlinePassed(until) || dismissed) return null;
+  if (dismissed) return null;
+  const onPress = () => void regenerateThreadTitle(thread);
   return (
     <View className="mx-3 mb-2">
       <Toast
         tone="warning"
         message={gt`Title generation failed.`}
         {...(detail && { description: m(detail) })}
-        action={{ label: gt`Regenerate title`, onPress: () => void regenerateThreadTitle(thread) }}
+        action={{ label: gt`Regenerate title`, size: "default", onPress }}
         dismissMode="swipe"
         onDismiss={() => setDismissed(true)}
       />
@@ -692,12 +693,10 @@ function ThreadDetailBody(
   const windowHeight = useWindowDimensions().height;
   const navigationHeaderHeight = useBarOverlap();
   const focused = useIsFocused();
-  const foreground = useAppForeground();
-  const failed = useAtomValue(
-    environmentThreadShells.titleFailureAtom(
-      props.canOperateThread && focused && foreground ? props.selectedThreadDetailRef : null,
-    ),
-  );
+  const canRetry = useAppForeground() && focused && props.canOperateThread;
+  const retryRef = canRetry ? props.selectedThreadDetailRef : null;
+  const failed = useAtomValue(environmentThreadShells.titleFailureAtom(retryRef));
+  const expired = useDeadlinePassed(failed?.until ?? null);
   const [screenMetrics, setScreenMetrics] = useState<NativeLayoutMetrics | null>(null);
   const columnMetrics = useNativeColumnLayoutMetrics();
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
@@ -2149,7 +2148,7 @@ function ThreadDetailBody(
                     >
                       <ThreadHandoffCard thread={props.selectedThread} />
                     </View>
-                    {failed && <TitleFailureToast key={failed.until} {...failed} />}
+                    {failed && !expired && <TitleFailureToast key={failed.until} {...failed} />}
                     <UsageLimitRecoveryCard
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}

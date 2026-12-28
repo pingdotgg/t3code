@@ -905,12 +905,10 @@ export const Composer = memo(function Composer(props: {
     (presentation) => presentation?.connection.phase === "connected",
   );
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const foreground = useAppForeground();
   const focused = useIsFocused();
+  const canRetry = useAppForeground() && focused && canOperate && props.run;
   const failure = useAtomValue(
-    environmentThreadShells.titleFailureAtom(
-      props.run && canOperate && focused && foreground ? props.threadRef : null,
-    ),
+    environmentThreadShells.titleFailureAtom(canRetry ? props.threadRef : null),
   );
   const expired = useDeadlinePassed(failure?.until ?? null);
   const operateDenied = connected && !canOperate;

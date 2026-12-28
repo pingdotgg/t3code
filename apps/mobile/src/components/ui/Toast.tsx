@@ -25,7 +25,7 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { AppText } from "./AppText";
-import { Button } from "./Button";
+import { Button, type ButtonProps } from "./Button";
 import { GlassSurface } from "./GlassSurface";
 import { useControlTheme } from "./useControlTheme";
 import { IconButton } from "./IconButton";
@@ -40,7 +40,7 @@ export type ToastProps = {
   /** Replaces the icon the tone gives. */
   readonly icon?: AppSymbolName;
   readonly busy?: boolean;
-  readonly action?: { readonly label: string; readonly onPress: () => void };
+  readonly action?: Pick<ButtonProps, "label" | "onPress" | "size">;
   /** Details a chevron beside the message reveals below it while `expanded`. */
   readonly children?: ReactNode;
   readonly expanded?: boolean;
@@ -76,7 +76,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
     <Button
       label={props.action.label}
       onPress={props.action.onPress}
-      size={Platform.OS === "ios" && inlineAction ? "compact" : "default"}
+      size={props.action.size ?? (Platform.OS === "ios" ? "compact" : "default")}
     />
   ) : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces the toast message to VoiceOver through AccessibilityInfo

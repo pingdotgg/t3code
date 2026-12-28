@@ -235,23 +235,12 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   });
 
   const serverConfigLoaded = serverConfig !== null;
-  const retryTitle = (ref: ScopedThreadRef) => {
-    void regenerateThreadTitle({
-      environmentId: ref.environmentId,
-      input: { threadId: ref.threadId },
-    }).then((result) => {
-      const toast = titleRegenerationToast([result], messages);
-      if (toast) toastManager.add(toast);
-    });
-  };
-  const hidden = use(HiddenThreadContext);
+  const canRetry = canOperateThread && serverConfigLoaded && !use(HiddenThreadContext);
   const failed = useAtomValue(
-    environmentThreadShells.titleFailureAtom(
-      !hidden && canOperateThread && serverConfigLoaded ? threadDetailRef : null,
-    ),
+    environmentThreadShells.titleFailureAtom(canRetry ? threadDetailRef : null),
   );
   const showFailure = useEffectEvent((notice: NonNullable<typeof failed>) => {
-    const ref = scopeThreadRef(notice.thread.environmentId, notice.thread.id);
+    if (!activeThreadRef) return;
     const label = input.hostThreadRef ? notice.thread.title : null;
     const detail = notice.detail && messages(notice.detail);
     const id = toastManager.add({
@@ -259,13 +248,13 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       title: gt`Title generation failed.`,
       description: [label, detail].filter(Boolean).join(" · "),
       timeout: 0,
-      data: { threadRef: input.hostThreadRef ?? ref, dismissAfterVisibleMs: 10_000 },
+      data: { threadRef: input.hostThreadRef ?? activeThreadRef, dismissAfterVisibleMs: 10_000 },
       actionProps: {
         children: gt`Regenerate title`,
         onClick: (event) => {
           event.currentTarget.disabled = true;
           toastManager.close(id);
-          retryTitle(ref);
+          retryTitle();
         },
       },
     });
@@ -885,9 +874,20 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
       if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
       if (activeThreadShell.titleRegeneration != null) return;
-      retryTitle(activeThreadRef);
+      retryTitle();
     },
   } satisfies ChatShortcutCommands;
+
+  function retryTitle() {
+    if (!activeThreadRef) return;
+    void regenerateThreadTitle({
+      environmentId: activeThreadRef.environmentId,
+      input: { threadId: activeThreadRef.threadId },
+    }).then((result) => {
+      const toast = titleRegenerationToast([result], messages);
+      if (toast) toastManager.add(toast);
+    });
+  }
   return {
     shortcuts,
     acknowledgeActiveThreadWoke,

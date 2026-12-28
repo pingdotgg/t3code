@@ -69,9 +69,11 @@ const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limi
 const isRetryableFailure = (error: unknown) =>
   !(isTextGenerationError(error) && PROVIDER_REFUSAL.test(error.detail));
 
-function failureMessage(cause: Cause.Cause<unknown>): string {
+function failureMessage(cause: Cause.Cause<unknown>, initial: boolean): string {
   const error = Cause.squash(cause);
   const output = isTextGenerationError(error) ? error.detail.trimEnd() : "";
+  // The last line may only be a request ID. Classify the full detail for automatic failures.
+  if (initial) return output;
   if (output.length === 0) return "Title generation failed.";
   const detail = output.slice(output.lastIndexOf("\n") + 1).trimStart();
   if (detail.length <= MAX_FAILURE_MESSAGE_LENGTH) return detail;
@@ -81,8 +83,9 @@ function failureMessage(cause: Cause.Cause<unknown>): string {
 const USAGE_LIMIT =
   /\b(?:insufficient_quota|usage_limit_reached|usage limit reached|exceeded your current quota)\b/iu;
 function initialFailure(message: string) {
-  if (/\btimed out\b/iu.test(message)) return "timeout";
-  return USAGE_LIMIT.test(message) ? "usage-limit" : "other";
+  const limit = USAGE_LIMIT.test(message);
+  const reason = limit ? "usage-limit" : /\btimed out\b/iu.test(message) ? "timeout" : "other";
+  return { status: "failed", initialFailure: reason } as const;
 }
 
 const make = Effect.gen(function* () {
@@ -113,12 +116,7 @@ const make = Effect.gen(function* () {
               },
             }
           : input.outcome.status === "failed"
-            ? {
-                outcome: {
-                  status: "failed",
-                  initialFailure: initialFailure(input.outcome.message),
-                },
-              }
+            ? { outcome: initialFailure(input.outcome.message) }
             : {}),
       })
       .pipe(Effect.asVoid);
@@ -275,7 +273,12 @@ const make = Effect.gen(function* () {
               threadId: input.threadId,
               requestId: input.requestId,
               cause,
-            }).pipe(Effect.as({ status: "failed" as const, message: failureMessage(cause) })),
+            }).pipe(
+              Effect.as({
+                status: "failed" as const,
+                message: failureMessage(cause, input.kind.type === "initial"),
+              }),
+            ),
       ),
     );
 
