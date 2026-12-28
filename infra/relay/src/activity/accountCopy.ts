@@ -55,6 +55,11 @@ export interface AccountCopy {
   readonly state: ActivityState | null;
 }
 
+export interface AppliedCopy {
+  /** The generation the object holds afterwards. */
+  readonly generation: number;
+}
+
 /** At `provenAt`, every account outside `waiting` had all of its permission changes applied. */
 export interface Watermark {
   readonly provenAt: number;
