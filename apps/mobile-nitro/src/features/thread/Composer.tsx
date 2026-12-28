@@ -1406,9 +1406,10 @@ export const Composer = memo(function Composer(props: {
       const serverRemoved =
         appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId)) === null;
       if (failure === null || serverRemoved) {
-        discardAttachmentFiles(sending);
         // A kill before the delayed save would bring the sent message back as a draft.
-        void flushComposerDrafts();
+        void flushComposerDrafts().then((persisted) => {
+          if (persisted) discardAttachmentFiles(sending);
+        });
         return;
       }
       setError(failure);

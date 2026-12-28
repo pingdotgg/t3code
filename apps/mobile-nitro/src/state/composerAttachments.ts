@@ -62,6 +62,7 @@ import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
 import {
   clearComposerDraftAttachments,
+  flushComposerDrafts,
   readComposerDraft,
   registerDraftFiles,
   scheduleSave,
@@ -483,6 +484,13 @@ function setDraft(
   else scheduleSave();
 }
 
+function discardAttachmentFilesAfterDraftSave(attachments: ReadonlyArray<DraftAttachment>): void {
+  if (attachments.length === 0) return;
+  void flushComposerDrafts().then((persisted) => {
+    if (persisted) discardAttachmentFiles(attachments);
+  });
+}
+
 registerDraftFiles({
   read: () => appAtomRegistry.get(draftsAtom),
   hydrate: (files, dropped) =>
@@ -508,7 +516,7 @@ export function removeDraftAttachment(key: string, environmentId: EnvironmentId,
     environmentId,
     attachments.filter((attachment) => attachment.id !== id),
   );
-  discardAttachmentFiles(attachments.filter((attachment) => attachment.id === id));
+  discardAttachmentFilesAfterDraftSave(attachments.filter((attachment) => attachment.id === id));
 }
 
 export function clearDraftAttachments(key: string, environmentId: EnvironmentId): void {
@@ -516,7 +524,7 @@ export function clearDraftAttachments(key: string, environmentId: EnvironmentId)
   clearComposerDraftAttachments(key);
   const attachments = readDraftAttachments(key);
   setDraft(key, environmentId, EMPTY);
-  discardAttachmentFiles(attachments);
+  discardAttachmentFilesAfterDraftSave(attachments);
 }
 
 // A removed environment's draft attachments and their files go with it.

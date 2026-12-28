@@ -195,6 +195,7 @@ import {
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftAfterSelection,
   archiveCloudComposerDrafts,
+  clearComposerDraft,
   clearComposerDraftContent,
   clearComposerDraftContentState,
   subscribeComposerDraftModelReconciliation,
@@ -1586,6 +1587,56 @@ describe("mobile composer drafts", () => {
     expect(written.stickyModelSelection).toEqual({
       instanceId: "codex",
       model: "gpt-5.6-sol",
+    });
+  });
+
+  it("keeps clears made while drafts hydrate, including settings on a cleared draft", async () => {
+    const file = (id: string) => ({
+      id,
+      type: "file" as const,
+      name: `${id}.pdf`,
+      mimeType: "application/pdf",
+      sizeBytes: 42,
+      fileUri: `file:///documents/t3-composer-attachments/${id}.pdf`,
+    });
+    const deleted = "environment-1:deleted-during-load";
+    const cleared = "environment-1:cleared-content-during-load";
+    composerDraftFileMocks.setDocument({
+      schemaVersion: 1,
+      drafts: {
+        [deleted]: { text: "Delete this", attachments: [file("deleted")] },
+        [cleared]: { text: "Send this", attachments: [file("saved")] },
+      },
+    });
+    composerDraftFileMocks.blockRead();
+    ensureComposerDraftsLoaded();
+    await Promise.resolve();
+
+    // The first key has not hydrated yet, so clearing it must still prevent the saved entry from
+    // returning. The second keeps its runtime setting while its content is cleared.
+    clearComposerDraft(deleted);
+    setComposerDraftText(cleared, "Typed before hydration");
+    updateComposerDraftSettings(cleared, {
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6-sol" },
+    });
+    clearComposerDraftContent(cleared);
+
+    composerDraftFileMocks.releaseRead();
+    await waitForComposerDraftsLoaded();
+
+    expect(getComposerDraftSnapshot(deleted)).toEqual({ text: "", attachments: [] });
+    expect(getComposerDraftSnapshot(cleared)).toEqual({
+      text: "",
+      attachments: [],
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6-sol" },
+    });
+    await flushComposerDrafts();
+    const written = JSON.parse(composerDraftFileMocks.getDocument());
+    expect(written.drafts[deleted]).toBeUndefined();
+    expect(written.drafts[cleared]).toEqual({
+      text: "",
+      attachments: [],
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6-sol" },
     });
   });
 

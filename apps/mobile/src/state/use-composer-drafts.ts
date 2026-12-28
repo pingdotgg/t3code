@@ -743,11 +743,13 @@ let loadPromise: Promise<void> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistRetryNeeded = false;
 const persistenceQueue = new SerializedAsyncQueue();
+const draftsClearedWhileLoading = new Set<string>();
 
 export function resetComposerDraftsLoadState(): void {
   loadPromise = null;
   appAtomRegistry.set(composerDraftsLoadedAtom, false);
   persistRetryNeeded = false;
+  draftsClearedWhileLoading.clear();
 }
 
 function isImageDraftAttachment(attachment: DraftComposerAttachment): boolean {
@@ -1356,11 +1358,15 @@ export function ensureComposerDraftsLoaded(): void {
       console.warn("[composer-drafts] kept drafts this build cannot read", unreadableDrafts.length);
     }
     if (Object.keys(persisted.drafts).length > 0) {
+      // A photo added while the file was being read must not replace the saved draft it joins.
       const current = appAtomRegistry.get(composerDraftsAtom);
-      appAtomRegistry.set(composerDraftsAtom, {
-        ...persisted.drafts,
-        ...current,
-      });
+      const saved = Object.entries(persisted.drafts).filter(
+        ([key]) => !draftsClearedWhileLoading.has(key),
+      );
+      appAtomRegistry.set(
+        composerDraftsAtom,
+        mergeDraftEntries([...Object.entries(current), ...saved]),
+      );
     }
     if (
       persisted.stickyModelSelection !== null &&
@@ -1381,6 +1387,7 @@ export function ensureComposerDraftsLoaded(): void {
       });
     }
     appAtomRegistry.set(composerDraftsLoadedAtom, true);
+    draftsClearedWhileLoading.clear();
   });
   loadPromise = loading;
   void loading.catch((cause) => {
@@ -2294,6 +2301,7 @@ export function clearComposerDraftContent(
     readonly deferAttachmentCleanup?: boolean;
   },
 ): void {
+  if (!appAtomRegistry.get(composerDraftsLoadedAtom)) draftsClearedWhileLoading.add(draftKey);
   const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
   markComposerDraftReset(draftKey);
   updateComposerDrafts((current) => clearComposerDraftContentState(current, draftKey, options));
@@ -2306,6 +2314,7 @@ export function clearComposerDraft(
   draftKey: string,
   options?: { readonly deferAttachmentCleanup?: boolean },
 ): void {
+  if (!appAtomRegistry.get(composerDraftsLoadedAtom)) draftsClearedWhileLoading.add(draftKey);
   abortComposerDraftOperations(draftKey);
   markComposerDraftReset(draftKey);
   const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;

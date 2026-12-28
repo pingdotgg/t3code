@@ -26,8 +26,8 @@ import {
   clearDraftAttachments,
   draftImportsPending,
   moveDraftAttachments,
-  readDraftAttachments,
   removeDraftAttachment,
+  readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
   uploadAttachmentsForSend,
@@ -52,16 +52,29 @@ const {
   importAttachmentFiles,
   removeCacheFiles,
   disk,
-} = vi.hoisted(() => ({
-  registry: { current: undefined as unknown },
-  phaseAtoms: new Map<string, unknown>(),
-  configAtoms: new Map<string, unknown>(),
-  runAttachmentUploadCycle: vi.fn(),
-  uploadCacheFile: vi.fn(),
-  importAttachmentFiles: vi.fn(),
-  removeCacheFiles: vi.fn(async (_path: string) => {}),
-  disk: new Map<string, string>(),
-}));
+  setWriteError,
+  writeDocumentFile,
+} = vi.hoisted(() => {
+  let writeError: Error | null = null;
+  const disk = new Map<string, string>();
+  return {
+    registry: { current: undefined as unknown },
+    phaseAtoms: new Map<string, unknown>(),
+    configAtoms: new Map<string, unknown>(),
+    runAttachmentUploadCycle: vi.fn(),
+    uploadCacheFile: vi.fn(),
+    importAttachmentFiles: vi.fn(),
+    removeCacheFiles: vi.fn(async (_path: string) => {}),
+    disk,
+    setWriteError(error: Error | null) {
+      writeError = error;
+    },
+    writeDocumentFile: vi.fn(async (name: string, contents: string) => {
+      if (writeError) throw writeError;
+      disk.set(name, contents);
+    }),
+  };
+});
 
 vi.mock("app-t3uikit", () => ({
   T3UIKit: vi.fn(function () {
@@ -77,7 +90,7 @@ vi.mock("../platform/native.ts", () => ({
   t3Platform: () => ({
     readDocumentFile: async (name: string) => disk.get(name),
     readCacheFile: async (name: string) => disk.get(name),
-    writeDocumentFile: async (name: string, contents: string) => void disk.set(name, contents),
+    writeDocumentFile,
     writeCacheFile: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
@@ -126,6 +139,23 @@ function environment<Phase extends string, Config>(name: string, phase: Phase, c
   configAtoms.set(environmentId, configAtom);
   return { environmentId, phaseAtom, configAtom };
 }
+
+const savedPhoto = (id: string) => ({
+  id,
+  kind: "image" as const,
+  path: `composer-attachments/${id}.png`,
+  name: `${id}.png`,
+  mimeType: "image/png",
+  sizeBytes: 1,
+  width: 1,
+  height: 1,
+  thumbnailPath: "",
+});
+
+const savedDrafts = async () => {
+  await flushComposerDrafts();
+  return JSON.parse(disk.get("composer-drafts.json")! as string).drafts;
+};
 
 it("restores files with an unsent draft after relaunch", async () => {
   const { environmentId, phaseAtom } = environment<"reconnecting" | "connected", unknown>(
@@ -281,6 +311,30 @@ it("persists a side-chat attachment removal after its previous save already fire
   await flushComposerDrafts();
 
   expect(JSON.parse(disk.get("composer-drafts.json")!).drafts).not.toHaveProperty(key);
+});
+
+it("deletes removed files only after the draft metadata write succeeds", async () => {
+  removeCacheFiles.mockClear();
+  setWriteError(null);
+  const { environmentId } = environment("persist-removal", "reconnecting", {});
+  const key = "persist-removal:thread";
+  const attachment = savedPhoto("removed");
+  restoreDraftAttachments(key, environmentId, [attachment]);
+  expect(await savedDrafts()).toHaveProperty(key);
+
+  setWriteError(new Error("disk full"));
+  removeDraftAttachment(key, environmentId, attachment.id);
+  expect(removeCacheFiles).not.toHaveBeenCalled();
+  expect(await flushComposerDrafts()).toBe(false);
+  expect(removeCacheFiles).not.toHaveBeenCalled();
+
+  setWriteError(null);
+  restoreDraftAttachments(key, environmentId, [attachment]);
+  await flushComposerDrafts();
+  removeDraftAttachment(key, environmentId, attachment.id);
+  await flushComposerDrafts();
+  expect(removeCacheFiles).toHaveBeenCalledWith(attachment.path);
+  setWriteError(null);
 });
 
 it("uploads a picked attachment once, after its environment has reconnected", () => {
