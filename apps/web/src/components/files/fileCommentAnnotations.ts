@@ -47,6 +47,11 @@ export function formatFileCommentRange(
 
 type TextChange = Pick<EditorChange, "range" | "text" | "start" | "end">;
 
+interface EditedText {
+  charAt(offset: number): string;
+  positionAt(offset: number): { line: number };
+}
+
 interface LineEdit extends TextChange {
   readonly lineDelta: number;
   /** Nothing is left on the line after the replaced text. */
@@ -57,21 +62,21 @@ interface LineEdit extends TextChange {
 const lastMapped = new WeakMap<FileCommentAnnotationEntry, FileCommentAnnotationEntry>();
 
 /**
- * Moves the `current` comments through an edit; `charAt` reads the edited text. The editor hands
- * back the current entries, except on undo: then they are the ones it saved before the edit.
+ * Moves the `current` comments through an edit. The editor hands back the current entries, except
+ * on undo: then they are the ones it saved before the edit.
  */
 export function remapFileCommentAnnotations(
   editorAnnotations: ReadonlyArray<FileCommentLineAnnotation>,
   current: ReadonlyArray<FileCommentLineAnnotation>,
   changes: ReadonlyArray<TextChange>,
-  charAt: (offset: number) => string,
+  editedText: EditedText,
 ): FileCommentLineAnnotation[] {
   const saved = new Map(
     editorAnnotations.flatMap(({ metadata }) =>
       metadata.entries.map((entry) => [entry.id, entry] as const),
     ),
   );
-  const edits = lineEdits(changes, charAt);
+  const edits = lineEdits(changes, editedText);
   // Pierre keys annotations by index, so merging or dropping one would remount an open draft
   // after it and lose the typed text.
   const hasDraft = current.some(({ metadata }) =>
@@ -88,7 +93,8 @@ export function remapFileCommentAnnotations(
         return [unchanged ? savedEntry : { ...entry, startLine, endLine }];
       }
       const { deleted, ...range } = mapRangeThroughEdits(entry, edits);
-      if (deleted) {
+      // An open draft holds typed text that exists nowhere else, so it stays where its code was.
+      if (deleted && entry.kind === "comment") {
         lineNumber = range.endLine;
         return [];
       }
@@ -111,18 +117,19 @@ export function remapFileCommentAnnotations(
   return [...mapped, ...restored];
 }
 
-function lineEdits(
-  changes: ReadonlyArray<TextChange>,
-  charAt: (offset: number) => string,
-): LineEdit[] {
+function lineEdits(changes: ReadonlyArray<TextChange>, editedText: EditedText): LineEdit[] {
   let offsetDelta = 0;
+  let linesAdded = 0;
   return changes.map((change) => {
     const { range, text, start, end } = change;
     offsetDelta += text.length - (end - start);
+    const editedEnd = end + offsetDelta;
+    const lineDelta = editedText.positionAt(editedEnd).line - range.end.line - linesAdded;
+    linesAdded += lineDelta;
     return {
       ...change,
-      lineDelta: text.split("\n").length - 1 - (range.end.line - range.start.line),
-      reachesLineEnd: /^[\r\n]?$/.test(charAt(end + offsetDelta)),
+      lineDelta,
+      reachesLineEnd: /^[\r\n]?$/.test(editedText.charAt(editedEnd)),
     };
   });
 }
@@ -139,7 +146,7 @@ function mapRangeThroughEdits(
   for (const { range: replaced, text, lineDelta, reachesLineEnd } of edits) {
     const { start, end } = replaced;
     if (start.line > last) break;
-    if (lineDelta === 0 && start.line === end.line) continue;
+    if (lineDelta === 0) continue;
 
     // A whole-line replacement ends at the start of the next line, which it does not touch.
     const endLineIndex = end.character === 0 && text.endsWith("\n") ? end.line - 1 : end.line;
@@ -147,23 +154,30 @@ function mapRangeThroughEdits(
     const reachesRangeEnd = end.line === last && reachesLineEnd;
     const beginsBeforeRange = start.line < first;
     const coversStart = beginsBeforeRange || (start.line === first && start.character === 0);
-    if (text === "" && coversStart && (deletesPastEnd || reachesRangeEnd)) {
+    const replacesRange = beginsBeforeRange || (coversStart && text === "");
+    if (replacesRange && (end.line > last || reachesRangeEnd)) {
+      // With as many lines or more in its place, the comment keeps its position among them.
+      if (lineDelta > 0) continue;
       const line = startLine + start.line - first;
       return { startLine: line, endLine: line, deleted: true };
     }
 
     const isInsertion = start.line === end.line && start.character === end.character;
     if (beginsBeforeRange || (isInsertion && coversStart)) {
-      // The range starts at its first surviving line, or after a replacement that swallowed it.
-      startLine += lineDelta + Math.max(0, end.line - first);
+      // The range starts at its first surviving line.
+      const removesEndLine = text === "" && reachesLineEnd && end.line >= first;
+      startLine += lineDelta + Math.max(0, end.line - first) + (removesEndLine ? 1 : 0);
     }
     // Lines added after the last commented character stay out of the comment.
     if (deletesPastEnd) {
       const removesStartLine = text === "" && start.character === 0;
       endLine += start.line - last - (removesStartLine ? 1 : 0);
-    } else if (!(isInsertion && reachesRangeEnd)) endLine += lineDelta;
+    } else if (!(isInsertion && reachesRangeEnd) || coversStart) endLine += lineDelta;
   }
-  return { startLine, endLine: Math.max(startLine, endLine), deleted: false };
+  if (endLine >= startLine) return { startLine, endLine, deleted: false };
+  // Neighbouring edits removed it together.
+  const line = Math.max(1, endLine);
+  return { startLine: line, endLine: line, deleted: true };
 }
 
 /**
