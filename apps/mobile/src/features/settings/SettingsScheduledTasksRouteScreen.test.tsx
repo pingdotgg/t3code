@@ -297,51 +297,85 @@ describe("scheduled task batched edits", () => {
     }
   });
 
-  it("keeps task settings when a new task changes environments", () => {
-    const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
-    if (!editor) throw new Error("Missing editor");
-    act(() =>
-      startScheduledTaskEditor({
-        ...editor,
+  it.each([
+    {
+      name: "bound root draft",
+      threadId: "thread" as ThreadId,
+      threadMode: "continue" as const,
+      workspace: "root" as const,
+      baseRef: "",
+      checkoutPath: "",
+      startFromOrigin: false,
+      expectedWorkspace: "worktree" as const,
+    },
+    {
+      name: "unbound root draft",
+      threadId: null,
+      threadMode: "new_thread" as const,
+      workspace: "root" as const,
+      baseRef: "main",
+      checkoutPath: "/work/old-checkout",
+      startFromOrigin: false,
+      expectedWorkspace: "root" as const,
+    },
+  ])(
+    "keeps task settings when a new task changes environments ($name)",
+    ({
+      threadId,
+      threadMode,
+      workspace,
+      baseRef,
+      checkoutPath,
+      startFromOrigin,
+      expectedWorkspace,
+    }) => {
+      const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+      if (!editor) throw new Error("Missing editor");
+      act(() =>
+        startScheduledTaskEditor({
+          ...editor,
+          draft: {
+            ...editor.draft,
+            task: null,
+            schedule: { ...editor.draft.schedule, mode: "interval" },
+            threadId,
+            threadMode,
+            workspace,
+            baseRef,
+            checkoutPath,
+            startFromOrigin,
+            runtimeMode: "approval-required",
+            sendMode: "auto",
+            gateScript: 'test -n "$(git status --porcelain)"',
+          },
+        }),
+      );
+
+      act(() => button("Select Target").click());
+
+      const switched = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+      if (!switched) throw new Error("Missing switched editor");
+      expect(switched).toMatchObject({
+        environmentId: "target",
         draft: {
-          ...editor.draft,
-          task: null,
-          schedule: { ...editor.draft.schedule, mode: "interval" },
-          threadId: "thread" as ThreadId,
-          threadMode: "continue",
-          workspace: "root",
-          startFromOrigin: false,
+          title: "Task",
+          prompt: "Prompt",
+          projectId: "target-project",
+          threadId: null,
+          modelSelection: null,
+          modelSelectionIsExplicit: false,
+          schedule: { mode: "interval", intervalMinutes: "60" },
+          enabled: true,
+          threadMode,
+          workspace: expectedWorkspace,
+          baseRef: "",
+          checkoutPath: "",
+          startFromOrigin: true,
           runtimeMode: "approval-required",
           sendMode: "auto",
           gateScript: 'test -n "$(git status --porcelain)"',
         },
-      }),
-    );
-
-    act(() => button("Select Target").click());
-
-    const switched = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
-    if (!switched) throw new Error("Missing switched editor");
-    expect(switched).toMatchObject({
-      environmentId: "target",
-      draft: {
-        title: "Task",
-        prompt: "Prompt",
-        projectId: "target-project",
-        threadId: null,
-        modelSelection: null,
-        modelSelectionIsExplicit: false,
-        schedule: { mode: "interval", intervalMinutes: "60" },
-        enabled: true,
-        threadMode: "continue",
-        workspace: "worktree",
-        baseRef: "",
-        checkoutPath: "",
-        startFromOrigin: true,
-        runtimeMode: "approval-required",
-        sendMode: "auto",
-        gateScript: 'test -n "$(git status --porcelain)"',
-      },
-    });
-  });
+      });
+    },
+  );
 });
