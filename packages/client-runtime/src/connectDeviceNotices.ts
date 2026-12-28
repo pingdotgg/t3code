@@ -11,7 +11,7 @@ export interface ConnectDevicesSeen {
    */
   readonly seenThrough: Readonly<Record<string, number>>;
   /**
-   * The device keys each host has listed. `true` means the user acknowledged or approved the key
+   * The device keys each host has listed. `true` means the user answered a notice about the key
    * there and it was not revoked there since, so it is no news on other hosts.
    */
   readonly known: Readonly<Record<string, Readonly<Record<string, boolean>>>>;
@@ -33,6 +33,11 @@ interface HostArrivals extends Arrivals {
   /** The host's `known` entry as its list has it now, before the user hears of `unseen`. */
   readonly known: Readonly<Record<string, boolean>>;
   readonly knownChanged: boolean;
+}
+
+interface AnnouncedArrivals extends Arrivals {
+  /** The `unseen` devices the notice is about; the others were known from another host. */
+  readonly news: ReadonlyArray<AuthConnectDevice>;
 }
 
 type NoticeDevice = Pick<AuthConnectDevice, "proofKeyThumbprint" | "client">;
@@ -85,23 +90,20 @@ export function mergeConnectDeviceArrivals<Host extends WatchedHost & HostArriva
   seen: ConnectDevicesSeen,
   ownProofKeyThumbprint: string | null,
 ): {
-  readonly hosts: ReadonlyArray<Host>;
+  readonly hosts: ReadonlyArray<Host & AnnouncedArrivals>;
   readonly devices: ReadonlyArray<NoticeDevice>;
   readonly quiet: ReadonlyArray<HostArrivals>;
 } {
-  // A host that is not connected still vouches for the keys it listed last.
+  // A host that is not connected still vouches for the keys it listed last. One that requires
+  // approval vouches for nothing by that: it keeps devices that got in before it did.
   const isKnown = (key: string) =>
-    hosts.some(
-      (host) =>
-        host.known[key] === true ||
-        (host.approvalRequired && host.unseen.some((device) => device.proofKeyThumbprint === key)),
-    ) ||
+    hosts.some((host) => host.known[key] === true) ||
     Object.entries(seen.known).some(
       ([environmentId, known]) =>
         known[key] === true && !hosts.some((host) => host.environmentId === environmentId),
     );
 
-  const announced: Array<Host> = [];
+  const announced: Array<Host & AnnouncedArrivals> = [];
   const quiet: Array<HostArrivals> = [];
   const devices = new Map<string, NoticeDevice>();
   for (const host of hosts) {
@@ -113,7 +115,7 @@ export function mergeConnectDeviceArrivals<Host extends WatchedHost & HostArriva
         );
     const seenThrough = seen.seenThrough[host.environmentId];
     if (news.length > 0) {
-      announced.push(host);
+      announced.push({ ...host, news });
       if (host.knownChanged) quiet.push({ ...host, unseen: [], newest: seenThrough ?? 0 });
     } else if (host.knownChanged || host.newest !== seenThrough) {
       quiet.push(host);
@@ -132,29 +134,37 @@ export function mergeConnectDeviceArrivals<Host extends WatchedHost & HostArriva
   return { hosts: announced, devices: [...devices.values()], quiet };
 }
 
-/** The user has seen the notice for these hosts. */
+const withKeys = (devices: ReadonlyArray<AuthConnectDevice>, acknowledged: boolean) =>
+  Object.fromEntries(devices.map((device) => [device.proofKeyThumbprint, acknowledged]));
+
+/** The user has answered the notice for these hosts. */
 export function acknowledgeConnectDevices(
   seen: ConnectDevicesSeen,
-  hosts: ReadonlyArray<Arrivals>,
+  hosts: ReadonlyArray<AnnouncedArrivals>,
 ): ConnectDevicesSeen {
   const seenThrough = { ...seen.seenThrough };
   const known = { ...seen.known };
-  for (const { environmentId, newest, unseen } of hosts) {
+  for (const { environmentId, newest, unseen, news } of hosts) {
     seenThrough[environmentId] = Math.max(seenThrough[environmentId] ?? 0, newest);
     known[environmentId] = {
       ...known[environmentId],
-      ...Object.fromEntries(unseen.map((device) => [device.proofKeyThumbprint, true])),
+      ...withKeys(unseen, false),
+      ...withKeys(news, true),
     };
   }
   return { seenThrough, known };
 }
 
-/** Saves a notice's `quiet` hosts. */
+/** Saves a notice's `quiet` hosts. Nobody was asked, so their arrivals vouch for nothing. */
 export function settleConnectDevices(
   seen: ConnectDevicesSeen,
   quiet: ReadonlyArray<HostArrivals>,
 ): ConnectDevicesSeen {
+  const seenThrough = { ...seen.seenThrough };
   const known = { ...seen.known };
-  for (const host of quiet) known[host.environmentId] = host.known;
-  return acknowledgeConnectDevices({ ...seen, known }, quiet);
+  for (const { environmentId, newest, unseen, known: listed } of quiet) {
+    seenThrough[environmentId] = Math.max(seenThrough[environmentId] ?? 0, newest);
+    known[environmentId] = { ...listed, ...withKeys(unseen, false) };
+  }
+  return { seenThrough, known };
 }

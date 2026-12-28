@@ -90,17 +90,13 @@ describe("mergeConnectDeviceArrivals", () => {
     expect(own.afterQuiet.seenThrough).toEqual({ a: 2_000 });
   });
 
-  it("does not repeat a device acknowledged or approved by hand on another host", () => {
+  it("does not repeat a device acknowledged on another host", () => {
     const a = host("a", [device("phone", 2_000)]);
     const { afterOk } = announce([a], seenAt({ a: 1_000, b: 1_000 }));
     const b = host("b", [device("phone", 3_000), device("stranger", 3_100)]);
     expect(announce([a, b], afterOk).announced).toEqual(["b: stranger"]);
     // The host it was acknowledged on is asleep.
     expect(announce([b], afterOk).announced).toEqual(["b: stranger"]);
-
-    const byHand = host("a", [device("phone", 2_000)], true);
-    const onB = host("b", [device("phone", 3_000)]);
-    expect(announce([byHand, onB], seenAt({ a: 1_000, b: 1_000 })).announced).toEqual([]);
   });
 
   it("does not take a first-load baseline for an acknowledgement", () => {
@@ -145,5 +141,33 @@ describe("mergeConnectDeviceArrivals", () => {
     const { afterQuiet } = announce([host("a", [])], afterOk);
     const b = host("b", [device("stranger", 3_000)]);
     expect(announce([b], afterQuiet).announced).toEqual(["b: stranger"]);
+  });
+
+  it("does not take a silently skipped device for an acknowledged one", () => {
+    const p = device("p", 2_000);
+    const start = seenAt({ a: 1_000, b: 1_000, c: 1_000 });
+    const { afterOk } = announce([host("a", [p])], start);
+    const onC = host("c", [p]);
+
+    const skipped = announce([host("a", [p]), host("b", [p])], afterOk);
+    expect(skipped.announced).toEqual([]);
+    expect(announce([host("a", []), host("b", [p]), onC], skipped.afterQuiet).announced).toEqual([
+      "c: p",
+    ]);
+
+    // Skipped next to a device that was announced.
+    const withStranger = host("b", [p, device("stranger", 2_100)]);
+    const mixed = announce([host("a", [p]), withStranger], afterOk);
+    expect(mixed.announced).toEqual(["b: stranger"]);
+    expect(announce([host("a", []), withStranger, onC], mixed.afterOk).announced).toEqual(["c: p"]);
+  });
+
+  it("does not take a device on a host that requires approval for an approved one", () => {
+    // It got in before approval was turned on.
+    const a = host("a", [device("stranger", 2_000)], true);
+    const b = host("b", [device("stranger", 2_001)]);
+    const seen = seenAt({ a: 1_000, b: 1_000 });
+    expect(announce([a, b], seen).announced).toEqual(["b: stranger"]);
+    expect(announce([a, b], announce([a], seen).afterQuiet).announced).toEqual(["b: stranger"]);
   });
 });
