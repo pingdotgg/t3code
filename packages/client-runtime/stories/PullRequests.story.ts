@@ -1387,6 +1387,24 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
     );
   });
 
+  it.effect("[#67699] a list the server never answers fails and can be read again", () =>
+    Story.make({ name: "pr-list-unanswered", hosts: [ORIGIN_HOST] })(
+      ...connectOrigin({ refreshStream: "silent", gate: "list" }),
+      PullRequests.openClient(),
+      PullRequests.mount(
+        ORIGIN_HOST,
+        [{ kind: "list", as: "list", input: { state: "open" as const } }],
+        { load: "none" },
+      ),
+      PullRequests.awaitHostGate(ORIGIN_HOST, "list"),
+      Story.advance("1 minute"),
+      PullRequests.awaitAtom("list", "settled"),
+      PullRequests.configureHost(ORIGIN_HOST, { gate: null }),
+      PullRequests.refreshAtom("list"),
+      PullRequests.awaitAtom("list", () => true),
+    ),
+  );
+
   describe("comments are read again when a view returns", () => {
     const simpleRef: PullRequestRef = {
       projectId: ProjectId.make("project-1"),

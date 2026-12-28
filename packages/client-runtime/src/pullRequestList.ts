@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   PullRequestInvolvement,
@@ -432,4 +433,15 @@ export function pullRequestListRowsAreEqual(
           label.name === next.labels[index]?.name && label.color === next.labels[index]?.color,
       ))
   );
+}
+
+/** When the host was last read for the oldest of these rows; null for servers that do not say. */
+export function pullRequestListReadAt(
+  entries: ReadonlyArray<{ readonly observedAt?: number | undefined }>,
+): string | null {
+  let oldest = Number.POSITIVE_INFINITY;
+  for (const { observedAt } of entries) {
+    if (observedAt !== undefined && observedAt < oldest) oldest = observedAt;
+  }
+  return Number.isFinite(oldest) ? DateTime.formatIso(DateTime.makeUnsafe(oldest)) : null;
 }

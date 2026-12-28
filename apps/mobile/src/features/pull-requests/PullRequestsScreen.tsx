@@ -6,6 +6,9 @@ import {
   pullRequestMenuFilters,
   typedAuthorsConflict,
 } from "@t3tools/client-runtime/pull-request-query";
+import { pullRequestListReadAt } from "@t3tools/client-runtime/pull-request-list";
+import { updatedAgo } from "@t3tools/client-runtime/relative-time";
+import { RelativeTime } from "../../components/RelativeTime";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
@@ -231,6 +234,7 @@ export function PullRequestsScreen(
       ),
     [result.entries, controls, query, result.data, connectedEnvironmentIds, coveredRepositories],
   );
+  const readAt = useMemo(() => pullRequestListReadAt(entries), [entries]);
   const facets = pullRequestListFacets(result.entries);
   const [knownFacets, setKnownFacets] = useState({ environmentId, source: facets, ...facets });
   if (knownFacets.environmentId !== environmentId || knownFacets.source !== facets) {
@@ -410,6 +414,11 @@ export function PullRequestsScreen(
                 ))}
               </View>
             ) : null}
+            {readAt === null ? null : (
+              <Text className="px-4 pb-2 text-xs text-foreground-muted">
+                <RelativeTime timestamp={readAt} sentence={updatedAgo} />
+              </Text>
+            )}
           </>
         }
         ListFooterComponent={

@@ -332,7 +332,7 @@ const defaultHostConfig = (traceLabel: string) => {
     } | null,
     runActionReply: "null" as "null" | "summary-reply" | "update-state-and-push-refresh",
     actionReply: ACTION_REPLY,
-    gate: null as "routing" | "routingIdentity" | "mutations" | "invalidation" | null,
+    gate: null as "routing" | "routingIdentity" | "mutations" | "invalidation" | "list" | null,
     gateDetailOnRead: null as number | null,
     hold: null as "detail" | "summary" | "stack" | "checksAfterFirst" | null,
     incrementObservedAtOnRead: false,
@@ -363,6 +363,7 @@ const makeGate = () => ({
   settled: Deferred.makeUnsafe<void>(),
 });
 const makeGates = () => ({
+  list: makeGate(),
   probe: makeGate(),
   secondOriginProbe: makeGate(),
   invalidation: makeGate(),
@@ -756,7 +757,7 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
     return enc.preview(preview);
   });
 
-  onSync(WS_METHODS.pullRequestsList, (raw) => {
+  const answerList = (raw: unknown) => {
     const payload = (raw ?? {}) as PullRequestListInput;
     recordRead(`list:${payload.state}`);
     if (payload.projectId !== undefined) incMap(sim.counts.listByProject, payload.projectId);
@@ -771,7 +772,12 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
       truncated: false,
       nextCursors: {},
     });
-  });
+  };
+  host.setRpcHandler(WS_METHODS.pullRequestsList, ({ socket, request }) =>
+    cfg.gate === "list"
+      ? Deferred.succeed(sim.gates.list.started, undefined).pipe(Effect.andThen(Effect.never))
+      : Effect.sync(() => replyOk(socket, request.id, answerList(request.payload))),
+  );
 
   onSync(WS_METHODS.pullRequestsListStats, () => {
     sim.counts.listStats += 1;

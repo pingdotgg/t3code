@@ -1895,6 +1895,7 @@ const make = Effect.gen(function* () {
             query: input.query,
             filters: input.filters,
             brief: input.brief,
+            omitChecks: input.omitChecks,
             ...(cursor === undefined
               ? {}
               : {
@@ -2019,6 +2020,7 @@ const make = Effect.gen(function* () {
         query: input.query,
         filters: input.filters,
         brief: input.brief,
+        omitChecks: input.omitChecks,
         ...(cursor === undefined
           ? {}
           : {
@@ -3997,6 +3999,7 @@ const make = Effect.gen(function* () {
         query,
         cutToLimit,
         brief,
+        omitChecks,
         cursorEntries,
       ] = JSON.parse(key) as [
         number,
@@ -4008,6 +4011,7 @@ const make = Effect.gen(function* () {
         string | null,
         number | null,
         string | null,
+        boolean,
         boolean,
         boolean,
         ReadonlyArray<[string, string]> | null,
@@ -4023,6 +4027,7 @@ const make = Effect.gen(function* () {
         ...(query === null ? {} : { query }),
         cutToLimit,
         brief,
+        omitChecks,
         ...(cursorEntries === null ? {} : { cursors: Object.fromEntries(cursorEntries) }),
       } as Parameters<typeof listUncached>[0]);
     },
@@ -4061,6 +4066,7 @@ const make = Effect.gen(function* () {
       input.query?.normalize("NFC") ?? null,
       input.cutToLimit === true,
       input.brief === true,
+      input.omitChecks === true,
       input.cursors === undefined
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),

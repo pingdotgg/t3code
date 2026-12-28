@@ -89,6 +89,7 @@ import {
   SORT_OPTIONS,
   STATE_TABS,
 } from "./pullRequestListOptions";
+import { pullRequestListReadAt } from "@t3tools/client-runtime/pull-request-list";
 import { PullRequestsColumn } from "./PullRequestsColumn";
 import { PullRequestListGroups } from "./PullRequestListGroups";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
@@ -1547,6 +1548,7 @@ export function PullRequestsPage() {
   );
   const columnProps = {
     refreshing,
+    readAt: shownCount > 0 ? pullRequestListReadAt(heldEntries) : null,
     onRefresh: () => void refreshFromHost(),
     searchValue: search.q ?? "",
     involvement: search.involvement,

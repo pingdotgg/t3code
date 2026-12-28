@@ -1,3 +1,5 @@
+import { updatedAgo } from "@t3tools/client-runtime/relative-time";
+import { RelativeTimeInSentence } from "../RelativeTime";
 import type { PullRequestInvolvement, PullRequestListState } from "@t3tools/contracts/pullRequest";
 import { T, useGT, useMessages } from "gt-react";
 import { Plug2Icon, SearchIcon } from "lucide-react";
@@ -80,6 +82,7 @@ const FIND_BLOCKER_SELECTOR =
 
 export function PullRequestsColumn({
   refreshing,
+  readAt,
   onRefresh,
   searchValue,
   involvement,
@@ -101,6 +104,7 @@ export function PullRequestsColumn({
   scrollRef,
 }: {
   refreshing: boolean;
+  readAt: string | null;
   onRefresh: () => void;
   searchValue: string;
   involvement: PullRequestInvolvement;
@@ -230,6 +234,11 @@ export function PullRequestsColumn({
           </WorkspaceBreadcrumb>
         )}
         <div className="min-w-0 flex-1" />
+        {readAt === null ? null : (
+          <span className="min-w-0 truncate text-xs text-muted-foreground">
+            <RelativeTimeInSentence timestamp={readAt} sentence={updatedAgo} />
+          </span>
+        )}
         {condensed ? (
           <div ref={topbarSearchRef} className="flex shrink items-center gap-1.5">
             <ExpandableSearch

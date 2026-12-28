@@ -10,6 +10,7 @@ import {
   type PullRequestRoutingIdentityResult,
 } from "@t3tools/contracts/pullRequest";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -69,9 +70,13 @@ const hasState = Schema.is(
   Schema.Struct({ state: PullRequestState, isDraft: Schema.optional(Schema.Boolean) }),
 );
 const isInvalidation = Schema.is(PullRequestInvalidateInput);
-const readTimeout = (environmentId: EnvironmentId, onTimeout?: () => void) =>
+export const readTimeout = (
+  environmentId: EnvironmentId,
+  onTimeout?: () => void,
+  duration: Duration.Input = "30 seconds",
+) =>
   Effect.timeoutOrElse({
-    duration: "30 seconds",
+    duration,
     orElse: () => {
       onTimeout?.();
       return Effect.fail(

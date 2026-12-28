@@ -330,6 +330,7 @@ export const make = Effect.gen(function* () {
           viewer: input.viewer,
           limit: 1,
           brief: true,
+          omitChecks: true,
         }),
       ).pipe(Effect.map((batch) => batch.items.length > 0)),
     );
@@ -515,6 +516,7 @@ export const make = Effect.gen(function* () {
           query: input.query,
           cursor: input.cursor,
           filters: input.filters,
+          omitChecks: input.omitChecks,
           searchCovers: Cache.get(searchCoverage, coverageOf(input, input.repository)),
         })
         .pipe(
@@ -549,6 +551,7 @@ export const make = Effect.gen(function* () {
           cursor: input.cursor,
           filters: input.filters,
           brief: input.brief,
+          omitChecks: input.omitChecks,
         })
         .pipe(
           Effect.mapError(fail("listChangeRequestsAcross")),

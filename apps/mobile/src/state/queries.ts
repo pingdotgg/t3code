@@ -140,6 +140,7 @@ export function useComposerPullRequestSearch(input: {
             projectId: input.projectId!,
             state: "all",
             limit: 200,
+            omitChecks: true,
             ...(!numeric && query ? { query } : {}),
           },
         })

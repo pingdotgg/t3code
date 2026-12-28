@@ -4,6 +4,7 @@ import {
   filterPullRequestList,
   pullRequestListCoveredRepositories,
   pullRequestListFacets,
+  pullRequestListReadAt,
   pullRequestListRowsAreEqual,
   pullRequestProjectChoices,
   pullRequestViewMatches,
@@ -15,6 +16,7 @@ import {
   pullRequestMenuFilters,
   typedAuthorsConflict,
 } from "@t3tools/client-runtime/pull-request-query";
+import { updatedAgo } from "@t3tools/client-runtime/relative-time";
 import { msg } from "gt-i18n";
 import {
   createContext,
@@ -45,6 +47,7 @@ import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { appReturningAtom, environmentProjects } from "../../state/threads.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
+import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -83,6 +86,7 @@ type Rows = {
     readonly selected: boolean;
   };
   notice: { readonly message: string };
+  readAt: { readonly timestamp: string };
   message: {
     readonly icon: string;
     readonly title: string;
@@ -131,6 +135,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.selected === right.data.selected &&
     pullRequestListRowsAreEqual(left.data.entry, right.data.entry),
   notice: (left, right) => left.data.message === right.data.message,
+  readAt: (left, right) => left.data.timestamp === right.data.timestamp,
   message: (left, right) =>
     left.data.icon === right.data.icon &&
     left.data.title === right.data.title &&
@@ -172,6 +177,20 @@ function MessageRow({ retry, ...message }: Rows["message"]) {
   );
 }
 
+function ReadAtRow(props: Rows["readAt"]) {
+  const theme = useTheme();
+  return (
+    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 8 }}>
+      <RelativeTimeText
+        timestamp={props.timestamp}
+        sentence={updatedAgo}
+        fontSize={12}
+        color={theme.muted}
+      />
+    </View>
+  );
+}
+
 function RetryRow() {
   const m = useMessages();
   const { refresh } = useContext(LoadMoreContext);
@@ -196,6 +215,7 @@ const renderers: ListRenderers<Rows> = {
     <PullRequestRow entry={item.data.entry} selected={item.data.selected} />
   ),
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
+  readAt: ({ item }) => <ReadAtRow timestamp={item.data.timestamp} />,
   message: ({ item }) => <MessageRow {...item.data} />,
   retry: () => <RetryRow />,
   skeleton: ({ item }) => <ForgeListRowSkeleton index={item.data.index} />,
@@ -275,6 +295,8 @@ export function PullRequestsScreen() {
           ),
     [connectedIds, controls, coveredRepositories, listing, query],
   );
+
+  const readAt = useMemo(() => pullRequestListReadAt(entries), [entries]);
 
   // Labels and authors seen in this environment scope stay offered after the rows that carried
   // them filter away, like apps/mobile's known facets.
@@ -419,6 +441,9 @@ export function PullRequestsScreen() {
         key: `notice:${message}`,
         data: { message },
       })),
+      ...(readAt === null
+        ? []
+        : [{ type: "readAt" as const, key: "readAt", data: { timestamp: readAt } }]),
       ...(entries.length === 0
         ? emptyMessage === null
           ? FORGE_LIST_SKELETON_ROWS
@@ -468,6 +493,7 @@ export function PullRequestsScreen() {
     list.loadingMore,
     listing,
     notices,
+    readAt,
     rows,
     readFailed,
     selectedPrKey,

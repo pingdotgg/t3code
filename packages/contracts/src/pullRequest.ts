@@ -427,6 +427,8 @@ export const PullRequestListInput = Schema.Struct({
   limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
   cursors: Schema.optional(PullRequestListCursors),
   query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  /** For a reader that shows no checks: rows may lack `checksState`, which can take a second read. */
+  omitChecks: Schema.optional(Schema.Boolean),
 });
 export type PullRequestListInput = typeof PullRequestListInput.Type;
 

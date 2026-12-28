@@ -37,6 +37,7 @@ import {
 import { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -61,11 +62,12 @@ import {
   isStale,
   revalidateOnMount,
 } from "./runtime.ts";
-import { createPullRequestRouter } from "./pullRequestRouting.ts";
+import { createPullRequestRouter, readTimeout } from "./pullRequestRouting.ts";
 import { resendAfterSocketLoss } from "../operations/commands.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
 import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import type { PullRequestRefreshLog } from "./pullRequestRefreshes.ts";
+import { request } from "../rpc/client.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { canPerformPullRequestAction } from "../pullRequestActions.ts";
@@ -98,6 +100,19 @@ export class EnvironmentHttpConnectionNotReadyError extends Schema.TaggedError<E
 const LINKED_PULL_REQUEST_IDLE_TTL_MS = 5_000;
 export const PULL_REQUEST_ACTIVITY_STALE_TIME_MS = 60_000;
 const PULL_REQUEST_LIST_REFRESH_INTERVAL_MS = 65_000;
+// A host that does not answer the server ends a read within half of this, with a better message.
+const PULL_REQUEST_LIST_TIMEOUT = "60 seconds";
+const PULL_REQUEST_INVALIDATE_TIMEOUT = "10 seconds";
+
+/** A connection can stay healthy while one request never returns, so its reader needs an end. */
+const endUnanswered =
+  (duration: Duration.Input) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+      Effect.flatMap(({ target }) =>
+        effect.pipe(readTimeout(target.environmentId, undefined, duration)),
+      ),
+    );
 
 /**
  * Keeps lists current while a screen shows them: no server event reports what changes on the host.
@@ -1988,6 +2003,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         label: listLabel,
         persistence: listPersistence,
         tag: WS_METHODS.pullRequestsList,
+        execute: (input) =>
+          request(WS_METHODS.pullRequestsList, input).pipe(
+            endUnanswered(PULL_REQUEST_LIST_TIMEOUT),
+          ),
         staleTimeMs: 30_000,
         refreshTrigger: ({ environmentId, input }) =>
           input.cursors === undefined ? listRefreshTrigger({ environmentId, input }) : undefined,
@@ -2358,7 +2377,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     invalidate: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:invalidate",
       tag: WS_METHODS.pullRequestsInvalidate,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsInvalidate, input),
+      execute: (input) =>
+        routedRequest(WS_METHODS.pullRequestsInvalidate, input).pipe(
+          endUnanswered(PULL_REQUEST_INVALIDATE_TIMEOUT),
+        ),
       onSuccess: ({ environmentId, input }, registry) =>
         Effect.sync(() => {
           if (input.reference !== undefined) {
