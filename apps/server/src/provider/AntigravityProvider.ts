@@ -536,15 +536,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
                 slashCommands: [],
                 skills: [],
                 workspaceSnapshots: [],
-                supportsTextGeneration: false,
               }
             : {}),
-          ...(initialized !== undefined
-            ? {
-                supportsTextGeneration:
-                  supportsTextGeneration && draft.auth.status !== "unauthenticated",
-              }
-            : {}),
+          supportsTextGeneration: supportsTextGeneration && auth.status !== "unauthenticated",
           ...(message ? { message } : {}),
         },
       } satisfies AntigravityProviderState;

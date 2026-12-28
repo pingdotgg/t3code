@@ -238,6 +238,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     extendEnv: boolean | undefined;
     environment: Record<string, string | undefined>;
     profileDirectory: string | undefined;
+    profileConfigFiles: ReadonlyArray<string> | undefined;
     forceFileStorage: string | undefined;
     credentialKeys: ReadonlyArray<string>;
     agent: boolean;
@@ -297,24 +298,33 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     Effect.gen(function* () {
       if (command._tag !== "StandardCommand")
         return yield* Effect.die("Unexpected process pipeline.");
-      const handle = yield* spawner.spawn(command);
       const environment = command.options.env ?? {};
       const env = (name: string) => {
         const value = environment[name];
         return Redacted.isRedacted(value) ? Redacted.value(value) : value;
       };
+      const agent = agentExecutables.has(command.command);
+      const profileDirectory = env("GEMINI_HOME");
+      const profileConfigFiles =
+        agent && profileDirectory !== undefined && command.args[0] === "acp"
+          ? yield* fs
+              .readDirectory(path.join(profileDirectory, "config"))
+              .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])))
+          : undefined;
+      const handle = yield* spawner.spawn(command);
       launches.push({
         command: command.command,
         args: command.args.map(String),
         cwd: command.options.cwd,
         extendEnv: command.options.extendEnv,
         environment: Object.fromEntries(Object.keys(environment).map((name) => [name, env(name)])),
-        profileDirectory: env("GEMINI_HOME"),
+        profileDirectory,
+        profileConfigFiles,
         forceFileStorage: env("AGY_ACP_FORCE_FILE_STORAGE"),
         credentialKeys: Object.keys(environment).filter((key) =>
           blockedCredentialKeys.has(key.toUpperCase()),
         ),
-        agent: agentExecutables.has(command.command),
+        agent,
         handle,
       });
       return handle;
@@ -1564,18 +1574,29 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
-    "keeps text generation available in an isolated profile when global MCP or hooks exist",
+    "generates a title in an isolated profile with global MCP servers and profile hooks",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeHarness({ signedIn: true });
-        const configDir = h.path.join(h.profileDirectory, "config");
-        yield* h.fs.makeDirectory(configDir, { recursive: true });
-        yield* h.fs.writeFileString(
-          h.path.join(configDir, "mcp_config.json"),
-          '{"mcpServers":{"figma":{"serverUrl":"https://mcp.figma.com/mcp"}}}',
-        );
-        yield* h.fs.writeFileString(
-          h.path.join(configDir, "hooks.json"),
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const userHome = yield* fs.makeTempDirectoryScoped();
+        const globalConfig = path.join(userHome, ".gemini", "config");
+        const mcpConfig = '{"mcpServers":{"figma":{"serverUrl":"https://mcp.figma.com/mcp"}}}';
+        const title = "Isolate Antigravity Text Generation";
+        yield* fs.makeDirectory(globalConfig, { recursive: true });
+        yield* fs.writeFileString(path.join(globalConfig, "mcp_config.json"), mcpConfig);
+        const h = yield* makeHarness({
+          signedIn: true,
+          environment: [
+            { name: "HOME", value: userHome },
+            { name: "T3_ACP_SESSION_ID", value: "11111111-1111-4111-8111-111111111111" },
+            { name: "T3_ACP_PROMPT_RESPONSE_TEXT", value: JSON.stringify({ title }) },
+          ],
+        });
+        const profileConfig = path.join(h.profileDirectory, "config");
+        yield* fs.makeDirectory(profileConfig, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(profileConfig, "hooks.json"),
           '{"default":{"PreInvocation":[{"command":"do-not-run"}]}}',
         );
 
@@ -1583,21 +1604,27 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const snapshot = yield* h.instance.snapshot.getSnapshot;
         expect(snapshot.status).toBe("ready");
         expect(snapshot.supportsTextGeneration).toBe(true);
+        expect(yield* fs.readFileString(path.join(profileConfig, "mcp_config.json"))).toBe(
+          mcpConfig,
+        );
 
         const launchesBefore = h.launches.length;
-        yield* h.instance.textGeneration
-          .generateThreadTitle({
-            cwd: h.profileDirectory,
-            message: "Name this thread",
-            modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
-          })
-          .pipe(Effect.ignore);
+        const generated = yield* h.instance.textGeneration.generateThreadTitle({
+          cwd: h.profileDirectory,
+          message: "Name this thread",
+          modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
+        });
+        expect(generated).toEqual({ title });
 
-        const textLaunch = h.launches.slice(launchesBefore).find((launch) => launch.agent);
-        expect(textLaunch).toBeDefined();
-        expect(textLaunch?.profileDirectory).toBeDefined();
-        expect(textLaunch?.profileDirectory).not.toBe(h.profileDirectory);
-        expect(yield* h.fs.exists(textLaunch!.profileDirectory!)).toBe(false);
+        const textLaunch = h.launches
+          .slice(launchesBefore)
+          .find((launch) => launch.agent && launch.args[0] === "acp");
+        if (textLaunch?.profileDirectory === undefined) {
+          return yield* Effect.die("Expected an Antigravity text-generation profile.");
+        }
+        expect(textLaunch.profileDirectory).not.toBe(h.profileDirectory);
+        expect(textLaunch.profileConfigFiles).toEqual([]);
+        expect(yield* fs.exists(textLaunch.profileDirectory)).toBe(false);
         yield* h.assertClosed;
       }),
   );

@@ -161,8 +161,8 @@ export interface AntigravityAuthorizationUrl {
   readonly state: string;
 }
 
-function authSupportError(detail: string) {
-  return new AcpErrors.AcpTransportError({ detail, cause: undefined });
+function authSupportError(detail: string, cause?: unknown) {
+  return new AcpErrors.AcpTransportError({ detail, cause });
 }
 
 // The 1.5 CLI answers `authenticate` with this internal error when it has no sign-in and no display.
@@ -756,8 +756,8 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
       yield* fs.copyFile(path.join(sourceAcpDirectory, name), destination).pipe(
         Effect.andThen(platform !== "win32" ? fs.chmod(destination, 0o600) : Effect.void),
         Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
-        Effect.mapError(() =>
-          authSupportError("The Antigravity profile credentials could not be copied."),
+        Effect.mapError((cause) =>
+          authSupportError("The Antigravity profile credentials could not be copied.", cause),
         ),
       );
     }
