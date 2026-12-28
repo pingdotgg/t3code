@@ -136,6 +136,87 @@ describe("buildThreadListItems", () => {
     );
   });
 
+  it("keeps a collapsed launch group’s last open thread visible and movable until a peer reopens", () => {
+    const group = { id: "auto-0b18c664-493b-498e-bcab-d7664019b1df", name: "Research" };
+    const parent = { ...active!, group, createdAt: "2026-06-01T00:00:00.000Z" };
+    const child = { ...working!, group, createdAt: "2026-06-01T02:00:00.000Z" };
+    const other = { ...pinned!, createdAt: "2026-06-01T01:00:00.000Z" };
+    const input = {
+      threads: [{ ...parent, settledOverride: "settled" as const }, other, child],
+      now: NOW,
+      environmentId: null,
+      searchQuery: "",
+      toggledGroupKeys: new Set([group.id]),
+      settledShelfExpanded: false,
+    };
+    const departed = {
+      ...child,
+      environmentId: EnvironmentId.make("previous-machine"),
+      handoff: {
+        state: "departed" as const,
+        handoffId: "move",
+        label: "Destination",
+        environmentId: child.environmentId,
+        threadId: child.id,
+      },
+    };
+    const layout = buildThreadListItems({ ...input, threads: [...input.threads, departed] });
+    expect(layout.groupHeadings).toEqual([]);
+    expect(layout.items.map((item) => item.thread.id)).toEqual([child.id, other.id]);
+    expect(layout.items[0]?.thread.group).toEqual(group);
+    expect(
+      getThreadListOrderedSection({ ...input, section: "active" }).map((row) => row.id),
+    ).toEqual([child.id, other.id]);
+    expect(
+      buildThreadListItems({
+        ...input,
+        workingShelfEnabled: true,
+        isWorking: (t) => t.id === child.id,
+      }).workingCount,
+    ).toBe(1);
+    expect(
+      buildThreadListItems({ ...input, threads: [parent, other, child] }).groupHeadings,
+    ).toMatchObject([{ heading: { collapsed: true, count: 2 } }]);
+    const remote = { ...child, environmentId: departed.environmentId };
+    expect(
+      buildThreadListItems({
+        ...input,
+        environmentId: parent.environmentId,
+        threads: [parent, remote],
+      }).groupHeadings,
+    ).toMatchObject([{ heading: { count: 1 } }]);
+    const manual = { ...child, group: { ...group, id: "auto-research" } };
+    expect(buildThreadListItems({ ...input, threads: [manual] }).groupHeadings).toHaveLength(1);
+  });
+
+  it("hides a lone automatic row but keeps multiple settled members together", () => {
+    const group = { id: "auto-0b18c664-493b-498e-bcab-d7664019b1df", name: "Research" };
+    const parent = { ...active!, group, createdAt: "2026-06-01T00:00:00.000Z" };
+    const other = { ...working!, createdAt: "2026-06-01T01:00:00.000Z" };
+    const child = { ...settledOther!, group, settledOverride: "settled" as const };
+    const input = { now: NOW, environmentId: null, searchQuery: "", settledShelfExpanded: true };
+    const layout = buildThreadListItems({ ...input, threads: [parent, child, other] });
+    expect(layout.groupHeadings).toEqual([]);
+    expect(layout.items.map((item) => item.thread.id)).toEqual([other.id, parent.id, child.id]);
+    // Snoozing a settled thread leaves its settlement override in place.
+    const snoozed = { ...child, snoozedUntil: "2026-06-03T09:00:00.000Z" };
+    expect(
+      buildThreadListItems({ ...input, threads: [parent, snoozed] }).groupHeadings,
+    ).toMatchObject([{ heading: { section: "active", count: 1 } }]);
+    expect(
+      buildThreadListItems({
+        ...input,
+        threads: [{ ...parent, archivedAt: NOW }, child],
+      }).groupHeadings,
+    ).toEqual([]);
+    expect(
+      buildThreadListItems({
+        ...input,
+        threads: [{ ...parent, settledOverride: "settled" }, child],
+      }).groupHeadings,
+    ).toMatchObject([{ heading: { section: "settled", count: 2 } }]);
+  });
+
   it("lays out collapsible group headings and shares snooze wake labels", () => {
     const groupA = { id: "group-a", name: "Alpha" };
     const icon = { kind: "lucide", name: "bug", color: "red" } as const;

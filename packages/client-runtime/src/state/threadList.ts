@@ -1,4 +1,5 @@
 import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isAutomaticThreadGroupId } from "@t3tools/contracts/orchestrationV2";
 import {
   foldSearchQuery,
   isMessageWordMatch,
@@ -23,7 +24,12 @@ import {
   type ThreadSearchShell,
   type EnvironmentThreadSearchMatch,
 } from "./threadSearch.ts";
-import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
+import {
+  adjacentGroupMembers,
+  placePinnedGroups,
+  threadListGroupId,
+  withThreadListGroupHidden,
+} from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
 import {
@@ -152,17 +158,20 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
   );
 }
 
-export function resolveThreadListSection(input: {
-  readonly snoozed: boolean;
-  readonly settled: boolean;
-  readonly pinned: boolean;
-  readonly working?: boolean | undefined;
-}): ThreadListSection {
-  if (input.snoozed) return "snoozed";
-  if (input.settled) return "settled";
-  if (input.pinned) return "pinned";
-  if (input.working) return "working";
-  return "active";
+export function resolveThreadListSection(
+  thread: PartitionableThread,
+  input: { readonly now: string; readonly queuedThreadKeys?: ReadonlySet<string> | undefined },
+  overrides?: ReadonlyMap<string, ThreadListSection>,
+): ThreadListSection {
+  const override = overrides?.get(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
+  if (override) return override;
+  if (effectiveSnoozed(thread, input)) return "snoozed";
+  if (
+    thread.settledOverride === "settled" &&
+    !input.queuedThreadKeys?.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)))
+  )
+    return "settled";
+  return thread.pinnedAt != null ? "pinned" : "active";
 }
 
 export type PartitionableThread = Pick<
@@ -234,17 +243,61 @@ export interface ThreadListPartition<T> {
   readonly nextSnoozeWakeAt: string | null;
 }
 
+export function visibleThreadListRows<T extends PartitionableThread>(
+  input: PartitionThreadListInput<T>,
+  overrides?: ReadonlyMap<string, ThreadListSection>,
+) {
+  const visible = filterVisibleThreadListThreads(input.threads, input);
+  if (!visible.some((thread) => thread.group && isAutomaticThreadGroupId(thread.group.id)))
+    return visible;
+  // Count across scopes, excluding departed copies whose continuation is already listed.
+  const threads =
+    input.environmentId == null && input.scopedProjectKeys == null
+      ? visible
+      : filterVisibleThreadListThreads(input.threads, {
+          delegatedUnderParent: input.delegatedUnderParent,
+        });
+  const counts = new Map<string, { open: number; settled: number }>();
+  const settled = (thread: T) => resolveThreadListSection(thread, input, overrides) === "settled";
+  for (const thread of threads) {
+    const id = thread.group?.id;
+    if (!id || !isAutomaticThreadGroupId(id)) continue;
+    const count = counts.get(id) ?? { open: 0, settled: 0 };
+    if (settled(thread)) count.settled++;
+    else count.open++;
+    counts.set(id, count);
+  }
+  return visible.map((thread): T => {
+    const id = thread.group?.id;
+    if (!id) return thread;
+    const count = counts.get(id);
+    if (!count) return thread;
+    const hidden = count.open <= 1 && (count.settled <= 1 || !settled(thread));
+    return withThreadListGroupHidden(thread, hidden);
+  });
+}
+
 export function partitionThreadList<T extends PartitionableThread>(
   input: PartitionThreadListInput<T>,
 ): ThreadListPartition<T> {
-  const visibleThreads = filterVisibleThreadListThreads(input.threads, {
-    environmentId: input.environmentId,
-    scopedProjectKeys: input.scopedProjectKeys,
-    delegatedUnderParent: input.delegatedUnderParent,
-  });
+  // A drop can change the heading and sort position of the other members too.
+  const { overrideThread } = input;
+  let overrides: Map<string, ThreadListSection> | undefined;
+  let projected = input;
+  if (overrideThread) {
+    const threads = input.threads.map((thread) => {
+      const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+      const override = overrideThread(thread, key);
+      if (!override) return thread;
+      overrides ??= new Map();
+      overrides.set(key, override.section);
+      return override.thread;
+    });
+    projected = { ...input, threads };
+  }
+  const visibleThreads = visibleThreadListRows(projected, overrides);
   const workingShelfEnabled = input.workingShelfEnabled === true;
   const checkWorking = input.isWorking ?? isThreadWorking;
-  const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const pinned: T[] = [];
   const active: T[] = [];
   const working: T[] = [];
@@ -252,36 +305,16 @@ export function partitionThreadList<T extends PartitionableThread>(
   const settled: T[] = [];
 
   for (const thread of visibleThreads) {
-    const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-    const overridden = input.overrideThread?.(thread, key) ?? null;
-    if (overridden !== null) {
-      pushToSection(
-        overridden.section,
-        overridden.thread,
-        pinned,
-        active,
-        working,
-        snoozed,
-        settled,
-      );
-      continue;
+    let section = resolveThreadListSection(thread, input, overrides);
+    // A group stays in place while its members work, so its threads never wait in Working.
+    if (
+      section === "active" &&
+      workingShelfEnabled &&
+      !threadListGroupId(thread) &&
+      checkWorking(thread)
+    ) {
+      section = "working";
     }
-    const isSnoozed = effectiveSnoozed(thread, { now: input.now });
-    const isSettled = thread.settledOverride === "settled" && queuedThreadKeys?.has(key) !== true;
-    const isPinned = thread.pinnedAt != null;
-    const section = resolveThreadListSection({
-      snoozed: isSnoozed,
-      settled: isSettled,
-      pinned: isPinned,
-      // A group stays in place while its members work, so its threads never wait in Working.
-      working:
-        !isSnoozed &&
-        !isSettled &&
-        !isPinned &&
-        workingShelfEnabled &&
-        !thread.group &&
-        checkWorking(thread),
-    });
     pushToSection(section, thread, pinned, active, working, snoozed, settled);
   }
 

@@ -15,6 +15,30 @@ import type { ThreadListSection } from "./threadList.ts";
 
 type Grouped = { readonly group?: ThreadGroup | null | undefined };
 
+// Keep the real group for menus and guarded writes. Only list placement and headings
+// use this override, and a drag into a different group must show the new group immediately.
+export function threadListGroupId(thread: {
+  readonly group?: { readonly id: string } | null | undefined;
+  readonly hiddenGroupId?: string;
+}) {
+  const id = thread.group?.id;
+  return id === thread.hiddenGroupId ? undefined : id;
+}
+
+const flatRows = new WeakMap<Grouped, Grouped>();
+
+export function withThreadListGroupHidden<T extends Grouped>(thread: T, hidden: boolean): T {
+  const id = thread.group?.id;
+  if (!id || hidden === (threadListGroupId(thread) === undefined)) return thread;
+  if (!hidden) return { ...thread, hiddenGroupId: undefined };
+  // Keep row identity stable for the memoized list sorts.
+  const cached = flatRows.get(thread);
+  if (cached) return cached as T;
+  const row = { ...thread, hiddenGroupId: id };
+  flatRows.set(thread, row);
+  return row;
+}
+
 export function threadGroupIcons(threads: readonly Listed[]) {
   const icons = new Map<string, NonNullable<ThreadGroup["icon"]>>();
   for (const { group, archivedAt } of threads) {
@@ -26,10 +50,11 @@ export function threadGroupIcons(threads: readonly Listed[]) {
 export function threadGroups<T extends Grouped>(threads: readonly T[]) {
   const groups = new Map<string, T[]>();
   for (const thread of threads) {
-    if (!thread.group) continue;
-    const members = groups.get(thread.group.id);
+    const id = threadListGroupId(thread);
+    if (!id) continue;
+    const members = groups.get(id);
     if (members) members.push(thread);
-    else groups.set(thread.group.id, [thread]);
+    else groups.set(id, [thread]);
   }
   return groups;
 }
@@ -44,14 +69,17 @@ export function adjacentGroupMembers<T extends Grouped>(
   const groups = threadGroups(threads);
   if (groups.size === 0) return threads;
   if (groupsFirst)
-    return [...groups.values()].flat().concat(threads.filter((thread) => !thread.group));
+    return [...groups.values()]
+      .flat()
+      .concat(threads.filter((thread) => !threadListGroupId(thread)));
   const result: T[] = [];
   for (const thread of threads) {
-    if (!thread.group) result.push(thread);
+    const id = threadListGroupId(thread);
+    if (!id) result.push(thread);
     else {
-      const members = groups.get(thread.group.id);
+      const members = groups.get(id);
       if (members) result.push(...members);
-      groups.delete(thread.group.id);
+      groups.delete(id);
     }
   }
   return result;

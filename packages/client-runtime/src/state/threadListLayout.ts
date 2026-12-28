@@ -35,7 +35,7 @@ import {
   createMemoizedSectionThreadSorters,
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
-  filterVisibleThreadListThreads,
+  visibleThreadListRows,
   partitionThreadList,
   resolveThreadListSection,
   searchThreadList,
@@ -439,18 +439,16 @@ export function getThreadListOrderedSection(input: {
   readonly delegatedUnderParent?: ReadonlySet<string>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
 }): EnvironmentThreadShell[] {
-  const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
-  const visible = filterVisibleThreadListThreads(input.threads, {
+  const visible = visibleThreadListRows({
+    threads: input.threads,
+    now: input.now,
     delegatedUnderParent: input.delegatedUnderParent,
+    queuedThreadKeys: input.queuedThreadKeys,
   });
   const pinned: EnvironmentThreadShell[] = [];
   const active: EnvironmentThreadShell[] = [];
   for (const thread of visible) {
-    const snoozed = effectiveSnoozed(thread, { now: input.now });
-    const settled =
-      thread.settledOverride === "settled" &&
-      queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true;
-    const section = resolveThreadListSection({ snoozed, settled, pinned: thread.pinnedAt != null });
+    const section = resolveThreadListSection(thread, input);
     if (section === "pinned") pinned.push(thread);
     else if (section === "active") active.push(thread);
   }

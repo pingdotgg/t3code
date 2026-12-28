@@ -590,6 +590,11 @@ export function missingWorkspacePath(message: string | null | undefined): string
     : cwd;
 }
 
+// The id survives a rename, a move across machines and edits made by older clients.
+export const automaticThreadGroupId = (uuid: string) => `auto-${uuid}`;
+export const isAutomaticThreadGroupId = (id: string) =>
+  /^auto-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
+
 // A group is joined across environments by id. A name alone can collide on unrelated machines.
 export const ThreadGroup = Schema.Struct({
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(64), Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),

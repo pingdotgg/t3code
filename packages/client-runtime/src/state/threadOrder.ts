@@ -1,8 +1,14 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isAutomaticThreadGroupId } from "@t3tools/contracts/orchestrationV2";
 import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
-import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
+import {
+  adjacentGroupMembers,
+  placePinnedGroups,
+  threadListGroupId,
+  withThreadListGroupHidden,
+} from "./threadGroups.ts";
 import { sortInboxThreadsByReturn, sortWorkingThreadsBySend } from "./threadInbox.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import {
@@ -79,7 +85,7 @@ function resolveStep(
 ): { readonly movedId: string; readonly destination: ThreadMoveDestination } | null {
   if (typeof direction !== "string") return { movedId, destination: direction };
   if (index < 0) return null;
-  const groupAt = (at: number) => ordered[at]?.group?.id;
+  const groupAt = (at: number) => ordered[at] && threadListGroupId(ordered[at]);
   const lead = (at: number) => {
     let start = at;
     while (groupAt(start) !== undefined && groupAt(start - 1) === groupAt(start)) start -= 1;
@@ -330,6 +336,7 @@ export function threadArrangementPreviewTops(input: {
   readonly sections: {
     readonly arrangeablePinned: readonly EnvironmentThreadShell[];
     readonly followers: readonly EnvironmentThreadShell[];
+    readonly snoozed: readonly EnvironmentThreadShell[];
     readonly active: readonly EnvironmentThreadShell[];
   };
   readonly threads: readonly EnvironmentThreadShell[];
@@ -345,8 +352,10 @@ export function threadArrangementPreviewTops(input: {
 }) {
   const { sections, source, section, keys, headerHeight, rowHeight } = input;
   const groupId = source.group?.id;
+  const automatic = groupId !== undefined && isAutomaticThreadGroupId(groupId);
   if (
     section !== "pinned" &&
+    !automatic &&
     !sections.arrangeablePinned.some(
       (pin) =>
         pin === source ||
@@ -360,7 +369,26 @@ export function threadArrangementPreviewTops(input: {
   const active = reorderingPins ? [] : sections.active.filter((thread) => thread !== source);
   active.push(...sections.followers);
   if (section === "pinned") pins.push({ ...source, pinnedAt: source.pinnedAt ?? input.now });
-  else if (section === "active") active.push({ ...source, pinnedAt: null, pinOrderKey: null });
+  else if (section === "active")
+    active.push({
+      ...source,
+      pinnedAt: null,
+      pinOrderKey: null,
+      unsettledAt: source.settledOverride === "settled" ? input.now : source.unsettledAt,
+    });
+
+  // Settling or reopening can change how the other members sort before the drop lands.
+  if (automatic && !reorderingPins) {
+    const inGroup = (thread: EnvironmentThreadShell) => thread.group?.id === groupId;
+    const hidden =
+      !sections.snoozed.some((thread) => thread !== source && inGroup(thread)) &&
+      pins.filter(inGroup).length + active.filter(inGroup).length === 1;
+    for (const rows of [pins, active]) {
+      for (const [index, row] of rows.entries()) {
+        if (inGroup(row)) rows[index] = withThreadListGroupHidden(row, hidden);
+      }
+    }
+  }
 
   const ordered =
     section === "pinned" ? orderPinsAfterMove(pins, keys) : sortPinnedThreadsByOrderKey(pins);
