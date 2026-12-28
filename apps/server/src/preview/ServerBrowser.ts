@@ -109,6 +109,7 @@ import {
   ServerBrowserContexts,
 } from "./ServerBrowserContexts.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
+import { guardTestPasskeyFrames } from "./TestPasskeyFrames.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 import { rawAsset } from "../rawAsset.ts";
 
@@ -1524,8 +1525,12 @@ const make = Effect.gen(function* () {
         documentOrigin: snapshot.testPasskeys ? passkeyOrigin : undefined,
       }),
     );
-    if (snapshot.testPasskeys) {
-      // The page CDP session can miss out-of-process frames and the first request of a popup.
+    if (snapshot.testPasskeys && passkeyOrigin) {
+      await guardTestPasskeyFrames(cdp, passkeyOrigin, (reason) => {
+        runFork(Effect.logWarning("test passkey frame setup failed", { reason }));
+        dropTab(tab, true);
+      });
+      // Block the first request of a popup even before Playwright has a frame for it.
       await context.route("**/*", (route) => {
         const request = route.request();
         if (

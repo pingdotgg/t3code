@@ -4365,14 +4365,18 @@ it.live("a test passkey survives navigation and viewer disconnects in its own ta
         } }).then(key => key.id)`),
       );
       yield* Effect.promise(async () => {
-        // Start on the approved origin in a separate target, outside the page's CDP guard.
-        await page.setContent('<iframe sandbox src="/frame"></iframe>');
-        const frame = page.frame({ url: "https://example.test/frame" })!;
-        const session = await context.newCDPSession(frame);
-        expect((await session.send("Target.getTargetInfo")).targetInfo.type).toBe("iframe");
-        await expect(frame.goto("https://frame.test/blocked")).rejects.toThrow(
-          "ERR_BLOCKED_BY_CLIENT",
-        );
+        // Start each navigation outside the page's CDP guard, in a separate frame target.
+        for (const url of ["https://frame.test/blocked", "https://example.test/redirect"]) {
+          await page.setContent('<iframe sandbox src="/frame"></iframe>');
+          const frame = page.frame({ url: "https://example.test/frame" })!;
+          const session = await context.newCDPSession(frame);
+          expect((await session.send("Target.getTargetInfo")).targetInfo.type).toBe("iframe");
+          const failed = page.waitForEvent("requestfailed", (request) => request.frame() === frame);
+          await page
+            .locator("iframe")
+            .evaluate((element, src) => element.setAttribute("src", src), url);
+          expect((await failed).failure()?.errorText).toContain("ERR_BLOCKED_BY_CLIENT");
+        }
       });
       const popup = yield* Effect.promise(async () => {
         const popupPage = context.waitForEvent("page");
