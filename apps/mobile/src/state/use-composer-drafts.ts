@@ -1356,11 +1356,14 @@ export function ensureComposerDraftsLoaded(): void {
       console.warn("[composer-drafts] kept drafts this build cannot read", unreadableDrafts.length);
     }
     if (Object.keys(persisted.drafts).length > 0) {
-      const current = appAtomRegistry.get(composerDraftsAtom);
-      appAtomRegistry.set(composerDraftsAtom, {
-        ...persisted.drafts,
-        ...current,
-      });
+      // A photo added while the file was being read must not replace the saved draft it joins.
+      appAtomRegistry.set(
+        composerDraftsAtom,
+        mergeDraftEntries([
+          ...Object.entries(appAtomRegistry.get(composerDraftsAtom)),
+          ...Object.entries(persisted.drafts),
+        ]),
+      );
     }
     if (
       persisted.stickyModelSelection !== null &&

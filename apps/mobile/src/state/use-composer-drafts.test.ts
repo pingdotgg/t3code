@@ -1475,10 +1475,19 @@ describe("mobile composer drafts", () => {
 
   it("flush waits for pending hydration instead of clobbering disk", async () => {
     vi.useFakeTimers();
+    const file = (id: string) => ({
+      id,
+      type: "file" as const,
+      name: `${id}.pdf`,
+      mimeType: "application/pdf",
+      sizeBytes: 42,
+      fileUri: `file:///documents/t3-composer-attachments/${id}.pdf`,
+    });
     composerDraftFileMocks.setDocument({
       schemaVersion: 1,
       drafts: {
         "environment-1:thread-1": DRAFT,
+        "environment-1:thread-2": { text: "Saved text", attachments: [file("saved")] },
       },
       stickyModelSelection: {
         instanceId: "codex",
@@ -1492,6 +1501,7 @@ describe("mobile composer drafts", () => {
     await Promise.resolve();
 
     setComposerDraftText("new-task:environment-1:project-1", "New prompt");
+    appendComposerDraftAttachments("environment-1:thread-2", [file("added")]);
 
     const flush = flushComposerDrafts();
     await vi.advanceTimersByTimeAsync(200);
@@ -1503,6 +1513,10 @@ describe("mobile composer drafts", () => {
 
     const written = JSON.parse(composerDraftFileMocks.getDocument());
     expect(written.drafts["environment-1:thread-1"]).toEqual(DRAFT);
+    expect(written.drafts["environment-1:thread-2"]).toMatchObject({
+      text: expect.stringContaining("Saved text"),
+      attachments: [{ id: "added" }, { id: "saved" }],
+    });
     expect(written.drafts["new-task:environment-1:project-1"]).toEqual({
       text: "New prompt",
       attachments: [],
