@@ -698,3 +698,11 @@ export function readHtmlRenderSelection(data: unknown) {
     return undefined;
   return text.trim() ? { text, left, top, bottom } : null;
 }
+
+/** Whether a selection message was sent because the page scrolled, not because it lost focus. */
+export function isHtmlRenderSelectionScrolled(data: unknown): boolean {
+  return (
+    readHtmlRenderSelection(data) === null &&
+    (data as { params: Record<string, unknown> }).params.scrolled === true
+  );
+}
