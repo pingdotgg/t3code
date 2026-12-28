@@ -1,10 +1,6 @@
 import type { PullRequestChangeBreakdown } from "@t3tools/contracts/pullRequest";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 
-import { useFormattingLocale } from "~/i18n/I18nProvider";
-
-import { diffCountFormat } from "./diffCountFormat";
-
 const KIND_LABELS = {
   code: msg({ context: "kind of changed file" })`Code`,
   tests: msg({ context: "kind of changed file" })`Tests`,
@@ -16,18 +12,16 @@ const KIND_LABELS = {
 type DiffTotals = { additions: number; deletions: number };
 
 export function ChangeBreakdownGrid({
-  formatCount: givenFormatCount,
+  formatCount,
   breakdown,
   total,
 }: {
-  formatCount?: (count: number) => string;
+  formatCount: (count: number) => string;
   breakdown: NonNullable<PullRequestChangeBreakdown>;
   total?: DiffTotals;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
-  const formatCount = givenFormatCount ?? diffCountFormat(locale);
   return (
     <div className="grid grid-cols-[auto_auto_auto] justify-start gap-x-4 gap-y-1 py-0.5 font-mono tabular-nums">
       {(Object.keys(KIND_LABELS) as Array<keyof typeof KIND_LABELS>).map((kind) => {

@@ -32,11 +32,10 @@ import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import { InlineButton } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { useDiffCountFormat } from "~/i18n/I18nProvider";
 
 import type { PullRequestReviewOutcome } from "./pullRequestDetail.logic";
 import { pullRequestLabelColor } from "./pullRequestList.logic";
-import { diffCountFormat } from "./diffCountFormat";
 import {
   PULL_REQUEST_STATE_PRESENTATION,
   PullRequestGlyph,
@@ -590,8 +589,8 @@ export function PullRequestDiffStat({
   className?: string;
 }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
-  const formatCount = givenFormatCount ?? diffCountFormat(locale);
+  const defaultFormatCount = useDiffCountFormat();
+  const formatCount = givenFormatCount ?? defaultFormatCount;
   if (additions === 0 && deletions === 0) {
     return null;
   }
