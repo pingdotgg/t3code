@@ -121,6 +121,7 @@ const TERMINATION_POLL_INTERVAL = Duration.millis(20);
 
 interface PendingPiRequest {
   readonly operation: string;
+  readonly stderrLine: number;
   readonly deferred: Deferred.Deferred<unknown, PiRpcError>;
 }
 
@@ -195,7 +196,9 @@ function summarizePiError(error: unknown): string {
 function makePiStderrDiagnosticTracker() {
   let prefix = "";
   let hint: typeof PiExitHint.Type | undefined;
-  let trailingLines = 0;
+  let lineNumber = 0;
+  let hintLine = 0;
+  let confirmedThrough = 0;
 
   const classify = () => {
     if (/^Error: This extension ctx is stale after session replacement\b/.test(prefix)) {
@@ -207,22 +210,22 @@ function makePiStderrDiagnosticTracker() {
     ) {
       hint = undefined;
     } else {
-      // Allow the stack trace after a crash, but don't report a much earlier warning.
-      if (++trailingLines > 64) hint = undefined;
       return;
     }
-    trailingLines = 0;
+    hintLine = lineNumber;
   };
 
   return {
-    reset() {
-      prefix = "";
-      hint = undefined;
-      trailingLines = 0;
+    get lastLine() {
+      return lineNumber;
+    },
+    confirmThrough(line: number) {
+      confirmedThrough = Math.max(confirmedThrough, line);
     },
     push(chunk: string) {
       let start = 0;
       while (start < chunk.length) {
+        if (!prefix) lineNumber++;
         const newline = chunk.indexOf("\n", start);
         const end = newline < 0 ? chunk.length : newline;
         prefix += chunk.slice(start, Math.min(end, start + 96 - prefix.length));
@@ -234,7 +237,8 @@ function makePiStderrDiagnosticTracker() {
     },
     finish() {
       if (prefix) classify();
-      return hint;
+      // Allow a crash stack trace, but don't report a much earlier warning.
+      return hintLine > confirmedThrough && lineNumber - hintLine <= 64 ? hint : undefined;
     },
   };
 }
@@ -403,15 +407,14 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   const routeRecord =
     /* Protocol records and writes include streaming deltas; avoid a span per record. */
     Effect.fnUntraced(function* (record: PiRpcRecord) {
-      // Extensions can print a recognizable error and still finish the turn.
-      if (record["type"] === "agent_settled" && record["aborted"] !== true) {
-        stderrDiagnostic.reset();
-      }
       if (record["type"] === "response" && typeof record["id"] === "string") {
         const pending = pendingRequests.get(record["id"]);
         if (pending !== undefined) {
           pendingRequests.delete(record["id"]);
           if (record["success"] === true) {
+            // Stdout can lag stderr. A successful round trip (including the settle probe)
+            // only proves Pi survived diagnostics already seen before the request.
+            stderrDiagnostic.confirmThrough(pending.stderrLine);
             yield* Deferred.succeed(pending.deferred, record["data"]);
           } else {
             yield* Deferred.fail(
@@ -546,7 +549,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     const id = `t3-${nextRequestId++}`;
     const deferred = yield* Deferred.make<unknown, PiRpcError>();
     const operation = String(record["type"] ?? "request");
-    pendingRequests.set(id, { operation, deferred });
+    pendingRequests.set(id, { operation, deferred, stderrLine: stderrDiagnostic.lastLine });
     yield* send({ ...record, id }).pipe(
       Effect.tapError(() => Effect.sync(() => pendingRequests.delete(id))),
     );
