@@ -57,3 +57,44 @@ export const SrpDiffPreflight = Schema.Struct({
   coveredBy: Schema.Array(TrimmedNonEmptyString),
 });
 export type SrpDiffPreflight = typeof SrpDiffPreflight.Type;
+
+/** One file of a generated `.srp/` proposal, shown for human review before anything is written. */
+export const SrpProposalFile = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  content: Schema.String,
+});
+export type SrpProposalFile = typeof SrpProposalFile.Type;
+
+/**
+ * A generated proposal held by the server under `proposalId`. Generating
+ * writes nothing: the files land only when a person approves applying
+ * this exact proposal.
+ */
+export const SrpProposal = Schema.Struct({
+  proposalId: TrimmedNonEmptyString,
+  repositoryId: TrimmedNonEmptyString,
+  authority: TrimmedNonEmptyString,
+  files: Schema.Array(SrpProposalFile),
+  unknowns: Schema.Array(SrpUnknownSummary),
+});
+export type SrpProposal = typeof SrpProposal.Type;
+
+/** What applying an approved proposal did, with the refreshed project state. */
+export const SrpApplyOutcome = Schema.Struct({
+  written: Schema.Array(Schema.String),
+  unchanged: Schema.Array(Schema.String),
+  conflicts: Schema.Array(Schema.String),
+  /** Engine-generated files no longer in the proposal. Reported, never deleted. */
+  stale: Schema.Array(Schema.String),
+  validation: Schema.Struct({
+    ok: Schema.Boolean,
+    errors: Schema.Array(Schema.String),
+    warnings: Schema.Array(Schema.String),
+  }),
+  state: SrpProjectState,
+});
+export type SrpApplyOutcome = typeof SrpApplyOutcome.Type;
+
+export class SrpRequestError extends Schema.TaggedError<SrpRequestError>()("SrpRequestError", {
+  message: Schema.String,
+}) {}
