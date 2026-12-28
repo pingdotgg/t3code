@@ -291,7 +291,6 @@ const makeLimitedLaunches = Effect.fn("makeLimitedLaunches")(function* (
 it.effect.each([
   { auth: { type: "customEndpoint" }, owner: undefined },
   { auth: { endpoint: "https://gateway.test" }, owner: "provider" },
-  { auth: { type: "customEndpoint" }, owner: "t3" },
 ] as const)(
   "isolates gateway upstreams and wakes queued delegates on a newer success (%o)",
   ({ auth, owner }) =>
@@ -316,41 +315,9 @@ it.effect.each([
     }),
 );
 
-it.effect("a later gateway refusal keeps its own retry delay after the quota reopens", () =>
+it.effect("a confirmed gateway limit holds every upstream until its own reset", () =>
   Effect.gen(function* () {
-    const { launches, start, succeed, failedAt, refusal } = yield* makeLimitedLaunches({
-      status: "authenticated",
-      type: "customEndpoint",
-    });
-    const retryAt = yield* DateTime.now;
-    yield* launches.observe(
-      gatewayId,
-      {
-        ...refusal,
-        startedAt: retryAt,
-        updatedAt: retryAt,
-        status: "running",
-        failure: { ...refusal.failure, retryable: true },
-        retry: { attempt: 1, maxAttempts: null, retryDelayMs: 10_000 },
-      },
-      { model: limitedModel, timedRetries: new Map() },
-    );
-    const waiting = yield* start(limitedModel).pipe(Effect.forkScoped);
-    yield* succeed(limitedModel, failedAt + 1);
-    assert.deepEqual(yield* launches.quotaBlocks, [[gatewayId, limitedModel]]);
-    yield* TestClock.adjust(1);
-    yield* succeed(limitedModel, failedAt + 2);
-    assert.deepEqual(yield* launches.quotaBlocks, []);
-    yield* TestClock.adjust(9_998);
-    assert.isUndefined(waiting.pollUnsafe());
-    yield* TestClock.adjust(1);
-    assert.isTrue(yield* Fiber.join(waiting));
-  }),
-);
-
-it.effect("a successful turn cannot override a confirmed gateway quota", () =>
-  Effect.gen(function* () {
-    const { launches, snapshot, start, succeed, failedAt } = yield* makeLimitedLaunches({
+    const { launches, snapshot, start, succeed, refusal } = yield* makeLimitedLaunches({
       status: "authenticated",
       type: "customEndpoint",
     });
@@ -376,12 +343,57 @@ it.effect("a successful turn cannot override a confirmed gateway quota", () =>
         }));
         yield* TestClock.adjust(1);
       });
-    const waiting = yield* start(limitedModel).pipe(Effect.forkScoped);
     yield* report(100);
-    yield* succeed(limitedModel, failedAt + 2);
-    assert.deepEqual(yield* launches.quotaBlocks, [[gatewayId, limitedModel]]);
+    assert.deepEqual(yield* launches.quotaBlocks, [[gatewayId, null]]);
+    const refusedAt = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(refusedAt, { days: 6 }));
+    yield* launches.observe(
+      gatewayId,
+      {
+        ...refusal,
+        startedAt: refusedAt,
+        updatedAt: refusedAt,
+        failure: { ...refusal.failure, resetAt },
+      },
+      { model: limitedModel, timedRetries: new Map() },
+    );
+    const waiting = yield* Effect.forEach([limitedModel, ...otherModels], (model) =>
+      start(model).pipe(Effect.forkScoped),
+    );
+    yield* succeed(limitedModel, DateTime.toEpochMillis(refusedAt) + 1);
+    yield* TestClock.adjust("1 hour");
+    assert.deepEqual(yield* launches.quotaBlocks, [[gatewayId, null]]);
+    for (const fiber of waiting) assert.isUndefined(fiber.pollUnsafe());
+    // The success disproved the six-day refusal, so only the confirmed reset is left.
+    yield* TestClock.adjust("1 hour");
+    for (const fiber of waiting) assert.isTrue(yield* Fiber.join(fiber));
+  }),
+);
+
+it.effect("a newer success lifts a gateway's model limit for that model only", () =>
+  Effect.gen(function* () {
+    const { launches, start, succeed, refusal, failedAt } = yield* makeLimitedLaunches({
+      status: "authenticated",
+      type: "customEndpoint",
+    });
+    yield* succeed(limitedModel, failedAt + 1);
+    const refusedAt = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(refusedAt, { days: 3 }));
+    yield* launches.observe(
+      gatewayId,
+      { ...refusal, startedAt: refusedAt, updatedAt: refusedAt },
+      {
+        model: limitedModel,
+        timedRetries: new Map(),
+        modelCooldown: { model: limitedModel, resetAt },
+      },
+    );
+    const waiting = yield* start(limitedModel).pipe(Effect.forkScoped);
+    yield* succeed("codex/another-model", DateTime.toEpochMillis(refusedAt) + 1);
+    yield* TestClock.adjust("1 minute");
     assert.isUndefined(waiting.pollUnsafe());
-    yield* report(0);
+    yield* succeed(limitedModel, DateTime.toEpochMillis(refusedAt) + 1);
+    yield* TestClock.adjust("1 minute");
     assert.isTrue(yield* Fiber.join(waiting));
   }),
 );
