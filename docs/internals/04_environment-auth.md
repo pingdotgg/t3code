@@ -37,13 +37,13 @@ model.
   proof-key bound at upgrade. A client whose socket can set headers skips the ticket on an
   address it reaches directly and authenticates the upgrade like an HTTP request. No request has
   then shown that the host accepts the credential, and a refusal gives no reason. So a DPoP upgrade
-  that is refused, or not open after a second, gets the ticket path beside it. That path goes on
-  from the same preparation, with the same token and time limits, after a second look at the
-  address. The first socket to open wins, and otherwise the ticket path decides how the connect
-  ends. Do not give the upgrade a time limit of its own instead, or prepare again: either cuts off
-  some slow host that a ticket reaches. Code that must know before a socket opens (a route check,
-  the updater) asks for a ticket. A successful handshake grants no extra authority: every RPC
-  declares and checks its required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
+  that is refused, or slow to open, gets the ticket path beside it. That path goes on from the same
+  preparation, with the same token and time limits, after a second look at the address. The first
+  socket to open wins, and otherwise the ticket path decides how the connect ends. Do not give the
+  upgrade a time limit of its own instead, or prepare again: either cuts off some slow host that a
+  ticket reaches. Code that must know before a socket opens (a route check, the updater) asks for a
+  ticket. A successful handshake grants no extra authority: every RPC declares and checks its
+  required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
   settings or used once, as in a secret request answered with a reference. Typed values need only
