@@ -5625,9 +5625,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         message: "Can't reach the provider.",
       };
       const tickMs = 30_000;
-      // One 60s slice elapsed before wake; 17 x 30s ticks stay under the 9m remaining budget.
+      // Credit the full interrupted slice on wake, so all 10m (19 x 30s + final 30s) remain.
       const awakeTicks = Array.from(
-        { length: (PROVIDER_RETRY_BUDGET_MS - 60_000) / tickMs - 1 },
+        { length: PROVIDER_RETRY_BUDGET_MS / tickMs - 1 },
         (_, index) => `awake ${index}`,
       );
       const gate = makeProviderReplayGate(["sleep", "after-sleep", ...awakeTicks]);
@@ -5678,6 +5678,76 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           .awaitTerminal()
           .pipe(Effect.timeoutOption("5 seconds"), TestClock.withLive);
         assert.isTrue(Option.isSome(terminal), "the turn is still retrying after awake budget");
+        assert.deepInclude(Option.getOrThrow(terminal), { status: "failed" });
+      }).pipe(Effect.provideService(Clock.Clock, hostClock));
+    }),
+  );
+
+  // regression: #67454 review (suspending during the final slice must not fail immediately on wake)
+  it.effect("keeps the final retry slice alive after waking from host sleep", () =>
+    Effect.gen(function* () {
+      const error = {
+        type: "provider.transport",
+        message: "Can't reach the provider.",
+      };
+      const tickMs = 30_000;
+      // Advance 9m30s awake to enter the final 60s slice ([9m, 10m]) before suspending.
+      const beforeSleep = Array.from(
+        { length: (PROVIDER_RETRY_BUDGET_MS - 30_000) / tickMs },
+        (_, index) => `before ${index}`,
+      );
+      const gate = makeProviderReplayGate([...beforeSleep, "sleep", "after-sleep", "post-wake"]);
+      const testClock = yield* TestClock.testClockWith(Effect.succeed);
+      const awake = yield* Latch.make(true);
+      const hostClock: TestClock.TestClock = {
+        ...testClock,
+        sleep: (d) => testClock.sleep(d).pipe(Effect.andThen(awake.await)),
+      };
+      yield* Effect.gen(function* () {
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            retryEv(2, 5_000, error),
+            ...beforeSleep.map((label) => ev("server.heartbeat", {}, label)),
+            ev("server.heartbeat", {}, "sleep"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq({ [SESSION]: { type: "running" } }),
+            ...msgList([userMsg(PROMPT_ID, "hi")], { limit: "50" }),
+            ...openRequests(),
+            ev("server.heartbeat", {}, "after-sleep"),
+            ev("server.heartbeat", {}, "post-wake"),
+            ...interruptSeq(),
+            execInt(),
+          ],
+          { replayGate: gate },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+        for (const label of beforeSleep) {
+          yield* Effect.promise(() => gate.waitForReached(label));
+          yield* TestClock.adjust(tickMs);
+          assert.lengthOf(harness.terminals(), 0);
+          gate.release(label);
+        }
+        yield* Effect.promise(() => gate.waitForReached("sleep"));
+        yield* awake.close;
+        yield* TestClock.adjust("12 minutes");
+        gate.release("sleep");
+        yield* awake.open;
+        yield* Effect.promise(() => gate.waitForReached("after-sleep"));
+        assert.lengthOf(harness.terminals(), 0);
+        gate.release("after-sleep");
+        yield* Effect.promise(() => gate.waitForReached("post-wake"));
+        yield* TestClock.adjust(tickMs);
+        assert.lengthOf(harness.terminals(), 0);
+        gate.release("post-wake");
+        yield* TestClock.adjust(tickMs);
+        const terminal = yield* turn
+          .awaitTerminal()
+          .pipe(Effect.timeoutOption("5 seconds"), TestClock.withLive);
+        assert.isTrue(Option.isSome(terminal), "the turn is still retrying after final slice");
         assert.deepInclude(Option.getOrThrow(terminal), { status: "failed" });
       }).pipe(Effect.provideService(Clock.Clock, hostClock));
     }),

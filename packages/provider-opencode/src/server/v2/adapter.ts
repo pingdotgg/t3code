@@ -1999,14 +1999,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* Effect.sleep(slice);
           const wakeAt = DateTime.toEpochMillis(yield* DateTime.now);
           // Host sleep is not retry time: overdue timers on macOS/Windows and paused timers on
-          // Linux both overrun a short slice, so shift the deadline forward by the asleep gap.
-          const sleptMs = wakeAt - sliceStartedAt - slice;
-          if (sleptMs > HOST_SLEEP_TOLERANCE_MS) {
+          // Linux both overrun a short slice, so credit the interrupted slice after deadlineSetAt
+          // (including the final slice, where crediting only `elapsed - slice` would expire on wake).
+          const elapsed = wakeAt - sliceStartedAt;
+          if (elapsed - slice > HOST_SLEEP_TOLERANCE_MS) {
             yield* lock.withPermit(
               Effect.sync(() => {
                 const active = current();
                 if (active !== undefined) {
-                  const creditMs = Math.min(sleptMs, Math.max(0, wakeAt - active.deadlineSetAt));
+                  const creditMs = Math.min(elapsed, Math.max(0, wakeAt - active.deadlineSetAt));
                   if (creditMs > 0) {
                     turn.retry = { ...active, deadline: active.deadline + creditMs };
                   }
