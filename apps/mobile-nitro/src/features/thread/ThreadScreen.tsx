@@ -546,7 +546,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     if (result?._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     if (isBackgroundWorkRefusal(squashAtomCommandFailure(result))) {
       showBackgroundWork();
-      return;
     }
     void showAlert(m(msg("Could not resume thread")), atomCommandFailureMessage(result, m));
   };
