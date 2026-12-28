@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
 import {
@@ -58,7 +59,13 @@ import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
-import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
+import {
+  readComposerDraft,
+  registerDraftFiles,
+  scheduleSave,
+  setNewChatTarget,
+  waitForComposerDraftsLoaded,
+} from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -454,7 +461,16 @@ function setDraft(
   // An unsent new chat saves its files with its picks, including imports that finish after it closed.
   const { newChat, newChatPicks } = readComposerDraft(key);
   if (newChat && newChatPicks) setNewChatTarget(newChat, { ...newChatPicks, attachments });
+  else scheduleSave();
 }
+
+registerDraftFiles({
+  read: () => appAtomRegistry.get(draftsAtom),
+  restore: (key, attachments) => {
+    const ref = parseScopedThreadKey(key);
+    if (ref) restoreDraftAttachments(key, ref.environmentId, attachments);
+  },
+});
 
 export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment> {
   return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
@@ -478,7 +494,8 @@ export function clearDraftAttachments(key: string, environmentId: EnvironmentId)
 }
 
 // A removed environment's draft attachments and their files go with it.
-clearWhenEnvironmentRemoved((environmentId) => {
+clearWhenEnvironmentRemoved(async (environmentId) => {
+  await waitForComposerDraftsLoaded();
   for (const [key, draft] of Object.entries(appAtomRegistry.get(draftsAtom))) {
     if (draft.environmentId === environmentId) clearDraftAttachments(key, environmentId);
   }

@@ -168,11 +168,11 @@ it("keeps sent messages in the file, ahead of the next text, until they have lef
     return JSON.parse(writeDocumentFile.mock.lastCall![1]).drafts["env:sending"].text;
   };
   setComposerDraftText("env:sending", "Fix the login");
-  const firstSent = keepUnsentMessage("env:sending", "Fix the login", []);
+  const firstSent = keepUnsentMessage("env:sending", "Fix the login", [], []);
   clearComposerDraft("env:sending");
   expect(await savedText()).toBe("Fix the login");
 
-  const secondSent = keepUnsentMessage("env:sending", "Fix the logout", []);
+  const secondSent = keepUnsentMessage("env:sending", "Fix the logout", [], []);
   setComposerDraftText("env:sending", "Update the docs");
   expect(await savedText()).toBe("Fix the login\n\nFix the logout\n\nUpdate the docs");
 
@@ -203,7 +203,7 @@ it("drops a removed environment's unsent new chat, picks and files included", as
     thumbnailPath: "composer-attachments/thumbnail.png",
   };
   setNewChatTarget(target, { attachments: [photo] });
-  keepUnsentMessage("removed:waiting", "Fix the login", []);
+  keepUnsentMessage("removed:waiting", "Fix the login", [], []);
   await flushComposerDrafts();
   expect(writeDocumentFile.mock.lastCall?.[1]).toContain("removed:unsent");
   expect(writeDocumentFile.mock.lastCall?.[1]).toContain("removed:waiting");

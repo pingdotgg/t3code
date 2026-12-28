@@ -27,15 +27,20 @@ import {
   draftImportsPending,
   moveDraftAttachments,
   readDraftAttachments,
+  removeDraftAttachment,
   restoreDraftAttachments,
   takeDraftAttachments,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
 import {
+  clearComposerDraft,
   composerDraftContext,
+  flushComposerDrafts,
+  keepUnsentMessage,
   readComposerDraft,
   setComposerDraftText,
   setNewChatTarget,
+  waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 
 const {
@@ -45,6 +50,8 @@ const {
   runAttachmentUploadCycle,
   uploadCacheFile,
   importAttachmentFiles,
+  removeCacheFiles,
+  disk,
 } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
   phaseAtoms: new Map<string, unknown>(),
@@ -52,6 +59,8 @@ const {
   runAttachmentUploadCycle: vi.fn(),
   uploadCacheFile: vi.fn(),
   importAttachmentFiles: vi.fn(),
+  removeCacheFiles: vi.fn(async (_path: string) => {}),
+  disk: new Map<string, string>(),
 }));
 
 vi.mock("app-t3uikit", () => ({
@@ -66,13 +75,13 @@ vi.mock("./preferences.ts", () => ({
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
   t3Platform: () => ({
-    readDocumentFile: async () => undefined,
-    readCacheFile: async () => undefined,
-    writeDocumentFile: async () => {},
+    readDocumentFile: async (name: string) => disk.get(name),
+    readCacheFile: async (name: string) => disk.get(name),
+    writeDocumentFile: async (name: string, contents: string) => void disk.set(name, contents),
     writeCacheFile: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
-    removeCacheFiles: async () => {},
+    removeCacheFiles,
   }),
 }));
 vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
@@ -117,6 +126,87 @@ function environment<Phase extends string, Config>(name: string, phase: Phase, c
   configAtoms.set(environmentId, configAtom);
   return { environmentId, phaseAtom, configAtom };
 }
+
+it("restores files with an unsent draft after relaunch", async () => {
+  const { environmentId, phaseAtom } = environment<"reconnecting" | "connected", unknown>(
+    "relaunch",
+    "reconnecting",
+    { environment: { capabilities: {} } },
+  );
+  const savedPhoto = (id: string) => ({
+    id,
+    kind: "image" as const,
+    path: `composer-attachments/${id}.png`,
+    name: `${id}.png`,
+    mimeType: "image/png",
+    sizeBytes: 1,
+    width: 1,
+    height: 1,
+    thumbnailPath: "",
+  });
+  const photo = savedPhoto("saved-photo");
+  const photoOnly = savedPhoto("photo-only");
+  const savedDrafts = {
+    "relaunch:thread": { text: "Keep this", attachments: [photo] },
+    "relaunch:photo-only": { text: "", attachments: [photoOnly] },
+    "relaunch:before-files-were-saved": { text: "Older draft" },
+  };
+  disk.set(
+    "composer-drafts.json",
+    JSON.stringify({
+      version: 1,
+      drafts: {
+        ...savedDrafts,
+        "relaunch:photo-only~queued-edit~run": {
+          text: "Edit",
+          attachments: [savedPhoto("queued-edit")],
+        },
+      },
+    }),
+  );
+
+  runAttachmentUploadCycle.mockClear();
+  runAttachmentUploadCycle.mockReturnValue(
+    Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
+  );
+  await waitForComposerDraftsLoaded();
+
+  const ids = (thread: string) =>
+    readDraftAttachments(`relaunch:${thread}`).map((attachment) => attachment.id);
+  expect([ids("thread"), ids("photo-only")]).toEqual([["saved-photo"], ["photo-only"]]);
+  expect(readComposerDraft("relaunch:before-files-were-saved").text).toBe("Older draft");
+  expect(removeCacheFiles.mock.calls).toEqual([["composer-attachments/queued-edit.png"]]);
+  await flushComposerDrafts();
+  expect(JSON.parse(disk.get("composer-drafts.json")!).drafts).toEqual(savedDrafts);
+
+  // No upload outlives the app, so each restored file is sent again after reconnecting.
+  atoms.set(phaseAtom, "connected");
+  expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(2);
+
+  removeDraftAttachment("relaunch:photo-only", environmentId, "photo-only");
+  await flushComposerDrafts();
+  expect(JSON.parse(disk.get("composer-drafts.json")!).drafts).not.toHaveProperty(
+    "relaunch:photo-only",
+  );
+
+  const sending = readDraftAttachments("relaunch:thread");
+  const release = takeDraftAttachments("relaunch:thread", environmentId, sending);
+  const sent = keepUnsentMessage("relaunch:thread", "Keep this", [], sending);
+  clearComposerDraft("relaunch:thread");
+  restoreDraftAttachments("relaunch:thread", environmentId, [savedPhoto("next")]);
+  await flushComposerDrafts();
+  expect(JSON.parse(disk.get("composer-drafts.json")!).drafts["relaunch:thread"]).toEqual({
+    text: "Keep this",
+    attachments: [...sending, savedPhoto("next")],
+  });
+  sent();
+  release();
+  await flushComposerDrafts();
+  expect(JSON.parse(disk.get("composer-drafts.json")!).drafts["relaunch:thread"]).toEqual({
+    text: "",
+    attachments: [savedPhoto("next")],
+  });
+});
 
 it("uploads a picked attachment once, after its environment has reconnected", () => {
   const serverConfig = { environment: { capabilities: {} } };
