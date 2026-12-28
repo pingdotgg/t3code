@@ -41,6 +41,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -86,6 +87,8 @@ const MAX_TREE_MARKDOWN_CHARS = 32_768;
 const MAX_PNG_PIXELS = 33_177_600;
 const MAX_SOLID_BLACK_PNG_BYTES = 32_768;
 const POINTER_MOVE_MIN_INTERVAL_MS = 16;
+/** How soon Stop or a takeover ends an agent's wait. */
+const WAIT_STEP_MS = 100;
 const VIEWER_MAX_IMAGE_DIMENSION = 1440;
 
 const LINUX_DAEMON_RE =
@@ -120,10 +123,27 @@ const TEXT_NAVIGATION_KEYS = new Set([
   "home",
   "end",
 ]);
+const DELETE_KEYS = new Set(["backspace", "delete", "del", "forwarddelete", "forward_delete"]);
 
-export const isFullAccessKey = (key: string, modifiers: ReadonlyArray<string> = []): boolean => {
+const FILE_MANAGER_RE =
+  /^(?:com\.apple\.finder|finder|(?:windows |file )?explorer(?:\.exe)?|(?:org\.gnome\.)?nautilus|(?:org\.kde\.)?dolphin|thunar|nemo|caja|pcmanfm(?:-qt)?|files)$/i;
+
+const isFileManager = (win: Pick<ComputerWindow, "appName" | "bundleId">): boolean =>
+  [win.bundleId, win.appName].some((name) => name !== undefined && FILE_MANAGER_RE.test(name));
+
+export const isFullAccessKey = (
+  key: string,
+  modifiers: ReadonlyArray<string> = [],
+  inFileManager = false,
+): boolean => {
   const name = key.trim().toLowerCase();
   const held = new Set(modifiers.filter((modifier) => modifier !== "shift"));
+  // These delete the selected item in many apps, such as a file in Finder or a message in Mail.
+  // A plain Backspace stays an edit: a file manager needs it to rename.
+  if (DELETE_KEYS.has(name)) {
+    if (held.has("cmd")) return true;
+    if (inFileManager && (name !== "backspace" || modifiers.length > 0)) return true;
+  }
   if (held.size === 0) return false;
   if (held.size === 1 && held.has("alt")) return !TEXT_NAVIGATION_KEYS.has(name);
   if (held.size === 1 && held.has("cmd")) {
@@ -774,8 +794,37 @@ const createX11FastInput = () => {
   };
 };
 
-const truncateTreeMarkdown = (text: string | undefined): string | undefined => {
-  if (!text) return undefined;
+// macOS shows a password field's text as one of these per character, which gives its length away.
+const MASKED_TEXT_RE = /\uF79A+|[•●]{2,}/g;
+const isMaskedText = (value: string | undefined): boolean =>
+  value !== undefined && /^[\uF79A•●]+$/.test(value);
+
+// The macOS driver does not mark password fields, so an empty one is known only by its label.
+const isPasswordElement = (el: {
+  readonly role: string;
+  readonly label?: string | undefined;
+  readonly value?: string | undefined;
+  readonly isPassword?: boolean | undefined;
+}): boolean =>
+  el.isPassword === true ||
+  isMaskedText(el.value) ||
+  (/text|edit|entry/i.test(el.role) &&
+    !/static/i.test(el.role) &&
+    /password|passcode|passphrase/i.test(el.label ?? ""));
+
+/** What an approval says an action does. A lone character could be part of a secret, so it is left out. */
+const describeAction = (action: ComputerActionItem, onPassword: boolean): string => {
+  if (action.kind === "key" && (action.modifiers?.length || [...action.key].length > 1)) {
+    return `press ${[...(action.modifiers ?? []), action.key].join("+")}`;
+  }
+  return onPassword && action.kind !== "click"
+    ? `${action.kind} into a password field`
+    : action.kind;
+};
+
+const truncateTreeMarkdown = (raw: string | undefined): string | undefined => {
+  if (!raw) return undefined;
+  const text = raw.replace(MASKED_TEXT_RE, "••••");
   if (text.length <= MAX_TREE_MARKDOWN_CHARS) return text;
   return `${text.slice(0, MAX_TREE_MARKDOWN_CHARS)}\n...[truncated]`;
 };
@@ -1120,7 +1169,8 @@ const extractToolResultError = (
   if (/No screenshot of window .*get_window_state/i.test(text)) {
     return "Take a computer_snapshot of this window before clicking coordinates.";
   }
-  return text;
+  // The driver's name for what computer_act calls `dispatch`.
+  return text.replaceAll("delivery_mode", "dispatch");
 };
 
 const isUnverifiedToolResult = (result: object): boolean => {
@@ -1226,6 +1276,31 @@ const windowMatchesAppHint = (win: ComputerWindow, app: string): boolean => {
   );
 };
 
+/** Whether a word of `name` starts with `lower`: "chrome" does in Google Chrome, "code" not in Xcode. */
+const startsWord = (name: string, lower: string): boolean => {
+  const text = name.toLowerCase();
+  for (let at = text.indexOf(lower); at !== -1; at = text.indexOf(lower, at + 1)) {
+    if (at === 0 || !/[\p{L}\p{N}]/u.test(text[at - 1]!)) return true;
+  }
+  return false;
+};
+
+/** Windows an app name means, the surest match first: "Code" is Code before it is Xcode. */
+const windowsNamed = (
+  windows: ReadonlyArray<ComputerWindow>,
+  app: string,
+): ReadonlyArray<ReadonlyArray<ComputerWindow>> => {
+  const lower = app.trim().toLowerCase();
+  const clean = formatCleanAppName(app).toLowerCase();
+  return [
+    windows.filter((win) => win.bundleId?.toLowerCase() === lower),
+    windows.filter((win) => [lower, clean].includes(win.appName.toLowerCase())),
+    windows.filter((win) => startsWord(win.appName, lower)),
+    windows.filter((win) => win.appName.toLowerCase().includes(lower)),
+    windows.filter((win) => windowTitledAs(win, lower)),
+  ];
+};
+
 // Windows names a window's app after its executable (Win32calc), or the frame host for a UWP
 // app, so the title ("Calculator", "Keyboard - Control Panel") is often the only place the
 // name the agent launched it by appears.
@@ -1258,7 +1333,7 @@ const normalizeHumanModifiers = (
   return mapped;
 };
 
-const make = Effect.fn("ComputerControlService.make")(function* (
+export const make = Effect.fn("ComputerControlService.make")(function* (
   deps: ComputerControlDependencies = {},
 ) {
   const driver = yield* CuaDriver.CuaDriver;
@@ -1297,6 +1372,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
       readonly elementToken?: string | undefined;
       readonly centerX?: number | undefined;
       readonly centerY?: number | undefined;
+      readonly password?: ComputerElement["bounds"] | true;
     }
   >();
 
@@ -1329,11 +1405,22 @@ const make = Effect.fn("ComputerControlService.make")(function* (
       const enriched = { ...win, bundleId };
       return meta !== undefined ? setWindowStackMeta(enriched, meta) : enriched;
     });
-  const idempotencyCache = new Map<string, ComputerActOutput>();
+  const idempotencyCache = new Map<
+    string,
+    { readonly request: ReadonlyArray<unknown>; readonly output: ComputerActOutput }
+  >();
   const windowSnapshotDims = new Map<
     string,
-    { readonly width: number; readonly height: number; readonly scaleFactor: number }
+    {
+      readonly width: number;
+      readonly height: number;
+      readonly scaleFactor: number;
+      /** The window when the screenshot was taken, in screen points. */
+      readonly bounds: ComputerWindow["bounds"];
+    }
   >();
+  // One batch at a time, so that calls made in parallel do not mix their steps.
+  const actMutex = yield* Semaphore.make(1);
 
   const pendingApprovals = new Map<
     string,
@@ -2209,6 +2296,9 @@ const make = Effect.fn("ComputerControlService.make")(function* (
     return undefined;
   });
 
+  const pickWindowNamed = (windows: ReadonlyArray<ComputerWindow>, app: string) =>
+    pickFrontmostWindow(windowsNamed(windows, app).find((named) => named.length > 0) ?? []);
+
   const resolveTargetForAgent = Effect.fn("ComputerControlService.resolveTargetForAgent")(
     function* (
       app?: string,
@@ -2240,22 +2330,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
           return { kind: "desktop" };
         }
         const windows = yield* listWindowsCached(true);
-        const exactBundle = windows.filter(
-          (win) => win.bundleId?.toLowerCase() === trimmedApp.toLowerCase(),
-        );
-        const exactName = windows.filter(
-          (win) => win.appName.toLowerCase() === trimmedApp.toLowerCase(),
-        );
-        const partialName = windows.filter((win) =>
-          win.appName.toLowerCase().includes(trimmedApp.toLowerCase()),
-        );
-        const match =
-          pickFrontmostWindow(exactBundle) ??
-          pickFrontmostWindow(exactName) ??
-          pickFrontmostWindow(partialName) ??
-          pickFrontmostWindow(
-            windows.filter((win) => windowTitledAs(win, trimmedApp.toLowerCase())),
-          );
+        const match = pickWindowNamed(windows, trimmedApp);
         if (match === undefined) {
           const denyReason = SurfacePolicy.checkHardDeny({
             surface: "computer",
@@ -2886,8 +2961,10 @@ const make = Effect.fn("ComputerControlService.make")(function* (
                 height: Math.round(el.frame.h * pixelsPerPointY),
               }
             : undefined;
+        const password = isPasswordElement(el);
         nextRefs.set(ref, {
           generation,
+          ...(password ? { password: bounds ?? true } : {}),
           windowId: win.windowId,
           pid: win.pid,
           elementIndex: idx,
@@ -2903,7 +2980,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
           ref,
           role: el.role,
           ...(el.label ? { label: el.label } : {}),
-          ...(el.value && !el.isPassword ? { value: el.value } : {}),
+          ...(el.value && !password ? { value: el.value } : {}),
           ...(el.min !== undefined ? { min: el.min } : {}),
           ...(el.max !== undefined ? { max: el.max } : {}),
           ...(bounds !== undefined ? { bounds } : {}),
@@ -2917,7 +2994,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
       const scaleFactor =
         state.screenshotScale ??
         (win.bounds !== undefined && win.bounds.width > 0 ? width / win.bounds.width : 1);
-      windowSnapshotDims.set(win.windowId, { width, height, scaleFactor });
+      windowSnapshotDims.set(win.windowId, { width, height, scaleFactor, bounds: win.bounds });
       const treeMarkdown = truncateTreeMarkdown(state.treeMarkdown);
       return {
         target: targetName,
@@ -3022,14 +3099,46 @@ const make = Effect.fn("ComputerControlService.make")(function* (
       const targetLabel = win !== undefined ? win.appName : "Desktop";
       const deliveryMode =
         options.dispatch ?? (resolved.kind === "window" ? "background" : "foreground");
+      const isPasswordTarget = (action: ComputerActionItem): boolean => {
+        if ("ref" in action && action.ref !== undefined) {
+          return elementRefs.get(action.ref)?.password !== undefined;
+        }
+        if (!("x" in action) || action.x === undefined || action.y === undefined) return false;
+        const point = { x: action.x, y: action.y };
+        return [...elementRefs.values()].some(
+          ({ windowId, password }) =>
+            windowId === win?.windowId &&
+            password !== undefined &&
+            password !== true &&
+            boundsContainPoint(password, point),
+        );
+      };
+      // Typing without a target goes where the batch last clicked.
+      let onPassword = false;
+      const steps = options.actions.map((action) => {
+        const targeted =
+          ("ref" in action && action.ref !== undefined) ||
+          ("x" in action && action.x !== undefined);
+        if (targeted) onPassword = isPasswordTarget(action);
+        const entersSecret =
+          onPassword && (action.kind === "type" || action.kind === "set" || action.kind === "key");
+        return { action, entersSecret, text: describeAction(action, entersSecret) };
+      });
       const requiresFullTier =
         resolved.kind === "desktop" ||
         deliveryMode === "foreground" ||
-        options.actions.some(
-          (action) => action.kind === "key" && isFullAccessKey(action.key, action.modifiers),
+        steps.some(
+          ({ action, entersSecret }) =>
+            entersSecret ||
+            (action.kind === "key" &&
+              isFullAccessKey(
+                action.key,
+                action.modifiers,
+                win !== undefined && isFileManager(win),
+              )),
         );
       const tier: SurfaceAccessTier = requiresFullTier ? "full" : "act";
-      const summary = options.actions.map((action) => action.kind).join(" → ");
+      const summary = steps.map(({ text }) => text).join(" → ");
 
       const grantId = yield* ensurePolicyAndApproval(
         caller,
@@ -3070,575 +3179,665 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         dropWindows.set(action.toWindowId, drop.window);
       }
 
-      yield* assertRemoteAllowed(caller);
-      yield* assertAgentMayOperate(caller);
+      return yield* actMutex.withPermits(1)(
+        Effect.gen(function* () {
+          yield* assertRemoteAllowed(caller);
+          yield* assertAgentMayOperate(caller);
 
-      const cacheKey =
-        options.batchId !== undefined
-          ? `${leaseOwnerOf(caller)}:${targetName}:${options.batchId}`
-          : undefined;
-      if (cacheKey !== undefined) {
-        const cached = idempotencyCache.get(cacheKey);
-        if (cached !== undefined) {
-          return { ...cached, replayedFromBatchId: true };
-        }
-      }
-
-      activeRunId = caller.runId;
-      yield* updateControl(
-        {
-          controller: "agent",
-          activeThreadId: caller.threadId,
-          activeLeaseOwner: leaseOwnerOf(caller),
-          activeApp: targetLabel,
-          ...(win !== undefined
-            ? { activeWindowId: win.windowId, activeWindowTitle: win.title }
-            : { activeWindowId: undefined, activeWindowTitle: undefined }),
-        },
-        false,
-      );
-
-      const startGen = controlState.generation;
-      const targetPayload =
-        win !== undefined && win.pid !== undefined
-          ? { kind: "window", pid: win.pid, window_id: Number(win.windowId) }
-          : { kind: "desktop", display_id: "primary" };
-
-      const lastSnap = win !== undefined ? windowSnapshotDims.get(win.windowId) : undefined;
-      const validateWindowPoint = (
-        x: number,
-        y: number,
-        bounds: ComputerWindow["bounds"],
-        snap = lastSnap,
-        label = targetLabel,
-      ): string | null => {
-        if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0) {
-          return `Invalid coordinates (${x}, ${y}).`;
-        }
-        if (bounds !== undefined) {
-          const maxWidth = Math.max(bounds.width, snap?.width ?? 0);
-          const maxHeight = Math.max(bounds.height, snap?.height ?? 0);
-          if (x > maxWidth + 2 || y > maxHeight + 2) {
-            return `Coordinates (${x}, ${y}) are outside ${label}'s window bounds (${maxWidth}x${maxHeight}).`;
-          }
-        }
-        return null;
-      };
-
-      // x/y are pixels of the last screenshot, which the driver may have scaled up or down.
-      const screenScale = (bounds: NonNullable<ComputerWindow["bounds"]>, snap = lastSnap) => ({
-        x: snap !== undefined && snap.width > 0 ? bounds.width / snap.width : 1,
-        y: snap !== undefined && snap.height > 0 ? bounds.height / snap.height : 1,
-      });
-      const toScreenPoint = (
-        point: { readonly x: number; readonly y: number },
-        bounds: ComputerWindow["bounds"],
-        snap = lastSnap,
-      ): { readonly x: number; readonly y: number } => {
-        if (bounds === undefined) return point;
-        const scale = screenScale(bounds, snap);
-        return { x: bounds.x + point.x * scale.x, y: bounds.y + point.y * scale.y };
-      };
-
-      /** Raises the drop window and returns the drop point in the dragged window's pixels. */
-      const prepareDrop = Effect.fn("ComputerControlService.prepareDrop")(function* (
-        action: Extract<ComputerActionItem, { readonly kind: "drag" }>,
-        source: ComputerWindow,
-        drop: ComputerWindow,
-      ) {
-        const snap = windowSnapshotDims.get(drop.windowId);
-        yield* verifyLiveTargetSafety(drop, [], { checkForegroundStack: true });
-        const raised = yield* withDriverClient(
-          (client) =>
-            client.callTool("bring_to_front", {
-              pid: drop.pid!,
-              window_id: Number(drop.windowId),
-            }),
-          () => checkAgentMayOperateSync(caller, startGen),
-        );
-        if (extractToolResultError(raised) !== null) {
-          return yield* new ComputerControlError({
-            code: "unavailable",
-            detail: `${drop.appName} did not come to the front, so nothing was dragged. Try again, or use a route without a drag, such as the app's attach or import command.`,
-          });
-        }
-        const live = yield* listLiveWindowsOrFail();
-        const liveDrop = live.find((candidate) => candidate.windowId === drop.windowId);
-        const liveSource = live.find((candidate) => candidate.windowId === source.windowId);
-        if (liveDrop?.bounds === undefined || liveSource?.bounds === undefined) {
-          return yield* new ComputerControlError({
-            code: "unavailable",
-            detail: "A window in the drag closed before it started.",
-          });
-        }
-        const point = { x: action.toX, y: action.toY };
-        const screen = toScreenPoint(point, liveDrop.bounds, snap);
-        const blocked =
-          validateWindowPoint(point.x, point.y, liveDrop.bounds, snap, liveDrop.appName) ??
-          dropPointBlockedReason(live, liveDrop, source.windowId, screen);
-        if (blocked !== null) {
-          return yield* new ComputerControlError({ code: "invalid-input", detail: blocked });
-        }
-        const from = toScreenPoint({ x: action.fromX, y: action.fromY }, liveSource.bounds);
-        const denied = checkDesktopTargetSafe(live, [from, screen], source.windowId);
-        if (denied !== null) {
-          return yield* new ComputerControlError({ code: "policy-denied", detail: denied });
-        }
-        const scale = screenScale(liveSource.bounds);
-        return {
-          x: (screen.x - liveSource.bounds.x) / scale.x,
-          y: (screen.y - liveSource.bounds.y) / scale.y,
-        };
-      });
-
-      const screenPointsForAction = (
-        action: ComputerActionItem,
-        bounds: ComputerWindow["bounds"],
-      ): ReadonlyArray<{ readonly x: number; readonly y: number }> => {
-        if (win !== undefined && deliveryMode !== "foreground") return [];
-        const rawPoints: Array<{ readonly x: number; readonly y: number }> = [];
-        switch (action.kind) {
-          case "click":
-            if (action.x !== undefined && action.y !== undefined) {
-              rawPoints.push({ x: action.x, y: action.y });
-            }
-            break;
-          case "type":
-            if (action.x !== undefined && action.y !== undefined) {
-              rawPoints.push({ x: action.x, y: action.y });
-            }
-            break;
-          case "move":
-            rawPoints.push({ x: action.x, y: action.y });
-            break;
-          case "drag":
-            rawPoints.push({ x: action.fromX, y: action.fromY });
-            // prepareDrop checks a drop into another window.
-            if (!dropWindows.has(action.toWindowId ?? "")) {
-              rawPoints.push({ x: action.toX, y: action.toY });
-            }
-            break;
-          case "scroll":
-            rawPoints.push({
-              x: action.x ?? (bounds !== undefined ? Math.round(bounds.width / 2) : 400),
-              y: action.y ?? (bounds !== undefined ? Math.round(bounds.height / 2) : 400),
-            });
-            break;
-          default:
-            break;
-        }
-        if (win === undefined) return rawPoints;
-        return rawPoints.map((point) => toScreenPoint(point, bounds));
-      };
-
-      let completedCount = 0;
-      let failedIndex: number | undefined;
-      let errorDetail: string | undefined;
-      const unverified: Array<number> = [];
-      // The window in front before this batch raised another one, to put back afterwards.
-      let userWindow: ComputerWindow | undefined;
-
-      for (let i = 0; i < options.actions.length; i++) {
-        const remoteErr = yield* assertRemoteAllowed(caller).pipe(Effect.result);
-        if (remoteErr._tag === "Failure") {
-          failedIndex = i;
-          errorDetail = remoteErr.failure.detail;
-          break;
-        }
-        const preErr = checkAgentMayOperateSync(caller, startGen);
-        if (preErr !== null) {
-          failedIndex = i;
-          errorDetail = preErr.detail;
-          break;
-        }
-        const action = options.actions[i]!;
-        if (action.kind === "wait") {
-          yield* Effect.sleep(`${action.ms} millis`);
-          completedCount += 1;
-          continue;
-        }
-
-        // Revalidate live window state before every input primitive (fail closed on driver error,
-        // protected frontmost window, protected pointer hit, or missing stacking order).
-        const liveTargetResult = yield* verifyLiveTargetSafety(
-          win,
-          screenPointsForAction(action, win?.bounds),
-          { checkForegroundStack: deliveryMode === "foreground" },
-        ).pipe(Effect.result);
-        if (liveTargetResult._tag === "Failure") {
-          failedIndex = i;
-          errorDetail = liveTargetResult.failure.detail;
-          break;
-        }
-        const liveWin = liveTargetResult.success;
-        const activeBounds = liveWin?.bounds ?? win?.bounds;
-
-        let dropPoint: { readonly x: number; readonly y: number } | undefined;
-        const actionRef = "ref" in action ? action.ref : undefined;
-        let resolvedRefPayload:
-          | { readonly element_token: string }
-          | { readonly x: number; readonly y: number }
-          | undefined;
-        if (actionRef !== undefined) {
-          const entry = elementRefs.get(actionRef);
-          if (entry === undefined || entry.generation !== startGen) {
-            failedIndex = i;
-            errorDetail = `Element ref ${actionRef} is stale or unknown (current generation ${startGen}). Call computer_snapshot first.`;
-            break;
-          }
-          if (win === undefined || entry.windowId !== win.windowId) {
-            failedIndex = i;
-            errorDetail = `Element ref ${actionRef} does not belong to the active target window. Call computer_snapshot first.`;
-            break;
-          }
-          if (entry.elementToken !== undefined) {
-            resolvedRefPayload = { element_token: entry.elementToken };
-          } else if (action.kind === "set") {
-            failedIndex = i;
-            errorDetail = `Element ref ${actionRef} is not in the accessibility tree, so its value cannot be set. Click or drag it instead.`;
-            break;
-          } else if (entry.centerX !== undefined && entry.centerY !== undefined) {
-            resolvedRefPayload = { x: entry.centerX, y: entry.centerY };
-          } else {
-            failedIndex = i;
-            errorDetail = `Element ref ${actionRef} has no element token or frame bounds. Pass x/y coordinates instead.`;
-            break;
-          }
-        } else if (action.kind === "click" && action.x !== undefined && action.y !== undefined) {
-          const boundsErr = validateWindowPoint(action.x, action.y, activeBounds);
-          if (boundsErr !== null) {
-            failedIndex = i;
-            errorDetail = boundsErr;
-            break;
-          }
-        } else if (action.kind === "type" && action.x !== undefined && action.y !== undefined) {
-          const boundsErr = validateWindowPoint(action.x, action.y, activeBounds);
-          if (boundsErr !== null) {
-            failedIndex = i;
-            errorDetail = boundsErr;
-            break;
-          }
-          resolvedRefPayload = { x: action.x, y: action.y };
-        } else if (action.kind === "move") {
-          const boundsErr = validateWindowPoint(action.x, action.y, activeBounds);
-          if (boundsErr !== null) {
-            failedIndex = i;
-            errorDetail = boundsErr;
-            break;
-          }
-        } else if (action.kind === "drag") {
-          const fromErr = validateWindowPoint(action.fromX, action.fromY, activeBounds);
-          const dropWindow =
-            action.toWindowId !== undefined ? dropWindows.get(action.toWindowId) : undefined;
-          const toErr =
-            dropWindow === undefined
-              ? validateWindowPoint(action.toX, action.toY, activeBounds)
-              : null;
-          if (fromErr !== null || toErr !== null) {
-            failedIndex = i;
-            errorDetail = fromErr ?? toErr ?? "Invalid drag coordinates.";
-            break;
-          }
-          if (dropWindow !== undefined && win !== undefined) {
-            userWindow ??= (yield* listWindowsCached(true)).find((candidate) => candidate.focused);
-            const prepared = yield* prepareDrop(action, win, dropWindow).pipe(Effect.result);
-            if (prepared._tag === "Failure") {
-              failedIndex = i;
-              errorDetail = prepared.failure.detail;
-              break;
-            }
-            dropPoint = prepared.success;
-          }
-        }
-
-        // Always validate scroll deltaY and coordinates even when a ref was provided.
-        if (action.kind === "scroll") {
-          if (!Number.isFinite(action.deltaY)) {
-            failedIndex = i;
-            errorDetail = `Invalid scroll deltaY (${action.deltaY}).`;
-            break;
-          }
-          const scrollX =
-            action.x ?? (activeBounds !== undefined ? Math.round(activeBounds.width / 2) : 400);
-          const scrollY =
-            action.y ?? (activeBounds !== undefined ? Math.round(activeBounds.height / 2) : 400);
-          const boundsErr = validateWindowPoint(scrollX, scrollY, activeBounds);
-          if (boundsErr !== null) {
-            failedIndex = i;
-            errorDetail = boundsErr;
-            break;
-          }
-        }
-
-        const verifyLiveWithinClient = async (
-          client: Pick<ComputerDriverClient, "listWindows">,
-          signal: AbortSignal,
-        ): Promise<string | null> => {
-          if (signal.aborted) return "Cua Driver operation timed out.";
-          const authErrBefore = checkAgentMayOperateSync(caller, startGen);
-          if (authErrBefore !== null) return authErrBefore.detail;
-          try {
-            const windowsNow = await client.listWindows();
-            if (signal.aborted) return "Cua Driver operation timed out.";
-            // Recheck authority/generation after awaiting listWindows() so takeover or remote
-            // disable occurring during enumeration still cancels the pending continuation.
-            const authErrAfter = checkAgentMayOperateSync(caller, startGen);
-            if (authErrAfter !== null) return authErrAfter.detail;
-            if (win !== undefined) {
-              const currentWin = windowsNow.find(
-                (candidate) => candidate.windowId === win.windowId,
-              );
-              if (currentWin === undefined) {
-                return `Target window '${win.appName}' closed mid-action.`;
-              }
-              // verifyLiveTargetSafety checked a System Settings pane just before this.
-              const liveDeny = baseHardDenyReasonForWindow(currentWin);
-              if (liveDeny !== null) return liveDeny;
-              if (deliveryMode === "foreground") {
-                return checkDesktopTargetSafe(windowsNow, [], win.windowId);
-              }
-              return null;
-            }
-            return checkDesktopTargetSafe(windowsNow);
-          } catch {
-            return "Could not verify live window state before continuation.";
-          }
-        };
-
-        // The macOS driver waits up to 300 ms after each input to report new windows; only the
-        // batch's last action needs that. Linux and Windows drivers reject the argument.
-        const noWait = platform === "darwin" ? { post_action_wait: "none" } : {};
-        const settle = i < options.actions.length - 1 ? noWait : {};
-        const stepResult = yield* withDriverClient(
-          async (driverClient, signal) => {
-            const client: Pick<ComputerDriverClient, "callTool" | "listWindows"> = {
-              listWindows: () => driverClient.listWindows(),
-              callTool: async (name, args) => {
-                const result = await driverClient.callTool(name, args);
-                if (win?.pid === undefined || deliveryMode !== "foreground") return result;
-                if (!isInterruptedRaise(result)) return result;
-                if ((await verifyLiveWithinClient(driverClient, signal)) !== null) return result;
-                const raised = await driverClient.callTool("bring_to_front", {
-                  pid: win.pid,
-                  window_id: Number(win.windowId),
+          const cacheKey =
+            options.batchId !== undefined
+              ? `${leaseOwnerOf(caller)}:${options.batchId}`
+              : undefined;
+          const request = [
+            targetName,
+            options.windowId ?? null,
+            deliveryMode,
+            options.actions,
+          ] as const;
+          if (cacheKey !== undefined) {
+            const cached = idempotencyCache.get(cacheKey);
+            if (cached !== undefined) {
+              if (!Equal.equals(cached.request, request)) {
+                return yield* new ComputerControlError({
+                  code: "invalid-input",
+                  detail: `batchId '${options.batchId}' already ran other actions, so nothing was done. Use a new batchId for these.`,
                 });
-                if (raised.isError) return result;
-                const prior = priorActiveWindowId(raised);
-                userWindow ??= (await driverClient.listWindows()).find(
-                  (candidate) => candidate.windowId === prior,
-                );
-                if ((await verifyLiveWithinClient(driverClient, signal)) !== null) return result;
-                return driverClient.callTool(name, args);
-              },
+              }
+              return { ...cached.output, replayedFromBatchId: true };
+            }
+          }
+
+          activeRunId = caller.runId;
+          yield* updateControl(
+            {
+              controller: "agent",
+              activeThreadId: caller.threadId,
+              activeLeaseOwner: leaseOwnerOf(caller),
+              activeApp: targetLabel,
+              ...(win !== undefined
+                ? { activeWindowId: win.windowId, activeWindowTitle: win.title }
+                : { activeWindowId: undefined, activeWindowTitle: undefined }),
+            },
+            false,
+          );
+
+          const startGen = controlState.generation;
+          const targetPayload =
+            win !== undefined && win.pid !== undefined
+              ? { kind: "window", pid: win.pid, window_id: Number(win.windowId) }
+              : { kind: "desktop", display_id: "primary" };
+
+          const lastSnap = win !== undefined ? windowSnapshotDims.get(win.windowId) : undefined;
+          const validateWindowPoint = (
+            x: number,
+            y: number,
+            bounds: ComputerWindow["bounds"],
+            snap: typeof lastSnap | null = lastSnap,
+            label = targetLabel,
+          ): string | null => {
+            if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0) {
+              return `Invalid coordinates (${x}, ${y}).`;
+            }
+            if (bounds !== undefined) {
+              if (
+                snap?.bounds !== undefined &&
+                (Math.abs(bounds.width - snap.bounds.width) > 2 ||
+                  Math.abs(bounds.height - snap.bounds.height) > 2)
+              ) {
+                return `${label}'s window changed size since its last snapshot, so these coordinates may point at something else. Take a new computer_snapshot.`;
+              }
+              const maxWidth = Math.max(bounds.width, snap?.width ?? 0);
+              const maxHeight = Math.max(bounds.height, snap?.height ?? 0);
+              if (x > maxWidth + 2 || y > maxHeight + 2) {
+                return `Coordinates (${x}, ${y}) are outside ${label}'s window bounds (${maxWidth}x${maxHeight}).`;
+              }
+            }
+            return null;
+          };
+
+          // x/y are pixels of the last screenshot, which the driver may have scaled up or down.
+          const screenScale = (
+            bounds: NonNullable<ComputerWindow["bounds"]>,
+            snap: typeof lastSnap | null = lastSnap,
+          ) => ({
+            x: snap != null && snap.width > 0 ? bounds.width / snap.width : 1,
+            y: snap != null && snap.height > 0 ? bounds.height / snap.height : 1,
+          });
+          const toScreenPoint = (
+            point: { readonly x: number; readonly y: number },
+            bounds: ComputerWindow["bounds"],
+            snap: typeof lastSnap | null = lastSnap,
+          ): { readonly x: number; readonly y: number } => {
+            if (bounds === undefined) return point;
+            const scale = screenScale(bounds, snap);
+            return { x: bounds.x + point.x * scale.x, y: bounds.y + point.y * scale.y };
+          };
+
+          /** Raises the drop window and returns the drop point in the dragged window's pixels. */
+          const prepareDrop = Effect.fn("ComputerControlService.prepareDrop")(function* (
+            action: Extract<ComputerActionItem, { readonly kind: "drag" }>,
+            source: ComputerWindow,
+            drop: ComputerWindow,
+          ) {
+            // Null, not undefined, which would fall back to the dragged window's screenshot.
+            const snap = windowSnapshotDims.get(drop.windowId) ?? null;
+            yield* verifyLiveTargetSafety(drop, [], { checkForegroundStack: true });
+            const raised = yield* withDriverClient(
+              (client) =>
+                client.callTool("bring_to_front", {
+                  pid: drop.pid!,
+                  window_id: Number(drop.windowId),
+                }),
+              () => checkAgentMayOperateSync(caller, startGen),
+            );
+            if (extractToolResultError(raised) !== null) {
+              return yield* new ComputerControlError({
+                code: "unavailable",
+                detail: `${drop.appName} did not come to the front, so nothing was dragged. Try again, or use a route without a drag, such as the app's attach or import command.`,
+              });
+            }
+            const live = yield* listLiveWindowsOrFail();
+            const liveDrop = live.find((candidate) => candidate.windowId === drop.windowId);
+            const liveSource = live.find((candidate) => candidate.windowId === source.windowId);
+            if (liveDrop?.bounds === undefined || liveSource?.bounds === undefined) {
+              return yield* new ComputerControlError({
+                code: "unavailable",
+                detail: "A window in the drag closed before it started.",
+              });
+            }
+            const point = { x: action.toX, y: action.toY };
+            const screen = toScreenPoint(point, liveDrop.bounds, snap);
+            const blocked =
+              validateWindowPoint(point.x, point.y, liveDrop.bounds, snap, liveDrop.appName) ??
+              dropPointBlockedReason(live, liveDrop, source.windowId, screen);
+            if (blocked !== null) {
+              return yield* new ComputerControlError({ code: "invalid-input", detail: blocked });
+            }
+            const from = toScreenPoint({ x: action.fromX, y: action.fromY }, liveSource.bounds);
+            const denied = checkDesktopTargetSafe(live, [from, screen], source.windowId);
+            if (denied !== null) {
+              return yield* new ComputerControlError({ code: "policy-denied", detail: denied });
+            }
+            const scale = screenScale(liveSource.bounds);
+            return {
+              x: (screen.x - liveSource.bounds.x) / scale.x,
+              y: (screen.y - liveSource.bounds.y) / scale.y,
             };
+          });
+
+          /** Where a scroll without a ref lands, in the screenshot's pixels. */
+          const scrollPoint = (
+            action: Extract<ComputerActionItem, { readonly kind: "scroll" }>,
+            bounds: ComputerWindow["bounds"],
+          ) => ({
+            x: action.x ?? Math.round((lastSnap?.width ?? bounds?.width ?? 800) / 2),
+            y: action.y ?? Math.round((lastSnap?.height ?? bounds?.height ?? 800) / 2),
+          });
+
+          const screenPointsForAction = (
+            action: ComputerActionItem,
+            bounds: ComputerWindow["bounds"],
+          ): ReadonlyArray<{ readonly x: number; readonly y: number }> => {
+            if (win !== undefined && deliveryMode !== "foreground") return [];
+            const rawPoints: Array<{ readonly x: number; readonly y: number }> = [];
             switch (action.kind) {
               case "click":
-                return client.callTool("click", {
-                  ...settle,
-                  target: targetPayload,
-                  ...(resolvedRefPayload !== undefined
-                    ? resolvedRefPayload
-                    : { x: action.x!, y: action.y! }),
-                  button: action.button ?? "left",
-                  count: action.clicks ?? 1,
-                  ...heldModifiers(action.modifiers),
-                  delivery_mode: deliveryMode,
-                });
+                if (action.x !== undefined && action.y !== undefined) {
+                  rawPoints.push({ x: action.x, y: action.y });
+                }
+                break;
+              case "type":
+                if (action.x !== undefined && action.y !== undefined) {
+                  rawPoints.push({ x: action.x, y: action.y });
+                }
+                break;
               case "move":
-                return client.callTool("move_cursor", {
-                  target: targetPayload,
-                  x: action.x,
-                  y: action.y,
-                });
+                rawPoints.push({ x: action.x, y: action.y });
+                break;
               case "drag":
-                return client.callTool("drag", {
-                  ...settle,
-                  target: targetPayload,
-                  from_x: action.fromX,
-                  from_y: action.fromY,
-                  to_x: dropPoint?.x ?? action.toX,
-                  to_y: dropPoint?.y ?? action.toY,
-                  // Apps need a moment under the pointer to accept another app's item.
-                  ...(dropPoint !== undefined ? { duration_ms: 1000 } : {}),
-                  ...heldModifiers(action.modifiers),
-                  delivery_mode: deliveryMode,
-                });
-              case "type": {
-                const elementToken =
-                  resolvedRefPayload !== undefined && "element_token" in resolvedRefPayload
-                    ? resolvedRefPayload
-                    : undefined;
-                // Linux writes into the element by token over AT-SPI: GTK text fields have no
-                // click action, and a background select-all needs a uinput keyboard.
-                const linuxToken = platform === "linux" ? elementToken : undefined;
-                // Windows refuses a background select-all for most window classes, so a field
-                // that takes a value has its text replaced through UI Automation instead.
-                const replaced =
-                  platform === "win32" && elementToken !== undefined && action.clear === true
-                    ? await client.callTool("set_value", { ...elementToken, value: action.text })
-                    : undefined;
-                if (replaced !== undefined && !replaced.isError) {
-                  if (!action.submit) return replaced;
-                  const afterSetErr = await verifyLiveWithinClient(client, signal);
-                  if (afterSetErr !== null) {
-                    return { isError: true, text: afterSetErr, images: [] };
+                rawPoints.push({ x: action.fromX, y: action.fromY });
+                // prepareDrop checks a drop into another window.
+                if (!dropWindows.has(action.toWindowId ?? "")) {
+                  rawPoints.push({ x: action.toX, y: action.toY });
+                }
+                break;
+              case "scroll":
+                if (action.ref === undefined) rawPoints.push(scrollPoint(action, bounds));
+                break;
+              default:
+                break;
+            }
+            if (win === undefined) return rawPoints;
+            return rawPoints.map((point) => toScreenPoint(point, bounds));
+          };
+
+          let completedCount = 0;
+          let failedIndex: number | undefined;
+          let errorDetail: string | undefined;
+          let mayStillLand = false;
+          const unverified: Array<number> = [];
+          // The window in front before this batch raised another one, to put back afterwards.
+          let userWindow: ComputerWindow | undefined;
+
+          for (let i = 0; i < options.actions.length; i++) {
+            const remoteErr = yield* assertRemoteAllowed(caller).pipe(Effect.result);
+            if (remoteErr._tag === "Failure") {
+              failedIndex = i;
+              errorDetail = remoteErr.failure.detail;
+              break;
+            }
+            const preErr = checkAgentMayOperateSync(caller, startGen);
+            if (preErr !== null) {
+              failedIndex = i;
+              errorDetail = preErr.detail;
+              break;
+            }
+            const action = options.actions[i]!;
+            if (action.kind === "wait") {
+              let interrupted: ComputerControlError | null = null;
+              for (let left = action.ms; left > 0 && interrupted === null; left -= WAIT_STEP_MS) {
+                yield* Effect.sleep(`${Math.min(left, WAIT_STEP_MS)} millis`);
+                interrupted = checkAgentMayOperateSync(caller, startGen);
+              }
+              if (interrupted !== null) {
+                failedIndex = i;
+                errorDetail = interrupted.detail;
+                break;
+              }
+              completedCount += 1;
+              continue;
+            }
+
+            // Revalidate live window state before every input primitive (fail closed on driver error,
+            // protected frontmost window, protected pointer hit, or missing stacking order).
+            const liveTargetResult = yield* verifyLiveTargetSafety(
+              win,
+              screenPointsForAction(action, win?.bounds),
+              { checkForegroundStack: deliveryMode === "foreground" },
+            ).pipe(Effect.result);
+            if (liveTargetResult._tag === "Failure") {
+              failedIndex = i;
+              errorDetail = liveTargetResult.failure.detail;
+              break;
+            }
+            const liveWin = liveTargetResult.success;
+            const activeBounds = liveWin?.bounds ?? win?.bounds;
+
+            let dropPoint: { readonly x: number; readonly y: number } | undefined;
+            const actionRef = "ref" in action ? action.ref : undefined;
+            let resolvedRefPayload:
+              | { readonly element_token: string }
+              | { readonly x: number; readonly y: number }
+              | undefined;
+            if (actionRef !== undefined) {
+              const entry = elementRefs.get(actionRef);
+              if (entry === undefined || entry.generation !== startGen) {
+                failedIndex = i;
+                errorDetail = `Element ref ${actionRef} is stale or unknown (current generation ${startGen}). Call computer_snapshot first.`;
+                break;
+              }
+              if (win === undefined || entry.windowId !== win.windowId) {
+                failedIndex = i;
+                errorDetail = `Element ref ${actionRef} does not belong to the active target window. Call computer_snapshot first.`;
+                break;
+              }
+              if (entry.elementToken !== undefined) {
+                resolvedRefPayload = { element_token: entry.elementToken };
+              } else if (action.kind === "set") {
+                failedIndex = i;
+                errorDetail = `Element ref ${actionRef} is not in the accessibility tree, so its value cannot be set. Click or drag it instead.`;
+                break;
+              } else if (entry.centerX !== undefined && entry.centerY !== undefined) {
+                const boundsErr = validateWindowPoint(entry.centerX, entry.centerY, activeBounds);
+                if (boundsErr !== null) {
+                  failedIndex = i;
+                  errorDetail = boundsErr;
+                  break;
+                }
+                resolvedRefPayload = { x: entry.centerX, y: entry.centerY };
+              } else {
+                failedIndex = i;
+                errorDetail = `Element ref ${actionRef} has no element token or frame bounds. Pass x/y coordinates instead.`;
+                break;
+              }
+            } else if (
+              action.kind === "click" &&
+              action.x !== undefined &&
+              action.y !== undefined
+            ) {
+              const boundsErr = validateWindowPoint(action.x, action.y, activeBounds);
+              if (boundsErr !== null) {
+                failedIndex = i;
+                errorDetail = boundsErr;
+                break;
+              }
+            } else if (action.kind === "type" && action.x !== undefined && action.y !== undefined) {
+              const boundsErr = validateWindowPoint(action.x, action.y, activeBounds);
+              if (boundsErr !== null) {
+                failedIndex = i;
+                errorDetail = boundsErr;
+                break;
+              }
+              resolvedRefPayload = { x: action.x, y: action.y };
+            } else if (action.kind === "move") {
+              const boundsErr = validateWindowPoint(action.x, action.y, activeBounds);
+              if (boundsErr !== null) {
+                failedIndex = i;
+                errorDetail = boundsErr;
+                break;
+              }
+            } else if (action.kind === "drag") {
+              const fromErr = validateWindowPoint(action.fromX, action.fromY, activeBounds);
+              const dropWindow =
+                action.toWindowId !== undefined ? dropWindows.get(action.toWindowId) : undefined;
+              const toErr =
+                dropWindow === undefined
+                  ? validateWindowPoint(action.toX, action.toY, activeBounds)
+                  : null;
+              if (fromErr !== null || toErr !== null) {
+                failedIndex = i;
+                errorDetail = fromErr ?? toErr ?? "Invalid drag coordinates.";
+                break;
+              }
+              if (dropWindow !== undefined && win !== undefined) {
+                userWindow ??= (yield* listWindowsCached(true)).find(
+                  (candidate) => candidate.focused,
+                );
+                const prepared = yield* prepareDrop(action, win, dropWindow).pipe(Effect.result);
+                if (prepared._tag === "Failure") {
+                  failedIndex = i;
+                  errorDetail = prepared.failure.detail;
+                  break;
+                }
+                dropPoint = prepared.success;
+              }
+            }
+
+            // Always validate scroll deltaY and coordinates even when a ref was provided.
+            if (action.kind === "scroll") {
+              if (action.deltaY === 0 && (action.deltaX ?? 0) === 0) {
+                failedIndex = i;
+                errorDetail = "A scroll needs a deltaX or deltaY other than 0.";
+                break;
+              }
+              if (resolvedRefPayload === undefined) {
+                const point = scrollPoint(action, activeBounds);
+                // The middle of the window is the middle at any size.
+                const boundsErr =
+                  action.x === undefined && action.y === undefined
+                    ? null
+                    : validateWindowPoint(point.x, point.y, activeBounds);
+                if (boundsErr !== null) {
+                  failedIndex = i;
+                  errorDetail = boundsErr;
+                  break;
+                }
+                resolvedRefPayload = point;
+              }
+            }
+
+            const verifyLiveWithinClient = async (
+              client: Pick<ComputerDriverClient, "listWindows">,
+              signal: AbortSignal,
+            ): Promise<string | null> => {
+              if (signal.aborted) return "Cua Driver operation timed out.";
+              const authErrBefore = checkAgentMayOperateSync(caller, startGen);
+              if (authErrBefore !== null) return authErrBefore.detail;
+              try {
+                const windowsNow = await client.listWindows();
+                if (signal.aborted) return "Cua Driver operation timed out.";
+                // Recheck authority/generation after awaiting listWindows() so takeover or remote
+                // disable occurring during enumeration still cancels the pending continuation.
+                const authErrAfter = checkAgentMayOperateSync(caller, startGen);
+                if (authErrAfter !== null) return authErrAfter.detail;
+                if (win !== undefined) {
+                  const currentWin = windowsNow.find(
+                    (candidate) => candidate.windowId === win.windowId,
+                  );
+                  if (currentWin === undefined) {
+                    return `Target window '${win.appName}' closed mid-action.`;
                   }
-                  return client.callTool("press_key", {
+                  // verifyLiveTargetSafety checked a System Settings pane just before this.
+                  const liveDeny = baseHardDenyReasonForWindow(currentWin);
+                  if (liveDeny !== null) return liveDeny;
+                  if (deliveryMode === "foreground") {
+                    return checkDesktopTargetSafe(windowsNow, [], win.windowId);
+                  }
+                  return null;
+                }
+                return checkDesktopTargetSafe(windowsNow);
+              } catch {
+                return "Could not verify live window state before continuation.";
+              }
+            };
+
+            // The macOS driver waits up to 300 ms after each input to report new windows; only the
+            // batch's last action needs that. Linux and Windows drivers reject the argument.
+            const noWait = platform === "darwin" ? { post_action_wait: "none" } : {};
+            const settle = i < options.actions.length - 1 ? noWait : {};
+            const stepResult = yield* withDriverClient(
+              async (driverClient, signal) => {
+                const client: Pick<ComputerDriverClient, "callTool" | "listWindows"> = {
+                  listWindows: () => driverClient.listWindows(),
+                  callTool: async (name, args) => {
+                    const result = await driverClient.callTool(name, args);
+                    if (win?.pid === undefined || deliveryMode !== "foreground") return result;
+                    if (!isInterruptedRaise(result)) return result;
+                    if ((await verifyLiveWithinClient(driverClient, signal)) !== null)
+                      return result;
+                    const raised = await driverClient.callTool("bring_to_front", {
+                      pid: win.pid,
+                      window_id: Number(win.windowId),
+                    });
+                    if (raised.isError) return result;
+                    const prior = priorActiveWindowId(raised);
+                    userWindow ??= (await driverClient.listWindows()).find(
+                      (candidate) => candidate.windowId === prior,
+                    );
+                    if ((await verifyLiveWithinClient(driverClient, signal)) !== null)
+                      return result;
+                    return driverClient.callTool(name, args);
+                  },
+                };
+                // Return says nothing about whether the text before it arrived.
+                const submitted = async (text: CuaSdk.ToolResult) => {
+                  const pressed = await client.callTool("press_key", {
                     target: targetPayload,
                     key: "Return",
                     delivery_mode: deliveryMode,
                   });
-                }
-                if (resolvedRefPayload !== undefined && linuxToken === undefined) {
-                  const focusClick = await client.callTool("click", {
-                    ...noWait,
-                    target: targetPayload,
-                    ...resolvedRefPayload,
-                    delivery_mode: deliveryMode,
-                  });
-                  if (focusClick.isError) return focusClick;
-                  const afterFocusErr = await verifyLiveWithinClient(client, signal);
-                  if (afterFocusErr !== null) {
-                    return { isError: true, text: afterFocusErr, images: [] };
-                  }
-                }
-                if (action.clear === true && linuxToken === undefined) {
-                  const selectAll = await client.callTool("hotkey", {
-                    ...noWait,
-                    target: targetPayload,
-                    keys: [platform === "darwin" ? "cmd" : "ctrl", "a"],
-                    delivery_mode: deliveryMode,
-                  });
-                  if (selectAll.isError) return selectAll;
-                }
-                const typed =
-                  linuxToken !== undefined && action.clear === true
-                    ? await client.callTool("set_value", { ...linuxToken, value: action.text })
-                    : await client.callTool("type_text", {
-                        ...(action.submit === true ? noWait : settle),
+                  return !pressed.isError && isUnverifiedToolResult(text) ? text : pressed;
+                };
+                switch (action.kind) {
+                  case "click":
+                    return client.callTool("click", {
+                      ...settle,
+                      target: targetPayload,
+                      ...(resolvedRefPayload !== undefined
+                        ? resolvedRefPayload
+                        : { x: action.x!, y: action.y! }),
+                      button: action.button ?? "left",
+                      count: action.clicks ?? 1,
+                      ...heldModifiers(action.modifiers),
+                      delivery_mode: deliveryMode,
+                    });
+                  case "move":
+                    return client.callTool("move_cursor", {
+                      target: targetPayload,
+                      x: action.x,
+                      y: action.y,
+                    });
+                  case "drag":
+                    return client.callTool("drag", {
+                      ...settle,
+                      target: targetPayload,
+                      from_x: action.fromX,
+                      from_y: action.fromY,
+                      to_x: dropPoint?.x ?? action.toX,
+                      to_y: dropPoint?.y ?? action.toY,
+                      // Apps need a moment under the pointer to accept another app's item.
+                      ...(dropPoint !== undefined ? { duration_ms: 1000 } : {}),
+                      ...heldModifiers(action.modifiers),
+                      delivery_mode: deliveryMode,
+                    });
+                  case "type": {
+                    const elementToken =
+                      resolvedRefPayload !== undefined && "element_token" in resolvedRefPayload
+                        ? resolvedRefPayload
+                        : undefined;
+                    // Linux writes into the element by token over AT-SPI: GTK text fields have no
+                    // click action, and a background select-all needs a uinput keyboard.
+                    const linuxToken = platform === "linux" ? elementToken : undefined;
+                    // Windows refuses a background select-all for most window classes, so a field
+                    // that takes a value has its text replaced through UI Automation instead.
+                    const replaced =
+                      platform === "win32" && elementToken !== undefined && action.clear === true
+                        ? await client.callTool("set_value", {
+                            ...elementToken,
+                            value: action.text,
+                          })
+                        : undefined;
+                    if (replaced !== undefined && !replaced.isError) {
+                      if (!action.submit) return replaced;
+                      const afterSetErr = await verifyLiveWithinClient(client, signal);
+                      if (afterSetErr !== null) {
+                        return { isError: true, text: afterSetErr, images: [] };
+                      }
+                      return submitted(replaced);
+                    }
+                    if (resolvedRefPayload !== undefined && linuxToken === undefined) {
+                      const focusClick = await client.callTool("click", {
+                        ...noWait,
                         target: targetPayload,
-                        ...linuxToken,
-                        text: action.text,
+                        ...resolvedRefPayload,
                         delivery_mode: deliveryMode,
                       });
-                if (!typed.isError && action.submit) {
-                  const afterTypeErr = await verifyLiveWithinClient(client, signal);
-                  if (afterTypeErr !== null) {
-                    return { isError: true, text: afterTypeErr, images: [] };
+                      if (focusClick.isError) return focusClick;
+                      const afterFocusErr = await verifyLiveWithinClient(client, signal);
+                      if (afterFocusErr !== null) {
+                        return { isError: true, text: afterFocusErr, images: [] };
+                      }
+                    }
+                    if (action.clear === true && linuxToken === undefined) {
+                      const selectAll = await client.callTool("hotkey", {
+                        ...noWait,
+                        target: targetPayload,
+                        keys: [platform === "darwin" ? "cmd" : "ctrl", "a"],
+                        delivery_mode: deliveryMode,
+                      });
+                      if (selectAll.isError) return selectAll;
+                      const afterSelectErr = await verifyLiveWithinClient(client, signal);
+                      if (afterSelectErr !== null) {
+                        return { isError: true, text: afterSelectErr, images: [] };
+                      }
+                    }
+                    const typed =
+                      linuxToken !== undefined && action.clear === true
+                        ? await client.callTool("set_value", { ...linuxToken, value: action.text })
+                        : await client.callTool("type_text", {
+                            ...(action.submit === true ? noWait : settle),
+                            target: targetPayload,
+                            ...linuxToken,
+                            text: action.text,
+                            delivery_mode: deliveryMode,
+                          });
+                    if (!typed.isError && action.submit) {
+                      const afterTypeErr = await verifyLiveWithinClient(client, signal);
+                      if (afterTypeErr !== null) {
+                        return { isError: true, text: afterTypeErr, images: [] };
+                      }
+                      return submitted(typed);
+                    }
+                    return typed;
                   }
-                  return client.callTool("press_key", {
-                    target: targetPayload,
-                    key: "Return",
-                    delivery_mode: deliveryMode,
-                  });
+                  case "set":
+                    return client.callTool("set_value", {
+                      ...settle,
+                      ...resolvedRefPayload,
+                      value: action.value,
+                    });
+                  case "key":
+                    if (action.modifiers && action.modifiers.length > 0) {
+                      return client.callTool("hotkey", {
+                        ...settle,
+                        target: targetPayload,
+                        keys: [...action.modifiers, action.key],
+                        delivery_mode: deliveryMode,
+                      });
+                    }
+                    return client.callTool("press_key", {
+                      ...settle,
+                      target: targetPayload,
+                      key: action.key,
+                      delivery_mode: deliveryMode,
+                    });
+                  case "scroll": {
+                    const wheel = (delta: number, direction: string) =>
+                      client.callTool("scroll", {
+                        ...settle,
+                        target: targetPayload,
+                        ...resolvedRefPayload,
+                        direction,
+                        amount: Math.max(1, Math.min(20, Math.round(Math.abs(delta) / 40))),
+                        delivery_mode: deliveryMode,
+                      });
+                    const deltaX = action.deltaX ?? 0;
+                    const across = () => wheel(deltaX, deltaX > 0 ? "right" : "left");
+                    if (action.deltaY === 0) return across();
+                    const vertical = await wheel(action.deltaY, action.deltaY > 0 ? "down" : "up");
+                    if (deltaX === 0 || vertical.isError) return vertical;
+                    const betweenErr = await verifyLiveWithinClient(client, signal);
+                    return betweenErr === null
+                      ? across()
+                      : { isError: true, text: betweenErr, images: [] };
+                  }
                 }
-                return typed;
-              }
-              case "set":
-                return client.callTool("set_value", {
-                  ...settle,
-                  ...resolvedRefPayload,
-                  value: action.value,
-                });
-              case "key":
-                if (action.modifiers && action.modifiers.length > 0) {
-                  return client.callTool("hotkey", {
-                    ...settle,
-                    target: targetPayload,
-                    keys: [...action.modifiers, action.key],
-                    delivery_mode: deliveryMode,
-                  });
-                }
-                return client.callTool("press_key", {
-                  ...settle,
-                  target: targetPayload,
-                  key: action.key,
-                  delivery_mode: deliveryMode,
-                });
-              case "scroll":
-                return client.callTool("scroll", {
-                  ...settle,
-                  target: targetPayload,
-                  x:
-                    action.x ??
-                    (activeBounds !== undefined ? Math.round(activeBounds.width / 2) : 400),
-                  y:
-                    action.y ??
-                    (activeBounds !== undefined ? Math.round(activeBounds.height / 2) : 400),
-                  direction: action.deltaY >= 0 ? "down" : "up",
-                  amount: Math.max(1, Math.min(20, Math.round(Math.abs(action.deltaY) / 40) || 3)),
-                  delivery_mode: deliveryMode,
-                });
+              },
+              () => checkAgentMayOperateSync(caller, startGen),
+            ).pipe(Effect.result);
+
+            if (stepResult._tag === "Failure") {
+              failedIndex = i;
+              mayStillLand = stepResult.failure.code === "timeout";
+              errorDetail = mayStillLand
+                ? "The action took too long to confirm and may still happen, for example once a system prompt is answered. Take a computer_snapshot before you try it again."
+                : stepResult.failure.detail;
+              break;
             }
-          },
-          () => checkAgentMayOperateSync(caller, startGen),
-        ).pipe(Effect.result);
+            const toolErr = extractToolResultError(stepResult.success);
+            if (toolErr !== null) {
+              failedIndex = i;
+              errorDetail = toolErr;
+              break;
+            }
+            if (isUnverifiedToolResult(stepResult.success)) unverified.push(i);
+            completedCount += 1;
+            // A plain click on an already selected item clears the rest of the selection only after the
+            // double-click delay (Finder), which would undo a modified click sent before then.
+            const next = options.actions[i + 1];
+            if (action.kind === "click" && next?.kind === "click" && !!next.modifiers?.length) {
+              if (!action.modifiers?.length) yield* Effect.sleep("500 millis");
+            }
+          }
 
-        if (stepResult._tag === "Failure") {
-          failedIndex = i;
-          errorDetail = stepResult.failure.detail;
-          break;
-        }
-        const toolErr = extractToolResultError(stepResult.success);
-        if (toolErr !== null) {
-          failedIndex = i;
-          errorDetail = toolErr;
-          break;
-        }
-        if (isUnverifiedToolResult(stepResult.success)) unverified.push(i);
-        completedCount += 1;
-        // A plain click on an already selected item clears the rest of the selection only after the
-        // double-click delay (Finder), which would undo a modified click sent before then.
-        const next = options.actions[i + 1];
-        if (action.kind === "click" && next?.kind === "click" && !!next.modifiers?.length) {
-          if (!action.modifiers?.length) yield* Effect.sleep("500 millis");
-        }
-      }
+          const front =
+            userWindow === undefined
+              ? undefined
+              : (yield* listLiveWindowsOrFail().pipe(Effect.orElseSucceed(() => []))).find(
+                  (candidate) => candidate.focused,
+                );
+          // The user may have gone to another app meanwhile; that one stays in front.
+          const agentsPids = [win?.pid, ...[...dropWindows.values()].map((drop) => drop.pid)];
+          if (
+            userWindow?.pid !== undefined &&
+            (front === undefined || agentsPids.includes(front.pid))
+          ) {
+            const { pid, windowId } = userWindow;
+            yield* withDriverClient((client) =>
+              client.callTool("bring_to_front", {
+                pid,
+                window_id: Number(windowId),
+              }),
+            ).pipe(Effect.ignore);
+          }
 
-      if (userWindow?.pid !== undefined) {
-        const { pid, windowId } = userWindow;
-        yield* withDriverClient((client) =>
-          client.callTool("bring_to_front", {
-            pid,
-            window_id: Number(windowId),
-          }),
-        ).pipe(Effect.ignore);
-      }
+          resetCaptureBackoff();
 
-      resetCaptureBackoff();
+          const journalEntry = yield* policy.recordJournal({
+            ...(caller.threadId !== undefined ? { threadId: caller.threadId } : {}),
+            surface: "computer",
+            target: targetName,
+            targetLabel,
+            tool: "computer_act",
+            summary: `${summary} (${completedCount}/${options.actions.length})`,
+            tier,
+            ...(grantId !== undefined ? { grantId } : {}),
+            ok: failedIndex === undefined,
+            ...(errorDetail !== undefined ? { error: errorDetail } : {}),
+          });
+          yield* PubSub.publish(eventsPubSub, { type: "journalEntry", entry: journalEntry });
 
-      const journalEntry = yield* policy.recordJournal({
-        ...(caller.threadId !== undefined ? { threadId: caller.threadId } : {}),
-        surface: "computer",
-        target: targetName,
-        targetLabel,
-        tool: "computer_act",
-        summary: `${summary} (${completedCount}/${options.actions.length})`,
-        tier,
-        ...(grantId !== undefined ? { grantId } : {}),
-        ok: failedIndex === undefined,
-        ...(errorDetail !== undefined ? { error: errorDetail } : {}),
-      });
-      yield* PubSub.publish(eventsPubSub, { type: "journalEntry", entry: journalEntry });
+          const output: ComputerActOutput = {
+            ok: failedIndex === undefined,
+            completedCount,
+            ...(failedIndex !== undefined ? { failedIndex } : {}),
+            ...(errorDetail !== undefined ? { error: errorDetail } : {}),
+            generation: controlState.generation,
+            ...(unverified.length > 0 ? { unverified } : {}),
+          };
 
-      const output: ComputerActOutput = {
-        ok: failedIndex === undefined,
-        completedCount,
-        ...(failedIndex !== undefined ? { failedIndex } : {}),
-        ...(errorDetail !== undefined ? { error: errorDetail } : {}),
-        generation: controlState.generation,
-        ...(unverified.length > 0 ? { unverified } : {}),
-      };
+          // A batch that got partway must not start over; one that did nothing may be tried again.
+          if (cacheKey !== undefined && (output.ok || completedCount > 0 || mayStillLand)) {
+            if (idempotencyCache.size >= MAX_IDEMPOTENCY_ENTRIES) {
+              const oldest = idempotencyCache.keys().next().value;
+              if (oldest !== undefined) idempotencyCache.delete(oldest);
+            }
+            idempotencyCache.set(cacheKey, { request, output });
+          }
 
-      if (cacheKey !== undefined && output.ok) {
-        if (idempotencyCache.size >= MAX_IDEMPOTENCY_ENTRIES) {
-          const oldest = idempotencyCache.keys().next().value;
-          if (oldest !== undefined) idempotencyCache.delete(oldest);
-        }
-        idempotencyCache.set(cacheKey, output);
-      }
-
-      return output;
+          return output;
+        }),
+      );
     },
   );
 
@@ -3718,17 +3917,54 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         });
       }
       const windows = yield* listWindowsCached(true);
-      const matchedWin = windows.find((win) => windowMatchesAppHint(win, trimmedApp));
-      const apps = yield* listAppsCached(false, windows);
+      const quitting = options.action === "quit";
+      const apps = yield* listAppsCached(quitting, windows);
       const lower = trimmedApp.toLowerCase();
-      const matchedApp = apps.find(
-        (app) =>
-          app.bundleId?.toLowerCase() === lower ||
-          app.name.toLowerCase() === lower ||
-          (matchedWin !== undefined &&
-            (app.bundleId?.toLowerCase() === matchedWin.bundleId?.toLowerCase() ||
-              app.name.toLowerCase() === matchedWin.appName.toLowerCase())),
+      const named = apps.filter(
+        (app) => app.bundleId?.toLowerCase() === lower || app.name.toLowerCase() === lower,
       );
+      const exactApp = named.find((app) => app.running) ?? named[0];
+      const [byBundle, byName, byWord, byPart, byTitle] = windowsNamed(windows, trimmedApp);
+      const sure = [
+        byBundle!,
+        byName!,
+        exactApp === undefined
+          ? []
+          : windows.filter(
+              (win) =>
+                (exactApp.pid !== undefined && win.pid === exactApp.pid) ||
+                (exactApp.bundleId !== undefined && win.bundleId === exactApp.bundleId),
+            ),
+      ];
+      // An app that is quit loses unsaved work, so a loose name must leave only one it can mean.
+      const loose = quitting
+        ? exactApp !== undefined
+          ? []
+          : [byWord!, ...(platform === "win32" ? [byTitle!] : [])]
+        : exactApp !== undefined
+          ? [byTitle!]
+          : [byWord!, byPart!, byTitle!];
+      const sureMatch = sure.find((candidates) => candidates.length > 0);
+      const candidates = sureMatch ?? loose.find((some) => some.length > 0) ?? [];
+      if (quitting && sureMatch === undefined) {
+        const names = [...new Set(candidates.map((win) => win.appName))];
+        if (names.length > 1) {
+          return yield* new ComputerControlError({
+            code: "invalid-input",
+            detail: `'${trimmedApp}' could be ${names.join(" or ")}. Nothing was quit. Use the full app name.`,
+          });
+        }
+      }
+      const matchedWin = pickFrontmostWindow(candidates);
+      const matchedApp =
+        exactApp ??
+        apps.find(
+          (app) =>
+            matchedWin !== undefined &&
+            ((matchedWin.bundleId !== undefined &&
+              app.bundleId?.toLowerCase() === matchedWin.bundleId.toLowerCase()) ||
+              app.name.toLowerCase() === matchedWin.appName.toLowerCase()),
+        );
       if (matchedWin !== undefined) {
         resolvedWindow = matchedWin;
         resolvedTarget = matchedWin.bundleId ?? matchedWin.appName;
@@ -3992,7 +4228,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         const windows = (yield* listWindowsCached(true)).filter(isListedWindow);
         const matched =
           (input.windowId ? windows.find((win) => win.windowId === input.windowId) : undefined) ??
-          (input.app ? windows.find((win) => windowMatchesAppHint(win, input.app!)) : undefined) ??
+          (input.app ? pickWindowNamed(windows, input.app) : undefined) ??
           windows.find((win) => win.focused) ??
           windows[0];
         if (matched === undefined) {

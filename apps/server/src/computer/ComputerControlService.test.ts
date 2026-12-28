@@ -1,17 +1,34 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeZlib from "node:zlib";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as McpSchema from "effect/ai/McpSchema";
 
 import * as McpClientInput from "../mcp/McpClientInput.ts";
 
-import { evaluateSurfacePolicy, checkHardDeny } from "../surface/SurfacePolicy.ts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { ComputerWindow } from "@t3tools/contracts/computer";
+import type { CuaApplication } from "@t3tools/contracts/cua";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+
+import * as ServerConfig from "../config.ts";
+import * as CuaDriver from "../cua/CuaDriver.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import {
+  evaluateSurfacePolicy,
+  checkHardDeny,
+  layer as SurfacePolicyLayer,
+} from "../surface/SurfacePolicy.ts";
 import { systemSettingsDenyReason } from "./SystemSettingsPane.ts";
 import {
   encodeSurfaceMediaRecord,
+  layer as SurfaceMediaHubLayer,
   make as makeSurfaceMediaHub,
 } from "../surface/SurfaceMediaHub.ts";
 import {
@@ -21,6 +38,9 @@ import {
   filterUserFacingApps,
   isFullAccessKey,
   isLikelyBrowserAppName,
+  type ComputerCallerContext,
+  type ComputerDriverClient,
+  make,
   makeClientApprovals,
   parsePngDimensions,
   setWindowStackMeta,
@@ -909,12 +929,14 @@ describe("isFullAccessKey", () => {
       ["z", ["cmd", "shift"]],
       ["v", ["ctrl"]],
       ["left", ["alt", "shift"]],
-      ["backspace", ["cmd"]],
+      ["backspace", ["alt"]],
       ["Return", []],
       ["A", ["shift"]],
     ] as const;
     const full = [
       ["q", ["cmd"]],
+      ["backspace", ["cmd"]],
+      ["Delete", ["cmd", "shift"]],
       ["w", ["ctrl"]],
       ["tab", ["cmd"]],
       ["space", ["cmd"]],
@@ -924,5 +946,365 @@ describe("isFullAccessKey", () => {
     ] as const;
     for (const [key, modifiers] of act) expect(isFullAccessKey(key, modifiers)).toBe(false);
     for (const [key, modifiers] of full) expect(isFullAccessKey(key, modifiers)).toBe(true);
+    // A file manager's delete keys remove files; its plain Backspace edits a name.
+    expect(isFullAccessKey("Delete", [], true)).toBe(true);
+    expect(isFullAccessKey("Delete", ["shift"], true)).toBe(true);
+    expect(isFullAccessKey("BackSpace", [], true)).toBe(false);
   });
+});
+
+describe("ComputerControlService with a fake driver", () => {
+  type Call = readonly [name: string, args: Record<string, unknown>];
+  const window = (
+    windowId: string,
+    appName: string,
+    pid: number,
+    extra: Partial<ComputerWindow> = {},
+  ): ComputerWindow => ({
+    windowId,
+    title: `${appName} window`,
+    appName,
+    pid,
+    bounds: { x: 0, y: 0, width: 400, height: 300 },
+    focused: false,
+    ...extra,
+  });
+
+  const start = Effect.fnUntraced(function* (
+    windows: ReadonlyArray<ComputerWindow>,
+    options: {
+      readonly apps?: ReadonlyArray<CuaApplication>;
+      readonly elements?: ReadonlyArray<Record<string, unknown>>;
+      readonly reply?: (name: string, calls: ReadonlyArray<Call>) => object | undefined;
+      readonly onCall?: (name: string) => unknown;
+      readonly runtimeMode?: ComputerCallerContext["runtimeMode"];
+    } = {},
+  ) {
+    const calls: Array<Call> = [];
+    const world = { windows: [...windows] };
+    const client = {
+      listApps: async () => options.apps ?? [],
+      listWindows: async () =>
+        world.windows.map((win, index) =>
+          setWindowStackMeta(
+            { ...win },
+            { zIndex: win.focused ? 100n : BigInt(world.windows.length - index), isOnScreen: true },
+          ),
+        ),
+      getWindowState: async () => ({
+        images: [],
+        screenshotWidth: 400,
+        screenshotHeight: 300,
+        elements: options.elements ?? [],
+        treeMarkdown: (options.elements ?? []).map(({ value }) => String(value)).join("\n"),
+      }),
+      getDesktopState: async () => ({ isError: false, images: [] }),
+      callTool: async (name: string, args: Record<string, unknown>) => {
+        calls.push([name, args]);
+        await options.onCall?.(name);
+        return { isError: false, images: [], ...options.reply?.(name, calls) };
+      },
+      close: async () => {},
+    } as unknown as ComputerDriverClient;
+    const service = yield* make({
+      platform: "darwin",
+      connectClient: () => Effect.succeed(client),
+    });
+    const caller = {
+      threadId: ThreadId.make("thread"),
+      runId: "run",
+      runtimeMode: options.runtimeMode ?? "full-access",
+      interactionMode: "default",
+      provenance: { kind: "local-person" },
+    } as ComputerCallerContext;
+    // Allows what is asked, as a person would, and keeps the question.
+    const asked: Array<string> = [];
+    yield* service.pendingApprovalChanges.pipe(
+      Stream.runForEach((pending) =>
+        Effect.forEach(pending, (request) => {
+          asked.push(`${request.tier}: ${request.actionSummary}`);
+          return service.resolveApproval({
+            approvalId: request.approvalId,
+            decision: "allow-once",
+          });
+        }),
+      ),
+      Effect.forkScoped,
+    );
+    return { service, caller, calls, world, asked, names: () => calls.map(([name]) => name) };
+  });
+
+  const layerDriver = Layer.effect(
+    CuaDriver.CuaDriver,
+    CuaDriver.make(
+      Effect.succeed({
+        start: Effect.succeed({
+          command: "cua-driver",
+          args: [],
+          environment: [],
+          socketPath: "/fake",
+        }),
+        stop: Effect.void,
+        waitForExit: Effect.never,
+      }),
+    ),
+  ).pipe(
+    Layer.provideMerge(SurfacePolicyLayer),
+    Layer.provideMerge(SurfaceMediaHubLayer),
+    Layer.provideMerge(ServerSettings.layerTest({ enableCua: true })),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-computer-" })),
+    Layer.provideMerge(
+      Layer.sync(SecureRandom.SecureRandom, () => {
+        let next = 0;
+        return SecureRandom.make((size) => new Uint8Array(size).fill(++next));
+      }),
+    ),
+    Layer.provideMerge(NodeServices.layer),
+  );
+
+  it.effect("quits the app that was named, never one whose name contains it", () =>
+    Effect.gen(function* () {
+      const xcode = window("1", "Xcode", 10, { focused: true });
+      const both = yield* start([xcode, window("2", "Code", 20)]);
+      yield* both.service.appOperation(both.caller, { action: "quit", app: "Code" });
+      expect(both.calls).toEqual([["kill_app", { pid: 20 }]]);
+
+      const windowless = yield* start([xcode], {
+        apps: [{ name: "Code", pid: 21, running: true }],
+      });
+      yield* windowless.service.appOperation(windowless.caller, { action: "quit", app: "code" });
+      expect(windowless.calls).toEqual([["kill_app", { pid: 21 }]]);
+
+      const only = yield* start([xcode]);
+      yield* only.service
+        .appOperation(only.caller, { action: "quit", app: "Code" })
+        .pipe(Effect.flip);
+      const twoChromes = yield* start([
+        window("1", "Google Chrome", 30),
+        window("2", "Chrome Canary", 31),
+      ]);
+      const error = yield* twoChromes.service
+        .appOperation(twoChromes.caller, { action: "quit", app: "Chrome" })
+        .pipe(Effect.flip);
+      expect(error.detail).toContain("Google Chrome or Chrome Canary");
+      expect([...only.calls, ...twoChromes.calls]).toEqual([]);
+    }).pipe(Effect.provide(layerDriver)),
+  );
+
+  it.effect("a batchId never types twice and never stands for other actions", () =>
+    Effect.gen(function* () {
+      const type = { kind: "type", text: "hello" } as const;
+      const bad = { kind: "click", x: 9999, y: 1 } as const;
+      const t = yield* start([window("1", "Notes", 10, { focused: true })]);
+      const batch = { app: "Notes", batchId: "b", actions: [type, bad] };
+      const first = yield* t.service.act(t.caller, batch);
+      expect(first).toMatchObject({ ok: false, completedCount: 1 });
+      expect(yield* t.service.act(t.caller, batch)).toMatchObject({
+        ok: false,
+        replayedFromBatchId: true,
+      });
+      yield* t.service.act(t.caller, { ...batch, actions: [type] }).pipe(Effect.flip);
+      expect(t.names()).toEqual(["type_text"]);
+
+      const together = { app: "Notes", batchId: "c", actions: [type] };
+      yield* Effect.all([t.service.act(t.caller, together), t.service.act(t.caller, together)], {
+        concurrency: 2,
+      });
+      expect(t.names()).toEqual(["type_text", "type_text"]);
+    }).pipe(Effect.provide(layerDriver)),
+  );
+
+  it.effect("batches sent in parallel run one after the other", () =>
+    Effect.gen(function* () {
+      const t = yield* start([window("1", "Notes", 10, { focused: true })]);
+      const batch = (key: string) => ({
+        app: "Notes",
+        actions: [
+          { kind: "key", key } as const,
+          { kind: "key", key } as const,
+          { kind: "key", key } as const,
+        ],
+      });
+      yield* Effect.all(
+        [t.service.act(t.caller, batch("a")), t.service.act(t.caller, batch("b"))],
+        {
+          concurrency: 2,
+        },
+      );
+      expect(t.calls.map(([, { key }]) => key).join("")).toMatch(/^(aaabbb|bbbaaa)$/);
+    }).pipe(Effect.provide(layerDriver)),
+  );
+
+  it.effect("a takeover ends a wait at once, and the typing after a select-all", () =>
+    Effect.gen(function* () {
+      const pressed = yield* Deferred.make<void>();
+      const waiting = yield* start([window("1", "Notes", 10, { focused: true })], {
+        onCall: () => Deferred.doneUnsafe(pressed, Effect.void),
+      });
+      const wait = yield* waiting.service
+        .act(waiting.caller, {
+          app: "Notes",
+          actions: [
+            { kind: "key", key: "a" },
+            { kind: "wait", ms: 5000 },
+          ],
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(pressed);
+      for (let step = 0; step < 20; step++) yield* TestClock.adjust("10 millis");
+      yield* waiting.service.control({ action: "take" });
+      while (wait.pollUnsafe() === undefined) yield* TestClock.adjust("100 millis");
+      expect(yield* Fiber.join(wait)).toMatchObject({ ok: false, completedCount: 1 });
+
+      const selecting = yield* Deferred.make<void>();
+      let finishSelecting = () => {};
+      const selected = new Promise<void>((resolve) => {
+        finishSelecting = resolve;
+      });
+      const clearing = yield* start([window("1", "Notes", 10, { focused: true })], {
+        onCall: (name) => {
+          if (name !== "hotkey") return;
+          Deferred.doneUnsafe(selecting, Effect.void);
+          return selected;
+        },
+      });
+      const typing = yield* clearing.service
+        .act(clearing.caller, {
+          app: "Notes",
+          actions: [{ kind: "type", text: "x", clear: true }],
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(selecting);
+      // Taking over also waits for the driver, which is still busy with the select-all.
+      const taking = yield* clearing.service.control({ action: "take" }).pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 millis");
+      finishSelecting();
+      yield* Fiber.join(taking);
+      expect((yield* Fiber.join(typing)).ok).toBe(false);
+      expect(clearing.names()).not.toContain("type_text");
+    }).pipe(Effect.provide(layerDriver)),
+  );
+
+  it.effect("coordinates from before a resize are refused", () =>
+    Effect.gen(function* () {
+      const notes = window("1", "Notes", 10, { focused: true });
+      const t = yield* start([notes]);
+      yield* t.service.takeSnapshot(t.caller, { app: "Notes" });
+      t.world.windows = [{ ...notes, bounds: { x: 0, y: 0, width: 520, height: 300 } }];
+      const act = () =>
+        t.service.act(t.caller, { app: "Notes", actions: [{ kind: "click", x: 50, y: 50 }] });
+      expect((yield* act()).error).toContain("changed size");
+      expect(t.calls).toEqual([]);
+      yield* t.service.takeSnapshot(t.caller, { app: "Notes" });
+      expect((yield* act()).ok).toBe(true);
+    }).pipe(Effect.provide(layerDriver)),
+  );
+
+  it.effect("password fields hide their length, and typing into one asks for full control", () =>
+    Effect.gen(function* () {
+      const t = yield* start([window("1", "Notes", 10, { focused: true })], {
+        runtimeMode: "approval-required",
+        elements: [
+          {
+            elementIndex: 0,
+            elementToken: "s:0",
+            role: "AXTextField",
+            value: "\uF79A".repeat(7),
+            frame: { x: 10, y: 10, w: 100, h: 20 },
+          },
+        ],
+      });
+      const seen = yield* t.service.takeSnapshot(t.caller, { app: "Notes" });
+      expect(seen.elements[0]).not.toHaveProperty("value");
+      expect(JSON.stringify(seen)).not.toContain("\uF79A");
+      const ref = seen.elements[0]!.ref;
+      const actions = [
+        [{ kind: "type", text: "secret", ref }],
+        [
+          { kind: "click", ref },
+          { kind: "type", text: "secret" },
+        ],
+        [{ kind: "type", text: "secret", x: 20, y: 15 }],
+        [{ kind: "key", key: "backspace", modifiers: ["cmd"] }],
+        [{ kind: "type", text: "note" }],
+      ] as const;
+      t.asked.length = 0;
+      for (const batch of actions) yield* t.service.act(t.caller, { app: "Notes", actions: batch });
+      expect(t.asked).toEqual([
+        "full: type into a password field in Notes",
+        "full: click → type into a password field in Notes",
+        "full: type into a password field in Notes",
+        "full: press cmd+backspace in Notes",
+        "act: type in Notes",
+      ]);
+    }).pipe(Effect.provide(layerDriver)),
+  );
+
+  it.effect(
+    "scrolls both ways at the ref, and keeps an uncertain text uncertain after Return",
+    () =>
+      Effect.gen(function* () {
+        const t = yield* start([window("1", "Notes", 10, { focused: true })], {
+          elements: [{ elementIndex: 0, elementToken: "s:0", role: "AXList" }],
+          reply: (name) =>
+            name === "type_text"
+              ? { structuredJson: JSON.stringify({ effect: "unverifiable" }) }
+              : undefined,
+        });
+        const { elements } = yield* t.service.takeSnapshot(t.caller, { app: "Notes" });
+        const result = yield* t.service.act(t.caller, {
+          app: "Notes",
+          actions: [
+            { kind: "scroll", ref: elements[0]!.ref, deltaX: 200, deltaY: 0 },
+            { kind: "scroll", deltaX: -80, deltaY: 40 },
+            { kind: "type", text: "x", submit: true },
+          ],
+        });
+        expect(result).toMatchObject({ ok: true, unverified: [2] });
+        expect(t.calls.slice(0, 3).map(([, args]) => args)).toMatchObject([
+          { element_token: "s:0", direction: "right", amount: 5 },
+          { x: 200, y: 150, direction: "down", amount: 1 },
+          { x: 200, y: 150, direction: "left", amount: 2 },
+        ]);
+      }).pipe(Effect.provide(layerDriver)),
+  );
+
+  it.effect("a drag into another window gives the front back only if the user stayed put", () =>
+    Effect.gen(function* () {
+      for (const switches of [false, true]) {
+        const set = (front: string) => {
+          t.world.windows = t.world.windows.map((win) => ({
+            ...win,
+            focused: win.windowId === front,
+          }));
+        };
+        const t: Effect.Success<ReturnType<typeof start>> = yield* start(
+          [
+            window("1", "Finder", 10),
+            window("2", "Mail", 20, { bounds: { x: 500, y: 0, width: 400, height: 300 } }),
+            window("3", "Music", 30, {
+              focused: true,
+              bounds: { x: 0, y: 400, width: 9, height: 9 },
+            }),
+            window("4", "Maps", 40, { bounds: { x: 0, y: 500, width: 9, height: 9 } }),
+          ],
+          {
+            onCall: (name) => {
+              if (name === "bring_to_front") set(String(t.calls.at(-1)![1].window_id));
+              if (name === "drag" && switches) set("4");
+            },
+          },
+        );
+        const result = yield* t.service.act(t.caller, {
+          windowId: "1",
+          dispatch: "foreground",
+          actions: [{ kind: "drag", fromX: 10, fromY: 10, toX: 50, toY: 50, toWindowId: "2" }],
+        });
+        expect(result).toMatchObject({ ok: true });
+        expect(t.world.windows.find((win) => win.focused)?.appName).toBe(
+          switches ? "Maps" : "Music",
+        );
+      }
+    }).pipe(Effect.provide(layerDriver)),
+  );
 });
