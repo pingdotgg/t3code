@@ -435,6 +435,27 @@ function isManagedEndpointNotFound(cause: unknown): boolean {
   return "cause" in cause && isManagedEndpointNotFound(cause.cause);
 }
 
+/**
+ * What Cloudflare said when it turned a record down as invalid or conflicting, or null for any other
+ * failure. The SDK gives timeouts, rate limits, auth and server errors their own tags, even when
+ * they arrive as a 400, and drops codes it doesn't know.
+ */
+function managedEndpointDnsRefusal(cause: unknown): string | null {
+  if (
+    typeof cause !== "object" ||
+    cause === null ||
+    !("_tag" in cause) ||
+    (cause._tag !== "BadRequest" &&
+      cause._tag !== "Conflict" &&
+      cause._tag !== "DnsRecordAlreadyExists")
+  ) {
+    return null;
+  }
+  const code = "code" in cause ? cause.code : "unknown code";
+  const message = "message" in cause ? cause.message : cause._tag;
+  return `${String(code)}: ${String(message)}`.slice(0, 200);
+}
+
 export class CloudflareApiPaused extends Schema.TaggedError<CloudflareApiPaused>()(
   "CloudflareApiPaused",
   { retryAfterMillis: Schema.Number },
@@ -642,25 +663,28 @@ const make = Effect.gen(function* () {
         return preferredDnsRecordId;
       }
     }
-    const existingDnsRecords = yield* dns.listRecords(hostname);
-    const existingDnsRecordId = yield* updateExistingDnsRecords(
-      existingDnsRecords,
-      preferredDnsRecordId,
-      dnsRecord,
-    );
-    if (existingDnsRecordId !== null) {
-      return existingDnsRecordId;
-    }
+    // Listing takes about a second and can outlast the whole request, so it waits until Cloudflare
+    // refuses the record. An attempt that was cut off after creating it causes that.
     return yield* dns.createRecord(dnsRecord).pipe(
       Effect.map((record) => record.id),
       Effect.catchTags({
         ManagedEndpointDnsClientError: (createError) =>
           Effect.gen(function* () {
+            const refusal = managedEndpointDnsRefusal(createError.cause);
+            if (refusal === null) {
+              return yield* createError;
+            }
+            yield* Effect.annotateCurrentSpan({
+              "relay.managed_endpoint.dns_create_refusal": refusal,
+            });
             let records = yield* dns.listRecords(hostname);
             for (let attempt = 0; records.length === 0 && attempt < 4; attempt++) {
               yield* Effect.sleep("200 millis");
               records = yield* dns.listRecords(hostname);
             }
+            yield* Effect.annotateCurrentSpan({
+              "relay.managed_endpoint.dns_record_found": records.length > 0,
+            });
             return records;
           }).pipe(
             Effect.flatMap((records) =>
