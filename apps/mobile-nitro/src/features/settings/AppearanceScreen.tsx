@@ -526,7 +526,7 @@ function TextPreview(props: { readonly fontSize: number }) {
   const typography = useAppearanceTypography();
   const m = useMessages();
   return (
-    <View layout={{ padding: 16, gap: 6 }} style={{ background: theme.screen }}>
+    <View layout={{ gap: 6, paddingLeft: 18, paddingRight: 18, paddingTop: 16, paddingBottom: 8 }}>
       <Text
         fontSize={Math.max(12, Math.round(props.fontSize * 1.12))}
         fontWeight="bold"
