@@ -19,6 +19,7 @@ import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 import {
   buildDesktopBundles,
+  bundleWindowsUndici,
   BundleNotSelfContainedError,
   BuildCommandFailedError,
   readWorkspaceConfig,
@@ -32,6 +33,7 @@ import {
   resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
   StagePackageMutationOutsideStageError,
+  stageWindowsServerDist,
   stageWslRuntimeArchive,
   validateLinuxPackagedPayload,
   validateMacPackagedPayload,
@@ -592,6 +594,126 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.isFalse(excludes("universal", file), file);
     }
   });
+
+  it.effect("bundles the staged Windows dispatcher without changing its hard-linked source", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const stage = path.join(root, "server");
+        const dir = path.join(stage, "node_modules/undici");
+        const original = path.join(root, "store.js");
+        const source = 'module.exports = require("./proxy.js");';
+        yield* fs.makeDirectory(dir, { recursive: true });
+        yield* fs.writeFileString(original, source);
+        yield* fs.link(original, path.join(dir, "index.js"));
+        const proxy = path.join(dir, "proxy.js");
+        yield* fs.writeFileString(proxy, "module.exports = class EnvHttpProxyAgent {};");
+
+        yield* bundleWindowsUndici(stage, path.join(root, "server.asar"));
+        yield* fs.remove(proxy);
+        const requireFromStage = NodeModule.createRequire(path.join(stage, "server.cjs"));
+        assert.equal(requireFromStage("undici").name, "EnvHttpProxyAgent");
+        assert.equal(yield* fs.readFileString(original), source);
+      }),
+    ),
+  );
+
+  it.effect("copies an untrusted Windows preview without resolving its imports", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const source = path.join(root, "shared");
+        const stage = path.join(root, "stage");
+        const archive = path.join(root, "server.asar");
+        const code = 'import "../outside-the-bundle.mjs";';
+        yield* fs.makeDirectory(source);
+        yield* fs.writeFileString(path.join(source, "bin.mjs"), code);
+        yield* stageWindowsServerDist(source, stage, archive);
+        yield* bundleWindowsUndici(stage, archive);
+        assert.equal(yield* fs.readFileString(path.join(stage, "bin.mjs")), code);
+      }),
+    ).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { T3CODE_DESKTOP_UNTRUSTED_BUNDLE: "true" } }),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("keeps the Windows CLI and worker independent of server startup", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const node = yield* HostProcess.ExecutablePath;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const source = path.join(root, "shared");
+        const destination = path.join(root, "windows");
+        yield* fs.makeDirectory(path.join(source, "client"), { recursive: true });
+        const parts = Array.from({ length: 8 }, (_, i) => `part${i}.mjs`);
+        const files = {
+          "bin.mjs": 'await import("./binMain-aaaaaaaa.mjs");',
+          "binMain-aaaaaaaa.mjs": `if (process.argv[2] === "version") console.log("version");
+            else await (await import("./binCli-aaaaaaaa.mjs")).run(process.argv[2]);`,
+          "binCli-aaaaaaaa.mjs": `export async function run(command) {
+            if (command === "project") await import("./project.mjs");
+            else console.log((await import("./server.mjs")).result);
+          }`,
+          "project.mjs": 'console.log((await import("./folders.mjs")).folder);',
+          "folders.mjs": 'export const folder = "workspace";',
+          "shared.mjs": 'console.log("shared");',
+          "server.mjs":
+            'import "./shared.mjs"; import "./folders.mjs";' +
+            parts.map((name) => `import "./${name}";`).join("") +
+            'export const result = "ready";',
+          ...Object.fromEntries(parts.map((name) => [name, `console.log("${name}");`])),
+          "claude-history-worker.mjs": 'import "./shared.mjs"; console.log("worker");',
+          "client/index.html": "client",
+        };
+        for (const [name, content] of Object.entries(files)) {
+          yield* fs.writeFileString(path.join(source, name), content);
+        }
+        yield* stageWindowsServerDist(source, destination, path.join(root, "server.asar"));
+        const modules = (yield* fs.readDirectory(destination)).filter((name) =>
+          name.endsWith(".mjs"),
+        );
+        assert.lengthOf(
+          modules.filter((name) => name.startsWith("binCli-")),
+          1,
+        );
+        assert.isBelow(
+          modules.length,
+          Object.keys(files).filter((name) => name.endsWith(".mjs")).length,
+        );
+        const run = (entry: string, ...args: string[]) =>
+          spawner.string(ChildProcess.make(node, [path.join(destination, entry), ...args]));
+        assert.equal((yield* run("bin.mjs", "version")).trim(), "version");
+        assert.equal((yield* run("bin.mjs", "project")).trim(), "workspace");
+        assert.deepEqual((yield* run("bin.mjs", "start")).trim().split(/\r?\n/), [
+          "shared",
+          ...parts,
+          "ready",
+        ]);
+        assert.deepEqual((yield* run("claude-history-worker.mjs")).trim().split(/\r?\n/), [
+          "shared",
+          "worker",
+        ]);
+        assert.equal(
+          yield* fs.readFileString(path.join(destination, "client/index.html")),
+          "client",
+        );
+        for (const [name, content] of Object.entries(files)) {
+          assert.equal(yield* fs.readFileString(path.join(source, name)), content);
+        }
+      }),
+    ),
+  );
 
   it.effect("unpacks target Windows natives while excluding the other architecture", () =>
     Effect.scoped(

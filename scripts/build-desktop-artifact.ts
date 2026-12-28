@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // oxlint-disable effecttsgo/node-builtin-import -- Node's typed junction API avoids Windows symlink privileges while keeping the probe isolated.
 
+import type { Rolldown } from "vite-plus/pack";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
@@ -1720,6 +1721,47 @@ export const pruneCursorSdkBuilds = Effect.fn("pruneCursorSdkBuilds")(function* 
   }
 });
 
+const untrustedDesktopBundle = Config.Boolean("T3CODE_DESKTOP_UNTRUSTED_BUNDLE").pipe(
+  Config.withDefault(false),
+);
+
+// Keep undici external for the CLI and Cursor, but avoid loading its entire CommonJS tree
+// one module at a time from the Windows server archive.
+export const bundleWindowsUndici = Effect.fn("bundleWindowsUndici")(function* (
+  stageDir: string,
+  asarPath: string,
+) {
+  if (yield* untrustedDesktopBundle) return;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const entry = yield* assertStagedPathWithinStageDir(
+    stageDir,
+    path.join(stageDir, "node_modules/undici/index.js"),
+    "bundle Windows undici",
+  );
+  const bundled = yield* Effect.tryPromise({
+    try: async () => {
+      const { build } = await import("esbuild");
+      const result = await build({
+        entryPoints: [entry],
+        bundle: true,
+        platform: "node",
+        format: "cjs",
+        target: "node24",
+        minify: true,
+        // Proxy detection uses the dispatcher's constructor name.
+        keepNames: true,
+        write: false,
+      });
+      return result.outputFiles[0]!.contents;
+    },
+    catch: (cause) => new WindowsServerSidecarPackError({ asarPath, cause }),
+  });
+  // pnpm can hard-link the original entry to its store.
+  yield* fs.writeFile(`${entry}.bundle`, bundled, { flag: "wx" });
+  yield* fs.rename(`${entry}.bundle`, entry);
+});
+
 export function createStageWorkspaceConfig(input: {
   readonly platform: typeof BuildPlatform.Type;
   readonly arch: typeof BuildArch.Type;
@@ -2360,7 +2402,7 @@ export const copyDirectoryPreservingSymlinks = Effect.fn("copyDirectoryPreservin
 export const verifyPackagedBundleIsSelfContained = Effect.fn("verifyPackagedBundleIsSelfContained")(
   function* (input: { readonly asarPath: string; readonly verbose: boolean }) {
     // A PR preview's bundle is untrusted and this job may hold signing secrets, so never run it.
-    if (yield* Config.Boolean("T3CODE_DESKTOP_UNTRUSTED_BUNDLE").pipe(Config.withDefault(false))) {
+    if (yield* untrustedDesktopBundle) {
       yield* Effect.log(
         "[desktop-artifact] Skipped the bundle self-check for an untrusted bundle.",
       );
@@ -3306,6 +3348,106 @@ export const packWindowsServerAsar = Effect.fn("packWindowsServerAsar")(function
   }
 });
 
+function windowsServerStartupGroups(context: Rolldown.PluginContext, path: Path.Path) {
+  const entries = [...context.getModuleIds()]
+    .filter((id) => context.getModuleInfo(id)?.isEntry)
+    .sort();
+  const server = entries.find((id) => path.basename(id) === "server.mjs");
+  if (!server) throw new Error("Missing Windows server entry");
+
+  // Each dynamic import reachable from the CLI or a worker is a separate entry point.
+  // A nested command such as project add can share code with the server without starting it.
+  const roots = new Set(entries);
+  const staticDependencies = new Map<string, Set<string>>();
+  for (const root of roots) {
+    const dependencies = new Set([root]);
+    for (const id of dependencies) {
+      const info = context.getModuleInfo(id);
+      if (!info) continue;
+      for (const child of info.importedIds) dependencies.add(child);
+      if (root !== server) {
+        for (const child of info.dynamicallyImportedIds) roots.add(child);
+      }
+    }
+    staticDependencies.set(root, dependencies);
+  }
+
+  // Merge only modules that are loaded together by exactly the same commands.
+  const groups = new Map<string, string>();
+  const groupNames = new Map<string, string>();
+  const dependenciesByEntry = [...staticDependencies.values()];
+  for (const id of staticDependencies.get(server)!) {
+    if (!path.isAbsolute(id)) continue;
+    const signature = dependenciesByEntry.map((deps) => (deps.has(id) ? "1" : "0")).join("");
+    const group = groupNames.get(signature) ?? "startup" + groupNames.size;
+    groupNames.set(signature, group);
+    groups.set(id, group);
+  }
+  return groups;
+}
+
+export const stageWindowsServerDist = Effect.fn("stageWindowsServerDist")(function* (
+  source: string,
+  destination: string,
+  asarPath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.makeDirectory(destination, { recursive: true });
+  // A preview's imports must not make the bundler read files from the signing host.
+  if (yield* untrustedDesktopBundle) return yield* fs.copy(source, destination);
+  for (const name of yield* fs.readDirectory(source)) {
+    if (!name.endsWith(".mjs") && !name.endsWith(".mjs.map")) {
+      yield* fs.copy(path.join(source, name), path.join(destination, name));
+    }
+  }
+  yield* Effect.tryPromise({
+    try: async () => {
+      // The standalone artifact verifier imports this script but never runs the bundler.
+      const { Rolldown }: typeof import("vite-plus/pack") = await import(
+        import.meta.resolve("vite-plus/pack")
+      );
+      let groups: ReadonlyMap<string, string>;
+      await Rolldown.build({
+        cwd: source,
+        tsconfig: false,
+        platform: "node",
+        input: ["./bin.mjs", "./server.mjs", "./claude-history-worker.mjs"],
+        external: (id) => !id.startsWith(".") && !path.isAbsolute(id),
+        preserveEntrySignatures: "allow-extension",
+        treeshake: false,
+        plugins: [
+          {
+            name: "windows-server-startup",
+            buildEnd() {
+              groups = windowsServerStartupGroups(this, path);
+            },
+          },
+        ],
+        output: {
+          dir: destination,
+          format: "esm",
+          minify: true,
+          keepNames: true,
+          charset: "ascii",
+          entryFileNames: "[name].mjs",
+          chunkFileNames: "[name]-[hash].mjs",
+          codeSplitting: {
+            groups: [
+              {
+                debugName: "windows-startup",
+                name: (id) => groups.get(id) ?? null,
+                includeDependenciesRecursively: false,
+              },
+            ],
+          },
+        },
+      });
+    },
+    catch: (cause) => new WindowsServerSidecarPackError({ asarPath, cause }),
+  });
+});
+
 export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(function* (input: {
   readonly stageRoot: string;
   readonly repoRoot: string;
@@ -3324,8 +3466,11 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
   const path = yield* Path.Path;
 
   const serverStageDir = path.join(input.stageRoot, "server");
-  yield* fs.makeDirectory(path.join(serverStageDir, "apps/server"), { recursive: true });
-  yield* fs.copy(input.serverDistDir, path.join(serverStageDir, "apps/server/dist"));
+  yield* stageWindowsServerDist(
+    input.serverDistDir,
+    path.join(serverStageDir, "apps/server/dist"),
+    input.asarPath,
+  );
 
   const sidecarDependencies = {
     ...input.runtimeExternalDependencies,
@@ -3379,6 +3524,7 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
 
   yield* pruneOnnxBindings(serverStageDir, "win", input.arch);
   yield* pruneCursorSdkBuilds(serverStageDir);
+  yield* bundleWindowsUndici(serverStageDir, input.asarPath);
   yield* Effect.log("[desktop-artifact] Packing server.asar...");
   yield* fs.makeDirectory(path.dirname(input.asarPath), { recursive: true });
   yield* packWindowsServerAsar({
