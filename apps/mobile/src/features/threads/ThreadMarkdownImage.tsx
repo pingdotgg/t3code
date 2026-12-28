@@ -11,7 +11,7 @@ import { T, useGT } from "gt-react-native";
 import { createContext, useContext, useId, useState, type ReactElement } from "react";
 import { fetch } from "expo/fetch";
 import { parse, SvgAst, type JsxAST, type Middleware } from "react-native-svg";
-import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
+import { Platform, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useFilePreviewGallery } from "../../components/ui/FilePreviewGallery";
@@ -96,9 +96,11 @@ const svgDocumentAtom = Atom.family((uri: string) =>
         const xml = await readSvgXml(uri, signal);
         // parse() ignores <style> without this middleware, which is loaded on demand because
         // its CSS parser is too large to evaluate at launch.
-        const applyStylesheet = xml.includes("<style")
-          ? (await import("react-native-svg/css")).inlineStyles
-          : undefined;
+        // The 2.6.2 Android binary crashes on lengths it cannot parse, such as `font-size: none`.
+        const applyStylesheet =
+          Platform.OS !== "android" && xml.includes("<style")
+            ? (await import("react-native-svg/css")).inlineStyles
+            : undefined;
         signal.throwIfAborted();
         const ast = parseSvgXml(xml, applyStylesheet);
         if (!ast) throw new Error("SVG has no root element");

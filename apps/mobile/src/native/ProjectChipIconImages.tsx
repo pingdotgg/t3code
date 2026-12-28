@@ -110,7 +110,13 @@ export function readProjectChipImage(
   icon: ProjectChipIcon,
   scheme: FaviconColorScheme,
 ): string | null {
-  if (icon.kind === "favicon" && !icon.uri.startsWith(SVG_DATA_URL_PREFIX)) return icon.uri;
+  // The 2.6.2 Android binary crashes on SVG values react-native-svg cannot parse.
+  if (
+    icon.kind === "favicon" &&
+    (Platform.OS === "android" || !icon.uri.startsWith(SVG_DATA_URL_PREFIX))
+  ) {
+    return icon.uri;
+  }
   const image = tileImageAtom(
     icon.kind === "favicon" ? { kind: "svg", uri: icon.uri, scheme } : icon,
   );

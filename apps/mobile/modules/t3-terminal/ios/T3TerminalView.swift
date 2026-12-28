@@ -6,8 +6,6 @@ import UIKit
 /// Priority UIKeyCommands capture terminal shortcuts before the text-input system handles them.
 private enum TerminalHardwareKeyEncoder {
   private static let controlInputs = "abcdefghijklmnopqrstuvwxyz@[\\]^_-? "
-  // Without Shift only: Ctrl+Shift+/ is Ctrl+?, which sends a different control.
-  private static let unshiftedControlInputs = "/2345678"
 
   static func makeKeyCommands(action: Selector) -> [UIKeyCommand] {
     var commands: [UIKeyCommand] = []
@@ -30,9 +28,6 @@ private enum TerminalHardwareKeyEncoder {
       commands.append(
         makeCommand(input: String(character), modifierFlags: [.control, .shift], action: action)
       )
-    }
-    for character in unshiftedControlInputs {
-      commands.append(makeCommand(input: String(character), modifierFlags: .control, action: action))
     }
 
     return commands
@@ -75,19 +70,19 @@ private enum TerminalHardwareKeyEncoder {
     switch scalar {
     case "a"..."z":
       return UnicodeScalar(scalar.value - 96).map(String.init)
-    case " ", "@", "2":
+    case " ", "@":
       return "\u{00}"
-    case "[", "3":
+    case "[":
       return "\u{1B}"
-    case "\\", "4":
+    case "\\":
       return "\u{1C}"
-    case "]", "5":
+    case "]":
       return "\u{1D}"
-    case "^", "6":
+    case "^":
       return "\u{1E}"
-    case "_", "-", "/", "7":
+    case "_", "-":
       return "\u{1F}"
-    case "?", "8":
+    case "?":
       return "\u{7F}"
     default:
       return nil

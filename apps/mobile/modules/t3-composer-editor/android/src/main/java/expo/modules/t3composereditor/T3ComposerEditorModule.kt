@@ -236,9 +236,6 @@ class T3ComposerEditorModule : Module() {
       AsyncFunction("blur") { view: T3ComposerEditorView ->
         view.blurEditor()
       }
-      AsyncFunction("readState") { view: T3ComposerEditorView ->
-        view.readState()
-      }
       AsyncFunction("setSelection") { view: T3ComposerEditorView, start: Int, end: Int ->
         view.setSelection(start, end)
       }
