@@ -7384,6 +7384,22 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               ["server.key", 0],
             ],
           );
+
+          // Without a commit, the files are compared with the empty tree instead.
+          const unborn = yield* makeTmpDir();
+          yield* driver.initRepo({ cwd: unborn });
+          yield* writeTextFile(unborn, "new.ts", "new\n");
+          yield* writeTextFile(unborn, "server.key", "secret\n");
+          NodeFS.chmodSync(NodePath.join(unborn, "server.key"), 0);
+          const preview = yield* driver.getReviewDiffPreview({
+            cwd: unborn,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+          });
+          assert.deepEqual(
+            preview.sources[0]?.files?.map((file) => file.path),
+            ["new.ts", "server.key"],
+          );
         }),
     );
 

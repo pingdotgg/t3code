@@ -9520,34 +9520,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       env?: NodeJS.ProcessEnv,
       probeEol = true,
     ) {
-      const args = [...diffArgs, "--raw", "--no-abbrev", "--numstat", "-z"];
-      const result = yield* executeGit(
-        "GitVcsDriver.getReviewDiffPreview.stat",
-        cwd,
-        [...args, ref, "--", ...pathArgs],
-        { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
-      );
+      const readNumstat = (base: string) =>
+        executeGit(
+          "GitVcsDriver.getReviewDiffPreview.stat",
+          cwd,
+          [...diffArgs, "--raw", "--no-abbrev", "--numstat", "-z", base, "--", ...pathArgs],
+          { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
+        );
+      let statRef = ref;
+      let result = yield* readNumstat(statRef);
+      if (result.exitCode !== 0 && ref === "HEAD" && isUnbornHeadStderr(result.stderr)) {
+        statRef = yield* readEmptyTreeHash(cwd);
+        result = yield* readNumstat(statRef);
+      }
       if (result.exitCode === 0) {
         return {
-          ref,
+          ref: statRef,
           files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(result.stdout), {
-            comparesWorktree: true,
-            probeEol,
-            env,
-          }),
-        };
-      }
-      if (ref === "HEAD" && isUnbornHeadStderr(result.stderr)) {
-        const emptyTree = yield* readEmptyTreeHash(cwd);
-        const stdout = yield* runGitStdoutWithOptions(
-          "GitVcsDriver.getReviewDiffPreview.unbornStat",
-          cwd,
-          [...args, emptyTree, "--", ...pathArgs],
-          { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
-        );
-        return {
-          ref: emptyTree,
-          files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(stdout), {
             comparesWorktree: true,
             probeEol,
             env,
