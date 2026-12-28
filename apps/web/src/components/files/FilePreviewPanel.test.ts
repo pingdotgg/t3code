@@ -2000,6 +2000,29 @@ describe("document preview contents", () => {
     ]);
   });
 
+  it.each(['@import"grid.css";', '@import/**/"grid.css";'])(
+    "applies an EPUB stylesheet imported without a space: %s",
+    async (css) => {
+      const archive = new JSZip()
+        .file(
+          "META-INF/container.xml",
+          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+        )
+        .file(
+          "book.opf",
+          '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+        )
+        .file(
+          "one.xhtml",
+          '<html><head><link rel="stylesheet" href="book.css"/></head><body><p>Text</p></body></html>',
+        )
+        .file("book.css", css)
+        .file("grid.css", "p{display:grid}");
+      const page = await (await openEpub(archive)).page(0);
+      expect(page.styles).toEqual([{ css: "p{display:grid}", media: "" }]);
+    },
+  );
+
   it("applies an EPUB stylesheet imported into a cascade layer", async () => {
     const archive = new JSZip()
       .file(
