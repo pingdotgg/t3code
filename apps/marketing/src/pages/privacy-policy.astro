@@ -21,8 +21,8 @@ const sections = [
   description="How T3 Tools, Inc. handles information when you use T3 Code, app.t3.codes, and t3.codes."
   heading="T3 Code Privacy Policy"
   lede="This Privacy Policy describes how T3 Tools, Inc. collects, uses, and shares personal information when you use the T3 Code desktop, mobile, and hosted web applications, visit the t3.codes marketing site, or use the optional T3 Connect service."
-  effectiveDate="2026-11-27"
-  lastUpdated="2026-11-27"
+  effectiveDate="2026-12-22"
+  lastUpdated="2026-12-22"
   sections={sections}
 >
   <section id="introduction">
@@ -82,22 +82,38 @@ const sections = [
               headline.
             </li>
             <li>
-              <strong>Product usage data.</strong> By default, T3 Code sends us pseudonymous product
-              usage data, such as which provider and model a turn used, whether it succeeded, and
-              your app version and operating system. Events are linked to a hashed random install
-              ID, hashed random IDs of the devices that connect to it, and, when you are signed in to
-              T3 Connect, a hashed account ID. We use this data to improve the product. You can turn
-              this off at any time; see “Product Usage Data” under Your Choices below.
+              <strong>Product usage data.</strong> T3 Code has three telemetry levels. At the
+              default level, Minimal, it sends us pseudonymous usage events. Examples include which
+              provider and catalog model a turn used, whether it succeeded, its duration and token
+              counts, tool and feature usage, your app version and operating system. Events include
+              a timestamp and an event ID. Minimal sends a model name when T3 Code’s catalog has it,
+              or when your provider lists it and you sign in to that provider directly. It replaces
+              any other model name with a label such as “custom:codex”. Events are linked to a
+              hashed random install ID, hashed random IDs of the devices that connect to it, and,
+              when you are signed in to T3 Connect, a hashed account ID. If you choose Full, T3 Code
+              also sends custom model names, the names of settings that differ from their defaults,
+              how many tool calls of each kind a turn made, how often a turn used each tool from a
+              fixed list of built-in and T3 Code tools, the version of the provider CLI, performance
+              signals, a summary of slow app and Git operations with the size of the database file,
+              a count of provider processes that stop during a turn, a count of desktop window and
+              server crashes, the result of a server update, and error reports with an error type
+              and T3 Code source locations but no error message. Usage events do not include
+              repository names, prompts, responses or file contents. Our ingest service sees your IP
+              address to limit abuse. It does not store your IP address, location or user agent with
+              usage events from the new endpoint. We use usage data to improve T3 Code. See “Product
+              Usage Data” under Your Choices below.
             </li>
             <li>
-              <strong>Agent feedback reports.</strong> By default, coding agents prepare a report about
-              a problem with T3 Code only when you ask and send it to us only after you approve it.
-              A report you approve contains what the agent expected, what happened, any workaround,
-              an outline of the turn without its text, and, only if you choose to include it, up to
-              16 KB of the conversation. In Automatic mode, reports sent without your review include
-              the kind of problem and the tool or command name. They can also include an error code,
-              provider, and model, but no report or conversation text. File paths, usernames,
-              hostnames, git remotes, and secret-like strings are removed before a report is saved.
+              <strong>Agent feedback reports.</strong> By default, coding agents prepare a report
+              about a problem with T3 Code only when you ask and send it to us only after you
+              approve it. A report you approve contains what the agent expected, what happened, any
+              workaround, an outline of the turn without its text, and, only if you choose to
+              include it, up to 16 KB of the conversation. In Automatic mode, reports sent without
+              your review include the kind of problem and the tool or command name. They can also
+              include an error code, provider, and model, but no report or conversation text. T3
+              Code tries to remove file paths, usernames, hostnames, Git remotes and secret-like
+              strings before saving a report. Check the preview for sensitive information before you
+              approve it.
             </li>
             <li>
               <strong>Held webhooks.</strong> If you turn on holding webhooks while your environment
@@ -114,10 +130,12 @@ const sections = [
               <strong>Mobile crash reports and diagnostics.</strong> By default, the mobile app
               sends crash and error reports, which contain the error message, stack trace, app
               version, and device model and operating-system version, along with startup timings,
-              under a random ID for the install. It also sends connection traces when it connects
-              through T3 Connect, which contain step timings, error types, an app-session ID, and
-              the app version. These never include your threads, prompts, or code. You can turn
-              each off; see “Product Usage Data” under Your Choices below.
+              under a random ID for the install. The apps also send connection traces when they
+              connect through T3 Connect. Traces can include step timings, request paths,
+              environment and thread IDs, error types, an app session ID and the app version. They
+              do not include the text of your conversations. In the web and desktop apps, choosing
+              Off stops the traces. In the mobile app, you can turn each off; see “Product Usage
+              Data” under Your Choices below.
             </li>
             <li>
               <strong>Information you provide to us.</strong> We collect information that you choose
@@ -387,16 +405,32 @@ const sections = [
 
           <h3>Product Usage Data</h3>
           <p>
-            To stop sending product usage data and T3 Connect diagnostic traces from the desktop app
-            or server, set the environment variable{" "}<code>T3CODE_TELEMETRY_ENABLED=false</code
-            >{" "}or{" "}<code>DO_NOT_TRACK=1</code>{" "}where T3 Code runs, for example in your
-            shell profile, and restart T3 Code. Administrators can also turn this off with a
-            managed policy.
+            Choose <strong>Off</strong>, <strong>Minimal</strong>, or <strong>Full</strong> under
+            {" "}<strong>Settings → General → Privacy &amp; telemetry</strong>{" "}in the web and
+            desktop apps. Off stops product usage data, automatic error reports, T3 Connect
+            diagnostic traces from those apps and their computers, and the delivery of agent
+            feedback reports, and drops data still in the telemetry queue. Your choice also applies
+            to connected computers that you can change. Selecting Full also enables it on connected
+            computers below Full. The app asks first when one of those computers is set to Off.
+            Reconnecting a computer cannot increase its telemetry level. Older versions may ignore
+            the setting.
           </p>
           <p>
-            In the mobile app, turn off <strong>Send crash reports</strong> and
+            The mobile app has no level. Usage data from a phone follows the level of the
+            computer it is connected to. In the mobile app, turn off
+            {" "}<strong>Send crash reports</strong>{" "}and
             {" "}<strong>Send connection traces</strong>{" "}under
             {" "}<strong>Settings → About T3 Code → Diagnostics</strong>.
+          </p>
+          <p>
+            T3 Code sends no telemetry event when you choose Off. Requests already in progress
+            can finish. Off does not delete data we have already received.
+          </p>
+          <p>
+            You can also set the environment variable{" "}<code>T3CODE_TELEMETRY_ENABLED=false</code
+            >{" "}or{" "}<code>DO_NOT_TRACK=1</code>{" "}where T3 Code runs, for example in your
+            shell profile, and restart T3 Code. Administrators can turn telemetry off with a managed
+            policy. Both take precedence over the setting.
           </p>
           <p>
             Agent feedback defaults to <strong>When I ask</strong>. You can turn it off or choose
@@ -418,9 +452,16 @@ const sections = [
             We retain account, environment-link, device-registration, notification, and security
             information while your account or the relevant feature is active and for as long as
             reasonably necessary to provide the Services, protect them from abuse, comply with law,
-            and resolve disputes. Operational diagnostic traces are configured to expire after 30
-            days. Some records may remain longer in backups or where retention is required for
-            security, fraud prevention, or legal compliance.
+            and resolve disputes. Operational diagnostic traces and mobile crash reports are
+            configured to expire after 30 days. Product usage data is configured to expire five
+            years after we receive it. Removal runs in the background, and archive copies are
+            cleaned in a separate pass, so it can take longer. For usage data from older versions of
+            T3 Code, our ingest service also stores IP address, city and user agent, which are
+            configured to expire after 30 days. Other fields such as region, country, time zone and
+            network owner stay with those events. The records that link an install to its devices or
+            account have no fixed expiry. We use them to find your usage data when you request a
+            copy or deletion. Some records may remain longer in backups or where retention is
+            required for security, fraud prevention, or legal compliance.
           </p>
           <p>
             To request deletion of your T3 account and associated T3 Connect data, email{" "}<a

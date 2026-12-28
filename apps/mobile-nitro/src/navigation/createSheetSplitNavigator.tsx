@@ -186,7 +186,7 @@ function SheetSplitNavigator({
   placeholder,
   ...props
 }: NavigatorProps) {
-  const { state, navigation, descriptors, render } = useNavigationBuilder<
+  const { state, navigation, describe, descriptors, render } = useNavigationBuilder<
     StackNavigationState<ParamListBase>,
     StackRouterOptions,
     StackActionHelpers<ParamListBase> & SplitActionHelpers<ParamListBase>,
@@ -548,8 +548,14 @@ function SheetSplitNavigator({
     const current = navigation.getState();
     const index = current.routes.findIndex((route) => route.key === rootKey);
     if (index <= 0) return;
+    // A sheet opened while this one was closing stays.
+    const next = current.routes.findIndex(
+      (route, position) => position > index && isPresentedOptions(describe(route, true).options),
+    );
+    const pages = current.routes.slice(index, next < 0 ? undefined : next);
     navigation.dispatch({
-      ...StackActions.pop(current.routes.length - index),
+      ...StackActions.pop(pages.length),
+      source: pages.at(-1)?.key,
       target: current.key,
     });
   };
@@ -750,13 +756,13 @@ function SheetSplitNavigator({
               detents={Platform.OS === "ios" ? [0.6, 1] : [0.6, 0.95]}
               onDismiss={hideInspector}
             >
-              <InspectorSheetStack
+              <SingleScreenStack
                 title={inspectorTitle}
                 headerShown={inspectorHeaderShown}
                 headerTintColor={focusedDescriptor.options.headerTintColor}
               >
                 {inspectorSheetContent}
-              </InspectorSheetStack>
+              </SingleScreenStack>
             </PresentedGroup>
           ) : null}
           {presented.map((routes) => {
@@ -780,8 +786,8 @@ function SheetSplitNavigator({
   );
 }
 
-/** Single-screen native navigation stack inside a presented inspector bottom sheet. */
-function InspectorSheetStack(props: {
+/** Single-screen native navigation stack inside a `PresentedGroup`, for its title bar. */
+export function SingleScreenStack(props: {
   readonly title: string;
   readonly headerShown: boolean;
   readonly headerTintColor?: SheetSplitNavigationOptions["headerTintColor"];
@@ -798,7 +804,7 @@ function InspectorSheetStack(props: {
   return (
     <NativeStackHost stack={stack} layout={{ flex: 1 }}>
       <StackScreen
-        key="inspector-sheet-root"
+        key="root"
         title={props.title}
         headerShown={props.headerShown}
         headerTintColor={props.headerTintColor}

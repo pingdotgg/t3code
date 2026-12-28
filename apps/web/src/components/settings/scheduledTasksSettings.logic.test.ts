@@ -1,11 +1,11 @@
 import {
   EnvironmentId,
   ProjectId,
-  ProviderInstanceId,
   ScheduledTaskId,
   ThreadId,
-  type ScheduledTask,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type {
@@ -16,6 +16,7 @@ import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope"
 import {
   changeDraftProject,
   matchesScheduledTaskScope,
+  rebaseTaskDraft,
   scheduleFromDraft,
   taskToDraft,
 } from "./scheduledTasksSettings.logic";
@@ -147,6 +148,18 @@ describe("fixed-time scheduled tasks", () => {
     // A native time input reports "" when it is cleared or only partly filled.
     expect(scheduleFromDraft({ ...draft, timeOfDay: "" })).toBeNull();
   });
+});
+
+it("merges days changed elsewhere into an open form unless its days were edited", () => {
+  const at = (weekdays: number[]): ScheduledTask => ({
+    ...legacyTask,
+    schedule: { type: "fixed_time", timeOfDay: "09:00", weekdays },
+  });
+  const opened = taskToDraft(at([1, 2]));
+  const days = (draft: typeof opened) =>
+    rebaseTaskDraft({ base: opened, draft }, at([5])).draft.weekdays;
+  expect(days({ ...opened, title: "Renamed" })).toEqual(new Set([5]));
+  expect(days({ ...opened, weekdays: new Set([1, 3]) })).toEqual(new Set([1, 3]));
 });
 
 describe("one-time scheduled tasks", () => {

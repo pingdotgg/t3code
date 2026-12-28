@@ -29,6 +29,31 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     },
   );
 
+  // regression: #63041 the scheduled retry was refused because the dropped turn had ended
+  it.effect(
+    "starts a continuation again after its provider turn failed with a dropped prompt",
+    () => {
+      const t1 = Thread.ref("restart-dropped-prompt");
+      return autoContinueStory(
+        Story.runningTurn(t1, "refactor parser"),
+        Story.reconcile("startup"),
+        Story.turnStarts(t1),
+        Story.emit(
+          Provider.turnFailed(t1, {
+            message: "The provider timed out.",
+            class: "transport_error",
+            promptDropped: true,
+          }),
+        ),
+        Story.runs(t1, ["cancelled", "failed"]),
+
+        Story.advance("61 seconds"),
+        Story.turnStarts(t1),
+        Story.runs(t1, ["cancelled", "failed", "running"]),
+      );
+    },
+  );
+
   it.effect("cancels an interrupted turn without continuing when continuation is disabled", () => {
     const t1 = Thread.ref("restart-disabled");
     return noContinueStory(
@@ -103,6 +128,44 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
           assert.isDefined(queued);
           assert.isTrue(queued.queueHeld);
         }),
+      );
+    },
+  );
+
+  it.effect.each([
+    { sentBy: "the user", options: {} },
+    { sentBy: "a client on return", options: { idleCompaction: "onReturn" as const } },
+  ])(
+    "[#30206] finishes a restarted /compact from $sentBy before draining its queue in order",
+    ({ options }) => {
+      const thread = Thread.ref("restart-compact");
+      const compaction = [
+        Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(thread)),
+      ];
+      return autoContinueStory(
+        Story.runningTurn(thread, "hello"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "/compact", options)),
+        compaction,
+        Story.when(Thread.queue(thread, "first")),
+        Story.when(Thread.queue(thread, "second")),
+        Story.reconcile("startup"),
+        compaction,
+        Story.advance("1 second"),
+        Story.reconcile("startup"),
+        compaction,
+        Story.projection(thread, (p) => {
+          assert.lengthOf(
+            p.runs.filter((run) => run.status === "queued" && run.queueHeld),
+            2,
+          );
+        }),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, "first"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, "second"),
       );
     },
   );

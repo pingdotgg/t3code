@@ -1,5 +1,5 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
-import type { VcsStatusRemoteResult, VcsStatusResult } from "@t3tools/contracts";
+import type { VcsStatusRemoteResult, VcsStatusResult } from "@t3tools/contracts/git";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -42,6 +42,12 @@ describe("normalizeGitRemoteUrl", () => {
     }
     expect(normalizeGitRemoteUrl("ssh://git@code.example.test/owner/repo.git.git")).toBe(
       normalizeGitRemoteUrl("git@code.example.test:owner/repo.git.git"),
+    );
+    const hash = normalizeGitRemoteUrl("ssh://git@code.example.test/team/spec#2026.git");
+    expect(hash).toBe("code.example.test/team/spec%232026");
+    expect(normalizeGitRemoteUrl("git@code.example.test:/team/spec#2026.git")).toBe(hash);
+    expect(normalizeGitRemoteUrl("git@code.example.test:/team/spec%232026.git")).toBe(
+      "code.example.test/team/spec%25232026",
     );
   });
 
@@ -99,6 +105,12 @@ describe("normalizeGitRemoteUrl", () => {
     );
     expect(normalizeGitRemoteUrl("https://git.example.com/repo.git")).toBe(
       "https://git.example.com/repo",
+    );
+    expect(normalizeGitRemoteUrl("https://git.example.com/repo.git.git")).toBe(
+      "https://git.example.com/repo.git",
+    );
+    expect(normalizeGitRemoteUrl("git+ssh://git@git.example.com/srv/app/.git")).toBe(
+      "git+ssh://git.example.com/srv/app",
     );
     expect(normalizeGitRemoteUrl("https://git.example.com/repo@v2.git")).toBe(
       "https://git.example.com/repo@v2",
@@ -248,6 +260,7 @@ describe("refSearchMatches", () => {
     expect(refSearchMatches("fix/cafe\u0301", "CAF\u00c9")).toBe(true);
     expect(refSearchMatches("fix/caf\u00e9", "cafe\u0301")).toBe(true);
     expect(refSearchMatches("fix/caf\u00e9\u0327", "caf\u00e9")).toBe(true);
+    expect(refSearchMatches("feat/caf\u00e9-bar", "cafe-bar")).toBe(true);
   });
 });
 
@@ -262,6 +275,7 @@ describe("isTemporaryWorktreeBranch", () => {
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/feature/demo`)).toBe(false);
     expect(isTemporaryWorktreeBranch("main")).toBe(false);
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/deadbeef-extra`)).toBe(false);
+    expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/deadbeef\u00a0`)).toBe(false);
   });
 });
 
@@ -314,12 +328,12 @@ describe("sanitizeFeatureBranchName", () => {
   });
 
   // regression: #15615 generated branch namespaces are preserved
-  it.each([["refine toolbar", "feature/refine-toolbar"]])(
-    "keeps the fallback for unprefixed input %s",
-    (input, expected) => {
-      expect(sanitizeFeatureBranchName(input)).toBe(expected);
-    },
-  );
+  it.each([
+    ["refine toolbar", "feature/refine-toolbar"],
+    ["Don't lose the user’s draft", "feature/dont-lose-the-users-draft"],
+  ])("keeps the fallback for unprefixed input %s", (input, expected) => {
+    expect(sanitizeFeatureBranchName(input)).toBe(expected);
+  });
 });
 
 describe("resolveAutoFeatureBranchName", () => {
@@ -358,14 +372,14 @@ describe("branchNameFromTitle", () => {
 });
 
 describe("formatGeneratedBranchName", () => {
-  it.each([[" Team / Jules.lock/", "Team/Jules-lock/add-search"]])(
-    "normalizes invalid static prefix %s",
-    (prefix, expected) => {
-      expect(
-        formatGeneratedBranchName("Add Search", { mode: "static", prefix, instructions: "" }),
-      ).toBe(expected);
-    },
-  );
+  it.each([
+    [" Team / Jules.lock/", "Team/Jules-lock/add-search"],
+    ["Équipe/ışık", "Equipe/isik/add-search"],
+  ])("normalizes invalid static prefix %s", (prefix, expected) => {
+    expect(
+      formatGeneratedBranchName("Add Search", { mode: "static", prefix, instructions: "" }),
+    ).toBe(expected);
+  });
   it("uses the model's semantic prefix without the stored static prefix", () => {
     expect(
       formatGeneratedBranchName("feat/Add Search", {

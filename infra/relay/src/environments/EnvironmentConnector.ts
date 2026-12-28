@@ -1,11 +1,11 @@
 import {
+  EnvironmentConnectHttpClientApi,
   EnvironmentHttpBadRequestError,
   EnvironmentHttpConflictError,
   EnvironmentHttpForbiddenError,
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
-} from "@t3tools/contracts";
-import { makeEnvironmentHttpApiClient } from "@t3tools/client-runtime/rpc";
+} from "@t3tools/contracts/environmentConnectHttp";
 import {
   RelayCloudEnvironmentHealthProofPayload,
   RelayEnvironmentHealthResponse,
@@ -41,11 +41,13 @@ import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import { diagnoseEndpointFailure } from "./endpointFailure.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as RelayConfiguration from "../Config.ts";
+import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import { isManagedEndpointHostname } from "../deploymentConfig.ts";
 
@@ -129,21 +131,39 @@ export type EnvironmentConnectorError =
   | EnvironmentMintRequestFailed
   | EnvironmentMintRequestTimedOut
   | EnvironmentMintResponseInvalid
-  | EnvironmentLinks.EnvironmentLinkLookupPersistenceError
-  | ManagedEndpointAllocations.ManagedEndpointAllocationPersistenceError;
+  | EnvironmentLinks.EnvironmentLinkLookupPersistenceError;
 
 const ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS = 10_000;
+
+// Connect spends a proof only after the machine answers, so simultaneous uses of one proof can each
+// make the machine mint a credential, though only one is ever returned. This limit keeps that rare.
+// It is approximate and lets requests through when unavailable. Clients sign a new proof every time.
+export const CONNECT_PROOF_RATE_LIMIT = { limit: 1, periodSeconds: 60 } as const;
+
+export class ConnectProofRateLimiter extends Context.Service<
+  ConnectProofRateLimiter,
+  { readonly allow: (proofKey: string) => Effect.Effect<boolean> }
+>()("t3code-relay/environments/EnvironmentConnector/ConnectProofRateLimiter") {}
 const ENVIRONMENT_HEALTH_CLOCK_SKEW_MILLIS = 60 * 1_000;
 
 export class EnvironmentConnector extends Context.Service<
   EnvironmentConnector,
   {
+    /**
+     * Refuses a `clientProof` that was spent before, and spends it only once the machine answers.
+     * Most failed connects are to a machine that is off, and a replay of one gains nothing.
+     */
     readonly connect: (input: {
       readonly userId: string;
       readonly environmentId: string;
-      readonly clientProofKeyThumbprint: string;
+      readonly clientProof: DpopProofs.VerifiedDpopProof;
       readonly deviceId?: string;
-    }) => Effect.Effect<RelayEnvironmentConnectResponse, EnvironmentConnectorError>;
+    }) => Effect.Effect<
+      RelayEnvironmentConnectResponse,
+      | EnvironmentConnectorError
+      | DpopProofs.DpopProofRejected
+      | DpopProofs.DpopProofReplayPersistenceError
+    >;
     readonly status: (input: {
       readonly userId: string;
       readonly environmentId: string;
@@ -370,7 +390,7 @@ export function validateManagedEndpoint(input: {
 
 const make = Effect.gen(function* () {
   const links = yield* EnvironmentLinks.EnvironmentLinks;
-  const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
+  const dpopProofs = yield* DpopProofs.DpopProofReplay;
   const settings = yield* RelayConfiguration.RelayConfiguration;
   const httpClient = yield* HttpClient.HttpClient;
   const random = yield* SecureRandom.SecureRandom;
@@ -378,9 +398,9 @@ const make = Effect.gen(function* () {
   const mint = yield* CloudMintSigner.CloudMintSigner;
   const relayIssuer = normalizeRelayIssuer(settings.relayIssuer);
   const makeEnvironmentClient = (httpBaseUrl: string) =>
-    makeEnvironmentHttpApiClient(httpBaseUrl).pipe(
-      Effect.provideService(HttpClient.HttpClient, httpClient),
-    );
+    HttpApiClient.make(EnvironmentConnectHttpClientApi, {
+      baseUrl: new URL("/", httpBaseUrl).toString(),
+    }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
   const resolveManagedEndpoint = Effect.fn("relay.environment_connector.resolve_managed_endpoint")(
     function* (input: {
       readonly operation: "connect" | "status";
@@ -412,20 +432,15 @@ const make = Effect.gen(function* () {
         "relay.environment_id": input.environmentId,
         "relay.operation": "status",
       });
-      const { link, allocation } = yield* Effect.all(
-        {
-          link: links.getForUser(input),
-          allocation: allocations.get(input),
-        },
-        { concurrency: 2 },
-      );
-      if (!link) {
+      const linked = yield* links.getWithAllocationForUser(input);
+      if (!linked) {
         return yield* new EnvironmentConnectNotAuthorized({
           environmentId: input.environmentId,
           operation: "status",
           reason: "environment_link_not_found",
         });
       }
+      const { link, allocation } = linked;
       const endpoint = yield* resolveManagedEndpoint({
         operation: "status",
         link,
@@ -574,27 +589,31 @@ const make = Effect.gen(function* () {
         "relay.connect.has_device_id": input.deviceId !== undefined,
         ...(input.deviceId ? { "relay.mobile.device_id": input.deviceId } : {}),
       });
-      if (input.clientProofKeyThumbprint.trim().length === 0) {
+      const { clientProof } = input;
+      const clientProofKeyThumbprint = clientProof.thumbprint;
+      if (clientProofKeyThumbprint.trim().length === 0) {
         return yield* new EnvironmentConnectNotAuthorized({
           environmentId: input.environmentId,
           operation: "connect",
           reason: "client_proof_key_thumbprint_missing",
         });
       }
-      const { link, allocation } = yield* Effect.all(
-        {
-          link: links.getForUser(input),
-          allocation: allocations.get(input),
-        },
-        { concurrency: 2 },
-      );
-      if (!link) {
+      const linked = yield* links.getWithAllocationForUser({
+        userId: input.userId,
+        environmentId: input.environmentId,
+        unspentProof: clientProof,
+      });
+      if (!linked) {
         return yield* new EnvironmentConnectNotAuthorized({
           environmentId: input.environmentId,
           operation: "connect",
           reason: "environment_link_not_found",
         });
       }
+      if (linked.proofSpent) {
+        return yield* new DpopProofs.DpopProofRejected({ code: "replayed" });
+      }
+      const { link, allocation } = linked;
       const endpoint = yield* resolveManagedEndpoint({
         operation: "connect",
         link,
@@ -629,8 +648,8 @@ const make = Effect.gen(function* () {
         iat: Math.floor(now.epochMilliseconds / 1_000),
         exp: Math.floor(expiresAt.epochMilliseconds / 1_000),
         environmentId: link.environmentId,
-        clientProofKeyThumbprint: input.clientProofKeyThumbprint,
-        cnf: { jkt: input.clientProofKeyThumbprint },
+        clientProofKeyThumbprint,
+        cnf: { jkt: clientProofKeyThumbprint },
         ...(input.deviceId ? { deviceId: input.deviceId } : {}),
         nonce,
         scope: ["environment:connect"],
@@ -687,7 +706,7 @@ const make = Effect.gen(function* () {
         response: decoded,
         environmentId: input.environmentId,
         requestNonce: nonce,
-        clientProofKeyThumbprint: input.clientProofKeyThumbprint,
+        clientProofKeyThumbprint,
         environmentPublicKeys: [link.environmentPublicKey],
         relayIssuer,
       }).pipe(Effect.provideService(Signature.Signature, signature));
@@ -697,6 +716,10 @@ const make = Effect.gen(function* () {
           operation: "connect",
         });
       }
+      yield* dpopProofs.spend(clientProof).pipe(
+        // The machine minted a credential that nobody receives, whether this failed or was cut off.
+        Effect.onError(() => Effect.annotateCurrentSpan({ "relay.connect.unspent_mint": true })),
+      );
       return {
         environmentId: link.environmentId,
         endpoint,

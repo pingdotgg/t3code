@@ -1,9 +1,6 @@
-import {
-  EnvironmentId,
-  ProjectId,
-  type RepositoryIdentity,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -174,6 +171,23 @@ describe("projectChangeRequestUrl", () => {
     };
     expect(projectChangeRequestUrl(azure, "web", 42)).toBe(
       "https://dev.azure.com/org/project/_git/web/pullrequest/42",
+    );
+  });
+
+  it("keeps a Bitbucket Data Center's port and path for a parsed link in an SSH checkout", () => {
+    const bitbucket: RepositoryIdentity = {
+      canonicalKey: "git.acme.test/web/shop",
+      provider: SourceControlProviderKind.make("bitbucket-data-center"),
+      displayName: "WEB/shop",
+      webUrl: "https://git.acme.test:8443/bitbucket/projects/WEB/repos/shop",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "ssh://git@ssh.acme.test:7999/web/shop.git",
+      },
+    };
+    expect(projectChangeRequestUrl(bitbucket, "web/shop", 7)).toBe(
+      "https://git.acme.test:8443/bitbucket/projects/WEB/repos/shop/pull-requests/7",
     );
   });
 });
