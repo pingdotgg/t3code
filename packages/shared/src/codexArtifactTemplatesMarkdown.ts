@@ -7,6 +7,18 @@ import { visitMarkdownLines } from "./markdownLinks.ts";
 const TEMPLATE_LINE =
   /^((?:[ \t]|>|[-*+][ \t]|\d{1,9}[.)][ \t])*)(::artifact-template\{.*\})[ \t\r]*$/;
 const ANY_TEMPLATE_LINE = new RegExp(TEMPLATE_LINE, "m");
+const HTML_LINE =
+  /^(?:[ \t]|>|[-*+][ \t]|\d{1,9}[.)][ \t])*(<(?:\/?[a-z][a-z0-9-]*(?=[\s/>]|$)|[!?]).*)/i;
+
+/** What ends the raw HTML block `html` opens; `null` is a blank line. */
+function htmlBlockEnd(html: string): RegExp | null {
+  if (/^<(?:pre|script|style|textarea)(?:[\s>]|$)/i.test(html)) {
+    return /<\/(?:pre|script|style|textarea)>/i;
+  }
+  if (html.startsWith("<?")) return /\?>/;
+  if (html.startsWith("<![CDATA[")) return /\]\]>/;
+  return html.startsWith("<!") ? />/ : null;
+}
 
 // Entities, not backslashes: `\(` and `\[` open math in the native renderers.
 const plainText = (text: string) =>
@@ -23,9 +35,21 @@ export function markdownWithCodexArtifactTemplateNames(markdown: string, resolve
   }
   let result = "";
   let copied = 0;
+  let html: { readonly end: RegExp | null } | null = null;
+  let lineEnd = 0;
   visitMarkdownLines(
     markdown,
     (line, start, code) => {
+      // Blank lines are not visited. One ends most HTML blocks, so none may be added inside.
+      if (html?.end === null && start > lineEnd + 1) html = null;
+      lineEnd = start + line.length;
+      const opener = code || html?.end ? undefined : HTML_LINE.exec(line)?.[1];
+      if (opener) html = { end: htmlBlockEnd(opener) };
+      if (html) {
+        // An outer block may still be open after a closing tag; only a blank line surely ends it.
+        if (html.end?.test(line)) html = { end: null };
+        return;
+      }
       const match = code ? null : TEMPLATE_LINE.exec(line);
       if (!match) return;
       const [segment] = splitCodexArtifactTemplateMarkdown(match[2]!);

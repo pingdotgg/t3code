@@ -188,6 +188,13 @@ describe("directive copy adapter", () => {
 });
 
 describe("markdownWithCodexArtifactTemplateNames", () => {
+  it.each([
+    `<div hidden>\n${ARTIFACT_TEMPLATE}\nInternal notes\n</div>`,
+    `<pre>\n\n${ARTIFACT_TEMPLATE}\n</pre>`,
+  ])("leaves a raw HTML block whole: %s", (markdown) => {
+    expect(markdownWithCodexArtifactTemplateNames(markdown, mSource)).toBe(markdown);
+  });
+
   it("names saved templates in place, but not in code or before the directive is complete", () => {
     const fence = `\`\`\`\n${ARTIFACT_TEMPLATE}\n\`\`\``;
     const unfinished = ARTIFACT_TEMPLATE.slice(0, -1);
