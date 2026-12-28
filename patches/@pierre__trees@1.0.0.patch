@@ -60,6 +60,33 @@ index b986a3c8568d68901f134d391d532fdb2a7b209e..f91b7438bf5291e0471907416a271f0a
  		const firstIsLarger = firstHalfMessage.length >= secondHalfMessage.length;
  		const firstCanBeSimple = priority === "equal" && !firstIsLarger;
  		const secondCanBeSimple = priority === "equal" && firstIsLarger;
+diff --git a/dist/model/pathHelpers.js b/dist/model/pathHelpers.js
+index b1dc7414799e176878b59414aa440b57c66cf0cf..08ce7d4a6ae367412e5e6fc8aed4c02cffd0e173 100644
+--- a/dist/model/pathHelpers.js
++++ b/dist/model/pathHelpers.js
+@@ -20,7 +20,8 @@ function getSiblingComparisonKey(path, parentPath) {
+ function isCanonicalDirectoryPath(path) {
+ 	return path.endsWith("/");
+ }
+-const toLowerCaseSearchPath = (path) => path.toLowerCase();
++// macOS saves many names decomposed (NFD), while keyboards type them composed.
++const toLowerCaseSearchPath = (path) => path.toLowerCase().normalize("NFC");
+ //#endregion
+ export { arePathSetsEqual, getAncestorDirectoryPaths, getImmediateParentPath, getSiblingComparisonKey, isCanonicalDirectoryPath, toLowerCaseSearchPath };
+ 
+diff --git a/dist/model/searchHelpers.js b/dist/model/searchHelpers.js
+index 9ef6fbb3fe0aed452f930ee852a98ff3848ea118..fa18ecd96daa48072b8d67dd5e7144d70c940a7a 100644
+--- a/dist/model/searchHelpers.js
++++ b/dist/model/searchHelpers.js
+@@ -2,7 +2,7 @@
+ const normalizeSearchQuery = (value) => {
+ 	const trimmedValue = value.trim();
+ 	if (trimmedValue.length === 0) return "";
+-	return (trimmedValue.includes("\\") ? trimmedValue.replaceAll("\\", "/") : trimmedValue).toLowerCase();
++	return (trimmedValue.includes("\\") ? trimmedValue.replaceAll("\\", "/") : trimmedValue).toLowerCase().normalize("NFC");
+ };
+ //#endregion
+ export { normalizeSearchQuery };
 diff --git a/dist/path-store/src/canonical.js b/dist/path-store/src/canonical.js
 index 1299bb259f0884e1d879ed2b479b1829f956e005..6251b9895d1fca5fad99176479c60e2198d78f8d 100644
 --- a/dist/path-store/src/canonical.js

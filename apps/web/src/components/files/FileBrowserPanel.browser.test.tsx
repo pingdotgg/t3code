@@ -250,7 +250,11 @@ describe("FileBrowserPanel", () => {
   });
 
   it("search keeps typed spaces and casing while filtering", async () => {
-    using _listing = withDirectoryListing([...entries, { path: "my notes.md", kind: "file" }]);
+    using _listing = withDirectoryListing([
+      ...entries,
+      { path: "my notes.md", kind: "file" },
+      { path: "보고서.md".normalize("NFD"), kind: "file" },
+    ]);
     await using _screen = await render(
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
@@ -269,6 +273,13 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() => {
       expect(findTreeRow("my notes.md")).not.toBeNull();
       expect(findTreeRow("README.md")).toBeNull();
+    });
+
+    // A Mac can save a name decomposed, while keyboards type it composed.
+    await userEvent.fill(search, "보고서");
+    await vi.waitFor(() => {
+      expect(findTreeRow("보고서.md".normalize("NFD"))).not.toBeNull();
+      expect(findTreeRow("my notes.md")).toBeNull();
     });
   });
 

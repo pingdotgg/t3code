@@ -47,6 +47,15 @@ describe("chat file links an agent shortened", () => {
     );
   });
 
+  it("opens a file whose name is saved in the other Unicode form", () => {
+    const saved = "docs/문서/보고서.md".normalize("NFD");
+    const files = [{ path: saved, kind: "file" as const }];
+    for (const link of ["보고서.md", "문서/보고서.md"]) {
+      expect(pickWorkspaceLinkMatch(link, cwd, files)).toBe(saved);
+      expect(pickWorkspaceLinkMatch(link.normalize("NFD"), cwd, files)).toBe(saved);
+    }
+  });
+
   it("opens nothing when the suffix names several files or splits a segment", () => {
     expect(pickWorkspaceLinkMatch("src/index.ts", cwd, entries)).toBeNull();
     expect(pickWorkspaceLinkMatch("ud/http.ts", cwd, entries)).toBeNull();

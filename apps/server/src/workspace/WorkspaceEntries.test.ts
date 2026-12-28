@@ -268,21 +268,23 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
   });
 
   describe("search", () => {
-    it.effect("finds and lists macOS names saved in either Unicode form", () =>
+    it.effect("finds macOS names in any Unicode form and returns them as saved", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-korean-names-" });
         yield* writeTextFile(cwd, "nfc/보고서.md");
         yield* writeTextFile(cwd, "nfd/보고서.md".normalize("NFD"));
         yield* writeTextFile(cwd, "nfc/보_고_서.md");
-        const expected = ["nfc/보고서.md", "nfd/보고서.md"];
+        const mixed = `${"대한민국".normalize("NFD")}-한글문서.md`;
+        yield* writeTextFile(cwd, mixed);
+        const expected = ["nfc/보고서.md", "nfd/보고서.md".normalize("NFD")];
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
 
         for (const query of ["보고서.md", "보고서.md".normalize("NFD")]) {
           const result = yield* workspaceEntries.search({ cwd, query, limit: 2, kind: "file" });
           expect(result.entries.map((entry) => entry.path).toSorted()).toEqual(expected);
         }
-        const listed = yield* workspaceEntries.list({ cwd });
-        expect(listed.entries.map((entry) => entry.path)).toEqual(expect.arrayContaining(expected));
+        const pasted = yield* workspaceEntries.search({ cwd, query: mixed, limit: 2 });
+        expect(pasted.entries.map((entry) => entry.path)).toEqual([mixed]);
       }).pipe(
         Effect.provide(
           Layer.effect(WorkspaceEntries.WorkspaceEntries, WorkspaceEntries.make).pipe(

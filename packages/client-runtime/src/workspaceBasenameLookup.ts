@@ -21,6 +21,10 @@ interface WorkspaceSearch {
   readonly entries: ReadonlyArray<WorkspaceEntryCandidate>;
 }
 
+// macOS can save a name decomposed (NFD) that an agent writes composed (NFC), or the reverse.
+const composed = (path: string) => path.normalize("NFC");
+const foldName = (name: string) => composed(name.toLowerCase());
+
 function basenameOfPath(path: string): string {
   const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
@@ -46,10 +50,8 @@ export function pickWorkspaceBasenameMatch(
   const files = entries.filter((entry) => entry.kind === "file");
   const exact = files.find((entry) => basenameOfPath(entry.path) === target);
   if (exact) return exact.path;
-  const folded = target.toLowerCase();
-  const foldedMatches = files.filter(
-    (entry) => basenameOfPath(entry.path).toLowerCase() === folded,
-  );
+  const folded = foldName(target);
+  const foldedMatches = files.filter((entry) => foldName(basenameOfPath(entry.path)) === folded);
   return foldedMatches.length === 1 ? (foldedMatches[0]?.path ?? null) : null;
 }
 
@@ -100,6 +102,21 @@ function workspaceQualifiedPathMatches(
   cwd: string,
   entries: ReadonlyArray<WorkspaceEntryCandidate>,
 ): ReadonlyArray<string> {
+  const matches = literalQualifiedPathMatches(relativePath, cwd, entries);
+  if (matches.length > 0) return matches;
+  const savedPaths = new Map(entries.map((entry) => [composed(entry.path), entry.path]));
+  return literalQualifiedPathMatches(
+    composed(relativePath),
+    composed(cwd),
+    entries.map((entry) => ({ ...entry, path: composed(entry.path) })),
+  ).map((path) => savedPaths.get(path) ?? path);
+}
+
+function literalQualifiedPathMatches(
+  relativePath: string,
+  cwd: string,
+  entries: ReadonlyArray<WorkspaceEntryCandidate>,
+): ReadonlyArray<string> {
   const stripped = stripRepeatedWorkspacePrefix(relativePath, cwd);
   const strippedMatch =
     stripped === null ? null : pickStrippedWorkspaceMatch(stripped, cwd, entries);
@@ -145,9 +162,9 @@ export function pickProjectLinkMatch(
 ): string | null {
   const target = relativePath.trim();
   const isBasename = needsWorkspaceBasenameLookup(target);
-  const folded = target.toLowerCase();
+  const folded = foldName(target);
   const isFoldedMatch = (entry: WorkspaceEntryCandidate) =>
-    entry.kind === "file" && basenameOfPath(entry.path).toLowerCase() === folded;
+    entry.kind === "file" && foldName(basenameOfPath(entry.path)) === folded;
   const matches = new Map<string, string>();
   let rootHits = 0;
   const addMatch = (path: string) => {

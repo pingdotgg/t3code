@@ -305,6 +305,7 @@ patchedDependencies:
   # numbers in a thread pop-out.
   "@pierre/diffs@1.7.0-beta.4": patches/@pierre__diffs@1.7.0-beta.4.patch
   # Names whose middle-truncation split falls inside right-to-left text stay in one piece: split, their halves swapped places.
+  # Search also matches names saved in the other Unicode form, as macOS often does.
   "@pierre/trees@1.0.0": patches/@pierre__trees@1.0.0.patch
   "@react-native-menu/menu@2.0.0": patches/@react-native-menu__menu@2.0.0.patch
   "@react-navigation/native-stack@7.21.0": patches/@react-navigation%2Fnative-stack@7.21.0.patch
