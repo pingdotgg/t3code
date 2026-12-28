@@ -2,13 +2,27 @@ import type { Heading, Link, Paragraph, Root, RootContent, TableCell, Text } fro
 import type { Processor, Transformer } from "unified";
 import { SCRIPT_PUNCTUATION, scriptPunctuationAfterAscii } from "./markdownLinks.ts";
 
+const ASCII_RUN = /[!-~]+/g;
+
 // A URL whose `)`, maybe closing emphasis too, has non-ASCII right after it, as in Korean
 // `(http://a.dev/)을`. Narrow, so prose like `f(x)를` doesn't cost a streaming reply a full reparse.
-const PAREN_THEN_UNICODE = /(?:https?:\/\/|www\.)[!-~]*\)[*_~]*(?=[^\x00-\x7f])/i;
+// Each run is scanned once: one regex from every URL prefix is quadratic on minified JSON.
+function hasUrlParenThenUnicode(text: string): boolean {
+  for (const { 0: run, index } of text.matchAll(ASCII_RUN)) {
+    if (
+      text.charCodeAt(index + run.length) > 0x7f &&
+      /\)[*_~]*$/.test(run) &&
+      /https?:\/\/|www\./i.test(run)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** Whether a bare URL in this text may need to end before GFM ends it. */
 export const mayEndAutolinksEarly = (text: string): boolean =>
-  SCRIPT_PUNCTUATION.test(text) || PAREN_THEN_UNICODE.test(text);
+  SCRIPT_PUNCTUATION.test(text) || hasUrlParenThenUnicode(text);
 
 /** Where a `)` that closes nothing in an ASCII URL runs into Unicode text, or -1. */
 function textAfterUnmatchedParen(url: string): number {
