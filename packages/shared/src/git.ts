@@ -152,7 +152,7 @@ export function flattenTemporaryWorktreeBranchName(refName: string): string {
 }
 
 export function isTemporaryWorktreeBranch(refName: string): boolean {
-  return TEMP_WORKTREE_BRANCH_PATTERN.test(refName.trim().toLowerCase());
+  return TEMP_WORKTREE_BRANCH_PATTERN.test(trimAsciiWhitespace(refName).toLowerCase());
 }
 
 const stripGitSuffix = (path: string) => path.replace(/\.git$/i, "");
