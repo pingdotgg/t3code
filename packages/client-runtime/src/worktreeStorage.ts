@@ -5,7 +5,11 @@ import type {
   VcsListWorktreesInput,
   VcsListWorktreesResult,
 } from "@t3tools/contracts/git";
-import { APP_STORAGE_PATH, type HostStorageAnalysis } from "@t3tools/contracts/resourceTelemetry";
+import {
+  APP_STORAGE_PATH,
+  type HostStorageAnalysis,
+  type HostStorageReport,
+} from "@t3tools/contracts/resourceTelemetry";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, type M } from "gt-i18n";
@@ -292,6 +296,28 @@ export function createWorktreeScan(
     return failures;
   };
   return {
+    restore(report: HostStorageReport | null, running: boolean) {
+      if (state.cleaning !== null) return;
+      cancel();
+      const items = report?.worktrees.map(({ project, mount, input, entry, bytes }) => ({
+        project,
+        mount,
+        input,
+        entry,
+        bytes,
+        path: entry.path,
+        workspaceRoot: input.cwd ?? entry.path,
+      }));
+      const privateCheckouts = new Set(
+        report?.worktrees.filter((item) => item.privateCheckout).map((item) => item.entry.path),
+      );
+      update({
+        loading: running,
+        appData: report?.appData ?? null,
+        incomplete: report?.incomplete ?? false,
+        worktrees: items ? exclusiveSizes(items, privateCheckouts) : null,
+      });
+    },
     start,
     measure,
     clean,

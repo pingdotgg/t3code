@@ -5,11 +5,14 @@ import type { HostStorageAnalysis } from "@t3tools/contracts/resourceTelemetry";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 import * as Config from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -18,6 +21,7 @@ import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as HostResources from "./HostResources.ts";
 import * as HostStorage from "./HostStorage.ts";
+import { makeStorageAnalysis } from "./storageAnalysis.ts";
 import { createStorageEngine } from "./storageEngine.ts";
 import * as StorageFiles from "./storageFiles.ts";
 
@@ -57,6 +61,58 @@ function editableItem(analysis: HostStorageAnalysis, name: string) {
 }
 
 describe("host storage", () => {
+  it.live("keeps one host scan across disconnects and restores only completed reports", () =>
+    Effect.gen(function* () {
+      const { root, path, at, volume, fs } = yield* fixture;
+      const { mount } = volume;
+      yield* fs.writeFileString(at("keep"), "contents");
+      const folder = yield* scan(volume);
+      const make = makeStorageAnalysis().pipe(
+        Effect.provide(Config.layerTest(root, path.join(root, "state"))),
+      );
+      const host = yield* make;
+      const current = (manager: typeof host) =>
+        manager.watchAnalysis(mount).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+      expect(yield* current(host)).toEqual({ startedAt: null, report: null, error: null });
+      const gate = yield* Deferred.make<void>();
+      const scanResult = {
+        folder,
+        builds: null,
+        dev: null,
+        profiles: [],
+        disk: false,
+        appData: null,
+        worktrees: [],
+        incomplete: true,
+      };
+      const startedAt = yield* Effect.scoped(
+        host.start(mount, Deferred.await(gate).pipe(Effect.as(scanResult))),
+      );
+      expect((yield* current(host)).startedAt).toBe(startedAt);
+      expect(yield* host.start(mount, Effect.die("must not run twice"))).toBe(startedAt);
+      yield* Deferred.succeed(gate, undefined);
+      const done = yield* host.watchAnalysis(mount).pipe(
+        Stream.filter((value) => value.startedAt === null),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      if (!done.report) assert.fail(done.error ?? "No completed report");
+      expect(done.report.folder).toEqual(folder);
+      const restarted = yield* make;
+      expect(yield* current(restarted)).toEqual(done);
+      const next = yield* restarted.start(mount, Effect.never);
+      yield* restarted.cancelAnalysis(mount, next + 1);
+      expect((yield* current(restarted)).startedAt).toBe(next);
+      yield* restarted.cancelAnalysis(mount, next);
+      expect(yield* current(restarted)).toEqual(done);
+      yield* restarted.clearAnalysis(mount, done.report.completedAt + 1);
+      expect(yield* current(restarted)).toEqual(done);
+      yield* restarted.clearAnalysis(mount, done.report.completedAt);
+      expect((yield* current(yield* make)).report).toBeNull();
+      expect(yield* fs.readFileString(at("keep"))).toBe("contents");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.live("discards an in-flight listing when manage renames a file", () =>
     Effect.gen(function* () {
       const { at, volume, fs, root, path } = yield* fixture;

@@ -491,6 +491,9 @@ import {
   HostCleanBuildArtifactsInput,
   HostCleanBuildArtifactsResult,
   HostStorageAnalysis,
+  HostStorageAnalysisState,
+  HostStorageMount,
+  HostStorageStartInput,
   HostStorageAnalyzeInput,
   HostStorageManageInput,
   HostStorageError,
@@ -770,6 +773,10 @@ export const WS_METHODS = {
   serverCleanBuildArtifacts: "server.cleanBuildArtifacts",
   doctorRun: "doctor.run",
   doctorApplyFix: "doctor.applyFix",
+  serverWatchStorageAnalysis: "server.watchStorageAnalysis",
+  serverStartStorageAnalysis: "server.startStorageAnalysis",
+  serverCancelStorageAnalysis: "server.cancelStorageAnalysis",
+  serverClearStorageAnalysis: "server.clearStorageAnalysis",
   serverAnalyzeStorage: "server.analyzeStorage",
   portsList: "ports.list",
   portsKill: "ports.kill",
@@ -1509,6 +1516,29 @@ const WsDoctorApplyFixRpc = Rpc.make(WS_METHODS.doctorApplyFix, {
   payload: DoctorApplyFixInput,
   success: Schema.Void,
   error: Schema.Union([DoctorFixError, EnvironmentAuthorizationError]),
+});
+
+const WsServerWatchStorageAnalysisRpc = Rpc.make(WS_METHODS.serverWatchStorageAnalysis, {
+  payload: HostStorageMount,
+  success: HostStorageAnalysisState,
+  stream: true,
+  error: Schema.Union([HostStorageError, EnvironmentAuthorizationError]),
+});
+
+const WsServerStartStorageAnalysisRpc = Rpc.make(WS_METHODS.serverStartStorageAnalysis, {
+  payload: HostStorageStartInput,
+  success: Schema.Number,
+  error: Schema.Union([HostStorageError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCancelStorageAnalysisRpc = Rpc.make(WS_METHODS.serverCancelStorageAnalysis, {
+  payload: Schema.Struct({ ...HostStorageMount.fields, startedAt: Schema.Number }),
+  error: Schema.Union([HostStorageError, EnvironmentAuthorizationError]),
+});
+
+const WsServerClearStorageAnalysisRpc = Rpc.make(WS_METHODS.serverClearStorageAnalysis, {
+  payload: Schema.Struct({ ...HostStorageMount.fields, completedAt: Schema.Number }),
+  error: Schema.Union([HostStorageError, EnvironmentAuthorizationError]),
 });
 
 const WsServerAnalyzeStorageRpc = Rpc.make(WS_METHODS.serverAnalyzeStorage, {
@@ -3289,6 +3319,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerCleanBuildArtifactsRpc,
   WsDoctorRunRpc,
   WsDoctorApplyFixRpc,
+  WsServerWatchStorageAnalysisRpc,
+  WsServerStartStorageAnalysisRpc,
+  WsServerCancelStorageAnalysisRpc,
+  WsServerClearStorageAnalysisRpc,
   WsServerAnalyzeStorageRpc,
   WsPortsListRpc,
   WsPortsKillRpc,

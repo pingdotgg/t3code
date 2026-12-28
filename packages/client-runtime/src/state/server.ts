@@ -1777,6 +1777,23 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:doctor:apply-fix",
       tag: WS_METHODS.doctorApplyFix,
     }),
+    storageAnalysis: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:watch-storage-analysis",
+      tag: WS_METHODS.serverWatchStorageAnalysis,
+      idleTtlMs: 0,
+    }),
+    startStorageAnalysis: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:start-storage-analysis",
+      tag: WS_METHODS.serverStartStorageAnalysis,
+    }),
+    cancelStorageAnalysis: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:cancel-storage-analysis",
+      tag: WS_METHODS.serverCancelStorageAnalysis,
+    }),
+    clearStorageAnalysis: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:clear-storage-analysis",
+      tag: WS_METHODS.serverClearStorageAnalysis,
+    }),
     analyzeStorage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:analyze-storage",
       tag: WS_METHODS.serverAnalyzeStorage,

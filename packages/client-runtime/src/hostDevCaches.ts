@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   HostDevCacheEntry,
   HostDevCacheCategory,
+  HostStorageReport,
   HostScanDevCachesResult,
 } from "@t3tools/contracts/resourceTelemetry";
 import { formatBytes } from "@t3tools/shared/formatBytes";
@@ -230,6 +231,17 @@ export function createDevCacheCleaner(
         listeners.delete(listener);
         if (!listeners.size) cancel();
       };
+    },
+    restore(report: HostStorageReport | null, running: boolean) {
+      if (state.cleaning) return;
+      cancel();
+      update({
+        scanning: running,
+        result: report?.dev ?? null,
+        selected: new Set(),
+        error: null,
+        feedback: null,
+      });
     },
     getSnapshot: () => state,
     cancel,

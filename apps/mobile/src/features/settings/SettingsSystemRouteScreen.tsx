@@ -1,5 +1,6 @@
 import { Chip } from "../../components/ui/Chip";
 // Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
+import { executeAtomQuery, atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
@@ -35,6 +36,7 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useAppForeground } from "../../lib/appState";
 import { useProject, useQuietThreadShell } from "../../state/entities";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -267,7 +269,7 @@ function HostResources({
     !canRead
       ? null
       : storage
-        ? serverEnvironment.hostResources({ environmentId, input: { includeStorage: true } })
+        ? serverEnvironment.hostResources({ environmentId, input: {} })
         : focused && foreground && !paused
           ? detailed
             ? serverEnvironment.liveSystemMonitor({
@@ -325,6 +327,7 @@ function HostResources({
   return (
     <>
       <Storage
+        key={environmentId}
         environmentId={environmentId}
         summary={summarizeHostResources(snapshot).storage}
         refresh={resources.refresh}
@@ -470,9 +473,52 @@ function Storage({
   readonly refresh: () => void;
 }) {
   const gt = useGT();
-  const canAnalyze = useAtomValue(serverEnvironment.analyzeStorage.permissionAtom(environmentId));
+  const canAnalyze = useAtomValue(
+    serverEnvironment.startStorageAnalysis.permissionAtom(environmentId),
+  );
   const [mount, setMount] = useState<string | null>(null);
-  const disks = summary?.disks ?? [];
+  const m = useMessages();
+  const mac =
+    useEnvironments().presentationById.get(environmentId)?.serverConfig?.environment.platform.os ===
+    "darwin";
+  const [checked, setChecked] = useState<HostResourcesSnapshot | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [issue, setIssue] = useState<string | null>(null);
+  const checkAccess = async () => {
+    setChecking(true);
+    setIssue(null);
+    const response = await executeAtomQuery(
+      appAtomRegistry,
+      serverEnvironment.hostResources({ environmentId, input: { includeStorage: true } }),
+      { refresh: true, reportFailure: false },
+    );
+    setChecking(false);
+    if (response._tag === "Success") setChecked(response.value);
+    else setIssue(atomCommandFailureMessage(response, m));
+  };
+  const disks = (checked ? summarizeHostResources(checked).storage : summary)?.disks ?? [];
+  const access = mac && canAnalyze && (
+    <View className="gap-1">
+      <Button
+        size="compact"
+        tone="text"
+        label={checked ? gt`Recheck disk access` : gt`Check disk access`}
+        loading={checking}
+        onPress={() => void checkAccess()}
+      />
+      {issue ? (
+        <Text className="px-4 text-danger-foreground" textRole="footnote">
+          {issue}
+        </Text>
+      ) : checked ? (
+        <Text className="px-4 text-foreground-muted" textRole="footnote">
+          {checked.macFullDiskAccess === false
+            ? gt`On the host Mac, enable Full Disk Access for the app running the server in System Settings → Privacy & Security → Full Disk Access.`
+            : gt`Disk list refreshed.`}
+        </Text>
+      ) : null}
+    </View>
+  );
   const volume = disks.find((d) => d.mount === mount) ?? disks[0];
   if (canAnalyze && volume)
     return (
@@ -489,17 +535,19 @@ function Storage({
             ))}
           </View>
         )}
-        <Meter
-          label={volume.displayName}
-          percent={volume.usedPercent}
-          detail={gt`${{ used: formatBytes(volume.usedBytes) }} of ${{ total: formatBytes(volume.totalBytes) }} used`}
-        />
         <StorageAnalysis
           key={JSON.stringify([environmentId, volume.mount])}
           environmentId={environmentId}
           disks={disks}
           mount={volume.mount}
-        />
+        >
+          <Meter
+            label={disks.length === 1 ? volume.displayName : gt`Disk used`}
+            percent={volume.usedPercent}
+            detail={gt`${{ free: formatBytes(volume.freeBytes) }} free of ${{ total: formatBytes(volume.totalBytes) }}`}
+          />
+          {access}
+        </StorageAnalysis>
       </>
     );
   return (
@@ -514,6 +562,7 @@ function Storage({
           onPress={refresh}
         />
       </View>
+      {access}
       {disks.length === 0 ? (
         <Text className="text-foreground-muted">{gt`No volumes reported by this host.`}</Text>
       ) : null}

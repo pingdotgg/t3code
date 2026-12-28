@@ -1,5 +1,6 @@
 import { ButtonChip } from "../../ui/MenuChips.tsx";
 // Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
+import { executeAtomQuery, atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import {
   summarizeHostResources,
@@ -241,7 +242,7 @@ function HostResources({
       DEFAULT_SYSTEM_MONITOR_REFRESH_SECONDS,
   );
   const atom = storage
-    ? serverEnvironment.hostResources({ environmentId, input: { includeStorage: true } })
+    ? serverEnvironment.hostResources({ environmentId, input: {} })
     : detailed
       ? serverEnvironment.liveSystemMonitor({
           environmentId,
@@ -298,6 +299,7 @@ function HostResources({
   return (
     <View layout={{ gap: 16 }}>
       <Storage
+        key={environmentId}
         environmentId={environmentId}
         summary={summarizeHostResources(snapshot).storage}
         refresh={refresh}
@@ -453,9 +455,54 @@ function Storage({
 }) {
   const m = useMessages();
   const theme = useTheme();
-  const canAnalyze = useAtomValue(serverEnvironment.analyzeStorage.permissionAtom(environmentId));
+  const canAnalyze = useAtomValue(
+    serverEnvironment.startStorageAnalysis.permissionAtom(environmentId),
+  );
   const [mount, setMount] = useState<string | null>(null);
-  const disks = summary?.disks ?? [];
+  const mac = useAtomValue(
+    environmentPresentations.presentationsAtom,
+    (hosts) => hosts.get(environmentId)?.serverConfig?.environment.platform.os === "darwin",
+  );
+  const [checked, setChecked] = useState<HostResourcesSnapshot | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [issue, setIssue] = useState<string | null>(null);
+  const checkAccess = async () => {
+    setChecking(true);
+    setIssue(null);
+    const response = await executeAtomQuery(
+      appAtomRegistry,
+      serverEnvironment.hostResources({ environmentId, input: { includeStorage: true } }),
+      { refresh: true, reportFailure: false },
+    );
+    setChecking(false);
+    if (response._tag === "Success") setChecked(response.value);
+    else setIssue(atomCommandFailureMessage(response, m));
+  };
+  const disks = (checked ? summarizeHostResources(checked).storage : summary)?.disks ?? [];
+  const access = mac && canAnalyze && (
+    <View layout={{ gap: 4 }}>
+      <Button
+        compact
+        tone="text"
+        label={checked ? m(msg("Recheck disk access")) : m(msg("Check disk access"))}
+        disabled={checking}
+        onPress={() => void checkAccess()}
+      />
+      {issue ? (
+        <Note>{issue}</Note>
+      ) : checked ? (
+        <Note>
+          {checked.macFullDiskAccess === false
+            ? m(
+                msg(
+                  "On the host Mac, enable Full Disk Access for the app running the server in System Settings → Privacy & Security → Full Disk Access.",
+                ),
+              )
+            : m(msg("Disk list refreshed."))}
+        </Note>
+      ) : null}
+    </View>
+  );
   const volume = disks.find((d) => d.mount === mount) ?? disks[0];
   if (canAnalyze && volume)
     return (
@@ -476,19 +523,21 @@ function Storage({
             ))}
           </View>
         )}
-        <Meter
-          label={volume.displayName}
-          percent={volume.usedPercent}
-          detail={m(
-            msg`${{ used: formatBytes(volume.usedBytes) }} of ${{ total: formatBytes(volume.totalBytes) }} used`,
-          )}
-        />
         <StorageAnalysis
           key={JSON.stringify([environmentId, volume.mount])}
           environmentId={environmentId}
           disks={disks}
           mount={volume.mount}
-        />
+        >
+          <Meter
+            label={disks.length === 1 ? volume.displayName : m(msg("Disk used"))}
+            percent={volume.usedPercent}
+            detail={m(
+              msg`${{ free: formatBytes(volume.freeBytes) }} free of ${{ total: formatBytes(volume.totalBytes) }}`,
+            )}
+          />
+          {access}
+        </StorageAnalysis>
       </>
     );
   return (
@@ -512,6 +561,7 @@ function Storage({
           onPress={refresh}
         />
       </View>
+      {access}
       {disks.length === 0 ? <Note>{m(msg("No volumes reported by this host."))}</Note> : null}
       {!canAnalyze ? <Note>{m(msg("This connection cannot read files."))}</Note> : null}
       {disks.map((disk) => (

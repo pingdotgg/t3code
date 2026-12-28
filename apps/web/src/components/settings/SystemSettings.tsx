@@ -151,7 +151,7 @@ function SystemSettingsBody({
           />
         </SettingsSection>
       ) : storage ? (
-        <SettingsSection {...setting("system-storage")}>
+        <SettingsSection {...setting("system-storage")} hideTitle>
           {query.error ? (
             <p role="alert" className="wrap-anywhere px-4 py-3 text-sm text-destructive-foreground">
               {query.error}

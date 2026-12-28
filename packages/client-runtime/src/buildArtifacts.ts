@@ -6,6 +6,7 @@ import type {
   HostBuildArtifactEntry,
   HostCleanBuildArtifactsInput,
   HostCleanBuildArtifactsResult,
+  HostStorageReport,
   HostScanBuildArtifactsResult,
 } from "@t3tools/contracts/resourceTelemetry";
 import { formatBytes } from "@t3tools/shared/formatBytes";
@@ -156,6 +157,19 @@ export function createArtifactCleaner(
         listeners.delete(listener);
         if (!listeners.size) cancel();
       };
+    },
+    restore(report: HostStorageReport | null, running: boolean) {
+      if (state.cleaning) return;
+      cancel();
+      update({
+        scanning: running,
+        result: report?.builds ?? null,
+        profiles: report?.profiles ?? state.profiles,
+        disk: report?.disk ?? state.disk,
+        measuredAt: report?.completedAt ?? 0,
+        selected: new Set(),
+        error: null,
+      });
     },
     getSnapshot: () => state,
     cancel,

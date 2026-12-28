@@ -1,5 +1,9 @@
 import {
+  APP_STORAGE_PATH,
   HostStorageError,
+  type HostStorageStartInput,
+  type HostStorageReport,
+  type HostStorageAnalysisState,
   type HostScanDevCachesInput,
   type HostScanDevCachesResult,
   type HostCleanDevCachesInput,
@@ -23,16 +27,25 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import type * as Stream from "effect/Stream";
 import * as Config from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as WorktreeManagement from "../vcs/WorktreeManagement.ts";
 import * as DevCaches from "./hostDevCaches.ts";
 import * as Artifacts from "./buildArtifacts.ts";
 import * as ResourceMonitorBinary from "./ResourceMonitorBinary.ts";
 import { createStorageEngine } from "./storageEngine.ts";
 import * as HostResources from "./HostResources.ts";
-import { analyzeStoragePath, planStorageChange, type Volume } from "./storageFiles.ts";
+import { makeStorageAnalysis } from "./storageAnalysis.ts";
+import {
+  analyzeStoragePath,
+  directory,
+  planStorageChange,
+  within,
+  type Volume,
+} from "./storageFiles.ts";
 
 export class HostStorage extends Context.Service<
   HostStorage,
@@ -51,6 +64,15 @@ export class HostStorage extends Context.Service<
       input: HostCleanBuildArtifactsInput,
       beforeChange?: Effect.Effect<void, HostStorageError>,
     ) => Effect.Effect<HostCleanBuildArtifactsResult, HostStorageError>;
+    readonly watchAnalysis: (mount: string) => Stream.Stream<HostStorageAnalysisState>;
+    readonly startAnalysis: (
+      input: HostStorageStartInput,
+    ) => Effect.Effect<number, HostStorageError, WorktreeManagement.WorktreeManagement>;
+    readonly cancelAnalysis: (mount: string, startedAt: number) => Effect.Effect<void>;
+    readonly clearAnalysis: (
+      mount: string,
+      completedAt: number,
+    ) => Effect.Effect<void, HostStorageError>;
     readonly analyze: (
       input: HostStorageAnalyzeInput,
     ) => Effect.Effect<HostStorageAnalysis, HostStorageError>;
@@ -177,7 +199,7 @@ const make = Effect.gen(function* () {
                 : mountBoundaries(mountInfo, mount),
           }) satisfies Volume,
       );
-    return { volumes, projectRoots };
+    return { volumes, projectRoots, shells };
   });
 
   const analyze: HostStorage["Service"]["analyze"] = Effect.fn("HostStorage.analyze")(function* (
@@ -345,7 +367,121 @@ const make = Effect.gen(function* () {
   )(function* (input, beforeChange) {
     return yield* DevCaches.cleanHostDevCaches(yield* cacheHost, input, recycle, beforeChange);
   }, edit);
+  const { start, ...analysis } = yield* makeStorageAnalysis();
+  const footprint = Effect.fn("HostStorage.footprint")(function* ({
+    volumes,
+    shells,
+  }: Effect.Success<ReturnType<typeof storage>>) {
+    const vcs = yield* WorktreeManagement.WorktreeManagement;
+    const volumeFor = (file: string) => volumes.find((volume) => within(volume.mount, file));
+    const appVolume = volumeFor(config.baseDir);
+    const appData = appVolume
+      ? yield* analyze({ mount: appVolume.mount, path: APP_STORAGE_PATH }).pipe(
+          Effect.orElseSucceed(() => null),
+        )
+      : null;
+    const worktrees: HostStorageReport["worktrees"][number][] = [];
+    const seen = new Set<string>();
+    let incomplete = !appData;
+    const repositories = shells.flatMap((project) =>
+      [project.workspaceRoot, ...(project.trackedFolders ?? []).map((folder) => folder.path)].map(
+        (cwd) => ({ project, cwd }),
+      ),
+    );
+    for (const { project, cwd } of repositories.slice(0, 500)) {
+      const volume = volumeFor(cwd);
+      if (
+        !volume ||
+        !(yield* Effect.tryPromise({
+          try: () => directory(volume, cwd),
+          catch: failed("Cannot access project folder."),
+        }).pipe(Effect.isSuccess))
+      ) {
+        incomplete = true;
+        continue;
+      }
+      const repo = { projectId: project.id, cwd };
+      const listing = yield* vcs.listWorktrees(repo).pipe(Effect.orElseSucceed(() => null));
+      if (!listing) incomplete = true;
+      const input = listing?.baseBranch ? { ...repo, baseBranch: listing.baseBranch } : repo;
+      const entries = listing?.worktrees.length
+        ? listing.worktrees
+        : [
+            {
+              path: cwd,
+              main: true,
+              head: null,
+              branch: null,
+              upstream: null,
+              dirty: null,
+              merged: null,
+              locked: false,
+              prunable: false,
+              threadCount: 0,
+              blockedReason: "project" as const,
+            },
+          ];
+      for (const entry of entries) {
+        const key =
+          platform === "win32" ? entry.path.toLowerCase().replaceAll("\\", "/") : entry.path;
+        if (seen.has(key)) continue;
+        if (worktrees.length === 500) return { worktrees, appData, incomplete: true };
+        seen.add(key);
+        const mount = volumeFor(entry.path)?.mount ?? null;
+        const measured =
+          mount && mount !== entry.path && !entry.prunable
+            ? yield* analyze({ mount, path: entry.path }).pipe(Effect.orElseSucceed(() => null))
+            : null;
+        if (!measured || measured.partial) incomplete = true;
+        worktrees.push({
+          project: project.title,
+          input,
+          entry,
+          mount,
+          bytes: measured && !measured.partial ? measured.totalBytes : null,
+          privateCheckout: measured?.parent === null,
+        });
+      }
+    }
+    return { worktrees, appData, incomplete: incomplete || repositories.length > 500 };
+  });
+
+  const collect = Effect.fn("HostStorage.collectAnalysis")(function* ({
+    mount,
+    profiles,
+    disk,
+  }: HostStorageStartInput) {
+    const targets = yield* storage();
+    if (!targets.volumes.some((volume) => volume.mount === mount))
+      return yield* new HostStorageError({ message: "This disk is no longer available." });
+    const { folder, builds, dev, trees } = yield* Effect.all(
+      {
+        folder: analyze({ mount }),
+        builds: profiles.length
+          ? scanBuildArtifacts({ profiles, ...(disk ? { roots: [mount] } : {}) }).pipe(
+              Effect.orElseSucceed(() => null),
+            )
+          : Effect.succeed(null),
+        dev: scanHostDevCaches({}).pipe(Effect.orElseSucceed(() => null)),
+        trees: footprint(targets),
+      },
+      { concurrency: 4 },
+    );
+    return {
+      folder,
+      builds,
+      dev,
+      profiles,
+      disk,
+      ...trees,
+      incomplete: trees.incomplete || !dev || (!!profiles.length && !builds),
+    };
+  });
   return HostStorage.of({
+    ...analysis,
+    startAnalysis: Effect.fn("HostStorage.startAnalysis")((input: HostStorageStartInput) =>
+      start(input.mount, collect(input)),
+    ),
     analyze,
     manage,
     scanBuildArtifacts,

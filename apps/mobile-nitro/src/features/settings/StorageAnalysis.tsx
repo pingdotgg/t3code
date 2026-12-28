@@ -19,6 +19,7 @@ import {
   type StorageTab,
   type StorageManager,
 } from "@t3tools/client-runtime/storageManager";
+import { Button } from "../../ui/Button.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { percentOf, type HostStorageSummary } from "@t3tools/client-runtime/host-storage";
 import {
@@ -46,7 +47,7 @@ import type {
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { openTabDetail } from "../../navigation/rootNavigation.ts";
@@ -58,6 +59,7 @@ import { vcsEnvironment } from "../../state/vcs.ts";
 import { ButtonChip } from "../../ui/MenuChips.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert, copyText, prompt } from "../../ui/uikit.ts";
@@ -65,10 +67,12 @@ import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import { TextBlock } from "./controls.tsx";
 
 export function StorageAnalysis({
+  children,
   environmentId,
   mount,
   disks,
 }: {
+  readonly children: ReactNode;
   readonly environmentId: EnvironmentId;
   readonly mount: string;
   readonly disks: HostStorageSummary["disks"];
@@ -77,17 +81,21 @@ export function StorageAnalysis({
   const theme = useTheme();
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const threads = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
-  const [tab, setTab] = useState<StorageTab>("clean");
+  const [tab, setTab] = useState<StorageTab>("explorer");
   const [manager] = useState(() =>
     createStorageManager(appAtomRegistry, environmentId, mount, serverEnvironment, vcsEnvironment),
   );
   const state = useSyncExternalStore(manager.subscribe, manager.getSnapshot);
-  const { folder, scanning, durationMs, trees } = state;
-  const { summary, measured, reclaimable } = storageTotals(state, environmentId, threads);
+  const { folder, scanning, durationMs, trees, startedAt, completedAt, loading } = state;
+  const { summary, measured, reclaimable, partial } = storageTotals(state, environmentId, threads);
   const refresh = () => void manager.analyze(projects, disks, m);
   const [limit, setLimit] = useState(50);
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
+  const canClear = useAtomValue(
+    serverEnvironment.clearStorageAnalysis.permissionAtom(environmentId),
+  );
+  const blocked = busy || state.cleaning || scanning || loading;
   const canScanArtifacts = useAtomValue(
     serverEnvironment.scanBuildArtifacts.permissionAtom(environmentId),
   );
@@ -112,7 +120,7 @@ export function StorageAnalysis({
   const manage = async (entry: HostStorageEntry, action: HostStorageManageInput["action"]) => {
     const controller = active.current;
     const revision = entry.revision;
-    if (!revision || busy || !canManage || !controller || controller.signal.aborted) return;
+    if (!revision || blocked || !canManage || !controller || controller.signal.aborted) return;
     let destination: string | undefined;
     if (action === "trash") {
       const confirmed = await confirmAlert({
@@ -160,8 +168,8 @@ export function StorageAnalysis({
       { environmentId, input },
       { reportFailure: false },
     );
-    if (controller.signal.aborted) return;
     setBusy(false);
+    if (controller.signal.aborted) return;
     if (response._tag === "Failure")
       alert(
         m(msg("Could not update item")),
@@ -171,32 +179,75 @@ export function StorageAnalysis({
       );
     open(path);
   };
+  const time = (ms: number) =>
+    new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const status = [
+    loading
+      ? m(msg("Loading results…"))
+      : scanning
+        ? state.opening && !state.running
+          ? m(msg("Measuring folders…"))
+          : startedAt !== null && state.running
+            ? m(msg`Analyzing since ${{ time: time(startedAt) }}`)
+            : m(msg("Analyzing…"))
+        : null,
+    completedAt === null ? null : m(msg`Last scan · ${{ time: time(completedAt) }}`),
+    durationMs === null
+      ? null
+      : m(msg`Scan time · ${{ seconds: (durationMs / 1000).toFixed(2) }} s`),
+    partial && completedAt !== null && !folder?.partial ? m(msg("Partial scan")) : null,
+    state.builds.result || state.dev.result || trees.worktrees
+      ? m(msg`${{ size: formatBytes(reclaimable) }} reclaimable`)
+      : null,
+    measured === null ? null : m(msg`AK Code footprint · ${{ size: formatBytes(measured) }}`),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const action = scanning
+    ? m(msg("Cancel"))
+    : completedAt === null
+      ? m(msg("Analyze storage"))
+      : m(msg("Rescan"));
+  const clear = async () => {
+    const confirmed = await confirmAlert({
+      title: m(msg("Clear saved results?")),
+      message: m(
+        msg("This removes the saved analysis from the host. Your files won’t be changed."),
+      ),
+      confirmTitle: m(msg("Clear results")),
+      destructive: true,
+    });
+    if (confirmed && manager.getSnapshot().completedAt === completedAt) await manager.clear(m);
+  };
   return (
     <View layout={{ gap: 16 }}>
       <GroupedSection problem={state.error ?? undefined}>
-        <GroupedRow
-          title={
-            scanning
-              ? m(msg("Cancel"))
-              : durationMs === null
-                ? m(msg("Analyze storage"))
-                : m(msg("Rescan"))
-          }
-          icon="arrow.clockwise"
-          disabled={busy || state.cleaning}
-          onPress={scanning ? manager.cancel : refresh}
-        />
-        {durationMs !== null && (
-          <TextBlock
-            lines={[
-              m(msg`${{ size: formatBytes(reclaimable) }} reclaimable`),
-              measured === null
-                ? null
-                : m(msg`AK Code footprint · ${{ size: formatBytes(measured) }}`),
-              m(msg`Scan time · ${{ seconds: (durationMs / 1000).toFixed(2) }} s`),
-            ]}
-          />
-        )}
+        {children}
+        <View layout={{ gap: 10, paddingLeft: 16, paddingRight: 16, paddingBottom: 14 }}>
+          {status ? (
+            <Text fontSize={14} numberOfLines={0} color={theme.secondary}>
+              {status}
+            </Text>
+          ) : null}
+          <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4 }}>
+            <Button
+              compact
+              label={action}
+              tone={scanning ? "secondary" : "primary"}
+              disabled={busy || state.cleaning || loading}
+              onPress={scanning ? manager.cancel : refresh}
+            />
+            {completedAt !== null && canClear && (
+              <Button
+                compact
+                label={m(msg("Clear results"))}
+                tone="text"
+                disabled={blocked}
+                onPress={() => void clear()}
+              />
+            )}
+          </View>
+        </View>
       </GroupedSection>
       <SegmentedControl
         compact
@@ -232,107 +283,114 @@ export function StorageAnalysis({
           <DevCacheSection environmentId={environmentId} host={host} cleaner={manager.caches} />
         </>
       )}
-      {tab === "explorer" && (
-        <>
-          <GroupedSection>
-            <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6, padding: 12 }}>
-              {storageBreadcrumbs(mount, path).map((crumb) => (
-                <ButtonChip
-                  key={crumb.path}
-                  chip={{
-                    id: crumb.path,
-                    label: crumb.name,
-                    icon: "folder",
-                    active: crumb.path === path,
-                    onPress: () => {
-                      if (!busy && folder) open(crumb.path);
+      {tab === "explorer" && !folder && !scanning && !loading && !state.error && (
+        <Text
+          fontSize={14}
+          color={theme.secondary}
+          numberOfLines={0}
+          layout={{ paddingLeft: 16, paddingRight: 16 }}
+        >
+          {m(msg("Find large folders, build artifacts and unused worktrees."))}
+        </Text>
+      )}
+      {tab === "explorer" && folder && (
+        <GroupedSection>
+          <View
+            layout={{
+              flexDirection: "row",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 6,
+              padding: 12,
+            }}
+          >
+            {storageBreadcrumbs(mount, path).map((crumb) => (
+              <ButtonChip
+                key={crumb.path}
+                chip={{
+                  id: crumb.path,
+                  label: crumb.name,
+                  icon: "folder",
+                  active: crumb.path === path,
+                  onPress: () => {
+                    if (!blocked) open(crumb.path);
+                  },
+                }}
+              />
+            ))}
+            <Pressable
+              accessibilityTitle={m(msg("Copy path"))}
+              onPress={() => copyText(path)}
+              layout={{ padding: 10 }}
+            >
+              <Icon name="doc.on.doc" size={18} color={theme.icon} />
+            </Pressable>
+            <Text fontSize={14} color={theme.secondary}>
+              {formatBytes(folder.totalBytes)}
+            </Text>
+          </View>
+          {folder.partial && (
+            <TextBlock lines={[m(msg("Partial results. Some files could not be measured."))]} />
+          )}
+          {folder.entries.length === 0 ? <TextBlock lines={[m(msg("No entries found"))]} /> : null}
+          {folder.entries.slice(0, limit).map((entry) => (
+            <View
+              key={entry.path}
+              layout={{ flexDirection: "row", alignItems: "center", paddingRight: 8 }}
+            >
+              <View layout={{ flex: 1 }}>
+                <GroupedRow
+                  icon={entry.directory ? "folder" : "doc.on.doc"}
+                  title={entry.name}
+                  detail={
+                    folder.partial && entry.bytes === 0
+                      ? m(msg("Unknown"))
+                      : formatBytes(entry.bytes)
+                  }
+                  chevron={entry.directory}
+                  disabled={blocked}
+                  onPress={() => (entry.directory ? open(entry.path) : copyText(entry.path))}
+                />
+                <View
+                  layout={{ marginLeft: 16, marginRight: 16, marginBottom: 8, height: 2 }}
+                  style={{ background: theme.subtleStrong, cornerRadius: 1 }}
+                >
+                  <View
+                    layout={{
+                      height: 2,
+                      width: `${percentOf(entry.bytes / Math.max(1, folder.totalBytes))}%`,
+                    }}
+                    style={{ background: theme.primary }}
+                  />
+                </View>
+              </View>
+              {canManage && entry.revision ? (
+                <EllipsisMenu
+                  accessibilityTitle={m(msg`Manage ${{ name: entry.name }}`)}
+                  disabled={blocked}
+                  items={[
+                    { id: "copy", title: m(msg("Copy path")), systemImage: "doc.on.doc" },
+                    { id: "rename", title: m(msg("Rename")), systemImage: "pencil" },
+                    { id: "move", title: m(msg("Move")), systemImage: "folder" },
+                    {
+                      id: "trash",
+                      title: m(msg("Move to Trash")),
+                      systemImage: "trash",
+                      destructive: true,
                     },
+                  ]}
+                  onSelect={(id) => {
+                    if (id === "copy") copyText(entry.path);
+                    if (id === "rename" || id === "move" || id === "trash") void manage(entry, id);
                   }}
                 />
-              ))}
+              ) : null}
             </View>
-            {folder ? (
-              <GroupedRow
-                title={m(msg("Copy path"))}
-                detail={formatBytes(folder.totalBytes)}
-                icon="doc.on.doc"
-                onPress={() => copyText(path)}
-              />
-            ) : (
-              <TextBlock
-                lines={[
-                  state.opening
-                    ? m(msg("Measuring folders…"))
-                    : m(msg("Analyze storage to explore files and folders on this disk.")),
-                ]}
-              />
-            )}
-            {folder?.partial && (
-              <TextBlock lines={[m(msg("Partial results. Some files could not be measured."))]} />
-            )}
-          </GroupedSection>
-          {folder ? (
-            <GroupedSection title={m(msg("Files and folders"))}>
-              {folder.entries.length === 0 ? (
-                <TextBlock lines={[m(msg("No entries found"))]} />
-              ) : null}
-              {folder.entries.slice(0, limit).map((entry) => (
-                <View
-                  key={entry.path}
-                  layout={{ flexDirection: "row", alignItems: "center", paddingRight: 8 }}
-                >
-                  <View layout={{ flex: 1 }}>
-                    <GroupedRow
-                      icon={entry.directory ? "folder" : "doc.on.doc"}
-                      title={entry.name}
-                      detail={
-                        folder.partial && entry.bytes === 0
-                          ? m(msg("Unknown"))
-                          : formatBytes(entry.bytes)
-                      }
-                      {...(!entry.directory ? { subtitle: m(msg("Copy path")) } : {})}
-                      chevron={entry.directory}
-                      disabled={busy}
-                      onPress={() => (entry.directory ? open(entry.path) : copyText(entry.path))}
-                    />
-                    <View
-                      layout={{
-                        height: 3,
-                        width: `${percentOf(entry.bytes / Math.max(1, folder.totalBytes))}%`,
-                      }}
-                      style={{ background: theme.primary }}
-                    />
-                  </View>
-                  {canManage && entry.revision ? (
-                    <EllipsisMenu
-                      accessibilityTitle={m(msg`Manage ${{ name: entry.name }}`)}
-                      disabled={busy}
-                      items={[
-                        { id: "copy", title: m(msg("Copy path")), systemImage: "doc.on.doc" },
-                        { id: "rename", title: m(msg("Rename")), systemImage: "pencil" },
-                        { id: "move", title: m(msg("Move")), systemImage: "folder" },
-                        {
-                          id: "trash",
-                          title: m(msg("Move to Trash")),
-                          systemImage: "trash",
-                          destructive: true,
-                        },
-                      ]}
-                      onSelect={(id) => {
-                        if (id === "copy") copyText(entry.path);
-                        if (id === "rename" || id === "move" || id === "trash")
-                          void manage(entry, id);
-                      }}
-                    />
-                  ) : null}
-                </View>
-              ))}
-              {folder.entries.length > limit ? (
-                <GroupedRow title={m(msg("Show more"))} onPress={() => setLimit(limit + 50)} />
-              ) : null}
-            </GroupedSection>
+          ))}
+          {folder.entries.length > limit ? (
+            <GroupedRow title={m(msg("Show more"))} onPress={() => setLimit(limit + 50)} />
           ) : null}
-        </>
+        </GroupedSection>
       )}
     </View>
   );

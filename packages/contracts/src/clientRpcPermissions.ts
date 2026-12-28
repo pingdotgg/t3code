@@ -44,6 +44,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverCleanBuildArtifacts]: AuthTerminalOperateScope,
   [WS_METHODS.doctorRun]: AuthDiagnosticsReadScope,
   [WS_METHODS.doctorApplyFix]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.serverWatchStorageAnalysis]: AuthFilesystemReadScope,
+  [WS_METHODS.serverStartStorageAnalysis]: AuthFilesystemReadScope,
+  [WS_METHODS.serverCancelStorageAnalysis]: AuthFilesystemReadScope,
+  [WS_METHODS.serverClearStorageAnalysis]: AuthSettingsWriteScope,
   [WS_METHODS.serverAnalyzeStorage]: AuthFilesystemReadScope,
   [WS_METHODS.portsKill]: AuthTerminalOperateScope,
   [WS_METHODS.serverControlSony]: AuthEnvironmentMaintainScope,
@@ -173,6 +177,14 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (
+    method === WS_METHODS.serverWatchStorageAnalysis ||
+    method === WS_METHODS.serverStartStorageAnalysis ||
+    method === WS_METHODS.serverCancelStorageAnalysis
+  )
+    return [AuthFilesystemReadScope, AuthOrchestrationReadScope];
+  if (method === WS_METHODS.serverClearStorageAnalysis)
+    return [AuthSettingsWriteScope, AuthFilesystemReadScope, AuthOrchestrationReadScope];
   if (method === WS_METHODS.sessionImportImport)
     return [AuthFilesystemReadScope, AuthOrchestrationOperateScope];
   // Moving files outside a project is a host operation, beyond workspace-scoped editing.

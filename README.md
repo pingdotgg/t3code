@@ -126,6 +126,12 @@ In **Settings → System → Performance**, enter the speaker’s private IPv4 a
 
 ![Sony home theater](./docs/screenshots/ak-dark-sony.png)
 
+### Storage analysis
+
+Open **Settings → System → Storage**, select a disk and start a scan. The connected host keeps working after you leave and saves the latest results for up to eight volumes. Return from any authorized client to explore folders or cancel a running scan. **Clear results** forgets the saved analysis without touching your files.
+
+![Storage analysis](./docs/screenshots/ak-dark-storage.png)
+
 ### Build history
 
 Follow current work above the composer. Open **Thread details → Build history** to review completed runs and expand their lanes.

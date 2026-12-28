@@ -1,5 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { HostStorageAnalysis } from "@t3tools/contracts/resourceTelemetry";
+import type {
+  HostStorageAnalysis,
+  HostStorageAnalysisState,
+} from "@t3tools/contracts/resourceTelemetry";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, type M } from "gt-i18n";
 import { createArtifactCleaner } from "./buildArtifacts.ts";
@@ -12,8 +15,8 @@ import type { createVcsEnvironmentAtoms } from "./state/vcs.ts";
 import { createWorktreeScan, storageOverview } from "./worktreeStorage.ts";
 
 export const storageTabs = [
-  { value: "clean", label: msg("Quick Clean") },
   { value: "explorer", label: msg("Disk Explorer") },
+  { value: "clean", label: msg("Quick Clean") },
   { value: "footprint", label: msg("Footprint") },
 ] as const;
 export type StorageTab = (typeof storageTabs)[number]["value"];
@@ -36,6 +39,9 @@ interface Explorer {
   opening: boolean;
   running: boolean;
   durationMs: number | null;
+  startedAt: number | null;
+  completedAt: number | null;
+  loading: boolean;
 }
 
 export function createStorageManager(
@@ -51,13 +57,18 @@ export function createStorageManager(
   const listeners = new Set<() => void>();
   let stop: (() => void)[] = [];
   let pending: AbortController | null = null;
-  let generation = 0;
+  let restoring = false;
+  let lastStatus: HostStorageAnalysisState | null = null;
+  let starting: Promise<number | null> | null = null;
   let explorer: Explorer = {
     folder: null,
     error: null,
     opening: false,
     running: false,
     durationMs: null,
+    startedAt: null,
+    completedAt: null,
+    loading: true,
   };
   const snapshot = () => {
     const trees = footprint.getSnapshot();
@@ -65,28 +76,71 @@ export function createStorageManager(
     const dev = caches.getSnapshot();
     return {
       ...explorer,
+      running: explorer.running || !!starting,
       trees,
       builds,
       dev,
       scanning:
-        explorer.running || explorer.opening || trees.loading || builds.scanning || dev.scanning,
+        !!starting ||
+        explorer.running ||
+        explorer.opening ||
+        trees.loading ||
+        builds.scanning ||
+        dev.scanning,
       cleaning: trees.cleaning !== null || builds.cleaning || dev.cleaning,
     };
   };
   let state = snapshot();
   function update(patch: Partial<Explorer> = {}) {
+    if (restoring) return;
     explorer = { ...explorer, ...patch };
     state = snapshot();
     for (const notify of listeners) notify();
   }
-  function cancel() {
-    generation++;
+  function stopOpening() {
     pending?.abort();
     pending = null;
-    if (footprint.getSnapshot().loading) footprint.cancel();
-    artifacts.cancel();
-    caches.cancel();
-    update({ opening: false, running: false });
+  }
+  async function cancel() {
+    stopOpening();
+    update({ opening: false });
+    const startedAt = explorer.running ? explorer.startedAt : starting ? await starting : null;
+    if (startedAt === null) {
+      if (footprint.getSnapshot().loading) footprint.cancel();
+      artifacts.cancel();
+      caches.cancel();
+      return;
+    }
+    const result = await runAtomCommand(
+      registry,
+      server.cancelStorageAnalysis,
+      {
+        environmentId,
+        input: { mount, startedAt },
+      },
+      { reportFailure: false },
+    );
+    if (result._tag === "Failure") update({ error: atomCommandFailureMessage(result) });
+  }
+  async function clear(m: M) {
+    const { completedAt } = explorer;
+    if (
+      completedAt === null ||
+      state.scanning ||
+      state.cleaning ||
+      !registry.get(server.clearStorageAnalysis.permissionAtom(environmentId))
+    )
+      return;
+    const result = await runAtomCommand(
+      registry,
+      server.clearStorageAnalysis,
+      {
+        environmentId,
+        input: { mount, completedAt },
+      },
+      { reportFailure: false },
+    );
+    if (result._tag === "Failure") update({ error: atomCommandFailureMessage(result, m) });
   }
   async function open(path: string | undefined, m: M) {
     if (!registry.get(server.analyzeStorage.permissionAtom(environmentId))) return;
@@ -109,47 +163,103 @@ export function createStorageManager(
     );
   }
   async function analyze(
-    projects: readonly EnvironmentProject[],
-    disks: HostStorageSummary["disks"],
+    _projects: readonly EnvironmentProject[],
+    _disks: HostStorageSummary["disks"],
     m: M,
   ) {
     if (
       state.scanning ||
       state.cleaning ||
-      !registry.get(server.analyzeStorage.permissionAtom(environmentId))
+      state.loading ||
+      !registry.get(server.startStorageAnalysis.permissionAtom(environmentId))
     )
       return;
-    const version = ++generation;
-    const start = performance.now();
-    update({ running: true, durationMs: null, folder: null });
-    await Promise.all([
-      open(undefined, m),
-      registry.get(vcs.listWorktrees.permissionAtom(environmentId))
-        ? footprint.start(projects, disks)
-        : undefined,
-      artifacts.scan(m),
-      caches.scan(m),
-    ]);
-    if (version === generation)
-      update({ running: false, durationMs: Math.round(performance.now() - start) });
+    const { profiles, disk } = state.builds;
+    const before = lastStatus;
+    starting = runAtomCommand(
+      registry,
+      server.startStorageAnalysis,
+      {
+        environmentId,
+        input: { mount, profiles, disk },
+      },
+      { reportFailure: false },
+    ).then((result) => {
+      starting = null;
+      if (result._tag === "Failure") update({ error: atomCommandFailureMessage(result, m) });
+      else if (lastStatus === before) update({ running: true, startedAt: result.value });
+      else update();
+      return result._tag === "Success" ? result.value : null;
+    });
+    update({ error: null });
+    await starting;
+  }
+  function watch() {
+    if (!registry.get(server.startStorageAnalysis.permissionAtom(environmentId))) {
+      update({ loading: false });
+      return () => {};
+    }
+    return registry.subscribe(
+      server.storageAnalysis({ environmentId, input: { mount } }),
+      (result) => {
+        if (result._tag === "Initial") return;
+        if (result._tag === "Failure") {
+          update({ loading: false, error: atomCommandFailureMessage(result) });
+          return;
+        }
+        lastStatus = result.value;
+        const { report, startedAt, error } = result.value;
+        const completedAt = report?.completedAt ?? null;
+        const changed = completedAt !== explorer.completedAt;
+        const running = startedAt !== null;
+        if (changed || running || explorer.running) {
+          stopOpening();
+          restoring = true;
+          try {
+            artifacts.restore(report, running);
+            caches.restore(report, running);
+            footprint.restore(report, running);
+          } finally {
+            restoring = false;
+          }
+        }
+        update({
+          ...(changed ? { folder: report?.folder ?? null } : {}),
+          opening: pending !== null,
+          error,
+          loading: false,
+          running,
+          startedAt,
+          completedAt,
+          durationMs: report ? Math.max(0, report.completedAt - report.startedAt) : null,
+        });
+      },
+      { immediate: true },
+    );
   }
   return {
     artifacts,
     caches,
     footprint,
     analyze,
+    clear,
     open,
     cancel,
     getSnapshot: () => state,
     subscribe(listener: () => void) {
       if (!listeners.size) {
-        stop = [artifacts.subscribe(update), caches.subscribe(update), footprint.subscribe(update)];
+        stop = [
+          artifacts.subscribe(update),
+          caches.subscribe(update),
+          footprint.subscribe(update),
+          watch(),
+        ];
       }
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
         if (!listeners.size) {
-          cancel();
+          stopOpening();
           for (const unsubscribe of stop) unsubscribe();
         }
       };

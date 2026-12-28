@@ -206,6 +206,42 @@ it.effect(
     }).pipe(Effect.scoped),
 );
 
+it.effect("protects saved disk and worktree details and separately gates clearing them", () =>
+  Effect.gen(function* () {
+    const watch = WS_METHODS.serverWatchStorageAnalysis;
+    const clear = WS_METHODS.serverClearStorageAnalysis;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof watch | typeof clear> =>
+          tag !== watch && tag !== clear,
+      ),
+    );
+    const handlers = Layer.merge(
+      group.toLayerHandler(watch, () =>
+        Stream.succeed({ startedAt: null, report: null, error: null }),
+      ),
+      group.toLayerHandler(clear, () => Effect.die("Unauthorized clear reached the handler")),
+    );
+    const scopes = [AuthFilesystemReadScope, AuthOrchestrationReadScope, AuthSettingsWriteScope];
+    for (const missing of scopes) {
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.merge(
+            handlers,
+            RpcAuthorization.layer(scopes.filter((scope) => scope !== missing)),
+          ),
+        ),
+      );
+      const read = client[watch]({ mount: "/" }).pipe(Stream.runHead);
+      if (missing === AuthSettingsWriteScope) yield* read;
+      else expect(yield* Effect.flip(read)).toMatchObject({ requiredPermission: missing });
+      expect(yield* Effect.flip(client[clear]({ mount: "/", completedAt: 42 }))).toMatchObject({
+        requiredPermission: missing,
+      });
+    }
+  }).pipe(Effect.scoped),
+);
+
 describe("RPC scope middleware", () => {
   const tested = [WS_METHODS.serverProbe, WS_METHODS.serverRetryResourceTelemetry] as const;
   const group = WsRpcGroup.omit(

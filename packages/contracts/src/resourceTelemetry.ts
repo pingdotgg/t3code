@@ -7,6 +7,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { VcsListWorktreesInput, VcsWorktreeEntry } from "./git.ts";
 import { HostPowerSnapshot } from "./background.ts";
 import { DesktopUpdateChannelSchema, DesktopUpdateStateSchema } from "./ipc.ts";
 
@@ -281,6 +282,46 @@ export const HostStorageAnalysis = Schema.Struct({
   partial: Schema.Boolean,
 });
 export type HostStorageAnalysis = typeof HostStorageAnalysis.Type;
+
+export const HostStorageMount = Schema.Struct({
+  mount: NonBlankString.check(Schema.isMaxLength(4096)),
+});
+export const HostStorageStartInput = Schema.Struct({
+  ...HostStorageMount.fields,
+  profiles: HostScanBuildArtifactsInput.fields.profiles,
+  disk: Schema.Boolean,
+});
+export type HostStorageStartInput = typeof HostStorageStartInput.Type;
+
+export const HostStorageReport = Schema.Struct({
+  startedAt: NonNegativeInt,
+  completedAt: NonNegativeInt,
+  folder: HostStorageAnalysis,
+  profiles: HostStorageStartInput.fields.profiles,
+  disk: Schema.Boolean,
+  builds: Schema.NullOr(HostScanBuildArtifactsResult),
+  dev: Schema.NullOr(HostScanDevCachesResult),
+  appData: Schema.NullOr(HostStorageAnalysis),
+  incomplete: Schema.Boolean,
+  worktrees: Schema.Array(
+    Schema.Struct({
+      project: Schema.String,
+      input: VcsListWorktreesInput,
+      entry: VcsWorktreeEntry,
+      mount: Schema.NullOr(NonBlankString),
+      bytes: Schema.NullOr(NonNegativeInt),
+      privateCheckout: Schema.Boolean,
+    }),
+  ).check(Schema.isMaxLength(500)),
+});
+export type HostStorageReport = typeof HostStorageReport.Type;
+
+export const HostStorageAnalysisState = Schema.Struct({
+  startedAt: Schema.NullOr(NonNegativeInt),
+  report: Schema.NullOr(HostStorageReport),
+  error: Schema.NullOr(Schema.String),
+});
+export type HostStorageAnalysisState = typeof HostStorageAnalysisState.Type;
 
 export const HostStorageManageInput = Schema.Struct({
   mount: NonBlankString,

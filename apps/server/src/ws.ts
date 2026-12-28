@@ -4554,6 +4554,17 @@ const layerWsRpc = (
           [WS_METHODS.serverCleanBuildArtifacts]: (input) => hostStorage.cleanBuildArtifacts(input),
           [WS_METHODS.doctorRun]: (input) => doctor.run(input),
           [WS_METHODS.doctorApplyFix]: (input) => doctor.applyFix(input),
+          [WS_METHODS.serverWatchStorageAnalysis]: ({ mount }) => hostStorage.watchAnalysis(mount),
+          [WS_METHODS.serverStartStorageAnalysis]: (input) =>
+            hostStorage
+              .startAnalysis(input)
+              .pipe(
+                Effect.provideService(WorktreeManagement.WorktreeManagement, worktreeManagement),
+              ),
+          [WS_METHODS.serverCancelStorageAnalysis]: ({ mount, startedAt }) =>
+            hostStorage.cancelAnalysis(mount, startedAt),
+          [WS_METHODS.serverClearStorageAnalysis]: ({ mount, completedAt }) =>
+            hostStorage.clearAnalysis(mount, completedAt),
           [WS_METHODS.serverAnalyzeStorage]: (input) => hostStorage.analyze(input),
           [WS_METHODS.portsList]: (input) => ports.list(input),
           [WS_METHODS.portsKill]: (input) => ports.killPort(input),
