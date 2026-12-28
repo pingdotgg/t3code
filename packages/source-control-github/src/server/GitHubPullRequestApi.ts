@@ -459,21 +459,22 @@ const isRefusedCheckSuites = ({ path, type }: GraphQLClientError.GraphQLError) =
   path[6] === "checkSuites";
 
 // A check run's workflow run needs access to Actions, which a token that reads checks can lack.
-const isRefusedCheckWorkflowRun = ({ path, type }: GraphQLClientError.GraphQLError) =>
-  type === "FORBIDDEN" &&
-  path?.length === 12 &&
-  path[0] === "repository" &&
-  path[1] === "pullRequest" &&
-  path[2] === "commits" &&
-  path[3] === "nodes" &&
-  isIndex(path[4]) &&
-  path[5] === "commit" &&
-  path[6] === "statusCheckRollup" &&
-  path[7] === "contexts" &&
-  path[8] === "nodes" &&
-  isIndex(path[9]) &&
-  path[10] === "checkSuite" &&
-  path[11] === "workflowRun";
+const isRefusedCheckWorkflowRun = ({ path, type }: GraphQLClientError.GraphQLError) => {
+  if (type !== "FORBIDDEN" || path?.[0] !== "repository" || path[1] !== "pullRequest") return false;
+  // The checks sit on the head commit, and on the test merge commit when GitHub has one.
+  const onHead = path[2] === "commits" && path[3] === "nodes" && isIndex(path[4]);
+  const rollup = onHead && path[5] === "commit" ? 6 : path[2] === "potentialMergeCommit" ? 3 : -1;
+  return (
+    rollup > 0 &&
+    path.length === rollup + 6 &&
+    path[rollup] === "statusCheckRollup" &&
+    path[rollup + 1] === "contexts" &&
+    path[rollup + 2] === "nodes" &&
+    isIndex(path[rollup + 3]) &&
+    path[rollup + 4] === "checkSuite" &&
+    path[rollup + 5] === "workflowRun"
+  );
+};
 
 const isRefusedWorkflowRun = (error: GraphQLClientError.GraphQLError) =>
   isRefusedCheckSuites(error) || isRefusedCheckWorkflowRun(error);

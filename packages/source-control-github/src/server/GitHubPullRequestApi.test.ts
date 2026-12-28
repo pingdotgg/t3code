@@ -4038,6 +4038,51 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
+  it.effect("lists the test merge commit's checks when their workflow runs are refused", () =>
+    Effect.gen(function* () {
+      const rollup = (name: string) => ({
+        state: "SUCCESS",
+        contexts: { nodes: [checkRun({ name, conclusion: "SUCCESS" })], pageInfo: lastPage },
+      });
+      const answer = coreResponse({
+        commits: { nodes: [{ commit: { statusCheckRollup: rollup("lint") } }] },
+        potentialMergeCommit: { oid: "merge", statusCheckRollup: rollup("build") },
+      });
+      const refusedRun = (commit: ReadonlyArray<string | number>) => ({
+        type: "FORBIDDEN",
+        message: "Resource not accessible by integration",
+        path: [
+          "repository",
+          "pullRequest",
+          ...commit,
+          "statusCheckRollup",
+          "contexts",
+          "nodes",
+          0,
+          "checkSuite",
+          "workflowRun",
+        ],
+      });
+      const errors = [
+        refusedRun(["commits", "nodes", 0, "commit"]),
+        refusedRun(["potentialMergeCommit"]),
+      ];
+      mockedExecute.mockImplementation((call) =>
+        Effect.succeed(
+          output(encodeJson(matches(call, "contexts(") ? { ...answer, errors } : answer)),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const input = { ...pullRequestInput, repository: "acme/merge-workflow-runs-refused" };
+      const detail = yield* cli.getPullRequestDetail(input);
+      expect(detail.checks.map((check) => [check.name, check.status])).toEqual([
+        ["build", "success"],
+      ]);
+      const refresh = yield* cli.getPullRequestChecks(input);
+      expect(refresh?.checks).toEqual(detail.checks);
+    }),
+  );
+
   it.effect.each([{ host: "github.com" }, { host: "github.example.com" }])(
     "lists the checks when a token can read them but not their workflow runs: $host",
     ({ host }) =>
