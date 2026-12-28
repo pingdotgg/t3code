@@ -7,11 +7,10 @@ import {
 
 describe("buildRuntimeInstructions", () => {
   it("keeps pending no-link PR work from enabling a watch", () => {
-    const noLinks = PULL_REQUEST_LINKING_INSTRUCTIONS.slice(
-      0,
-      PULL_REQUEST_LINKING_INSTRUCTIONS.indexOf("Otherwise link"),
-    );
-    assert.include(noLinks, "do not call watch_pull_request for pending checks or reviews");
+    const boundary = PULL_REQUEST_LINKING_INSTRUCTIONS.indexOf("Otherwise link");
+    assert.isAtLeast(boundary, 0);
+    const noLinks = PULL_REQUEST_LINKING_INSTRUCTIONS.slice(0, boundary);
+    assert.include(noLinks, "for no PR links, skip watch_pull_request for pending checks/reviews");
   });
 
   it("lists a multi-folder thread's folders and leaves single-folder text unchanged", () => {
