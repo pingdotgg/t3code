@@ -6060,6 +6060,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         (row) => row.parent === blockedRunsPlan!.id && row.detail.startsWith("SEARCH "),
       );
       assert.include(blockedLookup?.detail ?? "", "run_id=?");
+      assert.include(
+        blockedLookup?.detail ?? "",
+        "USING COVERING INDEX orchestration_v2_projection_turn_items_fold_run_idx",
+      );
       assert.lengthOf(deferred.projection.visibleTurnItems, 3);
       assert.strictEqual(deferred.projection.visibleTurnItems[0]?.sourceItemId, promptId);
       const anchor = deferred.projection.visibleTurnItems[1]!;

@@ -5331,7 +5331,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         : sql`
                 ${eligible}, blocked_runs AS MATERIALIZED (
                   SELECT DISTINCT run_id FROM orchestration_v2_projection_turn_items
-                  WHERE thread_id = ${threadId} AND run_id IS NOT NULL
+                  -- Blockers only need metadata. The ordinary run index visits
+                  -- the payload table for each item, even when there are no blockers.
+                  INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
+                  WHERE thread_id = ${threadId} AND run_id IS NOT NULL AND inline_work_output >= 0
                     -- Only a run that can fold asks whether it is blocked. A live run cannot,
                     -- and this check would read every row it ever wrote.
                     AND run_id IN (
