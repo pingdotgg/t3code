@@ -3222,10 +3222,12 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         );
       yield* Deferred.succeed(releaseReconcile, undefined);
       assert.equal(yield* Queue.take(events), "permission");
-      // The first reconcile spanned 3 s of virtual time (capped to a 2 s rest off the permit).
-      yield* TestClock.adjust("2 seconds");
+      // The first reconcile spanned 3 s of virtual time, so the next one waits the 2 s cap.
+      yield* TestClock.adjust("1999 millis");
+      assert.equal(yield* Queue.size(events), 0);
+      yield* TestClock.adjust("1 millis");
       assert.equal(yield* Queue.take(events), "reconcile");
-      // One reconcile answered them both, so the next event is a poll.
+      // One reconcile answered both waiting children, so the next event is a poll.
       yield* TestClock.adjust("5 seconds");
       assert.match(yield* Queue.take(events), /^single:/);
     }).pipe(Effect.provide(layerSession)),
