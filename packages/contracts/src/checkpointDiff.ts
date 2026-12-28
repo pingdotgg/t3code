@@ -3,6 +3,7 @@ import * as SchemaIssue from "effect/SchemaIssue";
 import * as Struct from "effect/Struct";
 
 import { NonBlankString, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { SrpDiffPreflight } from "./srp.ts";
 
 /** Ends a checkpoint diff the server cut off at its output size limit. */
 export const CHECKPOINT_DIFF_TRUNCATED_MARKER = "\n\n[truncated]";
@@ -40,6 +41,12 @@ export const ThreadTurnDiff = TurnCountRange.mapFields(
     diff: Schema.String,
     /** Tracked repositories that changed in the range. Absent when the thread has none. */
     repositories: Schema.optionalKey(Schema.Array(ThreadTurnRepositoryDiff)),
+    /**
+     * SRP preflight of the changed paths against the repository's declared
+     * contracts. Absent when the repository has no `.srp/` declaration.
+     * Warnings only; never blocks the diff.
+     */
+    srpPreflight: Schema.optionalKey(SrpDiffPreflight),
   }),
   { unsafePreserveChecks: true },
 );
