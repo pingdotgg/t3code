@@ -1,9 +1,49 @@
+import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 import {
   chatMarkdownClipboardPayload,
   restorePastedMarkdownLinks,
   serializeRenderedMarkdownFragment,
-} from "./markdown-clipboard";
+  serializeTableElementForChat,
+  serializeTableElementToCsv,
+  serializeTableElementToHtml,
+  serializeTableElementToMarkdown,
+} from "@t3tools/shared/markdownClipboard";
+import { markdownTree, wordsHast } from "./markdown/wordsHast";
+
+it("keeps checkbox states as text in the rich copy", () => {
+  const root = document.createElement("div");
+  root.innerHTML = `<ul><li><input type="checkbox" checked disabled> Ship</li><li><p><input type="checkbox"> Test</p></li></ul>
+    <table><tbody><tr><td><input type="checkbox"></td></tr></tbody></table>
+    <input type="checkbox" aria-hidden="true"><input type="text">`;
+  document.body.append(root);
+  try {
+    const selection = window.getSelection()!;
+    const copied = () => {
+      const payload = chatMarkdownClipboardPayload(selection)!;
+      const { body } = new DOMParser().parseFromString(payload.html, "text/html");
+      expect(body.querySelector("input")).toBeNull();
+      return {
+        text: payload.text,
+        items: [...body.querySelectorAll("li")].map((item) => item.textContent),
+        markers: body.textContent?.match(/\[[x ]\]/g),
+      };
+    };
+    selection.selectAllChildren(root);
+    const whole = copied();
+    expect(whole.items).toEqual(["[x] Ship", "[ ] Test"]);
+    expect(whole.markers).toEqual(["[x]", "[ ]", "[ ]"]);
+
+    // Starting after a checkbox restores it in front of the item's text.
+    const [ship, test] = root.querySelectorAll("li");
+    selection.setBaseAndExtent(ship!.lastChild!, 1, test!.querySelector("p")!.lastChild!, 5);
+    const partial = copied();
+    expect(partial.text).toBe("- [x] Ship\n- [ ] Test");
+    expect(partial.items).toEqual(["[x] Ship", "[ ] Test"]);
+  } finally {
+    root.remove();
+  }
+});
 
 describe("restoring pasted Markdown links", () => {
   it.each([
@@ -46,12 +86,100 @@ describe("restoring pasted Markdown links", () => {
       expected:
         "See https://t3.codes, https://de.wikipedia.org/wiki/Straße, https://T3.CODES/docs, https://t3.codes:443/docs, http://t3.codes:80/docs, https://t3.codes?q=1, and https://t3.codes#top.",
     },
+    {
+      case: "links inside a numbered list whose plain text writes the numbers",
+      plain: "1. Docs\n2. Site",
+      html: '<ol><li><a href="https://example.com/docs">Docs</a></li><li><a href="https://example.com/site">Site</a></li></ol>',
+      expected: "1. [Docs](https://example.com/docs)\n2. [Site](https://example.com/site)",
+    },
+    {
+      case: "links inside a bulleted list whose plain text writes the bullets",
+      plain: "• Docs\n• Site",
+      html: '<ul><li><a href="https://example.com/docs">Docs</a></li><li><a href="https://example.com/site">Site</a></li></ul>',
+      expected: "• [Docs](https://example.com/docs)\n• [Site](https://example.com/site)",
+    },
+    {
+      case: "links beside SVG metadata and icon-only anchors",
+      plain: "Read the docs",
+      html: '<p>Read the <a href="https://example.com/icon"><svg><title>Edit</title></svg></a><a href="https://example.com/docs">docs<svg><title>External link</title><desc>Opens in new tab</desc><metadata>rdf</metadata><path d="M0 0"/></svg></a></p>',
+      expected: "Read the [docs](https://example.com/docs)",
+    },
+    {
+      case: "links in full-document HTML with title and noscript",
+      plain: "See Docs",
+      html: '<html><head><title>Page Title</title></head><body>See <a href="https://example.com/docs">Docs</a><noscript><a href="https://example.com/js">Enable JS</a></noscript></body></html>',
+      expected: "See [Docs](https://example.com/docs)",
+    },
+    {
+      case: "links beside an HTML title the page displays",
+      plain: "See Docs",
+      html: '<style>title.shown{display:inline}</style><div><title class="shown">See</title> <a href="https://example.com/docs">Docs</a></div>',
+      expected: "See [Docs](https://example.com/docs)",
+    },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);
   });
 });
 
+describe("copying tables with raised and lowered numbers", () => {
+  it("keeps 10<sup>9</sup> and H<sub>2</sub>O apart from plain digits in every table copy", () => {
+    const root = document.createElement("div");
+    const markdown = "| Value | Formula |\n| --- | --- |\n| 10<sup>9</sup> | H<sub>2</sub>O |";
+    root.innerHTML = toHtml(
+      wordsHast(markdown, {
+        math: false,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: {},
+      }),
+    );
+    const table = root.querySelector("table")!;
+    expect(serializeTableElementToMarkdown(table)).toContain("| 10⁹ | H₂O |");
+    expect(serializeTableElementToCsv(table)).toBe("Value,Formula\n10⁹,H₂O");
+    expect(serializeTableElementForChat(table).text).toContain("10⁹    H₂O");
+    expect(serializeTableElementToHtml(table)).toContain(">10⁹</td>");
+  });
+
+  it("keeps ion charges such as Ca<sup>2+</sup> and Na<sup>+</sup> raised when copied", () => {
+    const root = document.createElement("div");
+    const markdown =
+      "Ca<sup>2+</sup>, Na<sup>+</sup>, Cl<sup>-</sup> and SO<sub>4</sub><sup>2-</sup>";
+    root.innerHTML = toHtml(
+      wordsHast(markdown, {
+        math: false,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: {},
+      }),
+    );
+    expect(serializeRenderedMarkdownFragment(root)).toBe("Ca²⁺, Na⁺, Cl⁻ and SO₄²⁻");
+  });
+});
+
 describe("copying rendered links", () => {
+  it.each([
+    { cell: "<ops@example.com>+<admin@example.com>", text: "ops@example.com+admin@example.com" },
+    { cell: "<ops@example.com><admin@example.com>", text: "ops@example.comadmin@example.com" },
+    {
+      cell: "<ops@example.com> + <admin@example.com>",
+      text: "ops@example.com + admin@example.com",
+    },
+    { cell: "<admin@example.com>.team", text: "admin@example.com.team" },
+  ])("keeps email destinations in a copied table cell $cell", ({ cell, text }) => {
+    const root = document.createElement("div");
+    const render = (markdown: string) => {
+      root.innerHTML = toHtml(markdownTree(markdown, { singleTilde: false }));
+    };
+    render(`| Team |\n| --- |\n| ${cell} |`);
+    const hrefs = () => [...root.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+    const expected = hrefs();
+    render(serializeTableElementToMarkdown(root.querySelector("table")!));
+    expect(root.querySelector("td")?.textContent).toBe(text);
+    expect(hrefs()).toEqual(expected);
+  });
+
   it("keeps query-like text after chat's link wrapper outside the URL", () => {
     const container = document.createElement("div");
     container.innerHTML =

@@ -5,21 +5,21 @@ import { SpawnExecutableResolution, type SpawnExecutableResolver } from "@t3tool
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientError,
-  HttpClientRequest,
-  HttpClientResponse,
-} from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -35,14 +35,23 @@ const connected = {
   hostname: "env.example.test",
   origin: null,
   protocol: "quic",
+  connectedOrConfiguredAt: Effect.succeed(0),
 };
-const notConnected = { pid: 1, readyConnections: 0, hostname: null, origin: null, protocol: null };
+const notConnected = {
+  pid: 1,
+  readyConnections: 0,
+  hostname: null,
+  origin: null,
+  protocol: null,
+  connectedOrConfiguredAt: Effect.succeed(0),
+};
 const facts = (overrides: Partial<ReachabilityFacts>): ReachabilityFacts => ({
   managedTunnelConfigured: true,
   connector: connected,
   endpoint: null,
   edgeReachable: null,
   exitNode: null,
+  connectorStalled: false,
   ...overrides,
 });
 
@@ -79,6 +88,8 @@ const reachabilityLayer = (
     readonly resolveExecutable?: SpawnExecutableResolver;
     readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
     readonly edgeReachable?: boolean;
+    readonly runtimeConfig?: string;
+    readonly requestRecovery?: ManagedEndpointRuntime.CloudManagedEndpointRuntime["Service"]["requestRecovery"];
   } = {},
 ) =>
   ConnectReachability.layer.pipe(
@@ -91,9 +102,10 @@ const reachabilityLayer = (
             inspectConnector: Effect.succeed(options.connector ?? connected),
             readinessChanged: Stream.never,
             recoveryRequests: Stream.never,
-            requestRecovery: () => Effect.void,
+            requestRecovery: options.requestRecovery ?? (() => Effect.void),
             restartConnector,
             tunnelConnected: Stream.never,
+            tunnelWanted: Stream.empty,
             withLinkStateLock: (effect) => effect,
           }),
         ),
@@ -101,7 +113,7 @@ const reachabilityLayer = (
           Layer.tap((context) =>
             Context.get(context, ServerSecretStore.ServerSecretStore).set(
               CLOUD_ENDPOINT_RUNTIME_CONFIG,
-              new Uint8Array(),
+              new TextEncoder().encode(options.runtimeConfig ?? ""),
             ),
           ),
           Layer.provide(
@@ -142,6 +154,25 @@ const reachabilityLayer = (
   );
 
 describe("ConnectReachability stale connector recovery", () => {
+  it.effect("reports recovery from a brief 530 without a new readiness event", () => {
+    let status = 530;
+    const layer = reachabilityLayer(
+      Effect.sync(() => ({ status, body: { cloudflareError: 1033 } })),
+      () => Effect.die("a brief 530 must not restart the connector"),
+    );
+    return Effect.gen(function* () {
+      const reachability = yield* ConnectReachability.ConnectReachability;
+      expect(yield* reachability.check).toMatchObject({ cause: "no_connector" });
+      status = 200;
+      yield* TestClock.adjust(Duration.seconds(15));
+      const recovered = yield* reachability.tunnelChanges.pipe(
+        Stream.filter((tunnel) => tunnel?.unreachable === false),
+        Stream.runHead,
+      );
+      expect(Option.getOrNull(recovered)?.pid).toBe(connected.pid);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("restarts cloudflared when Cloudflare has no connector but it reports ready", () =>
     Effect.gen(function* () {
       const restarts = yield* Queue.unbounded<number>();
@@ -237,7 +268,26 @@ const lookupFailed = (code: string) =>
     }),
   );
 
+const isPublicDnsQuery = (url: string) => url.startsWith("https://1.1.1.1/dns-query");
+
 describe("ConnectReachability DNS failures", () => {
+  // Public DNS answers `status` and tells the test each time it is asked, so the test moves
+  // the clock only once the check is waiting on it.
+  const publicDns = Effect.fnUntraced(function* (status: number) {
+    const asked = yield* Queue.unbounded<void>();
+    const answer = Queue.offer(asked, undefined).pipe(
+      Effect.as({ status: 200, body: JSON.stringify({ Status: status }) }),
+    );
+    // A new connector's address gets ten seconds, asked once a second, to appear.
+    const waitOut = (seconds: number) =>
+      Effect.forEach(
+        Array.from({ length: seconds }),
+        () => Queue.take(asked).pipe(Effect.andThen(TestClock.adjust(Duration.seconds(1)))),
+        { discard: true },
+      );
+    return { asked, answer, waitOut };
+  });
+
   // A local "not found" cached before the relay published the record looks like a missing
   // record. Public DNS tells them apart.
   it.effect("says whether the name exists in public DNS", () =>
@@ -248,21 +298,157 @@ describe("ConnectReachability DNS failures", () => {
         // The local resolver did not answer, so nothing it cached is to blame.
         ["EAI_AGAIN", 0, "does not resolve from this machine"],
       ] as const) {
+        const { answer, waitOut } = yield* publicDns(dnsStatus);
         const layer = reachabilityLayer(
-          (request) =>
-            request.url.startsWith("https://1.1.1.1/dns-query")
-              ? Effect.succeed({ status: 200, body: JSON.stringify({ Status: dnsStatus }) })
-              : lookupFailed(lookupCode),
+          (request) => (isPublicDnsQuery(request.url) ? answer : lookupFailed(lookupCode)),
           () => Effect.succeed(false),
         );
-        const result = yield* ConnectReachability.ConnectReachability.use(
+        const check = yield* ConnectReachability.ConnectReachability.use(
           (reachability) => reachability.check,
-        ).pipe(Effect.provide(layer));
-        expect(result).toMatchObject({
+        ).pipe(Effect.provide(layer), Effect.forkChild);
+        if (dnsStatus === 3) yield* waitOut(10);
+        expect(yield* Fiber.join(check)).toMatchObject({
           cause: "dns_failed",
           reason: expect.stringContaining(reason),
         });
       }
+    }),
+  );
+
+  it.effect("asks for recovery only while public DNS keeps missing the name", () =>
+    Effect.gen(function* () {
+      const recoveries = yield* Queue.unbounded<unknown>();
+      const config = {
+        providerKind: "cloudflare_tunnel",
+        connectorToken: "token",
+        tunnelId: "tunnel",
+      } as const;
+      const [found, serverFailure, notFound] = [0, 2, 3];
+      let dnsStatus = found;
+      const layer = reachabilityLayer(
+        (request) =>
+          isPublicDnsQuery(request.url)
+            ? Effect.sync(() => ({ status: 200, body: JSON.stringify({ Status: dnsStatus }) }))
+            : lookupFailed("ENOTFOUND"),
+        () => Effect.die("a missing DNS record must not restart the connector"),
+        {
+          runtimeConfig: JSON.stringify(config),
+          requestRecovery: (requested, reason) =>
+            Queue.offer(recoveries, { requested, reason }).pipe(Effect.asVoid),
+        },
+      );
+      yield* Effect.gen(function* () {
+        const { check } = yield* ConnectReachability.ConnectReachability;
+        const checkAfterMinutes = (minutes: number) =>
+          TestClock.adjust(Duration.minutes(minutes)).pipe(Effect.andThen(check));
+
+        // A stale local answer or a public resolver failure is not a missing record.
+        yield* check;
+        yield* checkAfterMinutes(10);
+        dnsStatus = notFound;
+        yield* check;
+        yield* checkAfterMinutes(4);
+        dnsStatus = serverFailure;
+        yield* checkAfterMinutes(1);
+        dnsStatus = notFound;
+        yield* check;
+        yield* checkAfterMinutes(4);
+        expect(yield* Queue.size(recoveries)).toBe(0);
+
+        yield* checkAfterMinutes(1);
+        // The scheduled check may be the one that asks, so wait for its request.
+        const asked = { requested: config, reason: { dnsMissing: true } };
+        expect(yield* Queue.take(recoveries)).toEqual(asked);
+
+        // Public DNS can repeat the old answer for 30 minutes after a repair, and a resolver
+        // failure in between does not make the next request due sooner.
+        dnsStatus = serverFailure;
+        yield* checkAfterMinutes(1);
+        dnsStatus = notFound;
+        yield* check;
+        yield* checkAfterMinutes(28);
+        expect(yield* Queue.size(recoveries)).toBe(0);
+        yield* checkAfterMinutes(1);
+        expect(yield* Queue.take(recoveries)).toEqual(asked);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  // The relay's zone caches "not found" for 30 minutes, so asking the local (often shared LAN)
+  // resolver for a name public DNS has not published yet breaks it for every device there.
+  it.effect("does not look up the address locally before public DNS has it", () =>
+    Effect.gen(function* () {
+      const requested: Array<string> = [];
+      const { answer, waitOut } = yield* publicDns(3);
+      const layer = reachabilityLayer(
+        (request) => {
+          requested.push(request.url);
+          return isPublicDnsQuery(request.url) ? answer : lookupFailed("ENOTFOUND");
+        },
+        () => Effect.succeed(false),
+      );
+      const check = yield* ConnectReachability.ConnectReachability.use(
+        (reachability) => reachability.check,
+      ).pipe(Effect.provide(layer), Effect.forkChild);
+      yield* waitOut(9);
+      expect(requested.filter((url) => url.startsWith(`https://${connected.hostname}/`))).toEqual(
+        [],
+      );
+      yield* waitOut(1);
+      expect(yield* Fiber.join(check)).toMatchObject({ cause: "dns_failed" });
+    }),
+  );
+
+  // 1.1.1.1 can keep its own "not found" from before publication while the address works.
+  it.effect("looks the address up once the wait for public DNS ends", () =>
+    Effect.gen(function* () {
+      const { asked, answer, waitOut } = yield* publicDns(3);
+      const layer = reachabilityLayer(
+        (request) =>
+          isPublicDnsQuery(request.url) ? answer : Effect.succeed({ status: 200, body: "" }),
+        () => Effect.succeed(false),
+      );
+      yield* Effect.gen(function* () {
+        const reachability = yield* ConnectReachability.ConnectReachability;
+        const first = yield* reachability.check.pipe(Effect.forkChild);
+        yield* waitOut(9);
+        // A check that starts late in the wait shares its end. Both have asked by then.
+        const second = yield* reachability.check.pipe(Effect.forkChild);
+        yield* Queue.take(asked);
+        yield* waitOut(1);
+        expect(yield* Fiber.join(first)).toMatchObject({ status: "reachable" });
+        expect(yield* Fiber.join(second)).toMatchObject({ status: "reachable" });
+        // The wait belongs to the connector, so later checks do not repeat it.
+        const askedBefore = yield* Queue.size(asked);
+        expect(yield* reachability.check).toMatchObject({ status: "reachable" });
+        expect(yield* Queue.size(asked)).toBe(askedBefore);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("stops waiting at the deadline while public DNS is slow to answer", () =>
+    Effect.gen(function* () {
+      const { asked, answer } = yield* publicDns(3);
+      const lookedUpAt = yield* Queue.unbounded<number>();
+      const layer = reachabilityLayer(
+        (request) =>
+          isPublicDnsQuery(request.url)
+            ? Effect.tap(answer, () => Effect.sleep(Duration.millis(3900)))
+            : Clock.currentTimeMillis.pipe(
+                Effect.flatMap((now) => Queue.offer(lookedUpAt, now)),
+                Effect.as({ status: 200, body: "" }),
+              ),
+        () => Effect.succeed(false),
+      );
+      const check = yield* ConnectReachability.ConnectReachability.use(
+        (reachability) => reachability.check,
+      ).pipe(Effect.provide(layer), Effect.forkChild);
+      // Asked at 0, 4.9 and 9.8 seconds; the third answer would arrive at 13.7.
+      yield* Queue.take(asked);
+      const started = yield* Clock.currentTimeMillis;
+      yield* TestClock.adjust(Duration.seconds(10));
+      expect((yield* Queue.take(lookedUpAt)) - started).toBe(10_000);
+      expect(yield* Fiber.join(check)).toMatchObject({ status: "reachable" });
     }),
   );
 });
@@ -311,7 +497,8 @@ describe("ConnectReachability endpoint probe", () => {
     Effect.gen(function* () {
       const redirectModes: Array<RequestInit["redirect"]> = [];
       // Following the redirect would reach a host that answers 200.
-      const fetch: typeof globalThis.fetch = async (_url, init) => {
+      const fetch: typeof globalThis.fetch = async (url, init) => {
+        if (isPublicDnsQuery(String(url))) return new Response(JSON.stringify({ Status: 0 }));
         redirectModes.push(init?.redirect);
         return init?.redirect === "manual"
           ? new Response(null, { status: 302, headers: { location: "https://elsewhere.test/" } })

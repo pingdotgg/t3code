@@ -7,8 +7,9 @@ import {
 } from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
-import { DesktopBackendBootstrap } from "@t3tools/contracts";
+import { DesktopBackendBootstrap } from "@t3tools/contracts/desktopBootstrap";
 import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -22,6 +23,7 @@ import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as CliError from "effect/cli/CliError";
 
+import { isRemoteReachableHost } from "../auth/utils.ts";
 import { readBootstrapEnvelope } from "../bootstrap.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
@@ -40,9 +42,35 @@ export const traceMaxFilesConfig = Config.Int("T3CODE_TRACE_MAX_FILES").pipe(
   Config.withDefault(10),
 );
 
+// `--log-level` takes lowercase names and `warning`; the env vars accept the same spellings.
+const logLevelsByName = new Map<string, LogLevel.LogLevel>([
+  ...LogLevel.values.map((level) => [level.toLowerCase(), level] as const),
+  ["warning", "Warn"],
+]);
+const LogLevelFromString = Schema.String.pipe(
+  Schema.decodeTo(
+    Schema.Literals(LogLevel.values),
+    SchemaTransformation.transformEffect({
+      decode: (value) => {
+        const level = logLevelsByName.get(value.trim().toLowerCase());
+        return level === undefined
+          ? Effect.fail(
+              new SchemaIssue.InvalidValue({
+                message: `Invalid log level. Use one of: ${[...logLevelsByName.keys()].join(", ")}.`,
+              }),
+            )
+          : Effect.succeed(level);
+      },
+      encode: Effect.succeed,
+    }),
+  ),
+);
+
 const EnvServerConfig = Config.all({
-  logLevel: Config.LogLevel("T3CODE_LOG_LEVEL").pipe(Config.withDefault("Info")),
-  traceMinLevel: Config.LogLevel("T3CODE_TRACE_MIN_LEVEL").pipe(Config.withDefault("Info")),
+  logLevel: Config.schema(LogLevelFromString, "T3CODE_LOG_LEVEL").pipe(Config.withDefault("Info")),
+  traceMinLevel: Config.schema(LogLevelFromString, "T3CODE_TRACE_MIN_LEVEL").pipe(
+    Config.withDefault("Info"),
+  ),
   traceTimingEnabled: Config.Boolean("T3CODE_TRACE_TIMING_ENABLED").pipe(Config.withDefault(true)),
   traceFile: traceFileConfig,
   traceMaxBytes: Config.Int("T3CODE_TRACE_MAX_BYTES").pipe(Config.withDefault(10 * 1024 * 1024)),
@@ -353,7 +381,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     Option.fromUndefinedOr(env.host),
     Option.fromUndefinedOr(bootstrap?.host),
   ).pipe(
-    Option.map((host) => {
+    Option.map((rawHost) => {
+      const host = NetService.unwrapBracketedIpv6Host(rawHost);
       if (isWildcardHost(host)) return normalizeHostname(host);
       // `localhost` resolves to either loopback family, and another OS account can hold this
       // port on the other one. Bind and announce one address so pairing URLs reach this server.
@@ -376,6 +405,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const host = Option.getOrElse(explicitHost, () =>
     privateNetworkOnly ? "0.0.0.0" : mode === "desktop" ? "127.0.0.1" : undefined,
   );
+  const loopbackByDefault =
+    Option.isNone(normalizedFlags.host) && env.host === undefined && !isRemoteReachableHost(host);
   const port = yield* Option.match(
     resolveOptionPrecedence(
       normalizedFlags.port,
@@ -457,6 +488,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     serverTracePath,
     host,
     ...(privateNetworkOnly ? { privateNetworkOnly } : {}),
+    ...(loopbackByDefault ? { loopbackByDefault } : {}),
     staticDir,
     devUrl,
     ...(devAuthToken === undefined ? {} : { devAuthToken }),
@@ -506,8 +538,8 @@ export const resolveCliAuthConfig = (
     cliLogLevel,
     options,
   );
-  // Logs go to stdout, where --json and --token-only print, and resolving can
-  // log, for example when it sweeps abandoned attachment uploads.
+  // Keeps --json and --token-only quiet when resolving logs, for example when it sweeps
+  // abandoned attachment uploads.
   return options?.quietLogs === true
     ? resolved.pipe(Effect.provideService(References.MinimumLogLevel, "Error"))
     : resolved;
@@ -556,6 +588,12 @@ const parseDurationInput = (value: string): Duration.Duration | null => {
   return Option.isSome(decoded) ? decoded.value : null;
 };
 
+const invalidDuration = Effect.fail(
+  new SchemaIssue.InvalidValue({
+    message: "Invalid duration. Use values like 5m, 1h, 30d, or 15 minutes.",
+  }),
+);
+
 export const DurationFromString = Schema.String.pipe(
   Schema.decodeTo(
     Schema.Duration,
@@ -565,13 +603,29 @@ export const DurationFromString = Schema.String.pipe(
         if (duration !== null) {
           return Effect.succeed(duration);
         }
-        return Effect.fail(
-          new SchemaIssue.InvalidValue({
-            message: "Invalid duration. Use values like 5m, 1h, 30d, or 15 minutes.",
-          }),
-        );
+        return invalidDuration;
       },
       encode: (duration) => Effect.succeed(Duration.format(duration)),
+    }),
+  ),
+);
+
+/** A token lifetime: `Infinity` or `100000000000d` would put the expiry outside the dates a token can carry. */
+export const TtlFromString = DurationFromString.pipe(
+  Schema.decodeTo(
+    Schema.Duration,
+    SchemaTransformation.transformEffect({
+      decode: (ttl) =>
+        DateTime.now.pipe(
+          Effect.flatMap((now) =>
+            Number.isNaN(
+              DateTime.add(now, { milliseconds: Duration.toMillis(ttl) }).epochMilliseconds,
+            )
+              ? invalidDuration
+              : Effect.succeed(ttl),
+          ),
+        ),
+      encode: Effect.succeed,
     }),
   ),
 );

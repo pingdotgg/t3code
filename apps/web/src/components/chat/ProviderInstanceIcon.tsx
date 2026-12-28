@@ -8,7 +8,7 @@ import {
   providerInstanceTabMetrics,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   AnthropicIcon,
   AntigravityIcon,
@@ -95,6 +95,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
   showBadge?: boolean;
+  badgeText?: string | undefined;
   badgeContent?: "initials" | "none";
   /**
    * "overlap" sets the tab on the logo's corner and keeps the logo's slot; "corner" hangs it
@@ -170,7 +171,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
         }}
         aria-hidden
       >
-        {providerInstanceInitials(props.displayName)}
+        {props.badgeText ?? providerInstanceInitials(props.displayName)}
       </span>
     ) : null;
 
@@ -193,7 +194,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
         // The tile is a size container: below ~18px it keeps one letter and drops the mark.
         <span
           className={cn(
-            "@container relative flex size-5 shrink-0 items-center justify-center rounded-md border bg-card text-4xs font-semibold leading-none text-foreground",
+            "@container relative flex size-5 shrink-0 items-center justify-center rounded-md border bg-card text-4xs font-semibold leading-none text-foreground container-unskipped",
             iconClassName,
           )}
           aria-hidden
@@ -225,7 +226,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
             iconClassName,
           )}
         >
-          {providerInstanceInitials(props.displayName)}
+          {props.badgeText ?? providerInstanceInitials(props.displayName)}
         </span>
       )}
       {initialsTab}

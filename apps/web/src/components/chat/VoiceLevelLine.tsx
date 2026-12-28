@@ -11,6 +11,9 @@ const LEVEL_CURVE = 0.75;
 // Fractions of the row over which bars fade in from the oldest end and out at the newest.
 const OLD_EDGE_FADE = 0.28;
 const NEW_EDGE_FADE = 0.06;
+// The symmetric row: one bar per 4px, and a fixed height under reduced motion.
+const SYMMETRIC_BAR_PITCH = 4;
+const SYMMETRIC_STILL_HEIGHT = 7;
 
 /**
  * One row of thin bars that scrolls the microphone level across its full width, in the
@@ -22,11 +25,15 @@ export function VoiceLevelLine(props: {
   /** Notifies whenever `history`, which is mutated in place, gains a level. Absent, the bars hold still. */
   subscribe?: ((listener: () => void) => () => void) | undefined;
   history: Float32Array;
-  /** Bars dissolve toward both ends, the older end more slowly, so a full-width row has no hard edge. */
-  fadeEdges?: boolean;
+  /**
+   * Bars dissolve toward both ends, the older end more slowly, so a full-width row has no hard
+   * edge. `symmetric` instead tapers the bars' height toward both ends, as a capsule does.
+   */
+  fadeEdges?: boolean | "symmetric";
   className?: string;
 }) {
   const { subscribe, history, fadeEdges = false } = props;
+  const symmetric = fadeEdges === "symmetric";
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -51,15 +58,40 @@ export function VoiceLevelLine(props: {
       context.setTransform(scale, 0, 0, scale, 0, 0);
       context.clearRect(0, 0, width, height);
       context.fillStyle = view.getComputedStyle(canvas).color;
-      const bars = Math.max(1, Math.floor((width + BAR_PITCH - BAR_WIDTH) / BAR_PITCH));
+      const bars = symmetric
+        ? // An odd count puts one bar on the center line.
+          2 * Math.floor(width / (2 * SYMMETRIC_BAR_PITCH)) + 1
+        : Math.max(1, Math.floor((width + BAR_PITCH - BAR_WIDTH) / BAR_PITCH));
       // Ordinary speech sits low on the meter's scale, so the gain and curve lift it to fill the row.
       const lift = (level: number) => Math.min(1, Math.max(0, level) * LEVEL_GAIN) ** LEVEL_CURVE;
       const current = lift(history[history.length - 1] ?? 0);
+      // Hairlines on a high density screen read thinner, so the bars widen a touch there.
+      const symmetricBarWidth = scale < 2 ? BAR_WIDTH : 2.15;
       for (let bar = 0; bar < bars; bar++) {
         // Reduced motion holds every bar still and lets only its opacity follow the voice.
         const level = prefersReducedMotion ? 0.4 : lift(history[history.length - bars + bar] ?? 0);
-        const barHeight = Math.max(MIN_BAR_HEIGHT, level * height);
         const position = bars > 1 ? bar / (bars - 1) : 1;
+        if (symmetric) {
+          // 0 at either end, 1 at the center: the bars shorten toward the capsule's rounded ends.
+          const center = Math.max(0, 1 - Math.abs(2 * position - 1));
+          const barHeight = prefersReducedMotion
+            ? SYMMETRIC_STILL_HEIGHT
+            : MIN_BAR_HEIGHT + (height - 3) * level * (0.33 + 0.67 * Math.sqrt(center));
+          context.globalAlpha = 0.28 + 0.72 * (prefersReducedMotion ? current : level);
+          // Bars sit on whole device pixels so they stay crisp.
+          const x = Math.round(position * (width - symmetricBarWidth) * scale) / scale;
+          context.beginPath();
+          context.roundRect(
+            x,
+            (height - barHeight) / 2,
+            symmetricBarWidth,
+            barHeight,
+            symmetricBarWidth / 2,
+          );
+          context.fill();
+          continue;
+        }
+        const barHeight = Math.max(MIN_BAR_HEIGHT, level * height);
         const edge = fadeEdges
           ? Math.min(1, position / OLD_EDGE_FADE, (1 - position) / NEW_EDGE_FADE)
           : 1;
@@ -72,7 +104,7 @@ export function VoiceLevelLine(props: {
     };
     draw();
     return subscribe?.(draw);
-  }, [prefersReducedMotion, history, subscribe, fadeEdges]);
+  }, [prefersReducedMotion, history, subscribe, fadeEdges, symmetric]);
 
   return <canvas ref={canvasRef} aria-hidden className={cn("block min-w-0", props.className)} />;
 }

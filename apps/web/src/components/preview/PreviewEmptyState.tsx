@@ -1,5 +1,6 @@
 import { T } from "gt-react";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { parseUrl } from "@t3tools/shared/url";
 import { Globe, History, RadioTower } from "lucide-react";
 
@@ -32,7 +33,11 @@ export function PreviewEmptyState({
     environmentId,
     configuredUrls,
   });
-  const recents = recentEntries.filter((entry) => parseUrl(entry.url) !== null).slice(0, 8);
+  const recents: BrowserHistoryEntry[] = [];
+  for (const entry of recentEntries) {
+    if (parseUrl(entry.url) !== null) recents.push(entry);
+    if (recents.length === 8) break;
+  }
 
   if (servers.length === 0 && recents.length === 0) {
     return (

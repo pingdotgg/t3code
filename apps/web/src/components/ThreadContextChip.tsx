@@ -1,11 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { ThreadContextRecord, ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadContextRecord } from "@t3tools/contracts/composerContext";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { MessagesSquareIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
+import { useClientSettings } from "~/hooks/useSettings";
+import { useProjectIconFallbacks } from "~/state/projects";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { textDirection } from "~/textDirection";
@@ -48,6 +52,8 @@ export function ThreadContextChip(props: {
   const metadata = lookup.data?.[threadId];
   const projectId = shellProjectId ?? props.projectId ?? metadata?.projectId;
   const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const iconFallbacks = useProjectIconFallbacks(project, groupingSettings);
   const title = shellTitle || metadata?.title.trim() || props.record.title;
   const navigate = useNavigate();
   const view = useOwnerWindow();
@@ -83,7 +89,11 @@ export function ThreadContextChip(props: {
             className="no-underline"
           >
             {project ? (
-              <ProjectFavicon project={project} className="size-[1em] self-center" />
+              <ProjectFavicon
+                project={project}
+                fallbackProjects={iconFallbacks}
+                className="size-[1em] self-center"
+              />
             ) : (
               <MessagesSquareIcon />
             )}
@@ -96,6 +106,7 @@ export function ThreadContextChip(props: {
           threadRef={threadRef}
           title={title}
           project={project}
+          iconFallbacks={iconFallbacks}
           unreadable={props.unreadable === true}
         />
       </ThreadHoverCardPopup>

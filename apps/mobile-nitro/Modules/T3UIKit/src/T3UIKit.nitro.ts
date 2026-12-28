@@ -258,7 +258,8 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * Copies `file://` URLs (pasted or dropped images) into the cache like the photo picker's picks,
-   * fitting images to the options; the originals are left alone.
+   * fitting images to the options; the originals are left alone. A document the iOS composer
+   * staged for a paste is moved instead, and keeps its staged `<uuid>-<name>` as its name.
    */
   importAttachmentFiles(
     fileURLs: string[],
@@ -361,6 +362,13 @@ export declare class T3UIKit extends HybridObject {
    * and connection state; iOS takes only the TextInput colors.
    */
   setAndroidNavigationStyle(style: string): void;
+
+  /**
+   * How far, in points/dp, above the window's bottom edge the app's tab bar ends where it sits
+   * beside content rather than below it: the iPhone Duo's rail, or an Android split's sidebar.
+   * Bottom chrome beside it lines up with it. Undefined while no bar sits beside content.
+   */
+  bottomBarLine(): number | undefined;
 
   /**
    * iOS hardware/chrome posture: `"phone"`, `"pad"`, `"duo-folded"`, `"duo-unfolded-portrait"`,

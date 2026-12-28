@@ -1,14 +1,12 @@
 import { expect, it } from "@effect/vitest";
-import {
-  EventId,
-  ProjectId,
-  ProviderInstanceId,
-  ScheduledTaskUpsertInput,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -21,7 +19,10 @@ import { afterEach, vi } from "vite-plus/test";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { ServerActivation } from "../serverActivation.ts";
-import { makeScheduledTaskServiceLayer } from "../../testkit/ScheduledTaskHarness.ts";
+import {
+  makeScheduledTaskServiceLayer,
+  makeStubLaunchResult,
+} from "../../testkit/ScheduledTaskHarness.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -101,6 +102,57 @@ it.effect.each([
   ),
 );
 
+it.effect("keeps an interval edited during Run now", () =>
+  Effect.gen(function* () {
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const layer = makeScheduledTaskServiceLayer({
+      decorateLaunch: (real) => ({
+        ...real,
+        launch: (request) =>
+          Deferred.succeed(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as(makeStubLaunchResult(ThreadId.make("thread:manual-interval"), request)),
+          ),
+        isNonGitProject: () => Effect.succeed(false),
+      }),
+    });
+
+    yield* TestClock.setTime(Date.parse("2026-07-01T12:00:00.000Z"));
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const original = yield* decodeInput({
+        ...input,
+        schedule: { type: "interval", everyMs: 10 * 60_000 },
+      });
+      const { task } = yield* service.upsert(original);
+      yield* TestClock.adjust("10 seconds");
+      const manual = yield* service.runNow({ id: task.id }).pipe(Effect.forkChild);
+      yield* Deferred.await(entered);
+
+      yield* TestClock.adjust("1 minute");
+      const edited = yield* service.upsert({
+        ...original,
+        id: task.id,
+        schedule: { type: "interval", everyMs: 4 * 60_000 },
+      });
+      expect(edited.task.nextRunAt).toBe("2026-07-01T12:05:10.000Z");
+
+      yield* TestClock.adjust("2 minutes");
+      yield* Deferred.succeed(release, undefined);
+      const completed = yield* Fiber.join(manual);
+      expect(completed.task.lastRunStatus).toBe("succeeded");
+      expect(completed.task.nextRunAt).toBe(edited.task.nextRunAt);
+      expect((yield* service.list()).tasks[0]?.nextRunAt).toBe(edited.task.nextRunAt);
+
+      // A regular manual run still starts a fresh interval when no schedule edit intervened.
+      yield* TestClock.adjust("30 seconds");
+      const unchanged = yield* service.runNow({ id: task.id });
+      expect(unchanged.task.nextRunAt).toBe("2026-07-01T12:07:40.000Z");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provideService(ServerActivation, Effect.never)),
+);
+
 it.effect.each([
   { from: "2026-03-07T23:30:00.000Z", expected: "2026-03-08T13:00:00.000Z" },
   { from: "2026-10-31T23:30:00.000Z", expected: "2026-11-01T14:00:00.000Z" },
@@ -129,6 +181,56 @@ const slowLaunchLayer = makeScheduledTaskServiceLayer({
     isNonGitProject: () => Effect.succeed(false),
   }),
 });
+
+it.effect("a task turned on while its interrupted Run now is recorded keeps its next run", () =>
+  Effect.gen(function* () {
+    const entered = yield* Deferred.make<void>();
+    const duringRelease = yield* Ref.make<Effect.Effect<unknown>>(Effect.void);
+    const layer = makeScheduledTaskServiceLayer({
+      decorateLaunch: (real) => ({
+        ...real,
+        launch: () => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+        isNonGitProject: () => Effect.succeed(false),
+      }),
+    }).pipe(
+      Layer.provide(
+        Layer.succeed(
+          ScheduledTaskService.ScheduledTaskWebhookOrigin,
+          Ref.getAndSet(duringRelease, Effect.void).pipe(
+            Effect.flatten,
+            Effect.as({ relayHookBaseUrl: null }),
+          ),
+        ),
+      ),
+    );
+
+    yield* TestClock.setTime(Date.parse("2026-07-01T12:00:00.000Z"));
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          enabled: false,
+          schedule: { type: "interval", everyMs: 10 * 60_000 },
+        }),
+      );
+      const manual = yield* service.runNow({ id: task.id }).pipe(Effect.forkChild);
+      yield* Deferred.await(entered);
+      yield* Ref.set(
+        duringRelease,
+        service.setEnabled({ id: task.id, enabled: true }).pipe(Effect.orDie),
+      );
+      yield* Fiber.interrupt(manual);
+
+      const [after] = (yield* service.list()).tasks;
+      expect(after).toMatchObject({
+        enabled: true,
+        lastRunStatus: "failed",
+        nextRunAt: "2026-07-01T12:10:00.000Z",
+      });
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provideService(ServerActivation, Effect.never)),
+);
 
 it.effect("runs a one-time schedule once and rejects past times", () =>
   Effect.gen(function* () {

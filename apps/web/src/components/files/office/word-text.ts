@@ -53,8 +53,7 @@ export function positionTarget(
         ? build(index)
         : undefined
       : listed;
-    const first =
-      page && bodyAfter(page, position).toSorted((left, right) => left.start - right.start)[0];
+    const first = page && bodyAfter(page, position);
 
     if (first) return { index, y: first.y };
   }
@@ -63,13 +62,17 @@ export function positionTarget(
 }
 
 function bodyAfter(page: DisplayPage, position: number) {
-  return page.primitives.flatMap((primitive) => {
+  let first: { start: number; y: number } | undefined;
+  for (const primitive of page.primitives) {
+    if (primitive.kind !== "text" && primitive.kind !== "glyphRun") continue;
+    const start = primitive.docStart;
+    if (start === undefined || start < position || (first && start >= first.start)) continue;
     const piece = toPiece(primitive);
-
-    return piece?.start !== undefined && piece.start >= position
-      ? [{ start: piece.start, y: piece.rect.y }]
-      : [];
-  });
+    if (!piece) continue;
+    first = { start, y: piece.rect.y };
+    if (start === position) break;
+  }
+  return first;
 }
 
 type Piece = {

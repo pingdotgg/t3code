@@ -27,11 +27,7 @@ const textDecoderUtf8 = new TextDecoder();
 
 /** True ISO-8859-1. WHATWG's "latin1" label is windows-1252, which remaps 0x80-0x9F. */
 function decodeLatin1(bytes: Uint8Array): string {
-  let result = "";
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-    result += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-  }
-  return result;
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("latin1");
 }
 
 class Reader {

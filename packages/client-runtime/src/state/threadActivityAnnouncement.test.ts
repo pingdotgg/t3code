@@ -1,5 +1,6 @@
-import { RunId, type OrchestrationV2Run } from "@t3tools/contracts";
-import { DateTime } from "effect";
+import { RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -83,6 +84,21 @@ describe("offeredPromptSuggestion", () => {
   it("offers the earlier run's suggestion again once Edit from here rolls back the stopped run after it", () => {
     const runs = [ranRun(firstRun, 1, "completed"), ranRun(secondRun, 2, "rolled_back")];
     expect(offeredPromptSuggestion(suggestion, latest(runs[1]!), runs)).toBe(suggestion);
+  });
+
+  it("still offers it when a queued message is removed after Edit from here", () => {
+    const removedRun = {
+      ...ranRun(RunId.make("run-3"), 3, "cancelled"),
+      startedAt: null,
+    } as OrchestrationV2Run;
+    const runs = [
+      ranRun(firstRun, 1, "completed"),
+      ranRun(secondRun, 2, "rolled_back"),
+      removedRun,
+    ];
+    expect(
+      offeredPromptSuggestion(suggestion, { ...latest(removedRun), startedAt: null }, runs),
+    ).toBe(suggestion);
   });
 
   it("keeps hiding the suggestion when its own run was rolled back", () => {
