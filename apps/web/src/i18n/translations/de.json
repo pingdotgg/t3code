@@ -12859,7 +12859,7 @@
   "67d8d81163c601bc": [["count", "plural", { "one": [["count"], " Notiz"], "other": [["count"], " Notizen"] }]],
   "00e01016036ec853": "Notizen zu diesem Halt",
   "21f01eabc7b5096e": "Review-Tour",
-  "16d94435a8c5fa70": [["total", "plural", { "one": [["reviewed"], " von ", ["total"], " gelesen"], "other": [["reviewed"], " von ", ["total"], " gelesen"] }]],
+  "d22a13ba4fc16aaf": [["reviewed", "plural", { "one": [["reviewed"], " von ", ["total"], " gelesen"], "other": [["reviewed"], " von ", ["total"], " gelesen"] }]],
   "a4d53f024fc1fa78": ["Halt ", ["number"], ", gelesen"],
   "3c1b7cb5b0ae0669": "Genau hinsehen",
   "b4c1ea2f33787ddd": "Ein Zielkonflikt zum Abwägen",

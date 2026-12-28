@@ -12075,7 +12075,7 @@
   "67d8d81163c601bc": [["count", "plural", { "one": [["count"], " note"], "other": [["count"], " notes"] }]],
   "00e01016036ec853": "Notes on this stop",
   "21f01eabc7b5096e": "Review tour",
-  "16d94435a8c5fa70": [["total", "plural", { "one": [["reviewed"], " of ", ["total"], " read"], "other": [["reviewed"], " of ", ["total"], " read"] }]],
+  "d22a13ba4fc16aaf": [["reviewed", "plural", { "one": [["reviewed"], " of ", ["total"], " read"], "other": [["reviewed"], " of ", ["total"], " read"] }]],
   "a4d53f024fc1fa78": ["Stop ", ["number"], ", read"],
   "3c1b7cb5b0ae0669": "Look closely",
   "b4c1ea2f33787ddd": "A tradeoff to weigh",

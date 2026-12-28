@@ -13394,7 +13394,7 @@
   "67d8d81163c601bc": [["count", "plural", { "few": [["count"], " notatki"], "many": [["count"], " notatek"], "one": [["count"], " notatka"], "other": [["count"], " notatek"] }]],
   "00e01016036ec853": "Notatki do tego przystanku",
   "21f01eabc7b5096e": "Przegląd z przewodnikiem",
-  "16d94435a8c5fa70": [["total", "plural", { "few": ["przeczytano ", ["reviewed"], " z ", ["total"]], "many": ["przeczytano ", ["reviewed"], " z ", ["total"]], "one": ["przeczytano ", ["reviewed"], " z ", ["total"]], "other": ["przeczytano ", ["reviewed"], " z ", ["total"]] }]],
+  "d22a13ba4fc16aaf": [["reviewed", "plural", { "few": ["przeczytano ", ["reviewed"], " z ", ["total"]], "many": ["przeczytano ", ["reviewed"], " z ", ["total"]], "one": ["przeczytano ", ["reviewed"], " z ", ["total"]], "other": ["przeczytano ", ["reviewed"], " z ", ["total"]] }]],
   "a4d53f024fc1fa78": ["Przystanek ", ["number"], ", przeczytane"],
   "3c1b7cb5b0ae0669": "Przyjrzyj się uważnie",
   "b4c1ea2f33787ddd": "Kompromis do rozważenia",
