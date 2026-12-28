@@ -1731,6 +1731,32 @@ describe("sidebar thread group rows", () => {
 
     expect(groupedRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
   });
+
+  // regression: #67875 grouped rows dropped the project name the layout shows
+  it("shows the project name on a grouped row when the layout shows it", async () => {
+    const activeProject = project("active");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make("grouped-thread"),
+        title: "Grouped thread",
+        group: { id: "name-group", name: "Name group" },
+      }),
+    ]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const row = screen.getByTestId("sidebar-row-outline");
+    await expect.element(row).toBeVisible();
+    expect(row.getByText(activeProject.title, { exact: true }).elements()).toHaveLength(1);
+  });
 });
 
 describe("sidebar thread hover card", () => {
