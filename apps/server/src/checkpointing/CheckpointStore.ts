@@ -108,6 +108,8 @@ export class CheckpointStore extends Context.Service<
 
     readonly isCheckpointFromElsewhere: VcsCheckpointOps["isCheckpointFromElsewhere"];
 
+    readonly markCheckpointScope: VcsCheckpointOps["markCheckpointScope"];
+
     readonly copyCheckpointRef: VcsCheckpointOps["copyCheckpointRef"];
 
     readonly copyCheckpointRefIfUnchanged: VcsCheckpointOps["copyCheckpointRefIfUnchanged"];
@@ -218,6 +220,13 @@ export const make = Effect.gen(function* () {
       return yield* checkpoints.isCheckpointFromElsewhere(input);
     });
 
+  const markCheckpointScope: CheckpointStore["Service"]["markCheckpointScope"] = Effect.fn(
+    "CheckpointStore.markCheckpointScope",
+  )(function* (input) {
+    const checkpoints = yield* resolveCheckpoints(input.cwd);
+    return yield* checkpoints.markCheckpointScope(input);
+  });
+
   const copyCheckpointRef: CheckpointStore["Service"]["copyCheckpointRef"] = Effect.fn(
     "CheckpointStore.copyCheckpointRef",
   )(function* (input) {
@@ -288,6 +297,7 @@ export const make = Effect.gen(function* () {
     hasCheckpointRef,
     checkpointOrigin,
     isCheckpointFromElsewhere,
+    markCheckpointScope,
     copyCheckpointRef,
     copyCheckpointRefIfUnchanged,
     prepareRestore,
