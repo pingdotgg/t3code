@@ -1795,6 +1795,35 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("settles the work a reported subagent left running once its cancel is confirmed", () =>
+    Effect.gen(function* () {
+      const unconfirmed = `Cancelled ${CHILD}.`;
+      const { harness, thread, session } = yield* openResumed([
+        ...launchedAndRunning,
+        ...toolOk("call-unconfirmed", "cancel", { ids: [unconfirmed] }, [
+          { type: "text", text: `No running background work with id ${unconfirmed}.` },
+        ]),
+        ...subagentStart(CHILD, "call-deep", DEEP, "Deep"),
+        returnedRunning("call-deep", DEEP, CHILD),
+        execStart(DEEP),
+        execOk(CHILD),
+        subagentReport("msg_report", "CHILD_OK"),
+        delivered("msg_report"),
+        execInt(DEEP),
+        ...toolOk("call-cancel", "cancel", { ids: [CHILD] }, [
+          { type: "text", text: `Cancelled ${CHILD}.` },
+        ]),
+        execOk(),
+      ]);
+      yield* thread.turn("hi");
+      assert.deepEqual(Object.fromEntries(harness.subagents().map((s) => [s.title, s.status])), {
+        Sleep: "completed",
+        Deep: "interrupted",
+      });
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+    }),
+  );
+
   it.effect("updates a running background subagent's policy on mode change", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([
