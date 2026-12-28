@@ -4,9 +4,10 @@ import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { msg } from "gt-i18n";
 import { Image, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
-import { ImageLoader, type Label } from "nitro-ui-renderer/hybrids";
+import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useFontScale } from "../../platform/deviceSignals.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { useAssetUrlState } from "../../state/assets.ts";
 import {
@@ -384,6 +385,8 @@ export function AttachmentStrip(props: {
 }
 
 const COMPACT_TILE = 30;
+// The largest text scale at which a two-digit count still fits the tile.
+const COMPACT_COUNT_MAX_SCALE = 1.25;
 
 /** A failed upload on a compact tile: tap it to retry. */
 function CompactUploadBadge(props: {
@@ -416,18 +419,6 @@ function CompactUploadBadge(props: {
 }
 
 /**
- * Nitro's Text has no adjustsFontSizeToFit. Android scales this label with the system font size, and
- * a wider tile would take the room the editor needs to notice a wrapped draft.
- */
-function fitCompactCount(label: Label | null) {
-  if (label === null) return;
-  const scale = (COMPACT_TILE - 2) / label.getFrame().width;
-  if (scale >= 1) return;
-  label.setScale(scale, scale, 1);
-  return () => label.setScale(1, 1, 1);
-}
-
-/**
  * apps/mobile's compact attachments: while the draft is one line, its first attachments ride the
  * bar as small thumbnails, with a count for the rest.
  */
@@ -441,6 +432,7 @@ export function CompactAttachments(props: {
   const theme = useTheme();
   const m = useMessages();
   const rest = props.attachments.length - props.limit;
+  const fontScale = useFontScale();
   return (
     <View
       layout={{ height: 44, flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 4 }}
@@ -504,27 +496,17 @@ export function CompactAttachments(props: {
             width: COMPACT_TILE,
             height: COMPACT_TILE,
             justifyContent: "center",
+            alignItems: "center",
           }}
           style={{ background: theme.subtle, cornerRadius: 8 }}
         >
-          {/* Wider than the tile, so the label lays out at its full width before it is scaled. */}
-          <View
-            layout={{
-              marginLeft: -COMPACT_TILE / 2,
-              marginRight: -COMPACT_TILE / 2,
-              alignItems: "center",
-            }}
+          <Text
+            fontSize={11 * Math.min(1, COMPACT_COUNT_MAX_SCALE / fontScale)}
+            fontWeight="bold"
+            color={theme.muted}
           >
-            <Text
-              key={rest}
-              ref={fitCompactCount}
-              fontSize={11}
-              fontWeight="bold"
-              color={theme.muted}
-            >
-              {`+${rest}`}
-            </Text>
-          </View>
+            {`+${rest}`}
+          </Text>
         </View>
       ) : null}
     </View>

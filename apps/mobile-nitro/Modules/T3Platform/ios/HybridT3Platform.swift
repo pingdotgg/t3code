@@ -47,6 +47,10 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     DeviceSignals.shared.networkPathListener = listener
   }
 
+  func getFontScale() throws -> Double { 1 }
+
+  func setFontScaleListener(listener: (any Callback<(Double), Void>)?) throws {}
+
   private static let keychainService = "com.t3tools.nitrotrial.secure-store"
 
   func randomBytes(length: Double) throws -> ArrayBuffer {

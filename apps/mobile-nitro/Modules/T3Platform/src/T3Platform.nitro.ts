@@ -172,6 +172,12 @@ export declare class T3Platform extends HybridObject {
   /** Calls `listener` with each network path change, including interface moves; `undefined` removes it. */
   setNetworkPathListener(listener: ((path: NetworkPath) => void) | undefined): void;
 
+  /** The factor the system text size applies to `Text`. Always 1 on iOS, where `Text` ignores it. */
+  getFontScale(): number;
+
+  /** Calls `listener` on the main thread with each new font scale; `undefined` removes it. */
+  setFontScaleListener(listener: ((scale: number) => void) | undefined): void;
+
   /** Opens `url` with the system (Safari or the app that claims it); resolves whether it opened. */
   openURL(url: string): Promise<boolean>;
 
