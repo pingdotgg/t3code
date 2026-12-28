@@ -771,11 +771,19 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         rootThreadId: ThreadId.make("t"),
       },
     };
-    const nonblocking = (environment: NodeJS.ProcessEnv) =>
-      ClaudeAdapter.claudeQueryEnvironment(environment, appThread, undefined)
-        .MCP_CONNECTION_NONBLOCKING;
-    assert.equal(nonblocking({}), "0");
-    assert.equal(nonblocking({ MCP_CONNECTION_NONBLOCKING: "1" }), "1");
+    const environmentFor = (environment: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
+      ClaudeAdapter.claudeQueryEnvironment(environment, appThread, undefined, platform);
+    assert.equal(environmentFor({}, "linux").MCP_CONNECTION_NONBLOCKING, "0");
+    assert.equal(
+      environmentFor({ MCP_CONNECTION_NONBLOCKING: "1" }, "linux").MCP_CONNECTION_NONBLOCKING,
+      "1",
+    );
+    const lowercase = { mcp_connection_nonblocking: "1" };
+    assert.deepEqual(environmentFor(lowercase, "win32"), lowercase);
+    assert.deepEqual(environmentFor(lowercase, "linux"), {
+      ...lowercase,
+      MCP_CONNECTION_NONBLOCKING: "0",
+    });
   });
 
   it("starts only delegated Claude threads without Artifact tools, unless the environment sets them", () => {
@@ -793,7 +801,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     const environmentFor = (
       environment: NodeJS.ProcessEnv,
       appThread: Parameters<typeof ClaudeAdapter.claudeQueryEnvironment>[1],
-    ) => ClaudeAdapter.claudeQueryEnvironment(environment, appThread, undefined);
+    ) => ClaudeAdapter.claudeQueryEnvironment(environment, appThread, undefined, "linux");
     assert.deepEqual(environmentFor({}, main), { MCP_CONNECTION_NONBLOCKING: "0" });
     assert.deepEqual(environmentFor({}, child), {
       MCP_CONNECTION_NONBLOCKING: "0",

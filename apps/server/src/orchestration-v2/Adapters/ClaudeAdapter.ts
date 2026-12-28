@@ -2900,6 +2900,7 @@ export function claudeQueryEnvironment(
   environment: NodeJS.ProcessEnv,
   appThread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom">,
   subagentPromptCacheTtl: "5m" | "1h" | undefined,
+  platform: NodeJS.Platform,
 ): NodeJS.ProcessEnv {
   const promptCacheTtl =
     appThread.lineage.relationshipToParent === "subagent" &&
@@ -2907,7 +2908,13 @@ export function claudeQueryEnvironment(
     environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
       ? subagentPromptCacheTtl
       : undefined;
-  const blockingMcpConnect = environment.MCP_CONNECTION_NONBLOCKING === undefined;
+  const blockingMcpConnect =
+    platform === "win32"
+      ? !Object.keys(environment).some(
+          (name) =>
+            name.toUpperCase() === "MCP_CONNECTION_NONBLOCKING" && environment[name] !== undefined,
+        )
+      : environment.MCP_CONNECTION_NONBLOCKING === undefined;
   // The Artifact tools cost a child about 8k tokens per request, and its parent can publish for it.
   // Windows reads names in any case, so any spelling is the user's choice.
   const withoutArtifacts =
@@ -17318,6 +17325,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               turnInput.appThread.lineage.relationshipToParent === "subagent"
                 ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
                 : undefined,
+              hostPlatform,
             ),
             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
             ...(mcpOverrides.allowedTools === undefined
