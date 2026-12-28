@@ -721,10 +721,19 @@ export function scorePullRequestMatch(entry: PullRequestListEntry, query: string
   const repository = foldPullRequestCompletionSearch(entry.repository);
   if (repository.includes(needle)) return 40;
 
-  const visible = foldPullRequestCompletionSearch(
-    `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
-  );
-  if (terms.length > 1 && terms.every((term) => visible.includes(term))) return 35;
+  const visibleFields = [title, repository, branch, author];
+  const matchesNumberTerm = (term: string) =>
+    /^#?\d+$/u.test(term) && term.replace(/^#/u, "") === String(entry.number);
+  if (
+    terms.length > 1 &&
+    terms.every((term) =>
+      /^#?\d+$/u.test(term)
+        ? matchesNumberTerm(term)
+        : visibleFields.some((field) => field.includes(term)),
+    )
+  ) {
+    return 35;
+  }
   if (terms.some((term) => title.includes(term))) return 30;
   return 10;
 }
