@@ -43,7 +43,7 @@ import {
 } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
 
-import { isClosingFence, parseOpeningFence } from "./codeFence.ts";
+import { isClosingFence, parseOpeningFence } from "@t3tools/shared/composerCodeFence";
 import { splitPromptIntoComposerSegments } from "./mentions.ts";
 import { contentColumn, indentWidth, nextOrderedMarkerText } from "./listContinuation.ts";
 import {
@@ -633,6 +633,51 @@ type ListLinePrefix =
   | ({ kind: "task" } & TaskLinePrefix)
   | { kind: "bullet" | "ordered"; indent: string; marker: string; space: string };
 
+function trackDiffHunk() {
+  // Context consumes a line from both ranges. Additions and deletions consume one.
+  let remaining = 0;
+  const consume = (line: string) => {
+    const header = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(?: |$)/.exec(line);
+    if (header) remaining = Number(header[1] ?? 1) + Number(header[2] ?? 1);
+    else if (remaining <= 0) return false;
+    else if (line.startsWith(" ")) remaining -= 2;
+    else if (/^[+-]/.test(line)) remaining -= 1;
+    else if (!line.startsWith("\\ ")) remaining = -1;
+    return remaining >= 0;
+  };
+  return (source: string) => {
+    if (!source.includes("\n")) return consume(source);
+    // Editable math can hold several patch lines in a single paragraph.
+    return source.split("\n").every(consume);
+  };
+}
+
+/** Reads only the diff-like lines around each position, so typing a list marker never walks the draft. */
+function dropDiffHunkLines(doc: ProseMirrorNode, positions: Set<number>): void {
+  const lineAt = (index: number) => {
+    const node = doc.maybeChild(index);
+    return node?.type.name === "paragraph" ? paragraphText(node) : "";
+  };
+  let scanned = 0;
+  for (const pos of [...positions].sort((a, b) => a - b)) {
+    const $pos = doc.resolve(pos);
+    if ($pos.depth !== 0 || $pos.index() < scanned) continue;
+    let header = $pos.index() - 1;
+    while (header >= scanned && /^[ +\-\\]/.test(lineAt(header))) header -= 1;
+    scanned = $pos.index() + 1;
+    if (header < 0 || !lineAt(header).startsWith("@@ ")) continue;
+    const inHunk = trackDiffHunk();
+    let index = header;
+    let linePos = $pos.posAtIndex(header);
+    while (inHunk(lineAt(index))) {
+      positions.delete(linePos);
+      linePos += doc.child(index).nodeSize;
+      index += 1;
+    }
+    scanned = Math.max(scanned, index);
+  }
+}
+
 function parseListPrefix(line: string): { prefix: ListLinePrefix; markerLength: number } | null {
   const task = parseTaskPrefix(line);
   if (task) return { prefix: { kind: "task", ...task.prefix }, markerLength: task.markerLength };
@@ -710,6 +755,8 @@ function listNormalizationPlugin(isComposing: () => boolean) {
       if (isComposing() || transactions.some((tr) => tr.getMeta("composition") != null))
         return null;
 
+      if (!pending.size) return null;
+      dropDiffHunkLines(state.doc, pending);
       const tr = state.tr;
       for (const pos of [...pending].sort((a, b) => b - a)) {
         pending.delete(pos);
@@ -1021,19 +1068,25 @@ export function buildTiptapContent(
     | { quote: { prefix: string; inline: InlineJson[] } }
     | { line: DocLine }
   )[] = [];
-  const restoreSources = (line: string) =>
-    line.split(sentinel).reduce((joined, piece, index) => {
-      if (index === 0) return piece;
-      atomIndex += 1;
-      return joined + atomSources[atomIndex - 1]! + piece;
-    }, "");
+  const restoreSources = (line: string, advance = true) => {
+    if (!line.includes(sentinel)) return line;
+    let cursor = atomIndex;
+    const source = line.replaceAll(sentinel, () => atomSources[cursor++]!);
+    if (advance) atomIndex = cursor;
+    return source;
+  };
 
+  const inHunk = trackDiffHunk();
   for (let index = 0; index < sourceLines.length; index += 1) {
     const line = sourceLines[index]!;
     if (index === 0 && literal) {
       entries.push({
         line: { list: null, inline: [textJsonForSpan(literal, []), ...buildInline(line)] },
       });
+      continue;
+    }
+    if (blockSyntax && inHunk(restoreSources(line, false))) {
+      entries.push({ line: { list: null, inline: buildInline(line) } });
       continue;
     }
     const opening = blockSyntax ? parseOpeningFence(line) : null;
@@ -1206,6 +1259,18 @@ export function buildTiptapContent(
   flushQuote();
   flushLists();
   return blocks;
+}
+
+/** Text appended to such a value belongs on the next line, or it breaks the divider or reopens the block. */
+export function endsWithDividerOrClosedCodeBlock(value: string): boolean {
+  const lastLine = value.slice(value.lastIndexOf("\n") + 1);
+  if (!RULE_LINE.test(lastLine) && !isClosingFence(lastLine, lastLine.slice(0, 3))) return false;
+  // Only the whole document tells them from a deleted `---` in a diff or a line of code.
+  const last = buildTiptapContent(value, () => null).at(-1);
+  return (
+    last?.type === "horizontalRule" ||
+    (last?.type === "codeBlock" && (last.attrs as { close: string }).close !== "")
+  );
 }
 
 export function buildDocJson(
@@ -1640,6 +1705,23 @@ export function splitOrLiftListItem(editor: Editor, prepare: Command): boolean {
     const task = checkbox > 0 && $pos.parentOffset >= checkbox;
     const emptyTask = task && checkbox === $pos.parent.content.size;
     const empty = emptyItem || emptyTask;
+    const item = $pos.node(-1);
+    const box = $pos.parent.textContent.slice(0, checkbox);
+    if (
+      !empty &&
+      tr.selection.empty &&
+      $pos.parentOffset === checkbox &&
+      (item.attrs.checked || /x/i.test(box))
+    ) {
+      const text = box ? tr.doc.type.schema.text(box.replace(/x/i, " ")) : null;
+      const line = $pos.parent.type.create(null, text);
+      tr.insert(
+        $pos.before(-1),
+        item.type.create({ ...item.attrs, checked: false }, line),
+      ).scrollIntoView();
+      alignListItemWithSiblings(tr, itemType);
+      return true;
+    }
     // Lift before clearing the checkbox: liftListItem reads positions through tr.mapping.
     const before = empty && $pos.sameParent(tr.selection.$to) ? $pos : null;
     const moved =
