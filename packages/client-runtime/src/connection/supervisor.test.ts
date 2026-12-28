@@ -14,7 +14,11 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionDriver from "./driver.ts";
-import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
+import {
+  BearerConnectionTarget,
+  ConnectionTransientError,
+  RelayConnectionTarget,
+} from "./model.ts";
 import { connectionRouteId } from "./routes.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
@@ -48,11 +52,12 @@ const LEARNED_THEN_RELAY_ENTRY: ConnectionCatalogEntry = {
   enabled: true,
 };
 
-it.effect.each(["dial", "handover"] as const)(
-  "a resume keeps the live relay when discovery withdraws the fallback during %s",
+it.effect.each(["dial", "handover", "publication"] as const)(
+  "keeps the surviving session when the other connection is lost during %s",
   (during) =>
     Effect.gen(function* () {
       const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
+      const lost = yield* Deferred.make<never, ConnectionTransientError>();
       const probed = yield* Deferred.make<void>();
       const replacementDialing = yield* Deferred.make<void>();
       const finishReplacement = yield* Deferred.make<void>();
@@ -120,12 +125,12 @@ it.effect.each(["dial", "handover"] as const)(
                     probe: Deferred.succeed(probed, undefined).pipe(Effect.andThen(Effect.never)),
                     inboundFrames: Effect.succeed(0),
                     awaitingReply: Effect.succeed(false),
-                    closed: Effect.never,
+                    closed: dial === 1 ? Deferred.await(lost) : Effect.never,
                   },
                   refusedRouteIds: [],
                 };
               }),
-            preflight: () => Effect.succeed("silent"),
+            preflight: () => Effect.succeed(during === "publication" ? "ready" : "silent"),
             checkHost: () =>
               Effect.suspend(() => {
                 // The resume dial checks first. Withdraw during cancellation of the
@@ -153,6 +158,33 @@ it.effect.each(["dial", "handover"] as const)(
 
       yield* connected(1);
       const original = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+      if (during === "publication") {
+        yield* Deferred.await(replacementDialing);
+        // Pause the final state update after the new session is visible.
+        yield* SubscriptionRef.updateEffect(supervisor.state, (state) =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(finishReplacement, undefined);
+            yield* SubscriptionRef.changes(supervisor.session).pipe(
+              Stream.filter((value) => Option.isSome(value) && value.value !== original),
+              Stream.runHead,
+            );
+            yield* Deferred.fail(
+              lost,
+              new ConnectionTransientError({ reason: "transport", detail: "relay closed" }),
+            );
+            yield* TestClock.adjust("0 millis");
+            return state;
+          }),
+        );
+        yield* Deferred.await(originalClosed);
+        yield* TestClock.adjust("0 millis");
+        expect((yield* SubscriptionRef.get(supervisor.state)).phase).toBe("connected");
+        expect(yield* Deferred.isDone(fallbackClosed)).toBe(false);
+        const active = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared));
+        expect(connectionRouteId(active.target)).toBe(connectionRouteId(LEARNED));
+        expect(dials).toBe(2);
+        return;
+      }
       yield* Queue.offer(wakeups, "application-active-probe");
       yield* Deferred.await(probed);
       yield* TestClock.adjust("150 millis");

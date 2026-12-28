@@ -1856,12 +1856,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     ).pipe(Effect.exit);
     const connectedForMs = (yield* Clock.currentTimeMillis) - connectedAt;
     const stable = connectedForMs >= BACKOFF_RESET_AFTER_MS;
-    if (Exit.isSuccess(connectedExit)) {
+    // The old socket can close while adoption finishes uninterruptibly.
+    // Once published, the successor must not enter the old socket's backoff.
+    if (Exit.isSuccess(connectedExit) || handover !== undefined) {
       return {
         _tag: "Interrupted",
         established: true,
         stable,
-        resetRetry: connectedExit.value,
+        resetRetry: Exit.isFailure(connectedExit) || connectedExit.value,
       } satisfies AttemptOutcome;
     }
     // A route that opens and drops before stabilizing should yield to a healthy
