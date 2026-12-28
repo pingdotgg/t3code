@@ -121,9 +121,9 @@ const formAttrs = [
 ];
 const svgAttrs = (
   "x y x1 x2 y1 y2 cx cy r rx ry dx dy width height viewBox preserveAspectRatio transform d points " +
-  "fill fill-rule fill-opacity stroke stroke-width stroke-opacity stroke-dasharray stroke-dashoffset " +
+  "fill fill-rule fill-opacity paint-order stroke stroke-width stroke-opacity stroke-dasharray stroke-dashoffset " +
   "stroke-linecap stroke-linejoin stroke-miterlimit opacity display visibility overflow color font-size " +
-  "font-family font-weight font-style text-anchor textLength lengthAdjust dominant-baseline letter-spacing word-spacing text-decoration rotate " +
+  "font-family font-weight font-style font-variant text-anchor textLength lengthAdjust dominant-baseline letter-spacing word-spacing text-decoration rotate " +
   "gradientUnits gradientTransform spreadMethod fx fy fr offset stop-color stop-opacity clip-path " +
   "clip-rule clipPathUnits mask maskUnits maskContentUnits patternUnits patternContentUnits patternTransform startOffset " +
   "marker-start marker-mid marker-end markerWidth markerHeight markerUnits refX refY orient " +
@@ -1077,7 +1077,7 @@ export async function openEpub(archive: JSZip) {
       css = css.slice(layers.length);
       // `(?=(x))\1` makes the target and the tail atomic; backtracking into them is quadratic.
       const prelude =
-        /^\s*(?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/\s*)*@import\s+(?:url\(\s*)?(?:"(?=((?:\\[\s\S]|[^"\\])+))\1"|'(?=((?:\\[\s\S]|[^'\\])+))\2'|(?=((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s;)\\])+))\3)(?=(\s*\)?\s*([^;]*)))\4;/i;
+        /^\s*(?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/\s*)*@import(?=["'\s]|\/\*)\s*(?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/\s*)*(?!\/\*)(?:url\(\s*)?(?:"(?=((?:\\[\s\S]|[^"\\])+))\1"|'(?=((?:\\[\s\S]|[^'\\])+))\2'|(?=((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s;)\\])+))\3)(?=(\s*\)?\s*([^;]*)))\4;/i;
       for (let match = prelude.exec(css); match; match = prelude.exec(css)) {
         css = css.slice(match[0].length);
         const target = localPath(
