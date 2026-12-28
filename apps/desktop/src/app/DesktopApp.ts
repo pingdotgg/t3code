@@ -98,7 +98,7 @@ const { logInfo: logBootstrapInfo, logWarning: logBootstrapWarning } =
 const { logInfo: logStartupInfo, logError: logStartupError } =
   DesktopObservability.makeComponentLogger("desktop-startup");
 
-const isDesktopBackendPortAvailable = Effect.fn("isDesktopBackendPortAvailable")(function* (
+const probeDesktopBackendPort = Effect.fn("probeDesktopBackendPort")(function* (
   net: NetService.NetService["Service"],
   port: number,
   useWslPrimary: boolean,
@@ -109,23 +109,24 @@ const isDesktopBackendPortAvailable = Effect.fn("isDesktopBackendPortAvailable")
       .probeListenOnHost(port, host)
       .pipe(Effect.catchTags({ NetListenError: () => Effect.succeed("error" as const) }));
     if (available === "error") {
-      return false;
+      return "error" as const;
     }
     if (!available) {
       addressInUse = true;
-      if (!useWslPrimary) return false;
+      if (!useWslPrimary) return "busy" as const;
     }
   }
   if (!addressInUse) {
-    return true;
+    return "available" as const;
   }
   // Under WSL2 mirrored networking, TIME_WAIT keeps Windows bind() returning EADDRINUSE for
   // 60-120s even when no listener exists and WSL can immediately re-bind 0.0.0.0:<port>.
-  return !(yield* Effect.zipWith(
+  const hasListener = yield* Effect.zipWith(
     net.hasListenerOnHost(port, "127.0.0.1"),
     net.hasListenerOnHost(port, "::1"),
     (ipv4, ipv6) => ipv4 || ipv6,
-  ));
+  );
+  return hasListener ? ("busy" as const) : ("available" as const);
 });
 
 const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(function* (
@@ -140,45 +141,48 @@ const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(functio
   }
 
   const net = yield* NetService.NetService;
-  if (
-    yield* isDesktopBackendPortAvailable(net, DEFAULT_DESKTOP_BACKEND_PORT, options.useWslPrimary)
-  ) {
+  const initialProbe = yield* probeDesktopBackendPort(
+    net,
+    DEFAULT_DESKTOP_BACKEND_PORT,
+    options.useWslPrimary,
+  );
+  if (initialProbe === "available") {
     return {
       port: DEFAULT_DESKTOP_BACKEND_PORT,
       selectedByScan: true,
     } as const;
   }
 
-  const reclaimed = yield* Effect.gen(function* () {
-    let retryDelayMs = PREFERRED_PORT_INITIAL_RETRY_MS;
-    while (true) {
-      yield* Effect.sleep(Duration.millis(retryDelayMs));
-      if (
-        yield* isDesktopBackendPortAvailable(
+  if (initialProbe === "busy") {
+    const reclaimed = yield* Effect.gen(function* () {
+      let retryDelayMs = PREFERRED_PORT_INITIAL_RETRY_MS;
+      while (true) {
+        yield* Effect.sleep(Duration.millis(retryDelayMs));
+        const probe = yield* probeDesktopBackendPort(
           net,
           DEFAULT_DESKTOP_BACKEND_PORT,
           options.useWslPrimary,
-        )
-      ) {
-        return true;
+        );
+        if (probe === "available") return true;
+        if (probe === "error") return false;
+        retryDelayMs = Math.min(retryDelayMs * 2, PREFERRED_PORT_MAX_RETRY_MS);
       }
-      retryDelayMs = Math.min(retryDelayMs * 2, PREFERRED_PORT_MAX_RETRY_MS);
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: options.waitBudget,
+        orElse: () => Effect.succeed(false),
+      }),
+    );
+    if (reclaimed) {
+      return {
+        port: DEFAULT_DESKTOP_BACKEND_PORT,
+        selectedByScan: true,
+      } as const;
     }
-  }).pipe(
-    Effect.timeoutOrElse({
-      duration: options.waitBudget,
-      orElse: () => Effect.succeed(false),
-    }),
-  );
-  if (reclaimed) {
-    return {
-      port: DEFAULT_DESKTOP_BACKEND_PORT,
-      selectedByScan: true,
-    } as const;
   }
 
   for (let port = DEFAULT_DESKTOP_BACKEND_PORT + 1; port <= MAX_TCP_PORT; port += 1) {
-    if (yield* isDesktopBackendPortAvailable(net, port, options.useWslPrimary)) {
+    if ((yield* probeDesktopBackendPort(net, port, options.useWslPrimary)) === "available") {
       return {
         port,
         selectedByScan: true,

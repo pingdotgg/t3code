@@ -561,11 +561,10 @@ it.effect("reclaims port 3773 across WSL2 TIME_WAIT and brief restarts before fa
           ? Effect.fail(new NetService.NetListenError({ host, port, code: "EACCES", cause: null }))
           : Effect.succeed(true),
     });
-    yield* TestClock.adjust("5 seconds");
     assert.equal(
       yield* excludedPort.finish,
       3774,
-      "non-EADDRINUSE bind failures such as EACCES should fall back to 3774",
+      "non-EADDRINUSE bind failures such as EACCES should fall back to 3774 without waiting",
     );
 
     const occupied = yield* startWithPort({
