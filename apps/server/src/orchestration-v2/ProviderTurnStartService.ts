@@ -1129,8 +1129,17 @@ export const layer: Layer.Layer<
       if (projection.thread.deletedAt != null || run.status !== "starting") {
         return;
       }
+      const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
+      const policyThread =
+        attempt?.requestedModes === undefined
+          ? projection.thread
+          : {
+              ...projection.thread,
+              runtimeMode: attempt.requestedModes.runtimeMode,
+              interactionMode: attempt.requestedModes.interactionMode,
+            };
       const resolvePolicy = runtimePolicy
-        .resolve({ thread: projection.thread, modelSelection: run.modelSelection })
+        .resolve({ thread: policyThread, modelSelection: run.modelSelection })
         .pipe(Effect.result);
       // A project can gain folders while queued. Check the actual grants before any startup
       // writes and use that same policy so a removed folder stays revoked.
@@ -1145,7 +1154,6 @@ export const layer: Layer.Layer<
       }
       captureStartingRun(run);
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
-      const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === run.providerThreadId,
       );
@@ -3349,8 +3357,9 @@ export const layer: Layer.Layer<
         status: "running",
         startedAt: now,
         startedModes: {
-          runtimeMode: projection.thread.runtimeMode,
-          interactionMode: projection.thread.interactionMode,
+          runtimeMode: attempt?.requestedModes?.runtimeMode ?? projection.thread.runtimeMode,
+          interactionMode:
+            attempt?.requestedModes?.interactionMode ?? projection.thread.interactionMode,
         },
       };
       const runningRootNode: OrchestrationV2ExecutionNode = {

@@ -330,6 +330,7 @@ interface ComposerSendInput {
     branch?: string;
     runtimeMode: RuntimeMode;
     interactionMode: ProviderInteractionMode;
+    saveRuntimeMode?: boolean;
   }) => Promise<AtomCommandResult<void, unknown>>;
   /** Links a checked-out pull request to its thread; best effort, failures only logged. */
   readonly linkCheckoutPullRequest: (threadRef: ScopedThreadRef, url: string) => void;
@@ -1634,6 +1635,7 @@ export function useComposerSend(input: ComposerSendInput) {
           : {}),
         runtimeMode,
         interactionMode: DEFAULT_INTERACTION_MODE,
+        saveRuntimeMode: turnDispatchMode !== "steer",
       });
       if (settingsResult._tag === "Failure") {
         failure = settingsResult;

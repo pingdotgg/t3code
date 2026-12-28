@@ -50,6 +50,7 @@ import { readComposerDraft, setComposerDraftRuntimeModePick } from "./composerDr
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { resolveRuntimeModeSend } from "./runtimeModeSend.ts";
 import { serverEnvironment } from "./server.ts";
 
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
@@ -409,37 +410,6 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
   "running",
   "waiting",
 ]);
-const ACTIVE_THREAD_STATUSES: ReadonlySet<string> = new Set([
-  "preparing",
-  "starting",
-  "running",
-  "waiting",
-]);
-
-type ThreadDetails = Atom.Type<ReturnType<typeof environmentThreadDetails.threadAtom>>;
-
-/** Keeps a queued or restarted send behind the active turn until its permission pick can be saved. */
-function waitForThreadIdle(ref: ThreadRef): Promise<ThreadDetails | null> {
-  const atom = environmentThreadDetails.threadAtom(ref);
-  return new Promise((resolve) => {
-    let finished = false;
-    let unsubscribe = () => {};
-    const check = (thread: ThreadDetails | null) => {
-      if (
-        thread !== null &&
-        thread.projection.runs.some((run) => ACTIVE_THREAD_STATUSES.has(run.status))
-      ) {
-        return;
-      }
-      finished = true;
-      unsubscribe();
-      resolve(thread);
-    };
-    unsubscribe = appAtomRegistry.subscribe(atom, check, { immediate: true });
-    if (finished) unsubscribe();
-  });
-}
-
 /** How many messages are on their way into a thread, before the server has taken them. */
 export const threadSendsInFlightAtom = Atom.family((_key: string) =>
   Atom.make(0).pipe(Atom.keepAlive),
@@ -465,16 +435,21 @@ export function sendMessage(
     readonly compactFirst?: boolean;
     /** The model the composer shows; without it, the composer's pick. */
     readonly modelSelection?: ModelSelection | null;
+    /** A Siri/Shortcuts deadline. Never dispatch after the request has expired. */
+    readonly expiresAt?: number;
     /** For a sender that keeps the text until then: the message may wait for a reconnect. */
     readonly onSent?: () => void;
   },
 ) {
+  const expired = () => input.expiresAt !== undefined && Date.now() >= input.expiresAt;
+  if (expired()) return Promise.resolve(null);
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
   if (thread === null) return Promise.resolve(null);
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;
   const modelSelection =
     pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
+  const runtimeModePick = settings.runtimeMode;
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
   // Queued, since steering a running turn with a compaction is rejected.
   const dispatchMode = input.compactFirst
@@ -489,76 +464,88 @@ export function sendMessage(
         });
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
-  const compact = () =>
-    runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-      environmentId: input.environmentId,
-      input: {
-        threadId: input.threadId,
-        message: {
-          messageId: MessageId.make(randomUUID()),
-          role: "user",
-          text: "/compact",
-          attachments: [],
-          idleCompaction: "onReturn",
-        },
-        ...(modelSelection ? { modelSelection } : {}),
-        runtimeMode,
-        interactionMode,
-        dispatchMode: "queue",
-        waitForSession: input.onSent !== undefined,
-      },
-    });
-  const send = () =>
-    runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-      environmentId: input.environmentId,
-      input: {
-        threadId: input.threadId,
-        message: {
-          messageId: MessageId.make(randomUUID()),
-          role: "user",
-          text: restoreAttachmentOnlyBootstrapPrompt(
-            input.text,
-            (input.attachments ?? []).length > 0,
-          ),
-          attachments: input.attachments ?? [],
-          ...(input.context === undefined ? {} : { context: input.context }),
-        },
-        ...(modelSelection ? { modelSelection } : {}),
-        runtimeMode,
-        interactionMode,
-        dispatchMode,
-        ...(input.freshContext ? { freshContext: true } : {}),
-        ...(input.onSent ? { waitForSession: true, onSent: input.onSent } : {}),
-      },
-    });
-  const deliver = () =>
-    input.compactFirst
-      ? compact().then((result) => (result._tag === "Success" ? send() : result))
-      : send();
-  const inFlight = threadSendsInFlightAtom(scopedThreadKey(input));
-  appAtomRegistry.update(inFlight, (count) => count + 1);
   // A turn on an existing thread runs with the thread's saved mode, not the turn's.
   const threadMode =
     appAtomRegistry.get(environmentThreadShells.threadShellAtom(input))?.runtimeMode ??
     thread.projection.thread.runtimeMode;
+  const captureRuntimeMode =
+    running && runtimeModePick !== undefined && runtimeModePick !== threadMode;
+  const compact = () =>
+    expired()
+      ? Promise.resolve(null)
+      : runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+          environmentId: input.environmentId,
+          input: {
+            threadId: input.threadId,
+            message: {
+              messageId: MessageId.make(randomUUID()),
+              role: "user",
+              text: "/compact",
+              attachments: [],
+              idleCompaction: "onReturn",
+            },
+            ...(modelSelection ? { modelSelection } : {}),
+            runtimeMode,
+            interactionMode,
+            ...(captureRuntimeMode ? { expectedRuntimeMode: threadMode } : {}),
+            dispatchMode: "queue",
+            waitForSession: input.onSent !== undefined,
+          },
+        });
+  const send = () =>
+    expired()
+      ? Promise.resolve(null)
+      : runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+          environmentId: input.environmentId,
+          input: {
+            threadId: input.threadId,
+            message: {
+              messageId: MessageId.make(randomUUID()),
+              role: "user",
+              text: restoreAttachmentOnlyBootstrapPrompt(
+                input.text,
+                (input.attachments ?? []).length > 0,
+              ),
+              attachments: input.attachments ?? [],
+              ...(input.context === undefined ? {} : { context: input.context }),
+            },
+            ...(modelSelection ? { modelSelection } : {}),
+            runtimeMode,
+            interactionMode,
+            ...(captureRuntimeMode ? { expectedRuntimeMode: threadMode } : {}),
+            dispatchMode,
+            ...(input.freshContext ? { freshContext: true } : {}),
+            ...(input.onSent ? { waitForSession: true, onSent: input.onSent } : {}),
+          },
+        });
+  const deliver = () =>
+    input.compactFirst
+      ? compact().then((result) =>
+          result === null ? null : result._tag === "Success" ? send() : result,
+        )
+      : send();
+  const inFlight = threadSendsInFlightAtom(scopedThreadKey(input));
+  appAtomRegistry.update(inFlight, (count) => count + 1);
   const delivered = (async () => {
-    let mode = settings.runtimeMode;
-    let expectedRuntimeMode = threadMode;
-    if (mode !== undefined && mode !== expectedRuntimeMode && running && dispatchMode !== "steer") {
-      const idleThread = await waitForThreadIdle(input);
-      if (idleThread === null) return null;
-      mode = appAtomRegistry.get(composerSettingsAtom(input)).runtimeMode;
-      expectedRuntimeMode =
-        appAtomRegistry.get(environmentThreadShells.threadShellAtom(input))?.runtimeMode ??
-        idleThread.projection.thread.runtimeMode;
-    }
-    if (mode === undefined || mode === expectedRuntimeMode) return deliver();
+    if (expired()) return null;
+    const modeDecision = resolveRuntimeModeSend({
+      pick: runtimeModePick,
+      threadMode,
+      running,
+      dispatchMode,
+    });
+    // A steer belongs to the active provider turn. Its pending pick stays in the composer and
+    // the provider must receive the follow-up even when it cannot switch modes mid-turn.
+    if (modeDecision.kind === "deliver") return deliver();
+    // Queued and restarted sends carry the captured pick to the server. It applies after the
+    // active run ends, so the phone never holds the composer open waiting for an idle update.
+    if (expired()) return null;
     return runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, {
       environmentId: input.environmentId,
       input: {
         threadId: input.threadId,
-        runtimeMode: mode,
-        expectedRuntimeMode,
+        runtimeMode: modeDecision.runtimeMode,
+        expectedRuntimeMode: modeDecision.expectedRuntimeMode,
         waitForSession: input.onSent !== undefined,
       },
     }).then((saved) => (saved._tag === "Success" ? deliver() : saved));

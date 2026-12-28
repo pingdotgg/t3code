@@ -755,7 +755,7 @@ export const RUN_STOPPED_BY_USER_REASON = "Stopped by user";
 export const RUN_STOPPED_BY_PROVIDER_REASON = "Stopped by the provider";
 export const RUNTIME_MODE_CHANGED_ELSEWHERE_REASON =
   "This thread's permissions were changed elsewhere in the meantime.";
-export const RUNTIME_MODE_ACTIVE_TURN_REASON = "Stop the current turn to change the runtime mode";
+export const RUNTIME_MODE_ACTIVE_TURN_REASON = "Stop the current turn to change the runtime mode.";
 
 /** The notice of a turn whose start or end was over the checkpoint size limit. Clients show it translated. */
 export const CHECKPOINT_TOO_LARGE_NOTICE =
@@ -985,6 +985,10 @@ export const OrchestrationV2Run = Schema.Struct({
   ordinal: PositiveInt,
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
+  /** The permission mode captured for a queued run, applied when that run starts. */
+  runtimeMode: Schema.optional(RuntimeMode),
+  /** The thread mode visible when the queued run was sent, for a compare-and-set pick. */
+  expectedRuntimeMode: Schema.optional(RuntimeMode),
   providerThreadId: Schema.NullOr(ProviderThreadId),
   userMessageId: MessageId,
   rootNodeId: Schema.NullOr(NodeId),
@@ -1064,6 +1068,10 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
   ]),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
+  /** Modes captured when a queued message was sent, before a later thread edit can change them. */
+  requestedModes: Schema.optional(
+    Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
+  ),
   /** The thread's modes when this attempt's turn started. A later change reaches only the next turn. */
   startedModes: Schema.optional(
     Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
@@ -4041,6 +4049,12 @@ export const OrchestrationV2Command = Schema.Union([
     attachments: Schema.Array(ChatAttachment),
     titleSeed: Schema.optional(TrimmedNonEmptyString),
     modelSelection: Schema.optional(ModelSelection),
+    /** The permission mode captured for this turn; steering never saves it. */
+    runtimeMode: Schema.optional(RuntimeMode),
+    /** The interaction mode captured for this turn; steering never saves it. */
+    interactionMode: Schema.optional(ProviderInteractionMode),
+    /** The thread mode visible when this turn was sent, for queued mode safety. */
+    expectedRuntimeMode: Schema.optional(RuntimeMode),
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),

@@ -235,6 +235,8 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly modelSelection?: ModelSelection;
   readonly titleSeed?: string;
   readonly runtimeMode: RuntimeMode;
+  /** The thread mode visible when this turn was sent, for a queued mode compare-and-set. */
+  readonly expectedRuntimeMode?: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly bootstrap?: StartThreadBootstrap;
   readonly sourceProposedPlan?: { readonly threadId: ThreadId; readonly planId: PlanId };
@@ -1048,6 +1050,13 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         attachments,
         ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        ...(input.expectedRuntimeMode === undefined
+          ? {}
+          : {
+              runtimeMode: input.runtimeMode,
+              interactionMode: input.interactionMode,
+              expectedRuntimeMode: input.expectedRuntimeMode,
+            }),
         ...(input.sourceProposedPlan === undefined
           ? {}
           : { sourcePlanRef: input.sourceProposedPlan }),
@@ -1078,6 +1087,13 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       attachments,
       ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+      ...(input.expectedRuntimeMode === undefined
+        ? {}
+        : {
+            runtimeMode: input.runtimeMode,
+            interactionMode: input.interactionMode,
+            expectedRuntimeMode: input.expectedRuntimeMode,
+          }),
       ...(input.sourceProposedPlan === undefined
         ? {}
         : { sourcePlanRef: input.sourceProposedPlan }),

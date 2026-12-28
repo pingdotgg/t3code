@@ -183,6 +183,28 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  it.effect("starts a queued message in the mode captured when it was sent", () => {
+    const t1 = Thread.ref("queue-captured-runtime-mode");
+    return Story.make({ name: "queue-captured-runtime-mode" })(
+      Story.runningTurn(t1, "active"),
+      Story.when(
+        Thread.queue(t1, "queued under approval", {
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          expectedRuntimeMode: "full-access",
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(Provider.startTurn, { threadId: t1, text: /queued under approval/ }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.projection(t1, (projection) => {
+        assert.equal(projection.attempts.at(-1)?.startedModes?.runtimeMode, "approval-required");
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
   const usageLimitReached = {
     message: "Usage limit reached",
     class: "usage_limit",

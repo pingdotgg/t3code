@@ -171,6 +171,7 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
         ...ref,
         text: request.text,
         canSteer: readThreadCanSteer(ref),
+        ...(expiresAt === undefined ? {} : { expiresAt }),
       });
       if (outcome === null) return threadMissingReply();
       if (outcome._tag === "Failure") {

@@ -3345,6 +3345,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         modelSelection,
         providerInstanceId: modelSelection.instanceId,
       };
+      if (
+        queuedRun.runtimeMode !== undefined &&
+        queuedRun.expectedRuntimeMode !== undefined &&
+        queuedRun.expectedRuntimeMode !== projection.thread.runtimeMode &&
+        isRuntimeModeAbove(queuedRun.runtimeMode, projection.thread.runtimeMode)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: CommandId.make(`command:system:start-queued:${queuedRun.id}`),
+          commandType: "message.dispatch",
+          cause: RUNTIME_MODE_CHANGED_ELSEWHERE_REASON,
+        });
+      }
       // A limited provider would fail and consume every waiting message.
       if (
         usageLimitHoldsQueue(
@@ -6358,7 +6370,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : command.type === "thread.metadata.update" &&
               command.expectedWorktreePath === undefined &&
               command.continuation === undefined
-            ? "switch worktrees"
+            ? "Stop the current turn to switch worktrees."
             : undefined;
       // A thread can keep another provider's idle session bound; only the active run's own matters.
       if (
@@ -6377,7 +6389,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: `Thread ${command.threadId} has an active turn. Stop the current turn to ${activeTurnBlocks}.`,
+          cause: `Thread ${command.threadId} has an active turn. ${activeTurnBlocks}`,
         });
       }
       // The provider context holds only the active and target provider threads; a session kept
@@ -8381,6 +8393,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const session = sessionOption.value;
     const now = yield* DateTime.now;
     const emitEvent = emit(input.events, input.command);
+    const requestedRestartRuntimeMode =
+      input.forceRestart &&
+      input.command.type === "message.dispatch" &&
+      input.command.deliveryIntent !== "steer" &&
+      input.command.runtimeMode !== undefined &&
+      input.command.runtimeMode !== input.projection.thread.runtimeMode
+        ? input.command.runtimeMode
+        : undefined;
+    if (
+      requestedRestartRuntimeMode !== undefined &&
+      input.command.type === "message.dispatch" &&
+      input.command.expectedRuntimeMode !== undefined &&
+      input.command.expectedRuntimeMode !== input.projection.thread.runtimeMode &&
+      isRuntimeModeAbove(requestedRestartRuntimeMode, input.projection.thread.runtimeMode)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: input.command.commandId,
+        commandType: input.command.type,
+        cause: RUNTIME_MODE_CHANGED_ELSEWHERE_REASON,
+      });
+    }
     const selectionChanged = !modelSelectionsEqual(targetRun.modelSelection, input.modelSelection);
     const providerInstanceChanged =
       targetRun.providerInstanceId !== input.modelSelection.instanceId;
@@ -8664,7 +8697,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (providerInstanceChanged && !canResumeAcrossInstances) ||
       selectionTransition?.type === "create_with_handoff";
     const requiresProviderSessionRestart =
-      canResumeAcrossInstances || selectionTransition?.type === "restart_session";
+      canResumeAcrossInstances ||
+      selectionTransition?.type === "restart_session" ||
+      (requestedRestartRuntimeMode !== undefined &&
+        !session.providerSession.capabilities.sessions.supportsRuntimeModeSwitchInSession);
     if (requiresProviderThreadHandoff) {
       const targetAdapter = yield* providerAdapters.get(input.modelSelection.instanceId).pipe(
         Effect.mapError(
@@ -8824,7 +8860,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
     }
     const checkpointCwd = yield* resolveCheckpointCwd(
-      input.projection.thread,
+      requestedRestartRuntimeMode === undefined
+        ? input.projection.thread
+        : { ...input.projection.thread, runtimeMode: requestedRestartRuntimeMode },
       input.modelSelection,
     ).pipe(mapDispatchError(input.command));
     const checkpointScope = yield* checkpointService
@@ -8869,6 +8907,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       status: "pending",
       startedAt: null,
       completedAt: null,
+      ...(requestedRestartRuntimeMode === undefined || input.command.type !== "message.dispatch"
+        ? {}
+        : {
+            requestedModes: {
+              runtimeMode: requestedRestartRuntimeMode,
+              interactionMode: input.projection.thread.interactionMode,
+            },
+          }),
     };
     const nextRootNode: OrchestrationV2ExecutionNode = {
       id: nextRootNodeId,
@@ -10432,6 +10478,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ordinal,
         providerInstanceId: modelSelection.instanceId,
         modelSelection,
+        ...(command.runtimeMode === undefined ? {} : { runtimeMode: command.runtimeMode }),
+        ...(command.expectedRuntimeMode === undefined
+          ? {}
+          : { expectedRuntimeMode: command.expectedRuntimeMode }),
         providerThreadId: queuedProviderThread.id,
         userMessageId: command.messageId,
         rootNodeId,
@@ -10485,6 +10535,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         status: "pending",
         startedAt: null,
         completedAt: null,
+        ...(command.runtimeMode === undefined
+          ? {}
+          : {
+              requestedModes: {
+                runtimeMode: command.runtimeMode,
+                interactionMode: command.interactionMode ?? projection.thread.interactionMode,
+              },
+            }),
       };
       const rootNode: OrchestrationV2ExecutionNode = {
         id: rootNodeId,
@@ -10933,6 +10991,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         status: "pending",
         startedAt: null,
         completedAt: null,
+        ...(command.runtimeMode === undefined
+          ? {}
+          : {
+              requestedModes: {
+                runtimeMode: command.runtimeMode,
+                interactionMode: command.interactionMode ?? projection.thread.interactionMode,
+              },
+            }),
       };
       const rootNode: OrchestrationV2ExecutionNode = {
         id: rootNodeId,
@@ -11819,6 +11885,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       status: "pending",
       startedAt: null,
       completedAt: null,
+      ...(command.runtimeMode === undefined
+        ? {}
+        : {
+            requestedModes: {
+              runtimeMode: command.runtimeMode,
+              interactionMode: command.interactionMode ?? projection.thread.interactionMode,
+            },
+          }),
     };
     const rootNode: OrchestrationV2ExecutionNode = {
       id: rootNodeId,
