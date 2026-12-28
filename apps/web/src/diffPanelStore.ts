@@ -114,11 +114,7 @@ function withScope(
 
 // A commit or base ref means nothing in another repository, so a thread's picks stay together.
 const diffPanelStorage = createTabMergedStorage({
-  defaultValues: { defaultScope: "branch" satisfies DiffPanelDefaultScope },
-  pairedFields: [
-    ["byThreadKey", "branchBaseRefByThreadKey"],
-    ["byThreadKey", "gitRepositoryPathByThreadKey"],
-  ],
+  groupedFields: ["byThreadKey", "branchBaseRefByThreadKey", "gitRepositoryPathByThreadKey"],
 });
 
 export const useDiffPanelStore = create<DiffPanelStoreState>()(
@@ -130,7 +126,10 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
       gitRepositoryPathByThreadKey: {},
       selectGitScope: (ref, scope) => set((state) => withScope(state, ref, scope)),
       selectDefaultScope: (ref) => set((state) => withScope(state, ref, state.defaultScope)),
-      setDefaultScope: (defaultScope) => set({ defaultScope }),
+      setDefaultScope: (defaultScope) => {
+        diffPanelStorage.claim("defaultScope");
+        set({ defaultScope });
+      },
       selectBranchBaseRef: (ref, baseRef) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);

@@ -214,6 +214,12 @@ describe("diffPanelStore", () => {
         repository: null,
       });
 
+      // Only the repository changes in the tab that saves last, and its scope pick is not a change.
+      first.getState().selectGitRepository(refA, "/work/api");
+      second.getState().setDefaultScope("branch");
+      expect(await saved(refA)).toEqual({ selection: release, repository: "/work/api" });
+      expect((await openTab()).getState().defaultScope).toBe("branch");
+
       first.getState().removeThread(refB);
       expect((await openTab()).getState().byThreadKey).not.toHaveProperty(scopedThreadKey(refB));
     } finally {

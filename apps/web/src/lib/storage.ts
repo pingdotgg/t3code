@@ -144,11 +144,13 @@ const recordOf = (field: SavedField | undefined) =>
 export function createTabMergedStorage(options?: {
   /** Each companion entry is saved from the same tab as the source entry it describes. */
   readonly pairedFields?: ReadonlyArray<readonly [sourceField: string, companionField: string]>;
-  /** What each field that holds one value instead of a record is until a tab changes it. */
-  readonly defaultValues?: Readonly<Record<string, string>>;
+  /** Entries with the same key in these fields are all saved from the tab that changed one of them. */
+  readonly groupedFields?: ReadonlyArray<string>;
 }): PersistStorage<SavedFields> & {
   /** Also drops an entry that only another tab saved, with the next write. */
   forget: (key: string) => void;
+  /** Saves this tab's plain value with the next write. Without it, the stored one is kept. */
+  claim: (field: string) => void;
 } {
   const memory = createMemoryStorage();
   const storage = () => (typeof window === "undefined" ? memory : window.localStorage);
@@ -160,6 +162,7 @@ export function createTabMergedStorage(options?: {
   /** Stored text without entries from other tabs. While it is still stored there is nothing to merge. */
   let ownText: string | null = null;
   const forgotten = new Set<string>();
+  const claimed = new Set<string>();
 
   const readStored = (text: unknown) => {
     if (text === lastWrite?.text) return lastWrite?.value;
@@ -187,15 +190,15 @@ export function createTabMergedStorage(options?: {
         // A failed read or write leaves the baseline alone, so the next change saves this one too.
         const storedText = storage().getItem(name);
         const own = storedText === ownText;
-        if (!own && forgotten.size === 0 && baseline && Equal.equals(baseline, value)) return;
+        const edited = forgotten.size > 0 || claimed.size > 0;
+        if (!own && !edited && baseline && Equal.equals(baseline, value)) return;
         const stored = own ? null : readStored(storedText);
         const merges = stored?.version === value.version;
         const state: SavedFields = { ...value.state };
         if (stored && merges) {
           for (const [field, local] of Object.entries(value.state)) {
             if (typeof local === "string") {
-              const previous = baseline?.state[field] ?? options?.defaultValues?.[field];
-              if (local === previous) state[field] = stored.state[field] ?? local;
+              if (!claimed.has(field)) state[field] = stored.state[field] ?? local;
               continue;
             }
             const entries = mergeTabRecord(
@@ -207,6 +210,22 @@ export function createTabMergedStorage(options?: {
               if (!(key in local)) delete entries[key];
             }
             state[field] = entries;
+          }
+          const grouped = (options?.groupedFields ?? []).map((field) => ({
+            entries: recordOf(state[field]),
+            local: recordOf(value.state[field]),
+            previous: recordOf(baseline?.state[field]),
+          }));
+          const changedKeys = grouped.flatMap(({ local, previous }) =>
+            Object.keys({ ...local, ...previous }).filter(
+              (key) => !Equal.equals(local[key], previous[key]),
+            ),
+          );
+          for (const key of new Set(changedKeys)) {
+            for (const { entries, local } of grouped) {
+              if (key in local) entries[key] = local[key];
+              else delete entries[key];
+            }
           }
           for (const [sourceField, companionField] of options?.pairedFields ?? []) {
             const local = recordOf(value.state[sourceField]);
@@ -234,6 +253,7 @@ export function createTabMergedStorage(options?: {
         ownText = merges ? null : text;
         baseline = value;
         forgotten.clear();
+        claimed.clear();
       } catch {}
     },
     removeItem: (name) => {
@@ -244,5 +264,6 @@ export function createTabMergedStorage(options?: {
       } catch {}
     },
     forget: (key) => void forgotten.add(key),
+    claim: (field) => void claimed.add(field),
   };
 }
