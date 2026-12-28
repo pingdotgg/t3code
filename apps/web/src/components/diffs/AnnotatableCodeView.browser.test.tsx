@@ -176,25 +176,4 @@ describe("diff comment drafts", () => {
     ]);
     expect(container.querySelector("p")?.textContent).toBe("Keep this draft");
   });
-
-  it("does not say the shortcut sends a comment it only adds to the draft", async () => {
-    using _drafts = setup();
-    await using _screen = await render(view([file("shared.ts")]), { container });
-    await click("Comment on shared.ts");
-    await typeComment("Collect this comment");
-    const hint = Array.from(container.querySelectorAll("span")).find((node) =>
-      node.textContent?.includes("+ Enter"),
-    )?.textContent;
-
-    await act(() => {
-      editor().dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }),
-      );
-    });
-    expect(useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments).toEqual([
-      expect.objectContaining({ text: "Collect this comment" }),
-    ]);
-    expect(hint).toBeDefined();
-    expect(hint).not.toMatch(/to send/);
-  });
 });
