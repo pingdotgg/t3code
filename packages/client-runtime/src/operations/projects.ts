@@ -302,8 +302,9 @@ export function buildAddProjectRemoteSourceReadiness(
 export function getAddProjectInitialQuery(baseDirectory: string | null | undefined): string {
   const trimmed = baseDirectory?.trim() ?? "";
   if (trimmed.length === 0) return "~/";
-  // A bare relative setting such as `Desktop/dev` means a folder under home. The browser
-  // navigates `~/` but not `~\` home paths.
+  // The browser navigates `~/` but not `~\` home paths.
+  if (trimmed.startsWith("~\\")) return ensureBrowseDirectoryPath(trimmed.replaceAll("\\", "/"));
+  // A bare relative setting such as `Desktop/dev` means a folder under home.
   const isAnchored =
     trimmed === "~" ||
     isAbsolutePath(trimmed) ||
