@@ -1,8 +1,8 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as SQL from "@alchemy.run/cloudflare/D1/SQL";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as AdminSite from "./adminSite.ts";
 import * as Checks from "./Checks.ts";
@@ -42,21 +42,20 @@ export const layer = AdminWorker.make(
   ),
   Effect.gen(function* () {
     const database = yield* Cloudflare.D1.QueryDatabase(yield* Resources.Database);
-    const layerDatabase = Layer.effect(Incidents.Database, database.raw);
-    const runtime = Incidents.layer.pipe(Layer.provide(layerDatabase));
+    const layerSql = SQL.D1Layer(database);
+    const runtime = Incidents.layer.pipe(Layer.provide(layerSql));
     yield* Cloudflare.Workers.cron("* * * * *", ({ scheduledTime }) =>
       Checks.Checks.pipe(
         Effect.flatMap((checks) => checks.run(scheduledTime)),
         Effect.tapError((error) => Effect.logError(error.message, { cause: error.cause })),
-        Effect.provide(Checks.layer.pipe(Layer.provide([layerDatabase, FetchHttpClient.layer]))),
+        Effect.provide(Checks.layer.pipe(Layer.provide([layerSql, FetchHttpClient.layer]))),
       ),
     );
     return {
       fetch: Effect.gen(function* () {
-        const request = yield* Cloudflare.Workers.Request;
         const access = yield* Cloudflare.Access.Context;
         const identity = access && (yield* access.getIdentity());
-        return HttpServerResponse.fromWeb(yield* AdminSite.handle(request, identity?.email));
+        return yield* AdminSite.handle(identity?.email);
       }).pipe(Effect.provide(runtime)),
     };
   }).pipe(
