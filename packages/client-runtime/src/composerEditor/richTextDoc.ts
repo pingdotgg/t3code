@@ -1951,7 +1951,17 @@ export function serializeSelection(doc: ProseMirrorNode, from: number, to: numbe
       depth -= 1;
     }
   }
-  return serializeEditorDoc(doc.type.create(null, content)).value;
+  const { runs, value } = serializeEditorDoc(doc.type.create(null, content));
+  if (!endsBeforeMarkedText(doc.resolve(to))) return value;
+  // Nothing of the last block is selected, so keep the line break before it but not its markers.
+  const lineBreak = runs.findLast((run) => run.kind === "break");
+  return lineBreak ? value.slice(0, lineBreak.mdStart + lineBreak.mdLen) : value;
+}
+
+function endsBeforeMarkedText($to: ResolvedPos): boolean {
+  const { parent } = $to;
+  if (!parent.isTextblock || parent.content.size === 0 || $to.parentOffset > 0) return false;
+  return $to.depth > 1 || parent.type.name !== "paragraph";
 }
 
 // Docs are immutable, and one keystroke serializes the same doc from the marker

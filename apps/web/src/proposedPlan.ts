@@ -71,7 +71,7 @@ function truncateUtf8(input: string, maxBytes: number): string {
 
 function sanitizePlanFileSegment(input: string): string {
   const slug = foldLatinLowercase(input)
-    .replace(/[`'".,!?()[\]{}\p{Cf}\p{Me}\p{Variation_Selector}]+/gu, "")
+    .replace(/[`'‘’".,!?()[\]{}\p{Cf}\p{Me}\p{Variation_Selector}]+/gu, "")
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
     .replace(/^-+/, "");
   const sanitized = truncateUtf8(slug, MAX_PLAN_FILE_SEGMENT_BYTES).replace(/-+$/, "");
