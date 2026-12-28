@@ -527,6 +527,48 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect("asks the user what a captain left open once its turn is over", () =>
+    Effect.gen(function* () {
+      const captain = (overrides: Partial<OrchestrationV2ThreadShell>) =>
+        shell({ captain: { promotedAt: NOW }, ...overrides });
+      const child = waitingChild({
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("child-question"),
+          kind: "user_input",
+          createdAt: DateTime.makeUnsafe(NOW),
+          blocking: true,
+        },
+      });
+      const parent = yield* Ref.make(captain({ activityRunStatus: "running" }));
+      const { relay, publications } = yield* makeTestRelay({
+        readShell: (threadId) => (threadId === child.id ? Effect.succeed(child) : Ref.get(parent)),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      assert.deepEqual(
+        publications.map(({ state }) => state?.phase),
+        ["running"],
+      );
+
+      yield* Ref.set(
+        parent,
+        captain({
+          status: "completed",
+          latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:01:00.000Z"),
+          latestRunQuiet: true,
+        }),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      assert.isTrue(publications.at(-1)?.url.includes(`/threads/${THREAD_ID}/`) ?? false);
+      assert.equal(publications.at(-1)?.state?.phase, "waiting_for_input");
+
+      // The captain's next turn does not take the question back, or its end would ring again.
+      yield* Ref.set(parent, captain({ activityRunStatus: "running" }));
+      yield* relay.publishThread(THREAD_ID);
+      assert.lengthOf(publications, 2);
+    }),
+  );
+
   it.effect("reads a tool completion only when it can end background work", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
