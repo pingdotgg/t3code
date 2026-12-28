@@ -45,6 +45,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
+  isThreadDeletionConfirmed,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -505,6 +506,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
+  const [wasLoaded, setWasLoaded] = useState(thread !== null);
+  if (thread !== null && !wasLoaded) setWasLoaded(true);
+  const threadDeleted = isThreadDeletionConfirmed({
+    status: useAtomValue(environmentThreadDetails.statusAtom(threadRef)),
+    wasLoaded,
+    firstMessagePending: useAtomValue(
+      threadPendingMessageAtom(scopedThreadKey(threadRef)),
+      (message) => message !== null,
+    ),
+    shellExists: shell !== null,
+  });
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
@@ -1445,6 +1457,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
           hasWorktree={shell?.worktreePath != null}
+          threadDeleted={threadDeleted}
           syncingMessages={syncingMessages}
           latestRun={latestRun}
           runlessWorkStartedAt={runlessWorkStartedAt}
@@ -1526,6 +1539,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           <Composer
             threadRef={threadRef}
             bottomInset={bottomInset}
+            threadDeleted={threadDeleted}
             workspaceMissing={missingWorkspace !== null}
             run={composerRun}
             accessory={composerAccessory}
@@ -1541,6 +1555,7 @@ interface ThreadTimelinePaneProps {
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
   readonly hasWorktree: boolean;
+  readonly threadDeleted: boolean;
   readonly syncingMessages: boolean;
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly runlessWorkStartedAt: string | null;
@@ -1565,6 +1580,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     guestShare,
     shellPreparing,
     hasWorktree,
+    threadDeleted,
     syncingMessages,
     latestRun,
     runlessWorkStartedAt,
@@ -2235,6 +2251,17 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     !historyLoading &&
     !hasMoreHistory;
 
+  // In place of the list, which can still hold the first message or its worktree setup.
+  if (threadDeleted) {
+    return (
+      <ThreadPlaceholder
+        title={m(msg("This thread was deleted."))}
+        left={contentSidesLeft}
+        right={contentSidesRight}
+      />
+    );
+  }
+
   return (
     <TimelineContext.Provider value={actions}>
       {timeline}
@@ -2263,7 +2290,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 /** Mounted only when the thread has no messages to show, so reading top safe area never runs during timeline scroll. */
 function ThreadPlaceholder(props: {
   readonly title: string;
-  readonly detail: string;
+  readonly detail?: string;
   readonly left: number;
   readonly right: number;
 }) {
@@ -2292,15 +2319,17 @@ function ThreadPlaceholder(props: {
       >
         {props.title}
       </Text>
-      <Text
-        fontSize={14}
-        color={theme.secondary}
-        textAlign="center"
-        numberOfLines={0}
-        layout={{ maxWidth: 320 }}
-      >
-        {props.detail}
-      </Text>
+      {props.detail === undefined ? null : (
+        <Text
+          fontSize={14}
+          color={theme.secondary}
+          textAlign="center"
+          numberOfLines={0}
+          layout={{ maxWidth: 320 }}
+        >
+          {props.detail}
+        </Text>
+      )}
     </View>
   );
 }

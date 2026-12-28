@@ -64,7 +64,7 @@ import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import { makeEnvironmentThreadState, saveLatestThreadPage } from "./environmentThreads.ts";
-import { resolveThreadSyncPhase } from "./threadState.ts";
+import { isThreadDeletionConfirmed, resolveThreadSyncPhase } from "./threadState.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
@@ -486,6 +486,21 @@ const deleted = (sequence = 3): OrchestrationV2ThreadStreamItem => {
 };
 
 describe("EnvironmentThreads", () => {
+  it("does not call a new thread deleted before its detail first loads", () => {
+    const missing = {
+      status: "deleted",
+      wasLoaded: false,
+      firstMessagePending: false,
+      shellExists: false,
+    } as const;
+    expect(isThreadDeletionConfirmed({ ...missing, firstMessagePending: true })).toBe(false);
+    expect(isThreadDeletionConfirmed({ ...missing, shellExists: true })).toBe(false);
+    expect(isThreadDeletionConfirmed(missing)).toBe(true);
+    expect(
+      isThreadDeletionConfirmed({ ...missing, wasLoaded: true, firstMessagePending: true }),
+    ).toBe(true);
+  });
+
   it.effect.each([
     ["disk", false],
     ["retained", false],

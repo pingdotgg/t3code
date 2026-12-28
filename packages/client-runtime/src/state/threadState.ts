@@ -19,6 +19,22 @@ export class ThreadSyncError extends Schema.TaggedError<ThreadSyncError>()("Thre
 
 export type EnvironmentThreadStatus = "empty" | "cached" | "synchronizing" | "live" | "deleted";
 
+/**
+ * A thread's detail also reads "deleted" on a 404 from before the server created it, so a thread
+ * this reader never saw stays unconfirmed while its first message is pending or a list has it.
+ */
+export function isThreadDeletionConfirmed(input: {
+  readonly status: EnvironmentThreadStatus;
+  readonly wasLoaded: boolean;
+  readonly firstMessagePending: boolean;
+  readonly shellExists: boolean;
+}): boolean {
+  return (
+    input.status === "deleted" &&
+    (input.wasLoaded || (!input.firstMessagePending && !input.shellExists))
+  );
+}
+
 /** What the end of a thread's timeline says while its messages load or sync. */
 export type ThreadSyncPhase = "loading" | "syncing" | "failed";
 

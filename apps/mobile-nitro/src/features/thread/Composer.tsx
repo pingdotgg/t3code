@@ -660,6 +660,8 @@ export const Composer = memo(function Composer(props: {
     context: OrchestrationMessageContext | undefined,
   ) => Promise<string | null>;
   readonly placeholder?: string;
+  /** Blocks sending; the draft stays, so its text can still be copied. */
+  readonly threadDeleted?: boolean;
   /** True when the thread's workspace folder is missing; blocks sending new messages. */
   readonly workspaceMissing?: boolean;
   /** Shown above the draft, like apps/mobile's new-task context controls. */
@@ -739,6 +741,11 @@ export const Composer = memo(function Composer(props: {
   // Changes only when the `/`, `$` or `@` word under the caret does, not on every keystroke.
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A send reads it after its uploads, when the thread may have been deleted meanwhile.
+  const threadDeletedRef = useRef(false);
+  useLayoutEffect(() => {
+    threadDeletedRef.current = props.threadDeleted === true;
+  }, [props.threadDeleted]);
   const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
   const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -1221,7 +1228,11 @@ export const Composer = memo(function Composer(props: {
     (queuedEdit === null && reviewCommentCount > 0);
   const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
   const sendBlocked =
-    workspaceBlocked || attachmentBlock !== null || operateDenied || modelUnavailable;
+    props.threadDeleted === true ||
+    workspaceBlocked ||
+    attachmentBlock !== null ||
+    operateDenied ||
+    modelUnavailable;
   const sendOpen = !sendBlocked && !importsPending && canEdit && !sendInFlight && !savingPaste;
   const canSend = hasContent && sendOpen && !dictating;
   // Send stops the microphone. Check the draft again once the recording or transcript lands.
@@ -1536,9 +1547,11 @@ export const Composer = memo(function Composer(props: {
     });
     const failure =
       result === null
-        ? appAtomRegistry.get(environmentThreadDetails.errorAtom(props.threadRef)) === null
-          ? "This thread is still loading."
-          : m(msg("Could not load conversation"))
+        ? threadDeletedRef.current
+          ? m(msg("This thread was deleted."))
+          : appAtomRegistry.get(environmentThreadDetails.errorAtom(props.threadRef)) === null
+            ? "This thread is still loading."
+            : m(msg("Could not load conversation"))
         : result._tag === "Failure"
           ? atomCommandFailureMessage(result, m)
           : null;
