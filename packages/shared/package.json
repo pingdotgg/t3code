@@ -192,6 +192,7 @@
     "./markdownClipboard": "./src/markdownClipboard.ts",
     "./markdownLinks": "./src/markdownLinks.ts",
     "./markdownNativeAutolinks": "./src/markdownNativeAutolinks.ts",
+    "./markdownNativeSize": "./src/markdownNativeSize.ts",
     "./markdownProseFileLinks": "./src/markdownProseFileLinks.ts",
     "./markdownScriptPunctuationAutolinks": "./src/markdownScriptPunctuationAutolinks.ts",
     "./fileLinks": "./src/fileLinks.ts",
