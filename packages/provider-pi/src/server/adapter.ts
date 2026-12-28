@@ -1418,7 +1418,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const scheduleStreamFlush =
         /* Provider events include streaming deltas; avoid a span for each update. */
         Effect.fnUntraced(function* (turn: ActivePiTurn, item: PiStreamItemState) {
-          if (item.flushScheduled || item.completed) return;
+          if (item.completed) return;
+          // A tool row is published at once, so text held for the flush would land below it.
+          if (!item.published && item.text.trim().length > 0) {
+            return yield* emitStreamItem(turn, item, true);
+          }
+          if (item.flushScheduled) return;
           item.flushScheduled = true;
           yield* Effect.sleep(Duration.millis(STREAM_FLUSH_MS)).pipe(
             Effect.andThen(
