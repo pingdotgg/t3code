@@ -1185,7 +1185,7 @@ function EditableFileSurface({
             nextLineAnnotations,
             lineAnnotations,
             changes,
-            editedContents ?? externalFile.contents,
+            (offset) => editor.getEditState()?.document?.charAt(offset) ?? "",
           );
     setLineAnnotations(remapped);
     for (const annotation of remapped) {

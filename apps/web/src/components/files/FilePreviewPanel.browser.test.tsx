@@ -1557,6 +1557,26 @@ describe("source file highlight quoting", () => {
     await expectSaved("L2 to L5", `${split}const four = 4;`);
     await userEvent.keyboard(undo);
     await expectSaved("L2 to L5", split);
+
+    // An open draft keeps its typed text when edits move it onto, or delete, another comment.
+    const shadow = screen.container.querySelector("diffs-container")!.shadowRoot!;
+    await userEvent.click(shadow.querySelector<HTMLElement>('[data-column-number="6"]')!);
+    await screen.getByRole("textbox", { name: "Comment on lines L6" }).fill("Not sent yet");
+    const expectDraft = (line: string) =>
+      expect
+        .element(screen.getByRole("textbox", { name: `Comment on lines ${line}` }))
+        .toHaveValue("Not sent yet");
+    await userEvent.click(editor.querySelector<HTMLElement>('[data-line="5"]')!);
+    await userEvent.keyboard("{End}{Delete}");
+    await expectDraft("L5");
+    await userEvent.keyboard(undo);
+    await expectDraft("L6");
+    await userEvent.click(editor.querySelector<HTMLElement>('[data-line="1"]')!);
+    await userEvent.keyboard("{End}{Shift>}{ArrowDown>4/}{End}{/Shift}{Delete}");
+    await expectDraft("L2");
+    await userEvent.keyboard(undo);
+    await expectDraft("L6");
+    await expectSaved("L2 to L5", split);
   });
 
   it.each([

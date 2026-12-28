@@ -95,14 +95,23 @@ describe("file comment annotations", () => {
     ["the commented lines deleted whole", [[2, 0, 5, 0, ""]], null],
   ] as const)("maps a comment range through %s", (_label, edits, expected) => {
     const current = annotated(3, 5);
+    // Lines are "line N" and a break, seven characters each.
+    const offsetAt = (line: number, character: number) => line * 7 + character;
     const changes = edits.map(([startLine, startCharacter, endLine, endCharacter, text]) => ({
       range: {
         start: { line: startLine, character: startCharacter },
         end: { line: endLine, character: endCharacter },
       },
+      start: offsetAt(startLine, startCharacter),
+      end: offsetAt(endLine, endCharacter),
       text,
     }));
-    expect(remapFileCommentAnnotations(current, current, changes, contents)).toEqual(
+    const edited = changes.reduceRight(
+      (text, change) => text.slice(0, change.start) + change.text + text.slice(change.end),
+      contents,
+    );
+    const charAt = (offset: number) => edited.charAt(offset);
+    expect(remapFileCommentAnnotations(current, current, changes, charAt)).toEqual(
       expected ? annotated(expected[0], expected[1]) : [],
     );
   });

@@ -2,11 +2,7 @@ import type { LineAnnotation, SelectedLineRange } from "@pierre/diffs";
 import type { EditorChange } from "@pierre/diffs/edit";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
-import {
-  fileLineRange,
-  fileReviewCommentMatches,
-  type ReviewCommentContext,
-} from "~/reviewCommentContext";
+import { fileReviewCommentMatches, type ReviewCommentContext } from "~/reviewCommentContext";
 
 export interface FileCommentAnnotationEntry {
   id: string;
@@ -49,87 +45,112 @@ export function formatFileCommentRange(
     : resolve(msg`L${{ start: String(startLine) }} to L${{ end: String(endLine) }}`);
 }
 
-type TextChange = Pick<EditorChange, "range" | "text">;
+type TextChange = Pick<EditorChange, "range" | "text" | "start" | "end">;
+
+interface LineEdit extends TextChange {
+  readonly lineDelta: number;
+  /** Nothing is left on the line after the replaced text. */
+  readonly reachesLineEnd: boolean;
+}
 
 /** Redo maps an entry again; returning the same object keeps it equal to later history. */
 const lastMapped = new WeakMap<FileCommentAnnotationEntry, FileCommentAnnotationEntry>();
 
 /**
- * Moves the `current` comments through an edit of `contentsBefore`. The editor hands back
- * the current entries, except on undo: then they are the ones it saved before the edit.
+ * Moves the `current` comments through an edit; `charAt` reads the edited text. The editor hands
+ * back the current entries, except on undo: then they are the ones it saved before the edit.
  */
 export function remapFileCommentAnnotations(
   editorAnnotations: ReadonlyArray<FileCommentLineAnnotation>,
   current: ReadonlyArray<FileCommentLineAnnotation>,
   changes: ReadonlyArray<TextChange>,
-  contentsBefore: string,
+  charAt: (offset: number) => string,
 ): FileCommentLineAnnotation[] {
   const saved = new Map(
     editorAnnotations.flatMap(({ metadata }) =>
       metadata.entries.map((entry) => [entry.id, entry] as const),
     ),
   );
-  const entries: FileCommentAnnotationEntry[] = [];
-  for (const entry of current.flatMap(({ metadata }) => metadata.entries)) {
-    const savedEntry = saved.get(entry.id) ?? entry;
-    saved.delete(entry.id);
-    if (savedEntry !== entry) {
-      const { startLine, endLine } = savedEntry;
-      const unchanged = savedEntry.kind === entry.kind && savedEntry.text === entry.text;
-      entries.push(unchanged ? savedEntry : { ...entry, startLine, endLine });
-      continue;
-    }
-    const range = mapRangeThroughChanges(entry, changes, contentsBefore);
-    if (!range) continue;
-    const previous = lastMapped.get(entry);
-    const mapped =
-      previous?.startLine === range.startLine && previous.endLine === range.endLine
-        ? previous
-        : { ...entry, ...range };
-    lastMapped.set(entry, mapped);
-    entries.push(mapped);
-  }
-  return annotateLastLines([...entries, ...saved.values()]);
+  const edits = lineEdits(changes, charAt);
+  // Pierre keys annotations by index, so merging or dropping one would remount an open draft
+  // after it and lose the typed text.
+  const hasDraft = current.some(({ metadata }) =>
+    metadata.entries.some((entry) => entry.kind === "draft"),
+  );
+  const mapped = current.flatMap((annotation) => {
+    let { lineNumber } = annotation;
+    const entries = annotation.metadata.entries.flatMap((entry) => {
+      const savedEntry = saved.get(entry.id) ?? entry;
+      saved.delete(entry.id);
+      if (savedEntry !== entry) {
+        const { startLine, endLine } = savedEntry;
+        const unchanged = savedEntry.kind === entry.kind && savedEntry.text === entry.text;
+        return [unchanged ? savedEntry : { ...entry, startLine, endLine }];
+      }
+      const { deleted, ...range } = mapRangeThroughEdits(entry, edits);
+      if (deleted) {
+        lineNumber = range.endLine;
+        return [];
+      }
+      const previous = lastMapped.get(entry);
+      const next =
+        previous?.startLine === range.startLine && previous.endLine === range.endLine
+          ? previous
+          : { ...entry, ...range };
+      lastMapped.set(entry, next);
+      return [next];
+    });
+    const [first] = entries;
+    if (first) lineNumber = first.endLine;
+    return first || hasDraft ? [{ lineNumber, metadata: { entries } }] : [];
+  });
+  const restored = editorAnnotations.flatMap(({ lineNumber, metadata }) => {
+    const entries = metadata.entries.filter((entry) => saved.has(entry.id));
+    return entries.length > 0 ? [{ lineNumber, metadata: { entries } }] : [];
+  });
+  return [...mapped, ...restored];
 }
 
-function annotateLastLines(
-  entries: ReadonlyArray<FileCommentAnnotationEntry>,
-): FileCommentLineAnnotation[] {
-  const entriesByLine = new Map<number, FileCommentAnnotationEntry[]>();
-  for (const entry of entries) {
-    const onLine = entriesByLine.get(entry.endLine);
-    if (onLine) onLine.push(entry);
-    else entriesByLine.set(entry.endLine, [entry]);
-  }
-  return Array.from(entriesByLine, ([lineNumber, onLine]) => ({
-    lineNumber,
-    metadata: { entries: onLine },
-  }));
-}
-
-/** Changes are sorted and use positions from before the edit. Null when the range was deleted. */
-function mapRangeThroughChanges(
-  range: { startLine: number; endLine: number },
+function lineEdits(
   changes: ReadonlyArray<TextChange>,
-  contentsBefore: string,
-): { startLine: number; endLine: number } | null {
+  charAt: (offset: number) => string,
+): LineEdit[] {
+  let offsetDelta = 0;
+  return changes.map((change) => {
+    const { range, text, start, end } = change;
+    offsetDelta += text.length - (end - start);
+    return {
+      ...change,
+      lineDelta: text.split("\n").length - 1 - (range.end.line - range.start.line),
+      reachesLineEnd: /^[\r\n]?$/.test(charAt(end + offsetDelta)),
+    };
+  });
+}
+
+/** Edits are sorted and use positions from before the change. */
+function mapRangeThroughEdits(
+  range: { startLine: number; endLine: number },
+  edits: ReadonlyArray<LineEdit>,
+): { startLine: number; endLine: number; deleted: boolean } {
   const first = range.startLine - 1;
   const last = range.endLine - 1;
   let startLine = range.startLine;
   let endLine = range.endLine;
-  for (const { range: replaced, text } of changes) {
+  for (const { range: replaced, text, lineDelta, reachesLineEnd } of edits) {
     const { start, end } = replaced;
     if (start.line > last) break;
-    const lineDelta = text.split("\n").length - 1 - (end.line - start.line);
     if (lineDelta === 0 && start.line === end.line) continue;
 
     // A whole-line replacement ends at the start of the next line, which it does not touch.
     const endLineIndex = end.character === 0 && text.endsWith("\n") ? end.line - 1 : end.line;
     const deletesPastEnd = endLineIndex > last;
+    const reachesRangeEnd = end.line === last && reachesLineEnd;
     const beginsBeforeRange = start.line < first;
     const coversStart = beginsBeforeRange || (start.line === first && start.character === 0);
-    if (text === "" && coversStart && (deletesPastEnd || endsLine(end, last, contentsBefore)))
-      return null;
+    if (text === "" && coversStart && (deletesPastEnd || reachesRangeEnd)) {
+      const line = startLine + start.line - first;
+      return { startLine: line, endLine: line, deleted: true };
+    }
 
     const isInsertion = start.line === end.line && start.character === end.character;
     if (beginsBeforeRange || (isInsertion && coversStart)) {
@@ -140,15 +161,9 @@ function mapRangeThroughChanges(
     if (deletesPastEnd) {
       const removesStartLine = text === "" && start.character === 0;
       endLine += start.line - last - (removesStartLine ? 1 : 0);
-    } else if (!endsLine(start, last, contentsBefore)) endLine += lineDelta;
+    } else if (!(isInsertion && reachesRangeEnd)) endLine += lineDelta;
   }
-  return { startLine, endLine: Math.max(startLine, endLine) };
-}
-
-function endsLine(position: TextChange["range"]["start"], line: number, contents: string): boolean {
-  if (position.line !== line) return false;
-  const [text = ""] = fileLineRange(contents, line + 1, line + 1);
-  return position.character >= text.length;
+  return { startLine, endLine: Math.max(startLine, endLine), deleted: false };
 }
 
 /**
@@ -161,19 +176,26 @@ export function restoreFileCommentAnnotations(
   relativePath: string,
   contents: string,
 ): FileCommentLineAnnotation[] {
-  const entries: FileCommentAnnotationEntry[] = [];
+  const entriesByLine = new Map<number, FileCommentAnnotationEntry[]>();
   for (const comment of reviewComments) {
     if (comment.sectionId !== `file:${relativePath}` || comment.text.length === 0) continue;
     if (!fileReviewCommentMatches(comment, contents)) continue;
-    entries.push({
+    const endLine = comment.endIndex + 1;
+    const entry: FileCommentAnnotationEntry = {
       id: comment.id,
       kind: "comment",
       startLine: comment.startIndex + 1,
-      endLine: comment.endIndex + 1,
+      endLine,
       text: comment.text,
-    });
+    };
+    const entries = entriesByLine.get(endLine);
+    if (entries) entries.push(entry);
+    else entriesByLine.set(endLine, [entry]);
   }
-  return annotateLastLines(entries);
+  return Array.from(entriesByLine, ([lineNumber, entries]) => ({
+    lineNumber,
+    metadata: { entries },
+  }));
 }
 
 /** Drafts and the comments still in the prompt; sent or removed ones are not shown or re-added. */
