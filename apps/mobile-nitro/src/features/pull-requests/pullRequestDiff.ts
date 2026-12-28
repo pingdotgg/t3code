@@ -22,6 +22,7 @@ import {
   type PullRequestDiffPage,
 } from "../review/pullRequestDiffPages.ts";
 import type { ReviewParsedDiff } from "../review/reviewModel.ts";
+import type { changeRequestTermKind } from "./pullRequestPresentation.ts";
 
 export type PullRequestParams = DetailRoutes["PullRequest"];
 
@@ -44,7 +45,10 @@ const NO_LOADS = new Map();
  * The pull request's diff, page by page as `loadMore` asks, parsed into review files. Like
  * apps/mobile's usePullRequestDiff without commit diffs or loading withheld files one by one.
  */
-export function usePullRequestDiff(params: PullRequestParams) {
+export function usePullRequestDiff(
+  params: PullRequestParams,
+  term: ReturnType<typeof changeRequestTermKind>,
+) {
   const m = useMessages();
   const locale = useLocale();
   const target = useMemo(() => pullRequestTarget(params), [params]);
@@ -67,9 +71,9 @@ export function usePullRequestDiff(params: PullRequestParams) {
   }, [cursor, key, page, state.key, state.pages]);
   if (state.key !== key || state.pages !== pages) setState({ key, cursor, pages });
   const parsed = useMemo(() => {
-    const diff = getCachedPullRequestDiffPages(pages, key, m, locale);
+    const diff = getCachedPullRequestDiffPages(pages, key, term, m, locale);
     return withWithheldFiles(diff, NO_LOADS, false, key, m, locale);
-  }, [key, pages, m, locale]);
+  }, [key, pages, term, m, locale]);
   const nextCursor = pages.at(-1)?.result.nextCursor ?? null;
   const pending = result.waiting || result._tag === "Initial";
   const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;

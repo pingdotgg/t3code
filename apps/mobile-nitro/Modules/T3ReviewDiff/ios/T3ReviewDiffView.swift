@@ -1037,6 +1037,14 @@ private enum ReviewDiffHorizontalPanKind {
   case fileHeaderPath
 }
 
+private struct ReviewDiffFileHeaderCounts {
+  let deletions: String?
+  let deletionsWidth: CGFloat
+  let additions: String?
+  let additionsWidth: CGFloat
+  let width: CGFloat
+}
+
 private struct ReviewDiffFileHeaderPathLayout {
   let displayPath: String
   let rect: CGRect
@@ -2201,27 +2209,25 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
 
     drawViewedCheckbox(rect: interactiveRects.checkbox, checked: viewedFileIds.contains(fileId))
 
-    let deletions = row.deletions ?? 0
-    let additions = row.additions ?? 0
-    let deleteText = "-\(deletions)"
-    let addText = "+\(additions)"
-    let deleteWidth = textWidth(deleteText, font: fileHeaderMetaFont)
-    let addWidth = textWidth(addText, font: fileHeaderMetaFont)
-    let countsGap = min(style.fileHeaderCountGap, 4)
-    let countsWidth = deleteWidth + countsGap + addWidth
-    let countsX = interactiveRects.checkbox.minX - 10 - countsWidth
-    drawSingleLineText(
-      deleteText,
-      rect: CGRect(x: countsX, y: centerY - 9, width: deleteWidth, height: 18),
-      color: theme.deleteText,
-      font: fileHeaderMetaFont
-    )
-    drawSingleLineText(
-      addText,
-      rect: CGRect(x: countsX + deleteWidth + countsGap, y: centerY - 9, width: addWidth, height: 18),
-      color: theme.addText,
-      font: fileHeaderMetaFont
-    )
+    let counts = fileHeaderCounts(for: row)
+    let countsMaxX = interactiveRects.checkbox.minX - 10
+    if let deletions = counts.deletions {
+      drawSingleLineText(
+        deletions,
+        rect: CGRect(x: countsMaxX - counts.width, y: centerY - 9, width: counts.deletionsWidth, height: 18),
+        color: theme.deleteText,
+        font: fileHeaderMetaFont
+      )
+    }
+    if let additions = counts.additions {
+      drawSingleLineText(
+        additions,
+        rect: CGRect(
+          x: countsMaxX - counts.additionsWidth, y: centerY - 9, width: counts.additionsWidth, height: 18),
+        color: theme.addText,
+        font: fileHeaderMetaFont
+      )
+    }
 
     let pathLayout = fileHeaderPathLayout(for: row, cardRect: cardRect)
     let pathOffset = horizontalOffset(for: resolvedFileId(for: row), kind: .fileHeaderPath)
@@ -2324,6 +2330,22 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     )
   }
 
+  /// Nonzero counts, deletions first; drawing and path layout share it so the path ends where counts start.
+  private func fileHeaderCounts(for row: ReviewDiffNativeRow) -> ReviewDiffFileHeaderCounts {
+    let deletions = (row.deletions ?? 0) > 0 ? "-\(row.deletions ?? 0)" : nil
+    let additions = (row.additions ?? 0) > 0 ? "+\(row.additions ?? 0)" : nil
+    let deletionsWidth = deletions.map { textWidth($0, font: fileHeaderMetaFont) } ?? 0
+    let additionsWidth = additions.map { textWidth($0, font: fileHeaderMetaFont) } ?? 0
+    let gap = deletions != nil && additions != nil ? min(style.fileHeaderCountGap, 4) : 0
+    return ReviewDiffFileHeaderCounts(
+      deletions: deletions,
+      deletionsWidth: deletionsWidth,
+      additions: additions,
+      additionsWidth: additionsWidth,
+      width: deletionsWidth + gap + additionsWidth
+    )
+  }
+
   private func fileHeaderPathLayout(
     for row: ReviewDiffNativeRow,
     cardRect: CGRect
@@ -2331,13 +2353,7 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     let centerY = cardRect.midY
     let interactiveRects = fileHeaderInteractiveRects(for: row, cardRect: cardRect)
 
-    let deletions = row.deletions ?? 0
-    let additions = row.additions ?? 0
-    let deleteWidth = textWidth("-\(deletions)", font: fileHeaderMetaFont)
-    let addWidth = textWidth("+\(additions)", font: fileHeaderMetaFont)
-    let countsGap = min(style.fileHeaderCountGap, 4)
-    let countsWidth = deleteWidth + countsGap + addWidth
-    let countsX = interactiveRects.checkbox.minX - 10 - countsWidth
+    let countsX = interactiveRects.checkbox.minX - 10 - fileHeaderCounts(for: row).width
     let pathX = interactiveRects.icon.maxX + 10
     let pathWidth = max(CGFloat(24), countsX - pathX - 12)
     let displayPath: String

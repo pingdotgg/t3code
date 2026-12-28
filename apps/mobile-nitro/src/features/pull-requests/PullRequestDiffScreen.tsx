@@ -36,6 +36,7 @@ import {
   usePullRequestFilesViewed,
   withoutTestFiles,
 } from "./pullRequestDiff.ts";
+import { changeRequestTerm, changeRequestTermKind } from "./pullRequestActions.ts";
 import { PullRequestFilesScreen } from "./PullRequestFilesScreen.tsx";
 import { guideFocusedRows } from "@t3tools/client-runtime/review-guide-tour";
 import { annotatePullRequestDiff, reviewPosition } from "./pullRequestDiffComments.ts";
@@ -59,7 +60,10 @@ export function PullRequestDiffScreen() {
   );
   const permissions = usePullRequestPermissions(params.environmentId, detail);
   const reviewDraft = usePullRequestReviewDraft(params);
-  const diff = usePullRequestDiff(params);
+  const diff = usePullRequestDiff(
+    params,
+    changeRequestTermKind(changeRequestTerm((detail ?? params.initialSummary)?.provider)),
+  );
   const viewed = usePullRequestFilesViewed(params, detail);
   const [hideTests, setHideTests] = useState(false);
   const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);

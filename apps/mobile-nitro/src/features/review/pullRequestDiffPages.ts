@@ -1,16 +1,19 @@
 import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
 import type { PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
 
-import { msg } from "gt-i18n";
+import { msg, select } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
+import type { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
 import {
   buildReviewParsedDiff,
   type ReviewParsedDiff,
   type ReviewRenderableFile,
 } from "./reviewModel.ts";
 
-// Copied from apps/mobile's features/pull-requests, with the host's term fixed to "pull request".
+// Copied from apps/mobile's features/pull-requests.
+
+type ChangeRequestTermKind = ReturnType<typeof changeRequestTermKind>;
 
 export interface PullRequestDiffPage {
   readonly cursor: string | null;
@@ -18,6 +21,7 @@ export interface PullRequestDiffPage {
 }
 
 interface CachedPullRequestDiffPages {
+  readonly term: ChangeRequestTermKind;
   readonly pages: readonly PullRequestDiffPage[];
   readonly cache: WeakMap<PullRequestDiffResult, ReviewParsedDiff>;
   readonly parsed: ReviewParsedDiff;
@@ -32,6 +36,7 @@ const parsedSnapshots = new WeakMap<
 export function getCachedPullRequestDiffPages(
   pages: readonly PullRequestDiffPage[],
   scope: string,
+  term: ChangeRequestTermKind,
   resolve: MessageResolver = m,
   locale = "",
 ): ReviewParsedDiff {
@@ -45,7 +50,8 @@ export function getCachedPullRequestDiffPages(
   }
   const previous = snapshots.get(key);
   if (
-    previous?.pages.length === pages.length &&
+    previous?.term === term &&
+    previous.pages.length === pages.length &&
     pages.every((page, index) => {
       const cached = previous.pages[index];
       return cached?.cursor === page.cursor && cached.result === page.result;
@@ -53,8 +59,8 @@ export function getCachedPullRequestDiffPages(
   )
     return previous.parsed;
   const cache = previous?.cache ?? new WeakMap<PullRequestDiffResult, ReviewParsedDiff>();
-  const parsed = combinePullRequestDiffPages(pages, cache, scope, resolve);
-  snapshots.set(key, { pages, cache, parsed });
+  const parsed = combinePullRequestDiffPages(pages, cache, scope, term, resolve);
+  snapshots.set(key, { term, pages, cache, parsed });
   return parsed;
 }
 
@@ -84,6 +90,7 @@ export function combinePullRequestDiffPages(
   pages: readonly PullRequestDiffPage[],
   cache: WeakMap<PullRequestDiffResult, ReviewParsedDiff>,
   scope: string,
+  term: ChangeRequestTermKind,
   resolve: MessageResolver = m,
 ): ReviewParsedDiff {
   const parsed = pages.map((page) => {
@@ -133,9 +140,7 @@ export function combinePullRequestDiffPages(
       pages.some((page) => page.result.truncated) ||
       parsed.some((page) => page.kind === "raw" || (page.kind === "files" && page.notice !== null))
         ? resolve(
-            msg(
-              "Some file contents are unavailable. Open the pull request on its provider to see the full changes.",
-            ),
+            msg`Some file contents are unavailable. Open the ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} on its provider to see the full changes.`,
           )
         : null,
   };

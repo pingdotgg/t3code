@@ -27,6 +27,7 @@ import {
   usePullRequestFilesViewed,
   withoutTestFiles,
 } from "./pullRequestDiff.ts";
+import { changeRequestTerm, changeRequestTermKind } from "./pullRequestActions.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type Rows = {
@@ -190,7 +191,10 @@ export function PullRequestFilesScreen(props?: { readonly inspector?: PullReques
     useAtomValue(pullRequests.detail(pullRequestTarget(params))),
     () => null,
   );
-  const ownDiff = usePullRequestDiff(params);
+  const ownDiff = usePullRequestDiff(
+    params,
+    changeRequestTermKind(changeRequestTerm((detail ?? params.initialSummary)?.provider)),
+  );
   const diff = inspector?.diff ?? ownDiff;
   const viewed = usePullRequestFilesViewed(params, detail);
   const [ownHideTests, setOwnHideTests] = useState(false);

@@ -23,6 +23,7 @@ import { Pressable } from "../../../ui/Pressable.tsx";
 import { ScrollPage } from "../../../ui/ScrollPage.tsx";
 import { useTheme } from "../../../ui/theme.ts";
 import { ForgeChangeRequest, ForgeMarkdown } from "../../forge/ForgeMarkdown.tsx";
+import { changeRequestTerm, changeRequestTermKind } from "../pullRequestActions.ts";
 import { pullRequestTarget, usePullRequestDiff } from "../pullRequestDiff.ts";
 import { usePullRequestPermissions } from "../pullRequestPermissions.ts";
 import { CardGroup, CardRow, ErrorText } from "../PullRequestUI.tsx";
@@ -54,7 +55,10 @@ export function PullRequestGuideStopScreen() {
   const stopCount = guide?.stops.length ?? 0;
   const position = Math.max(0, Math.min(params.position, stopCount - 1));
   const stop = guide?.stops[position];
-  const diff = usePullRequestDiff(params);
+  const diff = usePullRequestDiff(
+    params,
+    changeRequestTermKind(changeRequestTerm((pr ?? params.initialSummary)?.provider)),
+  );
   const files = useMemo(() => guideDiffFiles(diff.pages), [diff.pages]);
   const loadedPaths = new Set(
     diff.parsed.kind === "files" ? diff.parsed.files.map((file) => file.path) : [],

@@ -200,6 +200,7 @@ import {
   setActiveThreadSearch,
 } from "./threadSearchHistory.ts";
 import {
+  requestSearchMatchJump,
   ThreadListRow,
   threadRowsEqual,
   type ThreadRowContext,
@@ -1750,6 +1751,7 @@ function ChatsContent() {
       return true;
     }
     rememberActiveThreadSearch();
+    requestSearchMatchJump(contextFor(entry).searchMatch);
     openAppLink({
       kind: "thread",
       environmentId: entry.item.thread.environmentId,

@@ -7,6 +7,7 @@ import {
   sortProjectsByGroupOrder,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -741,6 +742,9 @@ function OpenCommandPaletteContent() {
       item.kind === "thread" && query.trim() && !query.startsWith(">")
         ? threads.find((candidate) => scopedKey(candidate.environmentId, candidate.id) === item.key)
         : undefined;
+    // A message result opens the thread at that message.
+    const messageId = item.fromMessages ? contentMatchByKey.get(item.key)?.messageId : undefined;
+    if (messageId) requestThreadMessageJump(item.key, messageId);
     if (thread && !item.secondary) {
       claimThreadOpen(thread.environmentId, thread.id, Date.now());
     }

@@ -871,7 +871,8 @@ export function PullRequestScreen() {
     [kind, newestFirst, visibility],
   );
   const [refreshing, setRefreshing] = useState(false);
-  const diff = usePullRequestDiff(params);
+  const term = changeRequestTerm(identity?.provider);
+  const diff = usePullRequestDiff(params, changeRequestTermKind(term));
   const viewed = usePullRequestFilesViewed(params, pr);
 
   // Live checks poll on their own clock while the pull request is open and on screen.
@@ -903,7 +904,6 @@ export function PullRequestScreen() {
     activityResult._tag === "Failure" && activity === null
       ? formatQueryError(activityResult.cause)
       : null;
-  const term = changeRequestTerm(identity?.provider);
 
   const { data: guideData, canWrite: canWriteGuide, running: guideRunning } = guide;
   const { startError: guideStartError, error: guideError } = guide;

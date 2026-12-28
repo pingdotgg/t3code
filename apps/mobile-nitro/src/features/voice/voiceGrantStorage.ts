@@ -31,9 +31,7 @@ export async function writeVoiceGrant(grant: VoiceGrant | null): Promise<void> {
   try {
     await t3Platform().writeCacheFile(MARKER_FILE, grant?.id ?? "");
   } catch (cause) {
-    try {
-      t3Platform().setSecureItem(KEY, "null");
-    } catch {}
+    t3Platform().setSecureItem(KEY, "null");
     if (grant) throw cause;
     return;
   }

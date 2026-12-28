@@ -1207,7 +1207,6 @@
   "f08d0c340f114844": "Old and new files have no newline at end of file.",
   "aa9a4fcd17ffd3c9": "New file has no newline at end of file.",
   "126fbad19fa72d64": "Old file has no newline at end of file.",
-  "fa236885773d64dd": "Some file contents are unavailable. Open the pull request on its provider to see the full changes.",
   "7e7a4e7ffc8d6526": "Diff too large to display. Tap to load it.",
   "fef84ac0cc0dd871": "Diff too large to display here.",
   "fb7f161a96a63695": "Loading diff…",

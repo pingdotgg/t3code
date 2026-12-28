@@ -1207,7 +1207,6 @@
   "f08d0c340f114844": "Los archivos antiguo y nuevo no tienen salto de línea al final.",
   "aa9a4fcd17ffd3c9": "El archivo nuevo no tiene salto de línea al final.",
   "126fbad19fa72d64": "El archivo antiguo no tiene salto de línea al final.",
-  "fa236885773d64dd": "Algunos contenidos de archivos no están disponibles. Abre la pull request en su proveedor para ver todos los cambios.",
   "7e7a4e7ffc8d6526": "El diff es demasiado grande para mostrarlo. Toca para cargarlo.",
   "fef84ac0cc0dd871": "El diff es demasiado grande para mostrarlo aquí.",
   "fb7f161a96a63695": "Cargando el diff…",
