@@ -38,6 +38,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -101,6 +102,15 @@ const PEER_LINK_RENEWAL_STEP = Duration.days(1);
 const RENEWABLE_ACCESS_TOKEN_TTL = Duration.hours(1);
 const RENEWABLE_SESSION_WINDOW = Duration.days(30);
 const PAIRING_LINK_SUBJECT = "one-time-token";
+
+/**
+ * How long a T3 Connect login lasts: 50 to 60 minutes. Apps ask the relay for the next one just
+ * before the end, so with one lifetime for all, apps that signed in together would keep returning
+ * together. All logins of one device last equally long, because its newest must end last: the app
+ * and `SessionStore.awaitInvalidation` both rely on that.
+ */
+const connectSessionTtl = (proofKeyThumbprint: string) =>
+  Duration.seconds(3_600 - ((Hash.string(proofKeyThumbprint) >>> 0) % 601));
 
 export interface McpClientSession {
   readonly sessionId: AuthSessionId;
@@ -1236,7 +1246,11 @@ export const make = Effect.gen(function* () {
                   ...(input?.proofKeyThumbprint
                     ? {
                         proofKeyThumbprint: input.proofKeyThumbprint,
-                        ttl: renewable ? RENEWABLE_ACCESS_TOKEN_TTL : Duration.hours(1),
+                        ttl: renewable
+                          ? RENEWABLE_ACCESS_TOKEN_TTL
+                          : grant.subject === CLOUD_CONNECT_SUBJECT
+                            ? connectSessionTtl(input.proofKeyThumbprint)
+                            : Duration.hours(1),
                       }
                     : {}),
                   ...(renewable ? { renewalWindow: RENEWABLE_SESSION_WINDOW } : {}),
