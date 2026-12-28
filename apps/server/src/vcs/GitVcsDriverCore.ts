@@ -6775,8 +6775,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ? yield* stageCommitChanges(cwd, options.stage.filePaths)
               : undefined;
           if (snapshot) yield* snapshot.recordStaged;
-          const hasStagedChanges = selection
-            ? yield* runGit(
+          const checkStagedChanges = selection
+            ? runGit(
                 "GitVcsDriver.commit.stagedChanges",
                 cwd,
                 [
@@ -6795,14 +6795,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   () => Effect.succeed(false),
                 ),
               )
-            : (yield* executeGit(
-                "GitVcsDriver.commit.stagedChanges",
-                cwd,
-                [...diffCached, "--quiet"],
-                {
-                  allowNonZeroExit: true,
-                },
-              )).exitCode !== 0;
+            : executeGit("GitVcsDriver.commit.stagedChanges", cwd, [...diffCached, "--quiet"], {
+                allowNonZeroExit: true,
+              }).pipe(Effect.map(({ exitCode }) => exitCode !== 0));
+          // Every commit needs the config read, so it overlaps a check the commit waits for anyway.
+          const [hasStagedChanges, stripsMessageLine] = yield* Effect.all(
+            [checkStagedChanges, wouldStripCommitMessage(cwd, `${subject}\n${body}`)],
+            { concurrency: 2 },
+          );
           if (!hasStagedChanges) {
             // Like git commit, a merge resolved to HEAD's tree still records its merge commit.
             const mergeHeadPath = yield* runGitStdout("GitVcsDriver.commit.mergeHead", cwd, [
@@ -6834,7 +6834,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               });
             }
           }
-          const stripsMessageLine = yield* wouldStripCommitMessage(cwd, `${subject}\n${body}`);
           // Staging can take a while, and another client may switch the checkout meanwhile.
           yield* requireExpectedBranch();
           // Git labels the UTF-8 bytes passed to -m with i18n.commitEncoding without converting them.
