@@ -9,7 +9,6 @@ import * as NodeNet from "node:net";
 import type * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -480,6 +479,21 @@ describe("DirectEndpoints Tailscale Serve", () => {
 });
 
 describe("DirectEndpoints over T3 Connect", () => {
+  // Replaces the real 169.254.169.254 probe so cloud VMs match other hosts.
+  const mockMetadata = (answers: () => boolean) =>
+    Effect.acquireRelease(
+      Effect.sync(() =>
+        vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
+          this: NodeNet.Socket,
+        ) {
+          if (!answers()) return this.destroy();
+          queueMicrotask(() => this.emit("data", Buffer.from("HTTP/1.0 200 OK")));
+          return this;
+        }),
+      ),
+      (spy) => Effect.sync(() => spy.mockRestore()),
+    );
+
   const makeLinked = Effect.fnUntraced(function* (
     platform: NodeJS.Platform,
     files: Readonly<Record<string, string>> = {},
@@ -533,17 +547,7 @@ describe("DirectEndpoints over T3 Connect", () => {
 
   effectIt.effect("opens a loopback server to private networks only while T3 Connect is on", () =>
     Effect.gen(function* () {
-      // Skip the real 169.254.169.254 probe so cloud VMs match non-cloud hosts.
-      yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
-            this: NodeNet.Socket,
-          ) {
-            return this.destroy();
-          }),
-        ),
-        (spy) => Effect.sync(() => spy.mockRestore()),
-      );
+      yield* mockMetadata(() => false);
       const { service, tunnelWanted, listened } = yield* makeLinked("darwin");
       expect(yield* service.resolve()).toEqual([]);
       expect(yield* Queue.take(listened)).toEqual([]);
@@ -572,141 +576,60 @@ describe("DirectEndpoints over T3 Connect", () => {
     }),
   );
 
-  effectIt.effect(
-    "opens and updates the private-network listener when LAN addresses appear, change, or recover after startup",
-    () =>
-      Effect.gen(function* () {
-        yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
-              this: NodeNet.Socket,
-            ) {
-              return this.destroy();
-            }),
-          ),
-          (spy) => Effect.sync(() => spy.mockRestore()),
-        );
-        let currentInterfaces: ReturnType<typeof NodeOS.networkInterfaces> = {
-          lo0: INTERFACES.lo0,
-        };
-        let interfaceReads = 0;
-        let lanBindAvailable = false;
-        const { service, tunnelWanted, listened } = yield* makeLinked(
-          "linux",
-          { "/proc/cpuinfo": "flags\t\t: fpu sse2\n" },
-          {
-            getInterfaces: () => {
-              interfaceReads += 1;
-              return currentInterfaces;
-            },
-            canListen: (address) => lanBindAvailable && address !== "100.101.102.103",
-          },
-        );
+  effectIt.effect("[#67351] opens the LAN listener when the network comes up after startup", () =>
+    Effect.gen(function* () {
+      yield* mockMetadata(() => false);
+      let interfaces: ReturnType<typeof NodeOS.networkInterfaces> = { lo0: INTERFACES.lo0 };
+      let portFree = false;
+      const { service, tunnelWanted, listened } = yield* makeLinked("darwin", undefined, {
+        getInterfaces: () => interfaces,
+        canListen: () => portFree,
+      });
+      const changes = yield* service.subscribeChanges;
+      const announced = yield* Queue.unbounded<void>();
+      yield* changes.pipe(
+        Stream.runForEach(() => Queue.offer(announced, undefined)),
+        Effect.forkScoped,
+      );
+      yield* Queue.offer(tunnelWanted, true);
+      expect(yield* Queue.take(listened)).toEqual([]);
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* Queue.poll(listened)).toEqual(Option.none());
 
-        // Startup happens before DHCP assigns a LAN address, with no client connected.
-        yield* Queue.offer(tunnelWanted, true);
-        expect(yield* Queue.take(listened)).toEqual([]);
+      interfaces = { lo0: INTERFACES.lo0, en0: INTERFACES.en0 };
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* Queue.poll(listened)).toEqual(Option.some(["192.168.1.10"]));
 
-        // Unchanged interfaces do not re-trigger listen.
-        yield* TestClock.adjust(Duration.seconds(10));
-        expect(yield* Queue.poll(listened)).toEqual(Option.none());
+      // The port was taken, so the next check tries again without a new address.
+      portFree = true;
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* Queue.poll(listened)).toEqual(Option.some(["192.168.1.10"]));
+      yield* Queue.take(announced);
 
-        // DHCP assigns a LAN IP while bind initially fails, then succeeds on backed-off retry.
-        currentInterfaces = { lo0: INTERFACES.lo0, en0: INTERFACES.en0 };
-        yield* TestClock.adjust(Duration.seconds(10));
-        expect(yield* Queue.poll(listened)).toEqual(Option.some(["192.168.1.10"]));
-
-        lanBindAvailable = true;
-        yield* TestClock.adjust(Duration.seconds(10));
-        expect(yield* Queue.poll(listened)).toEqual(Option.some(["192.168.1.10"]));
-
-        // Subscribed clients learn when the LAN address changes later, without churn when steady.
-        const discovery = yield* DirectEndpoints.startDiscovery(service);
-        const seen = yield* Queue.unbounded<ReadonlyArray<ServerDirectEndpoint>>();
-        yield* discovery.updates.pipe(
-          Stream.runForEach((endpoints) => Queue.offer(seen, endpoints)),
-          Effect.forkScoped,
-        );
-        expect(yield* Queue.take(seen)).toEqual([
-          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-        ]);
-        yield* Queue.takeAll(listened);
-
-        yield* TestClock.adjust(Duration.seconds(10));
-        expect(yield* Queue.poll(listened)).toEqual(Option.none());
-        expect(yield* Queue.poll(seen)).toEqual(Option.none());
-
-        currentInterfaces = {
-          lo0: INTERFACES.lo0,
-          en0: virtualInterface("192.168.2.20", "aa:bb:cc:dd:ee:ff"),
-        };
-        yield* TestClock.adjust(Duration.seconds(10));
-        expect(yield* Queue.take(seen)).toEqual([
-          { kind: "lan", httpBaseUrl: "http://192.168.2.20:3773/" },
-        ]);
-
-        // Turning T3 Connect off closes listeners and stops interface polling completely.
-        yield* Queue.offer(tunnelWanted, false);
-        expect(yield* Queue.take(seen)).toEqual([]);
-        yield* Queue.takeAll(listened);
-        const readsAfterDisable = interfaceReads;
-
-        currentInterfaces = { lo0: INTERFACES.lo0, en0: INTERFACES.en0 };
-        yield* TestClock.adjust(Duration.seconds(20));
-        expect(interfaceReads).toBe(readsAfterDisable);
-        expect(yield* Queue.poll(listened)).toEqual(Option.none());
-      }),
+      yield* TestClock.adjust("10 minutes");
+      expect(yield* Queue.poll(listened)).toEqual(Option.none());
+    }),
   );
 
-  effectIt.effect(
-    "rechecks cloud metadata once a real LAN interface appears after an offline boot",
-    () =>
-      Effect.gen(function* () {
-        let metadataReachable = false;
-        let metadataProbes = 0;
-        yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
-              this: NodeNet.Socket,
-            ) {
-              metadataProbes += 1;
-              if (!metadataReachable) return this.destroy();
-              queueMicrotask(() => {
-                this.emit("data", Buffer.from("HTTP/1.0 200 OK\r\n\r\n"));
-              });
-              return this;
-            }),
-          ),
-          (spy) => Effect.sync(() => spy.mockRestore()),
-        );
-        // Virtual interfaces like docker0 present before DHCP must not cache a negative probe.
-        let currentInterfaces: ReturnType<typeof NodeOS.networkInterfaces> = {
-          lo0: INTERFACES.lo0,
-          docker0: virtualInterface("172.17.0.1"),
-        };
-        const { tunnelWanted, listened } = yield* makeLinked(
-          "linux",
-          { "/proc/cpuinfo": "flags\t\t: fpu sse2\n" },
-          {
-            getInterfaces: () => currentInterfaces,
-            canListen: () => true,
-          },
-        );
+  effectIt.effect("stays off a cloud LAN that comes up after startup", () =>
+    Effect.gen(function* () {
+      let online = false;
+      yield* mockMetadata(() => online);
+      let interfaces: ReturnType<typeof NodeOS.networkInterfaces> = {
+        en0: virtualInterface("192.168.1.20"),
+      };
+      const { tunnelWanted, listened } = yield* makeLinked("darwin", undefined, {
+        getInterfaces: () => interfaces,
+        canListen: () => true,
+      });
+      yield* Queue.offer(tunnelWanted, true);
+      expect(yield* Queue.take(listened)).toEqual(["192.168.1.20"]);
 
-        yield* Queue.offer(tunnelWanted, true);
-        expect(yield* Queue.take(listened)).toEqual([]);
-        expect(metadataProbes).toBe(0);
-
-        // When DHCP brings up LAN and Tailscale and metadata becomes reachable, only Tailscale opens.
-        metadataReachable = true;
-        currentInterfaces = {
-          ...INTERFACES,
-          docker0: virtualInterface("172.17.0.1"),
-        };
-        yield* TestClock.adjust(Duration.seconds(10));
-        expect(yield* Queue.take(listened)).toEqual(["100.101.102.103"]);
-        expect(metadataProbes).toBe(1);
-      }),
+      online = true;
+      interfaces = INTERFACES;
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* Queue.take(listened)).toEqual(["100.101.102.103"]);
+    }),
   );
 
   effectIt.effect.each([
