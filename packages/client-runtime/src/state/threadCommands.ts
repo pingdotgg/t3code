@@ -130,6 +130,15 @@ export function createThreadEnvironmentAtoms<R, E>(
     | ThreadCommandQueue.ThreadCommandQueue
     | SecureRandom.SecureRandom
     | R;
+  /** Not in thread order by itself: `queueWhenOffline` and `cancelQueued` hold it around these. */
+  const triageCommand = <Input, A, CE>(
+    name: string,
+    execute: (input: Input) => Effect.Effect<A, CE, CommandServices>,
+  ) =>
+    createEnvironmentCommand(runtime, {
+      label: `environment-data:commands:thread:${name}`,
+      execute,
+    });
   function threadCommand<Input extends { readonly threadId: ThreadId }, A, CE>(
     name: string,
     execute: (input: Input) => Effect.Effect<A, CE, CommandServices>,
@@ -152,15 +161,6 @@ export function createThreadEnvironmentAtoms<R, E>(
       threadOf,
     );
   }
-  /** Not in thread order by itself: `queueWhenOffline` and `cancelQueued` hold it around these. */
-  const triageCommand = <Input, A, CE>(
-    name: string,
-    execute: (input: Input) => Effect.Effect<A, CE, CommandServices>,
-  ) =>
-    createEnvironmentCommand(runtime, {
-      label: `environment-data:commands:thread:${name}`,
-      execute,
-    });
   const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (
     input: LoadEarlierThreadHistoryInput,
   ) {
