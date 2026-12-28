@@ -15,6 +15,7 @@ import { useMessages } from "../../../i18n/messages.ts";
 import { useInspectorPane } from "../../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../../routes.ts";
 import { environmentServerConfigsAtom } from "../../../state/threadList.ts";
+import { projectAtomOrNone } from "../../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../../ui/Grouped.tsx";
 import { NavigationBar } from "../../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../../ui/ScrollPage.tsx";
@@ -64,6 +65,8 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
   }));
   const git = useThreadGit(threadRef);
   const { status, target } = git;
+  const project = useAtomValue(projectAtomOrNone(environmentId, git.shell?.projectId));
+  const tracksRepositories = (project?.trackedFolders?.length ?? 0) > 0;
   const busy = git.operationLabel !== null;
   const isRepo = status?.isRepo ?? true;
   const supportsCommitGraph = useAtomValue(
@@ -225,7 +228,7 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
             icon="point.topleft.down.curvedto.point.bottomright.up"
             title={m(msg("Git graph"))}
             subtitle={m(msg("Commit history and branches"))}
-            disabled={busy || !isRepo || !supportsCommitGraph}
+            disabled={busy || !(isRepo || tracksRepositories) || !supportsCommitGraph}
             chevron
             onPress={() => {
               if (inspector?.onOpenGitGraph !== undefined) {

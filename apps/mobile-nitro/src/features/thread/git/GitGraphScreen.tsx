@@ -22,6 +22,10 @@ import {
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  threadChangedRepositories,
+  threadGitRepositories,
+} from "@t3tools/client-runtime/state/thread-repositories";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   ReviewCommitGraphCommit,
@@ -30,19 +34,21 @@ import type {
 } from "@t3tools/contracts/review";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../../i18n/messages.ts";
 import { useInspectorPane } from "../../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../../routes.ts";
-import { useFilesystemReadAccess } from "../../../state/filesystem.ts";
+import { filesystemEnvironment, useFilesystemReadAccess } from "../../../state/filesystem.ts";
 import { formatQueryError } from "../../../state/forge.ts";
 import { useOptionalAtomValue } from "../../../state/optionalAtom.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
 import { reviewEnvironment } from "../../../state/review.ts";
 import { environmentServerConfigsAtom } from "../../../state/threadList.ts";
+import { environmentThreadDetails, projectAtomOrNone } from "../../../state/threads.ts";
+import { vcsEnvironment } from "../../../state/vcs.ts";
 import { Button } from "../../../ui/Button.tsx";
 import { NavigationBar } from "../../../ui/NavigationBar.tsx";
 import { Pressable } from "../../../ui/Pressable.tsx";
@@ -60,6 +66,8 @@ const DEFAULT_LANE_W = 14;
 const MIN_LANE_W = 10;
 const MAX_VISIBLE_LANES = 7;
 const MAX_RAIL_W = 92;
+const THREAD_FOLDER = "__thread__";
+const NO_GIT_REPOSITORIES: ReadonlyArray<never> = [];
 
 interface GitGraphInspectorProps {
   readonly environmentId: EnvironmentId;
@@ -375,6 +383,46 @@ function RefPill(props: {
 }
 
 /** apps/mobile's GitGraphSheet: read-only commit lane graph with HEAD and All branches scopes. */
+function NitroContinuationRail(props: {
+  readonly row: GitGraphLayoutRow<ReviewCommitGraphCommit>;
+  readonly maxLanes: number;
+  readonly isDark: boolean;
+}) {
+  const { row, maxLanes, isDark } = props;
+  const step = laneStep(maxLanes);
+  const width = Math.min(MAX_RAIL_W, Math.max(step, maxLanes * step));
+  const lanes = [
+    ...row.passing,
+    ...row.outgoing
+      .filter((edge) => !row.passing.some((p) => p.lane === edge.toLane))
+      .map((edge) => ({
+        lane: edge.toLane,
+        colorIndex: edge.colorIndex,
+        ...(edge.dashed ? { dashed: true } : {}),
+      })),
+  ];
+  return (
+    <View layout={{ width, alignSelf: "stretch" }}>
+      {lanes.map((lane) => (
+        <View
+          key={`c${lane.lane}`}
+          layout={{
+            position: "absolute",
+            left: step / 2 + lane.lane * step - STROKE / 2,
+            top: 0,
+            bottom: 0,
+            width: STROKE,
+          }}
+          style={{
+            background: gitGraphLaneColor(lane.colorIndex, isDark),
+            ...(lane.dashed ? { opacity: 0.55 } : {}),
+          }}
+        />
+      ))}
+    </View>
+  );
+}
+
 function NitroCommitDetailPanel(props: {
   readonly commit: ReviewCommitGraphCommit;
   readonly colorIndex: number;
@@ -502,20 +550,88 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
   const threadId = inspector?.threadId ?? routeParams.threadId;
   const [threadRef] = useState(() => ({ environmentId, threadId }));
   const git = useThreadGit(threadRef);
-  const cwd = git.target?.cwd ?? null;
+  const threadOutline = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
+  const project = useAtomValue(projectAtomOrNone(environmentId, git.shell?.projectId));
+  const threadCwd = git.target?.cwd ?? null;
+  const worktreePath = git.target?.worktreePath ?? null;
+  const projectId = project?.id ?? null;
+  const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
   const fileAccess = useFilesystemReadAccess(environmentId);
   const serverConfig = useAtomValue(environmentServerConfigsAtom, (configs) =>
     configs.get(environmentId),
   );
   const supported = serverConfig?.environment.capabilities.commitGraph === true;
 
+  const taskFolderResult = useOptionalAtomValue(
+    tracksFolders && worktreePath !== null
+      ? filesystemEnvironment.taskFolder({
+          environmentId,
+          input: { worktreePath },
+        })
+      : null,
+  );
+  const projectFoldersResult = useOptionalAtomValue(
+    tracksFolders && worktreePath === null && projectId !== null
+      ? filesystemEnvironment.listFolders({
+          environmentId,
+          input: { projectId },
+        })
+      : null,
+  );
+  const taskFolder =
+    taskFolderResult != null
+      ? (AsyncResult.getOrElse(taskFolderResult, () => null)?.taskFolder ?? null)
+      : null;
+  const projectFolders =
+    projectFoldersResult != null
+      ? (AsyncResult.getOrElse(projectFoldersResult, () => null)?.folders ?? null)
+      : null;
+  const threadFolderIsRepo = git.status?.isRepo ?? true;
+  const gitRepositories = threadGitRepositories({
+    changed:
+      threadOutline === null
+        ? NO_GIT_REPOSITORIES
+        : threadChangedRepositories(threadOutline.projection),
+    taskFolder,
+    folders: projectFolders,
+    threadCwd,
+  });
+  const [selectedRepoCwd, setSelectedRepoCwd] = useState<string | null>(
+    () => (inspector === undefined ? routeParams.repositoryCwd : undefined) ?? null,
+  );
+  const matchedRepo =
+    selectedRepoCwd === null
+      ? undefined
+      : gitRepositories.find((repo) => repo.cwd === selectedRepoCwd);
+  const activeRepo = matchedRepo ?? (threadFolderIsRepo ? null : (gitRepositories[0] ?? null));
+  const cwd = selectedRepoCwd ?? activeRepo?.cwd ?? threadCwd;
+  const activeRepoLabel =
+    matchedRepo?.name ??
+    (selectedRepoCwd !== null && selectedRepoCwd === routeParams.repositoryCwd
+      ? routeParams.repositoryName
+      : undefined) ??
+    activeRepo?.name ??
+    null;
+
   const [scope, setScope] = useState<ReviewCommitGraphScope>("head");
   const [loadingMore, setLoadingMore] = useState(false);
   const [pagination, setPagination] = useState<GitGraphPaginationState | null>(null);
   const [expandedCommitSha, setExpandedCommitSha] = useState<string | null>(null);
+  const paginationGenRef = useRef(0);
 
-  const branchRevision = branchChangesStatusRevision(git.status);
-  const workingTreeRevision = workingTreeStatusRevision(git.status);
+  const selectedCwdStatusResult = useOptionalAtomValue(
+    cwd !== null && cwd !== threadCwd
+      ? vcsEnvironment.status({ environmentId, input: { cwd } })
+      : null,
+  );
+  const activeStatus =
+    cwd === threadCwd
+      ? git.status
+      : selectedCwdStatusResult != null
+        ? AsyncResult.getOrElse(selectedCwdStatusResult, () => null)
+        : null;
+  const branchRevision = branchChangesStatusRevision(activeStatus);
+  const workingTreeRevision = workingTreeStatusRevision(activeStatus);
   const statusDetail =
     branchRevision === undefined && workingTreeRevision === undefined
       ? undefined
@@ -539,6 +655,7 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
 
   const refresh = () => {
     if (graphAtom === null) return;
+    paginationGenRef.current += 1;
     setPagination(null);
     appAtomRegistry.refresh(graphAtom);
   };
@@ -550,14 +667,16 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
     uncommitted: data?.uncommitted,
     maxVisibleLanes: MAX_VISIBLE_LANES,
   });
-  const subtitle =
+  const countText =
     data !== null
       ? `${m(msg("Commits"))} · ${pageView.commits.length}${pageView.hasMore ? "+" : ""}`
-      : undefined;
+      : null;
+  const subtitle = [activeRepoLabel, countText].filter(Boolean).join(" · ") || undefined;
 
   const handleLoadMore = async () => {
     if (cwd === null || loadingMore || !pageView.hasMore) return;
     setLoadingMore(true);
+    const requestGen = paginationGenRef.current;
     const requestScopeKey = scopeKey;
     const baseCommits = pageView.commits;
     const expectedSnapshotToken = pageView.snapshotToken;
@@ -576,6 +695,7 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
       { label: reviewEnvironment.commitGraphPage.label, reportFailure: false },
     );
     setLoadingMore(false);
+    if (paginationGenRef.current !== requestGen) return;
     if (result._tag === "Success") {
       setPagination(
         applyGitGraphPageResult({
@@ -781,14 +901,26 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
                 </View>
               </Pressable>
               {isExpanded && cwd !== null ? (
-                <NitroCommitDetailPanel
-                  commit={commit}
-                  colorIndex={row.colorIndex}
-                  environmentId={environmentId}
-                  cwd={cwd}
-                  isDark={isDark}
-                  onViewDiff={() => openCommitReview(commit)}
-                />
+                <View
+                  layout={{
+                    flexDirection: "row",
+                    alignItems: "stretch",
+                    paddingLeft: 12,
+                  }}
+                  style={{ background: theme.subtle }}
+                >
+                  <NitroContinuationRail row={row} maxLanes={layout.maxLanes} isDark={isDark} />
+                  <View layout={{ flex: 1 }}>
+                    <NitroCommitDetailPanel
+                      commit={commit}
+                      colorIndex={row.colorIndex}
+                      environmentId={environmentId}
+                      cwd={cwd}
+                      isDark={isDark}
+                      onViewDiff={() => openCommitReview(commit)}
+                    />
+                  </View>
+                </View>
               ) : null}
               <View layout={{ height: 0.5 }} style={{ background: theme.separator }} />
             </View>
@@ -869,6 +1001,9 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
     );
   };
 
+  const showRepoPicker = gitRepositories.length > (threadFolderIsRepo ? 0 : 1);
+  const selectedRepoId = activeRepo?.cwd ?? selectedRepoCwd ?? THREAD_FOLDER;
+
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -886,6 +1021,36 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
           ],
           onSelect: refresh,
         }}
+        {...(showRepoPicker
+          ? {
+              filters: {
+                items: [
+                  ...(threadFolderIsRepo
+                    ? [
+                        {
+                          id: THREAD_FOLDER,
+                          title: project?.title ?? m(msg("Workspace")),
+                          group: m(msg("Repository")),
+                          on: selectedRepoId === THREAD_FOLDER,
+                        },
+                      ]
+                    : []),
+                  ...gitRepositories.map((repo) => ({
+                    id: repo.cwd,
+                    title: repo.name,
+                    group: m(msg("Repository")),
+                    on: selectedRepoId === repo.cwd,
+                  })),
+                ],
+                onSelect: (id: string) => {
+                  paginationGenRef.current += 1;
+                  setSelectedRepoCwd(id === THREAD_FOLDER ? null : id);
+                  setPagination(null);
+                  setExpandedCommitSha(null);
+                },
+              },
+            }
+          : {})}
       />
       <View
         layout={{
@@ -909,6 +1074,7 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
           ]}
           selected={scope}
           onSelect={(next) => {
+            paginationGenRef.current += 1;
             setScope(next);
             setPagination(null);
             setExpandedCommitSha(null);

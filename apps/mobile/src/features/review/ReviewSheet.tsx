@@ -9,6 +9,7 @@ import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import {
   getReviewSectionIdForCheckpoint,
   getReviewSectionIdForCommit,
+  getReviewSectionIdForGit,
   type ReviewSectionItem,
 } from "./reviewModel";
 import { useReviewHeaderPresentation } from "./useReviewHeaderPresentation";
@@ -52,6 +53,10 @@ import {
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
+import {
+  gitRepositoryTargetFromRoute,
+  type GitRepositoryRouteParams,
+} from "../../state/thread-git-target";
 import { useReviewCacheForThread } from "./reviewState";
 import {
   isNativeReviewDiffDrawEvent,
@@ -134,6 +139,9 @@ function ReviewHeader(
                     id: "sections",
                     inline: true,
                     items: [
+                      ...(props.sectionMenu.commit
+                        ? [sectionAction(props.sectionMenu.commit, props.sectionMenu.commit.title)]
+                        : []),
                       sectionAction(
                         props.sectionMenu.branchChanges,
                         gt({ context: "diff section: branch changes" })`Changes`,
@@ -485,20 +493,20 @@ function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFile
   );
 }
 
-type ReviewSheetProps = StaticScreenProps<{
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  /** A turn's changed file to open at, from a chat file link's Open diff. */
-  readonly turnCount?: number;
-  readonly path?: string;
-  /** Opens directly on a Git diff section without overwriting the saved default preference. */
-  readonly initialSection?: "working-tree" | "branch-range";
-  /** Opens directly on a single commit's diff from the Git graph. */
-  readonly commitSha?: string;
-  readonly commitSubject?: string;
-  /** Overrides the thread folder cwd when inspecting a tracked repository. */
-  readonly repositoryCwd?: string;
-}>;
+type ReviewSheetProps = StaticScreenProps<
+  {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    /** A turn's changed file to open at, from a chat file link's Open diff. */
+    readonly turnCount?: number;
+    readonly path?: string;
+    /** Opens directly on a Git diff section without overwriting the saved default preference. */
+    readonly initialSection?: "working-tree" | "branch-range";
+    /** Opens directly on a single commit's diff from the Git graph. */
+    readonly commitSha?: string;
+    readonly commitSubject?: string;
+  } & GitRepositoryRouteParams
+>;
 
 export function ReviewSheet(props: ReviewSheetProps) {
   const gt = useGT();
@@ -519,6 +527,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     commitSubject,
     repositoryCwd,
   } = props.route.params;
+  const repository = gitRepositoryTargetFromRoute(props.route.params);
   const [explicitSectionCleared, setExplicitSectionCleared] = useState(false);
   const environment = useEnvironmentPresentation(environmentId);
   const retryEnvironment = useRetryEnvironment();
@@ -526,15 +535,17 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const { draftMessage, draftContext } = useThreadDraftForThread({ environmentId, threadId });
   const reviewCache = useReviewCacheForThread({ environmentId, threadId });
   const { selectedThreadCwd } = useSelectedThreadWorktree();
-  const effectiveCwd = repositoryCwd ?? selectedThreadCwd;
+  const effectiveCwd = repository?.cwd ?? selectedThreadCwd;
+  const repositoryScope =
+    repository !== undefined && repository.cwd !== selectedThreadCwd ? repository.cwd : undefined;
   const topContentInset = useContentTopInset();
   const bottomContentInset = useSheetContentBottomInset();
 
   const initialSectionId =
     !explicitSectionCleared && commitSha !== undefined
-      ? getReviewSectionIdForCommit(commitSha)
+      ? getReviewSectionIdForCommit(commitSha, repositoryScope)
       : !explicitSectionCleared && initialSection !== undefined
-        ? `git:${initialSection}`
+        ? getReviewSectionIdForGit(initialSection, repositoryScope)
         : undefined;
 
   const {
@@ -878,6 +889,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
         subtitle={headerSubtitle}
         androidSubtitle={androidHeaderSubtitle}
         selectedThreadCwd={effectiveCwd}
+        repository={repository}
         sectionMenu={sectionMenu}
         selectedSection={selectedSection}
         showSectionToolbar={showSectionToolbar}

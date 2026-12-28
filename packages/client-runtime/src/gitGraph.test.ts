@@ -144,6 +144,8 @@ describe("layoutGitGraph", () => {
     for (const row of layout.rows) {
       expect(row.lane).toBeLessThan(6);
       expect(row.passing.length).toBeLessThanOrEqual(6);
+      // Overflow never leaves an unrelated passing rail drawn through the commit's own lane.
+      expect(row.passing.some((p) => p.lane === row.lane)).toBe(false);
     }
   });
 
@@ -243,6 +245,31 @@ describe("ref badge helpers and shared pagination state", () => {
     expect(
       resolveGitGraphPageView(page0, nextState, "env:cwd:all").commits.map((x) => x.sha),
     ).toEqual(["c3", "c2", "c1"]);
+    // When page0 refreshes with the same snapshot token but updated refs (e.g. branch switch on
+    // the same HEAD commit), fresh page-0 metadata replaces stale commits while keeping older pages.
+    const refreshedPage0 = {
+      ...page0,
+      commits: [c("c3", [], [{ name: "new-branch", kind: "branch", isCurrent: true }]), c("c2")],
+    };
+    const mergedRefresh = resolveGitGraphPageView(refreshedPage0, nextState, "env:cwd:all");
+    expect(mergedRefresh.commits.map((x) => x.sha)).toEqual(["c3", "c2", "c1"]);
+    expect(mergedRefresh.commits[0]!.refs).toEqual([
+      { name: "new-branch", kind: "branch", isCurrent: true },
+    ]);
+    // Authoritative non-repo response discards previously accumulated commits.
+    expect(
+      resolveGitGraphPageView(
+        { isRepo: false, headSha: null, commits: [], truncated: false },
+        nextState,
+        "env:cwd:all",
+      ),
+    ).toEqual({
+      commits: [],
+      hasMore: false,
+      snapshotToken: undefined,
+      loadMoreError: null,
+      snapshotStale: false,
+    });
     // When page0 refreshes with a new snapshot token, stale accumulated pages are discarded.
     expect(
       resolveGitGraphPageView(

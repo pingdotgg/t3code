@@ -571,8 +571,17 @@ export function getReviewSectionIdForCheckpoint(
   return `turn:${checkpoint.checkpointTurnCount}`;
 }
 
-export function getReviewSectionIdForCommit(commitSha: string): string {
-  return `git:commit:${commitSha}`;
+export function getReviewSectionIdForGit(
+  kind: ReviewGitSectionKind,
+  repositoryScope?: string,
+): string {
+  return repositoryScope ? `git:repo:${repositoryScope}:${kind}` : `git:${kind}`;
+}
+
+export function getReviewSectionIdForCommit(commitSha: string, repositoryScope?: string): string {
+  return repositoryScope
+    ? `git:repo:${repositoryScope}:commit:${commitSha}`
+    : `git:commit:${commitSha}`;
 }
 
 export function getReadyReviewCheckpoints(
@@ -603,6 +612,7 @@ export function buildReviewSectionItems(input: {
   readonly gitSections: ReadonlyArray<ReviewDiffPreviewSource>;
   readonly turnDiffById: Readonly<Record<string, string | undefined>>;
   readonly gitSectionStates: Readonly<Record<ReviewGitSectionKind, "loading" | "failed" | null>>;
+  readonly repositoryScope?: string;
   readonly commitSection?: {
     readonly sha: string;
     readonly source: ReviewDiffPreviewSource | null;
@@ -635,13 +645,14 @@ export function buildReviewSectionItems(input: {
   );
 
   const gitItems = GIT_SECTION_KINDS.flatMap<ReviewSectionItem>((kind) => {
+    const id = getReviewSectionIdForGit(kind, input.repositoryScope);
     const section = input.gitSections.find(
       (candidate): candidate is ReviewGitSource => candidate.kind === kind,
     );
     if (section) {
       return [
         {
-          id: `git:${kind}`,
+          id,
           kind,
           title: section.title,
           subtitle: gitSubtitle(section, resolve),
@@ -658,7 +669,7 @@ export function buildReviewSectionItems(input: {
       ? []
       : [
           {
-            id: `git:${kind}`,
+            id,
             kind,
             title: resolve(GIT_PLACEHOLDER_TITLES[kind]),
             subtitle: null,
@@ -671,7 +682,7 @@ export function buildReviewSectionItems(input: {
   const commitItems: ReadonlyArray<ReviewSectionItem> = input.commitSection
     ? [
         {
-          id: getReviewSectionIdForCommit(input.commitSection.sha),
+          id: getReviewSectionIdForCommit(input.commitSection.sha, input.repositoryScope),
           kind: "commit",
           title: input.commitSection.source?.title ?? input.commitSection.sha.slice(0, 7),
           subtitle:

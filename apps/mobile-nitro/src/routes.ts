@@ -247,7 +247,12 @@ export type DetailRoutes = AddProjectRoutes & {
   );
   /** apps/mobile's git overview sheet for the thread's checkout. */
   GitOverview: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
-  GitGraph: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  GitGraph: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly repositoryCwd?: string;
+    readonly repositoryName?: string;
+  };
   GitCommit: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   GitBranches: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   /** apps/mobile's GitConfirmSheet: `confirmAction` was asked for on the default branch. */

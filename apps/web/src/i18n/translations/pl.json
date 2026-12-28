@@ -7140,7 +7140,7 @@
   "21394636104a9b95": "Kopiowanie pliku…",
   "5b1c5de444b1e917": "Nie udało się pobrać pliku",
   "6ad8d3d39d0320c6": [["count"], "+ zmienionych plików"],
-  "2c0675cc4a73fd46": [["count", "plural", { "one": [["count"], " zmieniony plik"], "other": [["count"], " zmienionych plików"] }]],
+  "2c0675cc4a73fd46": [["count", "plural", { "one": [["count"], " zmieniony plik"], "few": [["count"], " zmienione pliki"], "other": [["count"], " zmienionych plików"] }]],
   "ddadb39f4b251309": [["count"], "+ plików"],
   "a90c82ace5f2afa2": ["Commity nadrzędne: ", ["parents"]],
   "92e5fa487756040f": "Zakres grafu commitów",

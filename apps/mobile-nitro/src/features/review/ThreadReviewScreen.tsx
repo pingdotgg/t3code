@@ -67,6 +67,7 @@ import {
   getReadyReviewCheckpoints,
   getReviewSectionIdForCheckpoint,
   getReviewSectionIdForCommit,
+  getReviewSectionIdForGit,
   type ReviewGitSectionKind,
   resolveReviewSelectedSectionId,
   reviewDefaultSectionFor,
@@ -133,6 +134,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   // A file link's Open diff names a turn and a file in it; Git graph links may name a commit or cwd.
   const target = inspector === undefined ? routeParams : null;
   const reviewCwd = target?.cwd ?? cwd;
+  const repositoryScope = target?.cwd !== undefined && target.cwd !== cwd ? target.cwd : undefined;
   const gitCwd = access.canReadFiles ? reviewCwd : null;
   const statusResult = useOptionalAtomValue(
     gitCwd === null ? null : vcsEnvironment.status({ environmentId, input: { cwd: gitCwd } }),
@@ -189,13 +191,13 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   );
   const [storedSectionId, setStoredSectionId] = useState<string | null>(() => {
     if (target?.commitSha !== undefined) {
-      return getReviewSectionIdForCommit(target.commitSha);
+      return getReviewSectionIdForCommit(target.commitSha, repositoryScope);
     }
     if (target?.turnCount !== undefined) {
       return getReviewSectionIdForCheckpoint({ checkpointTurnCount: target.turnCount });
     }
     if (target?.initialSection !== undefined) {
-      return `git:${target.initialSection}`;
+      return getReviewSectionIdForGit(target.initialSection, repositoryScope);
     }
     return null;
   });
@@ -207,6 +209,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       "working-tree": gitState("working-tree"),
       "branch-range": gitState("branch-range"),
     },
+    ...(repositoryScope !== undefined ? { repositoryScope } : {}),
     ...(target?.commitSha !== undefined
       ? {
           commitSection: {
@@ -387,8 +390,12 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     section?.kind === "turn"
       ? turnResult === null || turnResult._tag === "Initial" || turnResult.waiting
       : section !== null && (section.isLoading || access.isPending);
+  const accessDeniedError =
+    !access.canReadFiles && !access.isPending && section?.kind !== "turn"
+      ? (access.error ?? m(msg("This connection cannot read local diffs.")))
+      : null;
   const error =
-    section?.kind === "turn"
+    (section?.kind === "turn"
       ? turnResult?._tag === "Failure"
         ? formatQueryError(turnResult.cause)
         : null
@@ -397,9 +404,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
             const { result } = previewFor(section.kind);
             return result?._tag === "Failure" ? formatQueryError(result.cause) : null;
           })()
-        : !access.canReadFiles && !access.isPending
-          ? (access.error ?? m(msg("This connection cannot read local diffs.")))
-          : null;
+        : null) ?? accessDeniedError;
   const empty =
     data.rows.length === 0
       ? error

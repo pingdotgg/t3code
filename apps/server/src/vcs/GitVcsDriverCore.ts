@@ -8695,7 +8695,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ? executeGit(
             "GitVcsDriver.getReviewCommitGraph.status",
             cwd,
-            ["status", "--porcelain=v1", "--untracked-files=normal", "-z"],
+            ["status", "--porcelain=v1", "--untracked-files=all", "-z"],
             {
               allowNonZeroExit: true,
               env: { GIT_OPTIONAL_LOCKS: "0" },
@@ -8713,20 +8713,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           )
         : Effect.undefined;
 
-    if (scope !== "all" && !headSha) {
-      const uncommitted = yield* readUncommitted;
-      return {
-        isRepo: true,
-        headSha: null,
-        commits: [],
-        truncated: false,
-        snapshotToken: "unborn",
-        ...(uncommitted === undefined ? {} : { uncommitted }),
-      };
-    }
-
     let snapshotToken: string | undefined;
     let headRevision = "HEAD";
+    let allScopeOids: Array<string> | null = null;
     if (scope === "head") {
       if (skip > 0 && expectedToken !== undefined) {
         if (!COMMIT_SHA_PATTERN.test(expectedToken)) {
@@ -8757,9 +8746,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
         headRevision = expectedToken;
         snapshotToken = expectedToken;
+      } else if (!headSha) {
+        const uncommitted = yield* readUncommitted;
+        return {
+          isRepo: true,
+          headSha: null,
+          commits: [],
+          truncated: false,
+          snapshotToken: "unborn",
+          ...(uncommitted === undefined ? {} : { uncommitted }),
+        };
       } else {
-        headRevision = headSha ?? "HEAD";
-        snapshotToken = headSha ?? undefined;
+        headRevision = headSha;
+        snapshotToken = headSha;
       }
     } else {
       const refsResult = yield* executeGit(
@@ -8775,11 +8774,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { allowNonZeroExit: true },
       );
       if (refsResult.exitCode === 0) {
-        const filteredRefs = refsResult.stdout
+        const filteredLines = refsResult.stdout
           .split("\n")
-          .filter((line) => line.length > 0 && !/^[^ ]+ refs\/remotes\/[^/]+\/HEAD$/.test(line))
-          .join("\n");
-        snapshotToken = yield* sha256Hex(`${headSha ?? "unborn"}\n${filteredRefs}`);
+          .filter((line) => line.length > 0 && !/^[^ ]+ refs\/remotes\/[^/]+\/HEAD$/.test(line));
+        snapshotToken = yield* sha256Hex(`${headSha ?? "unborn"}\n${filteredLines.join("\n")}`);
         if (skip > 0 && expectedToken !== undefined && expectedToken !== snapshotToken) {
           return {
             isRepo: true,
@@ -8790,19 +8788,40 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             snapshotStale: true,
           };
         }
+        const oidSet = new Set<string>();
+        if (headSha) oidSet.add(headSha);
+        for (const line of filteredLines) {
+          const space = line.indexOf(" ");
+          const oid = space > 0 ? line.slice(0, space) : "";
+          if (COMMIT_SHA_PATTERN.test(oid)) oidSet.add(oid);
+        }
+        allScopeOids = [...oidSet];
+        if (allScopeOids.length === 0) {
+          const uncommitted = yield* readUncommitted;
+          return {
+            isRepo: true,
+            headSha,
+            commits: [],
+            truncated: false,
+            snapshotToken,
+            ...(uncommitted === undefined ? {} : { uncommitted }),
+          };
+        }
       }
     }
 
     const revisionArgs =
       scope === "all"
-        ? [
-            "--branches",
-            "--exclude=*/HEAD",
-            "--remotes",
-            "--tags",
-            ...(headSha ? [headSha] : []),
-            "--",
-          ]
+        ? allScopeOids !== null
+          ? ["--stdin", "--"]
+          : [
+              "--branches",
+              "--exclude=*/HEAD",
+              "--remotes",
+              "--tags",
+              ...(headSha ? [headSha] : []),
+              "--",
+            ]
         : [headRevision, "--"];
     const [result, uncommitted] = yield* Effect.all(
       [
@@ -8830,6 +8849,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ],
           {
             env: { GIT_NO_LAZY_FETCH: "1" },
+            ...(allScopeOids !== null ? { stdin: `${allScopeOids.join("\n")}\n` } : {}),
             maxOutputBytes: REVIEW_COMMIT_GRAPH_MAX_OUTPUT_BYTES,
             appendTruncationMarker: true,
             stopAtOutputLimit: true,

@@ -36,7 +36,7 @@ import {
 } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
 import { part, plural, useGT, useMessages } from "gt-react-native";
-import { use, useEffect, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Path } from "react-native-svg";
@@ -54,6 +54,7 @@ import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../../state
 import { reviewEnvironment } from "../../../state/review";
 import { environmentSession } from "../../../state/session";
 import {
+  gitRepositoryRouteParams,
   gitRepositoryTargetFromRoute,
   type GitRepositoryRouteParams,
 } from "../../../state/thread-git-target";
@@ -267,6 +268,44 @@ function RefPill(props: {
   );
 }
 
+function ContinuationRail(props: {
+  readonly row: GitGraphLayoutRow<ReviewCommitGraphCommit>;
+  readonly maxLanes: number;
+  readonly isDark: boolean;
+}) {
+  const { row, maxLanes, isDark } = props;
+  const step = laneStep(maxLanes);
+  const width = Math.min(MAX_RAIL_W, Math.max(step, maxLanes * step));
+  const lanes = [
+    ...row.passing,
+    ...row.outgoing
+      .filter((edge) => !row.passing.some((p) => p.lane === edge.toLane))
+      .map((edge) => ({
+        lane: edge.toLane,
+        colorIndex: edge.colorIndex,
+        ...(edge.dashed ? { dashed: true } : {}),
+      })),
+  ];
+  return (
+    <View style={{ width, alignSelf: "stretch", position: "relative" }}>
+      {lanes.map((lane) => (
+        <View
+          key={`c${lane.lane}`}
+          style={{
+            position: "absolute",
+            left: step / 2 + lane.lane * step - 0.875,
+            top: 0,
+            bottom: 0,
+            width: 1.75,
+            backgroundColor: gitGraphLaneColor(lane.colorIndex, isDark),
+            opacity: lane.dashed ? 0.55 : 1,
+          }}
+        />
+      ))}
+    </View>
+  );
+}
+
 function MobileCommitDetailPanel(props: {
   readonly commit: ReviewCommitGraphCommit;
   readonly colorIndex: number;
@@ -418,6 +457,7 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [pagination, setPagination] = useState<GitGraphPaginationState | null>(null);
   const [expandedCommitSha, setExpandedCommitSha] = useState<string | null>(null);
+  const paginationGenRef = useRef(0);
 
   const gitStatus = useEnvironmentQuery(
     cwd !== null ? vcsEnvironment.status({ environmentId, input: { cwd } }) : null,
@@ -454,6 +494,7 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
     : undefined;
 
   const handleRefresh = () => {
+    paginationGenRef.current += 1;
     setPagination(null);
     graph.refresh();
   };
@@ -461,6 +502,7 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
   const handleLoadMore = async () => {
     if (cwd === null || loadingMore || !pageView.hasMore) return;
     setLoadingMore(true);
+    const requestGen = paginationGenRef.current;
     const requestScopeKey = scopeKey;
     const baseCommits = pageView.commits;
     const expectedSnapshotToken = pageView.snapshotToken;
@@ -474,6 +516,7 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
       },
     });
     setLoadingMore(false);
+    if (paginationGenRef.current !== requestGen) return;
     if (result._tag === "Success") {
       setPagination(
         applyGitGraphPageResult({
@@ -495,14 +538,15 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
     });
   };
 
-  const navigateToReview = (params: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-    readonly initialSection?: "working-tree" | "branch-range";
-    readonly commitSha?: string;
-    readonly commitSubject?: string;
-    readonly repositoryCwd?: string;
-  }) => {
+  const navigateToReview = (
+    params: {
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+      readonly initialSection?: "working-tree" | "branch-range";
+      readonly commitSha?: string;
+      readonly commitSubject?: string;
+    } & GitRepositoryRouteParams,
+  ) => {
     if (presentation === "sheet") {
       navigation.dispatch(StackActions.replace("ThreadReview", params));
     } else if (closeInspectorSheet) {
@@ -519,7 +563,7 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
       environmentId,
       threadId,
       initialSection: "working-tree",
-      ...(repository ? { repositoryCwd: repository.cwd } : {}),
+      ...gitRepositoryRouteParams(repository),
     });
   };
 
@@ -529,7 +573,7 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
       threadId,
       commitSha: commit.sha,
       commitSubject: commit.subject,
-      ...(repository ? { repositoryCwd: repository.cwd } : {}),
+      ...gitRepositoryRouteParams(repository),
     });
   };
 
@@ -709,14 +753,19 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
                 </View>
               </Pressable>
               {isExpanded && cwd !== null ? (
-                <MobileCommitDetailPanel
-                  commit={commit}
-                  colorIndex={item.colorIndex}
-                  environmentId={environmentId}
-                  cwd={cwd}
-                  isDark={isDark}
-                  onViewDiff={() => openCommitReview(commit)}
-                />
+                <View className="flex-row items-stretch bg-subtle/60 pl-3">
+                  <ContinuationRail row={item} maxLanes={layout.maxLanes} isDark={isDark} />
+                  <View className="min-w-0 flex-1">
+                    <MobileCommitDetailPanel
+                      commit={commit}
+                      colorIndex={item.colorIndex}
+                      environmentId={environmentId}
+                      cwd={cwd}
+                      isDark={isDark}
+                      onViewDiff={() => openCommitReview(commit)}
+                    />
+                  </View>
+                </View>
               ) : null}
             </View>
           );
@@ -757,6 +806,7 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
               ]}
               selected={scope}
               onSelect={(next) => {
+                paginationGenRef.current += 1;
                 setScope(next);
                 setPagination(null);
                 setExpandedCommitSha(null);

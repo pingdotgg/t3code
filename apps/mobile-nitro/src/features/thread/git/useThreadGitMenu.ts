@@ -353,7 +353,7 @@ export function useThreadGitMenu(input: {
       id: "git-graph",
       title: m(msg("Git graph")),
       icon: "point.topleft.down.curvedto.point.bottomright.up",
-      disabled: !isRepo || !supportsCommitGraph,
+      disabled: !(isRepo || repositoriesOnly) || !supportsCommitGraph,
       subtitle: !supportsCommitGraph
         ? m(msg("Update this environment's T3 Code server to view the Git graph."))
         : m(msg("Commit history and branches")),

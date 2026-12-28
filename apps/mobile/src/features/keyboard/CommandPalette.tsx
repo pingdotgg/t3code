@@ -322,6 +322,9 @@ export function CommandPalette(props: {
     triageEnvironmentId !== null &&
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
+  const commitGraphSupported =
+    activeThreadRef !== null &&
+    serverConfigs.get(activeThreadRef.environmentId)?.environment.capabilities.commitGraph === true;
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
   const contentMatchByKey = useMemo(
@@ -497,6 +500,19 @@ export function CommandPalette(props: {
           run: () => runCommand(command),
         })),
       );
+      if (commitGraphSupported) {
+        actions.push({
+          key: "gitGraph",
+          kind: "action",
+          title: gt`Git graph`,
+          searchTerms: ["git", "graph", "commits", "history", "branches"],
+          run: () =>
+            navigation.navigate("GitGraph", {
+              environmentId: String(activeThreadRef.environmentId),
+              threadId: String(activeThreadRef.threadId),
+            }),
+        });
+      }
       if (canShareWithGuest) {
         actions.push({
           key: "shareWithGuest",
@@ -607,6 +623,7 @@ export function CommandPalette(props: {
     environments.length,
     canTriage,
     canShareWithGuest,
+    commitGraphSupported,
     canMoveThreads,
     canMoveWorkspace,
     navigation,

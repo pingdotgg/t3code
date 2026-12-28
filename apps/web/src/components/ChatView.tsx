@@ -2161,7 +2161,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProject !== null &&
     (knownIsGitRepo === true || (activeProject.trackedFolders?.length ?? 0) > 0);
   const gitGraphDisabledReason =
-    serverConfig !== undefined && !supportsCommitGraph
+    serverConfig !== null && !supportsCommitGraph
       ? gt`Update this environment's T3 Code server to view the Git graph.`
       : null;
   // Provider-native subagents cannot take messages; approvals and questions go to the top-level parent.

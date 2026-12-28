@@ -638,8 +638,10 @@ export default function GitGraphPanel({
   const storedState = useGitGraphStore((state) => selectGitGraphThreadState(state, threadKey));
   const { scope, pagination, focusedIndex, scrollOffset } = storedState;
   const [loadingMore, setLoadingMore] = useState(false);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<LegendListRef | null>(null);
   const pendingFocusIndexRef = useRef<number | null>(null);
+  const paginationGenRef = useRef(0);
 
   const serverThread = useQuietThreadShell(threadRef);
   const threadProjection = useQuietThreadProjection(threadRef);
@@ -740,7 +742,7 @@ export default function GitGraphPanel({
             environmentId: activeEnvironmentId,
             input: { cwd, scope },
           }),
-          workspaceMutationId ?? undefined,
+          workspaceMutationId ?? null,
           statusDetail === undefined ? {} : { detail: statusDetail },
         )
       : null;
@@ -785,10 +787,11 @@ export default function GitGraphPanel({
     useGitGraphStore.getState().setFocusedIndex(threadKey, clamped);
     pendingFocusIndexRef.current = clamped;
     listRef.current?.scrollToIndex({ index: clamped, animated: false, viewOffset: ROW_H });
-    requestAnimationFrame(() => {
+    const ownerWindow = panelRef.current?.ownerDocument.defaultView ?? window;
+    ownerWindow.requestAnimationFrame(() => {
       if (pendingFocusIndexRef.current !== clamped) return;
-      const mounted = document.querySelector<HTMLElement>(
-        `[role="listbox"][aria-label="${gt`Git commit graph`}"] [data-git-graph-index="${clamped}"]`,
+      const mounted = panelRef.current?.querySelector<HTMLElement>(
+        `[data-git-graph-index="${clamped}"]`,
       );
       if (mounted) {
         pendingFocusIndexRef.current = null;
@@ -813,6 +816,7 @@ export default function GitGraphPanel({
   };
 
   const handleRefresh = () => {
+    paginationGenRef.current += 1;
     useGitGraphStore.getState().setPagination(threadKey, null);
     graph.refresh();
   };
@@ -820,6 +824,7 @@ export default function GitGraphPanel({
   const handleLoadMore = async () => {
     if (cwd === null || loadingMore || !pageView.hasMore) return;
     setLoadingMore(true);
+    const requestGen = paginationGenRef.current;
     const requestScopeKey = scopeKey;
     const baseCommits = pageView.commits;
     const expectedSnapshotToken = pageView.snapshotToken;
@@ -833,6 +838,7 @@ export default function GitGraphPanel({
       },
     });
     setLoadingMore(false);
+    if (paginationGenRef.current !== requestGen) return;
     if (result._tag === "Success") {
       useGitGraphStore.getState().setPagination(
         threadKey,
@@ -898,7 +904,11 @@ export default function GitGraphPanel({
   const activeUnstaged = activeDiffSelection?.kind === "unstaged";
 
   return (
-    <div className="flex h-full min-h-0 flex-col" aria-busy={graph.isPending || loadingMore}>
+    <div
+      ref={panelRef}
+      className="flex h-full min-h-0 flex-col"
+      aria-busy={graph.isPending || loadingMore}
+    >
       <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-2.5 text-xs text-muted-foreground">
         <div className="flex min-w-0 items-center gap-2">
           {showRepoPicker ? (
@@ -915,7 +925,15 @@ export default function GitGraphPanel({
                   value={selectedRepoValue}
                   onValueChange={(value) => {
                     const nextPath = value === THREAD_FOLDER ? null : value;
-                    useDiffPanelStore.getState().selectGitRepository(threadRef, nextPath);
+                    const diffStore = useDiffPanelStore.getState();
+                    diffStore.selectGitRepository(threadRef, nextPath);
+                    if (nextPath !== effectiveRepositoryPath) {
+                      diffStore.selectBranchBaseRef(threadRef, null);
+                      if (activeDiffSelection?.kind === "commit") {
+                        diffStore.selectGitScope(threadRef, "branch");
+                      }
+                    }
+                    paginationGenRef.current += 1;
                     useGitGraphStore.getState().setPagination(threadKey, null);
                   }}
                 >
@@ -960,6 +978,7 @@ export default function GitGraphPanel({
             onValueChange={(nextValues) => {
               const next = nextValues[0];
               if (next === "head" || next === "all") {
+                paginationGenRef.current += 1;
                 useGitGraphStore.getState().setScope(threadKey, next);
               }
             }}

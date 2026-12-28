@@ -270,11 +270,10 @@ export function layoutGitGraph<
     for (const index of matchingLanes) {
       lanes[index] = null;
     }
-    const laneOccupiedByOther = lanes[lane] !== undefined && lanes[lane] !== null;
-    if (!laneOccupiedByOther) {
-      while (lanes.length <= lane) lanes.push(null);
-      lanes[lane] = null;
-    }
+    // Explicitly terminate any displaced rail at this lane so passing never draws an unrelated line
+    // through this commit's dot when maxVisibleLanes overflows or HEAD reclaims lane 0.
+    while (lanes.length <= lane) lanes.push(null);
+    lanes[lane] = null;
     if (isSpine) remainingSpine -= 1;
     drawn.add(commit.sha);
 
@@ -304,10 +303,10 @@ export function layoutGitGraph<
 
       let target: number | null;
       let edgeColor: number;
-      if (parentIndex === 0 && isSpine && lane === 0 && !laneOccupiedByOther) {
+      if (parentIndex === 0 && isSpine && lane === 0) {
         target = 0;
         edgeColor = 0;
-      } else if (parentIndex === 0 && !laneOccupiedByOther) {
+      } else if (parentIndex === 0) {
         target = lane;
         edgeColor = colorIndex;
       } else {
@@ -384,15 +383,32 @@ export function resolveGitGraphPageView(
   pagination: GitGraphPaginationState | null,
   scopeKey: string,
 ): GitGraphPageView {
+  if (page0 !== null && !page0.isRepo) {
+    return {
+      commits: [],
+      hasMore: false,
+      snapshotToken: undefined,
+      loadMoreError: null,
+      snapshotStale: false,
+    };
+  }
   const matchesScope = pagination !== null && pagination.scopeKey === scopeKey;
   const matchesSnapshot =
     matchesScope &&
-    (page0?.snapshotToken === undefined ||
+    (page0 === null ||
+      page0.snapshotToken === undefined ||
       pagination.snapshotToken === undefined ||
       pagination.snapshotToken === page0.snapshotToken);
   if (matchesSnapshot) {
+    const commits =
+      page0 !== null && page0.commits.length > 0
+        ? (() => {
+            const freshBySha = new Map(page0.commits.map((commit) => [commit.sha, commit]));
+            return pagination.commits.map((commit) => freshBySha.get(commit.sha) ?? commit);
+          })()
+        : pagination.commits;
     return {
-      commits: pagination.commits,
+      commits,
       hasMore: pagination.truncated && !pagination.snapshotStale,
       snapshotToken: pagination.snapshotToken ?? page0?.snapshotToken,
       loadMoreError: pagination.loadMoreError,

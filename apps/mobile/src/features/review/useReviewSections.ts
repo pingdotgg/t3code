@@ -94,6 +94,8 @@ export function useReviewSections(input: {
   const { canReadFiles } = fileAccess;
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const effectiveCwd = repositoryCwd ?? selectedThreadCwd;
+  const repositoryScope =
+    repositoryCwd !== undefined && repositoryCwd !== selectedThreadCwd ? repositoryCwd : undefined;
   const { selectedThreadDetailRef, selectedThreadProject } = useThreadSelection();
   const checkpointSummaries = useAtomValue(
     selectedThreadDetailRef === null
@@ -179,6 +181,7 @@ export function useReviewSections(input: {
       "working-tree": gitSectionState(fileAccess.isPending, workingTreePreview),
       "branch-range": gitSectionState(fileAccess.isPending, branchPreview),
     },
+    ...(repositoryScope !== undefined ? { repositoryScope } : {}),
     ...(commitSha !== undefined
       ? {
           commitSection: {
@@ -291,14 +294,16 @@ export function useReviewSections(input: {
     }
   };
 
+  const accessDeniedError =
+    !fileAccess.isPending && !canReadFiles && selectedSection?.kind !== "turn"
+      ? (fileAccess.error ?? messages(msg("This connection cannot read local diffs.")))
+      : null;
+
   return {
     error:
       (selectedSection?.kind === "turn"
         ? activeTurnDiff.error
-        : (selectedGitPreview?.error ?? null)) ??
-      (selectedSection === null && !fileAccess.isPending && !canReadFiles
-        ? (fileAccess.error ?? messages(msg("This connection cannot read local diffs.")))
-        : null),
+        : (selectedGitPreview?.error ?? null)) ?? accessDeniedError,
     isSelectedSectionPending:
       selectedSection?.kind === "turn"
         ? activeTurnDiff.isPending

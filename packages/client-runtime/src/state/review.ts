@@ -422,7 +422,13 @@ export function createReviewEnvironmentAtoms<R, E>(
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId, input }) =>
-          JSON.stringify([environmentId, input.cwd, input.scope ?? "head", input.skip ?? 0]),
+          JSON.stringify([
+            environmentId,
+            input.cwd,
+            input.scope ?? "head",
+            input.skip ?? 0,
+            input.expectedSnapshotToken ?? null,
+          ]),
       },
     }),
     diffPreview,
