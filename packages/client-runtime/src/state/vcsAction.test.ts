@@ -2,6 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   GitActionProgressEvent,
   GitRunStackedActionResult,
+  VcsListRefsInput,
   VcsStatusResult,
 } from "@t3tools/contracts/git";
 import { describe, expect, it } from "@effect/vitest";
@@ -16,7 +17,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import type * as Persistence from "../platform/persistence.ts";
 import type { AtomCommandResult } from "./runtime.ts";
-import { resolveQuickAction } from "./vcs.ts";
+import { readRefExists, resolveQuickAction } from "./vcs.ts";
 import {
   applyVcsActionProgressEvent,
   beginVcsActionState,
@@ -357,6 +358,39 @@ describe("vcsActionState", () => {
     });
 
     registry.dispose();
+  });
+});
+
+describe("readRefExists", () => {
+  it.each([
+    { listed: ["main", "release"], exists: true },
+    { listed: ["main"], exists: false },
+    { listed: [], exists: null },
+  ])("answers $exists for release when the machine lists $listed", async ({ listed, exists }) => {
+    const readRefs = {
+      label: "readRefs",
+      run: (_registry: AtomRegistry.AtomRegistry, { input }: { input: VcsListRefsInput }) => {
+        const refs = listed
+          .filter((name) => name.includes(input.query ?? ""))
+          .map((name) => ({
+            name,
+            current: name === "main",
+            isDefault: name === "main",
+            worktreePath: null,
+          }));
+        return Effect.succeed({
+          refs,
+          isRepo: true,
+          hasPrimaryRemote: false,
+          nextCursor: null,
+          totalCount: refs.length,
+        });
+      },
+    };
+    const registry = AtomRegistry.make();
+    expect(await readRefExists(registry, readRefs, { environmentId, cwd, name: "release" })).toBe(
+      exists,
+    );
   });
 });
 
