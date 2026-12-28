@@ -1669,6 +1669,9 @@ function ThreadRouteContent(
           props.inspectorPresentation ? null : (
             <ThreadRouteHeader
               {...(selectedThreadListed ? { thread: selectedThread } : {})}
+              {...(selectedThreadListed || !selectedThreadCreation
+                ? { savedThreadId: selectedThread.id }
+                : {})}
               title={selectedThread.title}
               project={selectedThreadProject}
               statusLabel={threadStatusLabel}

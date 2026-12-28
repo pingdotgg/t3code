@@ -67,5 +67,19 @@ export function assertClaudeNestedSubagentModelOutput(
     reasoningTokens: 30,
     models: ["claude-sonnet-4-6"],
     otherUsage: { inputTokens: 87_409, outputTokens: 335 },
+    modelUsage: [
+      {
+        model: "claude-sonnet-4-6",
+        inputTokens: 75_296,
+        cachedInputTokens: 36_863,
+        outputTokens: 250,
+      },
+      {
+        model: "claude-haiku-4-5-20251001",
+        inputTokens: 86_280,
+        cachedInputTokens: 51_077,
+        outputTokens: 321,
+      },
+    ],
   });
 }

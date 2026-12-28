@@ -68,6 +68,18 @@ const TurnTokenUsageCommonFields = {
   otherUsage: Schema.optional(
     Schema.Struct({ inputTokens: NonNegativeInt, outputTokens: NonNegativeInt }),
   ),
+  // The whole turn split by native model id, `otherUsage` included. Set only when the counters
+  // above do not already belong to the one model in `models`.
+  modelUsage: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        model: TrimmedNonEmptyStringSchema,
+        inputTokens: NonNegativeInt,
+        cachedInputTokens: NonNegativeInt,
+        outputTokens: NonNegativeInt,
+      }),
+    ),
+  ),
 };
 export const TurnTokenUsage = Schema.Union([
   Schema.Struct({

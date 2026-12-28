@@ -152,10 +152,35 @@ describe("billable native turn usage", () => {
   it("measures Claude ledger growth only from a known, nondecreasing baseline", () => {
     const ledger = (output: number) =>
       claudeModelLedger({ "claude-sonnet-4-6": { inputTokens: 100, outputTokens: output } });
-    expect(claudeLedgerDelta(ledger(10), ledger(25))).toEqual({ inputTokens: 0, outputTokens: 15 });
+    expect(claudeLedgerDelta(ledger(10), ledger(25))).toEqual(
+      new Map([["claude-sonnet-4-6", { input: 0, cachedInput: 0, output: 15 }]]),
+    );
     expect(claudeLedgerDelta(ledger(25), ledger(10))).toBeUndefined();
     expect(claudeLedgerDelta(undefined, ledger(10))).toBeUndefined();
     expect(claudeModelLedger({})).toBeUndefined();
+  });
+
+  it("splits a Claude turn by model only when other models or subagents worked in it", () => {
+    const usage = { input_tokens: 10, cache_read_input_tokens: 90, output_tokens: 5 };
+    const main = { inputTokens: 10, cacheReadInputTokens: 90, outputTokens: 5 };
+    const normalize = (modelUsage: Record<string, unknown>) =>
+      normalizeClaudeTurnTokenUsage({ subtype: "success", usage }, false, "completed", [], {
+        rootModels: new Set(["claude-opus-5-5"]),
+        ledger: claudeModelLedger(modelUsage),
+      });
+    expect(normalize({ "claude-opus-5-5": main })).not.toHaveProperty("modelUsage");
+    expect(
+      normalize({
+        "claude-opus-5-5": main,
+        "claude-haiku-4-5": { inputTokens: 7, cacheReadInputTokens: 3, outputTokens: 2 },
+      }),
+    ).toMatchObject({
+      otherUsage: { inputTokens: 10, outputTokens: 2 },
+      modelUsage: [
+        { model: "claude-opus-5-5", inputTokens: 100, cachedInputTokens: 90, outputTokens: 5 },
+        { model: "claude-haiku-4-5", inputTokens: 10, cachedInputTokens: 3, outputTokens: 2 },
+      ],
+    });
   });
 
   it("adds Claude steering segments to the final measured result once", () => {
