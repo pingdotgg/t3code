@@ -3212,13 +3212,13 @@ it.each([false, true])(
 
 it("drops the empty reply of a PR watch wake but keeps an empty reply to the user", () => {
   const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
-  const wake = (id: string, second: number) => ({
+  const wake = (run: string, second: number) => ({
     kind: "work" as const,
-    id,
+    id: `wake-${run}`,
     createdAt: time(second),
     entry: {
-      id,
-      runId: RunId.make(id),
+      id: `wake-${run}`,
+      runId: RunId.make(run),
       createdAt: time(second),
       label: "#42: new comments",
       tone: "info" as const,
@@ -3244,20 +3244,17 @@ it("drops the empty reply of a PR watch wake but keeps an empty reply to the use
   });
   const rows = deriveMessagesTimelineRows({
     timelineEntries: [
-      message("ask", "first", 1, "Watch the PR", "user"),
-      message("reply", "first", 2, "Watching #42."),
-      wake("watch-1", 10),
-      message("blank-1", "watch-1", 12, ""),
-      wake("watch-2", 20),
-      message("blank-2", "watch-2", 24, ""),
-      message("ask-again", "second", 30, "Anything?", "user"),
-      message("blank-user", "second", 31, ""),
+      wake("quiet", 10),
+      message("blank-quiet", "quiet", 12, ""),
+      wake("steered", 20),
+      message("steer", "steered", 21, "Anything?", "user"),
+      message("blank-steered", "steered", 24, ""),
     ],
     latestRun: {
-      runId: RunId.make("second"),
+      runId: RunId.make("steered"),
       status: "completed",
-      startedAt: time(30),
-      completedAt: time(31),
+      startedAt: time(20),
+      completedAt: time(24),
     },
     isWorking: false,
     activeTurnStartedAt: null,
@@ -3265,9 +3262,8 @@ it("drops the empty reply of a PR watch wake but keeps an empty reply to the use
     supportsConversationRollback: false,
   });
   const ids = rows.map((row) => row.id);
-  expect(ids).toEqual(expect.arrayContaining(["reply", "watch-1", "watch-2", "blank-user"]));
-  expect(ids).not.toContain("blank-1");
-  expect(ids).not.toContain("blank-2");
+  expect(ids).toEqual(expect.arrayContaining(["wake-quiet", "wake-steered", "blank-steered"]));
+  expect(ids).not.toContain("blank-quiet");
 });
 
 it.each([

@@ -1169,7 +1169,10 @@ function isBlankSettledReply(message: ChatMessage): boolean {
   );
 }
 
-/** A settled empty reply says nothing once its run has a real one or a PR watch's wake row. */
+/**
+ * A settled empty reply says nothing once its run has a real one, or when only a
+ * monitor woke the run. A run the user wrote in keeps it, so their message shows as unanswered.
+ */
 function withoutSupersededBlankReplies(
   timelineEntries: ReadonlyArray<TimelineEntry>,
 ): ReadonlyArray<TimelineEntry> {
@@ -1177,29 +1180,30 @@ function withoutSupersededBlankReplies(
     entry.kind === "message" && isBlankSettledReply(entry.message);
   if (!timelineEntries.some(isBlank)) return timelineEntries;
   const answeredRunIds = new Set<RunId>();
+  const monitorRunIds = new Set<RunId>();
+  const promptedRunIds = new Set<RunId>();
   for (const entry of timelineEntries) {
-    if (
-      entry.kind === "message" &&
-      entry.message.role === "assistant" &&
-      entry.message.runId != null &&
-      !isBlank(entry)
-    ) {
-      answeredRunIds.add(entry.message.runId);
-    }
-    if (
+    if (entry.kind === "message" && entry.message.runId != null) {
+      if (entry.message.role === "user") promptedRunIds.add(entry.message.runId);
+      else if (entry.message.role === "assistant" && !isBlank(entry)) {
+        answeredRunIds.add(entry.message.runId);
+      }
+    } else if (
       entry.kind === "work" &&
       entry.entry.runId != null &&
       isMonitorWake(entry.entry.projectedItem?.item)
     ) {
-      answeredRunIds.add(entry.entry.runId);
+      monitorRunIds.add(entry.entry.runId);
     }
   }
+  const saysNothing = (runId: RunId) =>
+    answeredRunIds.has(runId) || (monitorRunIds.has(runId) && !promptedRunIds.has(runId));
   const kept = timelineEntries.filter(
     (entry) =>
       entry.kind !== "message" ||
       entry.message.runId == null ||
-      !answeredRunIds.has(entry.message.runId) ||
-      !isBlank(entry),
+      !isBlank(entry) ||
+      !saysNothing(entry.message.runId),
   );
   return kept.length === timelineEntries.length ? timelineEntries : kept;
 }
