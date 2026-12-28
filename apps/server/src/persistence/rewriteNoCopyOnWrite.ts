@@ -47,6 +47,7 @@ const FREE_SPACE_MARGIN_BYTES = 1024 ** 3;
 const MIN_DATABASE_BYTES = 64 * 1024 ** 2;
 const COPY_CHUNK_BYTES = 4 * 1024 ** 2;
 const SQLITE_HEADER_BYTES = 100;
+const JOURNAL_MAGIC = Buffer.from("d9d505f920a163d7", "hex");
 const STEP = { current: 1, total: 1, long: true };
 
 /** Holds the database exclusively, outside WAL. Refuses while another connection is in use. */
@@ -55,15 +56,18 @@ const lockDatabase = (dbPath: string) =>
     Effect.try({
       try: () => {
         const database = new NodeSqlite.DatabaseSync(dbPath, { timeout: 0 });
-        const expectNoWal = (pragma: string) => {
+        const expectMode = (pragma: string, expected: string) => {
           const mode = database.prepare(pragma).get()?.journal_mode;
-          if (mode !== "delete") throw new Error(`journal_mode is ${String(mode)}.`);
+          if (mode !== expected) throw new Error(`journal_mode is ${String(mode)}.`);
         };
         try {
-          expectNoWal("PRAGMA journal_mode = delete");
+          expectMode("PRAGMA journal_mode = delete", "delete");
+          // Locking an empty database starts a journal. Filling it drops the lock, and closing this
+          // connection would then delete the journal file of a process that writes since.
+          expectMode("PRAGMA journal_mode = memory", "memory");
           database.exec("BEGIN EXCLUSIVE");
           // Another process can turn WAL back on before the lock, and a copy would miss that WAL.
-          expectNoWal("PRAGMA journal_mode");
+          expectMode("PRAGMA journal_mode", "memory");
           return database;
         } catch (cause) {
           database.close();
@@ -183,6 +187,22 @@ const reportProgress = Effect.fnUntraced(function* <A, E, R>(copy: Effect.Effect
   );
 });
 
+const hasWal = async (path: string) =>
+  ((await NodeFSP.stat(`${path}-wal`).catch(() => null))?.size ?? 0) > 0;
+
+/** SQLite writes the magic before it changes the database. Until then the journal starts with zeros. */
+const hasHotJournal = async (path: string) => {
+  const journal = await NodeFSP.open(`${path}-journal`).catch(() => null);
+  if (journal === null) return false;
+  try {
+    const start = Buffer.alloc(JOURNAL_MAGIC.length);
+    await journal.read(start, 0, start.length, 0);
+    return start.equals(JOURNAL_MAGIC);
+  } finally {
+    await journal.close();
+  }
+};
+
 const readHeader = (path: string, file: NodeFSP.FileHandle) =>
   inspect(path, async () => {
     const header = Buffer.alloc(SQLITE_HEADER_BYTES);
@@ -190,11 +210,10 @@ const readHeader = (path: string, file: NodeFSP.FileHandle) =>
     const pageSize = header.readUInt16BE(16);
     const bytes = header.readUInt32BE(28) * (pageSize === 1 ? 65_536 : pageSize);
     const { size } = await file.stat();
-    // An interrupted fill leaves the file empty or shorter than its header says. So does a crash
-    // inside a checkpoint, but only that leaves a WAL, which SQLite needs to recover the commits.
-    // A rollback journal proves nothing: locking an emptied database creates one too.
-    const wal = await NodeFSP.stat(`${path}-wal`).catch(() => null);
-    const whole = size > 0 && ((wal?.size ?? 0) > 0 || (bytes > 0 && bytes <= size));
+    // An interrupted fill leaves the file empty or shorter than its header says. So does a crash while
+    // SQLite writes, but only that leaves a journal, which SQLite needs to recover the commits.
+    const interruptedWrite = (await hasWal(path)) || (await hasHotJournal(path));
+    const whole = size > 0 && (interruptedWrite || (bytes > 0 && bytes <= size));
     return { header, size, whole };
   });
 
@@ -313,8 +332,9 @@ const convert = Effect.fnUntraced(
 export const rewriteNoCopyOnWrite = Effect.fn("rewriteNoCopyOnWrite")(function* (dbPath: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  if (!(yield* Effect.promise(() => onBtrfs(path.dirname(dbPath))))) return;
   if (!(yield* fs.exists(dbPath))) return;
+  // Also elsewhere, because the folder can have moved to another file system since.
   yield* finishEarlierRewrite(dbPath);
+  if (!(yield* Effect.promise(() => onBtrfs(path.dirname(dbPath))))) return;
   yield* convert(dbPath);
 });

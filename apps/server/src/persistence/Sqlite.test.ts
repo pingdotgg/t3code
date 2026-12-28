@@ -310,6 +310,26 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       yield* finishEarlierRewrite(dbPath);
       assert.deepEqual(yield* rows, ["kept", "server", "earlier", "later"]);
 
+      // The same inside a commit outside WAL, which only the rollback journal can undo.
+      yield* fs.copyFile(dbPath, copyPath);
+      const journalPath = `${dbPath}-journal`;
+      const committed = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const database = yield* open;
+          database.exec("PRAGMA journal_mode = DELETE; INSERT INTO kept VALUES ('rollback')");
+          const before = yield* fs.stat(dbPath);
+          database.exec("PRAGMA cache_size = 1; BEGIN; CREATE TABLE undone (body BLOB)");
+          database.exec("INSERT INTO undone VALUES (randomblob(500000)), (randomblob(500000))");
+          yield* fs.copyFile(journalPath, `${dbPath}-saved`);
+          database.exec("COMMIT");
+          return Number(before.size);
+        }),
+      );
+      yield* fs.truncate(dbPath, committed);
+      yield* fs.rename(`${dbPath}-saved`, journalPath);
+      yield* finishEarlierRewrite(dbPath);
+      assert.deepEqual(yield* rows, ["kept", "server", "earlier", "later", "rollback"]);
+
       // An older version started a new database in the emptied file. The copy has the user's data,
       // also once the new database is the larger one and after another start.
       yield* fs.rename(dbPath, copyPath);
@@ -327,6 +347,6 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         name.includes(".before-rewrite-"),
       );
       yield* fs.copyFile(path.join(directory, kept!), dbPath);
-      assert.deepEqual(yield* rows, ["kept", "server", "earlier", "later"]);
+      assert.deepEqual(yield* rows, ["kept", "server", "earlier", "later", "rollback"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
