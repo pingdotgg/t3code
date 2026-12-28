@@ -1,3 +1,5 @@
+import { TeamRoomService } from "./TeamRoomService.ts";
+import { isPeerRoom } from "./teamCollaborationContext.ts";
 import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ProviderThread,
@@ -108,6 +110,7 @@ export const layerExecutor: Layer.Layer<
   | RunFinalizationService.RunFinalizationService
   | CheckpointRollbackService.CheckpointRollbackServiceV2
   | ProviderTurnControlService.ProviderTurnControlServiceV2
+  | TeamRoomService
   | ProviderTurnStartService.ProviderTurnStartServiceV2
   | RuntimeRequestService.RuntimeRequestServiceV2
   | ThreadTitleRegenerationService.ThreadTitleRegenerationService
@@ -123,6 +126,7 @@ export const layerExecutor: Layer.Layer<
     const checkpointRollback = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const providerTurnControl = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+    const rooms = yield* TeamRoomService;
     const providerTurnStart = yield* ProviderTurnStartService.ProviderTurnStartServiceV2;
     const runtimeRequests = yield* RuntimeRequestService.RuntimeRequestServiceV2;
     const threadTitleRegeneration =
@@ -290,8 +294,23 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
-          case "provider-turn.start":
-            return startRun(effect, effect.request.runId, willRetry, options?.launchSlot).pipe(
+          case "team-room.interrupt":
+          case "provider-turn.start": {
+            const request = effect.request;
+            const input = { threadId: effect.threadId, runId: request.runId };
+            return (
+              request.type === "team-room.interrupt"
+                ? rooms.stopRoomRun(input)
+                : projectionStore
+                    .getThreadShell(input.threadId)
+                    .pipe(
+                      Effect.flatMap((shell) =>
+                        shell && isPeerRoom(shell)
+                          ? rooms.runRoomTurn(input)
+                          : startRun(effect, input.runId, willRetry, options?.launchSlot),
+                      ),
+                    )
+            ).pipe(
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({
@@ -301,6 +320,7 @@ export const layerExecutor: Layer.Layer<
                   }),
               ),
             );
+          }
           case "provider-turn.interrupt": {
             const request = effect.request;
             return providerTurnControl
@@ -727,6 +747,11 @@ export const layerExecutor: Layer.Layer<
                     })
                   : [],
               );
+              for (const id of yield* projectionStore.sharedMessageAttachmentIds(
+                effect.threadId,
+                request.attachmentIds,
+              ))
+                referenced.add(id);
               yield* resourceCleanup.cleanupAttachments(
                 request.attachmentIds.filter((id) => !referenced.has(id)),
               );

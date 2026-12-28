@@ -183,6 +183,12 @@ export interface SetThreadToolOverridesInput extends ThreadCommandInput {
   readonly toolOverrides: ThreadToolOverrides;
 }
 
+export interface SetThreadTeamInput extends ThreadCommandInput {
+  readonly teamMembers: ReadonlyArray<ModelSelection>;
+  readonly teamMode?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2TeamMode;
+  readonly teamMaxTurns?: number;
+}
+
 export interface SetThreadGroupInput extends ThreadCommandInput {
   readonly group: ThreadGroup | null;
   /** The group the caller saw. A thread that changed group since then rejects the edit. */
@@ -201,6 +207,10 @@ interface StartThreadBootstrap {
     readonly createdAt: string;
     /** The group the new thread starts in. */
     readonly group?: ThreadGroup;
+    /** Collaborating peer models in this Team or Turns room (in Turns, index 0 is Driver). */
+    readonly teamMembers?: ReadonlyArray<ModelSelection>;
+    readonly teamMode?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2TeamMode;
+    readonly teamMaxTurns?: number;
   };
   /**
    * Avoids a round trip to fetch thread metadata when preparing a worktree for a loaded thread.
@@ -969,6 +979,19 @@ export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadTo
   },
 );
 
+export const setThreadTeam = Effect.fn("EnvironmentCommands.setThreadTeam")(function* (
+  input: SetThreadTeamInput,
+) {
+  return yield* dispatch({
+    type: "thread.team.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    teamMembers: input.teamMembers,
+    ...(input.teamMode === undefined ? {} : { teamMode: input.teamMode }),
+    ...(input.teamMaxTurns === undefined ? {} : { teamMaxTurns: input.teamMaxTurns }),
+  });
+});
+
 export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(function* (
   input: SetThreadGroupInput,
 ) {
@@ -1054,6 +1077,15 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       interactionMode: input.interactionMode,
       workspaceStrategy,
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
+      ...(bootstrap?.teamMembers && bootstrap.teamMembers.length > 0
+        ? {
+            teamMembers: bootstrap.teamMembers,
+            ...(bootstrap.teamMode === undefined ? {} : { teamMode: bootstrap.teamMode }),
+            ...(bootstrap.teamMaxTurns === undefined
+              ? {}
+              : { teamMaxTurns: bootstrap.teamMaxTurns }),
+          }
+        : {}),
       initialMessage: {
         messageId: input.message.messageId,
         text: input.message.text,

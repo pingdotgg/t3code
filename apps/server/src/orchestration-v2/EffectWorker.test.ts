@@ -1,3 +1,4 @@
+import { TeamRoomService } from "./TeamRoomService.ts";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -118,6 +119,13 @@ function makeExecutorLayer(input: {
       CheckpointRollbackService.CheckpointRollbackServiceV2,
       CheckpointRollbackService.CheckpointRollbackServiceV2.of({
         execute: input.rollback ?? (() => Effect.void),
+      }),
+    ),
+    Layer.succeed(
+      TeamRoomService,
+      TeamRoomService.of({
+        runRoomTurn: () => Effect.void,
+        stopRoomRun: () => Effect.void,
       }),
     ),
   );

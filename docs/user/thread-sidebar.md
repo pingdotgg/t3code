@@ -18,6 +18,10 @@ Choose **Move to project…** on an idle thread. The conversation and link follo
 
 For a missing workspace, restore it and choose **Check again**, **Choose folder** for a worktree, or **Continue without project** for an empty folder. **Change project folder** affects every thread using that project folder.
 
+### Multi-model runs
+
+- **Same prompt, multiple models** (web/desktop): Click `+` on models (or `Shift`-click) in the model picker to select two or more, then choose **Compare** (the draft default) or **Team**. **Team** starts one shared conversation where every selected model participates as an equal peer across two automatic rounds (parallel first pass, then a shared peer-review round), streaming into one speaker-attributed feed with clickable peer headers and live status in the Team strip. **Compare** (Git projects) starts a separate thread and worktree for each model.
+
 ## Find and organize work
 
 - Search by title, branch, PR, project or message with `Cmd/Ctrl+K` or mobile thread search. Quote an exact phrase. Missing results? On web or desktop check **Projects → All environments** beside Search. Drag the left window edge to restore a hidden sidebar.

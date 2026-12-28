@@ -155,6 +155,7 @@ import {
   markOpenToEffort,
   markOpenToPermissions,
 } from "./composerEventScope";
+import type { MultiModelSendMode } from "./chatViewSend";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -523,6 +524,8 @@ export interface ChatComposerHandle {
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
+    multiModelMode: MultiModelSendMode;
+    teamMaxTurns: number;
     providerAvailable: boolean;
     selectedProvider: ProviderDriverKind;
     selectedModel: string;
@@ -550,6 +553,13 @@ export interface ChatComposerProps {
   routeThreadRef: ScopedThreadRef;
   draftId: DraftId | null;
   multipleModelSelections: ReadonlyArray<ModelSelection> | null;
+  multiModelMode: MultiModelSendMode;
+  onMultiModelModeChange: (mode: MultiModelSendMode) => void;
+  teamMaxTurns: number;
+  onTeamMaxTurnsChange: (maxTurns: number) => void;
+  teamDisabledReason: string | null;
+  turnsDisabledReason: string | null;
+  compareDisabledReason: string | null;
   supportsMultipleModels: boolean;
   onMultipleModelSelectionsChange: React.Dispatch<
     React.SetStateAction<ReadonlyArray<ModelSelection> | null>
@@ -815,6 +825,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     routeThreadRef,
     draftId,
     multipleModelSelections,
+    multiModelMode,
+    onMultiModelModeChange,
+    teamMaxTurns,
+    onTeamMaxTurnsChange,
+    teamDisabledReason,
+    turnsDisabledReason,
+    compareDisabledReason,
     supportsMultipleModels,
     onMultipleModelSelectionsChange: setMultipleModelSelections,
     activeThreadId,
@@ -3590,9 +3607,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onAddProvider={canAddProvider ? openAddProvider : undefined}
         providerCatalogPending={providerCatalogPending}
         isSendBusy={isSendBusy}
-        multipleModelsEnabled={routeKind === "draft" && supportsMultipleModels}
+        multipleModelsEnabled={supportsMultipleModels}
         multipleModelSelections={multipleModelSelections}
         onMultipleModelSelectionsChange={handleMultipleModelSelectionsChangeStable}
+        multiModelMode={multiModelMode}
+        onMultiModelModeChange={(mode) => {
+          if (mode !== multiModelMode) {
+            cancelHeldSend();
+            onMultiModelModeChange(mode);
+          }
+        }}
+        teamMaxTurns={teamMaxTurns}
+        onTeamMaxTurnsChange={(nextMaxTurns) => {
+          if (nextMaxTurns !== teamMaxTurns) {
+            cancelHeldSend();
+            onTeamMaxTurnsChange(nextMaxTurns);
+          }
+        }}
+        teamDisabledReason={teamDisabledReason}
+        turnsDisabledReason={turnsDisabledReason}
+        compareDisabledReason={compareDisabledReason}
         selectedModelSelection={selectedModelSelection}
         onProviderModelSelect={onProviderModelSelect}
         activeThreadModelSelection={activeThreadModelSelection}
@@ -4995,6 +5029,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   : selection,
               )
             : null,
+        multiModelMode,
+        teamMaxTurns,
         providerAvailable:
           multipleModelSelections !== null ||
           (!noProviderAvailable && providerSendBlockReason === null),
@@ -5083,6 +5119,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       reportedModelSelection,
       selectedModelSelection,
       multipleModelSelections,
+      multiModelMode,
+      teamMaxTurns,
       setMultipleModelSelections,
       routeKind,
       noProviderAvailable,

@@ -45,7 +45,11 @@ import { vcsEnvironment } from "../../state/vcs";
 import { readInitialBranchRefs } from "../../state/queries";
 import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/state/vcs";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
-import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import {
+  draftFanoutSelectionsAtom,
+  draftMultiModelModeAtom,
+  draftTeamMaxTurnsAtom,
+} from "./chatViewSend";
 
 interface DraftEnvironmentRoutingInput {
   readonly draftId: DraftId | null;
@@ -74,6 +78,15 @@ export function carryFanoutSelections(
   environmentId: EnvironmentId,
 ) {
   if (draft.environmentId === environmentId) return;
+  const modeOn = (id: EnvironmentId) =>
+    draftMultiModelModeAtom(scopedThreadKey(scopeThreadRef(id, draft.threadId)));
+  appAtomRegistry.set(modeOn(environmentId), appAtomRegistry.get(modeOn(draft.environmentId)));
+  const maxTurnsOn = (id: EnvironmentId) =>
+    draftTeamMaxTurnsAtom(scopedThreadKey(scopeThreadRef(id, draft.threadId)));
+  appAtomRegistry.set(
+    maxTurnsOn(environmentId),
+    appAtomRegistry.get(maxTurnsOn(draft.environmentId)),
+  );
   const selectionsOn = (id: EnvironmentId) =>
     draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(id, draft.threadId)));
   appAtomRegistry.set(

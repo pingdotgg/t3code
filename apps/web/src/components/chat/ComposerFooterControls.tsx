@@ -12,6 +12,9 @@ import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import { focusRequestedPermission, useComposerMenuProps } from "./composerEventScope";
 import { ComposerPrimaryActions, type ComposerStopHandle } from "./ComposerPrimaryActions";
 import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
+import { MAX_TEAM_MEMBERS } from "@t3tools/contracts/orchestrationV2";
+import { promoteTeamDriver } from "@t3tools/client-runtime/state/team-roster";
+import type { MultiModelSendMode } from "./chatViewSend";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { rememberedModelOptions } from "./useComposerSelection";
 import { resolveRuntimeModeOption } from "./runtimeModeConfig";
@@ -279,21 +282,47 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
  * every ChatComposer render.
  */
 export function ComposerModelPicker({
+  serverRoster = false,
   multipleModelsEnabled,
   multipleModelSelections,
   onMultipleModelSelectionsChange,
+  multiModelMode,
+  onMultiModelModeChange,
+  teamMaxTurns,
+  onTeamMaxTurnsChange,
+  teamDisabledReason,
+  turnsDisabledReason,
+  compareDisabledReason,
   selectedModelSelection,
   onProviderModelSelect,
   ...pickerProps
 }: Omit<
   ComponentProps<typeof ProviderModelPicker>,
-  "selectedModels" | "onToggleModel" | "onInstanceModelChange"
+  | "selectedModels"
+  | "onToggleModel"
+  | "onPromoteDriver"
+  | "onInstanceModelChange"
+  | "multiModelMode"
+  | "onMultiModelModeChange"
+  | "teamMaxTurns"
+  | "onTeamMaxTurnsChange"
+  | "teamDisabledReason"
+  | "turnsDisabledReason"
+  | "compareDisabledReason"
 > & {
+  readonly serverRoster?: boolean;
   readonly multipleModelsEnabled: boolean;
   readonly multipleModelSelections: ReadonlyArray<ModelSelection> | null;
   readonly onMultipleModelSelectionsChange: (
     selections: ReadonlyArray<ModelSelection> | null,
   ) => void;
+  readonly multiModelMode?: MultiModelSendMode;
+  readonly onMultiModelModeChange?: (mode: MultiModelSendMode) => void;
+  readonly teamMaxTurns?: number;
+  readonly onTeamMaxTurnsChange?: (maxTurns: number) => void;
+  readonly teamDisabledReason?: string | null;
+  readonly turnsDisabledReason?: string | null;
+  readonly compareDisabledReason?: string | null;
   readonly selectedModelSelection: ModelSelection;
   readonly onProviderModelSelect: (
     instanceId: ProviderInstanceId,
@@ -302,21 +331,29 @@ export function ComposerModelPicker({
   ) => void;
 }) {
   const { instanceEntries, modelOptionsByInstance } = pickerProps;
+  const matchesSelection = (
+    selection: ModelSelection,
+    instanceId: ProviderInstanceId,
+    model: string,
+  ) => {
+    if (selection.instanceId !== instanceId) return false;
+    const entry = instanceEntries.find(
+      (candidate) => candidate.instanceId === selection.instanceId,
+    );
+    const resolvedModel = resolveModelPickerSelectedModel({
+      driverKind: entry?.driverKind,
+      model: selection.model,
+      options: modelOptionsByInstance?.get(selection.instanceId) ?? [],
+    });
+    return (resolvedModel?.slug ?? selection.model) === model;
+  };
   const toggleModel = (instanceId: ProviderInstanceId, model: string) => {
     const current = multipleModelSelections ?? [selectedModelSelection];
     const entry = instanceEntries.find((entry) => entry.instanceId === instanceId);
-    const matchesModel = (selection: ModelSelection) => {
-      if (selection.instanceId !== instanceId) return false;
-      const resolvedModel = resolveModelPickerSelectedModel({
-        driverKind: entry?.driverKind,
-        model: selection.model,
-        options: modelOptionsByInstance?.get(selection.instanceId) ?? [],
-      });
-      return (resolvedModel?.slug ?? selection.model) === model;
-    };
-    const exists = current.some(matchesModel);
+    const exists = current.some((selection) => matchesSelection(selection, instanceId, model));
+    if (!exists && current.length >= MAX_TEAM_MEMBERS) return;
     const next = exists
-      ? current.filter((selection) => !matchesModel(selection))
+      ? current.filter((selection) => !matchesSelection(selection, instanceId, model))
       : [
           ...current,
           normalizeSelectionOptions(
@@ -326,7 +363,7 @@ export function ComposerModelPicker({
             current.findLast((selection) => selection.instanceId === instanceId),
           ),
         ];
-    if (next.length > 1) {
+    if (next.length > 1 || (serverRoster && next.length === 1)) {
       onMultipleModelSelectionsChange(next);
     } else {
       onMultipleModelSelectionsChange(null);
@@ -335,6 +372,13 @@ export function ComposerModelPicker({
         focusComposer: false,
       });
     }
+  };
+  const promoteDriver = (instanceId: ProviderInstanceId, model: string) => {
+    const current = multipleModelSelections;
+    if (!current || current.length < 2) return;
+    const match = current.find((selection) => matchesSelection(selection, instanceId, model));
+    if (!match) return;
+    onMultipleModelSelectionsChange(promoteTeamDriver(current, match));
   };
   return (
     <ProviderModelPicker
@@ -345,6 +389,14 @@ export function ComposerModelPicker({
               ? { selectedModels: multipleModelSelections }
               : {}),
             onToggleModel: toggleModel,
+            onPromoteDriver: promoteDriver,
+            ...(multiModelMode !== undefined ? { multiModelMode } : {}),
+            ...(onMultiModelModeChange ? { onMultiModelModeChange } : {}),
+            ...(teamMaxTurns !== undefined ? { teamMaxTurns } : {}),
+            ...(onTeamMaxTurnsChange ? { onTeamMaxTurnsChange } : {}),
+            ...(teamDisabledReason !== undefined ? { teamDisabledReason } : {}),
+            ...(turnsDisabledReason !== undefined ? { turnsDisabledReason } : {}),
+            ...(compareDisabledReason !== undefined ? { compareDisabledReason } : {}),
           }
         : {})}
       onInstanceModelChange={(instanceId, model) => {

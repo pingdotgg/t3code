@@ -1,3 +1,4 @@
+import { isPeerRoom } from "./teamCollaborationContext.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -279,6 +280,9 @@ export const make = Effect.gen(function* () {
    */
   const rewindUnacceptedRuns = Effect.fn("ProviderRuntimeRecoveryService.rewindUnacceptedRuns")(
     function* (projection: ProjectionStore.ProjectionRuntimeRecoveryState) {
+      // Entering running commits a Room's acceptance. It has no native provider
+      // turn and its in-memory round coordinator cannot be resumed after restart.
+      if (isPeerRoom(projection.thread)) return projection;
       const runIdByAttempt = new Map(
         projection.runs.flatMap((run) =>
           (run.status === "running" || (run.status === "starting" && run.startedAt !== null)) &&
@@ -794,7 +798,7 @@ export const make = Effect.gen(function* () {
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
       const continuationRun =
-        continueAfterRestart && trigger === "startup"
+        continueAfterRestart && trigger === "startup" && !isPeerRoom(projection.thread)
           ? restartContinuationRun(
               { ...projection, providerSessions: sessionsLiveAtStart(projection, stoppedThisPass) },
               now,
@@ -1633,6 +1637,7 @@ export const make = Effect.gen(function* () {
               .continueThreadsAfterServerUpdate
           )
             return;
+          if (isPeerRoom(projection.thread)) return;
           const run = restartContinuationRun(
             yield* rewindUnacceptedRuns(projection),
             yield* DateTime.now,

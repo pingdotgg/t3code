@@ -97,17 +97,26 @@ export function loadBalancingSendWarning(
   };
 }
 
-/**
- * Why a multiple-model send cannot start: the server predates worktree bootstrap, or the
- * draft is not a new thread on a Git branch with at least one model.
- */
+/** Why a multiple-model send cannot start (Team requires `threadTeams`; Turns requires `threadTeamTurns`; Compare requires a Git branch + worktree bootstrap). */
 export function multipleModelSendBlock(input: {
+  readonly mode?: "team" | "turns" | "compare";
   readonly selectionCount: number;
+  readonly serverSupportsThreadTeams?: boolean;
+  readonly serverSupportsThreadTeamTurns?: boolean;
   readonly serverSupportsWorktreeBootstrap: boolean;
   readonly isLocalDraftThread: boolean;
   readonly isGitRepo: boolean;
   readonly branch: string | null;
-}): "server-outdated" | "needs-new-git-thread" | null {
+}): "server-outdated" | "needs-new-git-thread" | "needs-team-draft" | null {
+  const mode = input.mode ?? "compare";
+  if (mode === "team" || mode === "turns") {
+    if (!input.serverSupportsThreadTeams) return "server-outdated";
+    if (mode === "turns" && input.serverSupportsThreadTeamTurns === false) return "server-outdated";
+    if (!input.isLocalDraftThread || input.selectionCount < 2) {
+      return "needs-team-draft";
+    }
+    return null;
+  }
   if (!input.serverSupportsWorktreeBootstrap) return "server-outdated";
   if (
     !input.isLocalDraftThread ||

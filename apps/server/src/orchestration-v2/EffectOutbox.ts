@@ -68,6 +68,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("provider-turn.start"),
     runId: RunId,
   }),
+  Schema.Struct({ type: Schema.Literal("team-room.interrupt"), runId: RunId }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.interrupt"),
     providerSessionId: ProviderSessionId,
@@ -172,6 +173,7 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
   "provider-session.apply-model-selection",
   "provider-session.apply-thread-title",
   "provider-turn.start",
+  "team-room.interrupt",
   "provider-turn.interrupt",
   "provider-turn.steer",
   "provider-turn.restart",
@@ -184,6 +186,7 @@ export type EffectLane = (typeof EFFECT_LANES)[number];
 // Each lane has its own worker pool, so a wedged provider turn cannot starve a Stop or a cleanup.
 const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLane> = {
   "provider-turn.interrupt": "control",
+  "team-room.interrupt": "control",
   "runtime-request.respond": "control",
   "provider-session.detach": "control",
   "provider-session.apply-model-selection": "control",

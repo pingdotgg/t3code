@@ -1,4 +1,5 @@
 import type { ResolvedTarget } from "../pullRequest/pullRequestTarget.ts";
+import { PeerCreation, type PeerLineage } from "./PeerRoomDispatch.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -26,6 +27,7 @@ import type {
   OrchestrationV2ProviderThreadNativeMetadata,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadLaunchInput,
+  OrchestrationV2TeamMode,
   ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -132,6 +134,10 @@ export interface ThreadLaunchInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly toolOverrides?: ThreadToolOverrides;
+  readonly lineage?: PeerLineage;
+  readonly teamMembers?: ReadonlyArray<ModelSelection>;
+  readonly teamMode?: OrchestrationV2TeamMode;
+  readonly teamMaxTurns?: number;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
@@ -1657,6 +1663,14 @@ const make = Effect.gen(function* () {
         )("Reusing an existing thread requires a thread id.");
       }
 
+      // Reuse claims an empty thread with a metadata update that cannot atomically set a team.
+      if (input.reuseExistingThread === true && input.teamMembers?.length) {
+        return yield* mapError(
+          input,
+          "update-thread",
+        )("Cannot set teammates when reusing an existing thread. Use thread.team.set instead.");
+      }
+
       const launchReceipt = yield* readReceipt(input, input.commandId);
       yield* threads.assertProviderInstanceEnabled({
         projectId: input.projectId,
@@ -1769,6 +1783,15 @@ const make = Effect.gen(function* () {
                 ? {}
                 : { reviewPullRequest: input.reviewPullRequest }),
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
+              ...(input.teamMembers === undefined || input.teamMembers.length === 0
+                ? {}
+                : {
+                    teamMembers: input.teamMembers,
+                    ...(input.teamMode === undefined ? {} : { teamMode: input.teamMode }),
+                    ...(input.teamMaxTurns === undefined
+                      ? {}
+                      : { teamMaxTurns: input.teamMaxTurns }),
+                  }),
               ...(input.group === undefined ? {} : { group: input.group }),
               ...(input.importedNativeThread === undefined
                 ? {}
@@ -1784,6 +1807,7 @@ const make = Effect.gen(function* () {
                 : { initialMessage: { ...initialMessage, workspaceStrategy } }),
             });
       const claimed = yield* claimDispatch.pipe(
+        Effect.provideService(PeerCreation, input.lineage),
         Effect.mapError(
           mapError(
             input,
