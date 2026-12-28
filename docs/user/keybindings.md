@@ -42,7 +42,7 @@ Remap under **Copy link to thread or pull request** and **Copy pull request numb
 
 ## Hardware keyboards on iPad and Android
 
-- **iPad**: `Cmd+1`–`Cmd+9` open the first nine visible threads. Hold `Cmd` to see each thread's number; the numbers stay put until you let go, even if new activity reorders the list. `Cmd+K` opens the command palette (prefix with `>` for actions only); `Cmd+Shift+H` cycles host on a new thread. `Return` sends (`Shift+Return` for newline; `Cmd+Return` for opposite follow-up). Change Return behavior in **Settings → Keyboard**.
+- **iPad**: `Cmd+1`–`Cmd+8` open visible threads by position, and `Cmd+9` always opens the last one. Hold `Cmd` to see each thread's number; the numbers stay put until you let go, even if new activity reorders the list. `Cmd+K` opens the command palette (prefix with `>` for actions only); `Cmd+Shift+H` cycles host on a new thread. `Return` sends (`Shift+Return` for newline; `Cmd+Return` for opposite follow-up). Change Return behavior in **Settings → Keyboard**.
 - **Android**: `Ctrl+1`–`Ctrl+9` open threads the same way, and holding `Ctrl` shows their numbers. Same composer Return behavior using `Ctrl` instead of `Cmd`. The on-screen keyboard's Return always inserts a newline.
 
 ## Edit the configuration file
@@ -74,7 +74,7 @@ Combine with `!`, `&&`, `||`, and parentheses:
 { "key": "mod+j", "command": "terminal.toggle", "when": "terminalOpen && !terminalFocus" }
 ```
 
-> Tip: `mod+1`–`mod+9` default to `isDesktop` so they don't hijack browser tabs. Remove that condition in Settings if you want thread jumps on web.
+> Tip: `mod+1`–`mod+8` open a thread by its position in the sidebar, or the last one if there are fewer. `mod+9` always opens the last. They default to `isDesktop` so they don't hijack browser tabs. Remove that condition in Settings if you want thread jumps on web.
 
 ## Precedence
 

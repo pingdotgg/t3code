@@ -5,6 +5,21 @@ const THREAD_JUMP_HINT_SHOW_DELAY_MS = 200;
 
 const THREAD_JUMP_SLOTS = 9;
 
+/**
+ * The row a jump shortcut (0-based `index`) opens. Like browser tabs, the ninth always opens the
+ * last row, and a number past the end opens the last row too.
+ */
+export function threadJumpRowKey(order: ReadonlyArray<string>, index: number): string | null {
+  return (index < THREAD_JUMP_SLOTS - 1 ? order[index] : undefined) ?? order.at(-1) ?? null;
+}
+
+/** The numbered rows in order: the first eight, then the last. */
+export function threadJumpRowKeys(order: ReadonlyArray<string>): ReadonlyArray<string> {
+  return order.length <= THREAD_JUMP_SLOTS
+    ? order
+    : [...order.slice(0, THREAD_JUMP_SLOTS - 1), ...order.slice(-1)];
+}
+
 /** Whether the thread jump hints show: the jump modifier alone held past the delay. */
 export interface ThreadJumpHints extends ClockStore<boolean> {
   /** Native key capture reports the jump modifier pressed on its own, or let go. */
@@ -49,7 +64,7 @@ export function createThreadJumpHints(delayMs = THREAD_JUMP_HINT_SHOW_DELAY_MS):
     },
     order: (liveKeys) => {
       if (!visible) return liveKeys;
-      frozen ??= liveKeys.slice(0, THREAD_JUMP_SLOTS);
+      frozen ??= threadJumpRowKeys(liveKeys);
       return frozen;
     },
   };
@@ -60,14 +75,14 @@ function threadJumpHintLabel(index: number, platform: "ios" | "android"): string
   return platform === "ios" ? `⌘${index + 1}` : `Ctrl+${index + 1}`;
 }
 
-/** Labels by row key for the first nine keys of `order`. */
+/** Labels by row key for the rows of `order` that have a number. */
 export function threadJumpHintLabels(
   order: ReadonlyArray<string>,
   platform: "ios" | "android",
 ): ReadonlyMap<string, string> {
   return new Map(
-    order
-      .slice(0, THREAD_JUMP_SLOTS)
-      .map((key, index) => [key, threadJumpHintLabel(index, platform)] as const),
+    threadJumpRowKeys(order).map(
+      (key, index) => [key, threadJumpHintLabel(index, platform)] as const,
+    ),
   );
 }
