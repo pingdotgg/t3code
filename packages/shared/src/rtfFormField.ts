@@ -1,3 +1,5 @@
+import { type RtfCharacterStyle, rtfStyleFlag } from "./rtf.ts";
+
 // Control words match as the RTF readers match them, so offsets from here line up with theirs.
 const RTF_FIELD_TOKEN = /[{}]|\\(?:([a-z]+)(-?\d+)? ?|[^])|[^{}\\\r\n ]+/gi;
 // Word stores this \ffres until someone picks an entry; the field then shows \ffdefres.
@@ -12,7 +14,10 @@ const RTF_NAMED_CHARACTER = /^(?:e[mn]dash|bullet|[lr](?:dbl)?quote|e[mn]space|q
 // groups. Given the offset after a \fldinst word, the returned function answers with the offset
 // after the chosen entry's \ffl word, or nothing when the field caches result text to show instead.
 // A check box (\fftype1) keeps its state in the same words; the answer for one is its mark.
-export function rtfFormFieldChoices(source: string) {
+export function rtfFormFieldChoices(
+  source: string,
+  characterStyles: Map<number, RtfCharacterStyle> = new Map(),
+) {
   const token = new RegExp(RTF_FIELD_TOKEN);
   // An instruction is scanned once, however many \fldinst words it repeats.
   let scannedThrough = 0;
@@ -51,20 +56,44 @@ export function rtfFormFieldChoices(source: string) {
     if (shown === undefined) return;
 
     // The rest of the field is its result. Text there is what the field shows, unless it sits in
-    // an ignorable destination such as a bookmark, or in a picture, object or shape copy, which
-    // the readers skip. Stopping at a nested field keeps the scans of a run of fields linear.
+    // an ignorable destination such as a bookmark, in a picture, object or shape copy, which the
+    // readers skip, or is hidden or deleted in an old text box. Stopping at a nested field keeps
+    // the scans of a run of fields linear.
     let ignoredFrom: number | undefined;
+    let format: { oldBox: boolean; own?: RtfCharacterStyle; style?: RtfCharacterStyle } = {
+      oldBox: false,
+    };
+    const formats: (typeof format)[] = [];
+    const unseen = (flag: "hiddenText" | "deleted") => format.own?.[flag] ?? format.style?.[flag];
     for (let match; depth >= 0 && (match = next());) {
-      if (match[0] === "{") depth++;
-      else if (match[0] === "}") {
+      if (match[0] === "{") {
+        depth++;
+        formats.push(format);
+      } else if (match[0] === "}") {
+        format = formats.pop() ?? format;
         if (--depth < (ignoredFrom ?? 0)) ignoredFrom = undefined;
       } else if (match[0] === "\\*") {
         RTF_KEPT_STARRED.lastIndex = token.lastIndex;
         if (!RTF_KEPT_STARRED.test(source)) ignoredFrom ??= depth;
       } else if (RTF_SKIPPED_DESTINATION.test(match[1] ?? "")) ignoredFrom ??= depth;
       else if (match[1] === "fldinst") return;
-      else if (
+      else if (match[1] === "do") format = { ...format, oldBox: true };
+      else if (match[1] === "plain") format = { oldBox: format.oldBox };
+      else if (match[1] === "v" || match[1] === "deleted") {
+        const flag = match[1] === "v" ? "hiddenText" : "deleted";
+        format = { ...format, own: { ...format.own, [flag]: Number(match[2] ?? 1) !== 0 } };
+      } else if (match[1] === "cs" && match[2] !== undefined) {
+        const inherited = formats.at(-1)?.style;
+        const id = Number(match[2]);
+        const style = {
+          hiddenText:
+            rtfStyleFlag(characterStyles, id, "hiddenText") ?? inherited?.hiddenText ?? null,
+          deleted: rtfStyleFlag(characterStyles, id, "deleted") ?? inherited?.deleted ?? null,
+        };
+        format = { ...format, style };
+      } else if (
         ignoredFrom === undefined &&
+        !(format.oldBox && (unseen("hiddenText") || unseen("deleted"))) &&
         (match[1] === undefined || match[1] === "u" || RTF_NAMED_CHARACTER.test(match[1]))
       )
         return;

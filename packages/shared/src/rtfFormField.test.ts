@@ -23,6 +23,8 @@ describe("RTF drop-down form fields", () => {
     expect(shown(String.raw`\ffres1`, String.raw`{\b  }{\*\bkmkstart colour}`)).toBe("Green");
     for (const unseen of [
       String.raw`{\*\do\dptxbx{\dptxbxtext{\pict\pngblip 123456}}}`,
+      String.raw`{\*\do\dptxbx{\dptxbxtext \v Hidden}}`,
+      String.raw`{\*\do\dptxbx{\dptxbxtext \deleted Deleted}}`,
       String.raw`{\shprslt{\*\do\dptxbx{\dptxbxtext Hidden}}}`,
     ])
       expect(shown(String.raw`\ffres1`, unseen)).toBe("Green");
@@ -35,6 +37,7 @@ describe("RTF drop-down form fields", () => {
       String.raw`{\*\cs7 Green}`,
       String.raw`{\shp{\*\shpinst{\shptxt Green}}}`,
       String.raw`{\*\do\dptxbx{\dptxbxtext Green}}`,
+      String.raw`{\*\do\dptxbx{\dptxbxtext{\v Hidden}\v\v0 Green}}`,
     ])
       expect(shown(String.raw`\ffres1`, result)).toBeUndefined();
   });

@@ -1120,7 +1120,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // A MACROBUTTON field's text follows this header; (?![ \r\n]) keeps a failed match linear.
   const macroButtonHeader =
     /^ *MACROBUTTON +[^\s\\{}]+ [ \r\n]*(?![ \r\n])(?=(?:[^\\{}]|\\[^])*\}\})/;
-  const formFieldChoice = rtfFormFieldChoices(source);
+  const formFieldChoice = rtfFormFieldChoices(source, characterStyles);
   let shownChoice: ReturnType<typeof formFieldChoice>;
   const unicodeBody = (start: number) => {
     let depth = 0;
