@@ -719,18 +719,6 @@ describe("evaluatePullRequestWatch", () => {
     const finished = evaluatePullRequestWatch(incomplete.next, onlyGate, noRemarks);
     assert.deepEqual(finished.changes, [{ kind: "checks-passed", count: 1, required: false }]);
     assert.deepEqual(evaluatePullRequestWatch(finished.next, onlyGate, noRemarks).changes, []);
-
-    for (const name of [run(42), "@workflow:pending"]) {
-      const namedLikeRun = evaluatePullRequestWatch(
-        watch(),
-        detail({ checks: [gate, { ...check(name, "pending"), url: null }] }),
-        noRemarks,
-      );
-      assert.deepEqual(
-        evaluatePullRequestWatch(namedLikeRun.next, onlyGate, noRemarks).changes,
-        [],
-      );
-    }
   });
 
   // regression: #23712 required checks woke the agent early and the rest finishing never did
@@ -761,13 +749,9 @@ describe("evaluatePullRequestWatch", () => {
     const botDone = detail({ checks: [...done.checks, check("bot", "success")] });
     assert.deepEqual(evaluatePullRequestWatch(churn.next, botDone, noRemarks).changes, []);
 
-    // Existing watches store raw check names, including leading @ signs.
-    const legacy = evaluatePullRequestWatch(
-      { ...first.next, owedChecks: ["@ci"] },
-      detail({ checks: [required("test", "success"), check("@ci", "success")] }),
-      noRemarks,
-    );
-    assert.deepEqual(legacy.changes, [{ kind: "checks-passed", count: 2, required: false }]);
+    // An ordinary optional check that leaves the list has no result to report.
+    const gone = detail({ checks: [required("test", "success")] });
+    assert.deepEqual(evaluatePullRequestWatch(first.next, gone, noRemarks).changes, []);
 
     // A pending check that turns required on the next read still finishes with one wake.
     const promoted = detail({

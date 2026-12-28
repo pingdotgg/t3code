@@ -279,10 +279,11 @@ export function evaluatePullRequestWatch(
   let toldFailed = false;
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
-    // An incomplete read cannot clear a running check on the same head.
+    // An unfinished baseline read keeps the seed below for the next one, and an incomplete read
+    // cannot show that an owed workflow run ended.
     checksPending =
       checks.some((check) => check.status === "pending") ||
-      (!headMoved && unread && watch.checksPending === true);
+      ((checksBaseline || owedWorkflow) && unread && watch.checksPending === true);
     // The baseline hides failures from before the watch, but CI running at the start can fail
     // before the first read.
     toldFailed = newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true);
@@ -385,8 +386,8 @@ export function evaluatePullRequestWatch(
         required.length > 0
           ? unfinished.filter((check) => check.required !== true).map((check) => check.name)
           : [];
-      // GitHub removes a queued run once jobs appear or it finishes. Its name
-      // need never appear again, unlike an ordinary optional check.
+      // GitHub lists a run without jobs by its run URL and drops it when it ends, so unlike an
+      // ordinary check its name may never come back with a result.
       owedWorkflow =
         required.length > 0 &&
         unfinished.some(

@@ -453,7 +453,12 @@ export const make = Effect.gen(function* () {
     return {
       ...pullRequest,
       checks: withWorkflowApprovals(
-        withUnfinishedWorkflowRuns(pullRequest.checks, unfinishedRuns),
+        // The approval placeholder already marks the read incomplete. A credential that cannot
+        // read Actions fails both reads every time, and a pending row would never settle.
+        withUnfinishedWorkflowRuns(
+          pullRequest.checks,
+          unfinishedRuns ?? (approvals.unavailable ? [] : undefined),
+        ),
         approvals.runs,
         approvals.unavailable,
       ),
