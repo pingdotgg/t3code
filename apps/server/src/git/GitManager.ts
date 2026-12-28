@@ -41,6 +41,7 @@ import {
   GitManagerError,
   GitPullRequestMaterializationError,
   GitManagerServiceError,
+  type VcsRef,
   type VcsStatusLocalResult,
   type VcsStatusRemoteResult,
   type VcsCreateWorktreeInput,
@@ -4655,6 +4656,8 @@ export const make = Effect.gen(function* () {
       });
 
       const findLocalHeadBranch = Effect.fn("findLocalHeadBranch")(function* (cwd: string) {
+        const lowerBranch = localPullRequestBranch.toLowerCase();
+        let caseVariant: VcsRef | null = null;
         let cursor: number | undefined;
         do {
           const result = yield* gitCore.listRefs({
@@ -4668,10 +4671,21 @@ export const make = Effect.gen(function* () {
           if (branch) {
             return branch;
           }
+          caseVariant ??= result.refs.find((ref) => ref.name.toLowerCase() === lowerBranch) ?? null;
           cursor = result.nextCursor ?? undefined;
         } while (cursor !== undefined);
 
-        return null;
+        if (caseVariant === null) return null;
+        // On a case-insensitive filesystem both spellings are one loose ref, so materializing
+        // the head would overwrite this branch.
+        const sameRef = yield* gitCore.execute({
+          operation: "GitManager.preparePullRequestThread.caseVariant",
+          cwd,
+          args: ["show-ref", "--verify", "--quiet", `refs/heads/${localPullRequestBranch}`],
+          allowNonZeroExit: true,
+          timeoutMs: 5_000,
+        });
+        return sameRef.exitCode === 0 ? caseVariant : null;
       });
 
       const settledHeadSha =

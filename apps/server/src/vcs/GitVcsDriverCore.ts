@@ -10744,10 +10744,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   );
 
   // Untraced: the listRefs span already covers it.
-  const exactBranchExists = Effect.fnUntraced(function* (cwd: string, name: string) {
-    // Keep misses cheap. On a case-insensitive filesystem, show-ref --verify can also
-    // succeed for a different spelling of a loose ref, so confirm the name Git lists.
+  const unlistedBranchExists = Effect.fnUntraced(function* (
+    cwd: string,
+    name: string,
+    snapshotNames: ReadonlySet<string>,
+    currentBranch: string | null,
+  ) {
     if (!(yield* branchExists(cwd, name))) return false;
+    // On a case-insensitive filesystem, show-ref --verify also succeeds for another spelling of
+    // a loose ref. That repeats a row only when a case variant is listed, so only then ask again.
+    const lowerName = name.toLowerCase();
+    const hasCaseVariant =
+      currentBranch?.toLowerCase() === lowerName ||
+      Array.from(snapshotNames).some((listed) => listed.toLowerCase() === lowerName);
+    if (!hasCaseVariant) return true;
     const ref = `refs/heads/${name}`;
     const listed = yield* runGitStdoutWithOptions(
       "GitVcsDriver.listRefs.queriedBranch",
@@ -10822,7 +10832,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         queriedName !== undefined &&
         queriedName !== currentBranch &&
         !views.localNames.has(queriedName) &&
-        (yield* exactBranchExists(input.cwd, queriedName).pipe(Effect.orElseSucceed(() => false)))
+        (yield* unlistedBranchExists(input.cwd, queriedName, views.localNames, currentBranch).pipe(
+          Effect.orElseSucceed(() => false),
+        ))
           ? [
               {
                 name: queriedName,

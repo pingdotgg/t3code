@@ -50,6 +50,7 @@ import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import * as Clock from "effect/Clock";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { expect } from "vite-plus/test";
 
@@ -709,6 +710,8 @@ function makeManager(input?: {
   setupScriptRunner?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"];
   defaultBranchRead?: Deferred.Deferred<void>;
   gitCommands?: string[];
+  /** Resolves `alias` to the loose ref `branch`, as a case-insensitive filesystem does. */
+  gitBranchAlias?: { readonly alias: string; readonly branch: string };
   gitSpawnGate?: {
     readonly matches: (args: ReadonlyArray<string>) => boolean;
     readonly reached: Deferred.Deferred<void>;
@@ -732,7 +735,9 @@ function makeManager(input?: {
 
   const gitCommands = input?.gitCommands;
   const gitSpawnGate = input?.gitSpawnGate;
-  const watchesGitSpawns = gitCommands !== undefined || gitSpawnGate !== undefined;
+  const gitBranchAlias = input?.gitBranchAlias;
+  const watchesGitSpawns =
+    gitCommands !== undefined || gitSpawnGate !== undefined || gitBranchAlias !== undefined;
   const layerGitDriverSpawner = watchesGitSpawns
     ? Layer.effect(
         ChildProcessSpawner.ChildProcessSpawner,
@@ -746,6 +751,27 @@ function makeManager(input?: {
                 ? command.args.map(String)
                 : null;
             if (args !== null) gitCommands?.push(args.join(" "));
+            if (
+              command._tag === "StandardCommand" &&
+              args !== null &&
+              gitBranchAlias !== undefined &&
+              !args.includes("for-each-ref")
+            ) {
+              const { alias, branch } = gitBranchAlias;
+              return spawner.spawn(
+                ChildProcess.make(
+                  command.command,
+                  args.map((arg) =>
+                    arg === alias
+                      ? branch
+                      : arg === `refs/heads/${alias}`
+                        ? `refs/heads/${branch}`
+                        : arg,
+                  ),
+                  command.options,
+                ),
+              );
+            }
             if (args === null || gitSpawnGate === undefined || !gitSpawnGate.matches(args)) {
               return spawner.spawn(command);
             }
@@ -5628,6 +5654,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect.each([
     { localBranch: "ahead", expectedHead: "local", isOnPullRequestHead: false },
+    { localBranch: "ahead-other-case", expectedHead: "local", isOnPullRequestHead: false },
     { localBranch: "behind", expectedHead: "pull request", isOnPullRequestHead: true },
     { localBranch: "rewritten", expectedHead: "pull request", isOnPullRequestHead: true },
     { localBranch: "rewritten-fetched", expectedHead: "pull request", isOnPullRequestHead: true },
@@ -5641,18 +5668,20 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     "moves an existing PR branch into a new worktree only when nothing is lost ($localBranch)",
     ({ localBranch, expectedHead, isOnPullRequestHead }) =>
       Effect.gen(function* () {
+        const localName =
+          localBranch === "ahead-other-case" ? "Feature/PR-Existing" : "feature/pr-existing";
         const repoDir = yield* makeTempDir("t3code-git-manager-");
         yield* initRepo(repoDir);
         const remoteDir = yield* createBareRemote();
         yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
         yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
         const settledHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
-        yield* runGit(repoDir, ["checkout", "-b", "feature/pr-existing"]);
+        yield* runGit(repoDir, ["checkout", "-b", localName]);
         NodeFS.writeFileSync(NodePath.join(repoDir, "existing.txt"), "pushed\n");
         yield* runGit(repoDir, ["add", "existing.txt"]);
         yield* runGit(repoDir, ["commit", "-m", "Pushed PR commit"]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "feature/pr-existing"]);
-        if (localBranch === "ahead") {
+        yield* runGit(repoDir, ["push", "-u", "origin", `${localName}:feature/pr-existing`]);
+        if (localBranch.startsWith("ahead")) {
           NodeFS.writeFileSync(NodePath.join(repoDir, "mine.txt"), "mine\n");
           yield* runGit(repoDir, ["add", "mine.txt"]);
           yield* runGit(repoDir, ["commit", "-m", "My unpublished commit"]);
@@ -5682,10 +5711,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             ]);
           }
         }
-        const localHead = (yield* runGit(repoDir, [
-          "rev-parse",
-          "feature/pr-existing",
-        ])).stdout.trim();
+        const localHead = (yield* runGit(repoDir, ["rev-parse", localName])).stdout.trim();
         const pullHead = (yield* runGit(repoDir, [
           "ls-remote",
           "origin",
@@ -5705,6 +5731,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         };
         const { manager } = yield* makeManager({
           ...(localBranch === "checkout-race" ? { gitSpawnGate: gate } : {}),
+          ...(localBranch === "ahead-other-case"
+            ? { gitBranchAlias: { alias: "feature/pr-existing", branch: localName } }
+            : {}),
           providerScenario: {
             pullRequest: {
               number: 88,
@@ -5752,9 +5781,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const result = yield* Fiber.join(preparing);
 
         const head = expectedHead === "local" ? localHead : pullHead;
-        expect((yield* runGit(repoDir, ["rev-parse", "feature/pr-existing"])).stdout.trim()).toBe(
-          head,
-        );
+        expect((yield* runGit(repoDir, ["rev-parse", localName])).stdout.trim()).toBe(head);
         expect(
           (yield* runGit(result.worktreePath as string, ["rev-parse", "HEAD"])).stdout.trim(),
         ).toBe(head);
