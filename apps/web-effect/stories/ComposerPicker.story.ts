@@ -148,6 +148,16 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
   ),
 );
 
+it.effect("the @ menu keeps a model found by its provider past a space, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    for (const typed of ["@codex", "@codex ", "@codex g", "@codex gpt", "@gpt codex"]) {
+      yield* play.mounted(MountPromptEditor, edited(typed));
+      yield* play.expect(HtmlLocator.role("option", { name: /^GPT-5/ })).toExist();
+    }
+  }).pipe(Effect.provide(playComposer())),
+);
+
 it.effect(
   "Ctrl/Cmd+Enter sends instead of picking a composer menu item, as apps/web [#51427]",
   () =>
