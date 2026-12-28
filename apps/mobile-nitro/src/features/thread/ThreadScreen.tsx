@@ -816,16 +816,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
-    ...(hasSubagents
-      ? [
-          {
-            id: "thread-agents",
-            title: m(msg("Agents")),
-            icon: "person.2",
-            onPress: openAgents,
-          },
-        ]
-      : []),
+    {
+      id: "thread-agents",
+      title: m(msg("Agents")),
+      icon: "person.2",
+      onPress: openAgents,
+    },
     ...(linkedPullRequests > 0 && !hasLinkedPullRequestOverflow
       ? [
           {

@@ -1,9 +1,16 @@
+import { serverEnvironment } from "../../state/server";
+import {
+  deriveThreadLoadedTools,
+  threadToolSections,
+} from "@t3tools/client-runtime/state/thread-loaded-tools";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { LegendList } from "@legendapp/list/react-native";
 import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveThreadSubagentsOverview,
+  partitionProjectionSubagents,
   deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
   subagentThreadTarget,
@@ -30,7 +37,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as Haptics from "expo-haptics";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
 import { use, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -325,6 +332,26 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const allProjects = useProjects();
 
   const providerLookup = buildSubagentProviderLookup(serverConfig);
+  const toolsResult = useAtomValue(
+    serverEnvironment.toolsList({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId },
+    }),
+  );
+  const tools = deriveThreadLoadedTools(
+    AsyncResult.getOrElse(toolsResult, () => null),
+    parentShell?.providerInstanceId ?? null,
+    partitionProjectionSubagents(subagentsSource).eligible,
+  );
+  const toolSections = threadToolSections(
+    tools,
+    (id) => {
+      const provider = providerLookup.byInstanceId.get(id)?.provider;
+      return provider ? resolveProviderInstanceDisplayName(provider) : id;
+    },
+    { skills: gt`Skills`, mcp: gt`MCP servers` },
+  );
+  const [expandedTool, setExpandedTool] = useState<string | null>(null);
   const projectsById = new Map<ProjectId, OrchestrationProjectShell>();
   for (const project of allProjects) {
     if (project.environmentId === target.environmentId) {
@@ -427,10 +454,45 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       renderScrollComponent={NativeScrollView}
       nestedScrollEnabled
       data={listItems}
+      ListFooterComponent={
+        <View>
+          {toolSections.map(({ key, title, rows }) => (
+            <View
+              key={key}
+              className="mt-4 overflow-hidden bg-grouped-card"
+              style={{ borderRadius: CARD_RADIUS }}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: expandedTool === key }}
+                className="flex-row items-center gap-2 px-4 py-3"
+                onPress={() => setExpandedTool(expandedTool === key ? null : key)}
+              >
+                <Text className="flex-1 font-medium">{title}</Text>
+                <Text className="text-foreground-muted">
+                  {rows.length} {expandedTool === key ? "⌃" : "⌄"}
+                </Text>
+              </Pressable>
+              {expandedTool === key
+                ? rows.map(({ name, detail }) => (
+                    <View key={name} className="border-t border-border px-4 py-2">
+                      <Text>{name}</Text>
+                      {detail ? (
+                        <Text className="text-sm text-foreground-muted">{detail}</Text>
+                      ) : null}
+                    </View>
+                  ))
+                : null}
+            </View>
+          ))}
+        </View>
+      }
       ListEmptyComponent={
-        <Text className="pt-6 text-center text-sm text-foreground-muted">
-          <T>No agents yet</T>
-        </Text>
+        toolSections.length ? null : (
+          <Text className="pt-6 text-center text-sm text-foreground-muted">
+            <T>No agents yet</T>
+          </Text>
+        )
       }
       extraData={{ tree, selectedPhaseByWorkflow }}
       keyExtractor={(item) => item.key}

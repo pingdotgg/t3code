@@ -1,3 +1,8 @@
+import {
+  deriveThreadLoadedTools,
+  threadToolSections,
+} from "@t3tools/client-runtime/state/thread-loaded-tools";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -9,6 +14,7 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   deriveThreadSubagentsOverview,
+  partitionProjectionSubagents,
   deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
   resolveSubagentPillSegment,
@@ -477,6 +483,26 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
 
   const providerLookup = useMemo(() => buildSubagentProviderLookup(serverConfig), [serverConfig]);
+  const toolsResult = useAtomValue(
+    serverEnvironment.toolsList({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId },
+    }),
+  );
+  const tools = deriveThreadLoadedTools(
+    AsyncResult.getOrElse(toolsResult, () => null),
+    parentShell?.providerInstanceId ?? null,
+    partitionProjectionSubagents(subagentsSource).eligible,
+  );
+  const toolSections = threadToolSections(
+    tools,
+    (id) => {
+      const provider = providerLookup.byInstanceId.get(id)?.provider;
+      return provider ? resolveProviderInstanceDisplayName(provider) : id;
+    },
+    { skills: m(msg("Skills")), mcp: m(msg("MCP servers")) },
+  );
+  const [expandedTool, setExpandedTool] = useState<string | null>(null);
   const projectsById = useMemo(() => {
     const map = new Map<ProjectId, OrchestrationProjectShell>();
     for (const project of allProjects) {
@@ -605,7 +631,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
       {/* A thread keeps every agent it ever started. Each top-level agent is a List cell of its
         own, so only the ones on screen are mounted; a card's cells join into one card. */}
       <ScrollPage lazy paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
-        {sections.length === 0 ? (
+        {sections.length === 0 && toolSections.length === 0 ? (
           <Text
             key="empty"
             fontSize={14}
@@ -662,6 +688,47 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             });
           })
         )}
+        {toolSections.map(({ key, title, rows }) => (
+          <View key={key} layout={{ paddingTop: SECTION_GAP }}>
+            <TreeCard>
+              <Pressable
+                layout={{ flexDirection: "row", alignItems: "center", padding: 16, gap: 8 }}
+                onPress={() => setExpandedTool(expandedTool === key ? null : key)}
+              >
+                <Text
+                  layout={{ flex: 1 }}
+                  fontSize={16}
+                  fontWeight="medium"
+                  color={theme.foreground}
+                >
+                  {title}
+                </Text>
+                <Text fontSize={14} color={theme.muted}>
+                  {String(rows.length)}
+                </Text>
+                <Icon
+                  name={expandedTool === key ? "chevron.up" : "chevron.down"}
+                  size={14}
+                  color={theme.muted}
+                />
+              </Pressable>
+              {expandedTool === key
+                ? rows.map(({ name, detail }) => (
+                    <View key={name} layout={{ paddingHorizontal: 16, paddingBottom: 12, gap: 2 }}>
+                      <Text fontSize={15} color={theme.foreground}>
+                        {name}
+                      </Text>
+                      {detail ? (
+                        <Text fontSize={13} color={theme.muted}>
+                          {detail}
+                        </Text>
+                      ) : null}
+                    </View>
+                  ))
+                : null}
+            </TreeCard>
+          </View>
+        ))}
       </ScrollPage>
     </View>
   );

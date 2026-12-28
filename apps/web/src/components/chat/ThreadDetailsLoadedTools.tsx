@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { AgentToolsList } from "@t3tools/contracts/agentTools";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { BotIcon, ChevronDownIcon } from "lucide-react";
@@ -17,7 +16,10 @@ import { SkillChipIcon } from "./SkillInlineText";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { THREAD_DETAILS_PANEL_CHEVRON_CLASS } from "./threadDetailsPanelStyles";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
-import { resolveThreadUsedProviderIds, type ThreadToolSubagent } from "./threadToolProviders";
+import {
+  deriveThreadLoadedTools,
+  type ThreadToolSubagent,
+} from "@t3tools/client-runtime/state/thread-loaded-tools";
 
 const DEFAULT_OPEN_LIMIT = 8;
 
@@ -93,14 +95,6 @@ function ProviderIcons(props: {
   );
 }
 
-function loadedSkills(list: AgentToolsList | null) {
-  return list?.skills.filter((skill) => skill.enabled) ?? [];
-}
-
-function loadedMcpServers(list: AgentToolsList | null) {
-  return list?.mcpServers.filter((server) => server.enabled) ?? [];
-}
-
 function isHttpServerSummary(summary: string) {
   return /^https?:\/\//i.test(summary.trim());
 }
@@ -122,29 +116,11 @@ export function ThreadDetailsLoadedTools(props: {
   const providerEntries = deriveProviderInstanceEntries(providers ?? EMPTY_SERVER_PROVIDERS);
   const [providerOpen, setProviderOpen] = useState<Readonly<Record<string, boolean>>>({});
   const [mcpOpen, setMcpOpen] = useState<boolean | null>(null);
-  const skills = loadedSkills(query.data);
-  const mcpServers = loadedMcpServers(query.data);
-  const skillProviderIds = [...new Set(skills.flatMap((skill) => skill.providers))];
-  const usedProviderIds = resolveThreadUsedProviderIds(
+  const { skillGroups, mcpServers } = deriveThreadLoadedTools(
+    query.data,
     props.providerInstanceId ?? null,
     props.subagents ?? [],
   );
-  const visibleProviderIds =
-    usedProviderIds.length > 0
-      ? usedProviderIds.filter((id) => skillProviderIds.includes(id))
-      : skillProviderIds;
-  const skillGroups = visibleProviderIds.flatMap((providerInstanceId) => {
-    const providerSkills = skills.filter((skill) => skill.providers.includes(providerInstanceId));
-    if (providerSkills.length === 0) return [];
-    const entry = providerEntries.find((candidate) => candidate.instanceId === providerInstanceId);
-    return [
-      {
-        providerInstanceId,
-        label: entry?.displayName ?? providerInstanceId,
-        skills: providerSkills,
-      },
-    ];
-  });
   const showMcp = mcpServers.length > 0;
 
   if (skillGroups.length === 0 && !showMcp) return null;
@@ -174,7 +150,10 @@ export function ThreadDetailsLoadedTools(props: {
               data-thread-details-loaded-provider={group.providerInstanceId}
             >
               <ProviderRowIcon instanceId={group.providerInstanceId} entries={providerEntries} />
-              <span className="truncate">{group.label}</span>
+              <span dir="auto" className="truncate">
+                {providerEntries.find((entry) => entry.instanceId === group.providerInstanceId)
+                  ?.displayName ?? group.providerInstanceId}
+              </span>
               <span className="ms-auto flex shrink-0 items-center gap-1.5">
                 <span
                   aria-hidden="true"
@@ -213,11 +192,11 @@ export function ThreadDetailsLoadedTools(props: {
                     </span>
                     <ProviderIcons ids={skill.providers} entries={providerEntries} />
                     <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-xs font-medium text-foreground/85">
+                      <span dir="auto" className="truncate text-xs font-medium text-foreground/85">
                         {skill.name}
                       </span>
                       {skill.description ? (
-                        <span className="truncate text-2xs/4 text-muted-foreground">
+                        <span dir="auto" className="truncate text-2xs/4 text-muted-foreground">
                           {skill.description}
                         </span>
                       ) : null}
@@ -271,10 +250,10 @@ export function ThreadDetailsLoadedTools(props: {
                       className="size-3.5"
                     />
                     <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-xs font-medium text-foreground/85">
+                      <span dir="auto" className="truncate text-xs font-medium text-foreground/85">
                         {server.name}
                       </span>
-                      <span className="truncate text-2xs/4 text-muted-foreground">
+                      <span dir="ltr" className="truncate text-2xs/4 text-muted-foreground">
                         {server.summary}
                       </span>
                     </span>

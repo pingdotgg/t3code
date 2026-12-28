@@ -13115,6 +13115,6 @@
   "7411bdeb7cecff5d": ["Desconectar todos os outros clientes em ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Desconectar todos os outros clientes em ", ["count"], " ambientes?"],
   "5effc6199cade99e": ["Os vínculos de outras máquinas param de funcionar: ", ["machines"], "."],
-  "e89787f05057f127": "Loaded skills and MCP servers",
-  "8a6f956f86e753af": "Loaded skills and MCP"
+  "e89787f05057f127": "Skills e servidores MCP carregados",
+  "8a6f956f86e753af": "Skills e MCP carregados"
 }

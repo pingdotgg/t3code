@@ -1,3 +1,4 @@
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
@@ -17,7 +18,7 @@ import { useState, type ComponentProps, type ReactNode } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsLoadedTools } from "./ThreadDetailsLoadedTools";
-import type { ThreadToolSubagent } from "./threadToolProviders";
+import type { ThreadToolSubagent } from "@t3tools/client-runtime/state/thread-loaded-tools";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
@@ -101,6 +102,7 @@ interface ThreadDetailsPanelProps extends Pick<
   onUpdateProjectScript: ComponentProps<typeof ProjectScriptsControl>["onUpdateScript"];
   onDeleteProjectScript: (scriptId: string) => Promise<ProjectScriptActionResult>;
   usage: ThreadDetailsUsageInput;
+  threadProviderInstanceId?: ProviderInstanceId | null;
   subagents?: ReadonlyArray<ThreadToolSubagent>;
   taskList: TaskListPlan | null;
 }
@@ -239,7 +241,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             <ThreadDetailsLoadedTools
               environmentId={props.environmentId}
               threadId={props.threadId}
-              providerInstanceId={props.usage.providerInstanceId}
+              providerInstanceId={props.threadProviderInstanceId ?? null}
               subagents={props.subagents}
             />
           ) : null,
