@@ -717,6 +717,40 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         atWork: report.atWork,
         adopted: adopted.map((child) => child.nativeTaskId),
       }).toEqual({ atWork: ["call_alive"], adopted: ["call_alive"] });
+
+      // Later polls open only new messages, and still see the child's report arrive and go.
+      const openSpy = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const spy = vi.spyOn(NodeFS.promises, "open");
+          NodeModule.syncBuiltinESMExports();
+          return spy;
+        }),
+        (spy) =>
+          Effect.sync(() => {
+            spy.mockRestore();
+            NodeModule.syncBuiltinESMExports();
+          }),
+      );
+      const reportFile = path.join(rootInbox, "report.json");
+      yield* fs.writeFileString(
+        reportFile,
+        JSON.stringify({ sender: CHILD, timestamp: "2026-12-08T16:40:00.000Z" }),
+      );
+      const poll = readAntigravityChildrenAtWork({
+        profileDirectory: profile,
+        rootSessionId: ROOT,
+        toolCallIds: ["call_alive"],
+      });
+      expect((yield* poll).atWork).toEqual([]);
+      const rootOpens = openSpy.mock.calls.filter(
+        ([target]) =>
+          path.basename(path.dirname(String(target))) === "messages" &&
+          String(target).includes(ROOT) &&
+          String(target).includes(path.basename(profile)),
+      );
+      expect(rootOpens).toHaveLength(1);
+      yield* fs.remove(reportFile);
+      expect((yield* poll).atWork).toEqual(["call_alive"]);
     }),
   );
 
