@@ -17,7 +17,7 @@ import { msg, T, useGT, useLocale, useMessages, Var, plural, type Msg } from "gt
 import { PlusIcon, XIcon } from "lucide-react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { useFormattingLocale, useWordLocale } from "../../i18n/I18nProvider";
 import {
   carrySnoozeRowKeys,
   reconcileSnoozeDraft,
@@ -258,11 +258,12 @@ function SnoozePresetList(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
+  const clockLocale = useFormattingLocale();
+  const locale = useWordLocale();
   const nowMinute = useNowMinute();
   const now = new Date(`${nowMinute}Z`);
   const formatTime = (date: Date) =>
-    formatShortTimestamp(date.toISOString(), props.timestampFormat, locale);
+    formatShortTimestamp(date.toISOString(), props.timestampFormat, clockLocale);
   const seenIds = new Set<string>();
   const seenWakes = new Set<string>();
   const previews = props.presets.map((preset) => {

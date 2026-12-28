@@ -21,5 +21,6 @@ export function resolveWebLocaleSelection(
   const keepEnglishRegion =
     language === DEFAULT_LOCALE && /^en(?:-|$)/i.test(browserLocales[0] ?? "");
   const formattingLocale = language === catalogLocale && !keepEnglishRegion ? language : undefined;
-  return { catalogLocale, formattingLocale };
+  // "system" also takes the desktop's region, which the runtime reads when something formats.
+  return { catalogLocale, formattingLocale, followsSystem: language !== catalogLocale };
 }

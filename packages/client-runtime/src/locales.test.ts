@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveLocaleSelection } from "./locales.ts";
+import { localeWithRegion, resolveLocaleSelection } from "./locales.ts";
 
 const SUPPORTED = ["en", "pt-BR", "zh"];
 
@@ -13,5 +13,15 @@ describe("resolveLocaleSelection", () => {
       catalogLocale,
       formattingLocale,
     });
+  });
+});
+
+describe("localeWithRegion", () => {
+  it.each([
+    ["fr", "de-CH-u-hc-h12", "fr-CH-u-hc-h12"],
+    ["en", "ar-EG", "en-EG-u-nu-arab"],
+    ["de", "de-CH-u-hc-h12", "de-CH-u-hc-h12"],
+  ] as const)("%s on a %s computer", (language, regionalLocale, expected) => {
+    expect(localeWithRegion(language, regionalLocale)).toBe(expected);
   });
 });

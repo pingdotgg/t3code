@@ -69,3 +69,23 @@ export function resolveLocaleSelection(
   }
   return { catalogLocale: fallback, formattingLocale: fallback };
 }
+
+/**
+ * `language` with the region, clock and digits of `regionalLocale`, for formats that contain
+ * words: English on a German computer is `en-DE`. A regional locale in that language is kept.
+ */
+export function localeWithRegion(language: string, regionalLocale: string): string {
+  const regional = new Intl.Locale(regionalLocale);
+  if (regional.language === new Intl.Locale(language).language) return regionalLocale;
+  const { region } = regional.maximize();
+  const { hourCycle } = regional;
+  const locale = new Intl.Locale(language, {
+    ...(region ? { region } : {}),
+    ...(hourCycle ? { hourCycle } : {}),
+  });
+  // en-EG writes Latin digits where ar-EG writes Arabic ones; the digits belong to the region.
+  const { numberingSystem } = new Intl.NumberFormat(regionalLocale).resolvedOptions();
+  return new Intl.NumberFormat(locale).resolvedOptions().numberingSystem === numberingSystem
+    ? locale.toString()
+    : new Intl.Locale(locale, { numberingSystem }).toString();
+}
