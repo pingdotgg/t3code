@@ -120,6 +120,11 @@ const STYLE = css`
     font-size: 13px;
     color: #a3a3a3;
   }
+  .source {
+    margin-top: 10px;
+    font-size: 13px;
+    color: #a3a3a3;
+  }
   .range hr {
     flex: 1;
     height: 1px;
@@ -207,8 +212,12 @@ const openIncident = (incident: Incident, now: number) =>
 
 const duration = (minutes: number) => {
   const hours = Math.floor(minutes / 60);
+  if (hours >= 48) return `${Math.floor(hours / 24)} days ${hours % 24} h`;
   return hours === 0 ? `${minutes} min` : `${hours} h ${minutes % 60} min`;
 };
+
+/** Earlier T3 Connect days come from `0005_october_november_2026.sql`, which nothing measured. */
+const MEASURED_SINCE = Date.UTC(2026, 11, 1);
 
 const STATE_NAMES = {
   working: "Working",
@@ -231,15 +240,18 @@ const describeDay = (value: Day) => {
   return `${shortDay(value.at)}: ${value.checks === 0 ? "not checked" : bad.join(", ") || "working"}`;
 };
 
-/** Rounds down, so any downtime shows. Slow minutes count as up. */
+/**
+ * Rounds down, so any downtime shows. Slow minutes count as up. A percentage of a few weeks swings
+ * with every outage, so until the history is complete this only says when it starts.
+ */
 const describeUptime = (days: ReadonlyArray<Day>) => {
   const first = days.find(({ checks }) => checks > 0);
   if (first === undefined) return "No checks yet";
+  if (first !== days[0]) return `Since ${shortDay(first.at)}`;
   const checks = days.reduce((sum, value) => sum + value.checks, 0);
   const down = days.reduce((sum, value) => sum + value.down, 0);
   const percent = Math.floor(((checks - down) / checks) * 10_000) / 100;
-  const since = first === days[0] ? `over ${HISTORY_DAYS} days` : `since ${shortDay(first.at)}`;
-  return `${percent}% uptime ${since}`;
+  return `${percent}% uptime over ${HISTORY_DAYS} days`;
 };
 
 const serviceRow = ({ name, days }: ServiceUptime, state: ServiceUptime["state"]) => {
@@ -328,6 +340,14 @@ export const renderStatus = (
       <div class="services">
         ${uptime.map((service) => serviceRow(service, serviceState(service, open)))}
       </div>
+      ${
+        uptime.some(({ days }) =>
+          days.some(({ at, checks }) => checks > 0 && at < MEASURED_SINCE),
+        ) &&
+        html`<p class="source">
+          T3 Connect's days before 1 December 2026 come from our incident records, not from checks.
+        </p>`
+      }
       ${
         past.length > 0 &&
         html`<section class="past">
