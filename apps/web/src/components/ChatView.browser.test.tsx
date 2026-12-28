@@ -729,6 +729,38 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   expect(editor.element().textContent).toContain("Next draft");
 });
 
+it("a message still sends when background work refuses the wider permission mode picked for it", async () => {
+  const thread = { ...threadWithHistory("refused-mode-send", 1), runtimeMode: "auto" as const };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "thread.runtime-mode.set",
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await act(() => {
+    useComposerDraftStore
+      .getState()
+      .setRuntimeMode(scopeThreadRef(ENVIRONMENT_ID, thread.id), "full-access");
+  });
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("Keep going{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain(
+      "thread.runtime-mode.set",
+    ),
+  );
+  await rejectPendingCommand(
+    "The current session is still running background agents or commands, and this change would end them.",
+  );
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "message.dispatch", text: "Keep going" }),
+    ),
+  );
+});
+
 it("a send leaves a queued message alone that was opened for an edit before it ended", async () => {
   const history = threadWithHistory("rejected-send-edit", 1);
   const queuedRun = {
