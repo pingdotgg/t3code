@@ -246,6 +246,7 @@ export const readAloudController = createReadAloudController(
       },
       finished,
       words: (listener) => timedWords().subscribe(listener),
+      wordPending: () => timed?.pending() ?? false,
       seek: (at) => {
         const seconds = timed?.secondsAt(at);
         if (seconds === undefined) return false;
