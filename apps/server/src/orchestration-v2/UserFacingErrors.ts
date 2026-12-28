@@ -174,13 +174,27 @@ export function userFacingDispatchErrorMessage(cause: unknown): string | undefin
 const ID_OR_PATH = /[0-9a-f]{8}-[0-9a-f]{4}-|\w:[\w\\]|[/\\][\w.-]+[/\\]/i;
 const ID_TOKEN_CHARACTER = /[\p{L}\p{N}\p{M}_]/u;
 
+function codePointBefore(message: string, offset: number): string | undefined {
+  if (offset === 0) return undefined;
+  const previous = offset - 1;
+  const codeUnit = message.charCodeAt(previous);
+  const start = codeUnit >= 0xdc00 && codeUnit <= 0xdfff ? previous - 1 : previous;
+  const codePoint = message.codePointAt(start);
+  return codePoint === undefined ? undefined : String.fromCodePoint(codePoint);
+}
+
+function codePointAt(message: string, offset: number): string | undefined {
+  const codePoint = message.codePointAt(offset);
+  return codePoint === undefined ? undefined : String.fromCodePoint(codePoint);
+}
+
 function containsIdToken(message: string, id: string): boolean {
   if (id.length === 0) return false;
 
   let offset = 0;
   while ((offset = message.indexOf(id, offset)) !== -1) {
-    const before = message[offset - 1];
-    const after = message[offset + id.length];
+    const before = codePointBefore(message, offset);
+    const after = codePointAt(message, offset + id.length);
     if (
       (before === undefined || !ID_TOKEN_CHARACTER.test(before)) &&
       (after === undefined || !ID_TOKEN_CHARACTER.test(after))
@@ -205,13 +219,20 @@ export function userFacingLaunchErrorMessage(error: {
 }): string | undefined {
   const { cause } = error;
   // A repeated command puts its id in front of the reason it was first refused for.
-  const reason =
+  const previousRejection =
     Predicate.isTagged(cause, "OrchestratorCommandPreviouslyRejectedError") &&
     Predicate.hasProperty(cause, "detail")
-      ? cause.detail
-      : cause;
+      ? cause
+      : undefined;
+  const reason = previousRejection?.detail ?? cause;
   // Callers choose these ids, so they can have any shape.
-  const ids = [error.commandId, error.projectId, error.threadId];
+  const rejectedThreadId =
+    previousRejection !== undefined &&
+    Predicate.hasProperty(previousRejection, "rejectedThreadId") &&
+    typeof previousRejection.rejectedThreadId === "string"
+      ? previousRejection.rejectedThreadId
+      : undefined;
+  const ids = [error.commandId, error.projectId, error.threadId, rejectedThreadId];
   return dispatchErrorMessages(reason).findLast(
     (message) =>
       !ID_OR_PATH.test(message) &&

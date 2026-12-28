@@ -47,6 +47,17 @@ describe("userFacingLaunchErrorMessage", () => {
   });
 
   it.each([
+    ["supplementary letter before", "The 𝐀a provider refused to start this thread."],
+    ["supplementary letter after", "The provider refused to start a𝐀."],
+    ["supplementary digit before", "The 𝟘a provider refused to start this thread."],
+    ["supplementary digit after", "The provider refused to start a𝟘."],
+    ["supplementary mark before", "The 𝅥a provider refused to start this thread."],
+    ["supplementary mark after", "The provider refused to start a𝅥."],
+  ])("keeps a short caller id inside a %s token", (_name, reason) => {
+    assert.equal(userFacingLaunchErrorMessage({ cause: reason, commandId: "a" }), reason);
+  });
+
+  it.each([
     ["a launch's own short reason", "Project not found.", /^Project not found\.$/],
     [
       "a refusal under its wrappers",
@@ -78,15 +89,29 @@ describe("userFacingLaunchErrorMessage", () => {
     ],
     [
       "the first refusal's text for a repeated command",
-      new OrchestratorCommandPreviouslyRejectedError({ ...command, detail: "The title is empty." }),
+      new OrchestratorCommandPreviouslyRejectedError({
+        ...command,
+        rejectedThreadId: ThreadId.make("thread-1"),
+        detail: "The title is empty.",
+      }),
       /^The title is empty\.$/,
     ],
     [
       "nothing for a stored reason that names an id of another attempt",
       new OrchestratorCommandPreviouslyRejectedError({
         ...command,
+        rejectedThreadId: ThreadId.make("thread-1"),
         detail: "Thread 0f8fad5b-d9cb-469f-a165-70867728950e already exists. Use a new thread id.",
       }),
+      undefined,
+    ],
+    [
+      "nothing for a stored reason that names a non-UUID id of another attempt",
+      {
+        _tag: "OrchestratorCommandPreviouslyRejectedError",
+        detail: "Thread previous-attempt already exists. Use a new thread id.",
+        rejectedThreadId: ThreadId.make("previous-attempt"),
+      },
       undefined,
     ],
     [
