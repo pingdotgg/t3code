@@ -3980,6 +3980,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
     );
 
+    it.effect("lists why a task's last run failed", () =>
+      Effect.gen(function* () {
+        const failed = task({ lastRunStatus: "failed", lastRunError: "Usage limit reached." });
+        const listed = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.flatMap((mcp) => mcp.listScheduledTasks(supervisedClient, { projectId })),
+          Effect.provide(service([failed], null)),
+        );
+        assert.equal(listed.tasks[0]?.lastRunError, "Usage limit reached.");
+      }),
+    );
+
     it.effect("lists tasks without their prompts unless one task is named", () =>
       Effect.gen(function* () {
         const named = task({});

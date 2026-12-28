@@ -18,6 +18,7 @@ import {
   reportedScheduledRunStatus,
   ScheduledTaskError,
   type ScheduledTaskUpsertInput,
+  type ScheduledTask,
 } from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -1227,8 +1228,140 @@ it.effect("a one-time task due before its thread's usage limit resets starts no 
       yield* Fiber.join(handled);
       yield* effectWorker.drain();
       assert.lengthOf(yield* Ref.get(capturedTurns), 0);
+
+      const [held] = (yield* service.list()).tasks;
+      assert.equal(held?.nextRunAt, "2026-11-01T08:00:15.000Z");
+      assert.match(held?.lastRunError ?? "", /usage limit/);
+
+      const sent = yield* service.subscribeList().pipe(
+        Stream.filter(({ tasks }) => tasks[0]?.lastRunStatus === "succeeded"),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 hour");
+      yield* Fiber.join(sent);
+      yield* effectWorker.drain();
+      assert.lengthOf(yield* Ref.get(capturedTurns), 1);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect.each([{ resumed: false }, { resumed: true }])(
+  "a one-time run stopped by a usage limit runs again after the reset (resumed: $resumed)",
+  ({ resumed }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("project:test");
+      const threadId = ThreadId.make("thread:hits-limit");
+      const layer = makeScheduledTaskServiceLayer({ sql });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* seedThread(threadId, projectId);
+        yield* service.upsert({
+          id: ScheduledTaskId.make("task:hits-limit"),
+          title: "Release notes",
+          prompt: "Draft the release notes",
+          enabled: true,
+          schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
+          projectId,
+          threadId,
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+        const taskWhen = (matches: (task: ScheduledTask) => boolean) =>
+          service.subscribeList().pipe(
+            Stream.filter(({ tasks }) => tasks[0] !== undefined && matches(tasks[0])),
+            Stream.runHead,
+            Effect.map((found) => Option.getOrThrow(found).tasks[0]!),
+          );
+        const dispatched = yield* Effect.forkChild(
+          taskWhen((task) => task.lastRunStatus === "succeeded"),
+        );
+        yield* TestClock.adjust("2 minutes");
+        yield* Fiber.join(dispatched);
+        const { runs } = yield* threadManagement.getThreadRecords(threadId, ["runs"]);
+        const run = runs[0]!;
+        const failedAt = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("seed:hits-limit:error"),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: failedAt,
+              payload: {
+                id: TurnItemId.make("turn-item:hits-limit:error"),
+                threadId,
+                runId: run.id,
+                nodeId: run.rootNodeId!,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 99,
+                status: "failed",
+                title: null,
+                startedAt: failedAt,
+                completedAt: failedAt,
+                updatedAt: failedAt,
+                type: "error",
+                failure: {
+                  class: "usage_limit",
+                  message: "You've hit your 5-hour limit",
+                  code: null,
+                  retryable: true,
+                  resetAt: "2026-11-01T08:00:00.000Z",
+                },
+              },
+            },
+            {
+              id: EventId.make("seed:hits-limit:failed"),
+              type: "run.updated",
+              threadId,
+              occurredAt: failedAt,
+              payload: { ...run, status: "failed", completedAt: failedAt },
+            },
+          ],
+        });
+        const failed = yield* taskWhen((task) => task.lastRunStatus === "failed");
+        assert.equal(failed.nextRunAt, "2026-11-01T08:00:15.000Z");
+        assert.equal(failed.lastRunError, "You've hit your 5-hour limit");
+
+        if (resumed) {
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("seed:hits-limit:resumed"),
+                type: "run.created",
+                threadId,
+                occurredAt: failedAt,
+                payload: makeRun(threadId, RunId.make("run:resumed"), failedAt, {
+                  ordinal: run.ordinal + 1,
+                  status: "running",
+                  usageLimitContinuationOfRunId: run.id,
+                }),
+              },
+            ],
+          });
+          const continued = yield* taskWhen((task) => task.lastRunStatus === "succeeded");
+          assert.isNull(continued.nextRunAt);
+          return;
+        }
+        const sentAgain = yield* Effect.forkChild(taskWhen((task) => task.runCount === 2));
+        yield* TestClock.adjust("1 hour");
+        assert.isNull((yield* Fiber.join(sentAgain)).nextRunAt);
+        const { messages } = yield* threadManagement.getThreadRecords(threadId, ["messages"]);
+        assert.lengthOf(
+          messages.filter((message) => message.text === "Draft the release notes"),
+          2,
+        );
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("a one-time task is removed once its turn completes", () =>
