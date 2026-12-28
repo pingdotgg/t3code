@@ -121,6 +121,9 @@ describe("Windows paths in a fence title", () => {
     // A title that only mentions a backslash is not a path.
     [String.raw`ts title="Match \d+ in user\_id.ts"`, String.raw`Match \d+ in user_id.ts`],
     [String.raw`ts title="user\_id.ts: match \d+"`, String.raw`user_id.ts: match \d+`],
+    // A bare path before an explicit title does not make the title a path.
+    [String.raw`ts C:\repo\app.ts title="Match user\_id.ts"`, "Match user_id.ts"],
+    [String.raw`ts src\app.ts title=user\_id.ts`, "user_id.ts"],
     // Not Windows paths: the escapes stay decoded.
     [String.raw`ts a\_b.ts`, "a_b.ts"],
     [String.raw`ts title="a\_b c.ts"`, "a_b c.ts"],

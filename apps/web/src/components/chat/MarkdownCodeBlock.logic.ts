@@ -63,8 +63,9 @@ export function extractFenceTitle(meta: string | undefined): string | null {
 const MARKDOWN_ESCAPE_REGEX = /\\([!-/:-@[-`{-~])/g;
 // `C:\.env` or `..\.env` is a Windows path even when Markdown read every backslash as an escape.
 const WINDOWS_PATH_PREFIX_REGEX = /^(?:[^\s=\\]+=)?["']?(?:[A-Za-z]:|\.{1,2})\\/;
-// What such a path looks like once decoded: `C:.env`, `C:_My` or `...env`.
-const DECODED_WINDOWS_PATH_PREFIX_REGEX = /(?:^|[\s="'])(?:[A-Za-z]:|\.{1,2})[!-.:-@[-`{-~]/;
+// What such a path looks like once decoded: `C:.env`, `C:_My` or `...env`, but not `../src`.
+const DECODED_WINDOWS_PATH_PREFIX_REGEX =
+  /(?:^|[\s="'])(?:[A-Za-z]:[!-.:-@[-`{-~]|\.{1,2}[!-.:-@[-`{-~](?!\/))/;
 const FENCE_OPENER_REGEX = /^(?:`{3,}|~{3,})[ \t]*\S*\s*/;
 const QUOTED_ATTR_START_REGEX = /^[^\s=\\]+=(["'])/;
 
@@ -131,11 +132,15 @@ function restoreWindowsPaths(meta: string, info: string): string {
 
     const inPathTitle = titleIsPath && index >= titleStart && match.index < titleEnd;
     const isPath =
-      inPathTitle || afterPathStart || token.includes("\\") || WINDOWS_PATH_PREFIX_REGEX.test(word);
+      inPathTitle ||
+      (afterPathStart && !quoted) ||
+      token.includes("\\") ||
+      WINDOWS_PATH_PREFIX_REGEX.test(word);
     const next = isPath ? word : token;
     // The rest of an unquoted path with spaces: `Files\.env` after `C:\Program`. A quoted
-    // attribute's path ends at its quote, so it cannot claim the file name after it.
-    afterPathStart ||= !quoted && WINDOWS_PATH_START_REGEX.test(next);
+    // attribute's path ends at its quote, so it cannot claim the file name after it, and an
+    // explicit title is never such a rest.
+    afterPathStart ||= !title && !quoted && WINDOWS_PATH_START_REGEX.test(next);
     restored += meta.slice(end, match.index) + next;
     end = match.index + token.length;
   });
