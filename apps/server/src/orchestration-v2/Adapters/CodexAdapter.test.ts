@@ -815,10 +815,15 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         },
       );
       const rosters = () =>
-        harness.eventsOf("provider_thread.updated").map(({ providerThread, sessionScoped }) => ({
-          tasks: (providerThread.pendingBackgroundTasks ?? []).map((task) => task.description),
-          sessionScoped: sessionScoped === true,
-        }));
+        harness
+          .eventsOf("provider_thread.updated")
+          .map(({ providerThread }) => providerThread.pendingBackgroundTasks ?? []);
+      const listed = {
+        kind: "command",
+        taskId: "windows-process:41",
+        description: "python.exe",
+        outcomeUnknown: true,
+      } as const;
       const worker = {
         threadId: nativeThreadId(),
         pid: 41,
@@ -826,38 +831,22 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         name: "python.exe",
       };
       yield* thread.turn("no worker");
+      yield* TestClock.adjust("1 second");
       yield* Ref.set(processes, [{ ...worker, threadId: "another-runtime" }]);
       assert.isFalse(yield* hasPendingBackgroundWork);
       assert.deepEqual(rosters(), []);
 
       yield* Ref.set(processes, [worker, { ...worker, pid: 42, detached: false }]);
       yield* thread.turn("start a worker");
-      // The run must hold the roster before it settles, or its last write drops it.
-      const types = harness.events().map((event) => event.type);
-      assert.isBelow(types.indexOf("provider_thread.updated"), types.lastIndexOf("turn.terminal"));
-      assert.deepEqual(rosters(), [{ tasks: ["python.exe"], sessionScoped: false }]);
-      assert.isTrue(yield* hasPendingBackgroundWork);
-      // Storing a report can fail, so each idle check sends the list again.
-      const running = { tasks: ["python.exe"], sessionScoped: true };
-      yield* harness.awaitEventOf(
-        "provider_thread.updated",
-        (event) => event.backgroundTasksOnly === true,
-      );
-      assert.deepEqual(rosters().slice(1), [running]);
-      // Stop cannot end the worker, so it must not drop the only record of it either.
-      const isTaskRunning = yield* harness.session.backgroundTaskProbeAfterStop!(
-        thread.currentProviderThread(),
-      );
-      assert.deepEqual(["windows-process:41", "windows-process:42"].map(isTaskRunning), [
-        true,
-        false,
-      ]);
+      assert.deepEqual(rosters(), [], "the turn must not wait for the native read");
+      yield* TestClock.adjust("1 second");
+      yield* harness.awaitEventOf("provider_thread.updated", () => true);
+      assert.deepEqual(rosters(), [[listed]]);
 
-      // A failed read neither settles the run late nor drops a worker that may still run.
+      // A failed read says nothing about the worker, so it stays listed.
       readFails = true;
-      yield* thread.turn("still settles");
       assert.isTrue(yield* hasPendingBackgroundWork);
-      assert.lengthOf(rosters(), 2);
+      assert.lengthOf(rosters(), 1);
       readFails = false;
 
       yield* Ref.set(processes, []);
@@ -865,11 +854,9 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       assert.isFalse(yield* hasPendingBackgroundWork);
       yield* harness.awaitEventOf(
         "provider_thread.updated",
-        (event) =>
-          event.backgroundTasksOnly === true &&
-          event.providerThread.pendingBackgroundTasks?.length === 0,
+        ({ providerThread }) => providerThread.pendingBackgroundTasks?.length === 0,
       );
-      assert.deepEqual(rosters().slice(2), [{ tasks: [], sessionScoped: true }]);
+      assert.deepEqual(rosters(), [[listed], []]);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -6709,6 +6696,10 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         const pending = harness.session.hasPendingBackgroundWork!;
         assert.isTrue(yield* pending);
         // Recovery reads only root threads, so the child's worker is listed there.
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (event) => event.backgroundTasksOnly === true,
+        );
         const root = harness
           .eventsOf("provider_thread.updated")
           .findLast(

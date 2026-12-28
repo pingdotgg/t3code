@@ -3524,7 +3524,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (client.windowsShellProcesses === undefined) return [];
           const subagents = yield* Ref.get(subagentThreads);
           const processes = yield* client.windowsShellProcesses.pipe(
-            // A failed native read must not keep the run from settling.
             Effect.catchCause((cause) =>
               Effect.logWarning("orchestration-v2.codex-worker-read-failed", { cause }).pipe(
                 Effect.as(null),
@@ -3543,83 +3542,70 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               : [];
           });
         });
-        const updateDetachedWorkers = Effect.fnUntraced(function* (
-          providerThread: OrchestrationV2ProviderThread,
-          processes: NonNullable<Effect.Success<typeof readShellProcesses>>,
-        ) {
-          const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
-          const pendingBackgroundTasks = processes
-            .filter(
-              (process) => process.detached && process.rootProviderThreadId === providerThread.id,
-            )
-            .map(({ pid, name }) => ({
-              kind: "command" as const,
-              taskId: `${WORKER_TASK_PREFIX}${pid}`,
-              ...(name === "" ? {} : { description: name }),
-            }));
-          if (pendingBackgroundTasks.length === 0 && workerRoster(providerThread) === "") {
-            return undefined;
-          }
-          const updated = {
-            ...providerThread,
-            pendingBackgroundTasks,
-            updatedAt: yield* DateTime.now,
-          };
-          if (nativeThreadId != null) rootProviderThreads.set(nativeThreadId, updated);
-          return updated;
-        });
-        // Runs before the terminal event: the run's last write would drop a roster it does not hold.
-        const reportWorkersAtTurnEnd = Effect.fn("CodexAdapter.reportWorkersAtTurnEnd")(function* (
-          context: ActiveCodexTurnContext,
-        ) {
-          const processes = yield* readShellProcesses;
-          if (processes === null) return;
-          const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
-          const updated = yield* updateDetachedWorkers(
-            (nativeThreadId == null ? undefined : rootProviderThreads.get(nativeThreadId)) ??
-              context.providerThread,
-            processes,
-          );
-          if (updated === undefined) return;
-          yield* emitProviderEvent({
-            type: "provider_thread.updated",
-            driver: CODEX_PROVIDER,
-            providerThread: updated,
-          });
-        });
-        const refreshIdleWorkers = Effect.fn("CodexAdapter.refreshIdleWorkers")(function* () {
-          const processes = yield* readShellProcesses;
-          if (processes === null) {
-            return [...rootProviderThreads.values()].some((thread) => workerRoster(thread) !== "");
-          }
-          let changed = false;
-          const runningThreadIds = new Set(
-            [...(yield* Ref.get(activeTurns)).values()].map(
-              (context) => rootCodexTurn(context).owner.providerThread.id,
-            ),
-          );
-          // A fresh native session leaves the thread's earlier native ID in the map.
-          const latest = new Map(
-            [...rootProviderThreads.values()].map((thread) => [thread.id, thread]),
-          );
-          for (const providerThread of latest.values()) {
-            // A running turn reports its workers when it ends.
-            if (runningThreadIds.has(providerThread.id)) continue;
-            const updated = yield* updateDetachedWorkers(providerThread, processes);
-            if (updated === undefined) continue;
-            // An unchanged roster is sent again, in case storing the last report failed.
-            if (workerRoster(updated) !== workerRoster(providerThread)) changed = true;
-            yield* emitProviderEvent({
-              type: "provider_thread.updated",
-              driver: CODEX_PROVIDER,
-              providerThread: updated,
-              sessionScoped: true,
-              backgroundTasksOnly: true,
-            });
-          }
-          // Releasing the session now would drop an update that is still queued.
-          return changed || processes.length > 0;
-        });
+        // Lets idle checks skip the native read while other work already keeps the session open.
+        let workersListed = false;
+        const refreshDetachedWorkers = Effect.fn("CodexAdapter.refreshDetachedWorkers")(
+          function* () {
+            const processes = yield* readShellProcesses;
+            if (processes === null) return workersListed;
+            if (!workersListed && !processes.some((process) => process.detached)) {
+              return processes.length > 0;
+            }
+            const runningThreadIds = new Set(
+              [...(yield* Ref.get(activeTurns)).values()].map(
+                (context) => rootCodexTurn(context).owner.providerThread.id,
+              ),
+            );
+            // A fresh native session leaves the thread's earlier native ID in the map.
+            const latest = new Map(
+              [...rootProviderThreads.values()].map((thread) => [thread.id, thread]),
+            );
+            let changed = false;
+            workersListed = false;
+            for (const providerThread of latest.values()) {
+              const pendingBackgroundTasks = processes
+                .filter(
+                  (process) =>
+                    process.detached && process.rootProviderThreadId === providerThread.id,
+                )
+                .map(({ pid, name }) => ({
+                  kind: "command" as const,
+                  taskId: `${WORKER_TASK_PREFIX}${pid}`,
+                  outcomeUnknown: true as const,
+                  ...(name === "" ? {} : { description: name }),
+                }));
+              const listed = workerRoster(providerThread);
+              if (pendingBackgroundTasks.length === 0) {
+                if (listed === "") continue;
+                // The running turn's last write would put the list it loaded back.
+                if (runningThreadIds.has(providerThread.id)) {
+                  workersListed = true;
+                  continue;
+                }
+              } else {
+                workersListed = true;
+              }
+              const updated = {
+                ...providerThread,
+                pendingBackgroundTasks,
+                updatedAt: yield* DateTime.now,
+              };
+              const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+              if (nativeThreadId != null) rootProviderThreads.set(nativeThreadId, updated);
+              if (workerRoster(updated) !== listed) changed = true;
+              // An unchanged list is sent again: a failed write or a run's last write can drop it.
+              yield* emitProviderEvent({
+                type: "provider_thread.updated",
+                driver: CODEX_PROVIDER,
+                providerThread: updated,
+                sessionScoped: true,
+                backgroundTasksOnly: true,
+              });
+            }
+            // Releasing the session now would drop an update that is still queued.
+            return changed || processes.length > 0;
+          },
+        );
 
         const rememberRootProviderThread = Effect.fnUntraced(function* (
           providerThread: OrchestrationV2ProviderThread,
@@ -8419,7 +8405,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           context: ActiveCodexTurnContext,
           event: CodexRootTerminalEvent,
         ) {
-          yield* reportWorkersAtTurnEnd(context);
           let awaitsReset = false;
           if (event.status === "failed" && context.latestProviderFailure?.needsQuotaCheck) {
             const limit = activeCodexUsageLimit(
@@ -8460,6 +8445,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ),
               Effect.forkIn(scope, { startImmediately: true }),
             );
+          }
+          // The turn does not wait for the native read. The delay lets the run store its last write,
+          // which would drop the list; a slower write is repaired by the next idle check.
+          if (client.windowsShellProcesses !== undefined) {
+            yield* refreshDetachedWorkers().pipe(Effect.delay("1 second"), Effect.forkIn(scope));
           }
         });
 
@@ -10344,7 +10334,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           backgroundTasksEndWithProcess: true,
           // Idle release can beat delayed subagent resumes: Codex reports them completed between turns with no resume-expected signal.
           hasPendingBackgroundWork: Effect.gen(function* () {
-            const hasWorkers = yield* refreshIdleWorkers();
             for (const items of (yield* Ref.get(runningCommandItemsByTurn)).values()) {
               if (items.size > 0) {
                 return true;
@@ -10367,24 +10356,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 return true;
               }
             }
-            // Start-Process can finish while its worker still belongs to the app-server's kill job.
-            return undeliveredResults.size > 0 || hasWorkers;
-          }),
-          backgroundTaskProbeAfterStop: (providerThread) =>
-            readShellProcesses.pipe(
-              Effect.map((processes) => {
-                if (processes === null) return (taskId) => taskId.startsWith(WORKER_TASK_PREFIX);
-                const running = new Set(
-                  processes
-                    .filter(
-                      (process) =>
-                        process.detached && process.rootProviderThreadId === providerThread.id,
-                    )
-                    .map(({ pid }) => `${WORKER_TASK_PREFIX}${pid}`),
-                );
-                return (taskId) => running.has(taskId);
-              }),
+            return undeliveredResults.size > 0;
+          }).pipe(
+            Effect.filterOrElse(
+              (pending) =>
+                client.windowsShellProcesses === undefined || (pending && !workersListed),
+              // Start-Process can finish while its worker still belongs to the app-server's kill job.
+              (pending) =>
+                refreshDetachedWorkers().pipe(Effect.map((hasWorkers) => hasWorkers || pending)),
             ),
+          ),
+          // Stop does not end these workers. The next refresh drops the ones that ended.
+          backgroundTaskProbeAfterStop: () =>
+            Effect.succeed((taskId) => taskId.startsWith(WORKER_TASK_PREFIX)),
           // Untraced: the run's event stream calls this once per provider event.
           hasPendingBackgroundWorkForThread: Effect.fnUntraced(function* (providerThread) {
             const contexts = [

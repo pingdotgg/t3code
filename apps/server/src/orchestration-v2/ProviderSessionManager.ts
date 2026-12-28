@@ -3933,7 +3933,6 @@ export const layerWithOptions = (
                             ),
                           ),
                         );
-                        yield* publishToSubscribers(entry.eventSubscribers, event);
                         return;
                       }
                       if (

@@ -9,6 +9,7 @@ import {
   ProjectId,
   ThreadId,
   type ProviderSessionId,
+  ProviderTurnId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -3123,11 +3124,7 @@ it.effect.each([
             );
           }
           const subscription = yield* secondRuntime.subscribeEvents!();
-          const next = yield* subscription.events.pipe(
-            Stream.take(2),
-            Stream.runCollect,
-            Effect.forkScoped,
-          );
+          const next = yield* subscription.events.pipe(Stream.runHead, Effect.forkScoped);
           const update = {
             type: "provider_thread.updated",
             driver: CODEX_DRIVER,
@@ -3144,8 +3141,16 @@ it.effect.each([
             // A failed write must not end the shared session, which would kill the work it lists.
             { ...update, providerThread: { ...update.providerThread, appThreadId: unreadable } },
             update,
+            {
+              type: "background_work.updated",
+              driver: CODEX_DRIVER,
+              providerTurnId: ProviderTurnId.make("after-roster-updates"),
+              pending: false,
+            },
           ]);
-          assert.lengthOf(yield* Fiber.join(next), 2);
+          // Runs never see the list updates, whose thread snapshot can be older than theirs.
+          const first = Option.getOrThrow(yield* Fiber.join(next));
+          assert.equal(first.type, "background_work.updated");
           const stored = (yield* projectionStore.getThreadRecords(firstThreadId, [
             "providerThreads",
           ])).providerThreads.find(({ id }) => id === firstProviderThread.id);

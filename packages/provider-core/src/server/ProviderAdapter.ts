@@ -176,8 +176,8 @@ export const ProviderAdapterEvent = Schema.Union([
     sessionScoped: Schema.optional(Schema.Boolean),
     /**
      * With sessionScoped, stores only pendingBackgroundTasks, and only while this session owns the
-     * thread. Use it for work that can end after the thread detached or changed. Subscribed runs
-     * receive the event but do not store it.
+     * thread. Use it for work that can end after the thread detached or changed. Runs do not
+     * receive the event.
      */
     backgroundTasksOnly: Schema.optional(Schema.Boolean),
     retainedNativeTurnIds: Schema.optional(Schema.Array(Schema.String)),
