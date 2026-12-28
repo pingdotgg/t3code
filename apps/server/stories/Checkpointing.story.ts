@@ -66,10 +66,17 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
           expected,
         );
       });
-    const rollbackTo = (ordinal: number, restoredTaskListId: string | null) => [
+    // A story fails on a provider call it never answered, so `null` also proves none was made.
+    const rollbackTo = (ordinal: number, taskListId: string | null) => [
       Story.when(Thread.rollback(t1, ordinal, { restoreFiles: false })),
-      Story.call(Provider.rollbackThread, { threadId: t1, restoredTaskListId }),
+      Story.call(Provider.rollbackThread, { threadId: t1 }),
       Story.succeed(Provider.rollbackThread),
+      ...(taskListId === null
+        ? []
+        : [
+            Story.call(Provider.restoreTaskList, { threadId: t1, taskListId }),
+            Story.succeed(Provider.restoreTaskList),
+          ]),
     ];
     const first = { id: "step-1", text: "First", status: "pending" } as const;
     const firstDone = { ...first, status: "completed" } as const;
@@ -162,7 +169,7 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
         Story.emit(Provider.turnCompleted(t1)),
 
         Story.when(Thread.rollback(t1, 2, { restoreFiles: false })),
-        Story.call(Provider.rollbackThread, { threadId: t1, restoredTaskListId: null }),
+        Story.call(Provider.rollbackThread, { threadId: t1 }),
         Story.succeed(Provider.rollbackThread),
         Story.projection(t1, (p) => {
           assert.deepStrictEqual(
@@ -173,6 +180,44 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
       );
     },
   );
+
+  it.effect("leaves the provider's task list alone when the rewind does not commit", () => {
+    const fails = Story.make({
+      name: "rollback-fails-keeps-tasks",
+      expectedFailedEffects: ["provider-thread.rollback"],
+    });
+    const t1 = Thread.ref("rollback-fails-keeps-tasks");
+    const step = { id: "step-1", text: "First", status: "pending" } as const;
+    return fails(
+      Story.runningTurn(t1, "turn 1"),
+      Story.emit(Provider.plan(t1, { id: "tasks-1", kind: "todo_list", steps: [step] })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "turn 2")),
+      Story.turnStarts(t1, "turn 2"),
+      Story.emit(
+        Provider.plan(t1, {
+          id: "tasks-2",
+          kind: "todo_list",
+          replaces: { id: "tasks-1", steps: [step] },
+          steps: [step],
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      Story.when(Thread.rollback(t1, 1, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, { threadId: t1 }),
+      Story.failWrites("refused"),
+      Story.succeed(Provider.rollbackThread),
+      Story.failWrites(false),
+      Story.runs(t1, ["completed", "completed"]),
+      Story.projection(t1, (p) => {
+        assert.deepStrictEqual(Object.fromEntries(p.plans.map((plan) => [plan.id, plan.status])), {
+          "tasks-1": "superseded",
+          "tasks-2": "active",
+        });
+      }),
+    );
+  });
 
   it.effect("shows, protects and stops background work that a rewind kept running", () => {
     const keeps = Story.make({

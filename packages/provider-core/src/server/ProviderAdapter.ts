@@ -806,8 +806,6 @@ export interface ProviderAdapterRollbackThreadInput {
   readonly providerThreadTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
   /** Whether files are restored next, which background work left running could overwrite. */
   readonly restoreFiles?: boolean;
-  /** The kept task list that a discarded run replaced, for agents that store their list natively. */
-  readonly restoredTaskList?: Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
 }
 
 export interface ProviderAdapterForkThreadInput {
@@ -1149,6 +1147,14 @@ export interface ProviderAdapterSessionRuntime {
     /** A delayed Stop must not interrupt a task resumed after this request. */
     readonly requestedAt?: NonNullable<OrchestrationV2Subagent["startedAt"]>;
   }) => Effect.Effect<void | ProviderAdapterSubagentOutcome, ProviderAdapterError>;
+  /**
+   * For agents that keep their task list natively: put back the kept list a discarded run
+   * replaced. Called only once a rewind has committed, so a failed rewind changes nothing.
+   */
+  readonly restoreTaskList?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly taskList: Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
+  }) => Effect.Effect<void>;
   readonly unloadThread?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     /** Wait for native unload before another runtime takes over this thread. */

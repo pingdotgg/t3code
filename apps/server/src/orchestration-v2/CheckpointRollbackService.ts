@@ -524,7 +524,6 @@ export const layer: Layer.Layer<
       // Work an earlier rewind to this point left running could overwrite the restored files.
       const endsKeptWork =
         nothingToDiscard && restoreFiles && providerThread.rollbackKeptBackgroundWork === true;
-      const restoredTaskList = context.restoredTaskLists?.[0];
       const snapshot =
         (nothingToDiscard && !endsKeptWork) || providerNeverStarted
           ? { providerThread }
@@ -535,7 +534,6 @@ export const layer: Layer.Layer<
                 target: rollbackTarget,
                 providerThreadTurns,
                 restoreFiles,
-                ...(restoredTaskList?.kind === "todo_list" ? { restoredTaskList } : {}),
               });
       if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
@@ -723,6 +721,15 @@ export const layer: Layer.Layer<
         }),
       );
       if (committed === null) return;
+
+      // Only now: a rewind that failed above keeps the later turn, and the provider's tasks with it.
+      const restoredTaskList = committed.restoredTaskLists?.[0];
+      if (restoredTaskList?.kind === "todo_list" && session?.restoreTaskList !== undefined) {
+        yield* session.restoreTaskList({
+          providerThread: snapshot.providerThread,
+          taskList: restoredTaskList,
+        });
+      }
 
       // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
       // hold until its Git timeout. Still before this effect ends, so the next turn's baseline

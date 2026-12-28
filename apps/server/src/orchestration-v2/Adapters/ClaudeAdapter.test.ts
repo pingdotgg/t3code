@@ -8670,13 +8670,12 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
   );
 
   it.effect.each([
-    { store: "thread", refused: false, unreadable: false, restored: true },
-    { store: "shared", refused: false, unreadable: false, restored: false },
-    { store: "thread", refused: true, unreadable: false, restored: false },
-    { store: "thread", refused: false, unreadable: true, restored: false },
+    { store: "thread", unreadable: false, restored: true },
+    { store: "shared", unreadable: false, restored: false },
+    { store: "thread", unreadable: true, restored: false },
   ] as const)(
-    "a rewind puts the restored task list back in Claude's $store task store (refused: $refused, unreadable: $unreadable)",
-    ({ store, refused, unreadable, restored }) =>
+    "a rewind puts the restored task list back in Claude's $store task store (unreadable: $unreadable)",
+    ({ store, unreadable, restored }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -8728,41 +8727,40 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         });
 
         yield* h.startTurn("Work on tasks.");
-        // Without an assistant message the turn records no cursor, so Claude refuses the rewind.
-        if (!refused) {
-          yield* h.claude.emitAndWait(
-            F.assistantText("Done.", { uuid: "00000000-0000-4000-8000-000000067475" }),
-          );
-        }
+        yield* h.claude.emitAndWait(
+          F.assistantText("Done.", { uuid: "00000000-0000-4000-8000-000000067475" }),
+        );
         yield* h.finishTurn();
         const turn = h.lastProviderTurn();
-        const rollback = yield* Effect.exit(
-          h.runtime.rollbackThread({
-            providerThread: h.lastProviderThread(),
-            target: {
-              type: "provider_turn",
-              checkpointId: CheckpointId.make("cp-restored-tasks"),
-              appRunOrdinal: 1,
-              providerTurn: turn,
-            },
-            providerThreadTurns: [turn, { ...turn, id: ProviderTurnId.make("next"), ordinal: 2 }],
-            restoredTaskList: {
-              id: PlanId.make("plan-restored"),
-              threadId: h.threadId,
-              runId: null,
-              nodeId: NodeId.make("node-restored"),
-              kind: "todo_list",
-              status: "active",
-              steps: [
-                { id: "task-1", text: "Inspect", status: "running" },
-                { id: "task-2", text: "Implement", status: "pending" },
-                { id: "task-6", text: "Occupied", status: "pending" },
-                { id: "task-7", text: "Deleted since", status: "pending" },
-              ],
-            },
-          }),
-        );
-        assert.equal(Exit.isFailure(rollback), refused);
+        const rolledBack = yield* h.runtime.rollbackThread({
+          providerThread: h.lastProviderThread(),
+          target: {
+            type: "provider_turn",
+            checkpointId: CheckpointId.make("cp-restored-tasks"),
+            appRunOrdinal: 1,
+            providerTurn: turn,
+          },
+          providerThreadTurns: [turn, { ...turn, id: ProviderTurnId.make("next"), ordinal: 2 }],
+        });
+        // The rollback itself leaves the tasks alone; the list is put back once the rewind commits.
+        assert.lengthOf(yield* stored, discardedState.length + 1);
+        yield* h.runtime.restoreTaskList!({
+          providerThread: rolledBack.providerThread,
+          taskList: {
+            id: PlanId.make("plan-restored"),
+            threadId: h.threadId,
+            runId: null,
+            nodeId: NodeId.make("node-restored"),
+            kind: "todo_list",
+            status: "active",
+            steps: [
+              { id: "task-1", text: "Inspect", status: "running" },
+              { id: "task-2", text: "Implement", status: "pending" },
+              { id: "task-6", text: "Occupied", status: "pending" },
+              { id: "task-7", text: "Deleted since", status: "pending" },
+            ],
+          },
+        });
         assert.deepEqual(
           yield* stored,
           restored
