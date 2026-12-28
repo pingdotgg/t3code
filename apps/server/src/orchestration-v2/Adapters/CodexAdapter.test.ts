@@ -3388,6 +3388,64 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #68019 Codex resends earlier recordings, so they count toward its 64 MiB budget
+  it.effect("counts earlier turns' native audio toward Codex's decoded budget", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+      const makeClip = Effect.fnUntraced(function* (id: string, seconds: number) {
+        const dataBytes = seconds * 16_000 * 2;
+        const clip = {
+          type: "file" as const,
+          id,
+          name: `${id}.wav`,
+          mimeType: "audio/wav",
+          sizeBytes: dataBytes + 44,
+        };
+        const header = Buffer.from(
+          "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
+          "hex",
+        );
+        header.writeUInt32LE(dataBytes + 36, 4);
+        header.writeUInt32LE(dataBytes, 40);
+        const path = resolveAttachmentPath({ attachmentsDir, attachment: clip })!;
+        yield* fs.writeFile(path, header);
+        yield* fs.truncate(path, dataBytes + 44);
+        return clip;
+      });
+      // 1,080 s decode to 49.4 MiB and 402 s to 18.4 MiB: each turn fits, the thread does not.
+      const earlier = yield* Effect.forEach([149, 175, 756], (seconds, index) =>
+        makeClip(`voice-${index}`, seconds),
+      );
+      const later = yield* makeClip("voice-later", 402);
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "codex-wav-thread-decoded-budget",
+        attachmentsDir,
+        models: Effect.succeed([
+          {
+            slug: CODEX_TEST_MODEL_SELECTION.model,
+            name: "Test model",
+            isCustom: false,
+            capabilities: null,
+            supportsAudioInput: true,
+          },
+        ]),
+      });
+      yield* thread.turn("", { attachments: earlier });
+      yield* thread.turn("", { attachments: [later] });
+      const nativeClips = controller
+        .requests()
+        .filter((request) => request.method === "turn/start")
+        .map(
+          (request) =>
+            (
+              request.params as { readonly input: ReadonlyArray<{ readonly type: string }> }
+            ).input.filter((item) => item.type === "localAudio").length,
+        );
+      assert.deepEqual(nativeClips, [3, 0]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #61812 Codex limits each audio data URL to 50 MiB of base64, not of file bytes
   it.effect("keeps a WAV whose base64 data URL exceeds 50 MiB out of native audio", () =>
     Effect.gen(function* () {
