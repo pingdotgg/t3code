@@ -209,7 +209,13 @@ const make = Effect.gen(function* () {
   const controller = createReadAloudController(
     async (text, settings, signal, from) => {
       if (settings.provider === "system")
-        return systemSpeech.playback(text, settings.voice, settings.speed, settings.language);
+        return systemSpeech.playback(
+          text,
+          settings.voice,
+          settings.speed,
+          settings.language,
+          signal,
+        );
       const { audioPlayback } = await import("../lib/readAloud/playback.ts");
       if (settings.environmentId !== null) await runPromise(connect(settings.environmentId));
       signal.throwIfAborted();

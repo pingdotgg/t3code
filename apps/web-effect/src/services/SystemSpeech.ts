@@ -11,6 +11,7 @@ export class SystemSpeech extends Context.Service<
       voice: string,
       speed: number,
       language: string,
+      signal?: AbortSignal,
     ) => Promise<SpeechPlayback>;
   }
 >()("@t3tools/web-effect/services/SystemSpeech") {}
@@ -19,9 +20,9 @@ export class SystemSpeech extends Context.Service<
 export const layerBrowser = Layer.succeed(
   SystemSpeech,
   SystemSpeech.of({
-    playback: (text, voice, speed, language) =>
+    playback: (text, voice, speed, language, signal) =>
       import("../lib/readAloud/playback.ts").then(({ systemPlayback }) =>
-        systemPlayback(text, voice, speed, language),
+        systemPlayback(text, voice, speed, language, signal),
       ),
   }),
 );
