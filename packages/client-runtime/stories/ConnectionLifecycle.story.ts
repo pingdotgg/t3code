@@ -239,31 +239,40 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     );
   });
 
-  // Waiting for storage after the address check would send the token late, when the address may be
-  // another machine's.
-  it.effect("a socket carries no token while the device id still loads from storage", () => {
-    const box = Story.Host.define("env-slow-storage", {
-      label: "Slow Storage",
+  // A token sent later than the address check, or to whatever a name leads to by then, can reach
+  // another machine.
+  for (const { when, httpBaseUrl, id } of [
+    {
+      when: "while the device id still loads from storage",
       httpBaseUrl: "http://192.168.1.63:3773",
-      dpopEnabled: true,
+      id: Effect.delay(Effect.succeedNone, "200 millis"),
+    },
+    {
+      when: "to a host name without TLS",
+      httpBaseUrl: "http://workstation.lan:3773",
+      id: Effect.succeedNone,
+    },
+  ]) {
+    it.effect(`a socket carries no token ${when}`, () => {
+      const box = Story.Host.define("env-ticket-only", {
+        label: "Ticket Only",
+        httpBaseUrl,
+        dpopEnabled: true,
+      });
+      return Story.make({
+        name: "header-upgrade-not-offered",
+        connection: { directWebSocketHeaders: "dpop" },
+        hosts: [box],
+      })(
+        Story.Client.pair(box),
+        Connection.stepUntil(box, { step: "50 millis", maxSteps: 20, connected: true }),
+        Connection.expectState(box, { phase: "connected" }),
+        Story.do("the only socket used a ticket", (state) => {
+          expect(state.host(box).sockets.map((socket) => socket.headers)).toEqual([undefined]);
+        }),
+      ).pipe(Effect.provideService(ClientCapabilities.AnalyticsDevice, { id }));
     });
-    return Story.make({
-      name: "header-upgrade-slow-storage",
-      connection: { directWebSocketHeaders: "dpop" },
-      hosts: [box],
-    })(
-      Story.Client.pair(box),
-      Connection.stepUntil(box, { step: "50 millis", maxSteps: 20, connected: true }),
-      Connection.expectState(box, { phase: "connected" }),
-      Story.do("the only socket used a ticket", (state) => {
-        expect(state.host(box).sockets.map((socket) => socket.headers)).toEqual([undefined]);
-      }),
-    ).pipe(
-      Effect.provideService(ClientCapabilities.AnalyticsDevice, {
-        id: Effect.delay(Effect.succeedNone, "200 millis"),
-      }),
-    );
-  });
+  }
 
   it.effect("a socket that is not open yet keeps its token when the network changes", () => {
     const box = Story.Host.define("env-moved-network", {
