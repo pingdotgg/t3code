@@ -112,7 +112,10 @@ import {
 import { PeerTransportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
 import { proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
-import { PULL_REQUEST_ENDED_CLOSING } from "../../apps/server/src/orchestration-v2/pullRequestWatch.ts";
+import {
+  PULL_REQUEST_ENDED_CLOSING,
+  pullRequestWatchMessage,
+} from "../../apps/server/src/orchestration-v2/pullRequestWatch.ts";
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
@@ -411,6 +414,14 @@ const McpToolUseWorld = Schema.StructWithRest(
   Rest,
 );
 
+const PullRequestWatchWakeInput = Schema.Struct({
+  number: Schema.Number,
+  url: Schema.String,
+  baseBranch: Schema.String,
+  headSha: Schema.NullOr(Schema.String),
+  checksPassed: Schema.Struct({ count: Schema.Number, required: Schema.Boolean }),
+});
+
 /** One fake thread, one JSON object per line in a case file. */
 export const McpToolUseCase = Schema.Struct({
   id: Schema.String,
@@ -466,6 +477,8 @@ export const McpToolUseCase = Schema.Struct({
   }),
   /** Empty to resume a top-level thread without side-chat context after its last tool result. */
   prompt: Schema.String,
+  /** Builds a pull-request wake prompt from the current watch implementation. */
+  pullRequestWatchWake: Schema.optional(PullRequestWatchWakeInput),
   /** Records for the context chips `prompt` links, projected as T3 sends them. */
   promptContext: Schema.optional(Schema.Struct({ records: Schema.Array(ComposerContextRecord) })),
   expect: McpToolUseExpect,
@@ -3810,11 +3823,25 @@ const main = Effect.gen(function* () {
         }),
       );
       const question = testCase.setup.remoteQuestion;
+      const wake = testCase.pullRequestWatchWake;
+      const prompt =
+        wake === undefined
+          ? testCase.prompt
+          : pullRequestWatchMessage({
+              number: wake.number,
+              url: wake.url,
+              baseBranch: wake.baseBranch,
+              headSha: wake.headSha,
+              report: {
+                changes: [{ kind: "checks-passed", ...wake.checksPassed }],
+                exhausted: false,
+              },
+            }).text;
       return {
         ...testCase,
         prompt:
           question === undefined
-            ? testCase.prompt
+            ? prompt
             : remoteQuestionNotice(
                 question.taskId,
                 question.environmentId,

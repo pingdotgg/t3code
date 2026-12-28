@@ -824,7 +824,7 @@ export function pullRequestWatchMessage(input: {
   readonly url: string;
   readonly baseBranch: string;
   readonly headSha: string | null;
-  readonly report: PullRequestWatchReport;
+  readonly report: PullRequestWatchReport | Pick<PullRequestWatchReport, "changes" | "exhausted">;
 }): { readonly text: string; readonly notification: OrchestrationV2Notification } {
   const { changes, exhausted } = input.report;
   const context = {
