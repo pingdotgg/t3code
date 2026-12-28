@@ -242,7 +242,7 @@ it("filters out subagents, unpinned delegates, side chats, workflow steps, archi
     lineage: listedLineage,
     delegatedFrom: { environmentId: envB, threadId: ThreadId.make("parent"), title: "Parent" },
   };
-  const threads = [
+  const rows = [
     { id: "ok", archivedAt: null, lineage: listedLineage },
     { id: "archived", archivedAt: "2026-10-01T00:00:00.000Z", lineage: listedLineage },
     {
@@ -271,6 +271,13 @@ it("filters out subagents, unpinned delegates, side chats, workflow steps, archi
     },
     { ...delegate, pinnedAt: null },
     { ...delegate, id: "pinned-delegate", pinnedAt: "2026-10-01T00:00:00.000Z" },
+    { id: "stale-copy", archivedAt: null, lineage: listedLineage },
+    {
+      id: "moved-here",
+      archivedAt: null,
+      lineage: listedLineage,
+      movedFrom: { environmentId: envA, threadId: ThreadId.make("stale-copy") },
+    },
     {
       id: "departed",
       archivedAt: null,
@@ -284,9 +291,15 @@ it("filters out subagents, unpinned delegates, side chats, workflow steps, archi
       },
     },
   ];
+  const threads = rows.map((row) => ({
+    ...row,
+    id: ThreadId.make(row.id),
+    environmentId: row.id === "moved-here" ? envB : envA,
+  }));
   expect(filterSearchableThreads(threads).map((thread) => thread.id)).toEqual([
     "ok",
     "pinned-delegate",
+    "moved-here",
   ]);
 });
 

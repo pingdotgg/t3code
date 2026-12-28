@@ -25,6 +25,7 @@ import {
 import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
+import { threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { getThreadSortTimestamp } from "./threadSort.ts";
 
@@ -177,6 +178,31 @@ export function threadTitleMatchesQuery(title: string, query: string): boolean {
   return words.every((word) => folded.includes(word));
 }
 
+type MovableThread = Pick<EnvironmentThreadShell, "environmentId" | "id"> & {
+  readonly handoff?: EnvironmentThreadShell["handoff"] | undefined;
+  readonly movedFrom?: EnvironmentThreadShell["movedFrom"];
+};
+
+/**
+ * The threads `keep` accepts, without the copies moved threads left behind. A copy whose machine
+ * went offline before this client heard of the move is known only from its continuation.
+ */
+export function filterWithoutMovedCopies<T extends MovableThread>(
+  threads: ReadonlyArray<T>,
+  keep: (thread: T) => boolean,
+): T[] {
+  const copies = new Set<string>();
+  const kept = threads.filter((thread) => {
+    if (thread.movedFrom !== undefined) copies.add(threadKey(thread.movedFrom));
+    return thread.handoff?.state !== "departed" && keep(thread);
+  });
+  if (copies.size === 0) return kept;
+  return kept.filter(
+    (thread) =>
+      !copies.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id })),
+  );
+}
+
 /**
  * Filters a thread list to top-level searchable conversations: excludes archived
  * threads, subagents, unpinned remote delegates (`delegatedFrom`), side chats,
@@ -184,16 +210,16 @@ export function threadTitleMatchesQuery(title: string, query: string): boolean {
  * so search finds it too.
  */
 export function filterSearchableThreads<
-  T extends Pick<EnvironmentThreadShell, "archivedAt" | "lineage"> & {
-    readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
-    readonly pinnedAt?: EnvironmentThreadShell["pinnedAt"] | undefined;
-    readonly handoff?: EnvironmentThreadShell["handoff"] | undefined;
-  },
+  T extends MovableThread &
+    Pick<EnvironmentThreadShell, "archivedAt" | "lineage"> & {
+      readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
+      readonly pinnedAt?: EnvironmentThreadShell["pinnedAt"] | undefined;
+    },
 >(threads: ReadonlyArray<T>): T[] {
-  return threads.filter(
+  return filterWithoutMovedCopies(
+    threads,
     (thread) =>
       thread.archivedAt === null &&
-      thread.handoff?.state !== "departed" &&
       (thread.delegatedFrom == null || thread.pinnedAt != null) &&
       isListedThreadLineage(thread.lineage),
   );
