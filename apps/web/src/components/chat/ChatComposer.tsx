@@ -3721,8 +3721,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       settings.composerRichTextEnabled &&
       !isLiteralPendingAnswer &&
       !text.startsWith("\n") &&
-      // A `---` that deletes a line in a diff is drawn as plain text, so typing continues it.
-      buildTiptapContent(prompt, () => null).at(-1)?.type !== "paragraph";
+      // Typing continues a line that only looks like one, such as a deleted `---` in a diff.
+      buildTiptapContent(prompt, () => null)
+        .slice(-1)
+        .some(
+          ({ type, attrs }) =>
+            type === "horizontalRule" ||
+            (type === "codeBlock" && (attrs as { close: string }).close !== ""),
+        );
     const boundary = options?.ensureLeadingBoundary || needsNewLine ? separator : "";
     const rangeEnd = extendReplacementRangeForTrailingSpace(prompt, cursor, text);
     return applyPromptReplacement(

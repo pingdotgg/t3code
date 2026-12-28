@@ -1817,18 +1817,21 @@ it.each(["typed", "pasted"] as const)(
   },
 );
 
-it("text typed while the composer is not focused continues a diff's deleted line", async () => {
-  const thread = threadWithHistory("diff-deletion", 1);
+it.each([
+  ["a diff's deleted line", "@@ -1 +1 @@\n---", "@@ -1 +1 @@---"],
+  ["a code block's indented fence", "```ts\nx\n  ```", "TypeScriptx ```"],
+])("text typed while the composer is not focused continues %s", async (_line, draft, drawn) => {
+  const thread = threadWithHistory("continued-line", 1);
   using _environment = installFakeEnvironment([thread]);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  useComposerDraftStore.getState().setPrompt(threadRef, "@@ -1 +1 @@\n---");
+  useComposerDraftStore.getState().setPrompt(threadRef, draft);
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   const editor = page.getByTestId("composer-editor");
-  await expect.element(editor).toHaveTextContent("@@ -1 +1 @@---");
+  await expect.element(editor).toHaveTextContent(drawn);
   (editor.element() as HTMLElement).blur();
   await userEvent.keyboard("hello");
-  await expect.element(editor).toHaveTextContent("@@ -1 +1 @@---hello");
-  expect(readComposerDraftPrompt(threadRef)).toBe("@@ -1 +1 @@\n---hello");
+  await expect.element(editor).toHaveTextContent(`${drawn}hello`);
+  expect(readComposerDraftPrompt(threadRef)).toBe(`${draft}hello`);
 });
 
 // ChatView calls this once per render, so its calls count the screen's renders.
