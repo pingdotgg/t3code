@@ -28,7 +28,7 @@ import {
   ChevronsUpDownIcon,
 } from "lucide-react";
 import * as Schema from "effect/Schema";
-import { memo, type MouseEvent, useContext, useEffect, useRef, useState } from "react";
+import { memo, type MouseEvent, useContext, useEffect, useState } from "react";
 import { useCodeViewFileReveal } from "./diffs/useCodeViewFileReveal";
 import { useCodeViewScrollRestore } from "./diffs/useCodeViewScrollRestore";
 import { useFilesystemReadAccess } from "~/state/filesystem";
@@ -1125,19 +1125,27 @@ export default function DiffPanel({
 
   // A file another view asked to reveal (a chat diff link): retried as the diff loads until it
   // holds the file, then not again until a new request, so it does not undo what the user did since.
-  const externalRevealRef = useRef<string | null>(null);
+  const externalRevealKey =
+    collapseScopeKey === null
+      ? null
+      : JSON.stringify([selectedFilePath, selectedFileRevealRequestId]);
+  const rememberedExternalReveal = useDiffPanelSessionStore((state) =>
+    collapseScopeKey === null ? undefined : state.revealedFileRequestByScopeKey[collapseScopeKey],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals an externally requested file in the diff viewer, retrying as the diff DOM loads
   useEffect(() => {
-    if (!selectedFilePath) {
-      externalRevealRef.current = null;
-      return;
-    }
-    const key = JSON.stringify([collapseScopeKey, selectedFilePath, selectedFileRevealRequestId]);
-    if (externalRevealRef.current === key) return;
+    if (!selectedFilePath || collapseScopeKey === null || externalRevealKey === null) return;
+    if (rememberedExternalReveal === externalRevealKey) return;
     if (revealDiffFile(selectedFilePath)) {
-      externalRevealRef.current = key;
+      useDiffPanelSessionStore.getState().rememberRevealedFile(collapseScopeKey, externalRevealKey);
     }
-  }, [collapseScopeKey, selectedFilePath, selectedFileRevealRequestId, revealDiffFile]);
+  }, [
+    collapseScopeKey,
+    externalRevealKey,
+    rememberedExternalReveal,
+    selectedFilePath,
+    revealDiffFile,
+  ]);
 
   // A tracked repository's file is named from the thread's folder; on disk it belongs to the
   // repository's own folder, which may sit outside the thread's.

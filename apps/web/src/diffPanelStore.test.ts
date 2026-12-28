@@ -26,6 +26,7 @@ describe("diffPanelStore", () => {
     useDiffPanelSessionStore.setState({
       collapsedFileKeysByScopeKey: {},
       knownFileKeysByScopeKey: {},
+      revealedFileRequestByScopeKey: {},
     });
   });
 
