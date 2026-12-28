@@ -67,6 +67,7 @@ import {
   ProviderAuthCancelInput,
   ProviderAuthCompleteInput,
   ProviderAuthState,
+  ProviderAuthSubscribeInput,
   ProviderAuthStartInput,
   ProviderAuthRemoveMethodInput,
   ProviderAuthRespondInput,
@@ -977,7 +978,7 @@ const WsProviderAuthLogoutRpc = Rpc.make(WS_METHODS.providerAuthLogout, {
 });
 
 const WsProviderAuthSubscribeRpc = Rpc.make(WS_METHODS.providerAuthSubscribe, {
-  payload: ProviderSetupInput,
+  payload: ProviderAuthSubscribeInput,
   success: ProviderAuthState,
   error: ProviderSetupRpcError,
   stream: true,

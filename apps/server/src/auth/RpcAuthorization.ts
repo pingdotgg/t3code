@@ -30,6 +30,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProjectMutation } from "@t3tools/contracts/project";
 import { ProviderInstanceMutation } from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthStartInput } from "@t3tools/contracts/providerSetup";
 import { RpcScopeAuthorization, WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import { SecretRequestAnswerInput, SecretStorePastedInput } from "@t3tools/contracts/secretRequest";
 import {
@@ -384,6 +385,12 @@ const requiredScopesForRpcCall = (
   }
   if (method === WS_METHODS.secretsStorePasted && "reference" in decodeSecretStorePasted(payload)) {
     return [AuthOrchestrationOperateScope, AuthProvidersManageScope];
+  }
+  if (
+    method === WS_METHODS.providerAuthStart &&
+    (payload as ProviderAuthStartInput).retryThreadId !== undefined
+  ) {
+    return [AuthProvidersManageScope, AuthOrchestrationOperateScope];
   }
   if (method === WS_METHODS.projectsMutate) {
     return requiredScopesForProjectMutation(decodeProjectMutation(payload));

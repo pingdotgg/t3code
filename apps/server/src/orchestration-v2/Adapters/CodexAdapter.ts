@@ -4,6 +4,7 @@ import {
   type CodexSteerState,
   type CodexSteerUpdate,
 } from "./CodexSteerReceipts.ts";
+import { rolloutHasToolAudio } from "./codexRolloutAudio.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import {
@@ -2154,6 +2155,15 @@ const CodexChildSelection = Schema.Struct({
 });
 const decodeCodexChildModel = Schema.decodeUnknownEffect(CodexChildSelection);
 
+const decodeCodexThreadPath = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    thread: Schema.Struct({
+      id: Schema.String,
+      path: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
+  }),
+);
+
 const decodeCodexChildThread = Schema.decodeUnknownEffect(
   Schema.Struct({
     thread: Schema.Struct({
@@ -3081,6 +3091,35 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         >();
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
+        const sharedRollouts = new Map<string, { readonly path: string; checked: number }>();
+        const rolloutSize = (path: string) =>
+          fileSystem.stat(path).pipe(
+            Effect.map((info) => Number(info.size)),
+            Effect.orElseSucceed(() => 0),
+          );
+        const trackSharedRollout = Effect.fnUntraced(function* (thread: {
+          readonly id: string;
+          readonly path?: string | null | undefined;
+        }) {
+          if (adapterOptions.resolveRuntime === undefined || !thread.path) return;
+          if (sharedRollouts.has(thread.id)) return;
+          sharedRollouts.set(thread.id, {
+            path: thread.path,
+            checked: yield* rolloutSize(thread.path),
+          });
+        });
+        const droppedToolAudio = Effect.fn("CodexAdapter.droppedToolAudio")(function* (
+          nativeThreadId: string,
+        ) {
+          const rollout = sharedRollouts.get(nativeThreadId);
+          if (rollout === undefined) return false;
+          const from = rollout.checked;
+          rollout.checked = yield* rolloutSize(rollout.path);
+          if (rollout.checked <= from) return false;
+          return yield* rolloutHasToolAudio(fileSystem, rollout.path, from, rollout.checked).pipe(
+            Effect.orElseSucceed(() => false),
+          );
+        });
         const recordLoad = (
           id: string,
           names: CodexMcpServerNames,
@@ -4192,7 +4231,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           nativeItemId: string,
           title: string,
           message: string,
-          level?: "warning",
+          level?: "info" | "warning",
+          codexCliSignIn?: { readonly instanceId: ProviderInstanceId },
         ) {
           const { ordinal, startedAt } = yield* resolveItemPosition(context, nativeItemId);
           yield* emitProviderEvent({
@@ -4216,6 +4256,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               title,
               message,
               ...(level === undefined ? {} : { level }),
+              ...(codexCliSignIn === undefined ? {} : { codexCliSignIn }),
               startedAt,
               completedAt: startedAt,
               updatedAt: startedAt,
@@ -9244,6 +9285,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 "warning",
               );
             }
+            if (
+              context.subagent === null &&
+              status !== "interrupted" &&
+              (yield* droppedToolAudio(payload.threadId))
+            ) {
+              yield* emitSystemNotice(
+                context,
+                `codex-dropped-audio:${payload.turn.id}`,
+                "Let GPT hear this clip",
+                "Your ChatGPT connection can't play audio, but Codex CLI can. Sign in to Codex CLI to use it.",
+                "info",
+                { instanceId: adapterOptions.instanceId },
+              );
+            }
             if (!(yield* retryTerminalFailure(terminal))) yield* finalizeCodexTurn(terminal);
           }).pipe(
             // The retry watchdog can register an orphan while completion waits for the permit.
@@ -9495,6 +9550,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   Object.hasOwn(params.config, `mcp_servers.${CODEX_T3_MCP_SERVER}`),
                 );
               }),
+            ),
+            Effect.tap((response) =>
+              decodeCodexThreadPath(response).pipe(
+                Effect.flatMap(({ thread }) => trackSharedRollout(thread)),
+                Effect.ignore,
+              ),
             ),
             // A resume applies new settings without sending thread/settings/updated.
             Effect.tap((response) =>
@@ -10322,6 +10383,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               Effect.tap((response) => {
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
                 return reportStartupPhase().pipe(
+                  Effect.andThen(trackSharedRollout(response.thread)),
                   Effect.andThen(reportMcpStartup(response.thread.id)),
                 );
               }),
@@ -11870,6 +11932,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 forkBackgroundCompaction,
                 mcpSession !== undefined,
               );
+              yield* trackSharedRollout(response.thread);
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {
                 const { historyMode } = yield* ensureInitialized.pipe(

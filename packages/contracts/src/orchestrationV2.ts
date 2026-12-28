@@ -2451,6 +2451,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       message: Schema.String,
       level: Schema.optional(OrchestrationV2SystemNoticeLevel),
       mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
+      codexCliSignIn: Schema.optional(Schema.Struct({ instanceId: ProviderInstanceId })),
     }),
     Schema.Struct({
       ...base,

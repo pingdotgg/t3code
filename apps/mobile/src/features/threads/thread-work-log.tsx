@@ -9,6 +9,7 @@ import {
   WorkLogPressable,
 } from "./work-log-layout";
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
+import { CodexCliSignInSheet } from "./CodexCliSignInSheet";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
 import {
   CommandOutputNotice,
@@ -63,6 +64,7 @@ import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import * as DateTime from "effect/DateTime";
+import { codexCliSwitchStep } from "@t3tools/client-runtime/codex-cli-switch";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { serverEnvironment } from "../../state/server";
@@ -1216,7 +1218,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const canSignInToMcp = useAtomValue(
     threadEnvironment.mcpSignInStart.permissionAtom(props.environmentId),
   );
-  const [mcpSignInOpen, setMcpSignInOpen] = useState(false);
+  const [signInOpen, setSignInOpen] = useState(false);
   const signInNotice = row.projectedItem.item;
   const mcpSignedIn = useAtomValue(
     signInNotice.type === "system_notice" && signInNotice.mcpSignIn !== undefined
@@ -1227,8 +1229,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         })
       : NOT_SIGNED_IN,
   );
+  const codexCliInstanceId =
+    signInNotice.type === "system_notice" ? signInNotice.codexCliSignIn?.instanceId : undefined;
+  const canManageProviders = useAtomValue(
+    serverEnvironment.startProviderAuth.permissionAtom(props.environmentId),
+  );
   const noticeSettings = useAtomValue(
-    signInNotice.type === "system_notice" && signInNotice.mcpSignIn !== undefined
+    signInNotice.type === "system_notice" &&
+      (signInNotice.mcpSignIn !== undefined || codexCliInstanceId !== undefined)
       ? serverEnvironment.settingsValueAtom(props.environmentId)
       : NO_SETTINGS,
   );
@@ -1364,10 +1372,16 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           server: notice.mcpSignIn.server,
         }
       : null;
+  const codexCliStep =
+    codexCliInstanceId === undefined || !canManageProviders
+      ? null
+      : codexCliSwitchStep(codexCliInstanceId, noticeSettings, null, messages);
+  const showsSignIn = mcpSignInTarget !== null || codexCliStep !== null;
+  const signedIn = codexCliStep === null ? mcpSignedIn : codexCliStep.type === "done";
   // Signed in or turned off, the notice is an ordinary row again.
-  const opensMcpSignIn = mcpSignInTarget !== null && !mcpSignedIn && !mcpTurnedOff;
+  const opensSignIn = showsSignIn && !signedIn && !mcpTurnedOff;
   // A sign-in notice opens its sheet instead; a nested button would be out of VoiceOver's reach.
-  const canExpand = row.canExpand && notifiedSubagentThreadId === undefined && !opensMcpSignIn;
+  const canExpand = row.canExpand && notifiedSubagentThreadId === undefined && !opensSignIn;
   const fetchedItem = fetchedDetail.data?.item ?? null;
   const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
   const reasoningText = reasoning
@@ -1504,23 +1518,23 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         accessibilityRole={
           notifiedSubagentThreadId !== undefined
             ? "link"
-            : canExpand || opensMcpSignIn
+            : canExpand || opensSignIn
               ? "button"
               : undefined
         }
         accessibilityLabel={
           failed
             ? gt`${{ preview: accessiblePreview }}, tool call failed`
-            : mcpSignInTarget !== null && mcpSignedIn
+            : showsSignIn && signedIn
               ? gt`${{ preview: accessiblePreview }}, signed in`
-              : mcpSignInTarget !== null && mcpTurnedOff
+              : showsSignIn && mcpTurnedOff
                 ? gt`${{ preview: accessiblePreview }}, turned off`
                 : accessiblePreview
         }
         accessibilityHint={
           notifiedSubagentThreadId !== undefined
             ? gt`Opens this agent's thread. Long press to copy.`
-            : opensMcpSignIn
+            : opensSignIn
               ? gt`Opens the sign-in. Long press to copy.`
               : canExpand
                 ? expanded
@@ -1537,9 +1551,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             });
             return;
           }
-          if (opensMcpSignIn) {
+          if (opensSignIn) {
             void Haptics.selectionAsync();
-            setMcpSignInOpen(true);
+            setSignInOpen(true);
             return;
           }
           if (canExpand) {
@@ -1638,18 +1652,18 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             <Text className="pr-1 font-t3-medium text-3xs text-adaptive-emerald-600-400">
               <T>Copied</T>
             </Text>
-          ) : mcpSignInTarget !== null ? (
+          ) : showsSignIn ? (
             <Text
               className={cn(
                 "pr-1 font-t3-medium text-sm",
-                mcpSignedIn
+                signedIn
                   ? "text-adaptive-emerald-600-400"
                   : mcpTurnedOff
                     ? "text-foreground-muted"
                     : "text-primary-text",
               )}
             >
-              {mcpSignedIn ? <T>Signed in</T> : mcpTurnedOff ? <T>Turned off</T> : <T>Sign in</T>}
+              {signedIn ? <T>Signed in</T> : mcpTurnedOff ? <T>Turned off</T> : <T>Sign in</T>}
             </Text>
           ) : null}
           {failed && toolIcon !== undefined ? (
@@ -1678,11 +1692,19 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           </View>
         </View>
       </WorkLogPressable>
-      {mcpSignInOpen && mcpSignInTarget !== null ? (
+      {signInOpen && mcpSignInTarget !== null ? (
         <McpSignInSheet
           environmentId={props.environmentId}
           target={mcpSignInTarget}
-          onClose={() => setMcpSignInOpen(false)}
+          onClose={() => setSignInOpen(false)}
+        />
+      ) : null}
+      {signInOpen && codexCliInstanceId !== undefined ? (
+        <CodexCliSignInSheet
+          environmentId={props.environmentId}
+          threadId={notice.threadId}
+          instanceId={codexCliInstanceId}
+          onClose={() => setSignInOpen(false)}
         />
       ) : null}
 

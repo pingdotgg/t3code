@@ -1,7 +1,10 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
 import * as NodeFSP from "node:fs/promises";
 
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  type ProviderInstanceEnvironment,
+} from "@t3tools/contracts/providerInstance";
 import type { CodexSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -10,6 +13,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as PlatformError from "effect/PlatformError";
 
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -112,6 +119,30 @@ export function withCodexSqliteHome(
   if (layout.mode !== "authOverlay" || environment.CODEX_SQLITE_HOME?.trim()) return environment;
   return { ...environment, CODEX_SQLITE_HOME: layout.sharedHomePath };
 }
+
+export const resolveCodexCliLaunch = Effect.fn("resolveCodexCliLaunch")(function* (
+  config: CodexSettings,
+  environment: ProviderInstanceEnvironment | undefined,
+) {
+  const path = yield* Path.Path;
+  const instanceEnv = yield* withVendorCliInstallPath(
+    yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
+  );
+  const environmentHome = instanceEnv.CODEX_HOME;
+  const homeConfig =
+    !config.homePath.trim() && environmentHome?.trim()
+      ? { ...config, homePath: environmentHome }
+      : config;
+  const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
+  return {
+    homeConfig,
+    homeLayout,
+    binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
+    homePath: homeLayout.effectiveHomePath ?? "",
+    launchArgs: codexHomeLaunchArgs(path, homeLayout, config.launchArgs),
+    environment: withCodexSqliteHome(homeLayout, instanceEnv),
+  };
+});
 
 const CodexShadowHomeContext = {
   sharedHomePath: Schema.String,

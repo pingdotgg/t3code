@@ -43,11 +43,11 @@ const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
   const controller = yield* makeCodexCliAuth({
     instanceId,
     credentialKey: "codex:test",
-    launch: {
+    launch: Effect.succeed({
       binaryPath: options.missingBinary ? path.join(dir, "missing-codex") : binaryPath,
       homePath: dir,
       environment: { T3_CODEX_LOGIN_LOG: log, T3_CODEX_LOGIN_SCENARIO: scenario },
-    },
+    }),
     onChanged: Effect.sync(() => {
       changed += 1;
     }),
