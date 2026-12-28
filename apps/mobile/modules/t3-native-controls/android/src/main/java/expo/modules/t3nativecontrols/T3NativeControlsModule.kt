@@ -158,7 +158,7 @@ class T3NativeControlsModule : Module() {
     window.navigationBarColor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       Color.TRANSPARENT
     } else {
-      backgroundColor ?: Color.BLACK
+      Color.BLACK
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       window.isNavigationBarContrastEnforced = false
