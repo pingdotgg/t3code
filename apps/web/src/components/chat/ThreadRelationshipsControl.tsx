@@ -133,6 +133,7 @@ import {
 
 const THREAD_LINEAGE_INITIAL_COUNT = 6;
 const THREAD_LINEAGE_PAGE_COUNT = 12;
+const THREAD_LINEAGE_MIN_FINISHED_COUNT = 3;
 
 function resolveThreadLineageWindow<Row>(
   rows: ReadonlyArray<Row>,
@@ -189,17 +190,60 @@ type RemoteSubagent = OrchestrationV2Subagent & {
 /** A task delegated to a linked environment has no thread here, so it gets its own row kind. */
 type LineageRow = ThreadRelationshipWalkRow | { readonly remote: RemoteSubagent };
 
+type LineageGroupKey = "agents" | "finishedAgents" | "sideChats";
+
 const lineageRowStatus = (row: LineageRow) =>
   "remote" in row ? row.remote.status : row.edge.status;
 
 const isFinishedAgentStatus = (status: string | null | undefined) =>
   ["completed", "failed", "error", "cancelled", "interrupted", "idle"].includes(status ?? "");
 
+/** The dotted line under the agents at work. It counts the finished ones below it and folds them. */
+function FinishedAgentsDivider(props: {
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly onExpandedChange: (expanded: boolean) => void;
+}) {
+  return (
+    <li className="flex h-6 items-center">
+      <ThreadDetailsControl
+        part="divider"
+        tone="muted"
+        aria-expanded={props.expanded}
+        onClick={() => props.onExpandedChange(!props.expanded)}
+      >
+        <span className="shrink-0 tabular-nums">
+          <T>
+            <Var>{props.count}</Var> finished
+          </T>
+        </span>
+        <span aria-hidden className="min-w-2 flex-1 border-t border-dotted border-foreground/25" />
+        <ChevronDownIcon
+          aria-hidden
+          className={cn(
+            THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+            "transition-transform motion-reduce:transition-none",
+            !props.expanded && "-rotate-90",
+          )}
+        />
+      </ThreadDetailsControl>
+    </li>
+  );
+}
+
 /** One line that names what it holds and how many, and opens it. Agents and side chats share it. */
 function ThreadLineageGroup<Row extends LineageRow>(props: {
   readonly icon: LucideIcon;
   readonly label: string;
   readonly rows: ReadonlyArray<Row>;
+  /** Set while some rows are at work: the rest go under a line of their own, which folds them. */
+  readonly finished?:
+    | {
+        readonly rows: ReadonlyArray<Row>;
+        readonly expanded: boolean;
+        readonly onExpandedChange: (expanded: boolean) => void;
+      }
+    | undefined;
   /** How many the label says are running, which is not said twice. */
   readonly running: number;
   readonly expanded: boolean;
@@ -207,10 +251,17 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
   readonly menu: ReactNode;
   readonly children: (rows: ReadonlyArray<Row>) => ReactNode;
 }) {
-  const { icon: Icon, expanded } = props;
+  const { icon: Icon, expanded, finished } = props;
   const [visibleCount, setVisibleCount] = useState(THREAD_LINEAGE_INITIAL_COUNT);
-  const { visibleRows, hiddenCount } = resolveThreadLineageWindow(props.rows, visibleCount);
-  const failedCount = props.rows.filter((row) => {
+  // Agents at work are always all listed, so only the finished ones come in pages.
+  const { visibleRows, hiddenCount } = finished
+    ? resolveThreadLineageWindow(
+        finished.rows,
+        Math.max(visibleCount - props.rows.length, THREAD_LINEAGE_MIN_FINISHED_COUNT),
+      )
+    : resolveThreadLineageWindow(props.rows, visibleCount);
+  const allRows = finished ? [...props.rows, ...finished.rows] : props.rows;
+  const failedCount = allRows.filter((row) => {
     const status = lineageRowStatus(row);
     return status === "failed" || status === "error";
   }).length;
@@ -239,7 +290,7 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
               props.menu && LINEAGE_COUNT_UNDER_MENU_CLASS,
             )}
           >
-            {props.running === props.rows.length ? null : props.rows.length}
+            {props.running === allRows.length || (finished && expanded) ? null : allRows.length}
           </span>
           <ChevronDownIcon
             aria-hidden
@@ -254,10 +305,22 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
       </div>
       {expanded ? (
         <ThreadLineageRowList
-          hiddenCount={hiddenCount}
+          hiddenCount={finished && !finished.expanded ? 0 : hiddenCount}
           onShowMore={() => setVisibleCount((count) => count + THREAD_LINEAGE_PAGE_COUNT)}
         >
-          {props.children(visibleRows)}
+          {finished ? (
+            <>
+              {props.children(props.rows)}
+              <FinishedAgentsDivider
+                count={finished.rows.length}
+                expanded={finished.expanded}
+                onExpandedChange={finished.onExpandedChange}
+              />
+              {finished.expanded ? props.children(visibleRows) : null}
+            </>
+          ) : (
+            props.children(visibleRows)
+          )}
         </ThreadLineageRowList>
       ) : null}
     </div>
@@ -805,17 +868,22 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   );
   const runningSideChats = sideChats.filter(({ edge }) => edge.status === "running").length;
   // A group opens by itself while something in it is at work, until its line is pressed.
-  const isExpanded = (group: "agents" | "sideChats", atWork: boolean) =>
+  const isExpanded = (group: LineageGroupKey, atWork: boolean) =>
     toggledGroups.get(`${threadScopeKey}:${group}`) ?? atWork;
-  const toggleGroup = (group: "agents" | "sideChats", expanded: boolean) =>
+  const toggleGroup = (group: LineageGroupKey, expanded: boolean) =>
     setToggledGroups((groups) => new Map(groups).set(`${threadScopeKey}:${group}`, expanded));
   const activeAgents: ReadonlyArray<LineageRow> = [...active, ...remoteActive];
-  const agents = [...activeAgents, ...previous, ...remotePrevious];
+  const finishedAgents: ReadonlyArray<LineageRow> = [...previous, ...remotePrevious];
+  const agents = [...activeAgents, ...finishedAgents];
+  const splitsAgents = activeAgents.length > 0 && finishedAgents.length > 0;
+  const finishedAgentsExpanded = !splitsAgents || isExpanded("finishedAgents", true);
   const agentsExpanded = isExpanded("agents", activeAgents.length > 0);
   // Idle children are omitted from the shell. Load the family once an omitted child row is visible
   // (typically when Previous agents is expanded).
   const family = useEnvironmentQuery(
-    props.showLineage && agentsExpanded && hasOmittedAppOwnedChild([...active, ...previous])
+    props.showLineage &&
+      agentsExpanded &&
+      hasOmittedAppOwnedChild(finishedAgentsExpanded ? [...active, ...previous] : active)
       ? orchestrationEnvironment.threadFamily({
           environmentId: props.environmentId,
           input: { threadId: props.threadId },
@@ -1331,7 +1399,16 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
                     ? gt`Subagents`
                     : gt`Previous agents`
               }
-              rows={agents}
+              rows={splitsAgents ? activeAgents : agents}
+              finished={
+                splitsAgents
+                  ? {
+                      rows: finishedAgents,
+                      expanded: finishedAgentsExpanded,
+                      onExpandedChange: (expanded) => toggleGroup("finishedAgents", expanded),
+                    }
+                  : undefined
+              }
               running={runningCount}
               expanded={agentsExpanded}
               onExpandedChange={(expanded) => toggleGroup("agents", expanded)}

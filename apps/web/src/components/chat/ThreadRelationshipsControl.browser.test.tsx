@@ -441,3 +441,65 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
   const placeholderTooltip = await waitForTooltip("Placeholder child");
   expect(placeholderTooltip).not.toContain("Child task ended with status completed");
 });
+
+it("folds the finished agents apart from the ones at work", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const agent = (title: string, status: string) => ({
+    id: NodeId.make(title),
+    threadId: projection.thread.id,
+    runId: null,
+    parentNodeId: NodeId.make("parent"),
+    origin: "app_owned",
+    createdBy: "agent",
+    driver: "codex",
+    providerInstanceId: projection.thread.providerInstanceId,
+    providerThreadId: null,
+    childThreadId: ThreadId.make(title),
+    nativeTaskRef: null,
+    prompt: title,
+    title,
+    model: null,
+    status,
+    result: null,
+    startedAt: projection.thread.updatedAt,
+    completedAt: status === "running" ? null : projection.thread.updatedAt,
+    updatedAt: projection.thread.updatedAt,
+  });
+  state.projection = {
+    ...projection,
+    subagents: [
+      agent("Review", "running"),
+      agent("Drop", "running"),
+      ...["Website", "Files", "Video", "Limits"].map((title) => agent(title, "completed")),
+    ],
+  };
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats
+    />,
+  );
+  const header = screen.getByRole("button", { name: /Subagents, 2 running/ });
+  const divider = screen.getByRole("button", { name: "4 finished" });
+  const running = screen.getByRole("button", { name: /^Review/ });
+  const finished = screen.getByRole("button", { name: /^Website/ });
+  await expect.element(finished).toBeVisible();
+
+  await divider.click();
+  await expect.element(finished).not.toBeInTheDocument();
+  await expect.element(running).toBeVisible();
+
+  await header.click();
+  await expect.element(running).not.toBeInTheDocument();
+  await expect.element(divider).not.toBeInTheDocument();
+
+  // The header brings back what was open before it closed.
+  await header.click();
+  await expect.element(running).toBeVisible();
+  await expect.element(divider).toHaveAttribute("aria-expanded", "false");
+  await divider.click();
+  await expect.element(finished).toBeVisible();
+});

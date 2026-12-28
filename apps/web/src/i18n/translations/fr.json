@@ -5338,6 +5338,7 @@
   "025c75fcb9076e04": ["Sous-agents, ", ["runningCount"], " en cours"],
   "e9cc11706d0f04d4": "Plus d’actions sur le fil",
   "f3867dc4375508d8": "Discussions annexes",
+  "3d310d3cd4e3036c": ["Terminés : ", { "i": 1, "v": "v" }],
   "89dbdb4e59a009c0": ["Échec de ", { "i": 1, "v": "v" }],
   "df5fdc7a4d8c2be3": ["sur ", { "i": 1, "v": "v" }],
   "3237699bd13dd4bb": "Arrêter le sous-agent",

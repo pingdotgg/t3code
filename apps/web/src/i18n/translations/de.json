@@ -5487,6 +5487,7 @@
   "025c75fcb9076e04": ["Subagents, ", ["runningCount"], " running"],
   "e9cc11706d0f04d4": "Weitere Thread-Aktionen",
   "f3867dc4375508d8": "Nebenchats",
+  "3d310d3cd4e3036c": [{ "i": 1, "v": "v" }, " abgeschlossen"],
   "89dbdb4e59a009c0": [{ "i": 1, "v": "v" }, " fehlgeschlagen"],
   "df5fdc7a4d8c2be3": ["auf ", { "i": 1, "v": "v" }],
   "3237699bd13dd4bb": "Subagent stoppen",
