@@ -228,15 +228,28 @@ function requireSessionClerkToken(
   return readSessionClerkToken(session);
 }
 
+/** Removes the link the user saw, never one the machine made since then. */
 export const deregisterManagedRelayEnvironment = Effect.fn(
   "clientRuntime.managedRelaySession.deregisterEnvironment",
 )(function* (
   registry: AtomRegistry.AtomRegistry,
-  input: { readonly accountId: string; readonly environmentId: EnvironmentId },
+  input: {
+    readonly accountId: string;
+    readonly environmentId: EnvironmentId;
+    readonly linkedAt: string;
+  },
 ) {
-  const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "deregister");
+  const { accountId, ...link } = input;
+  const clerkToken = yield* requireSessionClerkToken(registry, accountId, "deregister");
   const relay = yield* ManagedRelay.ManagedRelayClient;
-  yield* relay.unlinkEnvironment({ clerkToken, environmentId: input.environmentId });
+  const { ok } = yield* relay.unlinkEnvironment({ clerkToken, ...link });
+  if (!ok) {
+    return yield* new ManagedRelaySessionError(
+      translatableMessage(
+        msg("It was already removed or linked again. Check the updated list and try again."),
+      ),
+    );
+  }
 });
 
 /** False when the machine would become unreachable: its T3 Code accepts devices only through a tunnel. */

@@ -50,6 +50,7 @@ import { diagnoseEndpointFailure } from "./endpointFailure.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as RelayConfiguration from "../Config.ts";
+import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import { isManagedEndpointHostname } from "../deploymentConfig.ts";
 
@@ -137,6 +138,16 @@ export type EnvironmentConnectorError =
 
 // Clients give the relay 10 seconds. It answers before that, so they can try the machine directly.
 const ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS = 8_000;
+
+// Connect spends a proof only after the machine answers, so simultaneous uses of one proof can each
+// make the machine mint a credential, though only one is ever returned. This limit keeps that rare.
+// It is approximate and lets requests through when unavailable. Clients sign a new proof every time.
+export const CONNECT_PROOF_RATE_LIMIT = { limit: 1, periodSeconds: 60 } as const;
+
+export class ConnectProofRateLimiter extends Context.Service<
+  ConnectProofRateLimiter,
+  { readonly allow: (proofKey: string) => Effect.Effect<boolean> }
+>()("t3code-relay/environments/EnvironmentConnector/ConnectProofRateLimiter") {}
 const ENVIRONMENT_HEALTH_CLOCK_SKEW_MILLIS = 60 * 1_000;
 
 interface EnvironmentConnectInput {
@@ -149,9 +160,21 @@ interface EnvironmentConnectInput {
 export class EnvironmentConnector extends Context.Service<
   EnvironmentConnector,
   {
-    readonly connect: (
-      input: EnvironmentConnectInput,
-    ) => Effect.Effect<RelayEnvironmentConnectResponse, EnvironmentConnectorError>;
+    /**
+     * Refuses a `clientProof` that was spent before, and spends it only once the machine answers.
+     * Most failed connects are to a machine that is off, and a replay of one gains nothing.
+     */
+    readonly connect: (input: {
+      readonly userId: string;
+      readonly environmentId: string;
+      readonly clientProof: DpopProofs.VerifiedDpopProof;
+      readonly deviceId?: string;
+    }) => Effect.Effect<
+      RelayEnvironmentConnectResponse,
+      | EnvironmentConnectorError
+      | DpopProofs.DpopProofRejected
+      | DpopProofs.DpopProofReplayPersistenceError
+    >;
     /** Signs the request `connect` would send through the tunnel, for the client to deliver itself. */
     readonly grant: (
       input: EnvironmentConnectInput,
@@ -389,6 +412,7 @@ export function validateManagedEndpoint(input: {
 
 const make = Effect.gen(function* () {
   const links = yield* EnvironmentLinks.EnvironmentLinks;
+  const dpopProofs = yield* DpopProofs.DpopProofReplay;
   const settings = yield* RelayConfiguration.RelayConfiguration;
   const httpClient = yield* HttpClient.HttpClient;
   const random = yield* SecureRandom.SecureRandom;
@@ -683,16 +707,22 @@ const make = Effect.gen(function* () {
         "relay.connect.has_device_id": input.deviceId !== undefined,
         ...(input.deviceId ? { "relay.mobile.device_id": input.deviceId } : {}),
       });
-      yield* requireThumbprint(input);
-      const linked = yield* links.getWithAllocationForUser(input);
+      const { clientProof, ...rest } = input;
+      const clientProofKeyThumbprint = clientProof.thumbprint;
+      const request = { ...rest, clientProofKeyThumbprint };
+      yield* requireThumbprint(request);
+      const linked = yield* links.getWithAllocationForUser({ ...rest, unspentProof: clientProof });
       if (!linked) return yield* linkNotFound(input.environmentId);
+      if (linked.proofSpent) {
+        return yield* new DpopProofs.DpopProofRejected({ code: "replayed" });
+      }
       const { link, allocation } = linked;
       const endpoint = yield* resolveManagedEndpoint({
         operation: "connect",
         link,
         allocation,
       });
-      const { proof, nonce } = yield* signMintRequest(input);
+      const { proof, nonce } = yield* signMintRequest(request);
       const environmentClient = yield* makeEnvironmentClient(endpoint.httpBaseUrl);
       const decoded = yield* environmentClient.connect
         .t3MintCredential({ payload: { proof } })
@@ -730,7 +760,7 @@ const make = Effect.gen(function* () {
         response: decoded,
         environmentId: input.environmentId,
         requestNonce: nonce,
-        clientProofKeyThumbprint: input.clientProofKeyThumbprint,
+        clientProofKeyThumbprint,
         environmentPublicKeys: [link.environmentPublicKey],
         relayIssuer,
       }).pipe(Effect.provideService(Signature.Signature, signature));
@@ -740,6 +770,10 @@ const make = Effect.gen(function* () {
           operation: "connect",
         });
       }
+      yield* dpopProofs.spend(clientProof).pipe(
+        // The machine minted a credential that nobody receives, whether this failed or was cut off.
+        Effect.onError(() => Effect.annotateCurrentSpan({ "relay.connect.unspent_mint": true })),
+      );
       return {
         environmentId: link.environmentId,
         endpoint,

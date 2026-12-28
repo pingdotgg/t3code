@@ -402,7 +402,11 @@ function PublishStep({
           />
         ) : null}
       </div>
-      {operationError ? <p className="text-xs text-destructive">{operationError}</p> : null}
+      {operationError ? (
+        <p role="alert" className="text-xs text-destructive">
+          {operationError}
+        </p>
+      ) : null}
       {tunnelLimit !== null ? (
         <OnboardingTunnelLimitAlert onOpenAccountPage={onOpenAccountPage} />
       ) : null}

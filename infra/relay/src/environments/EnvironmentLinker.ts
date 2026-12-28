@@ -26,6 +26,9 @@ import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 import * as RelayConfiguration from "../Config.ts";
 
+// Matches `verifyRelayJwt`, which accepts a challenge for this long past its expiry.
+const LINK_CHALLENGE_CLOCK_TOLERANCE_SECONDS = 60;
+
 export class EnvironmentLinkProofExpired extends Schema.TaggedError<EnvironmentLinkProofExpired>()(
   "EnvironmentLinkProofExpired",
   {
@@ -300,7 +303,10 @@ const make = Effect.gen(function* () {
         thumbprint: "relay-environment-link-challenge",
         jti: challenge.jti,
         iat: challenge.iat,
-        expiresAt: expiresAt.value,
+        // Its own expiry, not the proof's: a host with a slow clock signs proofs that end sooner.
+        expiresAt: DateTime.makeUnsafe(
+          (challenge.exp + LINK_CHALLENGE_CLOCK_TOLERANCE_SECONDS + 1) * 1_000,
+        ),
       });
       if (!consumedChallenge) {
         return yield* new EnvironmentLinkProofInvalid({
@@ -318,12 +324,12 @@ const make = Effect.gen(function* () {
           stage: "validate_origin",
         });
       }
+      const key = { userId: input.userId, environmentId: verified.environmentId };
+      // Read before the link, so no teardown below can reach the tunnel of a link made since.
+      const allocated = yield* managedEndpointProvider.prepareDeprovision(key);
       // The account bearer alone must not move an active link, its tunnel and its trusted key to
       // another key. Unlinking first releases the tunnel.
-      const existing = yield* links.getForUser({
-        userId: input.userId,
-        environmentId: verified.environmentId,
-      });
+      const existing = yield* links.getForUser(key);
       if (existing !== null && existing.environmentPublicKey !== verified.environmentPublicKey) {
         return yield* new EnvironmentLinkProofInvalid({
           userId: input.userId,
@@ -332,6 +338,13 @@ const make = Effect.gen(function* () {
           stage: "validate_existing_link",
         });
       }
+      const renewOnly = input.request.renewOnly === true;
+      const linkRemoved = new EnvironmentLinkProofInvalid({
+        ...key,
+        reason: "link_removed",
+        stage: "validate_existing_link",
+      });
+      if (existing === null && renewOnly) return yield* linkRemoved;
       // An unlink whose teardown failed leaves its tunnel behind, and provisioning would reuse it by
       // name. Finish the teardown before any new link, publish-only too: once that link is active
       // it could turn tunnels on and inherit the old one. Forced, because a host whose link was
@@ -339,16 +352,11 @@ const make = Effect.gen(function* () {
       if (existing === null) {
         // Two links racing here can pass together, which an abuse guard can afford.
         if ((yield* links.countForUser({ userId: input.userId })) >= ENVIRONMENT_LINK_LIMIT) {
-          return yield* new EnvironmentLinkCountExceeded({
-            userId: input.userId,
-            environmentId: verified.environmentId,
-          });
+          return yield* new EnvironmentLinkCountExceeded(key);
         }
-        const key = { userId: input.userId, environmentId: verified.environmentId };
-        const leftover = yield* managedEndpointProvider.prepareDeprovision(key);
         const removed = yield* managedEndpointProvider.deprovision({
           ...key,
-          target: leftover,
+          target: allocated,
           forceDisconnect: true,
         });
         if (!removed) {
@@ -361,20 +369,15 @@ const make = Effect.gen(function* () {
       }
       // An active link going publish-only releases its own tunnel/DNS; best-effort deprovision is idempotent.
       if (existing !== null && !input.request.managedTunnelsEnabled) {
-        yield* managedEndpointProvider
-          .deprovision({
-            userId: input.userId,
-            environmentId: verified.environmentId,
-          })
-          .pipe(
-            Effect.tapError((error) =>
-              Effect.logWarning("managed endpoint deprovision on publish-only link failed", {
-                environmentId: verified.environmentId,
-                errorTag: error._tag,
-              }),
-            ),
-            Effect.ignore,
-          );
+        yield* managedEndpointProvider.deprovision({ ...key, target: allocated }).pipe(
+          Effect.tapError((error) =>
+            Effect.logWarning("managed endpoint deprovision on publish-only link failed", {
+              environmentId: verified.environmentId,
+              errorTag: error._tag,
+            }),
+          ),
+          Effect.ignore,
+        );
       }
       const directAccess =
         input.request.directAccessEnabled === true && verified.scopes.includes("direct_access");
@@ -418,13 +421,16 @@ const make = Effect.gen(function* () {
               proof: verified,
               endpoint,
               directAccess,
+              renews: renewOnly ? existing?.linkedAt : undefined,
             })
             .pipe(
-              Effect.andThen(
-                credentials.create({
-                  environmentId: verified.environmentId,
-                  environmentPublicKey: verified.environmentPublicKey,
-                }),
+              Effect.flatMap((saved) =>
+                saved
+                  ? credentials.create({
+                      environmentId: verified.environmentId,
+                      environmentPublicKey: verified.environmentPublicKey,
+                    })
+                  : Effect.succeed(null),
               ),
             ),
         )
@@ -439,6 +445,23 @@ const make = Effect.gen(function* () {
               : cause,
           ),
         );
+      if (environmentCredential === null) {
+        // Removed meanwhile. The tunnel made here goes too, unless a newer link uses it.
+        const unused =
+          provisioned === null ? null : yield* managedEndpointProvider.prepareDeprovision(key);
+        if (
+          unused !== null &&
+          unused.tunnelId === provisioned?.runtime.tunnelId &&
+          (yield* links.getForUser(key))?.endpoint.providerKind !== "cloudflare_tunnel"
+        ) {
+          yield* managedEndpointProvider.deprovision({
+            ...key,
+            target: unused,
+            forceDisconnect: true,
+          });
+        }
+        return yield* linkRemoved;
+      }
       return {
         environmentId: verified.environmentId,
         endpoint,

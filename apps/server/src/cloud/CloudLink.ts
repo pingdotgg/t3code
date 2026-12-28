@@ -76,12 +76,12 @@ import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import { makeRelayEnvironmentClient } from "../relay/relayEnvironmentClient.ts";
 import { loopbackUrlHostForAddress } from "../startupAccess.ts";
 import {
+  CLOUD_CLI_LINK_REQUESTED_SECRET,
   type CliDesiredLinkMode,
   dropRevokedCloudLink,
   readCliDesiredCloudLink,
   readCliDesiredLinkMode,
   setCliDesiredCloudLink,
-  CLOUD_CLI_LINK_REQUESTED_SECRET,
 } from "./CliState.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import * as CloudMintKeys from "./CloudMintKeys.ts";
@@ -928,6 +928,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
             RELAY_ISSUER_SECRET,
             stringToBytes(payload.relayIssuer ?? payload.relayUrl),
           );
+          // Before the credential, so an interrupted install can be renewed but not linked anew.
+          yield* secrets.remove(CLOUD_CLI_LINK_REQUESTED_SECRET);
           yield* secrets.set(
             RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
             stringToBytes(payload.environmentCredential),
@@ -951,7 +953,6 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           )
         : secrets.remove(CLOUD_DIRECT_ACCESS);
       // This link replaces what an earlier link command asked for, or startup would restore it.
-      yield* secrets.remove(CLOUD_CLI_LINK_REQUESTED_SECRET);
       if (yield* readCliDesiredCloudLink.pipe(withSecrets)) {
         const access = payload.endpointRuntime === null ? "direct" : "managed";
         yield* setCliDesiredCloudLink(true, directAccess ? access : "publish_only").pipe(
@@ -1064,6 +1065,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       const mode = yield* readCliDesiredLinkMode.pipe(withSecrets);
       const managedTunnelsEnabled = mode === "managed";
       const relayUrl = yield* requireRelayUrl;
+      const linkRequested = Option.isSome(yield* secrets.get(CLOUD_CLI_LINK_REQUESTED_SECRET));
+      const wasLinked = Option.isSome(yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET));
       const challenge = yield* relayClientRequest({
         url: `${relayUrl}/v1/client/environment-link-challenges`,
         token: token.accessToken,
@@ -1084,13 +1087,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           liveActivitiesEnabled: true,
           managedTunnelsEnabled,
           directAccessEnabled: challenge.directAccess === true && mode !== "publish_only",
+          ...(wasLinked && !linkRequested ? { renewOnly: true } : {}),
         },
         schema: RelayEnvironmentLinkResponse,
         timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
       });
       // A machine that joins without a tunnel waits for the user to give it one. One that had a
       // tunnel and came back to a full account asks again on its next start.
-      const linkRequested = Option.isSome(yield* secrets.get(CLOUD_CLI_LINK_REQUESTED_SECRET));
       const joinedWithout = link.tunnelLimitReached !== undefined && linkRequested;
       const linkedMode = joinedWithout ? "direct" : mode;
       yield* installLink(relayUrl, link, {
@@ -1155,14 +1158,27 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const reconcileDesiredLinkIfStillDesired = Effect.fn(
     "environment.cloud.reconcileDesiredLinkIfStillDesired",
   )(function* (localOrigin: string) {
-    return yield* endpointRuntime.withLinkStateLock(
-      Effect.gen(function* () {
-        if (!(yield* readCliDesiredCloudLink.pipe(withSecrets))) {
-          return null;
-        }
-        return yield* reconcileDesiredCloudLinkWith(localOrigin);
-      }),
-    );
+    const linked = yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+    return yield* endpointRuntime
+      .withLinkStateLock(
+        Effect.gen(function* () {
+          if (!(yield* readCliDesiredCloudLink.pipe(withSecrets))) {
+            return null;
+          }
+          return yield* reconcileDesiredCloudLinkWith(localOrigin);
+        }),
+      )
+      .pipe(
+        Effect.tapError(
+          Effect.fnUntraced(function* (error) {
+            if (error._tag !== "RelayRequestError" || error.rejection !== "link_removed") return;
+            // Any other link finds out from its own credential, which holds even when the CLI is
+            // signed in to another account.
+            if ((yield* readCliDesiredLinkMode.pipe(withSecrets)) !== "publish_only") return;
+            if (Option.isSome(linked)) yield* markLinkRevoked(bytesToString(linked.value), error);
+          }),
+        ),
+      );
   });
 
   const makeManagedTunnelRecoveryProof = Effect.fn(

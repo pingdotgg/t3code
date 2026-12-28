@@ -1,3 +1,4 @@
+import { providerUpdateCheckFailed } from "@t3tools/client-runtime/provider-update";
 import { useAtomValue } from "@effect/atom-react";
 import {
   canRemoveRoute,
@@ -286,6 +287,8 @@ export function ServerUpdateSection(props: {
   const updatesDenial = managedUpdatesDenial(managedPolicy, m);
   const running = state.status === "running";
   const release = check !== null && check.fromVersion === version ? check : null;
+  // A check on an outdated server asks the host itself, so its version is current.
+  const versionIsCurrent = props.connected || (props.outdated && release !== null);
   const canUpdate = props.outdated
     ? true
     : props.connected &&
@@ -360,7 +363,13 @@ export function ServerUpdateSection(props: {
   return (
     <GroupedSection title="T3 Code">
       <TextBlock
-        title={version === null ? m(msg("Update required")) : m(msg`Version ${{ version }}`)}
+        title={
+          version === null
+            ? m(msg("Update required"))
+            : versionIsCurrent
+              ? m(msg`Version ${{ version }}`)
+              : m(msg`Last known host version ${{ version }}`)
+        }
         lines={[
           managedPolicy === undefined
             ? undefined
@@ -515,7 +524,11 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
             : provider.driver !== "acpRegistry" && isProviderCheckPending(provider)
               ? m(msg("Checking…"))
               : m(msg("Not installed"));
-          const latest = provider.versionAdvisory?.latestVersion;
+          const checkFailed = providerUpdateCheckFailed(
+            provider.versionAdvisory,
+            provider.compatibilityAdvisory,
+          );
+          const latest = checkFailed ? null : provider.versionAdvisory?.latestVersion;
           const update = provider.updateState;
           const providerUpdating = updatingProviders.has(provider.instanceId);
           return (
@@ -529,6 +542,7 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
                   update === undefined || update.status === "idle"
                     ? undefined
                     : (update.message ?? m(PROVIDER_UPDATE_LABELS[update.status])),
+                  checkFailed ? m(msg("Could not check for updates")) : undefined,
                   provider.compatibilityAdvisory?.message,
                   provider.unavailableReason ?? provider.message,
                   provider.versionAdvisory?.status === "behind_latest" &&

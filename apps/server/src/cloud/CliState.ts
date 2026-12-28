@@ -20,7 +20,10 @@ import {
 
 export const CLOUD_CLI_DESIRED_LINK_SECRET = "cloud-cli-desired-link";
 
-/** Set by an explicit link command until the server has linked, so it replaces a removed link too. */
+/**
+ * Set by a link command until the machine is linked. Without it, a start only renews the link it
+ * has, so it cannot undo a removal.
+ */
 export const CLOUD_CLI_LINK_REQUESTED_SECRET = "cloud-cli-link-requested";
 
 /**
