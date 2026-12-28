@@ -10870,8 +10870,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? queriedName
           : undefined;
       // A case-insensitive filesystem also resolves a loose ref under another spelling, which
-      // is a listed branch and not a new one. That branch then answers to the queried name,
-      // which callers compare exactly. A failed check proves nothing, so both rows stay.
+      // is a listed branch and not a new one. That branch then takes the queried row's name and
+      // place, which callers compare exactly. A failed check proves nothing, so both rows stay.
       const caseVariant =
         unlistedQueriedName === undefined
           ? null
@@ -10884,37 +10884,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ))
           ? caseVariant
           : null;
-      const unlistedQueriedBranch: ReadonlyArray<VcsRef> =
-        unlistedQueriedName !== undefined && queriedAlias === null
-          ? [
-              {
-                name: unlistedQueriedName,
-                current: false,
-                isRemote: false,
-                isDefault: unlistedQueriedName === snapshot.defaultBranch,
-                worktreePath: null,
-              },
-            ]
-          : [];
       // A detached checkout still holds the branch it is rebasing or bisecting.
       const operationBranch =
         currentBranch === null && worktreeRoot !== null
           ? yield* readOperationBranch(worktreeRoot)
           : null;
-      const currentLocals: Array<VcsRef> = [];
-      const defaultLocals: Array<VcsRef> = [];
-      const otherLocals: Array<VcsRef> = [];
-      const addLocal = (ref: VcsRef) =>
-        (ref.current ? currentLocals : ref.isDefault ? defaultLocals : otherLocals).push(ref);
-      unlistedCurrentBranch.forEach(addLocal);
-      unlistedQueriedBranch.forEach(addLocal);
-      for (const ref of snapshot.localBranches) {
+      const inThisCheckout = (ref: VcsRef): VcsRef => {
         const current = ref.name === currentBranch;
-        addLocal({
+        return {
           ...ref,
-          ...(ref === queriedAlias && unlistedQueriedName !== undefined
-            ? { name: unlistedQueriedName }
-            : {}),
           worktreePath:
             worktreeRoot === null
               ? ref.worktreePath
@@ -10924,7 +10902,31 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   ? null
                   : ref.worktreePath,
           current,
-        });
+        };
+      };
+      const unlistedQueriedBranch: ReadonlyArray<VcsRef> =
+        unlistedQueriedName === undefined
+          ? []
+          : [
+              queriedAlias === null
+                ? {
+                    name: unlistedQueriedName,
+                    current: false,
+                    isRemote: false,
+                    isDefault: unlistedQueriedName === snapshot.defaultBranch,
+                    worktreePath: null,
+                  }
+                : { ...inThisCheckout(queriedAlias), name: unlistedQueriedName },
+            ];
+      const currentLocals: Array<VcsRef> = [];
+      const defaultLocals: Array<VcsRef> = [];
+      const otherLocals: Array<VcsRef> = [];
+      const addLocal = (ref: VcsRef) =>
+        (ref.current ? currentLocals : ref.isDefault ? defaultLocals : otherLocals).push(ref);
+      unlistedCurrentBranch.forEach(addLocal);
+      unlistedQueriedBranch.forEach(addLocal);
+      for (const ref of snapshot.localBranches) {
+        if (ref !== queriedAlias) addLocal(inThisCheckout(ref));
       }
       const remoteView: RemoteRefsView = input.includeMatchingRemoteRefs
         ? "all"

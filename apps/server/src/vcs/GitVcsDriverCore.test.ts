@@ -2285,6 +2285,59 @@ it.effect("lists a branch once when the query is another spelling the filesystem
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
+it.effect("lists another spelling first, ahead of newer matches on later pages", () =>
+  Effect.gen(function* () {
+    const cwd = yield* makeTmpDir();
+    yield* initRepoWithCommit(cwd);
+    yield* git(cwd, ["branch", "Release"]);
+    yield* git(cwd, ["commit", "--allow-empty", "-m", "newer"], {
+      GIT_COMMITTER_DATE: "@4102444800 +0000",
+    });
+    yield* git(cwd, ["branch", "release-1"]);
+    yield* git(cwd, ["branch", "release-2"]);
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        yield* resolveBranchSpelling("release", "listed"),
+      ),
+    );
+    const page = { cwd, query: "release", limit: 2 };
+
+    const first = yield* driver.listRefs({ ...page, refresh: true });
+    const rest = yield* driver.listRefs({ ...page, cursor: first.nextCursor ?? 0 });
+
+    assert.equal(first.refs[0]?.name, "release");
+    assert.deepStrictEqual(
+      rest.refs.map((ref) => ref.name),
+      ["Release"],
+    );
+  }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
+it.effect("hides a remote named like the spelling a local branch is listed under", () =>
+  Effect.gen(function* () {
+    const cwd = yield* makeTmpDir();
+    const worktree = (yield* Path.Path).join(cwd, "release checkout");
+    yield* initRepoWithCommit(cwd);
+    yield* git(cwd, ["remote", "add", "origin", cwd]);
+    yield* git(cwd, ["update-ref", "refs/remotes/origin/release", "HEAD"]);
+    yield* git(cwd, ["worktree", "add", "-b", "origin/Release", worktree]);
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        yield* resolveBranchSpelling("origin/release", "listed"),
+      ),
+    );
+
+    const list = yield* driver.listRefs({ cwd, refresh: true, query: "origin/release" });
+
+    assert.deepStrictEqual(
+      list.refs.map((ref) => [ref.name, ref.isRemote, ref.worktreePath]),
+      [["origin/release", false, worktree]],
+    );
+  }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
 it.effect("keeps a queried branch apart from its case variant when Git cannot list it", () =>
   Effect.gen(function* () {
     const cwd = yield* makeTmpDir();
