@@ -479,7 +479,7 @@ export function evaluatePullRequestWatch(
   ];
 
   // A conflict or rebase a push did not resolve is news for the new head. One from before the watch
-  // is news too: GitHub starts no pull_request workflows until it is resolved.
+  // is news too: GitHub starts no pull_request workflows on a conflict, so no check would wake it.
   const toldConflict = !headMoved && watch.conflicting;
   if (detail.mergeability === "conflicting" && !toldConflict) {
     changes.push({ kind: "conflicting" });
