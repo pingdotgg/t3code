@@ -1700,8 +1700,13 @@ function makeExactPhraseDelimiterIndex(text: string): ExactPhraseDelimiterIndex 
     const start = match.index!;
     const end = start + run.length;
     const after = text[end] ?? "";
-    if (!ALPHANUMERIC.test(after) && !/\s/.test(text[end - 1] ?? "")) {
-      for (let length = 1; length <= Math.min(run.length, PHRASE_FORMATTING_GAP); length++) {
+    if (!ALPHANUMERIC.test(after) && !/\s/.test(text[start - 1] ?? "")) {
+      const firstLength = run[0] === "`" ? run.length : 1;
+      for (
+        let length = firstLength;
+        length <= Math.min(run.length, PHRASE_FORMATTING_GAP);
+        length++
+      ) {
         const marker = run.slice(run.length - length);
         const position = end - length;
         const positions = closers.get(marker) ?? [];

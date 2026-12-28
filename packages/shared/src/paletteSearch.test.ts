@@ -978,6 +978,9 @@ describe("scoreMessageMatch", () => {
       quality: 1.25,
       offset: 0,
     });
+    expect(scoreMessageMatch("run *vp test * later", '"run vp test"')).toBeNull();
+    expect(scoreMessageMatch("run `vp test``", '"run vp test"')).toBeNull();
+    expect(scoreMessageMatch("run ``vp test`", '"run vp test"')).toBeNull();
     expect(scoreMessageMatch("*run **vp*** test", '"run vp test"')).toEqual({
       quality: 1.25,
       offset: 1,
