@@ -3161,6 +3161,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context: ActiveAcpTurn,
           options?: { readonly allowIdle?: boolean; readonly rearmOnClear?: boolean },
         ) => Effect.Effect<void> = () => Effect.void;
+        let requestFollowerReconcile: (
+          sessionId: string,
+          stop: Deferred.Deferred<void>,
+        ) => Effect.Effect<void> = () => Effect.void;
         const unreadToolCalls = makeAcpUnreadToolCalls();
         // session/load replays history before activeSessionId names the loaded session.
         const loadingSessionId = yield* Ref.make<string | null>(null);
@@ -5634,26 +5638,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     !active.interrupted &&
                     active.nativeThreadId === subagent.rootSessionId)
                 ) {
-                  yield* runtimeCallbackPermit.withPermit(
-                    Effect.gen(function* () {
-                      if (
-                        (yield* Deferred.isDone(stop)) ||
-                        (yield* Ref.get(stoppedRunQuarantine))
-                      ) {
-                        return;
-                      }
-                      const current = yield* Ref.get(activeTurn);
-                      if (
-                        current === null ||
-                        current.finalized ||
-                        current.interrupted ||
-                        current.nativeThreadId !== subagent.rootSessionId
-                      ) {
-                        return;
-                      }
-                      yield* reconcileOutlivingSubagents(current, { rearmOnClear: true });
-                    }),
-                  );
+                  yield* requestFollowerReconcile(subagent.rootSessionId, stop);
                 }
               }
               idleStep = changed
@@ -6827,6 +6812,95 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
         });
 
+        const outlivingNativeTaskId = (subagent: ActiveAcpSubagent) =>
+          subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
+        const isOutlivingTurnActive = (context: ActiveAcpTurn) =>
+          Effect.map(
+            Ref.get(activeTurn),
+            (current) => !context.finalized && !context.interrupted && current === context,
+          );
+        /** Rejoins reported children this adapter no longer tracks; true when one joined. */
+        const adoptOutlivingSubagents = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          atWork: Effect.Success<
+            ReturnType<NonNullable<AcpAdapterFlavor["outlivingSubagentsAtWork"]>>
+          >,
+        ) {
+          const carryover = yield* Ref.get(carryoverSubagents);
+          const tracked = new Set([
+            ...context.subagents.keys(),
+            ...(idleOutlivingSubagents.get(context.nativeThreadId)?.keys() ?? []),
+            ...(carryover?.sessionId === context.nativeThreadId
+              ? carryover.subagents.map(outlivingNativeTaskId)
+              : []),
+          ]);
+          const readTranscript = flavor.makeSubagentTranscriptBatch?.();
+          let adopted = false;
+          for (const child of atWork) {
+            if (
+              tracked.has(child.nativeTaskId) ||
+              context.subagentsBySessionId.has(child.childSessionId)
+            ) {
+              continue;
+            }
+            if (!(yield* isOutlivingTurnActive(context))) return undefined;
+            yield* emitSubagent(
+              context,
+              {
+                ...child,
+                model: null,
+                status: child.parked === true ? "idle" : "running",
+                result: null,
+              },
+              readTranscript,
+            );
+            adopted ||= context.subagents.has(child.nativeTaskId);
+          }
+          return adopted;
+        });
+        const outlivingSubagentCandidates = (context: ActiveAcpTurn, allowIdle: boolean) => {
+          const candidates = new Map<string, OutlivingSubagentCandidate>();
+          for (const subagent of context.subagents.values()) {
+            const taskId = outlivingNativeTaskId(subagent);
+            if (
+              canIdleOutlivingSubagent(context, taskId, subagent, allowIdle) ||
+              subagent.task.status === "idle"
+            ) {
+              candidates.set(taskId, {
+                subagent,
+                status: subagent.task.status,
+                epoch: subagent.lifecycleEpoch,
+              });
+            }
+          }
+          for (const [taskId, subagent] of idleOutlivingSubagents.get(context.nativeThreadId) ??
+            []) {
+            if (!candidates.has(taskId) && subagent.task.status === "idle") {
+              candidates.set(taskId, {
+                subagent,
+                status: subagent.task.status,
+                epoch: subagent.lifecycleEpoch,
+              });
+            }
+          }
+          return candidates;
+        };
+        const readOutlivingSubagentsReport = (
+          context: ActiveAcpTurn,
+          candidates: OutlivingSubagentCandidates,
+          readSubagents: NonNullable<AcpAdapterFlavor["subagentsOutlivingPrompt"]>,
+        ) =>
+          readSubagents({
+            sessionId: context.nativeThreadId,
+            nativeTaskIds: [...candidates.keys()],
+            childSessionIds: knownChildSessions(candidates),
+            parkedTaskIds: [...candidates]
+              .filter(([, { subagent }]) => subagent.task.parked)
+              .map(([id]) => id),
+          });
+
+        // Counts reconciles applied under the permit, so a read taken off it can tell it is stale.
+        let outlivingReconcileSeq = 0;
         reconcileOutlivingSubagents = Effect.fn("AcpAdapter.reconcileOutlivingSubagents")(
           function* (
             context: ActiveAcpTurn,
@@ -6836,82 +6910,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             },
           ) {
             if (flavor.subagentsOutlivingPrompt === undefined) return;
-            const isTurnActive = Effect.map(
-              Ref.get(activeTurn),
-              (current) => !context.finalized && !context.interrupted && current === context,
-            );
+            const isTurnActive = isOutlivingTurnActive(context);
             if (!(yield* isTurnActive)) return;
+            outlivingReconcileSeq += 1;
             const allowIdle = reconcileOptions?.allowIdle !== false;
             const hadDeferredWork =
               reconcileOptions?.rearmOnClear === true && hasDeferredBackgroundWork(context);
-            const nativeTaskId = (subagent: ActiveAcpSubagent) =>
-              subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
             if (flavor.outlivingSubagentsAtWork !== undefined) {
-              const carryover = yield* Ref.get(carryoverSubagents);
-              const tracked = new Set([
-                ...context.subagents.keys(),
-                ...(idleOutlivingSubagents.get(context.nativeThreadId)?.keys() ?? []),
-                ...(carryover?.sessionId === context.nativeThreadId
-                  ? carryover.subagents.map(nativeTaskId)
-                  : []),
-              ]);
               const atWork = yield* flavor.outlivingSubagentsAtWork({
                 sessionId: context.nativeThreadId,
               });
-              const readTranscript = flavor.makeSubagentTranscriptBatch?.();
-              for (const child of atWork) {
-                if (
-                  tracked.has(child.nativeTaskId) ||
-                  context.subagentsBySessionId.has(child.childSessionId)
-                ) {
-                  continue;
-                }
-                if (!(yield* isTurnActive)) return;
-                yield* emitSubagent(
-                  context,
-                  {
-                    ...child,
-                    model: null,
-                    status: child.parked === true ? "idle" : "running",
-                    result: null,
-                  },
-                  readTranscript,
-                );
-              }
+              if ((yield* adoptOutlivingSubagents(context, atWork)) === undefined) return;
             }
-            const candidates = new Map<string, OutlivingSubagentCandidate>();
-            for (const subagent of context.subagents.values()) {
-              const taskId = nativeTaskId(subagent);
-              if (
-                canIdleOutlivingSubagent(context, taskId, subagent, allowIdle) ||
-                subagent.task.status === "idle"
-              ) {
-                candidates.set(taskId, {
-                  subagent,
-                  status: subagent.task.status,
-                  epoch: subagent.lifecycleEpoch,
-                });
-              }
-            }
-            for (const [taskId, subagent] of idleOutlivingSubagents.get(context.nativeThreadId) ??
-              []) {
-              if (!candidates.has(taskId) && subagent.task.status === "idle") {
-                candidates.set(taskId, {
-                  subagent,
-                  status: subagent.task.status,
-                  epoch: subagent.lifecycleEpoch,
-                });
-              }
-            }
+            const candidates = outlivingSubagentCandidates(context, allowIdle);
             if (candidates.size === 0) return;
-            const reported = yield* flavor.subagentsOutlivingPrompt({
-              sessionId: context.nativeThreadId,
-              nativeTaskIds: [...candidates.keys()],
-              childSessionIds: knownChildSessions(candidates),
-              parkedTaskIds: [...candidates]
-                .filter(([, { subagent }]) => subagent.task.parked)
-                .map(([id]) => id),
-            });
+            const reported = yield* readOutlivingSubagentsReport(
+              context,
+              candidates,
+              flavor.subagentsOutlivingPrompt,
+            );
             yield* applyOutlivingSubagentsReport(context, candidates, reported, allowIdle);
             yield* watchParkedSubagents;
             if (hadDeferredWork && (yield* isTurnActive) && !hasDeferredBackgroundWork(context)) {
@@ -6919,6 +6936,105 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
           },
         );
+
+        /**
+         * A transcript follower's reconcile. It reads the roster off the callback permit, where
+         * a permission reply would wait for the disk, and applies the read under it. True asks
+         * for another pass: a reconcile under the permit made this read stale, or a child that
+         * rejoined has yet to be checked.
+         */
+        const reconcileForFollowers = Effect.fn(
+          "AcpAdapter.reconcileOutlivingSubagentsForFollowers",
+        )(function* (sessionIds: ReadonlySet<string>) {
+          const readSubagents = flavor.subagentsOutlivingPrompt;
+          if (readSubagents === undefined || (yield* Ref.get(stoppedRunQuarantine))) return false;
+          const context = yield* Ref.get(activeTurn);
+          if (
+            context === null ||
+            context.finalized ||
+            context.interrupted ||
+            !sessionIds.has(context.nativeThreadId)
+          ) {
+            return false;
+          }
+          const seq = outlivingReconcileSeq;
+          const hadDeferredWork = hasDeferredBackgroundWork(context);
+          const atWork =
+            flavor.outlivingSubagentsAtWork === undefined
+              ? []
+              : yield* flavor.outlivingSubagentsAtWork({ sessionId: context.nativeThreadId });
+          const candidates = outlivingSubagentCandidates(context, true);
+          const reported =
+            candidates.size === 0
+              ? undefined
+              : yield* readOutlivingSubagentsReport(context, candidates, readSubagents);
+          return yield* runtimeCallbackPermit.withPermit(
+            Effect.gen(function* () {
+              if (
+                (yield* Ref.get(stoppedRunQuarantine)) ||
+                !(yield* isOutlivingTurnActive(context))
+              ) {
+                return false;
+              }
+              if (outlivingReconcileSeq !== seq) return true;
+              outlivingReconcileSeq += 1;
+              const adopted = yield* adoptOutlivingSubagents(context, atWork);
+              if (adopted === undefined) return false;
+              if (reported === undefined) return adopted;
+              yield* applyOutlivingSubagentsReport(context, candidates, reported, true);
+              yield* watchParkedSubagents;
+              if (
+                hadDeferredWork &&
+                (yield* isOutlivingTurnActive(context)) &&
+                !hasDeferredBackgroundWork(context)
+              ) {
+                yield* rearmDeferredFinalize(context);
+              }
+              return adopted;
+            }),
+          );
+        });
+
+        // Followers that ask while a pass reads share the single pass that starts after it.
+        let followerReconcileQueue:
+          | { readonly sessionIds: Set<string>; readonly done: Deferred.Deferred<void> }
+          | undefined;
+        let followerReconcileRunning = false;
+        const runFollowerReconciles = Effect.suspend(() => {
+          let pass = followerReconcileQueue;
+          return Effect.gen(function* () {
+            while (pass !== undefined) {
+              followerReconcileQueue = undefined;
+              while (yield* reconcileForFollowers(pass.sessionIds)) {}
+              Deferred.doneUnsafe(pass.done, Exit.void);
+              pass = followerReconcileQueue;
+            }
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                followerReconcileRunning = false;
+                for (const left of [pass, followerReconcileQueue]) {
+                  if (left !== undefined) Deferred.doneUnsafe(left.done, Exit.void);
+                }
+                followerReconcileQueue = undefined;
+              }),
+            ),
+            Effect.ignoreCause,
+          );
+        });
+        requestFollowerReconcile = (sessionId, stop) =>
+          Effect.suspend(() => {
+            followerReconcileQueue ??= {
+              sessionIds: new Set(),
+              done: Deferred.makeUnsafe<void>(),
+            };
+            followerReconcileQueue.sessionIds.add(sessionId);
+            const { done } = followerReconcileQueue;
+            const wait = Effect.raceFirst(Deferred.await(done), Deferred.await(stop));
+            if (followerReconcileRunning) return wait;
+            followerReconcileRunning = true;
+            return Effect.andThen(Effect.forkIn(runFollowerReconciles, sessionScope), wait);
+          });
 
         const hasSurvivingBackgroundWork = (context: ActiveAcpTurn): boolean =>
           [...context.subagents.values()].some((subagent) =>

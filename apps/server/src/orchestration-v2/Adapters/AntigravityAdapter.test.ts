@@ -3199,6 +3199,52 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("answers a permission while the followers' one shared roster scan is slow", () =>
+    Effect.gen(function* () {
+      const children = ["call_a", "call_b"];
+      const slow = yield* Deferred.make<void>();
+      const scans = yield* Queue.unbounded<void>();
+      let followerScans = false;
+      const agy = yield* openAgyHarness({
+        flavorOverrides: {
+          outlivingSubagentsAtWork: () =>
+            Effect.succeed(
+              children.map((id) => ({
+                nativeTaskId: id,
+                childSessionId: `session-${id}`,
+                title: id,
+                prompt: "Work",
+                parked: false,
+              })),
+            ),
+          subagentsOutlivingPrompt: () =>
+            (followerScans
+              ? Queue.offer(scans, undefined).pipe(Effect.andThen(Deferred.await(slow)))
+              : Effect.void
+            ).pipe(Effect.as({ atWork: children, parked: [], ended: [] })),
+          readSubagentTranscript: () => Effect.succeed({ entries: [] }),
+        },
+      });
+      yield* agy.thread.startTurn("work");
+      yield* Queue.take(agy.promptSettledWithBackgroundWork);
+      followerScans = true;
+      yield* TestClock.adjust("5 seconds");
+      yield* Queue.take(scans);
+      const reply = yield* agy.controller().requestPermission({
+        sessionId: SESSION_ID,
+        toolCall: { toolCallId: "call_ls", kind: "execute", title: "ls", status: "pending" },
+        options: [
+          { optionId: "allow", name: "Allow", kind: "allow_once" },
+          { optionId: "deny", name: "Deny", kind: "reject_once" },
+        ],
+      });
+      assert.deepEqual(reply, { outcome: { outcome: "selected", optionId: "allow" } });
+      // Both followers wait on the scan in flight; neither starts one of its own.
+      assert.equal(yield* Queue.size(scans), 0);
+      yield* Deferred.succeed(slow, undefined);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect(
     "releases a post-settle held turn when a reactivated swarm worker parks without another root update",
     () =>
