@@ -6,7 +6,7 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts/environment";
 import type { SidebarProjectGroupingMode, ClientSettings } from "@t3tools/contracts/settings";
-import { isUncPath } from "@t3tools/shared/path";
+import { isUncPath, isWindowsAbsolutePath } from "@t3tools/shared/path";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
@@ -86,6 +86,46 @@ export function isRepositoryRootProject(
   project: Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,
 ): boolean {
   return deriveRepositoryRelativeProjectPath(project) === "";
+}
+
+type RepositoryFolderProject = Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">;
+
+/**
+ * Tests for `project`'s folder inside its repository, or null when that folder is unknown.
+ * Windows paths are compared lowercased, so next to one any spelling of the folder matches.
+ */
+function repositoryFolderMatcher(project: RepositoryFolderProject) {
+  const folder = deriveRepositoryRelativeProjectPath(project);
+  if (folder === null) return null;
+  const caseless = isWindowsAbsolutePath(project.workspaceRoot.trim());
+  const folded = folder.toLowerCase();
+  return (candidate: RepositoryFolderProject) => {
+    const other = deriveRepositoryRelativeProjectPath(candidate);
+    return (
+      other === folder ||
+      (other !== null &&
+        (caseless || isWindowsAbsolutePath(candidate.workspaceRoot.trim())) &&
+        other.toLowerCase() === folded)
+    );
+  };
+}
+
+/** The candidate in `project`'s repository at the same folder inside it, if there is one. */
+export function findSameRepositoryFolderProject<TProject extends RepositoryFolderProject>(
+  project: RepositoryFolderProject,
+  candidates: ReadonlyArray<TProject>,
+): TProject | undefined {
+  const repositoryKey = project.repositoryIdentity
+    ? repositoryGroupingKeyOf(project.repositoryIdentity)
+    : null;
+  const isSameFolder = repositoryKey === null ? null : repositoryFolderMatcher(project);
+  if (isSameFolder === null) return undefined;
+  return candidates.find(
+    (candidate) =>
+      candidate.repositoryIdentity != null &&
+      repositoryGroupingKeyOf(candidate.repositoryIdentity) === repositoryKey &&
+      isSameFolder(candidate),
+  );
 }
 
 /** A group's default checkout for new threads: its repository root, else its first member. */
@@ -249,6 +289,34 @@ export function resolveGroupDefaultProject<TProject extends EnvironmentProject>(
         deriveLogicalProjectKeyFromSettings(candidate, settings) === groupKey,
     ) ?? project
   );
+}
+
+/**
+ * The checkout an unsent chat in `project` moves to on each machine that has one of its group:
+ * `project` on its own machine, elsewhere the member at the same folder of the repository, else
+ * the machine's first member.
+ */
+export function selectGroupProjectPerEnvironment<TProject extends EnvironmentProject>(
+  project: TProject,
+  projects: ReadonlyArray<TProject>,
+  settings: ProjectGroupingSettings,
+): TProject[] {
+  const groupKey = deriveLogicalProjectKeyFromSettings(project, settings);
+  const isSameFolder = repositoryFolderMatcher(project);
+  const picked = new Map<EnvironmentId, TProject>([[project.environmentId, project]]);
+  // A settled machine costs one lookup per further project, so only a machine whose members so
+  // far are in another folder is searched to the end.
+  const settled = new Set<EnvironmentId>([project.environmentId]);
+  for (const candidate of projects) {
+    if (settled.has(candidate.environmentId)) continue;
+    if (deriveLogicalProjectKeyFromSettings(candidate, settings) !== groupKey) continue;
+    const sameFolder = isSameFolder === null || isSameFolder(candidate);
+    if (sameFolder || !picked.has(candidate.environmentId)) {
+      picked.set(candidate.environmentId, candidate);
+    }
+    if (sameFolder) settled.add(candidate.environmentId);
+  }
+  return [...picked.values()];
 }
 
 export function resolveScratchProjectScopeKey(
