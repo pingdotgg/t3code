@@ -812,6 +812,8 @@ const CLEAR_PROMPT_REJECTIONS: ReadonlySet<string> = new Set([
 export const OPENCODE_2_STILL_STOPPING =
   "OpenCode is still stopping the previous turn. Send the message again in a moment.";
 const REQUEST_REPLY_TIMEOUT = "10 seconds";
+const RETRY_WATCH_SLICE_MS = 60_000;
+const HOST_SLEEP_TOLERANCE_MS = 10_000;
 
 const deliver = <E>(answer: Effect.Effect<void, E>) =>
   answer.pipe(
@@ -1950,6 +1952,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const now = yield* DateTime.now;
       const startedAt = previous?.startedAt ?? now;
       const retryDelayMs = Math.max(0, Math.trunc(delayMs));
+      const nowMs = DateTime.toEpochMillis(now);
+      const afterDelay = nowMs + retryDelayMs + PROVIDER_RETRY_BUDGET_MS;
       turn.retry = {
         retry: {
           // OpenCode counts the first request as attempt 1, so its first retry is attempt 2.
@@ -1965,11 +1969,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }),
         startedAt,
         // A wait the provider announced that alone outlasts the budget, such as a usage limit's
-        // reset, is not a failing provider: the attempt after it gets the budget instead.
+        // reset, is not a failing provider: the attempt after it gets the budget instead. Host
+        // sleep during that wait moves the deadline too, so later retries cap it again.
         deadline:
           retryDelayMs >= PROVIDER_RETRY_BUDGET_MS
-            ? DateTime.toEpochMillis(now) + retryDelayMs + PROVIDER_RETRY_BUDGET_MS
-            : (previous?.deadline ?? DateTime.toEpochMillis(now) + PROVIDER_RETRY_BUDGET_MS),
+            ? afterDelay
+            : Math.min(previous?.deadline ?? nowMs + PROVIDER_RETRY_BUDGET_MS, afterDelay),
       };
       yield* emitRetry(state, turn, "running");
       if (previous === undefined) {
@@ -1977,7 +1982,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
-    // OpenCode 2 keeps retrying a failing provider for about an hour; one sleeping fiber per
+    // OpenCode 2 keeps retrying a failing provider for about an hour; one watcher fiber per
     // retry window ends the turn at the budget, as the Codex and Claude adapters do.
     const watchRetry: (
       state: ThreadState,
@@ -1988,9 +1993,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const current = () =>
         state.active === turn && turn.retry?.startedAt === startedAt ? turn.retry : undefined;
       for (let retry = current(); retry !== undefined; retry = current()) {
-        const remaining = retry.deadline - DateTime.toEpochMillis(yield* DateTime.now);
+        const sliceStartedAt = DateTime.toEpochMillis(yield* DateTime.now);
+        const remaining = retry.deadline - sliceStartedAt;
         if (remaining > 0) {
-          yield* Effect.sleep(remaining);
+          const slice = Math.min(remaining, RETRY_WATCH_SLICE_MS);
+          yield* Effect.sleep(slice);
+          // Host sleep is not retrying. It makes a short slice overrun, whether timers fire late on
+          // wake or pause while the wall clock jumps; such a slice is not counted at all.
+          const elapsed = DateTime.toEpochMillis(yield* DateTime.now) - sliceStartedAt;
+          const latest = current();
+          if (latest !== undefined && elapsed > slice + HOST_SLEEP_TOLERANCE_MS) {
+            turn.retry = { ...latest, deadline: latest.deadline + elapsed };
+          }
           continue;
         }
         yield* lock.withPermit(

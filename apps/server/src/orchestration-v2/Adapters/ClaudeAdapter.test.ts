@@ -4919,18 +4919,21 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       if (readBy === "started") {
         yield* h.claude.emitAndWait(F.commandLifecycle(steerUuid, "started"));
       }
-      // The first move can race task registration.
-      yield* h.claude.emitAndWait(
-        F.taskStarted({
-          taskId: "task-unread-steer-bash",
-          toolUseId,
-          description: "Slow curl",
-          isBackgrounded: false,
-          taskType: "local_bash",
-        }),
-      );
+      // The first move can race task registration. Listing the task wakes the retry, so the
+      // rows that Stop with a retry still waiting leave it unlisted.
+      if (readBy !== "none") {
+        yield* h.claude.emitAndWait(
+          F.taskStarted({
+            taskId: "task-unread-steer-bash",
+            toolUseId,
+            description: "Slow curl",
+            isBackgrounded: false,
+            taskType: "local_bash",
+          }),
+        );
+      }
       if (readBy === "assistant") {
-        yield* TestClock.adjust("1 second");
+        yield* TestClock.adjust(0);
         assert.deepEqual(moves, [toolUseId, toolUseId]);
         yield* h.claude.emitAndWait(F.assistantText("Noted.", { userMessageUuids: [steerUuid] }));
       }
