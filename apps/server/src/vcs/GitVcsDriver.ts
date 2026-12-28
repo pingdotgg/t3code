@@ -76,7 +76,6 @@ import { indexRefreshCreatedAt } from "./gitIndexRefreshCopy.ts";
 import { EXCLUDE_NUL_FILES, isNulFileFailure } from "./gitNulFiles.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
-import * as WorktreeIndexRefreshes from "./WorktreeIndexRefreshes.ts";
 import type { PreparedCheckout } from "./worktreeCheckoutCache.ts";
 
 export interface ExecuteGitInput {
@@ -4461,12 +4460,9 @@ export const makeVcsDriver = Effect.gen(function* () {
 });
 
 export const make = Effect.gen(function* () {
-  const indexRefreshes = yield* WorktreeIndexRefreshes.WorktreeIndexRefreshes;
-  const git = yield* makeGitVcsDriverCore({ onIndexRefresh: indexRefreshes.track });
+  const git = yield* makeGitVcsDriverCore();
   return GitVcsDriver.of(git);
 });
 
 export const layerVcs = Layer.effect(VcsDriver.VcsDriver, makeVcsDriver);
-export const layer = Layer.effect(GitVcsDriver, make).pipe(
-  Layer.provide([CheckoutCloner.layer, WorktreeIndexRefreshes.layer]),
-);
+export const layer = Layer.effect(GitVcsDriver, make).pipe(Layer.provide(CheckoutCloner.layer));

@@ -9268,6 +9268,57 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }).pipe(Effect.scoped),
     );
 
+    // A file hashed and then rewritten in place within that second would stay hidden from Git.
+    it.effect("hashes no file of a new worktree before the checkout's second has ended", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const refreshing = yield* Deferred.make<void>();
+        const setClockToStampOf = (file: string) =>
+          fs.stat(file).pipe(
+            Effect.flatMap(({ mtime }) => TestClock.setTime(Option.getOrThrow(mtime).getTime())),
+            Effect.orDie,
+          );
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (ChildProcess.isStandardCommand(command)) {
+              // Read right after the checkout, whose index puts the clock in the checkout's second.
+              if (command.args.includes("--git-path")) {
+                yield* setClockToStampOf(path.join(cwd, ".git", "worktrees", "waits", "index"));
+              }
+              if (command.args.includes("--refresh")) {
+                yield* Deferred.succeed(refreshing, undefined);
+              }
+            }
+            return yield* delegate.spawn(command);
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+        const worktrees = yield* makeTmpDir("git-worktrees-");
+        // Before any Git command runs, as a jump of years would time a running one out.
+        yield* setClockToStampOf(worktrees);
+        const worktreePath = path.join(worktrees, "waits");
+
+        yield* driver.createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "feature/waits-for-second",
+        });
+
+        assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+        assert.isFalse(yield* Deferred.isDone(refreshing));
+        yield* TestClock.adjust("2 seconds");
+        yield* Deferred.await(refreshing);
+      }).pipe(Effect.scoped),
+    );
+
     // A filter that admits one process at a time fails the Git command that meets a refresh.
     it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       "finishes the index refresh before returning a worktree whose files use a clean filter",
@@ -9296,6 +9347,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               : Effect.void
             ).pipe(Effect.andThen(delegate.spawn(command))),
           );
+          // `git config` alone would read only this empty file and miss the repository's filter.
+          const emptyConfig = path.join(yield* makeTmpDir("git-config-"), "config");
+          yield* writeTextFile(path.dirname(emptyConfig), "config", "");
+          const env = yield* HostProcess.Environment;
           const driver = yield* makeGitVcsDriverCore().pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
             Effect.provide(layerServerConfig),
@@ -9303,12 +9358,16 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* TestClock.setTime(Date.UTC(2100, 0));
           const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "filtered");
 
-          yield* driver.createWorktree({
-            cwd,
-            path: worktreePath,
-            refName: initialBranch,
-            newRefName: "feature/filtered-refresh",
-          });
+          yield* driver
+            .createWorktree({
+              cwd,
+              path: worktreePath,
+              refName: initialBranch,
+              newRefName: "feature/filtered-refresh",
+            })
+            .pipe(
+              Effect.provideService(HostProcess.Environment, { ...env, GIT_CONFIG: emptyConfig }),
+            );
 
           const copies = yield* Ref.get(refreshedCopy);
           assert.isAbove(copies.length, 0);

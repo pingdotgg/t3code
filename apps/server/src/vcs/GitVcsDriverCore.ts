@@ -1654,13 +1654,7 @@ const windowsLongPathConfigEnv = (
 ): NodeJS.ProcessEnv =>
   platform === "win32" ? gitConfigEnv(env, "core.longpaths", "true", platform) : {};
 
-export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* (options?: {
-  /** Told of each new worktree's index refresh that outlives its creation. */
-  readonly onIndexRefresh?: (
-    worktreePath: string,
-    refresh: Fiber.Fiber<void>,
-  ) => Effect.Effect<void>;
-}) {
+export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -1672,7 +1666,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const serviceScope = yield* Effect.scope;
   // Keyed by worktree path: a refresh writes beside the index, so removal stops it first.
   const indexRefreshes = yield* FiberMap.make<string>();
-  const onIndexRefresh = options?.onIndexRefresh;
   // Drive-mount index path -> its stamp when a refresh failed. Retrying the same index would
   // re-read the whole checkout on every poll.
   const failedDriveRefreshes = new Map<string, string>();
@@ -10700,11 +10693,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const runsContentFilters = Effect.fn("runsContentFilters")(
     function* (worktreePath: string) {
       const operation = "GitVcsDriver.createWorktree.contentFilters";
+      // Only `git config` honors `GIT_CONFIG`; `update-index` and `add` read the full config stack.
+      const env: NodeJS.ProcessEnv = { GIT_CONFIG: undefined };
+      for (const key of Object.keys(yield* HostProcess.Environment)) {
+        if (key.toUpperCase() === "GIT_CONFIG") env[key] = undefined;
+      }
       const configured = yield* executeGit(
         operation,
         worktreePath,
         ["config", "--name-only", "--get-regexp", "^filter\\..+\\.(clean|process)$"],
-        { allowNonZeroExit: true },
+        { allowNonZeroExit: true, env },
       );
       // Git exits with 1 when no key matches. Installing Git LFS configures its filter for every
       // repository, so the attributes decide whether this checkout uses one.
@@ -10824,6 +10822,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         cause,
       });
     yield* Effect.gen(function* () {
+      // A file hashed and then rewritten at the same size within the checkout's second would
+      // look unchanged to an index written after it, so no file is hashed before that second ends.
+      yield* Effect.sleep(Duration.millis(Math.max(0, delay)));
       const copied = yield* Effect.tryPromise({
         try: () => indexFileStamp(indexPath),
         catch: swapFailed,
@@ -10831,15 +10832,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* fileSystem.copyFile(indexPath, copyPath);
       // Keep the checkout's timestamp so this refresh still re-reads the files stamped in it.
       yield* fileSystem.utimes(copyPath, checkoutTime, checkoutTime);
-      // A large checkout's first pass outlasts the second by itself, so it starts at once and
-      // shortens the time Git commands in the worktree re-read those files.
-      if (!deferred) yield* Effect.sleep(Duration.millis(Math.max(0, delay)));
       yield* refresh(copyPath);
-      const early = deferred ? yield* untilSecondEnds(checkoutTime) : 0;
-      if (early > 0) {
-        yield* Effect.sleep(Duration.millis(early));
-        yield* refresh(copyPath);
-      }
       // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
       // link fails when the lock exists; once it is ours, release it on any failure.
       let heldLock: string | undefined;
@@ -10868,7 +10861,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
       Effect.ignore({ log: "Debug" }),
       FiberMap.run(indexRefreshes, path.resolve(worktreePath)),
-      Effect.tap((refresh) => onIndexRefresh?.(worktreePath, refresh) ?? Effect.void),
     );
   });
 

@@ -14,7 +14,7 @@ import {
   type OrchestrationV2AppThread,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Cache from "effect/Cache";
-import * as Cause from "effect/Cause";
+import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -23,7 +23,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
-import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as FileSystem from "effect/FileSystem";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -38,7 +37,6 @@ import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
-import * as WorktreeIndexRefreshes from "../vcs/WorktreeIndexRefreshes.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
@@ -414,24 +412,6 @@ export const layer: Layer.Layer<
     const refusedStartRefFor = (scopeId: CheckpointScopeId, turnOrdinal: number) =>
       refusedStartRef(scopeId, turnOrdinal).pipe(Effect.provideService(Digest.Digest, crypto));
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
-    const indexRefreshes = yield* WorktreeIndexRefreshes.WorktreeIndexRefreshes;
-    // Until a new worktree's index refresh lands, a capture hashes the same files itself. Most
-    // finish that well within the budget, so only one that runs out waits for the refresh and
-    // captures again.
-    const withinBaselineBudget = Effect.fnUntraced(function* <A, E, R>(
-      folders: ReadonlyArray<string>,
-      capture: Effect.Effect<A, E, R>,
-    ) {
-      const pending = yield* Effect.forEach(folders, indexRefreshes.pending);
-      const refreshes = pending.filter((refresh) => refresh !== undefined);
-      const bounded = capture.pipe(Effect.timeout(BASELINE_CAPTURE_BUDGET));
-      if (refreshes.length === 0) return yield* bounded;
-      return yield* bounded.pipe(
-        Effect.catchIf(Cause.isTimeoutError, () =>
-          Fiber.awaitAll(refreshes).pipe(Effect.andThen(bounded)),
-        ),
-      );
-    });
     const workspaceLocks = yield* KeyedLock.make<string>();
     const withWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
       workspaceLocks.withLock(cwd, effect);
@@ -519,9 +499,9 @@ export const layer: Layer.Layer<
           CheckpointStore.CheckpointRange | null,
           CheckpointStoreError | Cause.TimeoutError
         > = baseline
-          ? withinBaselineBudget(
-              [input.cwd],
-              capture.pipe(Effect.tapErrorTag("VcsCheckpointSizeLimitError", () => onStartRefused)),
+          ? capture.pipe(
+              Effect.tapErrorTag("VcsCheckpointSizeLimitError", () => onStartRefused),
+              Effect.timeout(BASELINE_CAPTURE_BUDGET),
             )
           : capture;
         return yield* bounded.pipe(
@@ -1310,7 +1290,7 @@ export const layer: Layer.Layer<
         readonly ordinalWithinScope: number;
         readonly nested: NestedScopePaths;
       }) {
-        const capture = Effect.forEach(
+        const captured = yield* Effect.forEach(
           input.scopes,
           (scope) =>
             noteRepositoryBaseline({
@@ -1329,12 +1309,7 @@ export const layer: Layer.Layer<
               ),
             ),
           { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
-        );
-        // Repositories noted before the budget ran out are skipped the second time.
-        const captured = yield* withinBaselineBudget(
-          input.scopes.map((scope) => scope.cwd),
-          capture,
-        ).pipe(Effect.option);
+        ).pipe(Effect.timeoutOption(BASELINE_CAPTURE_BUDGET));
         if (Option.isNone(captured)) {
           yield* Effect.logWarning(
             "orchestration V2 repository baselines ran out of time; the rest start without one",
@@ -1570,4 +1545,4 @@ export const layer: Layer.Layer<
       discardRepositorySnapshots,
     } satisfies CheckpointServiceV2Shape);
   }),
-).pipe(Layer.provide(WorktreeIndexRefreshes.layer));
+);

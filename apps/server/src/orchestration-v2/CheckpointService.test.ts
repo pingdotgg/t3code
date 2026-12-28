@@ -28,7 +28,6 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as CheckpointService from "./CheckpointService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as WorktreeIndexRefreshes from "../vcs/WorktreeIndexRefreshes.ts";
 import {
   checkpointStoreTestLayer,
   makeCheckpointScope,
@@ -461,67 +460,6 @@ it.effect(
         assert.strictEqual((yield* Ref.get(refs)).size, 1);
       }).pipe(Effect.provide(layerTest));
     }),
-);
-
-it.effect("a baseline that runs out of time in a new worktree is captured after its refresh", () =>
-  Effect.gen(function* () {
-    const scope = scopeFor("refreshing", "/worktrees/new/package");
-    const refreshed = yield* Deferred.make<void>();
-    const captured = yield* Ref.make<ReadonlyArray<string>>([]);
-    const captureOnceRefreshed = (cwd: string) =>
-      Deferred.await(refreshed).pipe(
-        Effect.andThen(Ref.update(captured, (folders) => [...folders, cwd])),
-        Effect.as(null),
-      );
-    const layerTest = CheckpointService.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          NodeServices.layer,
-          workspaceFoldersTestLayer({
-            forThread: () =>
-              Effect.succeed({
-                folders: [{ name: "tracked", path: "/worktrees/tracked", isGitRepository: true }],
-                extraRoots: [],
-              }),
-            submodules: () => Effect.succeed([]),
-          }),
-          checkpointStoreTestLayer({
-            isGitRepository: () => Effect.succeed(true),
-            hasCheckpointRef: () => Effect.succeed(false),
-            resolveCleanHead: captureOnceRefreshed,
-            captureCheckpoint: ({ cwd }) => captureOnceRefreshed(cwd),
-          }),
-        ),
-      ),
-      Layer.provideMerge(WorktreeIndexRefreshes.layer),
-      Layer.provideMerge(Layer.merge(NodeCrypto.layer, NodeServices.layer)),
-    );
-
-    yield* Effect.gen(function* () {
-      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
-      const refreshes = yield* WorktreeIndexRefreshes.WorktreeIndexRefreshes;
-      const refresh = yield* Effect.sleep("20 seconds").pipe(
-        Effect.andThen(Deferred.succeed(refreshed, undefined)),
-        Effect.asVoid,
-        Effect.forkChild,
-      );
-      yield* refreshes.track("/worktrees/new", refresh);
-      yield* refreshes.track("/worktrees/tracked", refresh);
-      const baseline = yield* checkpoints
-        .captureBaseline({
-          scope,
-          ordinalWithinScope: 0,
-          thread: { projectId: ProjectId.make("project:refreshing"), worktreePath: null },
-        })
-        .pipe(Effect.forkChild);
-      yield* TestClock.adjust("20 seconds");
-      yield* Fiber.join(baseline);
-      const folders = yield* Ref.get(captured);
-      assert.include(folders, scope.cwd);
-      assert.include(folders, "/worktrees/tracked");
-    }).pipe(Effect.provide(layerTest));
-  }),
 );
 
 it.effect.each([
