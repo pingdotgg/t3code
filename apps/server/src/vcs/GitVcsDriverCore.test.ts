@@ -2663,6 +2663,49 @@ it.effect.each([
   ),
 );
 
+it.effect("pins stable Git diagnostics to the C locale", () =>
+  Effect.gen(function* () {
+    const commandEnvironments = yield* Ref.make<Array<Record<string, unknown>>>([]);
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        if (!ChildProcess.isStandardCommand(command)) {
+          return yield* Effect.die("expected a standard Git command");
+        }
+        yield* Ref.update(commandEnvironments, (environments) => [
+          ...environments,
+          command.options.env ?? {},
+        ]);
+        return makeSuccessfulHandle("");
+      }),
+    );
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const cwd = yield* makeTmpDir();
+    yield* driver.fetchRemote({ cwd, remoteName: "origin" });
+
+    const [env] = yield* Ref.get(commandEnvironments);
+    assert.deepInclude(env, {
+      LC_ALL: "C",
+      LC_MESSAGES: "C",
+      LANGUAGE: "C",
+    });
+  }).pipe(
+    Effect.provide(
+      layerServerConfig.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+    Effect.provideService(HostProcess.Environment, {
+      ...process.env,
+      LC_ALL: "en_US.utf8",
+      LC_MESSAGES: "en_US.utf8",
+      LANG: "en_US.utf8",
+      LANGUAGE: "de",
+    }),
+  ),
+);
+
 it.effect("retries a fetch that lost a ref update to another Git process", () =>
   Effect.gen(function* () {
     const attempts = yield* Ref.make(0);
@@ -11343,14 +11386,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("preserves the inherited LANGUAGE value for commit hooks", () =>
+    it.effect("preserves the inherited locale for commit hooks", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
         yield* writeTextFile(
           cwd,
           ".git/hooks/pre-commit",
-          '#!/bin/sh\nprintf "%s|%s" "${LANGUAGE-}" "${LC_MESSAGES-}" > "$(git rev-parse --git-dir)/hook-language"\n',
+          '#!/bin/sh\nprintf "%s|%s|%s|%s|%s" "${LANGUAGE-}" "${LC_ALL-}" "${LC_MESSAGES-}" "${LANG-}" "${LC_CTYPE-}" > "$(git rev-parse --git-dir)/hook-language"\n',
         );
         yield* (yield* FileSystem.FileSystem).chmod(
           (yield* Path.Path).join(cwd, ".git/hooks/pre-commit"),
@@ -11365,12 +11408,16 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* (yield* FileSystem.FileSystem).readFileString(
             (yield* Path.Path).join(cwd, ".git/hook-language"),
           ),
-          "fr|C",
+          "de|en_US.utf8|en_US.utf8|en_US.utf8|en_US.utf8",
         );
       }).pipe(
         Effect.provideService(HostProcess.Environment, {
           ...process.env,
-          LANGUAGE: "fr",
+          LANGUAGE: "de",
+          LC_ALL: "en_US.utf8",
+          LC_MESSAGES: "en_US.utf8",
+          LANG: "en_US.utf8",
+          LC_CTYPE: "en_US.utf8",
         }),
       ),
     );

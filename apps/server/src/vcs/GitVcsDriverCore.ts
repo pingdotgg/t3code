@@ -2324,8 +2324,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...options,
       env: {
         ...options.env,
-        // English diagnostics without overriding LANGUAGE or LC_CTYPE, which hooks inherit.
+        // LC_ALL wins over an inherited non-C locale and suppresses LANGUAGE for Git diagnostics.
+        // Commit hooks use the non-stable execute path below so they retain the host locale.
+        LC_ALL: "C",
         LC_MESSAGES: "C",
+        LANGUAGE: "C",
       },
     });
 
@@ -6682,17 +6685,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                     options.progress?.onOutputLine?.({ stream: "stderr", text: line }) ??
                     Effect.void,
                 };
-          const result = yield* executeGitWithStableDiagnostics(
-            "GitVcsDriver.commit.commit",
-            cwd,
-            args,
-            {
-              maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-              stdin: selection?.stdin,
-              ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-              ...(progress ? { progress } : {}),
-            },
-          );
+          // Check identity without running hooks so a localized Git diagnostic cannot hide the
+          // actionable identity guidance, while the real commit below retains the host locale.
+          yield* executeGitWithStableDiagnostics("GitVcsDriver.commit.authorIdentity", cwd, [
+            "var",
+            "GIT_AUTHOR_IDENT",
+          ]);
+          yield* executeGitWithStableDiagnostics("GitVcsDriver.commit.committerIdentity", cwd, [
+            "var",
+            "GIT_COMMITTER_IDENT",
+          ]);
+          const result = yield* executeGit("GitVcsDriver.commit.commit", cwd, args, {
+            maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+            stdin: selection?.stdin,
+            ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+            ...(progress ? { progress } : {}),
+          });
           return { selection, result };
         }).pipe(Effect.onError(() => snapshot?.restore ?? Effect.void));
       }),
