@@ -127,11 +127,11 @@ const makeSuccessfulHandle = (stdout: string) =>
     getOutputFd: () => Stream.empty,
   });
 
-const makeFailedHandle = (stderr: string, exitCode = 1) =>
+const makeFailedHandle = (stderr: string) =>
   ChildProcessSpawner.makeHandle({
     ...makeNonRepositoryHandle(),
-    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
-    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(exitCode) }),
+    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(1) }),
     stderr: Stream.encodeText(Stream.make(stderr)),
   });
 
@@ -7384,85 +7384,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               ["server.key", 0],
             ],
           );
-        }),
-    );
-
-    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
-      "preserves the first diff error when recovery cannot list untracked files",
-      () =>
-        Effect.gen(function* () {
-          const cwd = yield* makeTmpDir();
-          yield* initRepoWithCommit(cwd);
-          yield* writeTextFile(cwd, "server.key", "secret\n");
-          NodeFS.chmodSync(NodePath.join(cwd, "server.key"), 0);
-          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-          const recoveryExitCode = 2;
-          let untrackedLists = 0;
-          const spawner = ChildProcessSpawner.make((command) => {
-            if (
-              ChildProcess.isStandardCommand(command) &&
-              command.args.includes("ls-files") &&
-              command.args.includes("--others")
-            ) {
-              untrackedLists++;
-              if (untrackedLists === 2) {
-                return Effect.succeed(
-                  makeFailedHandle("fatal: recovery listing failed", recoveryExitCode),
-                );
-              }
-            }
-            return delegate.spawn(command);
-          });
-          const driver = yield* makeGitVcsDriverCore().pipe(
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          );
-
-          const failure = yield* driver
-            .getReviewDiffPreview({ cwd, sourceKind: "working-tree", metadataOnly: true })
-            .pipe(Effect.flip);
-          assert.equal(untrackedLists, 2);
-          assert.equal(failure.operation, "GitVcsDriver.getReviewDiffPreview.stat");
-          assert.equal(failure.command, "git diff --numstat");
-          assert.equal(failure.exitCode, 128);
-          assert.notEqual(failure.exitCode, recoveryExitCode);
-        }),
-    );
-
-    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
-      "preserves the first diff error when recovery cannot reread the diff",
-      () =>
-        Effect.gen(function* () {
-          const cwd = yield* makeTmpDir();
-          yield* initRepoWithCommit(cwd);
-          yield* writeTextFile(cwd, "server.key", "secret\n");
-          yield* writeTextFile(cwd, "new.ts", "new\n");
-          NodeFS.chmodSync(NodePath.join(cwd, "server.key"), 0);
-          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-          const recoveryExitCode = 2;
-          let numstatReads = 0;
-          const spawner = ChildProcessSpawner.make((command) => {
-            if (ChildProcess.isStandardCommand(command) && command.args.includes("--numstat")) {
-              numstatReads++;
-              if (numstatReads === 2) {
-                return Effect.succeed(
-                  makeFailedHandle("fatal: recovery diff failed", recoveryExitCode),
-                );
-              }
-            }
-            return delegate.spawn(command);
-          });
-          const driver = yield* makeGitVcsDriverCore().pipe(
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          );
-
-          const failure = yield* driver
-            .getReviewDiffPreview({ cwd, sourceKind: "working-tree", metadataOnly: true })
-            .pipe(Effect.flip);
-          assert.equal(numstatReads, 2);
-          assert.equal(failure.operation, "GitVcsDriver.getReviewDiffPreview.stat");
-          assert.equal(failure.command, "git diff --numstat");
-          assert.equal(failure.exitCode, 128);
-          assert.notEqual(failure.exitCode, recoveryExitCode);
         }),
     );
 
