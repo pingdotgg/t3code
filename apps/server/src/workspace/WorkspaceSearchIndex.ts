@@ -2785,7 +2785,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
 
   const searchContents: WorkspaceSearchIndex["Service"]["searchContents"] = Effect.fn(
     "WorkspaceSearchIndex.searchContents",
-  )(function* (input) {
+  )(function* (rawInput) {
+    // macOS stores file contents and names in NFD, while search input arrives in NFC.
+    const input =
+      hostPlatform === "darwin"
+        ? { ...rawInput, query: rawInput.query.normalize("NFD") }
+        : rawInput;
     const wordRegex =
       input.wholeWord && input.useRegex ? simplifyWholeWordRegex(input.query) : undefined;
     if (wordRegex === "") return { matches: [], truncated: false };

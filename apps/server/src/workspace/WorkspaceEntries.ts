@@ -510,7 +510,10 @@ export const make = Effect.gen(function* () {
       // A `prunable` record's directory is gone; another checkout may now sit there.
       if (worktree === undefined || fields.some((field) => field.startsWith("prunable"))) return [];
       const root = worktree.slice("worktree ".length);
-      const relativeRoot = path.relative(realCwd, root);
+      const relativeRoot = path.relative(
+        normalizeComparablePath(realCwd),
+        normalizeComparablePath(root),
+      );
       return relativeRoot === "" ||
         relativeRoot === ".." ||
         relativeRoot.startsWith(`..${path.sep}`) ||
@@ -925,9 +928,9 @@ export const make = Effect.gen(function* () {
       (relativePath) =>
         Effect.promise(async () => {
           // lstat: following a link could stall on a slow or remote target.
-          const stat = await NodeFSP.lstat(path.join(normalizedCwd, relativePath)).catch(
-            () => null,
-          );
+          const stat = await NodeFSP.lstat(
+            path.join(normalizedCwd, normalizeFilesystemPath(relativePath)),
+          ).catch(() => null);
           return stat?.isFile() ? { path: relativePath, byteLength: stat.size } : null;
         }),
       { concurrency: "unbounded" },

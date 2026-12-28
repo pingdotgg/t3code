@@ -416,7 +416,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-korean-names-" });
         const nfdName = "시안".normalize("NFD");
         const nfdFile = "보고서.md".normalize("NFD");
-        yield* writeTextFile(cwd, `${nfdName}/${nfdFile}`, "needle");
+        const nfdContents = "설명".normalize("NFD");
+        yield* writeTextFile(cwd, `${nfdName}/${nfdFile}`, `${nfdContents}\nneedle`);
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const nfdLink = "링크.md".normalize("NFD");
@@ -465,7 +466,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
           return yield* workspaceEntries.searchContents({
             cwd,
-            query: "needle",
+            query: "설명",
             limit: 10,
             caseSensitive: true,
             wholeWord: false,
@@ -643,6 +644,68 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         }).pipe(Effect.provide(darwinLayer));
 
         expect(result.entries).toEqual([{ path: "시안/보고서.md", kind: "file" }]);
+      }),
+    );
+
+    it.effect("keeps nested worktrees under decomposed project roots", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const vcsProcess = yield* VcsProcess.VcsProcess;
+        const container = yield* makeTempDir();
+        const nfdProject = path.join(container, "프로젝트".normalize("NFD"));
+        const nfcProject = path.join(container, "프로젝트");
+        yield* fileSystem.makeDirectory(nfdProject);
+        yield* git(nfdProject, ["init"]);
+        yield* writeTextFile(nfdProject, ".gitignore", ".worktrees/\n");
+        yield* git(nfdProject, ["add", "."]);
+        yield* git(nfdProject, [
+          "-c",
+          "user.email=t@t",
+          "-c",
+          "user.name=t",
+          "commit",
+          "-m",
+          "init",
+        ]);
+        yield* git(nfdProject, ["worktree", "add", ".worktrees/x"]);
+        yield* writeTextFile(nfdProject, ".worktrees/x/src/only.ts");
+        yield* fileSystem.symlink(nfdProject, nfcProject);
+
+        const wrappedVcsProcess = Layer.succeed(
+          VcsProcess.VcsProcess,
+          VcsProcess.VcsProcess.of({
+            run: (input) =>
+              vcsProcess
+                .run(input)
+                .pipe(
+                  Effect.map((result) =>
+                    input.operation === "WorkspaceEntries.listWorktrees"
+                      ? { ...result, stdout: result.stdout.replaceAll(nfdProject, nfcProject) }
+                      : result,
+                  ),
+                ),
+          }),
+        );
+        const darwinLayer = Layer.effect(
+          WorkspaceEntries.WorkspaceEntries,
+          WorkspaceEntries.make,
+        ).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(WorkspacePaths.layer),
+          Layer.provide(wrappedVcsProcess),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
+        );
+
+        const result = yield* searchWorkspaceEntries({
+          cwd: nfdProject,
+          query: "src/only.ts",
+          limit: 10,
+          kind: "file",
+        }).pipe(Effect.provide(darwinLayer));
+
+        expect(result.entries).toEqual([{ path: ".worktrees/x/src/only.ts", kind: "file" }]);
       }),
     );
 
