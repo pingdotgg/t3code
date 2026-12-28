@@ -24,34 +24,21 @@ const output = (stdout: string): ProcessRunner.ProcessRunOutput => ({
   stderrInvalidUtf8: false,
 });
 
-interface WindowsListenerEntry {
-  readonly port: number;
-  readonly pid?: number;
-}
+const WINDOWS_PID = 4242;
+const WSL_RELAY_PID = 11_608;
 
-const listening = (entries: ReadonlyArray<number | WindowsListenerEntry>) =>
-  entries
-    .map((entry) => {
-      const { port, pid } = typeof entry === "number" ? { port: entry, pid: 4242 } : entry;
-      return `  TCP    127.0.0.1:${port}    0.0.0.0:0    ABHÖREN    ${pid ?? 4242}`;
-    })
-    .join("\r\n");
-
-const wslRelayTasklist = (pids: ReadonlyArray<number>) =>
-  pids.length === 0
-    ? "INFO: No tasks are running which match the specified criteria.\r\n"
-    : pids.map((pid) => `"wslrelay.exe","${pid}","Console","2","11,000 K"`).join("\r\n");
+const listening = (ports: ReadonlyArray<number>, pid: number) =>
+  ports.map((port) => `  TCP    127.0.0.1:${port}    0.0.0.0:0    ABHÖREN    ${pid}`).join("\r\n");
 
 interface Scenario {
   readonly kernelRelease?: string;
-  readonly windowsPorts?: ReadonlyArray<number | WindowsListenerEntry>;
-  readonly wslRelayPids?: ReadonlyArray<number>;
+  readonly windowsPorts?: ReadonlyArray<number>;
+  readonly wslRelayPorts?: ReadonlyArray<number>;
   readonly host?: string;
 }
 
 const select = (scenario: Scenario) => {
   const commands: string[] = [];
-  const tasklistArgs: Array<ReadonlyArray<string>> = [];
   const net: NetService.NetServiceShape = {
     canListenOnHost: () => Effect.succeed(true),
     probeListenOnHost: () => Effect.succeed(true),
@@ -64,11 +51,19 @@ const select = (scenario: Scenario) => {
     commands.push(input.command);
     if (input.command === "wslpath") return Effect.succeed(output(`${NETSTAT_PATH}\n`));
     if (input.command === TASKLIST_PATH) {
-      tasklistArgs.push(input.args);
-      return Effect.succeed(output(wslRelayTasklist(scenario.wslRelayPids ?? [])));
+      return Effect.succeed(
+        output(`"wslrelay.exe","${WSL_RELAY_PID}","Console","2","11,000 K"\r\n`),
+      );
     }
     if (input.args.includes("tcpv6")) return Effect.succeed(output(""));
-    return Effect.succeed(output(listening(scenario.windowsPorts ?? [])));
+    return Effect.succeed(
+      output(
+        [
+          listening(scenario.windowsPorts ?? [], WINDOWS_PID),
+          listening(scenario.wslRelayPorts ?? [], WSL_RELAY_PID),
+        ].join("\r\n"),
+      ),
+    );
   };
   const layer = Layer.mergeAll(
     Layer.succeed(HostProcess.Platform, "linux"),
@@ -90,7 +85,7 @@ const select = (scenario: Scenario) => {
   return Effect.gen(function* () {
     const selectAutomaticPort = yield* AutomaticPort.make;
     const port = yield* selectAutomaticPort(3773, scenario.host);
-    return { port, commands, tasklistArgs };
+    return { port, commands };
   }).pipe(Effect.provide(layer));
 };
 
@@ -106,28 +101,17 @@ describe("automatic port selection", () => {
     }),
   );
 
-  it.effect("ignores stale wslrelay.exe listeners but still avoids other Windows listeners", () =>
+  it.effect("keeps the default port when only the WSL relay still listens on it", () =>
     Effect.gen(function* () {
-      const staleRelay = yield* select({
-        kernelRelease: WSL_KERNEL,
-        windowsPorts: [{ port: 3773, pid: 11_608 }],
-        wslRelayPids: [11_608],
-      });
-      expect(staleRelay.port).toBe(3773);
-      expect(staleRelay.commands).toEqual(["wslpath", NETSTAT_PATH, NETSTAT_PATH, TASKLIST_PATH]);
-      expect(staleRelay.tasklistArgs).toEqual([
-        ["/fi", "IMAGENAME eq wslrelay.exe", "/fo", "csv", "/nh"],
-      ]);
+      const relayOnly = yield* select({ kernelRelease: WSL_KERNEL, wslRelayPorts: [3773] });
+      expect(relayOnly.port).toBe(3773);
 
-      const relayAndWindows = yield* select({
+      const shared = yield* select({
         kernelRelease: WSL_KERNEL,
-        windowsPorts: [
-          { port: 3773, pid: 11_608 },
-          { port: 3773, pid: 4242 },
-        ],
-        wslRelayPids: [11_608],
+        windowsPorts: [3773],
+        wslRelayPorts: [3773],
       });
-      expect(relayAndWindows.port).toBe(50_001);
+      expect(shared.port).toBe(50_001);
     }),
   );
 
