@@ -4711,6 +4711,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return yield* acceptSteer(state, state.active, event.data.inboxID);
       }
       if (event.type === "session.inbox.cancelled" || event.type === "session.inbox.delivered") {
+        // A stopped prompt stays queued and still delivers its notes, unless another client cancels it.
+        if (
+          event.type === "session.inbox.cancelled" &&
+          event.data.inboxID.startsWith("msg_t3_turn_")
+        ) {
+          yield* forgetAppNotes(state);
+        }
         const report = state.reports.get(event.data.inboxID);
         state.reports.delete(event.data.inboxID);
         const external = state.externalPrompts.get(event.data.inboxID);
