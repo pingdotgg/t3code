@@ -266,6 +266,8 @@ it.effect(
       assert.equal(env.GH_TOKEN, "work-token");
       assert.equal(env.T3CODE_THREAD_ID, thread.id);
       assert.equal(env.T3CODE_PROGRESS_URL, "http://100.64.0.9:3773/api/progress");
+      assert.equal(env.T3CODE_HOST, "100.64.0.9");
+      assert.equal(env.T3CODE_PORT, "3773");
       assert.equal(env.T3CODE_PROGRESS_TOKEN, progress.token);
       assert.isUndefined(env.T3CODE_TERMINAL_ID);
       assert.notInclude(JSON.stringify(turn), progress.token);

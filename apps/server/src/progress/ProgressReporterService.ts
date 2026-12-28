@@ -1,3 +1,4 @@
+import * as NodeNet from "node:net";
 import type {
   ProgressDismissInput,
   ProgressLaneSnapshot,
@@ -7,6 +8,7 @@ import type {
   ProgressReportHttpInput,
   ProgressTaskSnapshot,
 } from "@t3tools/contracts/progress";
+import { formatHostForUrl, normalizeHostname } from "@t3tools/shared/hostClassification";
 import {
   type EwmaRateState,
   parseTerminalProgressChunk,
@@ -269,11 +271,22 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
     return result;
   };
 
+  const origin = runtimeOriginForConfig(config, config.port);
+  const host = normalizeHostname(new URL(origin).hostname);
+  // akcode-progress 0.3 checks the numeric bind address against the URL before sending a token.
+  // Avoid setting CLI bind overrides for ordinary loopback sessions.
+  const verifiedSession =
+    NodeNet.isIP(host) && host !== "127.0.0.1" && host !== "::1"
+      ? { T3CODE_HOST: host, T3CODE_PORT: String(config.port) }
+      : undefined;
   const environmentFor: ProgressReporterShape["environmentFor"] = ({ threadId, terminalId }) => ({
     AKCODE_PROGRESS: "1",
     AKCODE_PROGRESS_VERSION: "2",
     T3CODE_THREAD_ID: threadId,
-    T3CODE_PROGRESS_URL: `${runtimeOriginForConfig(config, config.port)}/api/progress`,
+    ...verifiedSession,
+    T3CODE_PROGRESS_URL: verifiedSession
+      ? `http://${formatHostForUrl(host)}:${config.port}/api/progress`
+      : `${origin}/api/progress`,
     T3CODE_PROGRESS_TOKEN: token,
     AKCODE_THREAD_ID: threadId,
     ...(terminalId === undefined

@@ -39,6 +39,8 @@ describe("ProgressReporterService", () => {
         assert.strictEqual(env.T3CODE_THREAD_ID, "th-1");
         assert.strictEqual(env.T3CODE_TERMINAL_ID, "term-1");
         assert.strictEqual(env.T3CODE_PROGRESS_URL, "http://127.0.0.1:13773/api/progress");
+        assert.isUndefined(env.T3CODE_HOST);
+        assert.isUndefined(env.T3CODE_PORT);
         assert.strictEqual(env.T3CODE_PROGRESS_TOKEN, svc.token);
 
         yield* svc.reportHttp({
