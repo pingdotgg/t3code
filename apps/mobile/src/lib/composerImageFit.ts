@@ -72,6 +72,16 @@ async function renderAndRelease(context: ImageManipulatorContext) {
   }
 }
 
+async function removeDiscardedRender(uri: string): Promise<void> {
+  try {
+    const { File } = await import("expo-file-system");
+    const discarded = new File(uri);
+    if (discarded.exists) discarded.delete();
+  } catch (error) {
+    console.warn("[composer-images] could not remove discarded render", error);
+  }
+}
+
 async function renderPhotoLoop(
   uri: string,
   format: "jpeg" | "png",
@@ -95,12 +105,19 @@ async function renderPhotoLoop(
         compress: PHOTO_JPEG_QUALITY,
         base64: includeBase64,
       });
-      let sizeBytes = estimateBase64ByteSize(saved.base64 ?? "");
-      if (!includeBase64) {
-        const { File } = await import("expo-file-system");
-        sizeBytes = new File(saved.uri).size ?? 0;
+      let sizeBytes = 0;
+      try {
+        sizeBytes = estimateBase64ByteSize(saved.base64 ?? "");
+        if (!includeBase64) {
+          const { File } = await import("expo-file-system");
+          sizeBytes = new File(saved.uri).size ?? 0;
+        }
+      } catch (error) {
+        await removeDiscardedRender(saved.uri);
+        throw error;
       }
       if (sizeBytes <= 0) {
+        await removeDiscardedRender(saved.uri);
         throw new Error("The rendered photo has no bytes.");
       }
       // PNG ignores compress, so a resampled PNG can encode larger than its original.
@@ -108,13 +125,7 @@ async function renderPhotoLoop(
       if (size === null) {
         return { base64: saved.base64, sizeBytes, uri: saved.uri };
       }
-      try {
-        const { File } = await import("expo-file-system");
-        const discarded = new File(saved.uri);
-        if (discarded.exists) discarded.delete();
-      } catch (error) {
-        console.warn("[composer-images] could not remove discarded render", error);
-      }
+      await removeDiscardedRender(saved.uri);
     }
   } finally {
     image.release();

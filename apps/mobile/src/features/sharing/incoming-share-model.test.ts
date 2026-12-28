@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
 import type { ResolvedSharePayload, SharePayload } from "expo-sharing";
 
@@ -13,6 +13,29 @@ import {
 
 const nativeImage = vi.hoisted(() => ({
   resize: vi.fn(),
+  savedUri: "file:///cache/resized.png",
+  cacheUri: "file:///caches",
+  deleteFile: vi.fn(),
+}));
+
+vi.mock("expo-file-system", () => ({
+  File: class {
+    readonly uri: string;
+    constructor(uri: string) {
+      this.uri = uri;
+    }
+    get exists(): boolean {
+      return true;
+    }
+    delete(): void {
+      nativeImage.deleteFile(this.uri);
+    }
+  },
+  Paths: {
+    get cache() {
+      return { uri: nativeImage.cacheUri };
+    },
+  },
 }));
 
 vi.mock("expo-image-manipulator", () => ({
@@ -30,7 +53,7 @@ vi.mock("expo-image-manipulator", () => ({
         renderAsync: async () => ({
           ...size,
           release: () => {},
-          saveAsync: async () => ({ uri: "file:///cache/resized.png", base64: "YWJj" }),
+          saveAsync: async () => ({ uri: nativeImage.savedUri, base64: "YWJj" }),
         }),
       };
       return context;
@@ -39,6 +62,12 @@ vi.mock("expo-image-manipulator", () => ({
 }));
 
 describe("incoming native shares", () => {
+  beforeEach(() => {
+    nativeImage.resize.mockClear();
+    nativeImage.deleteFile.mockClear();
+    nativeImage.savedUri = "file:///cache/resized.png";
+    nativeImage.cacheUri = "file:///caches";
+  });
   it("converts shared text, URLs, and images into a durable composer draft", async () => {
     const image: SharePayload = {
       shareType: "image",
@@ -140,6 +169,56 @@ describe("incoming native shares", () => {
     ]);
     expect(draft.warnings).toEqual([]);
     expect(removeOwnedFile).not.toHaveBeenCalledWith(persistedUri);
+  });
+
+  it("cleans up ImageManipulator cache renders after persisting or failing a resized share", async () => {
+    const header = Buffer.alloc(24);
+    header.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    header.set([0x49, 0x48, 0x44, 0x52], 12);
+    header.writeUInt32BE(3000, 16);
+    header.writeUInt32BE(1500, 20);
+    const cacheRender = "file:///caches/ImageManipulator/44444444-4444-4444-8444-444444444444.png";
+    const persistedUri = "file:///documents/t3-composer-attachments/screenshot.png";
+    nativeImage.savedUri = cacheRender;
+
+    const draft = await buildIncomingShareDraft({
+      id: "share-resize-cleanup",
+      createdAt: "2026-07-15T10:00:00.000Z",
+      payloads: [
+        { shareType: "image", value: "content://shared/screenshot", mimeType: "image/png" },
+      ],
+      resolvedPayloads: [],
+      fileReader: {
+        readBase64: async () => header.toString("base64"),
+        persistFile: async () => persistedUri,
+        readSize: async () => 3,
+        removeOwnedFile: async () => undefined,
+      },
+    });
+
+    expect(draft.attachments).toHaveLength(1);
+    expect(nativeImage.deleteFile.mock.calls).toEqual([[cacheRender]]);
+
+    nativeImage.deleteFile.mockClear();
+    const failedDraft = await buildIncomingShareDraft({
+      id: "share-resize-fail",
+      createdAt: "2026-07-15T10:00:00.000Z",
+      payloads: [
+        { shareType: "image", value: "content://shared/screenshot", mimeType: "image/png" },
+      ],
+      resolvedPayloads: [],
+      fileReader: {
+        readBase64: async () => header.toString("base64"),
+        persistFile: async () => {
+          throw new Error("disk full");
+        },
+        readSize: async () => 3,
+        removeOwnedFile: async () => undefined,
+      },
+    });
+
+    expect(failedDraft.attachments).toEqual([]);
+    expect(nativeImage.deleteFile.mock.calls).toEqual([[cacheRender]]);
   });
 
   it("attaches a shared image labelled image/jpg as an image/jpeg image", async () => {

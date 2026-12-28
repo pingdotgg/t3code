@@ -2,6 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   composerAttachmentFileReferenceKey,
+  isImageManipulatorCacheFile,
+  isImagePickerCacheFile,
   resolveOwnedComposerAttachmentFileUri,
 } from "./composerAttachmentFiles";
 
@@ -35,5 +37,60 @@ describe("owned attachment paths", () => {
         `file:///var/mobile/Containers/Data/Application/${CURRENT_CONTAINER}/Documents/`,
       ),
     ).toBeNull();
+  });
+
+  it("matches only strict ImagePicker and ImageManipulator cache URIs", () => {
+    const iosCache = "file:///var/mobile/Caches/";
+    const androidCache = "file:///data/user/0/codes.t3.app/cache";
+
+    expect(
+      isImagePickerCacheFile(
+        `file:///private/var/mobile/Caches/ImagePicker/${OLD_CONTAINER}.heic`,
+        iosCache,
+      ),
+    ).toBe(true);
+    expect(
+      isImagePickerCacheFile(
+        `file:///data/data/codes.t3.app/cache/ImagePicker/${OLD_CONTAINER}`,
+        androidCache,
+      ),
+    ).toBe(true);
+    expect(
+      isImagePickerCacheFile(`file:///var/mobile/Caches/ImagePicker/${OLD_CONTAINER}.`, iosCache),
+    ).toBe(true);
+
+    expect(
+      isImageManipulatorCacheFile(
+        `file:///private/var/mobile/Caches/ImageManipulator/${OLD_CONTAINER}.jpg`,
+        iosCache,
+      ),
+    ).toBe(true);
+    expect(
+      isImageManipulatorCacheFile(
+        `file:///data/data/codes.t3.app/cache/ImageManipulator/${OLD_CONTAINER}.png`,
+        androidCache,
+      ),
+    ).toBe(true);
+
+    for (const rejected of [
+      `file:///var/mobile/Caches/ImagePicker/..%2F${OLD_CONTAINER}.jpg`,
+      `file:///var/mobile/Caches/ImagePicker/nested/${OLD_CONTAINER}.jpg`,
+      "file:///var/mobile/Caches/ImagePicker/photo.jpg",
+      `file:///var/mobile/Documents/t3-composer-attachments/${OLD_CONTAINER}-photo.jpg`,
+      "content://media/external/images/media/42",
+      "ph://asset-id",
+    ]) {
+      expect(isImagePickerCacheFile(rejected, iosCache)).toBe(false);
+    }
+
+    for (const rejected of [
+      `file:///var/mobile/Caches/ImageManipulator/${OLD_CONTAINER}`,
+      `file:///var/mobile/Caches/ImageManipulator/${OLD_CONTAINER}.`,
+      `file:///var/mobile/Caches/ImageManipulator/..%2F${OLD_CONTAINER}.jpg`,
+      `file:///var/mobile/Caches/ImagePicker/${OLD_CONTAINER}.jpg`,
+      "content://media/external/images/media/42",
+    ]) {
+      expect(isImageManipulatorCacheFile(rejected, iosCache)).toBe(false);
+    }
   });
 });

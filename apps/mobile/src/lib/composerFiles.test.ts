@@ -268,6 +268,86 @@ describe("composer file attachments", () => {
         expect(imageFiles.get(`${STORED}-${name}`)).toBe(original.base64);
       },
     );
+
+    it("deletes a 0-byte ImageManipulator render before failing", async () => {
+      const emptyRender =
+        "file:///caches/ImageManipulator/11111111-1111-4111-8111-111111111111.jpg";
+      native.saved = { uri: emptyRender };
+      mocks.size.mockImplementation((uri: string) => (uri === emptyRender ? 0 : 42));
+      mocks.pickMedia.mockResolvedValue({
+        canceled: false,
+        assets: [photo],
+      });
+
+      const result = await pickComposerImages({ existingCount: 0 });
+
+      expect(result).toEqual({
+        images: [],
+        error: "Failed to read 'photo.HEIC'.",
+      });
+      expect(mocks.delete).toHaveBeenCalledWith(emptyRender);
+    });
+
+    it("cleans up verified ImagePicker cache files after staging and refusal without touching external or durable files", async () => {
+      const stagedPhoto = "file:///caches/ImagePicker/11111111-1111-4111-8111-111111111111.png";
+      const stagedLiveVideo = "file:///caches/ImagePicker/11111111-1111-4111-8111-111111111111.mov";
+      const externalPhoto = "file:///picker/keep.png";
+      imageFiles.set(stagedPhoto, ONE_PIXEL_PNG);
+      imageFiles.set(externalPhoto, ONE_PIXEL_PNG);
+      mocks.pickMedia.mockResolvedValueOnce({
+        canceled: false,
+        assets: [
+          {
+            ...photo,
+            uri: stagedPhoto,
+            fileName: "live.png",
+            mimeType: "image/png",
+            pairedVideoAsset: {
+              uri: stagedLiveVideo,
+              type: "video",
+              fileName: "live.mov",
+              mimeType: "video/quicktime",
+              width: 1920,
+              height: 1080,
+            },
+          },
+          {
+            ...photo,
+            uri: externalPhoto,
+            fileName: "keep.png",
+            mimeType: "image/png",
+          },
+        ],
+      });
+
+      const staged = await pickComposerMedia({ existingCount: 0 });
+      expect(staged.error).toBeNull();
+      expect(staged.attachments).toHaveLength(2);
+      expect(mocks.copy).toHaveBeenCalledBefore(mocks.delete);
+      expect(mocks.delete.mock.calls).toEqual([[stagedPhoto], [stagedLiveVideo]]);
+      expect(mocks.delete).not.toHaveBeenCalledWith(externalPhoto);
+      expect(mocks.delete).not.toHaveBeenCalledWith(`${STORED}-live.png`);
+
+      mocks.delete.mockClear();
+      mocks.cacheUri = "file:///var/mobile/Caches";
+      const refusedPhoto =
+        "file:///private/var/mobile/Caches/ImagePicker/22222222-2222-4222-8222-222222222222.heic";
+      const contentPhoto = "content://media/external/images/media/99";
+      mocks.pickMedia.mockResolvedValueOnce({
+        canceled: false,
+        assets: [
+          { ...photo, uri: refusedPhoto },
+          { ...photo, uri: contentPhoto, fileName: "user.jpg", mimeType: "image/jpeg" },
+        ],
+      });
+
+      const refused = await pickComposerMedia({
+        existingCount: 0,
+        acceptSelection: () => false,
+      });
+      expect(refused).toEqual({ attachments: [], error: null });
+      expect(mocks.delete.mock.calls).toEqual([[refusedPhoto]]);
+    });
   });
 
   describe("composer videos", () => {
@@ -565,6 +645,67 @@ describe("composer file attachments", () => {
         error: null,
       });
       expect(imageFiles.get(`${STORED}-photo.png`)).toBe("YWJj");
+    });
+
+    it("cleans up ImageManipulator cache files after resizing picked images whether persisted, oversized, or failing", async () => {
+      const header = Buffer.alloc(24);
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header);
+      header.write("IHDR", 12);
+      header.writeUInt32BE(4000, 16);
+      header.writeUInt32BE(3000, 20);
+      const original = header.toString("base64");
+      const fittedUri = "file:///caches/ImageManipulator/33333333-3333-4333-8333-333333333333.png";
+      let fittedSize = 3;
+
+      mocks.readBase64.mockResolvedValue(original);
+      imageFiles.set("file:///picker/photo.png", original);
+      mocks.size.mockImplementation((uri: string) => {
+        if (uri === fittedUri) return fittedSize;
+        const stored = imageFiles.get(uri);
+        return stored === undefined ? 42 : Buffer.from(stored, "base64").byteLength;
+      });
+      mocks.manipulate.mockImplementation(() => {
+        const context = {
+          release: vi.fn(),
+          resize: () => context,
+          renderAsync: vi.fn(async () => ({
+            width: 2000,
+            height: 1500,
+            release: vi.fn(),
+            saveAsync: vi.fn(async () => {
+              imageFiles.set(fittedUri, "YWJj");
+              return { uri: fittedUri };
+            }),
+          })),
+        };
+        return context;
+      });
+      mocks.pickFile.mockResolvedValue({
+        canceled: false,
+        assets: [{ uri: "file:///picker/photo.png", name: "photo.png", mimeType: "image/png" }],
+      });
+
+      const persisted = await pickComposerFiles({ existingCount: 0 });
+      expect(persisted.error).toBeNull();
+      expect(persisted.files).toHaveLength(1);
+      expect(mocks.delete).toHaveBeenCalledWith(fittedUri);
+
+      mocks.delete.mockClear();
+      fittedSize = PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1;
+      const oversized = await pickComposerFiles({ existingCount: 0 });
+      expect(oversized.error).toBeNull();
+      expect(oversized.files).toHaveLength(1);
+      expect(mocks.delete).toHaveBeenCalledWith(fittedUri);
+
+      mocks.delete.mockClear();
+      fittedSize = 3;
+      mocks.copy.mockImplementation((source: string) => {
+        if (source === fittedUri) throw new Error("disk full");
+      });
+      const failed = await pickComposerFiles({ existingCount: 0 });
+      expect(failed.files).toEqual([]);
+      expect(failed.error).toBe("disk full");
+      expect(mocks.delete).toHaveBeenCalledWith(fittedUri);
     });
   });
 

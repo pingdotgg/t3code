@@ -21,9 +21,17 @@ import { estimateBase64ByteSize } from "./base64";
 import {
   COMPOSER_ATTACHMENT_DIRECTORY,
   isComposerAttachmentFileRetained,
+  removeDocumentPickerCacheFiles,
+  removeImageManipulatorCacheFiles,
+  removeImagePickerCacheFiles,
   resolveOwnedComposerAttachmentFileUri,
-  isDocumentPickerCacheFile,
 } from "./composerAttachmentFiles";
+
+export {
+  removeDocumentPickerCacheFiles,
+  removeImageManipulatorCacheFiles,
+  removeImagePickerCacheFiles,
+};
 import { imageMimeType, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
@@ -333,27 +341,6 @@ export async function createComposerFileAttachment(input: {
   }
 }
 
-/** Deletes the cache copies `getDocumentAsync({ copyToCacheDirectory: true })` made once they are consumed. */
-export async function removeDocumentPickerCacheFiles(uris: ReadonlyArray<string>): Promise<void> {
-  if (uris.length === 0) {
-    return;
-  }
-  const { File, Paths } = await import("expo-file-system");
-  for (const uri of uris) {
-    if (!isDocumentPickerCacheFile(uri, Paths.cache.uri)) {
-      continue;
-    }
-    try {
-      const file = new File(uri);
-      if (file.exists) {
-        file.delete();
-      }
-    } catch (error) {
-      console.warn("[composer-attachments] could not remove picker cache copy", error);
-    }
-  }
-}
-
 export async function pickComposerFiles(input: {
   readonly existingCount: number;
   readonly maxBytes?: number;
@@ -429,6 +416,7 @@ export async function pickComposerFiles(input: {
           continue;
         }
         let fileUri = attachment.fileUri;
+        let candidateUri: string | undefined;
         try {
           const candidate = await fitComposerImageFile({
             uri: fileUri,
@@ -437,6 +425,7 @@ export async function pickComposerFiles(input: {
           }).catch(() => {
             throw new Error(m(msg`'${{ name }}' is empty or could not be read.`));
           });
+          candidateUri = candidate?.uri;
           const fitted =
             candidate !== null && candidate.sizeBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
               ? candidate
@@ -452,6 +441,10 @@ export async function pickComposerFiles(input: {
         } catch (cause) {
           await removePersistedComposerAttachmentFile(attachment.fileUri);
           throw cause;
+        } finally {
+          if (candidateUri !== undefined) {
+            await removeImageManipulatorCacheFiles([candidateUri]);
+          }
         }
         attachments.push(await ownedComposerImageAttachment({ fileUri, name, mimeType }));
       } catch (cause) {
@@ -572,6 +565,11 @@ export async function pickComposerMedia(input: {
   } finally {
     if (source !== "library") {
       for (const asset of result.assets) await removeTemporaryCapture(asset.uri);
+    } else {
+      const stagedUris = result.assets.flatMap((asset) =>
+        asset.pairedVideoAsset?.uri ? [asset.uri, asset.pairedVideoAsset.uri] : [asset.uri],
+      );
+      await removeImagePickerCacheFiles(stagedUris);
     }
   }
 }
