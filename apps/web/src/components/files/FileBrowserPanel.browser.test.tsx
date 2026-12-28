@@ -17,7 +17,7 @@ const entries: readonly ProjectEntry[] = [
 const loadingDirectories: ReadonlySet<string> = new Set();
 const directory: {
   entries: readonly ProjectEntry[];
-  load: () => Promise<void>;
+  load: (directoryPath: string) => Promise<void>;
   refresh: () => void;
   revalidate: (directoryPath: string) => void;
   ready: boolean;
@@ -35,7 +35,9 @@ const directory: {
   loadingDirectories,
 };
 const pathSearch = {
-  entries: [],
+  get entries(): readonly ProjectEntry[] {
+    return [];
+  },
   isPending: false,
   error: null,
   truncated: false,
@@ -268,6 +270,50 @@ describe("FileBrowserPanel", () => {
       expect(findTreeRow("my notes.md")).not.toBeNull();
       expect(findTreeRow("README.md")).toBeNull();
     });
+  });
+
+  it("lists a folder opened during search, with its unlisted ancestors and only child", async () => {
+    const renderPanel = () => (
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo-open-in-search"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />
+    );
+    using _listing = withDirectoryListing([{ path: "packages", kind: "directory" }]);
+    using load = vi.spyOn(directory, "load");
+    using _search = vi
+      .spyOn(pathSearch, "entries", "get")
+      .mockReturnValue([{ path: "packages/app/dist", kind: "directory", ignored: true }]);
+    await using screen = await render(renderPanel());
+    const search = page.getByRole("searchbox", { name: "Search repo files" });
+    await userEvent.fill(search, "dist");
+    const folder = "packages/app/dist/";
+    await vi.waitFor(() => expect(findTreeRow(folder)?.ariaExpanded).toBe("true"));
+    findTreeRow(folder)!.click();
+    await vi.waitFor(() => expect(findTreeRow(folder)?.ariaExpanded).toBe("false"));
+    expect(load).not.toHaveBeenCalled();
+
+    findTreeRow(folder)!.click();
+    await vi.waitFor(() =>
+      expect(load.mock.calls.map(([path]) => path)).toEqual(
+        expect.arrayContaining(["packages", "packages/app", "packages/app/dist"]),
+      ),
+    );
+
+    directory.entries = [
+      { path: "packages", kind: "directory" },
+      { path: "packages/app", kind: "directory" },
+      { path: "packages/app/dist", kind: "directory", ignored: true },
+      { path: "packages/app/dist/assets", kind: "directory", ignored: true },
+    ];
+    await screen.rerender(renderPanel());
+    await vi.waitFor(() => expect(load).toHaveBeenCalledWith("packages/app/dist/assets"));
+    await expect.element(search).toHaveValue("dist");
   });
 
   it("keeps an open search accurate when a very large folder listing arrives", async () => {

@@ -1097,3 +1097,100 @@ it.effect(
       }).pipe(Effect.provide(layerTest));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect.each([
+  { mode: "missing-ref", restoreFiles: true },
+  { mode: "index-lock", restoreFiles: true },
+  { mode: "conversation-only", restoreFiles: false },
+] as const)(
+  "validates restore preconditions before provider rollback, mode=$mode",
+  ({ mode, restoreFiles }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const parent = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: `t3-v2-restore-${mode}-` }),
+      );
+      const repoDir = path.join(parent, "repo");
+      const worktreesDir = path.join(parent, "worktrees");
+      const worktreePath = path.join(worktreesDir, "worktree");
+      const readme = path.join(worktreePath, "README.md");
+      const threadId = ThreadId.make(`restore-${mode}`);
+      const providerThreadId = ProviderThreadId.make("restore-provider");
+      const instanceId = ProviderInstanceId.make("restore-instance");
+      const checkpointId = CheckpointId.make("restore-checkpoint");
+      const scopeId = CheckpointScopeId.make("restore-scope");
+      let providerRollbackCalls = 0;
+
+      yield* Effect.gen(function* () {
+        const git = yield* initGitRepo(repoDir, { "README.md": "start\n" });
+        yield* fs.makeDirectory(worktreesDir, { recursive: true });
+        yield* git("worktree", "add", "-b", "feature", worktreePath);
+        yield* seedRealGitRollbackThread({
+          prefix: mode,
+          threadId,
+          projectId: ProjectId.make("restore-project"),
+          workspaceRoot: repoDir,
+          instanceId,
+          providerThreadId,
+          providerSessionId: ProviderSessionId.make("restore-session"),
+          scopeId,
+          checkpointId,
+          worktreePath,
+          branch: "feature",
+        });
+
+        const baselineRef = yield* CheckpointService.checkpointRefForScopeOrdinal({
+          scopeId,
+          ordinalWithinScope: 0,
+        });
+        if (mode === "missing-ref" || mode === "conversation-only") {
+          yield* git("update-ref", "-d", baselineRef);
+        }
+        let indexLockPath: string | undefined;
+        if (mode === "index-lock" || mode === "conversation-only") {
+          indexLockPath = path.join(repoDir, ".git", "worktrees", "worktree", "index.lock");
+          yield* fs.writeFileString(indexLockPath, "locked");
+        }
+        yield* fs.writeFileString(readme, "dirty\n");
+
+        const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
+        const input = { threadId, providerThreadId, checkpointId, scopeId, restoreFiles };
+        if (!restoreFiles) {
+          yield* service.execute(input);
+          assert.equal(providerRollbackCalls, 1);
+          assert.equal(yield* fs.readFileString(readme), "dirty\n");
+          return;
+        }
+
+        const error = yield* service.execute(input).pipe(Effect.flip);
+        assert.equal(error.reason, "unexpected-failure");
+        assert.equal(
+          CheckpointRollbackService.rollbackFailureClientMessage(error),
+          mode === "index-lock"
+            ? VcsProcess.GIT_INDEX_LOCKED_DETAIL
+            : CheckpointRollbackService.ROLLBACK_FAILED_MESSAGE,
+        );
+        assert.equal(providerRollbackCalls, 0);
+        assert.equal(yield* fs.readFileString(readme), "dirty\n");
+
+        if (indexLockPath !== undefined) {
+          yield* fs.remove(indexLockPath, { force: true });
+          yield* service.execute(input);
+          assert.equal(providerRollbackCalls, 1);
+          assert.equal(yield* fs.readFileString(readme), "start\n");
+        }
+      }).pipe(
+        Effect.provide(
+          makeRealGitRollbackLayer({
+            worktreesDir,
+            instanceId,
+            onRollbackThread: () =>
+              Effect.sync(() => {
+                providerRollbackCalls += 1;
+              }),
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
