@@ -180,6 +180,14 @@ function hydratePosixShell(env: NodeJS.ProcessEnv, resolveShell: () => string | 
   }
 }
 
+/**
+ * A Claude Code session passes its own config folder on to what it launches, T3 Code included.
+ * Kept without CLAUDECODE: then the user exported it.
+ */
+export function dropLaunchingClaudeConfigDir(env: NodeJS.ProcessEnv): void {
+  if (env.CLAUDECODE !== undefined) delete env.CLAUDE_CONFIG_DIR;
+}
+
 export const fixPath = Effect.fn("fixPath")(function* (options?: {
   readonly shellEnvironmentPrepared?: boolean | undefined;
 }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
