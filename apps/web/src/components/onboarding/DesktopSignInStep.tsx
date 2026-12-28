@@ -14,13 +14,15 @@ import { useClientSettings, useClientSettingsHydrationStatus } from "../../hooks
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { resolveClerkSignInProps } from "../clerk/authRedirect";
-import { GitHubIcon, GoogleIcon } from "../Icons";
+import { AppleIcon, GitHubIcon, GoogleIcon } from "../Icons";
 import { Button, InlineButton } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 
-type SignInMethod = "github" | "google" | "email" | "passkey";
+const SOCIAL_METHODS = ["oauth_github", "oauth_google", "oauth_apple"] as const;
+type SocialMethod = (typeof SOCIAL_METHODS)[number];
+type SignInMethod = SocialMethod | "email" | "passkey";
 
 const SKIPPED_STORAGE_KEY = "t3code:desktop-welcome-sign-in-skipped:v1";
 
@@ -44,9 +46,7 @@ function availableMethods(clerk: object): SignInMethod[] {
   const firstFactor = (attribute: "email_address" | "passkey") =>
     settings.attributes[attribute]?.enabled === true &&
     settings.attributes[attribute].used_for_first_factor;
-  const methods: SignInMethod[] = [];
-  if (social.includes("oauth_github")) methods.push("github");
-  if (social.includes("oauth_google")) methods.push("google");
+  const methods: SignInMethod[] = SOCIAL_METHODS.filter((method) => social.includes(method));
   if (firstFactor("email_address")) methods.push("email");
   // Linux Electron on the app's own scheme has neither renderer WebAuthn nor the native bridge.
   if (firstFactor("passkey") && passkeys.isSupported()) methods.push("passkey");
@@ -59,8 +59,8 @@ function availableMethods(clerk: object): SignInMethod[] {
  */
 function likelyMethods(): SignInMethod[] {
   return passkeys.isSupported()
-    ? ["github", "google", "email", "passkey"]
-    : ["github", "google", "email"];
+    ? [...SOCIAL_METHODS, "email", "passkey"]
+    : [...SOCIAL_METHODS, "email"];
 }
 
 function isCancelled(error: unknown) {
@@ -171,10 +171,7 @@ function SignInPage({
     if (isCurrent()) setBusy(false);
   };
 
-  const signInWithProvider = async (
-    strategy: "oauth_github" | "oauth_google",
-    isCurrent: () => boolean,
-  ) => {
+  const signInWithProvider = async (strategy: SocialMethod, isCurrent: () => boolean) => {
     // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- Clerk's client, not an environment RPC client
     const signIn = clerk.client?.signIn;
     // Without the desktop transport Clerk would send this window away; its modal handles that.
@@ -243,15 +240,14 @@ function SignInPage({
       return;
     }
     void attempt((isCurrent) =>
-      method === "passkey"
-        ? signInWithPasskey(isCurrent)
-        : signInWithProvider(method === "github" ? "oauth_github" : "oauth_google", isCurrent),
+      method === "passkey" ? signInWithPasskey(isCurrent) : signInWithProvider(method, isCurrent),
     );
   };
 
   const buttons = {
-    github: { label: gt`Sign in with GitHub`, icon: GitHubIcon },
-    google: { label: gt`Sign in with Google`, icon: GoogleIcon },
+    oauth_github: { label: gt`Sign in with GitHub`, icon: GitHubIcon },
+    oauth_google: { label: gt`Sign in with Google`, icon: GoogleIcon },
+    oauth_apple: { label: gt`Sign in with Apple`, icon: AppleIcon },
     email: { label: gt`Sign in with email`, icon: MailIcon },
     passkey: { label: gt`Sign in with a passkey`, icon: FingerprintPatternIcon },
   } satisfies Record<SignInMethod, unknown>;
@@ -266,16 +262,16 @@ function SignInPage({
         {/* The desktop window only moves where CSS opts in, so keep a titlebar strip. */}
         <WorkspacePageHeader electron />
         {/* Short windows tighten spacing so Skip stays in view at the minimum window size. */}
-        <div className="flex min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both px-5 pt-3 pb-10 [@media(max-height:30rem)]:pt-1 [@media(max-height:30rem)]:pb-3">
+        <div className="flex min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both px-5 pt-3 pb-10 [@media(max-height:30rem)]:py-1">
           <div className="m-auto w-full max-w-98">
             <h1 className="text-3xl font-semibold tracking-tight text-foreground">
               <T>Welcome to T3 Code</T>
             </h1>
-            <p className="mt-2.5 text-sm text-muted-foreground [@media(max-height:30rem)]:mt-1.5">
+            <p className="mt-2.5 text-sm text-muted-foreground [@media(max-height:26rem)]:hidden [@media(max-height:30rem)]:mt-1.5">
               <T>Sign in below for the best experience</T>
             </p>
             <div
-              className="mt-6 grid gap-2 [@media(max-height:30rem)]:mt-3 [@media(max-height:30rem)]:gap-1.5"
+              className="mt-6 grid gap-2 [@media(max-height:30rem)]:mt-2 [@media(max-height:30rem)]:gap-1"
               aria-busy={methods === undefined || busy}
             >
               {(methods ?? likelyMethods()).map((method) => {
