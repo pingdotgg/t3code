@@ -858,7 +858,7 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
   return roots;
 });
 
-const SYNCED_SKILL_PREFIX = "anthropic-skills";
+export const SYNCED_SKILL_PREFIX = "anthropic-skills";
 
 const discoverSyncedSkillRoot = Effect.fn("discoverSyncedSkillRoot")(function* (
   config: Pick<ClaudeSettings, "homePath">,

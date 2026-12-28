@@ -63,6 +63,7 @@ import {
   readClaudeLaunchArgSettings,
   readClaudeSettingsEnv,
   SkillOverrides,
+  SYNCED_SKILL_PREFIX,
 } from "./Drivers/ClaudeSkills.ts";
 import type { ProviderWorkspaceSnapshot } from "@t3tools/provider-core/server/driver";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
@@ -444,10 +445,12 @@ function parseClaudeInitializationCommands(
 
       const description = nonEmptyProbeString(command.description);
       const argumentHint = nonEmptyProbeString(command.argumentHint);
+      // Claude Code sends a synced skill as `docx` with the alias `anthropic-skills:docx`, its discovered name.
+      const syncedSkillName = `${SYNCED_SKILL_PREFIX}:${name}`;
 
       return [
         {
-          name,
+          name: command.aliases?.includes(syncedSkillName) ? syncedSkillName : name,
           ...(description ? { description } : {}),
           ...(argumentHint ? { input: { hint: argumentHint } } : {}),
         } satisfies ServerProviderSlashCommand,
