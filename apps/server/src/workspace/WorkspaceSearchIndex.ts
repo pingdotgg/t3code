@@ -429,8 +429,6 @@ function isPlainGrepFilterWord(word: string, wordCount: number): boolean {
 function encodeFffLiteralQuery(query: string, caseSensitive: boolean): string {
   const matches = [...query.matchAll(/\P{White_Space}+/gu)];
   const wordCount = matches.length;
-  // Lowercased as in plain mode: fff matches path globs and non-ASCII exclusions by case.
-  const filterText = (text: string) => (caseSensitive ? text : text.toLowerCase());
   let result = "";
   let index = 0;
   let runStart = -1;
@@ -455,12 +453,13 @@ function encodeFffLiteralQuery(query: string, caseSensitive: boolean): string {
     const wordStart = match.index;
     const wordEnd = wordStart + word.length;
     if (isPlainGrepFilterWord(word, wordCount)) {
+      // Lowercased as in plain mode: fff matches path globs and non-ASCII exclusions by case.
       if (runStart >= 0) {
         const separatorStart = wordStart - 1;
         flushRun(separatorStart);
-        result += filterText(query.slice(separatorStart, wordEnd));
+        result += query.slice(separatorStart, wordEnd).toLowerCase();
       } else {
-        result += filterText(query.slice(index, wordEnd));
+        result += query.slice(index, wordEnd).toLowerCase();
       }
       index = wordEnd;
       continue;
@@ -513,12 +512,15 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
 }
 
 // fff's plain search trims the query, joins its words with one space and reads `\n` as a line break.
-// Filter words alone stay plain: fff rejects them as a regex, and searchContents would retry forever.
+// A query with a filter word stays plain: code like `a/b[i]` or `!done` reads as one, and when the
+// filtered search finds nothing fff searches the whole query as text. In regex mode that text would
+// hold the unescaped filter word.
 function changesInPlainSearch(query: string): boolean {
   const words = query.match(/\P{White_Space}+/gu) ?? [];
   return (
+    words.length > 0 &&
     (query !== words.join(" ") || /\\n/i.test(query)) &&
-    words.some((word) => !isPlainGrepFilterWord(word, words.length))
+    !words.some((word) => isPlainGrepFilterWord(word, words.length))
   );
 }
 
@@ -2840,12 +2842,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       : buildContentSearchQuery(searchInput);
     const deadline = performance.now() + CONTENT_SEARCH_TIME_BUDGET_MS;
     // Wrapping makes some invalid regexes valid (`a)|(b`), so fff compiles the regex as typed first.
-    // It reports an invalid one whenever it returns lines for it.
+    // It reports an invalid one whenever it returns lines for it. Escaped text needs no such check.
     let wordQuery =
       regexMode && input.wholeWord && !wholeWordPrefilter
         ? buildWholeWordRegexPrefilter(searchQuery)
         : undefined;
-    if (wordQuery !== undefined) {
+    if (wordQuery !== undefined && input.useRegex) {
       const typed = yield* runSearch(input.query, input.limit, "grep", () =>
         finder.grepAsync(searchQuery, {
           mode: "regex",
