@@ -3578,6 +3578,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       resumesAtThinking: false,
       segmentOnly: false,
       prepareDeclines: false,
+      sourceSegmentOnly: false,
     },
     {
       name: "malformed unknown",
@@ -3585,6 +3586,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       resumesAtThinking: false,
       segmentOnly: false,
       prepareDeclines: false,
+      sourceSegmentOnly: false,
     },
     {
       name: "malformed dev",
@@ -3592,6 +3594,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       resumesAtThinking: false,
       segmentOnly: false,
       prepareDeclines: false,
+      sourceSegmentOnly: false,
     },
     {
       name: "older",
@@ -3599,6 +3602,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       resumesAtThinking: false,
       segmentOnly: false,
       prepareDeclines: false,
+      sourceSegmentOnly: false,
     },
     {
       name: "current",
@@ -3606,6 +3610,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       resumesAtThinking: true,
       segmentOnly: false,
       prepareDeclines: false,
+      sourceSegmentOnly: false,
     },
     {
       name: "segment-only",
@@ -3613,6 +3618,15 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       resumesAtThinking: false,
       segmentOnly: true,
       prepareDeclines: false,
+      sourceSegmentOnly: false,
+    },
+    {
+      name: "source segment-only",
+      version: "2.1.111",
+      resumesAtThinking: false,
+      segmentOnly: false,
+      prepareDeclines: true,
+      sourceSegmentOnly: true,
     },
     {
       name: "thinking-only cut",
@@ -3620,10 +3634,11 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       resumesAtThinking: false,
       segmentOnly: false,
       prepareDeclines: true,
+      sourceSegmentOnly: false,
     },
   ] as const)(
     "does not retain obsolete thinking-only replies for $name Claude Code",
-    ({ version, resumesAtThinking, segmentOnly, prepareDeclines }) =>
+    ({ version, resumesAtThinking, segmentOnly, prepareDeclines, sourceSegmentOnly }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const configDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -3674,7 +3689,15 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             subtype: "compact_boundary",
             uuid: uuid(3),
             parentUuid: uuid(2),
-            compactMetadata: {},
+            compactMetadata: sourceSegmentOnly
+              ? {
+                  preservedSegment: {
+                    headUuid: uuid(2),
+                    anchorUuid: uuid(1),
+                    tailUuid: uuid(2),
+                  },
+                }
+              : {},
           }),
           encodeJsonString({
             type: "user",

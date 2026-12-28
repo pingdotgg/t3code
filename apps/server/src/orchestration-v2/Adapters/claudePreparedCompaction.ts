@@ -549,17 +549,6 @@ const entriesLoadedThroughCut = (
   const throughCut = loadedChain.slice(0, end + 1);
   const boundaryIndex = throughCut.findLastIndex(isCompactBoundary);
   const boundary = boundaryIndex < 0 ? undefined : throughCut[boundaryIndex];
-  const metadata = field(boundary, "compactMetadata");
-  const preservedMessages =
-    field(metadata, "preservedMessages") ?? field(metadata, "preserved_messages");
-  const preservedIds = field(preservedMessages, "allUuids") ?? field(preservedMessages, "uuids");
-  if (
-    (field(metadata, "preservedSegment") !== undefined ||
-      field(metadata, "preserved_segment") !== undefined) &&
-    !Array.isArray(preservedIds)
-  ) {
-    return null;
-  }
   const preserved = preservedUuids(entries, boundary);
   if (preserved.unknown) return null;
   const retained = preserved.uuids;
@@ -573,8 +562,13 @@ const entriesLoadedThroughCut = (
         );
   const selected = throughCut.slice(boundaryIndex + 1);
   const cutEntryIndex = entries.findIndex((entry) => uuidOf(entry) === cutPoint);
+  const retainedEntries = entries.filter((entry) => {
+    const uuid = uuidOf(entry);
+    return uuid !== undefined && retained.has(uuid);
+  });
+  const selectedForGrouping = [...selected, ...retainedEntries];
   const selectedKeys = new Set(
-    selected
+    selectedForGrouping
       .filter(isRootAssistant)
       .map(assistantReplyKey)
       .filter((key): key is string => key !== undefined),
@@ -588,10 +582,6 @@ const entriesLoadedThroughCut = (
       selectedKeys.has(key) &&
       ((index >= start && index <= cutEntryIndex) || (uuid !== undefined && retained.has(uuid)))
     );
-  });
-  const retainedEntries = entries.filter((entry) => {
-    const uuid = uuidOf(entry);
-    return uuid !== undefined && retained.has(uuid);
   });
   return [...new Set([...selected, ...siblings, ...retainedEntries])];
 };
