@@ -38,6 +38,22 @@ In the desktop app, change **Settings → About → Update track** to switch con
 
 Each server checks npm/Homebrew/pnpm using its own local registry and proxy settings.
 
+## Run your own fork
+
+If you keep a fork of T3 Code, a machine can build it and run it instead of the releases:
+
+```sh
+t3 fork github.com/you/t3code
+```
+
+This builds the newest commit of the fork's default branch and switches the `t3` command and the background service to it. The build must start in a throwaway home first, so a broken commit changes nothing. After you push a change, run `t3 update` on the machine to build and switch to it.
+
+- The machine needs Git, [Vite+](https://viteplus.dev) (`vp`), and Rust (`cargo`), and about 7 GB of free disk space during a build. Keep the fork up to date with T3 Code's `main`.
+- The fork's build scripts and server run as you, so only use a repository you trust. Private repositories use your Git credential helper or SSH agent.
+- `t3 fork` without a repository shows what the machine runs. `t3 fork --reset` goes back to the newest stable release.
+- If your fork upgraded the database, a release that does not know the upgrade cannot open it. `t3 fork --reset` then stops and the machine stays on the fork. Try again after the next stable release. To keep a way back, [copy the database](#manual-update-on-the-server) before you switch.
+- Releases refuse to run on a home that follows a fork, so the **Update** button, `npx t3`, the desktop app's own server, and a new SSH connection cannot replace the fork by accident. Releases up to 0.1.18 do not have this check, so do not run one there. The desktop app reports an incompatible database on such a home. The apps can still connect to the running server; the fork's interface can also replace the desktop app's as a [custom frontend](./custom-frontends.md). On a computer that runs the desktop app, give the fork its own home: add `--base-dir ~/.t3-fork` to `t3 fork <repository>`, to the command it prints for starting the fork, and to every later `t3 update` and `t3 fork --reset` for it.
+
 ## Update providers
 
 Open **Settings → Providers** and click **Update** on a provider or **Update all** across connected environments. Running chats keep using their current CLI until they end; new sessions and model catalogs refresh automatically. (Provider update checks in **Settings → Maintenance** must be enabled to fetch model catalog updates.)

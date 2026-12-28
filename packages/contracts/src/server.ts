@@ -1207,6 +1207,8 @@ export const ServerFeatureFlags = Schema.Struct({
 });
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
+/** A refusal's `targetVersion` when the server takes no release at all, as one built from a fork. */
+export const EVERY_UPDATE_TARGET = "*";
 export const ServerUpdateRefusal = Schema.Struct({
   targetVersion: TrimmedNonEmptyString,
   reason: TrimmedNonEmptyString,

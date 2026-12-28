@@ -10,6 +10,7 @@ import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as Prompt from "effect/cli/Prompt";
 
 import * as BootService from "../cloud/bootService.ts";
+import { ForkError, homeMismatch } from "../cloud/forkHome.ts";
 import * as ServerConfig from "../config.ts";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -254,6 +255,9 @@ export const doctorCommand = Command.make("doctor", {
       yield* reportSettingsFile().pipe(
         Effect.provide(ManagedPolicy.layer.pipe(Layer.provideMerge(ServerConfig.layer(config)))),
       );
+      // Repairs open the database themselves, past the check in its layer.
+      const mismatch = flags.dryRun ? undefined : yield* homeMismatch(config.baseDir);
+      if (mismatch !== undefined) return yield* new ForkError({ reason: mismatch });
       yield* runDoctor(config, { fix: flags.fix, dryRun: flags.dryRun }).pipe(
         Effect.provide(Layer.merge(DatabaseMaintenance.layer, CliService.layer(config))),
       );

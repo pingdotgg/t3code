@@ -29,6 +29,7 @@ import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { UptimeHistory } from "./alwaysOn.ts";
+import { followRepository } from "./forkHome.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 import * as ServerSelfUpdate from "./selfUpdate.ts";
@@ -302,6 +303,17 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       yield* TestClock.adjust("1 hour");
       expect([...service.urls, ...desktop.urls]).toEqual([]);
       expect([...service.order, ...desktop.order]).toEqual([]);
+    }),
+  );
+
+  it.effect("never moves a home that runs a fork to a release", () =>
+    Effect.gen(function* () {
+      const { selfUpdate, order, urls, baseDir } = yield* makeHarness();
+      yield* followRepository(baseDir, "https://example.com/you/t3code");
+      const { reason } = yield* selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip);
+      expect(reason).toContain("`t3 update`");
+      yield* TestClock.adjust("1 hour");
+      expect([urls, order]).toEqual([[], []]);
     }),
   );
 

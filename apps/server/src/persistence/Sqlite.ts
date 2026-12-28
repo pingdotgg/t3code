@@ -7,6 +7,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Migrator from "effect/sql/Migrator";
 import * as SqlError from "effect/sql/SqlError";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
@@ -19,6 +20,8 @@ import {
 } from "./Migrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
+import { homeMismatch } from "../cloud/forkHome.ts";
+import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
@@ -218,7 +221,19 @@ const makeLayerConfig = <E, R>(
 ) =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const { dbPath } = yield* ServerConfig.ServerConfig;
+      const path = yield* Path.Path;
+      const { baseDir, dbPath, stateDir } = yield* ServerConfig.ServerConfig;
+      // The service runs what this machine selected, which stays the old build until a switch
+      // ends. The record is about `userdata`; a source checkout can keep its own data in `dev`.
+      const { managed } = yield* resolveServiceLauncherMode().pipe(
+        // A context left over from another server is not this command's.
+        Effect.orElseSucceed(() => ({ managed: false })),
+      );
+      const exempt = managed || path.basename(stateDir) === "dev";
+      const message = exempt ? undefined : yield* homeMismatch(baseDir);
+      if (message !== undefined) {
+        return yield* new Migrator.MigrationError({ kind: "BadState", message });
+      }
       yield* initializeV2Database(dbPath);
       return fromPath(dbPath);
     }),

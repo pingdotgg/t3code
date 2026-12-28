@@ -411,8 +411,10 @@ const allowedHosts = [".ts.net", ...configuredAllowedHosts];
 export default defineConfig(({ command, mode }) => {
   // `vp dev` and `--built` dev pair this client with a server run from source, which reports the
   // manifest version. Only a production build is paired with a packed server.
+  // A `t3 fork` build reports the release it is based on: clients offer their own version to older
+  // servers, and a fork's build exists on no other machine.
   const configuredAppVersion =
-    process.env.APP_VERSION?.trim() ||
+    process.env.APP_VERSION?.trim().replace(/-fork\..*$/, "") ||
     (command === "build" && !builtDev
       ? resolveTaggedSourceVersion(`${import.meta.dirname}/../..`, pkg.version)
       : pkg.version);

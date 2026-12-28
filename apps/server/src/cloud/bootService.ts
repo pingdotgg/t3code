@@ -20,6 +20,7 @@ import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { homeMismatch } from "./forkHome.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
@@ -38,7 +39,7 @@ import {
   pinnedRuntimePaths,
   pinnedRuntimeVersionsDir,
   type PinnedRuntimePaths,
-  type PinnedRuntimePreflightBlockedError,
+  PinnedRuntimePreflightBlockedError,
   type PinnedRuntimeProgress,
 } from "./pinnedRuntime.ts";
 import {
@@ -1604,6 +1605,16 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }
     });
     yield* refuseOtherBaseDir;
+    const refuseHomeMismatch = homeMismatch(input.baseDir, input.cliVersion).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.flatMap((reason) =>
+        reason === undefined
+          ? Effect.void
+          : new PinnedRuntimePreflightBlockedError({ version: input.cliVersion, reason }),
+      ),
+    );
+    yield* refuseHomeMismatch;
     yield* fs
       .makeDirectory(path.dirname(logPath), { recursive: true })
       .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
@@ -1723,6 +1734,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       withSelectionLock(
         unitPath,
         Effect.gen(function* () {
+          // `t3 fork` can finish while this install downloads.
+          yield* refuseHomeMismatch;
           const currentlyInstalled = yield* fs.exists(unitPath);
           const previousStateText = yield* fs.readFileString(statePath).pipe(Effect.option);
           if (Option.isSome(previousStateText)) {

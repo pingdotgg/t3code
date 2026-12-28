@@ -3,6 +3,7 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -43,6 +44,9 @@ const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
 const BuildArch = Schema.Literals(["arm64", "x64"]);
 type BuildPlatform = typeof BuildPlatform.Type;
 type BuildArch = typeof BuildArch.Type;
+const decodeHost = Schema.decodeUnknownEffect(
+  Schema.Struct({ platform: BuildPlatform, arch: BuildArch }),
+);
 
 const WorkspaceConfig = Schema.Struct({
   catalog: Schema.optional(Schema.Record(Schema.String, Schema.String)),
@@ -679,6 +683,8 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly outputDir: string;
   readonly resourceMonitorDir: Option.Option<string>;
   readonly notarySubmissionFile: Option.Option<string>;
+  /** Runs only on this machine, which already has the libraries the build linked. */
+  readonly local?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -736,7 +742,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   });
 
   const executablePath = path.join(contentDir, executableName);
-  if (input.platform === "linux") {
+  if (input.platform === "linux" && input.local !== true) {
     yield* bundleLinuxLibatomic({ repoRoot, contentDir, executablePath });
   }
   if (input.platform === "linux" && input.arch === "arm64") {
@@ -794,6 +800,79 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   return archivePath;
 });
 
+/**
+ * A release's build steps, for this machine only. `t3 fork` runs this from a fresh checkout after
+ * `vp install`, so the recipe always matches the source it builds.
+ */
+const buildLocalArchive = Effect.fn("buildLocalArchive")(function* (input: {
+  readonly version: string;
+  readonly outputDir: string;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const repoRoot = yield* RepoRoot;
+  const hostPlatform = yield* HostProcess.Platform;
+  const { platform, arch } = yield* decodeHost({
+    platform: hostPlatform === "darwin" ? "mac" : hostPlatform === "win32" ? "win" : hostPlatform,
+    arch: yield* HostProcess.Architecture,
+  });
+  const run = Effect.fn("buildLocalArchive.run")(function* (
+    command: string,
+    args: ReadonlyArray<string>,
+  ) {
+    const resolved = yield* resolveSpawnCommand(command, args);
+    yield* runCommand(
+      ChildProcess.make(resolved.command, resolved.args, {
+        cwd: repoRoot,
+        shell: resolved.shell,
+        env: { ...process.env, APP_VERSION: input.version },
+      }),
+      [command, ...args].join(" "),
+    );
+  });
+
+  // The public T3 Connect values a release bakes in. Without them the build drops its tunnel.
+  const envFile = path.join(repoRoot, ".env");
+  if (!(yield* fs.exists(envFile))) {
+    yield* fs.copyFile(path.join(repoRoot, ".env.example"), envFile);
+  }
+  // First, so a machine without Rust fails before the long steps.
+  const crateDir = path.join(repoRoot, "native/resource-monitor");
+  const targetDir = path.join(crateDir, "target");
+  yield* run("cargo", [
+    "build",
+    "--locked",
+    "--release",
+    "--manifest-path",
+    path.join(crateDir, "Cargo.toml"),
+    "--target-dir",
+    targetDir,
+  ]);
+  yield* run("vp", ["run", "--filter", "t3", "build"]);
+  yield* run(process.execPath, ["apps/server/scripts/cli.ts", "build-exe"]);
+  const monitor = platform === "win" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
+  const monitorDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-resource-monitor-" });
+  yield* fs.copyFile(path.join(targetDir, "release", monitor), path.join(monitorDir, monitor));
+  const archive = yield* buildCliArchive({
+    ...input,
+    platform,
+    arch,
+    resourceMonitorDir: Option.some(monitorDir),
+    notarySubmissionFile: Option.none(),
+    local: true,
+    // Signs ad hoc: release credentials in the shell must not send a fork to Apple or Azure.
+  }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))));
+  // Boots it in a throwaway home, so a commit that cannot start never replaces a working server.
+  yield* run(process.execPath, [
+    "scripts/smoke-cli-archive.ts",
+    "--local",
+    "--archive",
+    path.resolve(archive),
+    "--expect-version",
+    input.version,
+  ]);
+});
+
 const command = Command.make(
   "build-cli-archive",
   {
@@ -827,6 +906,15 @@ const command = Command.make(
     ).pipe(
       Command.withDescription(
         "Wait for a --notary-submission-file submission; fail unless Accepted.",
+      ),
+    ),
+    Command.make(
+      "local",
+      { version: Flag.String("version"), outputDir: Flag.String("output-dir") },
+      (input) => buildLocalArchive(input).pipe(Effect.scoped),
+    ).pipe(
+      Command.withDescription(
+        "Build this checkout, package it for this machine, and check that it starts.",
       ),
     ),
   ]),

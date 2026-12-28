@@ -1,6 +1,7 @@
 import { DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
 import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
 import {
+  EVERY_UPDATE_TARGET,
   ServerSelfUpdateError,
   type ServerSelfUpdateInput,
   type ServerSelfUpdateProgressEvent,
@@ -50,6 +51,7 @@ import {
 } from "./pinnedRuntime.ts";
 import { readAlwaysOn } from "./alwaysOn.ts";
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
+import { homeMismatch } from "./forkHome.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 import {
@@ -198,6 +200,17 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       ? new ServerSelfUpdateError({ reason })
       : new ServerSelfUpdateError({ reason, cause });
 
+  const forkRefusal = homeMismatch(serverConfig.baseDir, EVERY_UPDATE_TARGET).pipe(
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, path),
+  );
+  const refusal = yield* forkRefusal;
+  if (refusal !== undefined) {
+    yield* SubscriptionRef.set(refusedUpdates, [
+      { targetVersion: EVERY_UPDATE_TARGET, reason: refusal },
+    ]);
+  }
+
   const crossesTrackUnsafely = (input: ServerSelfUpdateInput) =>
     trackSwitchBlockReason({
       serverVersion: packageJson.version,
@@ -237,6 +250,9 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       );
     }
 
+    // Read again: `t3 fork` can run while this server does.
+    const forkReason = yield* forkRefusal;
+    if (forkReason !== undefined) return yield* failWith(forkReason);
     const unsafeCrossing = crossesTrackUnsafely(input);
     if (unsafeCrossing !== null) return yield* failWith(unsafeCrossing);
     const targetVersion = input.targetVersion.trim();
@@ -356,7 +372,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     );
     const stageLatest = Effect.fn("cloud.server_self_update.stage_latest")(function* () {
       if ((yield* readAlwaysOn(secrets)) !== true) return;
-      if (yield* Ref.get(installing)) return;
+      if ((yield* Ref.get(installing)) || (yield* forkRefusal) !== undefined) return;
       const targetVersion = yield* mirror === undefined
         ? resolveNewestVersion(channel)
         : resolveMirrorVersion(mirror, channel);

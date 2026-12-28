@@ -2,7 +2,11 @@ import {
   managedNightlyDeniedMessage,
   managedUpdatesDenial,
 } from "@t3tools/client-runtime/contract-labels";
-import { refusedUpdateReason, type ServerUpdateState } from "@t3tools/client-runtime/state/server";
+import {
+  everyUpdateRefusal,
+  refusedUpdateReason,
+  type ServerUpdateState,
+} from "@t3tools/client-runtime/state/server";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
@@ -146,6 +150,12 @@ export function collectServerUpdateTargets(
     }
     if (selfUpdate === "desktop-managed" && !desktopAppUpdate) {
       skip(resolve(UPDATE_ON_THAT_MACHINE));
+      continue;
+    }
+    // No release is meant for this host, so none is worth announcing.
+    const everyRefusal = everyUpdateRefusal(config);
+    if (everyRefusal !== null) {
+      skip(everyRefusal);
       continue;
     }
     const serverChannel = cliReleaseChannelOf(config.environment.serverVersion);
@@ -461,6 +471,8 @@ function trackSwitchMove(
   if (cliReleaseChannelOf(config.environment.serverVersion) === "preview") {
     return { skip: resolve(msg("runs a preview build")) };
   }
+  const refusal = everyUpdateRefusal(config);
+  if (refusal !== null) return { skip: refusal };
   const selfUpdate = resolveServerSelfUpdateCapability(config);
   if (selfUpdate === null) return { skip: resolve(msg("needs a manual update")) };
   if (selfUpdate !== "desktop-managed") return { selfUpdate };

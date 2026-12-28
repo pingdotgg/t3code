@@ -66,6 +66,33 @@ restarts never depend on npm cache eviction or a moving tag.
    only after recording the outcome.
    The next valid update request reclaims it even if a reinstall cleared the update record.
 
+## Fork builds
+
+`t3 fork` builds a repository on the host and installs the archive through the same staging,
+preflight and service install as a downloaded release. `<home>/fork.json` is the only record that a
+home follows a fork, and it changes only after the target passed its preflight.
+
+- The build recipe lives in the fork's checkout (`build-cli-archive.ts local`), so the installed CLI
+  never has to know how another commit is built. Changing that command's name or flags breaks every
+  installed `t3 fork`.
+- Migrations alone do not protect a fork's data: a fork can change what it stores without adding
+  one. So a release refuses the home itself, and a fork build refuses a home that follows releases.
+  The check sits where the server and every CLI command open the database, and again at service
+  install and in the server's update RPC and staging. Clients learn it from a refusal for every
+  target.
+- A service child skips that check. The launcher runs what this machine selected, and between the
+  record and the new selection that is still the old build. Refusing it there would leave no server
+  when a switch fails.
+- The record changes after the preflight and the `t3` launcher, and before the service. The target's
+  own install refuses a home that does not match it, also when it runs in a transient unit. A failed
+  service switch does not restore the record: the launcher may already have the new selection, and
+  running the same command again finishes it.
+- Fork versions are `<core>-fork.<commit time>+<commit>`. Commits often share a manifest version;
+  the time orders them for the launcher, which only moves forward. The web client reports the core
+  alone, because it offers its own version to older hosts.
+- Only a local command builds. A remote update would need the launcher's trial, a longer client
+  wait, and the fork's newest commit in the update offer.
+
 ## Client acknowledgement
 
 An accepted update RPC is only pending. Clients correlate the launcher's update ID with the

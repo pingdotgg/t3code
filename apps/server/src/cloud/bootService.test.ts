@@ -18,6 +18,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProcessRunner from "../processRunner.ts";
 import { restoreMarkerPath, serviceLauncherLockPath } from "../serviceLauncher.ts";
 import * as BootService from "./bootService.ts";
+import { followRepository } from "./forkHome.ts";
 import { pinnedRuntimePaths } from "./pinnedRuntime.ts";
 import { runServicePreflight } from "./servicePreflight.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
@@ -859,6 +860,22 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(CliError.getUserMessage(unloadable)).toBe(unloadable.message);
       expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
       expect(commands).toEqual([]);
+    }),
+  );
+
+  it.effect("a release does not take over the service of a home that runs a fork", () =>
+    Effect.gen(function* () {
+      const { service, fs, baseDir, statePath, commands, makeService } = yield* makeHarness();
+      yield* service.install();
+      const state = yield* fs.readFileString(statePath);
+      yield* followRepository(baseDir, "https://example.com/you/t3code");
+      const release = yield* makeService(undefined, "1.2.4");
+      commands.length = 0;
+
+      const refused = yield* release.install({ allowDowngrade: true }).pipe(Effect.flip);
+      expect(refused.message).toContain("runs a fork");
+      expect(commands).toEqual([]);
+      expect(yield* fs.readFileString(statePath)).toBe(state);
     }),
   );
 

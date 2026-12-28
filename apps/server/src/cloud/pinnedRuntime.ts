@@ -128,7 +128,7 @@ export type PinnedRuntimeProgress =
 
 /** Tar writes the executable before native packages; only a validated install gets a sentinel. */
 
-interface PinnedRuntimeInstallInput {
+interface PinnedRuntimeInstallInput<E = unknown> {
   readonly baseDir: string;
   readonly version: string;
   readonly fs: FileSystem.FileSystem;
@@ -142,6 +142,8 @@ interface PinnedRuntimeInstallInput {
   readonly httpClient: HttpClient.HttpClient;
   readonly releaseBaseUrl?: string | undefined;
   readonly githubToken?: string | undefined;
+  /** Makes the archive on this machine, as a fork's build does, instead of downloading a release. */
+  readonly archive?: Effect.Effect<Uint8Array, E> | undefined;
   /** Reuse a cached runtime only while the release source still lists it, as a policy mirror does. */
   readonly requirePublishedRelease?: boolean;
   readonly onProgress?: (progress: PinnedRuntimeProgress) => void;
@@ -576,8 +578,8 @@ export const isUnpublishedRelease = (error: unknown): error is PinnedRuntimeInst
       HttpClientError.isHttpClientError(error.cause) &&
       error.cause.response?.status === 404));
 
-const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(function* (
-  input: PinnedRuntimeInstallInput,
+const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(function* <E>(
+  input: PinnedRuntimeInstallInput<E>,
 ) {
   const { fs } = input;
   const paths = pinnedRuntimePaths(input.path, input.baseDir, input.version, input.platform);
@@ -640,7 +642,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   );
   // Downloads are buffered in memory and can take hours; staging only once they finish keeps a
   // staging directory's age a sign of abandonment for prunes in other processes.
-  const archive = yield* downloadArchive(input);
+  const archive = yield* input.archive ?? downloadArchive(input);
   const stagingDir = yield* fs
     .makeTempDirectory({
       directory: versionsDir,
@@ -710,10 +712,13 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   );
 });
 
-export const ensurePinnedRuntimeInstalled = (input: PinnedRuntimeInstallInput) =>
+export const ensurePinnedRuntimeInstalled = <E = never>(input: PinnedRuntimeInstallInput<E>) =>
   pinnedRuntimeInstallLock.withPermit(installPinnedRuntime(input));
 
 const PINNED_RUNTIME_STAGING_PREFIX = ".staging-";
+/** A fork's checkout. Its build can wait at a prompt, and take hours on a small machine. */
+export const FORK_CHECKOUT_PREFIX = `${PINNED_RUNTIME_STAGING_PREFIX}fork-`;
+const FORK_CHECKOUT_PRUNE_GRACE = Duration.hours(24);
 const PINNED_RUNTIME_PRUNED_PREFIX = ".pruned-";
 /**
  * Another process may have just published a runtime it has not yet pointed anything at: an
@@ -1103,8 +1108,8 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
       .map((entry) => path.join(versionsDir, entry)),
   );
 
-  const settledBefore =
-    (yield* Clock.currentTimeMillis) - Duration.toMillis(PINNED_RUNTIME_PRUNE_GRACE);
+  const now = yield* Clock.currentTimeMillis;
+  const settledBefore = now - Duration.toMillis(PINNED_RUNTIME_PRUNE_GRACE);
   const completed: Array<string> = [];
   // A staged update has no launcher record until the user requests installation.
   let newest = input.preserveUpdateFor;
@@ -1116,7 +1121,10 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
         Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
         Effect.orElseSucceed(() => undefined),
       );
-      if (modifiedAt !== undefined && modifiedAt < settledBefore) pruned.add(stagingDir);
+      const abandonedBefore = version.startsWith(FORK_CHECKOUT_PREFIX)
+        ? now - Duration.toMillis(FORK_CHECKOUT_PRUNE_GRACE)
+        : settledBefore;
+      if (modifiedAt !== undefined && modifiedAt < abandonedBefore) pruned.add(stagingDir);
       continue;
     }
     if (!isExactServiceVersion(version)) continue;

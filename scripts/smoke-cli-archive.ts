@@ -65,6 +65,7 @@ const runExecutable = Effect.fn("runExecutable")(function* (
 const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   readonly archive: string;
   readonly expectVersion: string;
+  readonly local: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -102,11 +103,12 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   const contentDir = path.join(scratch, root);
   const executable = path.join(contentDir, platform === "win32" ? "t3.exe" : "t3");
   const bundledLibatomic = path.join(contentDir, "lib/libatomic.so.1");
+  const bundlesLibatomic = platform === "linux" && !input.local;
   for (const required of [
     executable,
     path.join(contentDir, "client/index.html"),
     path.join(contentDir, "client/.vite/manifest.json"),
-    ...(platform === "linux" ? [bundledLibatomic, `${bundledLibatomic}.LICENSE`] : []),
+    ...(bundlesLibatomic ? [bundledLibatomic, `${bundledLibatomic}.LICENSE`] : []),
   ]) {
     if (!(yield* fs.exists(required))) {
       return yield* new CliArchiveSmokeError({
@@ -117,7 +119,7 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   }
 
   // The runner has libatomic installed; fresh Ubuntu servers do not.
-  if (platform === "linux") {
+  if (bundlesLibatomic) {
     const ldd = yield* spawner.string(ChildProcess.make("ldd", [executable]));
     // Older glibc prints the path as given, newer prints it resolved; compare both resolved.
     const loaded = /libatomic\.so\.1 => (\/.*) \(0x[0-9a-f]+\)/.exec(ldd)?.[1];
@@ -152,6 +154,11 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   const net = yield* NetService.NetService;
   const port = yield* net.findAvailablePort(47700);
   const home = path.join(scratch, "home");
+  if (/-fork\./.test(input.expectVersion)) {
+    // A fork build only serves a home that `t3 fork` marked.
+    yield* fs.makeDirectory(home);
+    yield* fs.writeFileString(path.join(home, "fork.json"), "{}");
+  }
   const server = yield* spawner.spawn(
     ChildProcess.make(
       executable,
@@ -215,6 +222,10 @@ const command = Command.make(
   {
     archive: Flag.String("archive"),
     expectVersion: Flag.String("expect-version"),
+    local: Flag.Boolean("local").pipe(
+      Flag.withDescription("The archive was built for this machine and uses its libraries."),
+      Flag.withDefault(false),
+    ),
   },
   (input) => smokeCliArchive(input).pipe(Effect.scoped),
 ).pipe(Command.withDescription("Extract a CLI archive and run its executable."));

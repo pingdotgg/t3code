@@ -10,6 +10,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
+  EVERY_UPDATE_TARGET,
   type ServerConfig,
   type ServerFeatureFlags,
   type ServerLifecycleStreamReadyEvent,
@@ -669,14 +670,20 @@ export function splitMoreInfoLink(message: string): MoreInfoLinkParts {
   }
 }
 
+/** Why the server takes no release at all, as one built from a fork; null when it takes some. */
+export const everyUpdateRefusal = (config: Pick<ServerConfig, "refusedUpdates">) =>
+  refusedUpdateReason(config, EVERY_UPDATE_TARGET);
+
 /** Why the server refuses to install `targetVersion` until it restarts; null when it may install. */
 export function refusedUpdateReason(
   config: Pick<ServerConfig, "refusedUpdates"> | null | undefined,
   targetVersion: string,
 ): string | null {
   return (
-    config?.refusedUpdates?.find((refusal) => refusal.targetVersion === targetVersion)?.reason ??
-    null
+    config?.refusedUpdates?.find(
+      (refusal) =>
+        refusal.targetVersion === targetVersion || refusal.targetVersion === EVERY_UPDATE_TARGET,
+    )?.reason ?? null
   );
 }
 
