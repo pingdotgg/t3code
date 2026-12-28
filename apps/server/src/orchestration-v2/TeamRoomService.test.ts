@@ -1,8 +1,11 @@
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";
+import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -52,6 +55,9 @@ it.live.each([
   "restart",
   "delete",
   "lost-receipt",
+  "missing-workspace",
+  "unborn",
+  "retry-write",
 ] as const)("peer room %s", (scenario) => {
   let server: OrchestratorV2["Service"];
   const launches: ThreadLaunchInput[] = [];
@@ -123,9 +129,17 @@ it.live.each([
     const worker = yield* OrchestrationEffectWorkerV2;
     const sink = yield* EventSinkV2;
     const fs = yield* FileSystem.FileSystem;
-    const worktreePath = scenario === "partial" ? yield* fs.makeTempDirectoryScoped() : null;
+    const workspaceFailure =
+      scenario === "missing-workspace" || scenario === "unborn" || scenario === "retry-write";
+    const directory =
+      scenario === "partial" || workspaceFailure ? yield* fs.makeTempDirectoryScoped() : null;
+    const worktreePath = scenario === "missing-workspace" ? `${directory}/missing` : directory;
     let detachedCommit: string | undefined;
-    if (worktreePath) {
+    if (worktreePath && scenario === "unborn") {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      yield* spawner.string(ChildProcess.make("git", ["init", "-q"], { cwd: worktreePath }));
+    }
+    if (worktreePath && !workspaceFailure) {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const git = (...args: string[]) =>
         spawner.string(ChildProcess.make("git", args, { cwd: worktreePath }));
@@ -195,7 +209,20 @@ it.live.each([
         .pipe(Effect.result);
       assert.equal(clear._tag, "Failure");
     }
+    const sql = yield* SqlClient.SqlClient;
+    if (scenario === "retry-write") {
+      yield* sql`CREATE TRIGGER fail_first_room_settlement BEFORE UPDATE ON orchestration_v2_projection_runs
+        WHEN NEW.status = 'failed' AND EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_type='provider-turn.start' AND attempt_count=1)
+        BEGIN SELECT RAISE(ABORT, 'transient write failure'); END`;
+    }
     yield* worker.runOnce();
+    if (scenario === "retry-write") {
+      assert.equal((yield* read).runs[0]?.status, "starting");
+      const pending =
+        yield* sql`UPDATE orchestration_v2_effect_outbox SET available_at = created_at WHERE status='pending' AND attempt_count=1 RETURNING effect_type`;
+      assert.lengthOf(pending, 1);
+      yield* worker.runOnce();
+    }
     const waitFor = (matches: (event: OrchestrationV2DomainEvent) => boolean, count = 1) =>
       server
         .streamDomainEventsFrom(0)
@@ -208,6 +235,15 @@ it.live.each([
           (event.payload.status === "completed" || event.payload.status === "failed"),
         count,
       );
+    if (workspaceFailure) {
+      const failed = yield* read;
+      assert.equal(failed.runs[0]?.status, "failed");
+      assert.equal(failed.nodes[0]?.status, "failed");
+      assert.equal(failed.attempts[0]?.status, "failed");
+      yield* worker.drain();
+      assert.isEmpty(launches);
+      return;
+    }
     if (scenario === "lost-receipt") {
       yield* finished();
       assert.equal((yield* read).runs[0]?.status, "failed");
@@ -494,10 +530,20 @@ it.live.each([
       });
       assert.isEmpty((yield* read).thread.teamPeers);
     }
-  }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)), Effect.scoped);
+  }).pipe(
+    Effect.provide(Layer.mergeAll(layer, NodeServices.layer, SqlitePersistence.layerMemory)),
+    Effect.scoped,
+  );
 });
 
-const turnsScenarios = ["converge", "max-turns", "unlimited", "stop"] as const;
+const turnsScenarios = [
+  "converge",
+  "max-turns",
+  "unlimited",
+  "stop",
+  "review-failure",
+  "revision-failure",
+] as const;
 it.live.each(turnsScenarios)("turns room %s", (scenario) => {
   let server: OrchestratorV2["Service"];
   const launches: ThreadLaunchInput[] = [];
@@ -565,7 +611,7 @@ it.live.each(turnsScenarios)("turns room %s", (scenario) => {
     const reply = Effect.fnUntraced(function* (
       child: ThreadId,
       text: string,
-      status: "running" | "completed" = "completed",
+      status: "running" | "completed" | "failed" = "completed",
     ) {
       const projection = yield* server.getThreadProjection(child);
       const run = projection.runs.at(-1)!;
@@ -629,6 +675,7 @@ it.live.each(turnsScenarios)("turns room %s", (scenario) => {
       });
     });
 
+    const cwd = yield* checkpointWorkspace("shared-turns");
     yield* server.dispatch({
       type: "thread.create",
       commandId: CommandId.make("turns-create"),
@@ -642,10 +689,25 @@ it.live.each(turnsScenarios)("turns room %s", (scenario) => {
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: "main",
-      worktreePath: "/tmp/shared-turns-wt",
+      worktreePath: cwd,
       createdBy: "user",
       creationSource: "web",
     });
+    const editedDriver = {
+      ...teamMembers[0]!,
+      options: [
+        { id: "reasoningEffort", value: "high" },
+        { id: "fastMode", value: true },
+      ],
+    };
+    if (scenario === "converge") {
+      yield* server.dispatch({
+        type: "thread.team.set",
+        commandId: CommandId.make("update-driver-effort"),
+        threadId,
+        teamMembers: [editedDriver, teamMembers[1]!],
+      });
+    }
     yield* server.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make("turns-send"),
@@ -669,9 +731,13 @@ it.live.each(turnsScenarios)("turns room %s", (scenario) => {
     assert.lengthOf(launches, 1);
     assert.deepEqual(launches[0]?.workspaceStrategy, {
       type: "existing_worktree",
-      worktreePath: "/tmp/shared-turns-wt",
+      worktreePath: cwd,
     });
     assert.include(launches[0]!.initialMessage!.text, 'role="driver" turn="1"');
+    if (scenario === "converge") {
+      assert.deepEqual(launches[0]!.modelSelection, editedDriver);
+      assert.deepEqual((yield* read).thread.modelSelection, teamMembers[0]);
+    }
     const driverThreadId = (yield* read).thread.teamPeers![0]!.threadId;
 
     if (scenario === "stop") {
@@ -715,7 +781,7 @@ it.live.each(turnsScenarios)("turns room %s", (scenario) => {
     assert.lengthOf(launches, 2);
     assert.deepEqual(launches[1]?.workspaceStrategy, {
       type: "existing_worktree",
-      worktreePath: "/tmp/shared-turns-wt",
+      worktreePath: cwd,
     });
     assert.include(launches[1]!.initialMessage!.text, 'role="reviewer" turn="2"');
     assert.include(launches[1]!.initialMessage!.text, "Implemented feature X");
@@ -723,6 +789,23 @@ it.live.each(turnsScenarios)("turns room %s", (scenario) => {
       (p) => p.threadId !== driverThreadId,
     )!.threadId;
 
+    const verifyFailure = Effect.gen(function* () {
+      yield* waitFor(
+        (event) =>
+          event.threadId === threadId &&
+          event.type === "run.updated" &&
+          event.payload.status === "failed",
+      );
+      yield* worker.drain();
+      const failed = yield* read;
+      assert.equal(failed.nodes[0]?.status, "failed");
+      assert.equal(failed.attempts[0]?.status, "failed");
+      assert.isNull(failed.runs[0]?.checkpointId);
+    });
+    if (scenario === "review-failure") {
+      yield* reply(reviewerThreadId, "review failed", "failed");
+      return yield* verifyFailure;
+    }
     // Reviewer raises an issue -> Driver runs Turn 3 on its persistent child thread.
     yield* reply(reviewerThreadId, "Bug: handle empty input", "completed");
     yield* waitFor((event) => event.threadId === driverThreadId && event.type === "run.created", 2);
@@ -730,6 +813,12 @@ it.live.each(turnsScenarios)("turns room %s", (scenario) => {
     assert.include(driverProj3.messages.at(-1)!.text, 'role="driver" turn="3"');
     assert.include(driverProj3.messages.at(-1)!.text, "handle empty input");
 
+    if (scenario === "revision-failure") {
+      yield* reply(driverThreadId, "revision failed", "failed");
+      return yield* verifyFailure;
+    }
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.writeFileString(`${cwd}/README.md`, "driver edit");
     // Driver fixes issue -> Reviewer runs Turn 4.
     yield* reply(driverThreadId, "Fixed empty input check", "completed");
     yield* waitFor(
@@ -766,7 +855,23 @@ it.live.each(turnsScenarios)("turns room %s", (scenario) => {
         event.type === "run.updated" &&
         event.payload.status === "completed",
     );
+    yield* worker.drain();
     const final = yield* read;
+    const store = yield* ProjectionStoreV2;
+    const stable = yield* store.getThreadRecords(threadId, ["runs"], {
+      forkSource: { point: { type: "latest_stable" } },
+    });
+    assert.equal(stable.runs[0]?.id, final.runs[0]?.id);
+    const checkpoint = final.checkpoints.find((c) => c.id === stable.runs[0]?.checkpointId);
+    assert.equal(checkpoint?.status, "ready");
+    assert.equal(checkpoint?.scopeId, final.nodes[0]?.checkpointScopeId);
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    assert.equal(
+      yield* spawner.string(
+        ChildProcess.make("git", ["show", `${checkpoint!.ref}:README.md`], { cwd }),
+      ),
+      "driver edit",
+    );
     assert.equal(final.runs[0]?.status, "completed");
     assert.lengthOf(launches, 2);
     const items = final.turnItems.filter((i) => i.type === "assistant_message");
@@ -804,5 +909,5 @@ it.live.each(turnsScenarios)("turns room %s", (scenario) => {
         ["reviewer", 4, scenario === "converge" ? "approved" : "changes_requested"],
       ],
     );
-  }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)), Effect.scoped);
 });

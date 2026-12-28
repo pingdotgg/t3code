@@ -94,6 +94,7 @@ export interface TimelineRowSharedState {
   /** Unset, expanded rows read detail and command output from the environment. */
   turnItemSource: TurnItemSource | undefined;
   subagentRequests?: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
+  canOpenPeerThread: boolean;
   onOpenThread: (
     threadId: OrchestrationV2TurnItem["threadId"],
     environmentId?: EnvironmentId,

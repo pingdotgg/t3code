@@ -69,6 +69,7 @@ import {
 } from "@t3tools/contracts/ipc";
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
+import { teamModelKey, updateTeamMemberOptions } from "@t3tools/client-runtime/state/team-roster";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -1474,6 +1475,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedModel,
     selectedModelOptionsForDispatch,
   );
+  const roomMembers =
+    routeKind === "server" && !isEditingQueuedMessage ? multipleModelSelections : null;
+  const roomMember =
+    roomMembers?.find((member) => teamModelKey(member) === teamModelKey(selectedModelSelection)) ??
+    roomMembers?.[0];
+  const roomProvider =
+    roomMember &&
+    providerInstanceEntries.find((entry) => entry.instanceId === roomMember.instanceId);
+  const effortTarget = {
+    instanceId: roomMember?.instanceId ?? selectedInstanceId,
+    provider: roomProvider?.driverKind ?? selectedProvider,
+    models: roomProvider?.models ?? selectedProviderModels,
+    model: roomMember?.model ?? selectedModel,
+    modelOptions: roomMember ? roomMember.options : composerModelOptions?.[selectedInstanceId],
+    reportedModelSelection: roomMember ? null : reportedModelSelection,
+  };
+  const changeRoomOptions = useStableCallback((options: ModelSelection["options"]) => {
+    if (!roomMember || !roomMembers || !supportsMultipleModels) return;
+    handleMultipleModelSelectionsChangeStable(
+      updateTeamMemberOptions(roomMembers, roomMember, options),
+    );
+  });
   const selectedModelForPicker = selectedModel;
   const modelOptionsByInstance = new Map<ProviderInstanceId, ReadonlyArray<AppModelOption>>();
   for (const entry of providerInstanceEntries) {
@@ -3583,12 +3606,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         routeKind={typeof composerDraftTarget === "string" ? "draft" : routeKind}
         routeThreadRef={routeThreadRef}
         draftId={typeof composerDraftTarget === "string" ? composerDraftTarget : draftId}
-        selectedProvider={selectedProvider}
         selectedInstanceId={selectedInstanceId}
-        selectedModel={selectedModel}
-        selectedProviderModels={selectedProviderModels}
-        composerModelOptions={composerModelOptions}
-        reportedModelSelection={reportedModelSelection}
+        effortTarget={effortTarget}
+        onRoomOptionsChange={roomMember ? changeRoomOptions : undefined}
         promptUltrathink={promptUltrathink}
         onPromptEdit={editPromptFromTraitsStable}
         compatibleRuntimeMode={compatibleRuntimeMode}
@@ -4864,12 +4884,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         const change = getComposerReasoningStep(
           {
-            provider: selectedProvider,
-            instanceId: selectedInstanceId,
-            model: selectedModel,
-            models: selectedProviderModels,
-            modelOptions: composerModelOptions?.[selectedInstanceId],
-            reportedModelSelection,
+            ...effortTarget,
             prompt: promptRef.current,
             cursor: readComposerSnapshotStable().expandedCursor,
             direction,
@@ -4877,14 +4892,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           m,
         );
         if (!change) return;
-        useComposerDraftStore
-          .getState()
-          .setProviderModelOptions(composerDraftTarget, selectedProvider, change.modelOptions, {
-            instanceId: selectedInstanceId,
-            model: selectedModel,
-            persistSticky: true,
-          });
-        applyThreadModelPick(composerDraftTarget);
+        if (roomMember) changeRoomOptions(change.modelOptions);
+        else {
+          useComposerDraftStore
+            .getState()
+            .setProviderModelOptions(composerDraftTarget, selectedProvider, change.modelOptions, {
+              instanceId: selectedInstanceId,
+              model: selectedModel,
+              persistSticky: true,
+            });
+          applyThreadModelPick(composerDraftTarget);
+        }
         if (change.prompt !== promptRef.current) {
           applyPromptReplacementStable(0, promptRef.current.length, change.prompt, {
             expandedCursorAfterReplace: change.cursor,
@@ -5080,7 +5098,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       canInsertComposerText,
       foldPastedText,
       composerDraftTarget,
-      composerModelOptions,
+      effortTarget,
+      roomMember,
+      changeRoomOptions,
       isEditingQueuedMessage,
       composerCursor,
       activePendingProgress,

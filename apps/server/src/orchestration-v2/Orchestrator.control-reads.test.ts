@@ -698,8 +698,9 @@ it.effect("persists, updates, and clears thread team members in projections and 
       type: "thread.team.set",
       commandId: CommandId.make("restore-team-thread"),
       threadId,
-      teamMembers: [teammateA],
+      teamMembers: [teammateA, teammateA],
     });
+    assert.isUndefined((yield* projections.getThreadShell(threadId))?.teamMembers);
     yield* orchestrator.dispatch({
       type: "thread.team.set",
       commandId: CommandId.make("clear-team-thread"),

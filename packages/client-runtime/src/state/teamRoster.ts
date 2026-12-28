@@ -3,9 +3,37 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   MAX_TEAM_MEMBERS,
   type OrchestrationV2TeamMode,
+  type OrchestrationV2TeamPeerSpeaker,
   type OrchestrationV2TeamPeerBinding,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+
+export function teamSpeakerLabel(
+  peer: OrchestrationV2TeamPeerSpeaker,
+  roles: Record<"driver" | "reviewer", string>,
+) {
+  const { model, instanceId } = peer.modelSelection;
+  return [model, instanceId, peer.role && roles[peer.role]].filter(Boolean).join(" · ");
+}
+
+export function updateTeamMemberOptions(
+  members: readonly ModelSelection[],
+  target: ModelSelection,
+  options: ModelSelection["options"],
+) {
+  const updates = new Map(options?.map((option) => [option.id, option]));
+  return members.map((member) =>
+    teamModelKey(member) !== teamModelKey(target)
+      ? member
+      : {
+          ...member,
+          options: [
+            ...(member.options ?? []).filter((option) => !updates.has(option.id)),
+            ...updates.values(),
+          ],
+        },
+  );
+}
 
 export type TeamMemberStatus =
   | "idle"

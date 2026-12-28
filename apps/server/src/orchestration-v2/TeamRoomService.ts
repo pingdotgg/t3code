@@ -1,3 +1,4 @@
+import * as FileSystem from "effect/FileSystem";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import * as Schedule from "effect/Schedule";
@@ -90,6 +91,7 @@ export const TeamRoomServiceLive = Layer.effect(
     const scope = yield* Effect.scope;
     const sink = yield* EventSinkV2;
     const store = yield* ProjectionStoreV2;
+    const fs = yield* FileSystem.FileSystem;
     const git = yield* GitVcsDriver;
     const launch = yield* ThreadLaunchService;
     const threads = yield* ThreadManagementService;
@@ -157,30 +159,6 @@ export const TeamRoomServiceLive = Layer.effect(
       const allPeers = thread.teamMembers ?? [];
       const teamMode = resolveTeamMode(thread);
       const maxTurns = resolveTeamMaxTurns(thread);
-      // Team peers run concurrently and isolate Git worktrees; Turns peers alternate sequentially
-      // in the same workspace so the reviewer inspects the driver's actual changes on disk.
-      const workspaceStrategy =
-        teamMode === "turns"
-          ? thread.worktreePath
-            ? { type: "existing_worktree" as const, worktreePath: thread.worktreePath }
-            : { type: "root" as const }
-          : thread.branch
-            ? yield* launch.resolveClientWorkspaceStrategy({
-                projectId: thread.projectId,
-                workspaceStrategy: { type: "worktree", baseRef: thread.branch },
-              })
-            : thread.worktreePath
-              ? {
-                  type: "worktree" as const,
-                  baseRef: (yield* git.resolveCommit({
-                    cwd: thread.worktreePath,
-                    revision: "HEAD",
-                  })).commitSha,
-                }
-              : { type: "root" as const };
-      if (teamMode === "team" && !thread.branch && thread.worktreePath) {
-        yield* launch.checkWorktreeBase({ projectId: thread.projectId, workspaceStrategy });
-      }
       const admission = {
         threadId,
         runId,
@@ -205,6 +183,23 @@ export const TeamRoomServiceLive = Layer.effect(
         expectedStatus: "starting" | "running" = "running",
       ) =>
         sink.writeIfRunCurrent({
+          expectedRootNodeId: node.id,
+          ...(teamMode === "turns" &&
+          node.checkpointScopeId &&
+          events.some(
+            (event) => event.type === "run.updated" && event.payload.status === "completed",
+          )
+            ? {
+                effects: [
+                  {
+                    id: `effect:checkpoint.capture:${runId}`,
+                    commandId: CommandId.make(`command:effect:checkpoint.capture:${runId}`),
+                    threadId,
+                    request: { type: "checkpoint.capture", runId, scopeId: node.checkpointScopeId },
+                  },
+                ],
+              }
+            : {}),
           threadId,
           runId,
           activeAttemptId: attempt.id,
@@ -216,6 +211,7 @@ export const TeamRoomServiceLive = Layer.effect(
         });
       const transition = Effect.fn("TeamRoom.transition")(function* (
         status: "running" | "failed" | "completed" | "interrupted",
+        expectedStatus: "starting" | "running" = status === "running" ? "starting" : "running",
       ) {
         const completedAt = status === "running" ? null : yield* DateTime.now;
         const lifecycle = { status, startedAt, completedAt };
@@ -229,9 +225,51 @@ export const TeamRoomServiceLive = Layer.effect(
             { ...(yield* eventBase), type: "node.updated", payload: { ...node, ...lifecycle } },
             { ...(yield* eventBase), type: "run.updated", payload: { ...run, ...lifecycle } },
           ],
-          status === "running" ? "starting" : "running",
+          expectedStatus,
         );
       });
+      const detachedPath = teamMode === "team" && !thread.branch ? thread.worktreePath : null;
+      const detachedStrategy = detachedPath
+        ? yield* Effect.gen(function* () {
+            if (!(yield* fs.exists(detachedPath))) return null;
+            const { commitSha } = yield* git.resolveCommit({ cwd: detachedPath, revision: "HEAD" });
+            const strategy = { type: "worktree" as const, baseRef: commitSha };
+            yield* launch.checkWorktreeBase({
+              projectId: thread.projectId,
+              workspaceStrategy: strategy,
+            });
+            return strategy;
+          }).pipe(
+            Effect.catchIf(
+              (cause) =>
+                (cause._tag === "GitCommandError" &&
+                  (cause.reason === "not_a_repository" || cause.reason === "ref_not_found")) ||
+                cause._tag === "ThreadLaunchBaseRefError" ||
+                cause._tag === "ThreadLaunchNotRepositoryError",
+              (cause) =>
+                Effect.logWarning("Cannot isolate detached Team workspace", { runId, cause }).pipe(
+                  Effect.as(null),
+                ),
+            ),
+          )
+        : undefined;
+      if (detachedStrategy === null) {
+        yield* transition("failed", "starting");
+        return;
+      }
+      // Team peers run concurrently and isolate Git worktrees; Turns peers alternate sequentially
+      // in the same workspace so the reviewer inspects the driver's actual changes on disk.
+      const workspaceStrategy =
+        teamMode === "turns"
+          ? thread.worktreePath
+            ? { type: "existing_worktree" as const, worktreePath: thread.worktreePath }
+            : { type: "root" as const }
+          : thread.branch
+            ? yield* launch.resolveClientWorkspaceStrategy({
+                projectId: thread.projectId,
+                workspaceStrategy: { type: "worktree", baseRef: thread.branch },
+              })
+            : (detachedStrategy ?? { type: "root" as const });
       if (!(yield* transition("running")).committed) return;
       const room: ActiveRoom = {
         stopped: false,
@@ -659,12 +697,12 @@ export const TeamRoomServiceLive = Layer.effect(
           suppressNoAddition: false,
           role: "driver",
         });
-        let anySucceeded = lastDriverReply !== undefined;
+        let reviewerFailed = false;
         while (!room.stopped && lastDriverReply !== undefined && step < maxTurns) {
           if (!(yield* isRoomCurrent())) break;
           const feedback: Array<{ speaker: string; text: string }> = [];
           let allApproved = true;
-          let reviewerFailed = false;
+
           for (const [reviewerIndex, reviewer] of reviewers.entries()) {
             if (room.stopped || step >= maxTurns) break;
             if (!(yield* isRoomCurrent())) break;
@@ -693,7 +731,7 @@ export const TeamRoomServiceLive = Layer.effect(
               reviewerFailed = true;
               break;
             }
-            anySucceeded = true;
+
             if (review.verdict !== "approved") {
               allApproved = false;
               if (review.text.trim()) {
@@ -723,9 +761,14 @@ export const TeamRoomServiceLive = Layer.effect(
             suppressNoAddition: false,
             role: "driver",
           });
-          if (lastDriverReply !== undefined) anySucceeded = true;
         }
-        yield* settle(room.stopped ? "interrupted" : anySucceeded ? "completed" : "failed");
+        yield* settle(
+          room.stopped
+            ? "interrupted"
+            : lastDriverReply && !reviewerFailed
+              ? "completed"
+              : "failed",
+        );
       });
 
       // Release the worker slot before waiting for child outbox jobs, even with concurrency one.

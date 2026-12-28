@@ -330,6 +330,7 @@ interface MessagesTimelineProps {
   announceTurnStatus?: boolean;
   onOpenToolDiff?: (target: ToolCallDiffTarget) => void;
   subagentRequests?: TimelineRowSharedState["subagentRequests"];
+  canOpenPeerThread?: boolean;
   onOpenThread: (
     threadId: OrchestrationV2TurnItem["threadId"],
     environmentId?: EnvironmentId,
@@ -473,6 +474,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   displayThreadKey,
   announceTurnStatus = true,
   onOpenToolDiff,
+  canOpenPeerThread = true,
   onOpenThread,
   subagentRequests,
   renderHtmlRender,
@@ -1580,6 +1582,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onFileDownload,
     openPullRequest,
     onOpenToolDiff,
+    canOpenPeerThread,
     onOpenThread,
     subagentRequests,
     renderHtmlRender,

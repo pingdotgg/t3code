@@ -329,7 +329,12 @@ import {
 } from "./ThreadForkService.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { PeerCreation, PeerBinding } from "./PeerRoomDispatch.ts";
-import { normalizeTeamMembers, teamKey, isPeerRoom } from "./teamCollaborationContext.ts";
+import {
+  uniqueTeamMembers,
+  normalizeTeamMembers,
+  teamKey,
+  isPeerRoom,
+} from "./teamCollaborationContext.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -6443,11 +6448,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const toolOverridesChanged =
       command.type === "thread.tool-overrides.set" &&
       !threadToolOverridesEqual(command.toolOverrides, thread.toolOverrides);
+    const uniqueMembers =
+      command.type === "thread.team.set" ? uniqueTeamMembers(command.teamMembers) : [];
     const targetSelection =
       command.type === "thread.model-selection.set" || command.type === "provider.switch"
         ? command.modelSelection
-        : command.type === "thread.team.set" && command.teamMembers.length === 1
-          ? command.teamMembers[0]
+        : uniqueMembers.length === 1
+          ? uniqueMembers[0]
           : undefined;
     const needsProviderState =
       toolOverridesChanged ||
@@ -6871,7 +6878,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           } = thread;
           // Roster edits leave the solo provider binding intact. A singleton explicitly
           // selects the survivor, whereas Clear returns to the original solo model.
-          const members = normalizeTeamMembers(command.teamMembers);
+          const members = uniqueMembers.length >= 2 ? uniqueMembers : [];
           const nextMode = command.teamMode ?? thread.teamMode;
           const nextMaxTurns = command.teamMaxTurns ?? thread.teamMaxTurns;
           const prevResolvedMode = thread.teamMode ?? "team";

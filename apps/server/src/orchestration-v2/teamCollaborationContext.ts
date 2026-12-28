@@ -13,7 +13,7 @@ export function teamKey(selection: ModelSelection): string {
   return JSON.stringify([selection.instanceId, selection.model.trim().toLowerCase()]);
 }
 
-export function normalizeTeamMembers(members: readonly ModelSelection[] = []) {
+export function uniqueTeamMembers(members: readonly ModelSelection[] = []) {
   const seen = new Set<string>();
   const unique = members.filter((member) => {
     const key = teamKey(member);
@@ -21,7 +21,11 @@ export function normalizeTeamMembers(members: readonly ModelSelection[] = []) {
     seen.add(key);
     return true;
   });
-  const bounded = unique.slice(0, MAX_TEAM_MEMBERS);
+  return unique.slice(0, MAX_TEAM_MEMBERS);
+}
+
+export function normalizeTeamMembers(members: readonly ModelSelection[] = []) {
+  const bounded = uniqueTeamMembers(members);
   return bounded.length >= 2 ? bounded : [];
 }
 

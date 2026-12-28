@@ -79,6 +79,78 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
       : teamPeer.modelSelection.model
     : null;
   const teamPeerStatus = row.projectedItem?.item.status;
+  const speaker = teamPeer ? (
+    <>
+      {teamPeerEntry ? (
+        <ProviderInstanceIcon
+          driverKind={teamPeerEntry.driverKind}
+          displayName={teamPeerEntry.displayName}
+          accentColor={teamPeerEntry.accentColor}
+          acpRegistryAgentId={teamPeerEntry.acpRegistryAgentId}
+          acpRegistryIconUrl={teamPeerEntry.acpRegistryIconUrl}
+          className="size-3.5 shrink-0"
+          iconClassName="size-3.5"
+        />
+      ) : null}
+      <span className="truncate">{teamPeerLabel}</span>
+      {teamPeer.role ? (
+        <span
+          data-team-peer-role={teamPeer.role}
+          className={cn(
+            "shrink-0 rounded px-1 py-px text-3xs font-semibold uppercase tracking-wide",
+            teamPeer.role === "driver"
+              ? "bg-primary/15 text-primary"
+              : "bg-muted text-muted-foreground",
+          )}
+        >
+          {teamPeer.role === "driver"
+            ? gt`Driver · Turn ${{ round: teamPeer.round }}`
+            : gt`Reviewer · Turn ${{ round: teamPeer.round }}`}
+        </span>
+      ) : null}
+      <span
+        className={cn(
+          "inline-flex items-center gap-1 text-2xs font-normal",
+          row.message.streaming
+            ? "text-primary"
+            : teamPeerStatus === "failed"
+              ? "text-destructive"
+              : teamPeer.verdict === "approved"
+                ? "text-success"
+                : teamPeer.verdict === "changes_requested"
+                  ? "text-warning"
+                  : "text-muted-foreground",
+        )}
+      >
+        <span
+          className={cn(
+            "size-1.5 rounded-full",
+            row.message.streaming
+              ? "animate-pulse bg-primary"
+              : teamPeerStatus === "failed"
+                ? "bg-destructive"
+                : teamPeerStatus === "interrupted" || teamPeerStatus === "cancelled"
+                  ? "bg-muted-foreground"
+                  : teamPeer.verdict === "changes_requested"
+                    ? "bg-warning"
+                    : "bg-success",
+          )}
+          aria-hidden="true"
+        />
+        {row.message.streaming
+          ? gt`Working`
+          : teamPeerStatus === "failed"
+            ? gt`Failed`
+            : teamPeerStatus === "interrupted" || teamPeerStatus === "cancelled"
+              ? gt`Interrupted`
+              : teamPeer.verdict === "approved"
+                ? gt`Approved`
+                : teamPeer.verdict === "changes_requested"
+                  ? gt`Changes requested`
+                  : gt`Done`}
+      </span>
+    </>
+  ) : null;
 
   return (
     <>
@@ -96,87 +168,24 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
         <MessageAuthorHeading>{teamPeerLabel ?? "T3 Code"}</MessageAuthorHeading>
         {teamPeer ? (
           <div className="mb-1.5 flex items-center gap-2">
-            <Button
-              variant="ghost"
-              size="xs"
-              type="button"
-              data-team-peer-speaker={teamPeer.childThreadId}
-              onClick={() => ctx.onOpenThread(teamPeer.childThreadId)}
-              className="group/peer-speaker max-w-full"
-            >
-              {teamPeerEntry ? (
-                <ProviderInstanceIcon
-                  driverKind={teamPeerEntry.driverKind}
-                  displayName={teamPeerEntry.displayName}
-                  accentColor={teamPeerEntry.accentColor}
-                  acpRegistryAgentId={teamPeerEntry.acpRegistryAgentId}
-                  acpRegistryIconUrl={teamPeerEntry.acpRegistryIconUrl}
-                  className="size-3.5 shrink-0"
-                  iconClassName="size-3.5"
-                />
-              ) : null}
-              <span className="truncate">{teamPeerLabel}</span>
-              {teamPeer.role ? (
-                <span
-                  data-team-peer-role={teamPeer.role}
-                  className={cn(
-                    "shrink-0 rounded px-1 py-px text-3xs font-semibold uppercase tracking-wide",
-                    teamPeer.role === "driver"
-                      ? "bg-primary/15 text-primary"
-                      : "bg-muted text-muted-foreground",
-                  )}
-                >
-                  {teamPeer.role === "driver"
-                    ? gt`Driver · Turn ${{ round: teamPeer.round }}`
-                    : gt`Reviewer · Turn ${{ round: teamPeer.round }}`}
-                </span>
-              ) : null}
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1 text-2xs font-normal",
-                  row.message.streaming
-                    ? "text-primary"
-                    : teamPeerStatus === "failed"
-                      ? "text-destructive"
-                      : teamPeer.verdict === "approved"
-                        ? "text-success"
-                        : teamPeer.verdict === "changes_requested"
-                          ? "text-warning"
-                          : "text-muted-foreground",
-                )}
+            {ctx.canOpenPeerThread ? (
+              <Button
+                variant="ghost"
+                size="xs"
+                type="button"
+                data-team-peer-speaker={teamPeer.childThreadId}
+                onClick={() => ctx.onOpenThread(teamPeer.childThreadId)}
+                className="group/peer-speaker max-w-full"
               >
-                <span
-                  className={cn(
-                    "size-1.5 rounded-full",
-                    row.message.streaming
-                      ? "animate-pulse bg-primary"
-                      : teamPeerStatus === "failed"
-                        ? "bg-destructive"
-                        : teamPeerStatus === "interrupted" || teamPeerStatus === "cancelled"
-                          ? "bg-muted-foreground"
-                          : teamPeer.verdict === "changes_requested"
-                            ? "bg-warning"
-                            : "bg-success",
-                  )}
+                {speaker}
+                <ExternalLinkIcon
+                  className="size-3 text-muted-foreground/60 transition-opacity group-hover/peer-speaker:text-foreground"
                   aria-hidden="true"
                 />
-                {row.message.streaming
-                  ? gt`Working`
-                  : teamPeerStatus === "failed"
-                    ? gt`Failed`
-                    : teamPeerStatus === "interrupted" || teamPeerStatus === "cancelled"
-                      ? gt`Interrupted`
-                      : teamPeer.verdict === "approved"
-                        ? gt`Approved`
-                        : teamPeer.verdict === "changes_requested"
-                          ? gt`Changes requested`
-                          : gt`Done`}
-              </span>
-              <ExternalLinkIcon
-                className="size-3 text-muted-foreground/60 transition-opacity group-hover/peer-speaker:text-foreground"
-                aria-hidden="true"
-              />
-            </Button>
+              </Button>
+            ) : (
+              <span className="inline-flex min-w-0 items-center gap-1 text-xs">{speaker}</span>
+            )}
           </div>
         ) : null}
         <div

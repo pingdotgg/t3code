@@ -167,6 +167,7 @@ export interface EventSinkV2Shape {
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeIfRunCurrent: (input: {
+    readonly expectedRootNodeId?: NodeId;
     readonly closePeerReplies?: boolean;
     readonly guardPendingRequestCancellations?: boolean;
     readonly commandId?: CommandId;
@@ -1318,9 +1319,12 @@ const layerBase: Layer.Layer<
             const runQuery = sql<{
               readonly status: string;
               readonly active_attempt_id: string | null;
+                readonly root_node_id: string;
+              readonly root_node_id: string;
             }>`
               SELECT
                 status,
+                json_extract(payload_json, '$.rootNodeId') AS root_node_id,
                 json_extract(payload_json, '$.activeAttemptId') AS active_attempt_id
               FROM orchestration_v2_projection_runs
               WHERE run_id = ${input.runId}
@@ -1359,11 +1363,14 @@ const layerBase: Layer.Layer<
               guardResults[0] as ReadonlyArray<{
                 readonly status: string;
                 readonly active_attempt_id: string | null;
+                readonly root_node_id: string;
               }>
             )[0];
             if (
               current === undefined ||
               current.status !== input.expectedStatus ||
+              (input.expectedRootNodeId !== undefined &&
+                current.root_node_id !== input.expectedRootNodeId) ||
               current.active_attempt_id !== input.activeAttemptId
             ) {
               return {

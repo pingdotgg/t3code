@@ -271,6 +271,41 @@ async function renderElement(element: ReactElement, options: { router?: false } 
   });
 }
 
+it.each([true, false])("shows peer attribution with navigation %s", async (canOpenPeerThread) => {
+  setup();
+  const at = DateTime.makeUnsafe(CREATED_AT);
+  const onOpenThread = vi.fn();
+  const entries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [
+      v2Item("assistant_message", {
+        id: "team-reply",
+        messageId: MessageId.make("team-reply"),
+        text: "Reviewed",
+        streaming: false,
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
+        teamPeer: {
+          childThreadId: "peer-id",
+          modelSelection: { instanceId: "codex", model: "test-model" },
+          role: "reviewer",
+          round: 2,
+          verdict: "approved",
+        },
+      }),
+    ],
+    optimisticMessages: [],
+  });
+  await using screen = await renderTimeline(entries, { canOpenPeerThread, onOpenThread });
+  await vi.waitFor(() => expect(screen.text()).toContain("Reviewer"));
+  expect(screen.text()).toContain("Approved");
+  expect(screen.buttons(/Reviewer/)).toHaveLength(canOpenPeerThread ? 1 : 0);
+  if (canOpenPeerThread) {
+    await click(screen.button(/Reviewer/));
+    expect(onOpenThread).toHaveBeenCalledWith("peer-id");
+  }
+});
+
 function renderTimeline(entries: ReadonlyArray<Entry>, props: Partial<TimelineProps> = {}) {
   return renderElement(
     <MessagesTimeline {...baseProps()} timelineEntries={entries as Entry[]} {...props} />,
