@@ -1,16 +1,37 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Better Auth callbacks run outside the Effect runtime.
 import * as NodeCrypto from "node:crypto";
 
-import type { CabriCodeIssueScopeKey } from "@t3tools/contracts/cabricodeCloud";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import type { CabriCodeIssueScopeKey, CabriCodeOrgRole } from "@t3tools/contracts/cabricodeCloud";
+import { and, asc, eq, isNull, type SQL, sql, type SQLWrapper } from "drizzle-orm";
 
 import { type CloudDatabase, utcNow } from "../db.ts";
-import { member, organization } from "../persistence/auth-schema.ts";
+import { member, organization, user } from "../persistence/auth-schema.ts";
 import { issueScopes } from "../persistence/schema.ts";
 
 /** Better Auth stores several roles comma-separated. */
 export const parseRoles = (role: string): ReadonlySet<string> =>
   new Set(role.split(",").map((part) => part.trim()));
+
+/** Highest first. */
+const ORG_ROLES = [
+  "owner",
+  "admin",
+  "member",
+  "viewer",
+] as const satisfies ReadonlyArray<CabriCodeOrgRole>;
+
+/** What a membership counts as; undefined when it holds none of our roles. */
+export const highestOrgRole = (roles: string): CabriCodeOrgRole | undefined => {
+  const held = parseRoles(roles);
+  return ORG_ROLES.find((role) => held.has(role));
+};
+
+/** `parseRoles(roles).has(role)` in SQL. */
+export const holdsRole = (roles: SQLWrapper, role: SQLWrapper | string) =>
+  sql`${role} = any(regexp_split_to_array(${roles}, '\\s*,\\s*'))`;
+
+/** Every credential check ends here, so a banned account is refused whatever it presents. */
+export const isActiveUser: SQL = sql`(${user.banned} is not true or ${user.banExpires} <= ${utcNow})`;
 
 /** `Acme Web` becomes `ACME`; a key taken by another org gets a suffix. */
 export async function createDefaultScope(
@@ -75,12 +96,7 @@ export const findDefaultOrg = async (
   const [row] = await db
     .select({ orgId: member.organizationId })
     .from(member)
-    .where(
-      and(
-        eq(member.userId, userId),
-        sql`'owner' = any(regexp_split_to_array(${member.role}, '\\s*,\\s*'))`,
-      ),
-    )
+    .where(and(eq(member.userId, userId), holdsRole(member.role, "owner")))
     .orderBy(asc(member.createdAt), asc(member.id))
     .limit(1);
   return row?.orgId;

@@ -76,7 +76,9 @@ describe("a new instance", () => {
       signIn.json.user.id,
       email,
     );
-    expect((await root.auth("GET", "/api/auth/admin/list-users?limit=1")).json.total).toBe(1);
+    expect((await root.api("GET", "/v1/admin/users")).json.items).toMatchObject([
+      { id: root.id, instanceRole: "superadmin" },
+    ]);
     // Without an active org, clients cannot offer to invite anyone.
     const session = (await root.auth("GET", "/api/auth/get-session")).json.session;
     expect(session.activeOrganizationId).toBe(root.orgId);
@@ -148,8 +150,8 @@ describe("a new instance", () => {
     });
     expect(joined.status).toBe(200);
 
-    const banned = await root.auth("POST", "/api/auth/admin/ban-user", { userId: grace.id });
-    expect(banned.status).toBe(200);
+    const banned = await root.api("POST", `/v1/admin/users/${grace.id}/ban`, {});
+    expect(banned.status).toBe(204);
     expect((await grace.api("GET", "/v1/orgs")).status).toBe(401);
   });
 

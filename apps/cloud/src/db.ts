@@ -26,7 +26,17 @@ export class CloudDbError extends Schema.TaggedError<CloudDbError>()("CloudDbErr
   }
 }
 
-export const isCloudDbError = Schema.is(CloudDbError);
+const isCloudDbError = Schema.is(CloudDbError);
+
+/** A database failure is a 500 without details; the cause goes to the log. */
+export const dieOnDatabaseError = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.catch((error): Effect.Effect<never, Exclude<E, CloudDbError>> =>
+      isCloudDbError(error)
+        ? Effect.logError(error).pipe(Effect.andThen(Effect.die(error)))
+        : Effect.fail(error as Exclude<E, CloudDbError>),
+    ),
+  );
 
 export class CloudDb extends Context.Service<
   CloudDb,

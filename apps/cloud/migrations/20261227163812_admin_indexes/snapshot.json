@@ -1,0 +1,191 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "17c8a48f-0f8e-40cc-92e0-6429cef43f92",
+  "prevIds": ["66f27df6-0c3d-441d-8bb7-14841cf54aa6"],
+  "footprints": [
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_audit_logs",
+        "cabricode_audit_logs_created"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_audit_logs_created",
+        "n|idx|public.cabricode_audit_logs_created",
+        "e|idx|public.cabricode_audit_logs_created",
+        "n|rel|public.cabricode_audit_logs_created"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_audit_logs",
+        "n|sch|public",
+        "n|col|public.cabricode_audit_logs.created_at",
+        "n|col|public.cabricode_audit_logs.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_environment_grants",
+        "cabricode_environment_grants_active"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_environment_grants_active",
+        "n|idx|public.cabricode_environment_grants_active",
+        "e|idx|public.cabricode_environment_grants_active",
+        "n|rel|public.cabricode_environment_grants_active"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_environment_grants",
+        "n|sch|public",
+        "n|col|public.cabricode_environment_grants.org_id",
+        "n|col|public.cabricode_environment_grants.environment_id",
+        "n|col|public.cabricode_environment_grants.subject_type",
+        "n|col|public.cabricode_environment_grants.subject_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_environment_grants",
+        "cabricode_environment_grants_subject"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_environment_grants_subject",
+        "n|idx|public.cabricode_environment_grants_subject",
+        "e|idx|public.cabricode_environment_grants_subject",
+        "n|rel|public.cabricode_environment_grants_subject"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_environment_grants",
+        "n|sch|public",
+        "n|col|public.cabricode_environment_grants.org_id",
+        "n|col|public.cabricode_environment_grants.subject_type",
+        "n|col|public.cabricode_environment_grants.subject_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_audit_logs",
+        "name": "cabricode_audit_logs_created",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_environment_grants",
+        "name": "cabricode_environment_grants_active",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "environment_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "subject_type",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "subject_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"revoked_at\" is null",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_environment_grants",
+        "name": "cabricode_environment_grants_subject",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "subject_type",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "subject_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

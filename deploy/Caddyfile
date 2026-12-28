@@ -13,6 +13,18 @@
 	reverse_proxy cloud:8080
 }
 
+{$CABRICODE_ADMIN_DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+	# One origin with the dashboard, so its session cookie never leaves this hostname.
+	@cloud path /api/auth/* /v1/*
+	handle @cloud {
+		reverse_proxy cloud:8080
+	}
+	handle {
+		reverse_proxy admin:8080
+	}
+}
+
 *.{$TUNNEL_BASE_DOMAIN} {
 	tls {
 		dns {$CADDY_DNS_PROVIDER} {$CADDY_DNS_TOKEN}

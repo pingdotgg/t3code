@@ -1,0 +1,101 @@
+import type {
+  CabriCodeAdminEnvironmentQuery,
+  CabriCodeAuditLogQuery,
+} from "@t3tools/contracts/cabricodeAdmin";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
+import {
+  infiniteQueryOptions,
+  MutationCache,
+  QueryClient,
+  queryOptions,
+} from "@tanstack/react-query";
+
+import { callAdmin } from "./adminApi";
+
+const PAGE_SIZE = 50;
+/** Tunnels come and go without anyone touching the dashboard. */
+const LIVE_REFRESH_MS = 30_000;
+
+export const makeQueryClient = () => {
+  const queryClient: QueryClient = new QueryClient({
+    // A refusal is an answer, so only the reader asks again.
+    defaultOptions: { queries: { retry: false } },
+    mutationCache: new MutationCache({
+      // Every change moves counts and the audit log, and a refused one often means a stale page.
+      onSettled: () => queryClient.invalidateQueries(),
+    }),
+  });
+  return queryClient;
+};
+
+export const overviewQuery = (orgId?: CabriCodeOrgId) =>
+  queryOptions({
+    queryKey: ["overview", orgId],
+    queryFn: ({ signal }) =>
+      callAdmin((client) => client.overview.get({ query: { orgId } }), signal),
+    refetchInterval: LIVE_REFRESH_MS,
+  });
+
+export const orgsQuery = queryOptions({
+  queryKey: ["orgs"],
+  queryFn: ({ signal }) => callAdmin((client) => client.organizations.list(), signal),
+  select: ({ orgs }) => orgs,
+});
+
+export const membersQuery = (orgId: CabriCodeOrgId) =>
+  queryOptions({
+    queryKey: ["members", orgId],
+    queryFn: ({ signal }) =>
+      callAdmin((client) => client.organizations.listMembers({ params: { orgId } }), signal),
+    select: ({ members }) => members,
+  });
+
+export const invitationsQuery = (orgId: CabriCodeOrgId) =>
+  queryOptions({
+    queryKey: ["invitations", orgId],
+    queryFn: ({ signal }) =>
+      callAdmin((client) => client.organizations.listInvitations({ params: { orgId } }), signal),
+    select: ({ invitations }) => invitations,
+  });
+
+export const environmentsQuery = (query: CabriCodeAdminEnvironmentQuery) =>
+  queryOptions({
+    queryKey: ["environments", query],
+    queryFn: ({ signal }) => callAdmin((client) => client.environments.list({ query }), signal),
+    select: ({ environments }) => environments,
+    refetchInterval: LIVE_REFRESH_MS,
+  });
+
+export const grantsQuery = (orgId: CabriCodeOrgId, environmentId: EnvironmentId) =>
+  queryOptions({
+    queryKey: ["grants", orgId, environmentId],
+    queryFn: ({ signal }) =>
+      callAdmin((client) => client.grants.list({ params: { orgId, environmentId } }), signal),
+    select: ({ grants }) => grants,
+  });
+
+export const usersQuery = (query: string | undefined) =>
+  infiniteQueryOptions({
+    queryKey: ["users", query],
+    queryFn: ({ signal, pageParam }) =>
+      callAdmin(
+        (client) => client.users.list({ query: { query, limit: PAGE_SIZE, cursor: pageParam } }),
+        signal,
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor,
+  });
+
+export const auditLogsQuery = (filters: Omit<CabriCodeAuditLogQuery, "limit" | "cursor">) =>
+  infiniteQueryOptions({
+    queryKey: ["audit-logs", filters],
+    queryFn: ({ signal, pageParam }) =>
+      callAdmin(
+        (client) =>
+          client.auditLogs.list({ query: { ...filters, limit: PAGE_SIZE, cursor: pageParam } }),
+        signal,
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor,
+  });

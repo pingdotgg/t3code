@@ -37,8 +37,11 @@ services:
       retries: 12
       start_period: 30s
 
+    networks: [backend]
+
   migrate:
     <<: *cloud
+    networks: [backend]
     command: ["migrate"]
     restart: "no"
     healthcheck:
@@ -49,6 +52,7 @@ services:
 
   cloud:
     <<: *cloud
+    networks: [backend, frontend]
     restart: unless-stopped
     depends_on:
       postgres:
@@ -58,6 +62,18 @@ services:
     ports:
       # This machine only. Anything public goes through the reverse proxy.
       - "127.0.0.1:${CLOUD_PORT:-8080}:8080"
+
+  # The dashboard's static files, out of the database's reach. No port: it only works on one hostname with the cloud's
+  # `/api/auth` and `/v1`, which the reverse proxy puts together (see Caddyfile).
+  admin:
+    image: cabricode-admin
+    build:
+      context: ..
+      dockerfile: apps/admin/Dockerfile
+      args:
+        VITE_CABRICODE_WEB_URL: ${VITE_CABRICODE_WEB_URL:?Set it in .env}
+    restart: unless-stopped
+    networks: [frontend]
 
   caddy:
     profiles: ["caddy"]
@@ -72,6 +88,8 @@ services:
     restart: unless-stopped
     environment:
       CLOUD_DOMAIN: ${CLOUD_DOMAIN:-}
+      # The fallback keeps Caddy starting where no dashboard domain is set yet.
+      CABRICODE_ADMIN_DOMAIN: ${CABRICODE_ADMIN_DOMAIN:-admin.localhost}
       TUNNEL_BASE_DOMAIN: ${TUNNEL_BASE_DOMAIN:?Set it in .env}
       CADDY_DNS_PROVIDER: ${CADDY_DNS_PROVIDER:-cloudflare}
       CADDY_DNS_TOKEN: ${CADDY_DNS_TOKEN:-}
@@ -82,9 +100,16 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
+    networks: [frontend]
     depends_on:
       cloud:
         condition: service_healthy
+      admin:
+        condition: service_started
+
+networks:
+  backend:
+  frontend:
 
 volumes:
   cabricode_pgdata:

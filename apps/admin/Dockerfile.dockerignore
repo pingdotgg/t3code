@@ -1,0 +1,15 @@
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!.pnpmfile.cjs
+!patches
+!tsconfig.base.json
+!tsconfig.effect.json
+!apps/admin
+!packages/contracts
+**/node_modules
+**/dist
+**/*.test.ts
+**/*.test.tsx
+**/.env*

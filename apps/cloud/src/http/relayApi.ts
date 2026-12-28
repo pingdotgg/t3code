@@ -54,6 +54,7 @@ import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import * as EnvironmentConnector from "../environments/EnvironmentConnector.ts";
+import * as EnvironmentGrants from "../environments/EnvironmentGrants.ts";
 import * as EnvironmentLinker from "../environments/EnvironmentLinker.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as HostRequests from "../environments/HostRequests.ts";
@@ -445,6 +446,7 @@ const layerClient = HttpApiBuilder.group(
     const relayTokens = yield* RelayTokens.RelayTokens;
     const linker = yield* EnvironmentLinker.EnvironmentLinker;
     const links = yield* EnvironmentLinks.EnvironmentLinks;
+    const grants = yield* EnvironmentGrants.EnvironmentGrants;
     const hostRequests = yield* HostRequests.HostRequests;
     return (
       handlers
@@ -452,12 +454,21 @@ const layerClient = HttpApiBuilder.group(
           "listEnvironments",
           Effect.fn("RelayApi.listEnvironments")(function* () {
             const { userId } = yield* RelayClientPrincipal;
-            const environments = yield* links.listForUser({
-              userId,
-              activeOrganizationId: yield* ActiveOrganizationId,
-            });
+            const activeOrganizationId = yield* ActiveOrganizationId;
+            const orgId = yield* links.findLinkingOrg({ userId, activeOrganizationId });
+            const environments = [...(yield* grants.listAccessibleEnvironments(userId, orgId))];
+            // Viewers link no machines to the active org, but may hold grants in it.
+            if (activeOrganizationId !== null && activeOrganizationId !== orgId) {
+              const listed = new Set(environments.map(({ link }) => link.environmentId));
+              const shared = yield* grants.listAccessibleEnvironments(userId, activeOrganizationId);
+              environments.push(
+                ...shared.filter(
+                  ({ isOwner, link }) => !isOwner && !listed.has(link.environmentId),
+                ),
+              );
+            }
             return {
-              environments: environments.map((link) => ({
+              environments: environments.map(({ link }) => ({
                 environmentId: link.environmentId as RelayEnvironmentId,
                 label: link.label,
                 endpoint: link.endpoint,
@@ -648,6 +659,7 @@ const layerDpopClient = HttpApiBuilder.group(
               userId,
               environmentId: params.environmentId,
               clientProofKeyThumbprint: proofKeyThumbprint,
+              headers: yield* requestHeaders,
               ...(payload.deviceId ? { deviceId: payload.deviceId } : {}),
             })
             .pipe(Effect.catchTags(connectErrors));

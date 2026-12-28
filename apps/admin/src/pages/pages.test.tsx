@@ -1,0 +1,264 @@
+import {
+  ADA,
+  asOrgAdmin,
+  asSuperadmin,
+  AT,
+  buttonTag,
+  fakeCloud,
+  openPage,
+  refusal,
+} from "../testkit/admin";
+
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
+import { renderToString } from "react-dom/server";
+import { describe, expect, it } from "vite-plus/test";
+
+import { CopyLink } from "../components/CopyLink";
+import { createGrant, GrantsPanel, revokeGrant } from "../components/GrantsPanel";
+import { SessionView } from "../components/SessionGate";
+import { inviteLink } from "../lib/inviteLink";
+import { auditLogsQuery } from "../lib/queries";
+import { AuditLogsPage } from "./AuditLogs";
+import { EnvironmentsPage } from "./Environments";
+import { Members } from "./Organizations";
+import { UsersPage } from "./Users";
+
+const orgId = CabriCodeOrgId.make("org_acme");
+const member = (name: string, role: string, banned = false) => ({
+  id: `member_${name}`,
+  userId: `user_${name}`,
+  email: `${name}@example.test`,
+  name,
+  banned,
+  role,
+  joinedAt: AT,
+});
+
+describe("who gets in", () => {
+  const visit = (error: { readonly status: number } | null) =>
+    renderToString(
+      <SessionView session={{ data: null, error, isPending: false, refetch: () => {} }}>
+        The dashboard
+      </SessionView>,
+    );
+
+  it("asks a visitor to sign in", () => {
+    const html = visit(null);
+    expect(html).toContain('type="password"');
+    expect(html).toContain("unofficial fork");
+    expect(html).not.toContain("The dashboard");
+  });
+
+  it("does not mistake a server that is down for a visitor", () => {
+    const html = visit({ status: 503 });
+    expect(html).toContain("Try again");
+    expect(html).not.toContain('type="password"');
+    expect(html).not.toContain("The dashboard");
+  });
+
+  it("tells someone who administers nothing so, and shows no page", async () => {
+    fakeCloud({
+      "GET /v1/admin/overview": () =>
+        refusal("CabriCodeForbiddenError", 403, "Only administrators can use this."),
+    });
+    const html = await (await openPage("/environments", EnvironmentsPage)).html();
+    expect(html).toContain("Access denied");
+    expect(html).toContain(ADA.email);
+    expect(html).toContain("Sign out");
+    expect(html).not.toContain("<table");
+  });
+
+  it("keeps users from an org admin, in the navigation and at the address", async () => {
+    const cloud = fakeCloud(asOrgAdmin);
+    const html = await (await openPage("/users", UsersPage)).html();
+    expect(html).toContain("Org Admin");
+    expect(html).not.toContain('href="/users"');
+    expect(html).toContain("Only a superadmin can manage accounts.");
+    expect(cloud.to("GET /v1/admin/users")).toEqual([]);
+  });
+});
+
+it("grants access, replaces nothing it was not told to, and revokes it", async () => {
+  const environment = { orgId, environmentId: EnvironmentId.make("env_1") };
+  const path = "/v1/admin/orgs/org_acme/environments/env_1/grants";
+  let grants: ReadonlyArray<Record<string, unknown>> = [];
+  const cloud = fakeCloud({
+    ...asSuperadmin,
+    "GET /v1/admin/orgs/org_acme/members": () =>
+      Response.json({ members: [member("grace", "member")] }),
+    [`GET ${path}`]: () => Response.json({ grants }),
+    [`POST ${path}`]: ({ body }) => {
+      const grant = {
+        ...(body as object),
+        id: "grant_1",
+        environmentId: "env_1",
+        grantedByUserId: ADA.id,
+        createdAt: AT,
+      };
+      grants = [grant];
+      return Response.json(grant);
+    },
+    [`DELETE ${path}/grant_1`]: () => {
+      grants = [];
+      return new Response(null, { status: 204 });
+    },
+  });
+  const page = await openPage("/environments", () => <GrantsPanel environment={environment} />);
+  expect(await page.html()).toContain("Only its owner can reach it.");
+  expect(await page.html()).toContain("can stay active for up to 1 hour");
+
+  const input = { subjectType: "user", subjectId: "user_grace", accessLevel: "operate" } as const;
+  await page.mutate(() => createGrant(environment, input));
+  expect(cloud.to(`POST ${path}`)).toMatchObject([{ body: input, authorization: "Bearer jwt" }]);
+  expect(buttonTag(await page.html(), "Revoke access of grace@example.test")).toBeDefined();
+
+  await page.mutate(() => revokeGrant(environment, "grant_1"));
+  expect(await page.html()).toContain("Only its owner can reach it.");
+});
+
+it("offers no action on a revoked environment", async () => {
+  const environment = (id: string, revokedAt: string | null) => ({
+    linkId: `link_${id}`,
+    environmentId: id,
+    label: id,
+    orgId,
+    orgName: "Acme",
+    ownerUserId: ADA.id,
+    ownerEmail: ADA.email,
+    providerKind: "cabricode_tunnel",
+    hostname: null,
+    online: revokedAt === null,
+    activeGrantCount: 0,
+    linkedAt: AT,
+    lastConnectedAt: null,
+    revokedAt,
+  });
+  const cloud = fakeCloud({
+    ...asSuperadmin,
+    "GET /v1/admin/environments": () =>
+      Response.json({ environments: [environment("live", null), environment("gone", AT)] }),
+  });
+  const page = await openPage("/environments?org=org_acme&revoked=true", EnvironmentsPage);
+  const html = await page.html();
+  expect(cloud.to("GET /v1/admin/environments")[0]?.query).toEqual({
+    orgId: "org_acme",
+    includeRevoked: "true",
+  });
+  expect(buttonTag(html, "Force unlink live")).toBeDefined();
+  expect(buttonTag(html, "Force unlink gone")).toBeUndefined();
+  expect(buttonTag(html, "Access grants of gone")).toBeUndefined();
+});
+
+describe("members", () => {
+  const openMembers = async (adaRole: string) => {
+    fakeCloud({
+      ...asOrgAdmin,
+      "GET /v1/admin/orgs/org_acme/members": () =>
+        Response.json({ members: [member("ada", adaRole), member("olga", "owner")] }),
+    });
+    return (await openPage("/organizations", () => <Members orgId={orgId} />)).html();
+  };
+
+  it("keeps an org's admin away from its owners", async () => {
+    expect(buttonTag(await openMembers("admin"), "Remove olga@example.test")).toContain(
+      "disabled=",
+    );
+  });
+
+  it("lets an owner manage another owner", async () => {
+    expect(buttonTag(await openMembers("owner"), "Remove olga@example.test")).not.toContain(
+      "disabled=",
+    );
+  });
+});
+
+describe("invitation links", () => {
+  const path = "/accept-invitation?id=inv_1";
+
+  it("open in the web app the build names, or else on this origin", () => {
+    expect(inviteLink(path, "https://app.example.test/")).toBe(`https://app.example.test${path}`);
+    expect(inviteLink(path, "")).toBe(`https://admin.example.test${path}`);
+  });
+
+  it("are shown in full beside the copy button", () => {
+    const url = inviteLink(path, "https://app.example.test");
+    const html = renderToString(<CopyLink label="Link" url={url} />);
+    expect(html).toContain(`value="${url}"`);
+    expect(html).toContain("Copy");
+  });
+});
+
+it("stops a superadmin from banning or demoting themselves only", async () => {
+  const user = (name: string, banned: boolean) => ({
+    id: `user_${name}`,
+    email: `${name}@example.test`,
+    name,
+    instanceRole: "superadmin",
+    banned,
+    banReason: banned ? "Left the company" : null,
+    createdAt: AT,
+    activeSessionCount: 1,
+    orgCount: 1,
+  });
+  const cloud = fakeCloud({
+    ...asSuperadmin,
+    "GET /v1/admin/users": () =>
+      Response.json({
+        items: [user("ada", false), user("bob", false), user("eve", true)],
+        nextCursor: null,
+      }),
+  });
+  const html = await (await openPage("/users?query=example", UsersPage)).html();
+  expect(cloud.to("GET /v1/admin/users")[0]?.query).toMatchObject({ query: "example" });
+  expect(buttonTag(html, "Ban ada@example.test")).toContain("disabled=");
+  expect(buttonTag(html, "Remove superadmin from ada@example.test")).toContain("disabled=");
+  expect(buttonTag(html, "Ban bob@example.test")).not.toContain("disabled=");
+  expect(buttonTag(html, "Revoke sessions of bob@example.test")).not.toContain("disabled=");
+  expect(buttonTag(html, "Unban eve@example.test")).toBeDefined();
+  expect(html).toContain("Left the company");
+});
+
+it("filters audit logs by the address, and follows the cursor with the same filters", async () => {
+  const log = (id: string) => ({
+    id,
+    orgId,
+    actorUserId: ADA.id,
+    actorEmail: ADA.email,
+    action: "environment.unlinked",
+    targetType: "environment",
+    targetId: id,
+    ipAddress: null,
+    userAgent: null,
+    metadata: {},
+    createdAt: AT,
+  });
+  const cloud = fakeCloud({
+    ...asSuperadmin,
+    "GET /v1/admin/audit-logs": ({ query }) =>
+      Response.json(
+        query.cursor === "next"
+          ? { items: [log("env_2")], nextCursor: null }
+          : { items: [log("env_1")], nextCursor: "next" },
+      ),
+  });
+  const filters = { action: "environment.unlinked", actorUserId: ADA.id };
+  const page = await openPage(
+    `/audit-logs?${new URLSearchParams({ org: orgId, ...filters }).toString()}`,
+    AuditLogsPage,
+  );
+  const first = await page.html();
+  expect(first).toContain("environment:env_1");
+  expect(first).toContain("Load more");
+
+  await page.queryClient.fetchInfiniteQuery({
+    ...auditLogsQuery({ orgId, ...filters, targetType: undefined }),
+    pages: 2,
+  });
+  const both = await page.html();
+  expect(both).toContain("environment:env_2");
+  expect(both).not.toContain("Load more");
+  const queries = cloud.to("GET /v1/admin/audit-logs").map((call) => call.query);
+  expect(queries.at(-1)).toEqual({ orgId, ...filters, limit: "50", cursor: "next" });
+  expect(queries[0]).toEqual({ orgId, ...filters, limit: "50" });
+});

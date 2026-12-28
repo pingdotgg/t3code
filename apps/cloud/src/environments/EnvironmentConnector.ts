@@ -28,11 +28,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as CloudConfig from "../config.ts";
-import type * as CloudDb from "../db.ts";
+import * as CloudDb from "../db.ts";
 import { diagnoseEndpointFailure } from "./endpointFailure.ts";
-import * as EnvironmentLinks from "./EnvironmentLinks.ts";
+import * as EnvironmentGrants from "./EnvironmentGrants.ts";
+import type { ActiveLink, EnvironmentKey } from "./EnvironmentLinks.ts";
 import { managedEndpoint } from "./TunnelAllocations.ts";
 
 export class EnvironmentConnectNotAuthorized extends Schema.TaggedError<EnvironmentConnectNotAuthorized>()(
@@ -85,7 +87,10 @@ export type EnvironmentConnectorError =
 const REQUEST_TIMEOUT = "10 seconds";
 const CLOCK_SKEW_MS = 60_000;
 
-/** Asks linked machines, through their tunnel, for their health and for client credentials. */
+/**
+ * Asks linked machines, through their tunnel, for their health and for client credentials. The
+ * caller owns the machine or holds a grant to it; the machine itself knows only its owner.
+ */
 export class EnvironmentConnector extends Context.Service<
   EnvironmentConnector,
   {
@@ -94,6 +99,7 @@ export class EnvironmentConnector extends Context.Service<
       readonly environmentId: string;
       readonly clientProofKeyThumbprint: string;
       readonly deviceId?: string;
+      readonly headers: AuditHeaders;
     }) => Effect.Effect<RelayEnvironmentConnectResponse, EnvironmentConnectorError>;
     readonly status: (input: {
       readonly userId: string;
@@ -110,7 +116,8 @@ const currentTraceId = Effect.currentSpan.pipe(
 export const layer = Layer.effect(
   EnvironmentConnector,
   Effect.gen(function* () {
-    const links = yield* EnvironmentLinks.EnvironmentLinks;
+    const db = yield* CloudDb.CloudDb;
+    const grants = yield* EnvironmentGrants.EnvironmentGrants;
     const config = yield* CloudConfig.CloudConfig;
     const httpClient = yield* HttpClient.HttpClient;
     const random = yield* SecureRandom.SecureRandom;
@@ -118,13 +125,12 @@ export const layer = Layer.effect(
     const mint = yield* CloudMintSigner.CloudMintSigner;
 
     /** The link, its endpoint, a client for it, and the claims every request to it carries. */
-    const prepare = Effect.fn("EnvironmentConnector.prepare")(function* (
-      key: EnvironmentLinks.EnvironmentKey,
-    ) {
+    const prepare = Effect.fn("EnvironmentConnector.prepare")(function* (key: EnvironmentKey) {
       const refuse = (reason: RelayEnvironmentConnectNotAuthorizedReason) =>
         new EnvironmentConnectNotAuthorized({ reason });
-      const link = yield* links.getForUser(key);
-      if (link === null) return yield* refuse("environment_link_not_found");
+      const access = yield* grants.authorizeEnvironmentAccess(key.userId, key.environmentId);
+      if (access === null) return yield* refuse("environment_link_not_found");
+      const { link } = access;
       if (link.endpoint.providerKind !== "cabricode_tunnel") {
         return yield* refuse("endpoint_provider_not_managed");
       }
@@ -142,6 +148,7 @@ export const layer = Layer.effect(
       }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
       return {
         link,
+        grantedAccessLevel: access.grantedAccessLevel,
         // Decoded when it was linked.
         environmentId: link.environmentId as RelayEnvironmentConnectResponse["environmentId"],
         released: link.allocation.releasedAt !== null,
@@ -152,7 +159,8 @@ export const layer = Layer.effect(
         claims: {
           iss: config.publicOrigin,
           aud: `t3-env:${link.environmentId}`,
-          sub: key.userId,
+          // Hosts accept no other `sub`. Who really connects is in the audit log.
+          sub: link.ownerUserId,
           jti: yield* random.uuidV4().pipe(Effect.orDie),
           iat,
           exp: iat + 2 * 60,
@@ -167,7 +175,7 @@ export const layer = Layer.effect(
     /** The payload of a proof the environment signed, or null when it did not. */
     const verifyAnswer = <A>(
       schema: Schema.ConstraintDecoder<A>,
-      link: EnvironmentLinks.ActiveLink,
+      link: ActiveLink,
       answer: { readonly token: string; readonly typ: string },
     ) =>
       verifyRelayJwt(schema, {
@@ -254,7 +262,8 @@ export const layer = Layer.effect(
 
       connect: Effect.fn("EnvironmentConnector.connect")(function* (input) {
         const jkt = input.clientProofKeyThumbprint;
-        const { link, environmentId, endpoint, client, nonce, claims } = yield* prepare(input);
+        const { link, grantedAccessLevel, environmentId, endpoint, client, nonce, claims } =
+          yield* prepare(input);
         const proof = yield* sign({
           typ: RELAY_MINT_REQUEST_TYP,
           payload: {
@@ -289,6 +298,20 @@ export const layer = Layer.effect(
           signed.exp !== Math.floor(expiresAt.epochMilliseconds / 1_000)
         ) {
           return yield* new EnvironmentResponseInvalid({});
+        }
+        // Before the credential leaves: nobody gets one that is not on record.
+        if (grantedAccessLevel !== null) {
+          yield* db.run("audit-granted-connect", (tx) =>
+            recordAudit(tx, {
+              action: "environment.connect.granted",
+              orgId: link.orgId,
+              actorUserId: input.userId,
+              targetType: "environment",
+              targetId: link.environmentId,
+              metadata: { accessLevel: grantedAccessLevel, ownerUserId: link.ownerUserId },
+              headers: input.headers,
+            }),
+          );
         }
         return {
           environmentId,

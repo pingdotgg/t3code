@@ -10,19 +10,21 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { admin, bearer, jwt, organization } from "better-auth/plugins";
 import { adminAc, userAc } from "better-auth/plugins/admin/access";
 import { defaultRoles, memberAc } from "better-auth/plugins/organization/access";
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, eq, exists, gt, isNull, notExists, or, sql } from "drizzle-orm";
 import * as Redacted from "effect/Redacted";
 
 import type * as CloudConfig from "../config.ts";
 import { type CloudDatabase, utcNow } from "../db.ts";
 import * as authSchema from "../persistence/auth-schema.ts";
-import { type AuditEvent, CLIENT_IP_HEADER, recordAudit } from "./audit.ts";
+import { type AuditEvent, CLIENT_IP_HEADER, invitationRef, recordAudit } from "./audit.ts";
 import { electron } from "./electron.ts";
 import { expo } from "./expo.ts";
 import {
   createDefaultScope,
   ensureDefaultOrg,
   findDefaultOrg,
+  holdsRole,
+  isActiveUser,
   parseRoles,
 } from "./organizations.ts";
 
@@ -47,15 +49,34 @@ export const trustedOrigins = (
 /** pnpm links these packages to another copy of the same core version, whose types do not unify. */
 const linked = <P>(plugin: P) => plugin as P & Omit<BetterAuthPlugin, "endpoints">;
 
-const INSTANCE_ADMIN_ROLES = ["superadmin", "admin"];
-const isInstanceAdmin = (role: string | null | undefined) => {
-  const roles = parseRoles(role ?? "");
-  return INSTANCE_ADMIN_ROLES.some((admin) => roles.has(admin));
-};
+/**
+ * Better Auth's own endpoints that `/v1/admin` replaces. They skip the locks behind the last owner
+ * and the last superadmin, leave tunnels and grants open, and some write no audit entry.
+ */
+const REPLACED_PATH =
+  /^\/api\/auth\/(admin|organization\/(update-member-role|remove-member|delete|leave))(\/|$)/;
 
-/** The pending invitation `id` names, unless it expired. */
+const isSuperadmin = (role: string | null | undefined) => parseRoles(role ?? "").has("superadmin");
+
+/** The pending invitation `id` names, unless it expired or whoever sent it could not send it now. */
 export const findPendingInvitation = async (db: CloudDatabase, id: string) => {
-  const { invitation, organization: org, user } = authSchema;
+  const { invitation, member, organization: org, user } = authSchema;
+  const inviterManagesOrg = db
+    .select({ id: member.id })
+    .from(member)
+    .where(
+      and(
+        eq(member.organizationId, invitation.organizationId),
+        eq(member.userId, invitation.inviterId),
+        or(
+          holdsRole(member.role, "owner"),
+          and(
+            holdsRole(member.role, "admin"),
+            sql`${holdsRole(invitation.role, "owner")} is not true`,
+          ),
+        ),
+      ),
+    );
   const [row] = await db
     .select({
       id: invitation.id,
@@ -73,10 +94,52 @@ export const findPendingInvitation = async (db: CloudDatabase, id: string) => {
         eq(invitation.id, id),
         eq(invitation.status, "pending"),
         gt(invitation.expiresAt, utcNow),
+        isActiveUser,
+        or(holdsRole(user.role, "superadmin"), exists(inviterManagesOrg)),
       ),
     )
     .limit(1);
   return row;
+};
+
+/** Whether an owner's pending invitation would be replaced or canceled by someone who is none. */
+const touchesOwnerInvitation = async (
+  db: CloudDatabase,
+  actorUserId: string,
+  target: { readonly id: string } | { readonly orgId: string; readonly email: string },
+) => {
+  const { invitation, member, user } = authSchema;
+  const managesOwners = db
+    .select({ id: user.id })
+    .from(user)
+    .leftJoin(
+      member,
+      and(eq(member.userId, user.id), eq(member.organizationId, invitation.organizationId)),
+    )
+    .where(
+      and(
+        eq(user.id, actorUserId),
+        or(holdsRole(user.role, "superadmin"), holdsRole(member.role, "owner")),
+      ),
+    );
+  const rows = await db
+    .select({ id: invitation.id })
+    .from(invitation)
+    .where(
+      and(
+        "id" in target
+          ? eq(invitation.id, target.id)
+          : and(
+              eq(invitation.organizationId, target.orgId),
+              sql`lower(${invitation.email}) = ${target.email.toLowerCase()}`,
+            ),
+        eq(invitation.status, "pending"),
+        holdsRole(invitation.role, "owner"),
+        notExists(managesOwners),
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
 };
 
 /**
@@ -87,6 +150,7 @@ const auditedRequest = new NodeAsyncHooks.AsyncLocalStorage<{
   readonly headers: Headers;
   readonly path: string;
   readonly actorUserId: string | undefined;
+  readonly activeOrganizationId: string | null;
   /** The instance admin invited this address, which vouches that it belongs to the invitee. */
   invitedByAdmin?: boolean;
 }>();
@@ -154,16 +218,37 @@ export const makeAuth = (
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
-        if (ctx.path !== "/sign-up/email") return;
         const request = auditedRequest.getStore();
+        const text = (value: unknown) => (typeof value === "string" ? value : "");
+        // Better Auth lets an org's admins do both to an invitation they could not have sent.
+        if (
+          request?.actorUserId !== undefined &&
+          (ctx.path === "/organization/invite-member" ||
+            ctx.path === "/organization/cancel-invitation") &&
+          (await touchesOwnerInvitation(
+            db,
+            request.actorUserId,
+            ctx.path === "/organization/cancel-invitation"
+              ? { id: text(ctx.body?.invitationId) }
+              : {
+                  orgId: text(ctx.body?.organizationId) || (request.activeOrganizationId ?? ""),
+                  email: text(ctx.body?.email),
+                },
+          ))
+        ) {
+          throw new APIError("FORBIDDEN", {
+            message: "Only an owner can manage the organization's owners.",
+          });
+        }
+        if (ctx.path !== "/sign-up/email") return;
         const invitationId = ctx.headers?.get(INVITATION_HEADER);
         const invitation = invitationId ? await findPendingInvitation(db, invitationId) : undefined;
-        const email = typeof ctx.body?.email === "string" ? ctx.body.email : "";
+        const email = text(ctx.body?.email);
         // Anyone may invite any address to their own org, so only an instance admin's invitation
         // verifies the address, and lets in someone who has no account yet.
         const invitedByAdmin =
           invitation?.email.trim().toLowerCase() === email.trim().toLowerCase() &&
-          isInstanceAdmin(invitation?.inviterRole);
+          isSuperadmin(invitation?.inviterRole);
         if (request) request.invitedByAdmin = invitedByAdmin;
         if (!invitedByAdmin && !config.allowPublicSignup) {
           throw new APIError("FORBIDDEN", {
@@ -202,7 +287,6 @@ export const makeAuth = (
                 action: "user.updated",
                 targetType: "user",
                 targetId: user.id,
-                // Role, ban and email changes all arrive here; the path tells them apart.
                 metadata: { role: user.role, banned: user.banned, email: user.email },
               },
               ctx,
@@ -355,16 +439,23 @@ export const makeAuth = (
               orgId: org.id,
               actorUserId: inviter.id,
               targetType: "invitation",
-              targetId: invitation.id,
+              targetId: invitationRef(invitation.id),
               metadata: { email: invitation.email, role: invitation.role },
             }),
+          beforeAcceptInvitation: async ({ invitation }) => {
+            if (await findPendingInvitation(db, invitation.id)) return;
+            throw new APIError("BAD_REQUEST", {
+              code: "INVITATION_NOT_FOUND",
+              message: "Invitation not found",
+            });
+          },
           afterAcceptInvitation: ({ invitation, user, organization: org }) =>
             audit({
               action: "invitation.accepted",
               orgId: org.id,
               actorUserId: user.id,
               targetType: "invitation",
-              targetId: invitation.id,
+              targetId: invitationRef(invitation.id),
               metadata: { role: invitation.role },
             }),
           afterRejectInvitation: ({ invitation, user, organization: org }) =>
@@ -373,7 +464,7 @@ export const makeAuth = (
               orgId: org.id,
               actorUserId: user.id,
               targetType: "invitation",
-              targetId: invitation.id,
+              targetId: invitationRef(invitation.id),
             }),
           afterCancelInvitation: ({ invitation, cancelledBy, organization: org }) =>
             audit({
@@ -381,7 +472,7 @@ export const makeAuth = (
               orgId: org.id,
               actorUserId: cancelledBy.id,
               targetType: "invitation",
-              targetId: invitation.id,
+              targetId: invitationRef(invitation.id),
             }),
         },
       }),
@@ -429,13 +520,16 @@ export const makeAuth = (
     handler: async (request: Request) => {
       const { headers } = request;
       const path = new URL(request.url).pathname;
+      if (REPLACED_PATH.test(path)) return new Response(null, { status: 404 });
       // Asked here because our own hooks run before the plugin that reads bearer tokens.
       const session = path.startsWith("/api/auth/organization/")
         ? await auth.api.getSession({ headers, query: { disableRefresh: true } })
         : null;
-      return auditedRequest.run({ headers, path, actorUserId: session?.user.id }, () =>
-        auth.handler(request),
-      );
+      const actor = {
+        actorUserId: session?.user.id,
+        activeOrganizationId: session?.session.activeOrganizationId ?? null,
+      };
+      return auditedRequest.run({ headers, path, ...actor }, () => auth.handler(request));
     },
   };
 };

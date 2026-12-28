@@ -1,0 +1,3 @@
+CREATE INDEX "cabricode_audit_logs_created" ON "cabricode_audit_logs" ("created_at","id");--> statement-breakpoint
+CREATE UNIQUE INDEX "cabricode_environment_grants_active" ON "cabricode_environment_grants" ("org_id","environment_id","subject_type","subject_id") WHERE "revoked_at" is null;--> statement-breakpoint
+CREATE INDEX "cabricode_environment_grants_subject" ON "cabricode_environment_grants" ("org_id","subject_type","subject_id");

@@ -34,20 +34,24 @@ import type {
 } from "@t3tools/contracts/issue";
 import { and, asc, count, desc, eq, ilike, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
-import { isActiveUser } from "../auth/IdentityProvider.ts";
+import { isActiveUser } from "../auth/organizations.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import { member, user } from "../persistence/auth-schema.ts";
+import {
+  decodeCursor,
+  encodeCursor,
+  InstantCursor,
+  InstantText,
+  likePattern,
+  Uuid,
+} from "../persistence/paging.ts";
 import {
   environmentLinks,
   issueAssignees,
@@ -174,17 +178,6 @@ export class Issues extends Context.Service<
 
 // Cursors
 
-const InstantText = Schema.String.check(
-  Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
-  // Postgres refuses dates that do not exist, such as February 30, and has no year 0.
-  Schema.makeFilter((text) => {
-    const at = Option.getOrUndefined(DateTime.make(text));
-    return (
-      (at !== undefined && DateTime.formatIso(at) === text && !text.startsWith("0000")) ||
-      "must be a real date"
-    );
-  }),
-);
 /** Of the `integer` column. */
 const MAX_ISSUE_NUMBER = 0x7fff_ffff;
 const ListCursor = Schema.fromJsonString(
@@ -195,35 +188,13 @@ const ListCursor = Schema.fromJsonString(
     number: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_ISSUE_NUMBER })),
   }),
 );
-const Uuid = Schema.String.check(Schema.isUUID());
-const CommentCursor = Schema.fromJsonString(
-  Schema.Struct({ v: Schema.Literal(1), at: InstantText, id: Uuid }),
-);
-
-const encodeCursor =
-  <A>(schema: Schema.ConstraintCodec<A, string>) =>
-  (cursor: A) =>
-    Base64Url.encode(new TextEncoder().encode(Schema.encodeSync(schema)(cursor)));
 const encodeListCursor = encodeCursor(ListCursor);
-const encodeCommentCursor = encodeCursor(CommentCursor);
-
-const decodeCursor = Effect.fnUntraced(function* <A>(
-  schema: Schema.ConstraintDecoder<A> & { readonly Encoded: string },
-  cursor: string,
-) {
-  const text = Base64Url.decodeString(cursor);
-  const decoded = Result.isSuccess(text)
-    ? Schema.decodeOption(schema)(text.success)
-    : Option.none<A>();
-  if (Option.isSome(decoded)) return decoded.value;
-  return yield* new CabriCodeValidationError({ detail: "The page cursor is not valid." });
-});
+const encodeCommentCursor = encodeCursor(InstantCursor);
 
 // Rows
 
 const isUuid = Schema.is(Uuid);
 const lower = (value: string) => value.trim().toLowerCase();
-const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, "\\$&")}%`;
 
 /** Case-insensitively unique, first spelling wins. Sorted, so concurrent writers lock alike. */
 const distinct = (names: ReadonlyArray<string>) =>
@@ -337,7 +308,7 @@ const loadComments = async (
   tx: CloudDb.CloudDatabase,
   issueId: string,
   viewer: string,
-  before?: typeof CommentCursor.Type,
+  before?: typeof InstantCursor.Type,
 ): Promise<IssueCommentsPage> => {
   const rows = await tx
     .select({
@@ -960,7 +931,7 @@ export const layer = Layer.effect(
 
       comments: Effect.fn("Issues.comments")(function* (principal, { scopeKey, issueKey }, cursor) {
         const { scope, viewer } = yield* readScope(principal, scopeKey);
-        const before = yield* decodeCursor(CommentCursor, cursor);
+        const before = yield* decodeCursor(InstantCursor, cursor);
         return yield* transaction("list-issue-comments", async (tx) =>
           loadComments(tx, (await findIssue(tx, scope, issueKey)).id, viewer, before),
         );

@@ -1011,6 +1011,10 @@ jobs:
       - name: Test
         run: vp run --filter @cabricode/fork-tests test
 
+      # Its tests run in Test with the other packages; no other job builds it.
+      - name: Build the admin dashboard
+        run: vp run --filter @cabricode/admin build
+
   # Branch protection requires this job by its name, `Check`. It fails when any
   # other job fails, is cancelled, or is skipped without a reason, so splitting
   # or resharding jobs needs no ruleset change. Add every new job to `needs`.

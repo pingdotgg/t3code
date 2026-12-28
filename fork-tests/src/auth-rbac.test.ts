@@ -122,13 +122,31 @@ describe("invite-only registration", () => {
     const hedy = await cloud.signUp("Hedy", { "x-cabricode-invitation-id": invitation });
     await expectDenied("friend@example.com", await invite("friend@example.com", hedy));
 
-    const promoted = await root.auth("POST", "/api/auth/admin/set-role", {
-      userId: hedy.id,
+    const promoted = await root.api("PATCH", `/v1/admin/users/${hedy.id}/role`, {
       role: "superadmin",
     });
-    expect(promoted.status, promoted.text).toBe(200);
+    expect(promoted.status, promoted.text).toBe(204);
     const asAdmin = await invite("colleague@example.com", hedy);
     expect((await signUp("colleague@example.com", asAdmin)).status).toBe(200);
+  });
+
+  it("refuses an invitation once its inviter could not send it anymore", async () => {
+    const hired = await invite("ivy@example.com");
+    const ivy = await cloud.signUp("Ivy", { "x-cabricode-invitation-id": hired });
+    const set = (change: string) =>
+      cloud.db.execute(`update "user" set ${change} where id = '${ivy.id}'`);
+    await set("role = 'superadmin'");
+    const invitation = await invite("jack@example.com", ivy);
+    // Straight in the database, so nothing has canceled the invitation.
+    for (const [change, undo] of [
+      ["banned = true", "banned = false"],
+      ["role = 'user'", "role = 'superadmin'"],
+    ] as const) {
+      await set(change);
+      await expectDenied("jack@example.com", invitation);
+      await set(undo);
+    }
+    expect((await signUp("jack@example.com", invitation)).status).toBe(200);
   });
 
   it("refuses an invitation that was used, canceled or has expired", async () => {
@@ -140,9 +158,7 @@ describe("invite-only registration", () => {
     expect((await accept()).status).toBe(400);
     await expectDenied("eve@example.com", used);
     // Not even for the same address, once its account is gone.
-    expect(
-      (await root.auth("POST", "/api/auth/admin/remove-user", { userId: grace.id })).status,
-    ).toBe(200);
+    await cloud.db.execute(`delete from "user" where id = '${grace.id}'`);
     await expectDenied("grace@example.com", used);
 
     const canceled = await invite("linus@example.com");
@@ -658,10 +674,8 @@ describe("an open instance", () => {
       {
         cutoff: "its owner is banned",
         refusal: 401,
-        cut: async ({ id: userId }) =>
-          expect((await root.auth("POST", "/api/auth/admin/ban-user", { userId })).status).toBe(
-            200,
-          ),
+        cut: async ({ id }) =>
+          expect((await root.api("POST", `/v1/admin/users/${id}/ban`, {})).status).toBe(204),
       },
       {
         cutoff: "its org is suspended",
@@ -730,21 +744,15 @@ describe("an open instance", () => {
     );
     const machine = makeMachine();
     await cloud.link(owner, machine);
+    const member = `/v1/admin/orgs/${owner.orgId}/members/${membership!.id}`;
+    expect((await owner.api("PATCH", `${member}/role`, { role: "admin" })).status).toBe(204);
+    expect((await owner.api("DELETE", member)).status).toBe(204);
     const replies = [
-      await owner.auth("POST", "/api/auth/organization/update-member-role", {
-        memberId: membership!.id,
-        role: "admin",
-        organizationId: owner.orgId,
-      }),
-      await owner.auth("POST", "/api/auth/organization/remove-member", {
-        memberIdOrEmail: membership!.id,
-        organizationId: owner.orgId,
-      }),
       await owner.api("DELETE", `/v1/client/environment-links/${machine.environmentId}`),
-      await root.auth("POST", "/api/auth/admin/ban-user", { userId: user.id }),
       await owner.auth("POST", "/api/auth/sign-out", {}),
     ];
     expect(replies.map(({ status }) => status)).toEqual(replies.map(() => 200));
+    expect((await root.api("POST", `/v1/admin/users/${user.id}/ban`, {})).status).toBe(204);
 
     const logged = await rows(
       cloud,
@@ -763,7 +771,7 @@ describe("an open instance", () => {
       { action: "member.removed", ...inOrg, target_id: user.id },
       { action: "environment.linked", ...inOrg, target_id: machine.environmentId },
       { action: "environment.unlinked", ...inOrg, target_id: machine.environmentId },
-      { action: "user.updated", actor_user_id: root.id, target_id: user.id },
+      { action: "user.banned", actor_user_id: root.id, target_id: user.id },
       {
         action: "session.revoked",
         metadata_json: expect.objectContaining({ userId: owner.id, path: "/api/auth/sign-out" }),

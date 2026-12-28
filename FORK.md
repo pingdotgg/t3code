@@ -16,13 +16,13 @@ CabriCode is an unofficial fork based on the MIT-licensed [`pingdotgg/t3code`](h
 Build new CabriCode functionality here instead of editing upstream modules inline:
 
 - `apps/cloud/` — Self-hosted Control, Tunnel & State Plane (Better Auth, compatible Relay API, reverse tunnel terminator/proxy, native Issue API, Admin API, Drizzle PostgreSQL schema & migrations).
-- `apps/admin/` — Standalone Admin Dashboard SPA (Phase 2; not created yet).
+- `apps/admin/` — Standalone Admin Dashboard SPA (static files on nginx). It calls only its own origin; the reverse proxy forwards `/api/auth/*` and `/v1/*` to `apps/cloud`.
 - `packages/issue-tracker-cabricode/` — Native CabriCode `StandaloneIssueTrackerApi` driver.
-- `packages/contracts/src/cabricode*.ts` — CabriCode tunnel and cloud API schemas (the admin API joins them in Phase 2).
+- `packages/contracts/src/cabricode*.ts` — CabriCode tunnel, cloud, and admin (`CabriCodeAdminApi`) API schemas. Effect finds handlers by group name alone, so no two of these APIs may share one.
 - `apps/server/src/cloud/CabriCodeTunnelClient.ts` and `apps/server/src/issue/CabriCodeIssueSync.ts` — The tunnel client and the issue mirroring that the Yellow Zone seams delegate to.
 - `cabricode*` files in `apps/web/src/cloud/`, `apps/mobile/src/features/cloud/`, `apps/mobile-nitro/src/cloud/`, `apps/desktop/src/app/`, and `packages/client-runtime/src/relay/` — Better Auth adapters and invitation parsing.
-- `deploy/` — Dockerfiles, `docker-compose.yml`, Caddy/reverse-proxy templates.
-- `fork-tests/` — Dedicated fork guardrail test suite (auth/RBAC, tunnel, issue tracker, branding hygiene).
+- `deploy/` — `docker-compose.yml` (`postgres`, `migrate`, `cloud`, `admin`, optional `caddy`) and the `Caddyfile`, which sends HSTS for `cloud.<domain>` and `admin.<domain>`.
+- `fork-tests/` — Dedicated fork guardrail test suite (auth/RBAC, admin RBAC and grants, tunnel, issue tracker, branding hygiene).
 - `TRD.md`, `FORK.md`.
 
 ### Yellow Zone — Surgical upstream seams (keep diffs tiny and delegated)
@@ -61,7 +61,9 @@ Every PR and every upstream sync must preserve these invariants:
 
 1. **Auth & RBAC fail closed.**
    - Every protected `apps/cloud` route verifies Better Auth identity + active org membership + required role/grant.
+   - Instance and org administration goes through `/v1/admin/*` only. Better Auth's raw `/api/auth/admin/*` stays blocked (`404`), whatever a Better Auth upgrade adds there: it skips the last-superadmin guard and leaves a banned user's tunnels open. So do `/api/auth/organization/{update-member-role,remove-member,delete,leave}`, which check the last owner without a lock. A Better Auth upgrade that adds another endpoint for changing members must have it blocked too.
    - Every reverse-tunnel request verifies an active link with a non-suspended owner and org at the edge; `apps/server` then authorizes it. Guest links carry no cloud identity and must keep working.
+   - `apps/cloud` alone enforces `cabricode_environment_grants`, on `/v1/environments`, `/connect`, and `/status`. Grants end in the transaction that unlinks the machine, moves it, or gives it another owner. Until Phase 3 the relay proof's `sub` stays the link owner's id, so every grantee connect must be audited with the real `actorUserId` and `accessLevel` (see TRD.md, Auth & security).
    - Zero Clerk fallback in CabriCode builds; zero cross-organization data or environment access.
    - `fork-tests/` must keep explicit **allow AND deny** tests for every auth/RBAC boundary.
 2. **Environment trust boundary preserved.**

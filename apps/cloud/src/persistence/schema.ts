@@ -1,5 +1,9 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
+  CabriCodeGrantAccessLevel,
+  CabriCodeGrantSubject,
+} from "@t3tools/contracts/cabricodeAdmin";
+import type {
   CabriCodeIssueDetail,
   CabriCodeIssueScopeKey,
 } from "@t3tools/contracts/cabricodeCloud";
@@ -157,16 +161,17 @@ export const mintKeys = pgTable("cabricode_mint_keys", {
   retiredAt: instant("retired_at"),
 });
 
-/** Sharing an environment with other org members. Nothing reads it before Phase 2. */
+/** Who else in the org may reach an environment. Revoked rows stay for the audit trail. */
 export const environmentGrants = pgTable(
   "cabricode_environment_grants",
   {
     id: id(),
     orgId: orgId(),
     environmentId: text("environment_id").notNull(),
-    subjectType: text("subject_type").notNull().$type<"user" | "team" | "role">(),
+    subjectType: text("subject_type").notNull().$type<CabriCodeGrantSubject["subjectType"]>(),
+    /** A user id, or the name of an org role. */
     subjectId: text("subject_id").notNull(),
-    accessLevel: text("access_level").notNull(),
+    accessLevel: text("access_level").notNull().$type<CabriCodeGrantAccessLevel>(),
     grantedByUserId: text("granted_by_user_id").references(() => user.id, {
       onDelete: "set null",
     }),
@@ -174,7 +179,15 @@ export const environmentGrants = pgTable(
     createdAt: createdAt(),
   },
   (table) => [
+    uniqueIndex("cabricode_environment_grants_active")
+      .on(table.orgId, table.environmentId, table.subjectType, table.subjectId)
+      .where(sql`${table.revokedAt} is null`),
     index("cabricode_environment_grants_environment").on(table.orgId, table.environmentId),
+    index("cabricode_environment_grants_subject").on(
+      table.orgId,
+      table.subjectType,
+      table.subjectId,
+    ),
   ],
 );
 
@@ -388,5 +401,9 @@ export const auditLogs = pgTable(
     metadata: jsonb("metadata_json").notNull().$type<Readonly<Record<string, unknown>>>(),
     createdAt: createdAt(),
   },
-  (table) => [index("cabricode_audit_logs_org").on(table.orgId, table.createdAt)],
+  (table) => [
+    index("cabricode_audit_logs_org").on(table.orgId, table.createdAt),
+    // Pages through every org's entries, and finds the expired ones.
+    index("cabricode_audit_logs_created").on(table.createdAt, table.id),
+  ],
 );

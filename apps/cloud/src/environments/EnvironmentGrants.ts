@@ -1,0 +1,148 @@
+import { CabriCodeGrantAccessLevel } from "@t3tools/contracts/cabricodeAdmin";
+import { and, eq, gte, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import { holdsRole, isActiveUser } from "../auth/organizations.ts";
+import * as CloudDb from "../db.ts";
+import { member, user } from "../persistence/auth-schema.ts";
+import { environmentGrants, environmentLinks } from "../persistence/schema.ts";
+import { type ActiveLink, forOwner, selectActiveLinks } from "./EnvironmentLinks.ts";
+
+interface EnvironmentAccess {
+  readonly link: ActiveLink;
+  readonly isOwner: boolean;
+  /** Null for the owner, who needs no grant. */
+  readonly grantedAccessLevel: CabriCodeGrantAccessLevel | null;
+}
+
+/** The grants that hold for a user now, by their id or by the role they have in the org. */
+const selectHeldGrants = (db: CloudDb.CloudDatabase, userId: string, match: SQL) =>
+  db
+    .select({
+      orgId: environmentGrants.orgId,
+      environmentId: environmentGrants.environmentId,
+      accessLevel: environmentGrants.accessLevel,
+    })
+    .from(environmentGrants)
+    .innerJoin(
+      member,
+      and(eq(member.organizationId, environmentGrants.orgId), eq(member.userId, userId)),
+    )
+    .innerJoin(user, eq(user.id, member.userId))
+    .where(
+      and(
+        match,
+        isNull(environmentGrants.revokedAt),
+        isActiveUser,
+        or(
+          and(
+            eq(environmentGrants.subjectType, "user"),
+            eq(environmentGrants.subjectId, userId),
+            // Someone who left and came back does not get their old access with it.
+            gte(environmentGrants.createdAt, sql`${member.createdAt} at time zone 'utc'`),
+          ),
+          and(
+            eq(environmentGrants.subjectType, "role"),
+            holdsRole(member.role, environmentGrants.subjectId),
+          ),
+        ),
+      ),
+    );
+type HeldGrant = Awaited<ReturnType<typeof selectHeldGrants>>[number];
+
+const accessTo = (
+  link: ActiveLink,
+  userId: string,
+  grants: ReadonlyArray<HeldGrant>,
+): EnvironmentAccess | null => {
+  if (link.ownerUserId === userId) return { link, isOwner: true, grantedAccessLevel: null };
+  const levels = grants
+    .filter((grant) => grant.orgId === link.orgId && grant.environmentId === link.environmentId)
+    .map((grant) => grant.accessLevel);
+  const highest = CabriCodeGrantAccessLevel.literals.findLast((level) => levels.includes(level));
+  return highest ? { link, isOwner: false, grantedAccessLevel: highest } : null;
+};
+
+/**
+ * Decides who may reach a linked machine: its owner, and the members of its org who hold a grant.
+ * Read on every use, so revoking a grant or a membership, or banning the user, counts at once.
+ */
+export class EnvironmentGrants extends Context.Service<
+  EnvironmentGrants,
+  {
+    /** The user's own machines in the org and those shared with them, one entry each. */
+    readonly listAccessibleEnvironments: (
+      userId: string,
+      orgId: string,
+    ) => Effect.Effect<ReadonlyArray<EnvironmentAccess>, CloudDb.CloudDbError>;
+    /** Null when the user may not reach it, or nothing is linked under this id. */
+    readonly authorizeEnvironmentAccess: (
+      userId: string,
+      environmentId: string,
+    ) => Effect.Effect<EnvironmentAccess | null, CloudDb.CloudDbError>;
+  }
+>()("@cabricode/cloud/environments/EnvironmentGrants") {}
+
+export const layer = Layer.effect(
+  EnvironmentGrants,
+  Effect.gen(function* () {
+    const db = yield* CloudDb.CloudDb;
+
+    /** Own link first, then the oldest: linking someone's environment id again must not divert. */
+    const findAccess = async (
+      tx: CloudDb.CloudDatabase,
+      userId: string,
+      grants: ReadonlyArray<HeldGrant>,
+      own: SQL,
+    ) => {
+      const links = await selectActiveLinks(
+        tx,
+        or(
+          own,
+          and(
+            inArray(environmentLinks.orgId, [...new Set(grants.map(({ orgId }) => orgId))]),
+            inArray(environmentLinks.environmentId, [
+              ...new Set(grants.map(({ environmentId }) => environmentId)),
+            ]),
+          ),
+        )!,
+      );
+      const found = new Map<string, EnvironmentAccess>();
+      for (const link of links) {
+        const access = accessTo(link, userId, grants);
+        if (access && (access.isOwner || !found.has(link.environmentId))) {
+          found.set(link.environmentId, access);
+        }
+      }
+      return [...found.values()];
+    };
+
+    return EnvironmentGrants.of({
+      listAccessibleEnvironments: Effect.fn("EnvironmentGrants.listAccessibleEnvironments")(
+        (userId, orgId) =>
+          db.run("list-accessible-environments", async (tx) => {
+            const grants = await selectHeldGrants(tx, userId, eq(environmentGrants.orgId, orgId));
+            const own = and(
+              eq(environmentLinks.ownerUserId, userId),
+              eq(environmentLinks.orgId, orgId),
+            )!;
+            return findAccess(tx, userId, grants, own);
+          }),
+      ),
+      authorizeEnvironmentAccess: Effect.fn("EnvironmentGrants.authorizeEnvironmentAccess")(
+        (userId, environmentId) =>
+          db.run("authorize-environment-access", async (tx) => {
+            const grants = await selectHeldGrants(
+              tx,
+              userId,
+              eq(environmentGrants.environmentId, environmentId),
+            );
+            const [access] = await findAccess(tx, userId, grants, forOwner(userId, environmentId));
+            return access ?? null;
+          }),
+      ),
+    });
+  }),
+);

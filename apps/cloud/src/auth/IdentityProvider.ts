@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, type SQL, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, type SQL } from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -11,9 +11,7 @@ import * as CloudDb from "../db.ts";
 import { oauthAccessToken, session, user } from "../persistence/auth-schema.ts";
 import { CLI_OAUTH_CLIENT_ID } from "./auth.ts";
 import * as AuthService from "./AuthService.ts";
-
-/** Every credential check ends here, so a banned account is refused whatever it presents. */
-export const isActiveUser: SQL = sql`(${user.banned} is not true or ${user.banExpires} <= ${CloudDb.utcNow})`;
+import { isActiveUser } from "./organizations.ts";
 
 export interface Identity {
   readonly userId: string;

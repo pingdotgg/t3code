@@ -183,8 +183,10 @@ describe("two machines behind one cloud", () => {
         });
         const [alpha, beta] = machines;
         const left = once(sockets[0]!, "close");
+        const leftLocally = once(alpha.local.server, "socket-closed");
         sockets[0]!.send("leave");
         expect(await left).toEqual([4002, Buffer.from("done")]);
+        await leftLocally;
 
         // The visitor closed without a code (1005), then vanished (1006).
         const closings = [

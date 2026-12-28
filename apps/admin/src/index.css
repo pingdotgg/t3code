@@ -1,0 +1,41 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --background: light-dark(oklch(0.985 0.002 255), oklch(0.17 0.012 258));
+  --panel: light-dark(oklch(1 0 0), oklch(0.2 0.013 258));
+  --foreground: light-dark(oklch(0.24 0.02 258), oklch(0.93 0.006 255));
+  --muted-foreground: light-dark(oklch(0.5 0.02 257), oklch(0.7 0.017 256));
+  --border: light-dark(oklch(0.91 0.007 255), oklch(0.29 0.016 258));
+  --accent: light-dark(oklch(0.955 0.005 255), oklch(0.255 0.016 258));
+  --ring: light-dark(oklch(0.55 0.09 255), oklch(0.68 0.09 252));
+  --primary: light-dark(oklch(0.3 0.025 258), oklch(0.93 0.006 255));
+  --primary-foreground: light-dark(oklch(0.985 0.002 255), oklch(0.2 0.013 258));
+  --success: light-dark(oklch(0.5 0.12 160), oklch(0.79 0.14 162));
+  --warning: light-dark(oklch(0.52 0.11 70), oklch(0.82 0.13 82));
+  --danger: light-dark(oklch(0.52 0.19 16), oklch(0.75 0.14 14));
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-panel: var(--panel);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-sm text-foreground antialiased;
+  }
+}
