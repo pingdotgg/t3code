@@ -96,6 +96,7 @@ type UsageAnswer = { readonly limits?: unknown; readonly model_scoped?: unknown 
 
 type UsageReading = {
   readonly email: string;
+  readonly workspaceId: string | undefined;
   readonly limits: object;
   readonly checkedAt: string;
 };
@@ -312,9 +313,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               const checkedAtMs = Date.parse(usageCheckedAt);
               if (!account?.emailAddress) {
                 return last?.email === email &&
+                  last.workspaceId === workspaceId &&
                   repeatsUsage(last.limits, limits, checkedAtMs - Date.parse(last.checkedAt))
                   ? [{ ...result, usageCheckedAt: last.checkedAt }, last]
-                  : [result, { email, limits, checkedAt: usageCheckedAt }];
+                  : [result, { email, workspaceId, limits, checkedAt: usageCheckedAt }];
               }
               const saved = Option.getOrUndefined(decodeCachedUsage(cachedUsage));
               const savedAgeMs = saved ? checkedAtMs - saved.fetchedAtMs : 0;
@@ -328,7 +330,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
                   : usageCheckedAt;
               return [
                 { ...result, usageCheckedAt: checkedAt },
-                { email, limits, checkedAt },
+                { email, workspaceId, limits, checkedAt },
               ];
             },
           ),
