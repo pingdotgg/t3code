@@ -705,6 +705,7 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
       }),
       ConnectionWakeups.layer({
         changes: Stream.fromPubSub(wakeupsPubSub),
+        appState,
       }),
       Layer.succeed(
         PlatformConnectionSource.PlatformConnectionSource,

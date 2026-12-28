@@ -340,7 +340,8 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
       return Story.make({
         name: "rpc-coalesced-pings",
         hosts: [hostA, hostB, hostC],
-        connection: { pingInterval: "10 seconds" },
+        // The phone apps' limits; the throttled clock story above checks the default timeout.
+        connection: { pingInterval: "10 seconds", pingTimeout: "20 seconds" },
       })(
         Story.Client.registerBearer(hostA, { bearerToken: "token-a" }),
         Story.Client.awaitConnected(hostA, { minGeneration: 1 }),
@@ -375,7 +376,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         Story.Host.configure(hostB, "suppress automatic Pong", (h) => {
           h.endpointBehavior(h.httpBaseUrl).suppressPong = true;
         }),
-        Story.advance("14999 millis"),
+        Story.advance("19999 millis"),
         Story.Client.awaitPhase(hostB, "connected"),
         Story.advance("1 millis"),
         Story.Client.awaitPhase(hostB, "backoff"),

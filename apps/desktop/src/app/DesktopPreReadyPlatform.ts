@@ -24,6 +24,7 @@ import {
   renderUrlHandlerDesktopEntry,
   replacedVersionedAppImagePath,
 } from "./DesktopLinuxUrlHandler.ts";
+import { resolveDesktopBaseDir } from "./DesktopStatePaths.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 
 export interface DesktopPreReadyCommandLineReader {
@@ -77,6 +78,16 @@ function watchForWaylandWithoutOutputs(isDevelopment: boolean): void {
   } catch {}
 }
 
+// Chromium sets NO_AT_BRIDGE=1 here before ready so its own GTK skips the accessibility bridge.
+// GTK reads it once, so by ready the launch value can return for the server and relaunches to inherit.
+function restoreAccessibilityBridgeAfterReady(): void {
+  const launchValue = process.env.NO_AT_BRIDGE;
+  Electron.app.once("ready", () => {
+    if (launchValue === undefined) delete process.env.NO_AT_BRIDGE;
+    else process.env.NO_AT_BRIDGE = launchValue;
+  });
+}
+
 export const resolveEarlyLinuxElectronOptionsFromProcess = (
   homeDirectory: string,
 ): DesktopEarlyElectronStartup.EarlyLinuxElectronOptions =>
@@ -119,6 +130,7 @@ export const make = Effect.gen(function* () {
       platform === "linux" ? resolveEarlyLinuxElectronOptionsFromProcess(homeDirectory) : null;
 
     if (linux !== null) {
+      restoreAccessibilityBridgeAfterReady();
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
         env: process.env,
         homeDirectory,
@@ -198,7 +210,16 @@ export const make = Effect.gen(function* () {
                 appImagePath: appImagePath.value,
                 executablePath: process.execPath,
                 pid: process.pid,
-                t3Home: Option.map(linuxDesktopEntryConfig.t3Home, NodePath.posix.resolve),
+                t3Home: Option.as(
+                  linuxDesktopEntryConfig.t3Home,
+                  NodePath.posix.resolve(
+                    resolveDesktopBaseDir({
+                      homeDirectory,
+                      joinPath: NodePath.posix.join,
+                      t3Home: linuxDesktopEntryConfig.t3Home,
+                    }),
+                  ),
+                ),
               }),
               { encoding: "utf8", mode: 0o755 },
             );
