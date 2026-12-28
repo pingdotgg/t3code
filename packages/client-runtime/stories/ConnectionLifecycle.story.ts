@@ -154,82 +154,60 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
-  // The limits are those of the ticket request: 10 s, or 3 s with a cached T3 Connect token.
-  for (const { route, maxSteps } of [
-    { route: "paired", maxSteps: 120 },
-    { route: "learned", maxSteps: 45 },
-  ] as const) {
-    it.effect(
-      `a header upgrade nobody answers on a ${route} route makes way for T3 Connect`,
-      () => {
-        const relay = "https://two-routes.example.test";
-        const direct = "http://192.168.1.60:3773";
-        const paired = route === "paired";
-        const box = Story.Host.define("env-two-routes", {
-          label: "Two Routes",
-          httpBaseUrl: paired ? direct : relay,
-          aliasOrigins: [paired ? relay : direct],
-          dpopEnabled: true,
-        });
-        return Story.make({
-          name: `unanswered-header-upgrade-${route}-route`,
-          connection: { directWebSocketHeaders: "dpop" },
-          initialCloudAccount: { accountId: "account-1" },
-          hosts: [box],
-        })(
-          Story.Relay.linkHost(box, { httpBaseUrl: relay }),
-          ...(paired ? [Story.Client.pair(box)] : []),
-          Story.Client.registerRelay(box),
-          Story.Client.awaitConnected(box, { minGeneration: 1 }),
-          ...(paired
-            ? []
-            : [
-                Connection.pushDiscovery(box, {
-                  directEndpoints: [{ httpBaseUrl: direct, kind: "lan" as const }],
-                }),
-                Connection.stepUntil(box, {
-                  step: "100 millis",
-                  maxSteps: 20,
-                  preparedUrl: direct,
-                }),
-              ]),
-          Connection.expectState(box, { prepared: { httpBaseUrlContains: direct } }),
-          Story.advance("31 seconds"),
-          Connection.setEndpoint(box, { origin: direct, socketOpenSilent: true }),
-          Story.Host.dropSockets(box, { code: 1012 }),
-          Story.Client.awaitPhase(box, "backoff"),
-          Connection.stepUntil(box, {
-            step: "100 millis",
-            maxSteps,
-            connected: true,
-            preparedUrl: relay,
-          }),
-          Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrl: relay } }),
-        );
-      },
+  // Whatever a host does with header upgrades, they may cost a connect about a second at most.
+  it.effect("a host that ignores header upgrades connects with a ticket a second later", () => {
+    const box = Story.Host.define("env-ignores-headers", {
+      label: "Ignores Headers",
+      httpBaseUrl: "http://192.168.1.61:3773",
+      dpopEnabled: true,
+    });
+    return Story.make({
+      name: "ignored-header-upgrade",
+      connection: { directWebSocketHeaders: "dpop" },
+      hosts: [box],
+    })(
+      Story.Client.pair(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Connection.setEndpoint(box, { ignoreSocketHeaders: true }),
+      Story.Host.dropSockets(box, { code: 1012 }),
+      Story.Client.awaitPhase(box, "backoff"),
+      Connection.stepUntil(box, { step: "100 millis", maxSteps: 20, connected: true }),
+      Connection.expectState(box, { phase: "connected" }),
     );
-  }
+  });
 
   it.effect(
-    "a header upgrade nobody answers on the only route gets a ticket in the same attempt",
+    "a route that answers no upgrade makes way for T3 Connect after its ticket socket",
     () => {
-      const box = Story.Host.define("env-only-route", {
-        label: "Only Route",
-        httpBaseUrl: "http://192.168.1.61:3773",
+      const relay = "https://two-routes.example.test";
+      const direct = "http://192.168.1.60:3773";
+      const box = Story.Host.define("env-two-routes", {
+        label: "Two Routes",
+        httpBaseUrl: direct,
+        aliasOrigins: [relay],
         dpopEnabled: true,
       });
       return Story.make({
-        name: "unanswered-header-upgrade-only-route",
+        name: "unanswered-upgrades-relay-fallback",
         connection: { directWebSocketHeaders: "dpop" },
+        initialCloudAccount: { accountId: "account-1" },
         hosts: [box],
       })(
+        Story.Relay.linkHost(box, { httpBaseUrl: relay }),
         Story.Client.pair(box),
+        Story.Client.registerRelay(box),
         Story.Client.awaitConnected(box, { minGeneration: 1 }),
-        Connection.setEndpoint(box, { ignoreSocketHeaders: true }),
+        Connection.setEndpoint(box, { origin: direct, socketOpenSilent: true }),
         Story.Host.dropSockets(box, { code: 1012 }),
         Story.Client.awaitPhase(box, "backoff"),
-        Connection.stepUntil(box, { step: "100 millis", maxSteps: 110, connected: true }),
-        Connection.expectState(box, { phase: "connected" }),
+        // 15 s for the ticket socket, as without headers.
+        Connection.stepUntil(box, {
+          step: "100 millis",
+          maxSteps: 175,
+          connected: true,
+          preparedUrl: relay,
+        }),
+        Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrl: relay } }),
       );
     },
   );

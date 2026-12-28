@@ -85,9 +85,9 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 const NEARBY_ROUTE_GRACE_MS = 100;
 
 const TICKET_ADDRESS_TTL_NANOS = Duration.toNanosUnsafe("1 hour");
-// A socket with headers gets as long as the ticket request it replaces, so that a route that
-// stopped answering makes way for the next one no later.
-const HEADER_SOCKET_OPEN_TIMEOUT_MS = 10_000;
+// How long a socket with headers has for itself before the ticket path starts beside it. This is
+// also the most that a host which does not open one can add to a connect.
+const HEADER_SOCKET_HEAD_START = "1 second";
 
 export interface ConnectionConnectOptions {
   /** Cooled-down routes attempted only after every non-cooled route fails. */
@@ -482,8 +482,7 @@ export const make = Effect.gen(function* () {
       "connection.route.count": connectionRoutes(entry).length,
     });
     yield* reportProgress({ stage: "preparing" });
-    let headersUnanswered = false;
-    const overRoutes = connectOverRoutes(
+    return yield* connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
@@ -506,57 +505,57 @@ export const make = Effect.gen(function* () {
           yield* reportProgress({ stage: "synchronizing", prepared, session });
           return { prepared, session };
         });
-        const firstScope = yield* Scope.fork(yield* Scope.Scope);
         const openWithHeaders = Effect.gen(function* () {
           // Counts as not opened until it does, so an interruption at any point is remembered.
           if (address !== null) ticketAddresses.set(address, yield* Clock.monotonicTimeNanos);
-          const opened = yield* open(first).pipe(Scope.provide(firstScope));
-          yield* opened.session.socketOpened.pipe(
-            Effect.timeoutOrElse({
-              duration: first.socketOpenTimeoutMs ?? HEADER_SOCKET_OPEN_TIMEOUT_MS,
-              orElse: () => {
-                headersUnanswered = true;
-                return Effect.fail(
-                  new ConnectionTransientError({
-                    reason: "timeout",
-                    ...translatableDetail(
-                      msg`${{ host: first.label }} could not establish a WebSocket connection.`,
-                    ),
-                    hop: "server",
-                    via: "direct",
-                  }),
-                );
-              },
-            }),
-          );
+          const opened = yield* open(first);
+          yield* opened.session.socketOpened;
           if (address !== null) ticketAddresses.delete(address);
           return opened;
-        });
-        // The upgrade carries a DPoP credential no request showed the host accepts. When it is
-        // refused, the ticket request finds out why: it renews a refused token, names a revoked
-        // one, and connects through whatever dropped the headers. An upgrade nobody answers gets
-        // its ticket only after the other routes had their turn.
+        }).pipe(Effect.tapError(() => reportProgress({ stage: "preparing" })));
         const openWithTicket = Effect.gen(function* () {
-          yield* Scope.close(firstScope, Exit.void);
-          yield* reportProgress({ stage: "preparing" });
-          const ticketed = yield* resolver.prepare(routed, { socketTicket: true });
+          const prepared = yield* resolver.prepare(routed, { socketTicket: true });
           // A token that had to be replaced was the reason, not the headers.
-          if (address !== null && dpopToken(ticketed) !== headerDpopToken) {
+          if (address !== null && dpopToken(prepared) !== headerDpopToken) {
             ticketAddresses.delete(address);
           }
-          return yield* open(ticketed);
+          const session = yield* sessions.connect(prepared);
+          yield* session.socketOpened;
+          return { prepared, session };
+        });
+        // No request has shown that the host accepts a DPoP credential before an upgrade carries
+        // it, and a refused upgrade does not say why. So whatever keeps it from opening, the ticket
+        // path decides how the connect ends, as it does without headers.
+        const openDpop = Effect.gen(function* () {
+          const scope = yield* Scope.Scope;
+          const headerScope = yield* Scope.fork(scope);
+          const ticketScope = yield* Scope.fork(scope);
+          const withHeaders = yield* openWithHeaders.pipe(
+            Scope.provide(headerScope),
+            Effect.forkIn(headerScope),
+          );
+          const headersFailed = Fiber.await(withHeaders).pipe(
+            Effect.flatMap((exit) => (Exit.isSuccess(exit) ? Effect.never : Effect.void)),
+          );
+          const { opened, loser } = yield* Effect.raceFirst(
+            Fiber.join(withHeaders).pipe(
+              Effect.catchCause(() => Effect.never),
+              Effect.map((opened) => ({ opened, loser: ticketScope })),
+            ),
+            headersFailed.pipe(
+              Effect.timeoutOption(HEADER_SOCKET_HEAD_START),
+              Effect.andThen(openWithTicket),
+              Scope.provide(ticketScope),
+              Effect.map((opened) => ({ opened, loser: headerScope })),
+            ),
+          );
+          yield* Scope.close(loser, Exit.void);
+          // Not before it has won: until then the session with headers is the one that is opening.
+          if (loser === headerScope) yield* reportProgress({ stage: "synchronizing", ...opened });
+          return opened;
         });
         const { prepared, session } = yield* Effect.gen(function* () {
-          const opened =
-            headerDpopToken === undefined
-              ? yield* open(first)
-              : yield* openWithHeaders.pipe(
-                  Effect.catchIf(
-                    (error) =>
-                      error._tag === "ConnectionTransientError" && error.reason === "transport",
-                    () => openWithTicket,
-                  ),
-                );
+          const opened = headerDpopToken === undefined ? yield* open(first) : yield* openDpop;
           yield* opened.session.ready;
           return opened;
         }).pipe(
@@ -592,14 +591,6 @@ export const make = Effect.gen(function* () {
       }),
       routeOrder,
       options,
-    );
-    // With no route left to give way to, an address that did not answer a socket with headers gets
-    // its ticket now. After earlier failures the next attempt can be minutes away.
-    return yield* overRoutes.pipe(
-      Effect.catchIf(
-        (error) => headersUnanswered && error._tag === "ConnectionTransientError",
-        () => overRoutes,
-      ),
     );
   });
 
