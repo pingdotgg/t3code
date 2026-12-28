@@ -70,6 +70,11 @@ export const mayShareUnfinishedHtmlTag = {
   later: (block: string): boolean => /^[^<>]*=["']?https?:\/\//i.test(block),
 };
 
+// A URL md4c can take in `<…>`. Its one pass also captures the first character past the URL's
+// leading ASCII, if any: only then can the URL have run on into a sentence, so an ASCII URL costs
+// no scan for that.
+const BARE_HTTP_URL = /^https?:\/\/(?=[^\s<>\\])[!-;=?-[\]-~]*(?:([^\s<>\\])[^\s<>\\]*)?$/i;
+
 /** The `<url>` edit for a bare `http(s)` URL GFM linked, given the node after it, or null. */
 export function nativeAutolinkEdit(
   link: Link,
@@ -79,19 +84,20 @@ export function nativeAutolinkEdit(
   const label = link.children.length === 1 ? link.children[0] : undefined;
   const start = link.position?.start.offset;
   const end = link.position?.end.offset;
+  const written =
+    label?.type === "text" && label.value === link.url ? BARE_HTTP_URL.exec(link.url) : null;
   if (
-    label?.type !== "text" ||
-    label.value !== link.url ||
-    !/^https?:\/\/[^\s<>\\]+$/i.test(link.url) ||
+    written === null ||
     start === undefined ||
     end === undefined ||
     !isBareLink(link, source) ||
     inUnfinishedHtmlTag(source, start)
   )
     return null;
-  // Ended here, on the link, so a reply with such a URL needs no scan or parse of its own.
-  const url = bareUrlBeforeUnmatchedParen(link.url);
-  if (url !== link.url) return { start, end: start + url.length, content: `<${url}>` };
+  if (written[1] !== undefined) {
+    const url = bareUrlBeforeUnmatchedParen(link.url);
+    if (url !== link.url) return { start, end: start + url.length, content: `<${url}>` };
+  }
   // Web keeps the `_` and `~` GFM drops from a URL's end (remarkKeepAutolinkSuffixes).
   const suffix = next?.type === "text" ? (/^[_~]+/.exec(next.value)?.[0] ?? "") : "";
   const to = source.startsWith(suffix, end) ? end + suffix.length : end;

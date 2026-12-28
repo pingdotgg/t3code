@@ -753,8 +753,9 @@ private constructor(
         // 14: <scheme:autolink>, 15: <mail@autolink>
         "|<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]*)>" +
         "|<([^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+)>" +
-        // 16: bare URL, with the `(…)` pairs inside it: `(http://a.dev/x_(y))` ends at `(y)`
-        "|(https?://[^\\s<>()]+(?:\\([^\\s<>()]*\\)[^\\s<>()]*)*+)" +
+        // 16: bare URL, with the ASCII `(…)` pairs inside it: `(http://a.dev/x_(y))` ends at `(y)`.
+        // A pair that is or meets other text is a gloss on the URL: `http://a.dev(로컬)에서`.
+        "|(https?://[^\\s<>()]+(?:\\([!-'*-;=?-~]*\\)(?![^ -~\\s])[^\\s<>()]*)*+)" +
         "|<(?i:br)\\s*/?>" +
         // 17: a character reference
         "|&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"

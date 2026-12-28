@@ -1117,25 +1117,29 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         children: [{ type: "text", value: "Footnotes" }],
       });
     } else if (tagName === "a" && typeof props.href === "string") {
-      // Words runs a bare URL past a `)` it has no `(` for, into the Korean after it. A written
-      // link keeps its destination: only a bare URL's source is its own label.
+      // Words runs a bare URL past a `)` it has no `(` for, into the Korean after it. Only a bare
+      // URL spans its own label, and only one with text Words had to escape has a longer href, so
+      // other links are told apart by length and their labels are never read.
       const label = child.children.length === 1 ? child.children[0] : undefined;
-      const url = label?.type === "text" ? bareUrlBeforeUnmatchedParen(label.value) : undefined;
       const { start, end } = child.position ?? {};
+      const escaped = label?.type === "text" ? props.href.length - label.value.length : 0;
       if (
         label?.type === "text" &&
-        url !== undefined &&
-        url !== label.value &&
-        /^(?:https?:\/\/|www\.)/i.test(url) &&
+        escaped !== 0 &&
+        escaped !== "http://".length &&
         start?.offset !== undefined &&
-        walk.source.slice(start.offset, end?.offset) === label.value
+        end?.offset === start.offset + label.value.length &&
+        /^(?:https?:\/\/|www\.)/i.test(label.value)
       ) {
-        const cut = start.offset + url.length;
-        const tail: ElementContent = { type: "text", value: label.value.slice(url.length) };
-        props.href = /^https?:\/\//i.test(url) ? url : `http://${url}`;
-        label.value = url;
-        child.position = { start, end: { line: 1, column: cut + 1, offset: cut } };
-        (expanded ??= expandChildren(children)).replace(index, [child, tail]);
+        const url = bareUrlBeforeUnmatchedParen(label.value);
+        if (url !== label.value) {
+          const cut = start.offset + url.length;
+          const tail: ElementContent = { type: "text", value: label.value.slice(url.length) };
+          props.href = /^https?:\/\//i.test(url) ? url : `http://${url}`;
+          label.value = url;
+          child.position = { start, end: { line: 1, column: cut + 1, offset: cut } };
+          (expanded ??= expandChildren(children)).replace(index, [child, tail]);
+        }
       }
       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
       const path = windowsPath(props.href);

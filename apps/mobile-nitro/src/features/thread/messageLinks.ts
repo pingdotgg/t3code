@@ -17,11 +17,23 @@ import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
 const WEB_URL = /^(?:https?:)?\/\//i;
 const EXTERNAL_URL = /^(?:mailto|tel):/i;
 
-/**
- * The bare URLs a message's link menus are made for, with the `(…)` pairs inside each as the
- * Android renderer links them: `(http://a.dev/x_(y))` holds `http://a.dev/x_(y)`.
- */
-export const BARE_URL = /https?:\/\/[^\s<>()[\]"'`]+(?:\([^\s<>()[\]"'`]*\)[^\s<>()[\]"'`]*)*/g;
+const URL_TEXT = `[^\\s<>()[\\]"'\`]`;
+// md4c on iOS runs a URL on through every `(…)` pair.
+const BARE_URL = new RegExp(`https?://${URL_TEXT}+(?:\\(${URL_TEXT}*\\)${URL_TEXT}*)*`, "g");
+// HybridT3MarkdownView.kt's bare URL: only ASCII pairs that do not meet other text join it.
+const ANDROID_BARE_URL = new RegExp(
+  `^https?://${URL_TEXT}+(?:\\((?:(?=[!-~])${URL_TEXT})*\\)(?![^ -~\\s])${URL_TEXT}*)*`,
+);
+
+/** The bare URLs a message's link menus are made for, as each renderer may link them. */
+export function bareLinkUrls(markdown: string): ReadonlySet<string> {
+  const urls = new Set<string>();
+  for (const [bare] of markdown.matchAll(BARE_URL)) {
+    urls.add(bare);
+    urls.add(ANDROID_BARE_URL.exec(bare)?.[0] ?? bare);
+  }
+  return urls;
+}
 
 /** What a link in a thread's markdown opens, in the order apps/mobile's message links try them. */
 export type MessageLinkTarget =

@@ -107,7 +107,7 @@ import { MessageAudio } from "./MessageAudio.tsx";
 import {
   type MessageLinkMenuItemId,
   type MessageLinkTarget,
-  BARE_URL,
+  bareLinkUrls,
   messageLinkMenuItems,
   messageLinkTarget,
   threadLinkRef,
@@ -606,7 +606,7 @@ function threadLinkMenusJson(
   if (markdown.includes("://")) {
     // Both spellings get the menu, since the renderers differ on which trailing punctuation they
     // leave out; the kind is read without it either way.
-    for (const [bare] of markdown.matchAll(BARE_URL)) {
+    for (const bare of bareLinkUrls(markdown)) {
       const trimmed = bare.replace(/[.,;:!?]+$/, "");
       if (!urls.has(bare)) urls.set(bare, trimmed);
       if (!urls.has(trimmed)) urls.set(trimmed, trimmed);

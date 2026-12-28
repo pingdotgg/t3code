@@ -1823,8 +1823,11 @@ function acpBackendWebSearch(
     if (typeof url === "string" && url.trim().length > 0) urls.add(url.trim());
   }
   if (urls.size === 0) {
-    for (const match of textFromUnknown(rawOutput)?.matchAll(/https?:\/\/[^\s<>"]+/gu) ?? []) {
-      urls.add(trimCitationUrl(match[0]));
+    // A citation written as `<url>` says where it ends; only a bare one can run on into prose.
+    for (const [bare, angled] of textFromUnknown(rawOutput)?.matchAll(
+      /<(https?:\/\/[^\s<>"]+)>|https?:\/\/[^\s<>"]+/gu,
+    ) ?? []) {
+      urls.add(trimCitationUrl(angled ?? bareUrlBeforeUnmatchedParen(bare)));
     }
   }
   return { query, results: [...urls].map((url) => ({ url })) };
@@ -1832,7 +1835,7 @@ function acpBackendWebSearch(
 
 // Prose citations end in punctuation or a closing bracket that is not part of the URL.
 function trimCitationUrl(raw: string): string {
-  let url = bareUrlBeforeUnmatchedParen(raw);
+  let url = raw;
   for (;;) {
     const trimmed = url.replace(/[.,;:]+$/u, "");
     const close = trimmed.at(-1);
