@@ -5,6 +5,7 @@ import {
   ForwardCompatibleArray,
   ForwardCompatibleOptional,
   IsoDateTime,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
@@ -102,8 +103,14 @@ export const ProviderAuthResponse = Schema.Union([
 ]);
 export type ProviderAuthResponse = typeof ProviderAuthResponse.Type;
 
-export const ProviderAuthStartInput = Schema.Struct({
+export const ProviderAuthSubscribeInput = Schema.Struct({
   instanceId: ProviderInstanceId,
+  switchTo: Schema.optionalKey(Schema.Literal("codexCli")),
+});
+
+export const ProviderAuthStartInput = Schema.Struct({
+  ...ProviderAuthSubscribeInput.fields,
+  retryThreadId: Schema.optionalKey(ThreadId),
   methodId: Schema.optionalKey(SetupOperationId),
   returnUrl: Schema.optionalKey(Schema.String),
   callbackMode: Schema.optionalKey(Schema.Literals(["server", "client"])),
@@ -155,7 +162,7 @@ export const ProviderAuthCompleteInput = Schema.Struct({
 export type ProviderAuthCompleteInput = typeof ProviderAuthCompleteInput.Type;
 
 export const ProviderAuthCancelInput = Schema.Struct({
-  instanceId: ProviderInstanceId,
+  ...ProviderAuthSubscribeInput.fields,
   flowId: SetupOperationId,
 });
 export type ProviderAuthCancelInput = typeof ProviderAuthCancelInput.Type;

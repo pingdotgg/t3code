@@ -9,6 +9,8 @@ import {
   WorkLogPressable,
 } from "./work-log-layout";
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
+import { codexCliSignInTarget } from "@t3tools/client-runtime/codex-cli-switch";
+import { CodexCliSignInCard } from "./CodexCliSignInCard";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
 import {
   CommandOutputNotice,
@@ -1251,6 +1253,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       ? environmentThreadDetails.reasoningTextAtom(props.detailRef, reasoning.id)
       : NO_STREAMING_TEXT,
   );
+  const cliSignIn = codexCliSignInTarget(props.environmentId, signInNotice);
+  if (cliSignIn) return <CodexCliSignInCard {...cliSignIn} />;
   const failureItem = row.projectedItem.item;
   if (failureItem.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";

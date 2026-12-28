@@ -4,6 +4,7 @@ import {
   type CodexSteerState,
   type CodexSteerUpdate,
 } from "./CodexSteerReceipts.ts";
+import { watchRolloutAudio } from "./codexRolloutAudio.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import {
@@ -1583,6 +1584,7 @@ function failureResetAt(
 
 interface ActiveCodexTurnContext extends CodexSteerState {
   promptPending?: boolean;
+  droppedToolAudio?: boolean;
   modelOutputSinceLateInterrupt?: true;
   hookStopReason?: string;
   appliedServiceTier?: string;
@@ -2147,7 +2149,7 @@ const decodeCodexResumeMetadata = Schema.decodeUnknownEffect(
 );
 
 const CodexChildSelection = Schema.Struct({
-  thread: Schema.Struct({ id: Schema.String }),
+  thread: Schema.Struct({ id: Schema.String, path: Schema.optional(Schema.NullOr(Schema.String)) }),
   model: Schema.NullOr(Schema.String),
   reasoningEffort: Schema.optional(Schema.NullOr(Schema.String)),
   serviceTier: Schema.optional(Schema.NullOr(Schema.String)),
@@ -3077,10 +3079,24 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // fails every turn once one names a stdio MCP server the config no longer defines.
         const loadedConfig = new Map<
           string,
-          { servers: ReadonlySet<string>; backgroundCompaction: boolean; hasT3Mcp: boolean }
+          {
+            servers: ReadonlySet<string>;
+            backgroundCompaction: boolean;
+            hasT3Mcp: boolean;
+            toolAudio: Effect.Effect<boolean> | undefined;
+          }
         >();
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
+        const trackSharedRollout = Effect.fnUntraced(function* (thread: {
+          readonly id: string;
+          readonly path?: string | null | undefined;
+        }) {
+          if (adapterOptions.resolveRuntime === undefined || !thread.path) return;
+          const loaded = loadedConfig.get(thread.id);
+          if (loaded && !loaded.toolAudio)
+            loaded.toolAudio = yield* watchRolloutAudio(fileSystem, thread.path);
+        });
         const recordLoad = (
           id: string,
           names: CodexMcpServerNames,
@@ -3094,6 +3110,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // An in-place resume cannot change async compaction.
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
             hasT3Mcp: previous?.hasT3Mcp ?? hasT3Mcp,
+            toolAudio: previous?.toolAudio,
           });
         };
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
@@ -4192,7 +4209,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           nativeItemId: string,
           title: string,
           message: string,
-          level?: "warning",
+          level?: "info" | "warning",
+          codexCliSignIn?: { readonly instanceId: ProviderInstanceId },
         ) {
           const { ordinal, startedAt } = yield* resolveItemPosition(context, nativeItemId);
           yield* emitProviderEvent({
@@ -4216,6 +4234,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               title,
               message,
               ...(level === undefined ? {} : { level }),
+              ...(codexCliSignIn === undefined ? {} : { codexCliSignIn }),
               startedAt,
               completedAt: startedAt,
               updatedAt: startedAt,
@@ -8180,6 +8199,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   (!completionHasClass &&
                     (input.failureMessage === previousFailure.nativeMessage ||
                       input.failureMessage === previousFailure.failure.message)));
+              if (
+                input.context.droppedToolAudio &&
+                failure.code === "subscription_sharing_unsupported_capability"
+              ) {
+                failure = { ...failure, codexCliSignIn: { instanceId: adapterOptions.instanceId } };
+              }
               const httpStatus =
                 codexErrorHttpStatus(input.failureErrorInfo) ??
                 (matchesNotification ? codexErrorHttpStatus(previousFailure.errorInfo) : null);
@@ -9244,6 +9269,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 "warning",
               );
             }
+            const toolAudio = loadedConfig.get(payload.threadId)?.toolAudio;
+            if (context.subagent === null && toolAudio) context.droppedToolAudio = yield* toolAudio;
+            if (context.droppedToolAudio && status === "completed") {
+              yield* emitSystemNotice(
+                context,
+                `codex-dropped-audio:${payload.turn.id}`,
+                "Codex CLI",
+                "This connection can't play audio.",
+                "info",
+                { instanceId: adapterOptions.instanceId },
+              );
+            }
             if (!(yield* retryTerminalFailure(terminal))) yield* finalizeCodexTurn(terminal);
           }).pipe(
             // The retry watchdog can register an orphan while completion waits for the permit.
@@ -9502,6 +9539,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 Effect.flatMap((resumed) =>
                   resumed.thread.id === threadId
                     ? Effect.sync(() => reroutedThreads.delete(threadId)).pipe(
+                        Effect.andThen(trackSharedRollout(resumed.thread)),
                         Effect.andThen(
                           updateSubagentSelection(
                             threadId,
@@ -10322,6 +10360,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               Effect.tap((response) => {
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
                 return reportStartupPhase().pipe(
+                  Effect.andThen(trackSharedRollout(response.thread)),
                   Effect.andThen(reportMcpStartup(response.thread.id)),
                 );
               }),
@@ -11870,6 +11909,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 forkBackgroundCompaction,
                 mcpSession !== undefined,
               );
+              yield* trackSharedRollout(response.thread);
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {
                 const { historyMode } = yield* ensureInitialized.pipe(

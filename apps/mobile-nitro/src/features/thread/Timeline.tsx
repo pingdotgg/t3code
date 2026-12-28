@@ -115,6 +115,8 @@ import {
 import { HomeWidgetCard } from "./HomeWidgetCard.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
+import { codexCliSignInTarget } from "@t3tools/client-runtime/codex-cli-switch";
+import { CodexCliSignInCard } from "./CodexCliSignInCard.tsx";
 import { useMcpSignIn } from "./McpSignInSheet.tsx";
 import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar.tsx";
 import {
@@ -1660,6 +1662,8 @@ const WorkRow = memo(function WorkRow(props: {
   const readTitle = readShellTitle || readTarget?.title;
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
   const openAgentThread = useOpenAgentThread();
+  const cliSignIn = codexCliSignInTarget(threadRef.environmentId, item);
+  if (cliSignIn) return <CodexCliSignInCard {...cliSignIn} />;
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
   const workEntry =
     liveReasoningText !== null && liveReasoningText !== row.workEntry.detail

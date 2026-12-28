@@ -3,6 +3,7 @@ import { ProviderSetupError, type ProviderAuthMethod } from "@t3tools/contracts/
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -28,23 +29,24 @@ const DEVICE_CODE_DISABLED_DETAIL =
 
 type LoginCompleted = CodexSchema.V2AccountLoginCompletedNotification;
 
+type CliLaunch = Omit<Parameters<typeof withCodexAppServerClient>[0], "cwd">;
+
 /**
  * Sign-in for a Codex instance that uses the user's own Codex CLI login. Each flow starts its own
  * short-lived `codex app-server` and drives `account/login/*`, so the CLI keeps owning auth.json.
  */
-export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options: {
-  readonly instanceId: ProviderInstanceId;
-  /** Instances that share this key share one Codex home, so one sign-in affects all of them. */
-  readonly credentialKey: string;
-  readonly launch: {
-    readonly binaryPath: string;
-    readonly homePath?: string | undefined;
-    readonly launchArgs?: string | undefined;
-    readonly environment?: NodeJS.ProcessEnv | undefined;
-  };
-  /** Runs after Codex confirms a sign-in or sign-out, to refresh the provider snapshot. */
-  readonly onChanged: Effect.Effect<void>;
-}) {
+export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (
+  options: {
+    readonly instanceId: ProviderInstanceId;
+    /** Instances that share this key share one Codex home, so one sign-in affects all of them. */
+    readonly credentialKey: string;
+    /** Runs after Codex confirms a sign-in or sign-out, to refresh the provider snapshot. */
+    readonly onChanged: Effect.Effect<void, ProviderSetupError>;
+  } & (
+    | { readonly launch: CliLaunch }
+    | { readonly switchToCli: Effect.Effect<CliLaunch, ProviderSetupError> }
+  ),
+) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const failure = (operation: string, detail: string, cause?: unknown) =>
     new ProviderSetupError({
@@ -54,9 +56,9 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
       ...(cause === undefined ? {} : { cause }),
     });
 
-  const openClient = (operation: string) =>
-    withCodexAppServerClient({ ...options.launch, cwd: process.cwd() }).pipe(
-      Effect.map(({ client }) => client),
+  const openClient = Effect.fnUntraced(function* (operation: string) {
+    const launch = "launch" in options ? options.launch : yield* options.switchToCli;
+    const { client } = yield* withCodexAppServerClient({ ...launch, cwd: process.cwd() }).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.mapError((cause) =>
         isSpawnError(cause)
@@ -64,6 +66,8 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
           : failure(operation, "Could not start Codex. Try again.", cause),
       ),
     );
+    return client;
+  });
 
   const stopped = (client: CodexClient.CodexAppServerClient["Service"]) =>
     client.awaitTermination.pipe(
@@ -190,6 +194,15 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
   ) {
     const client = yield* openClient("start");
     if (methodId === "apiKey") return yield* signInWithApiKey(client, context);
+    if ("switchToCli" in options) {
+      const current = yield* client
+        .request("account/read", { refreshToken: true })
+        .pipe(Effect.option);
+      if (Option.isSome(current) && current.value.account?.type === "chatgpt") {
+        yield* context.verifying;
+        return yield* options.onChanged;
+      }
+    }
     return yield* signInWithChatGpt(client, context);
   });
 
@@ -220,5 +233,6 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     defaultMethodId: "chatgpt",
     authenticate,
     logout,
+    ...("switchToCli" in options ? { timeoutMs: 20 * 60_000 } : {}),
   });
 });
