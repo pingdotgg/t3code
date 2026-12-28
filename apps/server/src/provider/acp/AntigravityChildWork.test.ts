@@ -827,8 +827,8 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             .makeDirectory(path.dirname(file), { recursive: true })
             .pipe(Effect.andThen(fs.writeFileString(file, body)));
         };
-        const pending = () =>
-          readAntigravityPendingReply({ profileDirectory: profile, sessionId: ROOT });
+        const pending = (promptSentAt?: number) =>
+          readAntigravityPendingReply({ profileDirectory: profile, sessionId: ROOT, promptSentAt });
 
         // Empty profile or invalid session id fails closed.
         expect(yield* pending()).toBe(false);
@@ -853,6 +853,15 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           }),
         );
         expect(yield* pending()).toBe(true);
+
+        // One the latest prompt left unread is not waiting; one queued since that prompt is.
+        const queuedAt = "2026-12-04T12:23:29.839402Z";
+        yield* write(
+          ["messages", "high-1.json"],
+          JSON.stringify({ id: "high-1", priority: "MESSAGE_PRIORITY_HIGH", timestamp: queuedAt }),
+        );
+        expect(yield* pending(Date.parse(queuedAt) + 1)).toBe(false);
+        expect(yield* pending(Date.parse(queuedAt) - 1)).toBe(true);
 
         // Once marked read in read.json and followed by a completed PLANNER_RESPONSE, nothing is pending.
         yield* write(["messages", "read.json"], JSON.stringify({ "high-1": true }));
@@ -891,6 +900,25 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           })}\n`,
         );
         expect(yield* pending()).toBe(false);
+
+        // Compaction writes a CHECKPOINT over the step the agent is about to answer.
+        const result = { step_index: 4, source: "MODEL", type: "GENERIC", status: "DONE" };
+        const wake = { ...result, source: "SYSTEM", type: "SYSTEM_MESSAGE" };
+        const checkpoint = { step_index: 5, source: "SYSTEM", type: "CHECKPOINT", status: "DONE" };
+        for (const [steps, expected] of [
+          [[{ ...wake, content: "x".repeat(70_000) }, checkpoint], true],
+          [[result, checkpoint], true],
+          [[{ ...result, status: "RUNNING" }, checkpoint], true],
+          [[result], false],
+          [[{ ...result, status: "CANCELED" }, checkpoint], false],
+          [[{ ...result, type: "PLANNER_RESPONSE", content: "Done." }, checkpoint], false],
+        ] as const) {
+          yield* write(
+            ["logs", "transcript.jsonl"],
+            steps.map((step) => JSON.stringify(step)).join("\n"),
+          );
+          expect(yield* pending()).toBe(expected);
+        }
 
         // Corrupt read.json fails closed rather than treating messages as unread.
         yield* write(["messages", "read.json"], "{not json");
