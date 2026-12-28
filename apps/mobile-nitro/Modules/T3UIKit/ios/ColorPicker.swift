@@ -27,16 +27,13 @@ final class ColorPickerPresenter: NSObject, UIColorPickerViewControllerDelegate,
     }
     let delegate = ColorPickerPresenter(onChange: onChange, onClose: onClose)
     current = delegate
-    let picker = ColorPickerController()
+    let picker = UIColorPickerViewController()
     picker.title = title
     picker.supportsAlpha = false
     if let color { picker.selectedColor = color }
     picker.delegate = delegate
     // As tall as SwiftUI's ColorPicker, so what is being colored stays visible above it.
-    // Closed, iPhone Duo is hardly taller than that and its wider grid needs the full height.
-    picker.sheetPresentationController?.detents = [
-      .custom { $0.maximumDetentValue < 620 ? nil : 570 }, .large(),
-    ]
+    picker.sheetPresentationController?.detents = [.custom { _ in 570 }, .large()]
     presenter.present(picker, animated: true)
     picker.presentationController?.delegate = delegate
   }
@@ -75,15 +72,4 @@ final class ColorPickerPresenter: NSObject, UIColorPickerViewControllerDelegate,
     let channels = components.prefix(3).map { Int((min(1, max(0, $0)) * 255).rounded()) }
     return "#" + channels.map { String(format: "%02x", $0) }.joined()
   }
-}
-
-/// On iPhone Duo the status bar moves above it, as it does for the app's own sheets.
-private final class ColorPickerController: UIColorPickerViewController {
-  #if canImport(UIKit, _version: 9127.0.85)
-  @available(iOS 27.1, *)
-  override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
-
-  @available(iOS 27.1, *)
-  override var childForPreferredVerticalBarBehavior: UIViewController? { nil }
-  #endif
 }
