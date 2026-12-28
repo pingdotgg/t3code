@@ -1,4 +1,5 @@
-import { useMessages } from "gt-react-native";
+import { getMessages, msg, useMessages } from "gt-react-native";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio";
@@ -12,6 +13,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { makeMutable } from "react-native-reanimated";
 
+import { alert } from "../../components/ui/Dialog";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -147,7 +149,7 @@ export const voiceInputAtom = Atom.make((get) => {
         ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
         : new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS),
     onStatus: (status: RecordingStatus) => {
-      session.controller.handleRecorderStatus({
+      session.handleRecorderStatus({
         isFinished: status.isFinished,
         hasError: status.hasError || status.mediaServicesDidReset === true,
         error: status.error,
@@ -218,6 +220,12 @@ export const voiceInputAtom = Atom.make((get) => {
         ? { durationMillis: status.durationMillis, metering: status.metering }
         : null;
     },
+    onRecordingInterrupted: (failure) =>
+      void getMessages().then((m) => {
+        const title = m(msg("Voice recording was interrupted."));
+        const detail = errorDisplayMessage(failure, m) ?? failure.message;
+        alert(title, detail === title ? undefined : detail);
+      }),
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
   });

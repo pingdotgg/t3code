@@ -206,20 +206,8 @@ export class VoiceInputSession {
         for (const listener of this.levelListeners) listener();
         this.publishActivity({ ...this.activity, level, levels: this.activity.levels + 1 });
       },
-      onError: (failure: VoiceInputFailure, heard = false) => {
-        if (this.disposed) return;
-        if (!heard || this.controller.currentState.phase !== "recording") {
-          void this.controller.interruptRecording(failure);
-          return;
-        }
-        // Losing the microphone must not cost what was already said.
-        void this.controller.stop();
-        void getMessages().then((m) =>
-          toastManager.add({
-            type: "warning",
-            title: errorDisplayMessage(failure, m) ?? failure.message,
-          }),
-        );
+      onError: (failure: VoiceInputFailure, heard?: boolean) => {
+        if (!this.disposed) void this.controller.recordingFailed(failure, heard);
       },
     };
     const platform = key.prepared
@@ -284,6 +272,13 @@ export class VoiceInputSession {
       releaseRecording: async () => platform.cancelRecording(),
       deleteRecording: platform.deleteRecording,
       postProcess,
+      onRecordingInterrupted: async (failure) => {
+        const m = await getMessages();
+        toastManager.add({
+          type: "warning",
+          title: errorDisplayMessage(failure, m) ?? failure.message,
+        });
+      },
       onPostProcessingError: async (error) => {
         const m = await getMessages();
         const added = m(msg("The original transcript was added."));

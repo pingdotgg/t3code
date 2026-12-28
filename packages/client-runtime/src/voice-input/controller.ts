@@ -99,6 +99,8 @@ export type VoiceRecorderStatus = {
   readonly hasError: boolean;
   readonly error: string | null;
   readonly url: string | null;
+  /** The recording already holds sound worth keeping, so an error must not discard it. */
+  readonly heard?: boolean;
 };
 
 export interface VoiceRecorder {
@@ -150,6 +152,8 @@ export type VoiceInputControllerDependencies = {
   ) => void;
   /** Fires before returning to idle, only after a recording or transcript reached the draft. */
   readonly onDraftCommitted?: () => void;
+  /** The recording ended without the user. What was said so far is being finished. */
+  readonly onRecordingInterrupted?: (failure: VoiceInputFailure) => void;
   readonly onStateChange: (state: VoiceInputState) => void;
 };
 
@@ -384,6 +388,11 @@ function transcriptionFailure(error: unknown): VoiceInputFailure {
   };
 }
 
+const recordingInterrupted = (): VoiceInputFailure => ({
+  ...translatableMessage(msg("Voice recording was interrupted.")),
+  code: "interrupted",
+});
+
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
 export class VoiceInputController {
@@ -553,6 +562,19 @@ export class VoiceInputController {
     return this.finishRecording(false, null);
   }
 
+  /** The microphone or recorder broke. Losing it must not cost what was already said. */
+  recordingFailed(
+    failure: VoiceInputFailure = recordingInterrupted(),
+    heard = false,
+    completedUri: string | null = null,
+  ): Promise<void> | void {
+    if (!heard || this.state.phase !== "recording")
+      return this.interruptRecording(failure, completedUri);
+    this.dependencies.onRecordingInterrupted?.(failure);
+    // A recorder that reset itself already points at a new, empty file.
+    return this.finishRecording(false, completedUri ?? this.recordingUri, failure);
+  }
+
   cancel(): void {
     switch (this.state.phase) {
       case "idle":
@@ -584,10 +606,7 @@ export class VoiceInputController {
   }
 
   interruptRecording(
-    failure: VoiceInputFailure = {
-      ...translatableMessage(msg("Voice recording was interrupted.")),
-      code: "interrupted",
-    },
+    failure: VoiceInputFailure = recordingInterrupted(),
     completedUri: string | null = null,
   ): Promise<void> | void {
     if (this.state.phase === "preparing") {
@@ -613,8 +632,9 @@ export class VoiceInputController {
     if (this.state.phase !== "recording") return;
     if (status.url && this.recordingUri && status.url !== this.recordingUri) return;
     if (status.hasError) {
-      return this.interruptRecording(
+      return this.recordingFailed(
         status.error === null ? undefined : { message: status.error },
+        status.heard,
         status.url,
       );
     }
@@ -650,6 +670,7 @@ export class VoiceInputController {
   private async finishRecording(
     alreadyStopped: boolean,
     completedUri: string | null,
+    failure?: VoiceInputFailure,
   ): Promise<void> {
     if (this.finishing || (this.state.phase !== "recording" && this.state.phase !== "preparing"))
       return;
@@ -660,13 +681,20 @@ export class VoiceInputController {
     let pendingRelease: Promise<void> | undefined;
     try {
       let durationMillis: number | undefined;
-      if (this.recordingHandler && !alreadyStopped) {
+      // Without a duration the handler decodes the file, which rejects one a failure left unreadable.
+      if (this.recordingHandler && !alreadyStopped && !failure) {
         // Native meters reset on stop. If unavailable, the WAV fallback carries its own duration.
         try {
           durationMillis = this.dependencies.recordingDurationMillis?.();
         } catch {}
       }
-      if (!alreadyStopped) await this.dependencies.recorder.stop();
+      if (!alreadyStopped) {
+        try {
+          await this.dependencies.recorder.stop();
+        } catch (error) {
+          if (!failure) throw error;
+        }
+      }
       if (this.recordingHandler) pendingRelease = this.releaseAudioSession();
       else await this.releaseAudioSession();
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
@@ -804,7 +832,8 @@ export class VoiceInputController {
           this.setFailure(transcriptionFailure(error), "retry");
           return;
         }
-        this.setError(msg("Could not finish voice recording."), "retry", "finish-failed");
+        if (failure) this.setFailure(failure, "retry");
+        else this.setError(msg("Could not finish voice recording."), "retry", "finish-failed");
       }
     } finally {
       this.finishing = false;

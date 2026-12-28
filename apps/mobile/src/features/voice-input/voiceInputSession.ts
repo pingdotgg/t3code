@@ -3,6 +3,7 @@ import {
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
+  type VoiceRecorderStatus,
   type VoiceRecordingHandler,
   type VoiceInputPhase,
   type VoiceInputState,
@@ -119,6 +120,7 @@ export class VoiceInputSession {
   };
   private readonly listeners = new Set<() => void>();
   private audioLevels = SILENT_LEVELS;
+  private heard = false;
   private releaseKeepAwake: (() => void) | null = null;
   private meteringInterval: ReturnType<typeof setInterval> | null = null;
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -324,7 +326,12 @@ export class VoiceInputSession {
     }
   }
 
+  handleRecorderStatus(status: VoiceRecorderStatus): void {
+    void this.controller.handleRecorderStatus({ ...status, heard: this.heard });
+  }
+
   private startRecordingActivity(): void {
+    this.heard = false;
     this.releaseKeepAwake = this.dependencies.keepAwake();
     this.sampleRecording();
     this.meteringInterval = setInterval(() => this.sampleRecording(), VOICE_METERING_INTERVAL_MS);
@@ -343,6 +350,7 @@ export class VoiceInputSession {
     if (!sample) return;
 
     const level = normalizeVoiceInputDecibels(sample.metering);
+    this.heard ||= level !== 0;
     if (level !== 0 || this.audioLevels.some((sample) => sample !== 0)) {
       this.setAudioLevels([...this.audioLevels.slice(1), level]);
     }

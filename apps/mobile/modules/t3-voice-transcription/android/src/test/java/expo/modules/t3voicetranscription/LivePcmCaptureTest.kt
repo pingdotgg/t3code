@@ -164,6 +164,28 @@ class LivePcmCaptureTest {
     }
   }
 
+  @Test fun keepsCapturedAudioWhenTheMicrophoneStopsSupplyingIt() = runTest {
+    val source = Source()
+    val output = Output()
+    val file = File.createTempFile("live-capture-test-", ".pcm")
+    val expected = ByteArray(3200) { (it % 251).toByte() }
+    val capture = LivePcmCapture(source, file, output, testScheduler.timeSource)
+    val reported = CompletableDeferred<Throwable?>()
+    try {
+      capture.start(this, 300.0) { reported.complete(it) }
+      source.chunks.send(expected)
+      source.chunks.send(ByteArray(0))
+      assertEquals("incomplete-audio", (reported.await() as VoiceTranscriptionException).code)
+      capture.stop()
+      capture.awaitFinished()
+      assertArrayEquals(expected, output.bytes.toByteArray())
+      assertArrayEquals(expected, file.readBytes())
+    } finally {
+      capture.cancel()
+      file.delete()
+    }
+  }
+
   @Test fun cancellationWaitsForCaptureAndFeederCleanup() = runTest {
     for (phase in listOf("prepared", "reading", "writing")) {
       val source = Source()
