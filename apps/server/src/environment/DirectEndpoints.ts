@@ -262,6 +262,11 @@ export const make = Effect.gen(function* () {
   }).pipe(connectLock.withPermits(1));
   if (config.loopbackByDefault) {
     yield* endpointRuntime.tunnelWanted.pipe(
+      // DHCP can finish after startup with no client to trigger discovery. The first tick
+      // reconciles immediately, then unlinking cancels the timer and closes the listeners.
+      Stream.switchMap((wanted) =>
+        wanted ? Stream.tick("10 seconds").pipe(Stream.map(() => true)) : Stream.succeed(false),
+      ),
       Stream.runForEach((wanted) => {
         tunnelWanted = wanted;
         return resolveConnectOnly;

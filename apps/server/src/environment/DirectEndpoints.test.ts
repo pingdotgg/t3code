@@ -14,6 +14,8 @@ import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -479,6 +481,8 @@ describe("DirectEndpoints over T3 Connect", () => {
   const makeLinked = Effect.fnUntraced(function* (
     platform: NodeJS.Platform,
     files: Readonly<Record<string, string>> = {},
+    interfaces: typeof NodeOS.networkInterfaces = () => INTERFACES,
+    wanted?: Stream.Stream<boolean>,
   ) {
     const tunnelWanted = yield* Queue.unbounded<boolean>();
     const listened = yield* Queue.unbounded<ReadonlyArray<string>>();
@@ -499,13 +503,13 @@ describe("DirectEndpoints over T3 Connect", () => {
             getDescriptor: Effect.die("unused"),
           }),
           // Another process holds the port on the tailnet address.
-          layerConnect(Stream.fromQueue(tunnelWanted), (addresses) =>
+          layerConnect(wanted ?? Stream.fromQueue(tunnelWanted), (addresses) =>
             Queue.offer(listened, addresses).pipe(
               Effect.as(new Set(addresses.filter((address) => address === "192.168.1.10"))),
             ),
           ),
           Layer.succeed(HostProcess.Platform, platform),
-          Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
+          Layer.succeed(HostProcess.NetworkInterfaces, interfaces),
           FileSystem.layerNoop({
             exists: () => Effect.succeed(false),
             readFileString: (path) => Effect.succeed(files[path] ?? ""),
@@ -521,19 +525,53 @@ describe("DirectEndpoints over T3 Connect", () => {
     return { service, tunnelWanted, listened };
   });
 
+  // Skip the real 169.254.169.254 probe so cloud VMs match non-cloud hosts.
+  const skipCloudProbe = Effect.acquireRelease(
+    Effect.sync(() =>
+      vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
+        this: NodeNet.Socket,
+      ) {
+        return this.destroy();
+      }),
+    ),
+    (spy) => Effect.sync(() => spy.mockRestore()),
+  );
+
+  effectIt.effect(
+    "opens a late LAN address without client discovery and stops refreshing on unlink",
+    () =>
+      Effect.gen(function* () {
+        yield* skipCloudProbe;
+        const wanted = yield* SubscriptionRef.make(true);
+        let interfaces: ReturnType<typeof NodeOS.networkInterfaces> = {};
+        const read = vi.fn(() => interfaces);
+        const { listened } = yield* makeLinked(
+          "linux",
+          { "/proc/cpuinfo": "flags : fpu sse2\n" },
+          read,
+          SubscriptionRef.changes(wanted),
+        );
+        expect(yield* Queue.take(listened)).toEqual([]);
+        yield* TestClock.adjust("9 seconds");
+        expect(read).toHaveBeenCalledTimes(1);
+        expect(yield* Queue.size(listened)).toBe(0);
+
+        interfaces = { en0: INTERFACES.en0 };
+        yield* TestClock.adjust("1 second");
+        expect(read).toHaveBeenCalledTimes(2);
+        expect(yield* Queue.take(listened)).toEqual(["192.168.1.10"]);
+
+        yield* SubscriptionRef.set(wanted, false);
+        expect(yield* Queue.take(listened)).toEqual([]);
+        yield* TestClock.adjust("20 seconds");
+        expect(read).toHaveBeenCalledTimes(2);
+        expect(yield* Queue.size(listened)).toBe(0);
+      }),
+  );
+
   effectIt.effect("opens a loopback server to private networks only while T3 Connect is on", () =>
     Effect.gen(function* () {
-      // Skip the real 169.254.169.254 probe so cloud VMs match non-cloud hosts.
-      yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
-            this: NodeNet.Socket,
-          ) {
-            return this.destroy();
-          }),
-        ),
-        (spy) => Effect.sync(() => spy.mockRestore()),
-      );
+      yield* skipCloudProbe;
       const { service, tunnelWanted, listened } = yield* makeLinked("darwin");
       expect(yield* service.resolve()).toEqual([]);
       expect(yield* Queue.take(listened)).toEqual([]);
