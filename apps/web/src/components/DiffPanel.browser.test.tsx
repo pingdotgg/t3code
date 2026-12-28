@@ -95,6 +95,7 @@ vi.mock("~/state/filesystem", () => ({
   filesystemEnvironment: { taskFolder: () => state.taskFolder },
 }));
 vi.mock("~/hooks/useSettings", () => ({
+  getClientSettings: () => DEFAULT_CLIENT_SETTINGS,
   useClientSettings: (select: (settings: ClientSettings) => unknown) =>
     select({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: state.diffFilesCollapsed }),
   updateClientSettings: async () => {},
