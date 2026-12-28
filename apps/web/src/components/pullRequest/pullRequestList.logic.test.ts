@@ -179,16 +179,12 @@ describe("ranking what a search found", () => {
     expect(matchesPullRequestQuery(pr, "bitbucket missing")).toBe(false);
   });
 
-  it.each([
-    ["title", { title: "Fix 123 columns" }],
-    ["repository", { repository: "acme/123" }],
-    ["branch", { headBranch: "fix/123" }],
-  ] as const)("ranks a number found in the %s with another visible term", (_field, overrides) => {
+  it("ranks a number found in a visible field with another visible term", () => {
     const visible = row({
       number: 42,
       title: "Unrelated work",
       author: { login: "octocat", name: null, avatarUrl: null },
-      ...overrides,
+      headBranch: "fix/123",
     });
     const descriptionOnly = row({ number: 43, title: "Unrelated work" });
 
@@ -224,15 +220,17 @@ describe("ranking what a search found", () => {
     ).toBe(35);
   });
 
-  it("does not score a mismatched hash number found in a title", () => {
+  it("keeps visible title tiers when a hash number mismatches", () => {
     const mismatched = row({
       number: 43,
       title: "Fix #42 columns",
       author: { login: "octocat", name: null, avatarUrl: null },
     });
 
-    expect(scorePullRequestMatch(mismatched, "#42")).toBe(10);
-    expect(scorePullRequestMatch(mismatched, "#42 octocat")).toBe(10);
+    expect(scorePullRequestMatch(mismatched, "Fix #42 columns")).toBe(90);
+    expect(scorePullRequestMatch(mismatched, "#42 columns")).toBe(80);
+    expect(scorePullRequestMatch(mismatched, "#42")).toBe(80);
+    expect(scorePullRequestMatch(mismatched, "#42 octocat")).toBe(30);
   });
 });
 

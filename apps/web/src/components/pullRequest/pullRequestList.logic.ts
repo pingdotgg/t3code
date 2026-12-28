@@ -705,36 +705,40 @@ export function scorePullRequestMatch(entry: PullRequestListEntry, query: string
   if (needle.length === 0) return 0;
   const terms = needle.split(/\s+/u).filter((term) => term.length > 0);
   const number = needle.replace(/^#/u, "");
-  if (terms.some((term) => /^#\d+$/u.test(term) && term.slice(1) !== String(entry.number))) {
-    return 10;
-  }
+  const hasMismatchedNumber = terms.some(
+    (term) => /^#\d+$/u.test(term) && term.slice(1) !== String(entry.number),
+  );
   if (/^#?\d+$/u.test(needle) && String(entry.number) === number) return 100;
 
   const title = foldPullRequestCompletionSearch(entry.title);
   if (title === needle) return 90;
   if (title.includes(needle)) return 80;
-  if (terms.length > 1 && terms.every((term) => title.includes(term))) return 70;
 
-  const branch = foldPullRequestCompletionSearch(entry.headBranch);
-  if (branch.includes(needle)) return 60;
-  const author = foldPullRequestCompletionSearch(entry.author?.login ?? "");
-  if (author.includes(needle)) return 50;
-  const repository = foldPullRequestCompletionSearch(entry.repository);
-  if (repository.includes(needle)) return 40;
+  if (!hasMismatchedNumber) {
+    if (terms.length > 1 && terms.every((term) => title.includes(term))) return 70;
 
-  const visibleFields = [title, repository, branch, author];
-  const matchesVisibleTerm = (term: string) => visibleFields.some((field) => field.includes(term));
-  const matchesNumberTerm = (term: string) =>
-    /^#?\d+$/u.test(term) &&
-    (term.replace(/^#/u, "") === String(entry.number) ||
-      (!term.startsWith("#") && matchesVisibleTerm(term)));
-  if (
-    terms.length > 1 &&
-    terms.every((term) =>
-      /^#?\d+$/u.test(term) ? matchesNumberTerm(term) : matchesVisibleTerm(term),
-    )
-  ) {
-    return 35;
+    const branch = foldPullRequestCompletionSearch(entry.headBranch);
+    if (branch.includes(needle)) return 60;
+    const author = foldPullRequestCompletionSearch(entry.author?.login ?? "");
+    if (author.includes(needle)) return 50;
+    const repository = foldPullRequestCompletionSearch(entry.repository);
+    if (repository.includes(needle)) return 40;
+
+    const visibleFields = [title, repository, branch, author];
+    const matchesVisibleTerm = (term: string) =>
+      visibleFields.some((field) => field.includes(term));
+    const matchesNumberTerm = (term: string) =>
+      /^#?\d+$/u.test(term) &&
+      (term.replace(/^#/u, "") === String(entry.number) ||
+        (!term.startsWith("#") && matchesVisibleTerm(term)));
+    if (
+      terms.length > 1 &&
+      terms.every((term) =>
+        /^#?\d+$/u.test(term) ? matchesNumberTerm(term) : matchesVisibleTerm(term),
+      )
+    ) {
+      return 35;
+    }
   }
   if (terms.some((term) => title.includes(term))) return 30;
   return 10;
