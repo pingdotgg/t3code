@@ -362,6 +362,43 @@ it.effect("starts a timed run only after its gate script exits 0", () =>
   }),
 );
 
+it.effect("a one-time task skipped by its gate script says why it no longer runs", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
+    const gatedLayer = makeScheduledTaskServiceLayer({
+      decorateLaunch: (real) => ({
+        ...real,
+        isNonGitProject: () => Effect.succeed(false),
+      }),
+      processRunner: {
+        run: () => Effect.succeed(processRunOutput(1)),
+      },
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          gateScript: "test -f ready",
+          workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo" },
+          schedule: { type: "once", runAt: "2026-11-01T08:01:00.000Z" },
+        }),
+      );
+      yield* TestClock.adjust("66 seconds");
+      yield* service.subscribeList().pipe(
+        Stream.filter(({ tasks }) => tasks[0]?.nextRunAt !== task.nextRunAt),
+        Stream.runHead,
+      );
+      const skipped = (yield* service.list()).tasks[0];
+      expect(skipped?.nextRunAt).toBeNull();
+      expect(skipped?.lastRunStatus).toBe("failed");
+      expect(skipped?.lastRunError).toBe(
+        "The gate script did not pass; the one-time run was skipped.",
+      );
+    }).pipe(Effect.provide(gatedLayer));
+  }),
+);
+
 it.effect.each([
   { worktreePath: "/worktree", expected: "/worktree" },
   { worktreePath: null, expected: "/project" },
