@@ -2084,7 +2084,7 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("branch refresh leaves hidden work in a nested submodule in place", () =>
+  it.effect("branch refresh leaves hidden submodule work and a paused merge in place", () =>
     Effect.gen(function* () {
       const driver = yield* GitVcsDriver.GitVcsDriver;
       const fs = yield* FileSystem.FileSystem;
@@ -2117,6 +2117,13 @@ describe("pullCurrentBranch", () => {
 
       assert.isFalse((yield* driver.refreshCheckedOutBranch({ cwd, targetCommit })).moved);
       yield* fs.remove(NodePath.join(nested, "draft.txt"));
+
+      // Keeping our side of a merge leaves status clean while the merge is still unfinished.
+      const merged = yield* git(cwd, ["commit-tree", "HEAD^{tree}", "-p", "HEAD~1", "-m", "Other"]);
+      yield* git(cwd, ["merge", "--no-commit", "-s", "ours", merged]);
+      assert.isFalse((yield* driver.refreshCheckedOutBranch({ cwd, targetCommit })).moved);
+      assert.equal(yield* git(cwd, ["rev-parse", "MERGE_HEAD"]), merged);
+      yield* git(cwd, ["merge", "--abort"]);
       assert.isTrue((yield* driver.refreshCheckedOutBranch({ cwd, targetCommit })).moved);
     }).pipe(withGitFileProtocol, Effect.provide(layerTest)),
   );
