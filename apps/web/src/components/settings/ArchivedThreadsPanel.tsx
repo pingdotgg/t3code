@@ -1,5 +1,6 @@
 import { foldSearchText } from "@t3tools/shared/path";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 
@@ -24,6 +25,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { readLocalApi } from "../../localApi";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -104,6 +106,10 @@ export function ArchivedThreadsPanel() {
   const gt = useGT();
   const m = useMessages();
   const { scope, groups: projectGroups, environments } = useSettingsScope();
+  const operableEnvironments = useEnvironmentsWithScope(
+    environments,
+    AuthOrchestrationOperateScope,
+  );
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
   const pendingActionsRef = useRef(new Set<string>());
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -332,18 +338,23 @@ export function ArchivedThreadsPanel() {
 
   const renderRow = (thread: ArchivedThread) => {
     const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    const canOperate = operableEnvironments.has(thread.environmentId);
     return (
       <SettingsRow
         key={`${thread.environmentId}:${thread.id}`}
         className="rounded-none"
-        onContextMenu={(event) => {
-          event.preventDefault();
-          void handleContextMenu(
-            thread,
-            { x: event.clientX, y: event.clientY },
-            contextMenuSourceOf(event),
-          );
-        }}
+        onContextMenu={
+          canOperate
+            ? (event) => {
+                event.preventDefault();
+                void handleContextMenu(
+                  thread,
+                  { x: event.clientX, y: event.clientY },
+                  contextMenuSourceOf(event),
+                );
+              }
+            : undefined
+        }
         title={<span dir={textDirection(thread.title)}>{thread.title}</span>}
         description={
           <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
@@ -361,26 +372,28 @@ export function ArchivedThreadsPanel() {
           </span>
         }
         control={
-          <div className="flex shrink-0 items-center gap-2">
-            {ARCHIVE_ACTIONS.map(({ action, label, threadLabel, Icon }) => (
-              <SharedTooltipTrigger
-                key={action}
-                render={
-                  <Button
-                    type="button"
-                    variant={action === "delete" ? "destructive-outline" : "outline"}
-                    size="icon-sm"
-                    aria-label={m(threadLabel({ title: thread.title }))}
-                    disabled={pendingKeys.has(threadKey)}
-                    onClick={() => void handleThreadAction(action, thread)}
-                  />
-                }
-                label={m(label)}
-              >
-                <Icon className="size-3.5" />
-              </SharedTooltipTrigger>
-            ))}
-          </div>
+          canOperate ? (
+            <div className="flex shrink-0 items-center gap-2">
+              {ARCHIVE_ACTIONS.map(({ action, label, threadLabel, Icon }) => (
+                <SharedTooltipTrigger
+                  key={action}
+                  render={
+                    <Button
+                      type="button"
+                      variant={action === "delete" ? "destructive-outline" : "outline"}
+                      size="icon-sm"
+                      aria-label={m(threadLabel({ title: thread.title }))}
+                      disabled={pendingKeys.has(threadKey)}
+                      onClick={() => void handleThreadAction(action, thread)}
+                    />
+                  }
+                  label={m(label)}
+                >
+                  <Icon className="size-3.5" />
+                </SharedTooltipTrigger>
+              ))}
+            </div>
+          ) : null
         }
       />
     );
