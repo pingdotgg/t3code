@@ -11,6 +11,14 @@ top right part of the newest one.
 Don't reword a line once it is published: it would show up as new again. Add missing ones as text.
 Updates that only keep up with T3 Code don't need an entry.
 
+## December 29, 2026: Snoozed groups that move
+
+- Drag a group out of Snoozed to wake it, or to the top to pin it
+- Drop chats on a snoozed group to snooze them until it wakes
+- Snoozed, Settled and Working open and close as smoothly as groups
+- Dragging a group no longer shows the add-to-chat popup inside the sidebar
+- Indefinite snoozes have a clearer infinity icon
+
 ## December 28, 2026: Groups you can shape
 
 ![Two chats dragged into a blue group, two chats dropped into a message, the group icon and color picker, and Custom snooze](../../.github/readme/better-t3/groups-dark.webp)
