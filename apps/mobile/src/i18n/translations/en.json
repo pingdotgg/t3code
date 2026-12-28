@@ -740,6 +740,7 @@
   "92be104537cb5f65": "Starting the thread…",
   "7787148f1b8bc2dd": "Wait for the project clone to finish.",
   "ff8f9123d05a95f9": "Still reading the project's branches.",
+  "755aadb7853a48be": "Wait for the branch switch to finish.",
   "90f531e74be9f1ea": ["What should we build in ", ["project"], "?"],
   "3054a3b9fe618eeb": ["In group ", ["name"]],
   "4cea84cc88f5c326": [["term", "select", { "cr": ["From change request #", ["number"]], "mr": ["From MR #", ["number"]], "other": ["From PR #", ["number"]] }]],

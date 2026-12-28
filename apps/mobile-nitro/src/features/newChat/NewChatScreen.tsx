@@ -7,7 +7,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
+import {
+  branchPickPendingAtom,
+  createWorktreeWhileTyping,
+} from "@t3tools/client-runtime/state/vcs";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -183,6 +186,11 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   } = context;
   const { branchesResult, branchList, isGitRepo, currentBranch, workspaceMode, baseBranch } =
     context;
+  const switchingBranch = useAtomValue(
+    branchPickPendingAtom(
+      project && { environmentId: project.environmentId, cwd: project.workspaceRoot },
+    ),
+  );
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const clone = useAtomValue(projectCloneAtom(environmentId, project?.id ?? null));
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
@@ -347,6 +355,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     const ready = environmentId !== null && readEnvironmentReady(environmentId);
     if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
       return m(msg("Still reading the project's branches."));
+    if (switchingBranch && workspaceMode === "local")
+      return m(msg("Wait for the branch switch to finish."));
     setSubmitting(true);
     // An incoming share waits for this, so it never lands on the thread being sent.
     return sendNewChat(draft.threadId, async () => {

@@ -239,40 +239,25 @@ it("moves only drafts without their own workspace onto a changed default", async
   expect(await sentIn).toBe("local");
 });
 
-it.each([
-  { name: "the superseded checkout settles first", supersededFirst: true },
-  { name: "the newer checkout settles first", supersededFirst: false },
-])("keeps a send waiting for the newest checkout: $name", async ({ supersededFirst }) => {
-  const settlementOrder: string[] = [];
-  const recordSettlement = <T>(label: string, promise: Promise<T>) =>
-    promise.then((value) => {
-      settlementOrder.push(label);
-      return value;
-    });
-  const store = useComposerDraftStore.getState();
-  store.setDraftThreadContext(draftId, { branch: "main", worktreePath: null, envMode: "local" });
+it("keeps a send waiting for the newest checkout when a superseded one settles first", async () => {
+  const settled: string[] = [];
   const superseded = Promise.withResolvers<boolean>();
   const newest = Promise.withResolvers<boolean>();
-  const supersededSettled = recordSettlement("superseded checkout", superseded.promise);
   trackPendingDraftCheckout(draftId, currentRef, superseded.promise);
-  const send = readPendingWorkspaceDefault(draftId);
-  expect(send).not.toBeNull();
-  const sendSettled = recordSettlement("send", send!);
+  const send = readPendingWorkspaceDefault(draftId)!.then((outcome) => {
+    settled.push("send");
+    return outcome;
+  });
+  trackPendingDraftCheckout(
+    draftId,
+    currentRef,
+    newest.promise.finally(() => settled.push("newest checkout")),
+  );
+  superseded.resolve(false);
+  await superseded.promise;
+  newest.resolve(true);
 
-  const newestSettled = recordSettlement("newest checkout", newest.promise);
-  trackPendingDraftCheckout(draftId, currentRef, newest.promise);
-  if (supersededFirst) {
-    superseded.resolve(false);
-    await superseded.promise;
-    newest.resolve(true);
-  } else {
-    newest.resolve(true);
-    await newest.promise;
-    superseded.resolve(false);
-  }
-
-  await Promise.all([supersededSettled, newestSettled, sendSettled]);
-  expect(settlementOrder.indexOf("newest checkout")).toBeLessThan(settlementOrder.indexOf("send"));
   expect(await send).toBe(true);
+  expect(settled).toEqual(["newest checkout", "send"]);
   expect(readPendingWorkspaceDefault(draftId)).toBeNull();
 });

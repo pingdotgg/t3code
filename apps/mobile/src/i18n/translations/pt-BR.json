@@ -740,6 +740,7 @@
   "92be104537cb5f65": "Iniciando a thread…",
   "7787148f1b8bc2dd": "Aguarde a clonagem do projeto terminar.",
   "ff8f9123d05a95f9": "Ainda lendo os branches do projeto.",
+  "755aadb7853a48be": "Aguarde a troca de branch terminar.",
   "90f531e74be9f1ea": ["O que vamos construir em ", ["project"], "?"],
   "3054a3b9fe618eeb": ["No grupo ", ["name"]],
   "4cea84cc88f5c326": [["term", "select", { "cr": ["Da solicitação de alteração #", ["number"]], "mr": ["Do MR #", ["number"]], "other": ["Do PR #", ["number"]] }]],

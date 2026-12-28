@@ -1,4 +1,7 @@
-import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
+import {
+  branchPickPendingAtom,
+  createWorktreeWhileTyping,
+} from "@t3tools/client-runtime/state/vcs";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
@@ -669,6 +672,16 @@ export function NewTaskDraftScreen(props: {
     locked: isComposerInteractionLocked,
   });
 
+  const switchingBranch =
+    useAtomValue(
+      branchPickPendingAtom(
+        selectedProject && {
+          environmentId: selectedProject.environmentId,
+          cwd: selectedProject.workspaceRoot,
+        },
+      ),
+    ) && flow.workspaceMode === "local";
+
   async function handleStart(): Promise<import("@t3tools/contracts/baseSchemas").MessageId | null> {
     const selectedProject = flow.selectedProject;
     const draftKey = flow.draftKey;
@@ -676,6 +689,7 @@ export function NewTaskDraftScreen(props: {
       !selectedProject ||
       !draftKey ||
       cloneBlocksStart ||
+      switchingBranch ||
       !isIncomingShareReady ||
       isImportingShare ||
       isComposerInteractionLocked
@@ -813,10 +827,12 @@ export function NewTaskDraftScreen(props: {
         ? gt`Wait for the project clone to finish.`
         : flow.submitting
           ? gt`Starting the thread…`
-          : flow.workspaceMode === "worktree" &&
-              (!flow.isGitRepoKnown || (flow.isGitRepo && !flow.selectedBranchName))
-            ? gt`Choose a base branch before creating a worktree.`
-            : null
+          : switchingBranch
+            ? gt`Wait for the branch switch to finish.`
+            : flow.workspaceMode === "worktree" &&
+                (!flow.isGitRepoKnown || (flow.isGitRepo && !flow.selectedBranchName))
+              ? gt`Choose a base branch before creating a worktree.`
+              : null
       : gt`Wait for shared content to finish importing.`;
   const chooseProject = () => {
     if (isComposerInteractionLocked) {

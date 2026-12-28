@@ -8,6 +8,7 @@ import {
   worktreeRepositoryChoices,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { VcsListRefsResult } from "@t3tools/contracts/git";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useMemo } from "react";
@@ -84,6 +85,12 @@ function useWorktreeRepositoryChoices(project: EnvironmentProject | null): {
   };
 }
 
+/** The branch a pick checked out, until the project's refs reload and replace the list from before. */
+export const switchedBranchAtom = Atom.make<{
+  readonly branch: string;
+  readonly replaces: VcsListRefsResult | null;
+} | null>(null).pipe(Atom.keepAlive);
+
 /** Where a new-thread draft runs, resolved against what the environment reports. */
 export function useNewChatContext(draft: NewChatDraft) {
   const m = useMessages();
@@ -159,8 +166,11 @@ export function useNewChatContext(draft: NewChatDraft) {
   );
   const branchList = AsyncResult.getOrElse(branchesResult, () => null);
   const isGitRepo = !isScratchDraft && (branchList?.isRepo ?? false);
+  const switched = useAtomValue(switchedBranchAtom);
   const currentBranch =
-    branchList?.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null;
+    branchList !== null && switched?.replaces === branchList
+      ? switched.branch
+      : (branchList?.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null);
   // The default may only exist as origin/<default>, so remote refs count too.
   const defaultBranch = branchList?.refs.find((branch) => branch.isDefault)?.name ?? null;
   const repositories = useWorktreeRepositoryChoices(isScratchDraft ? null : project);
