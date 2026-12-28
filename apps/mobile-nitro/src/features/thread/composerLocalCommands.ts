@@ -75,10 +75,7 @@ export function useComposerLocalCommands(
     hasThread ? environmentThreadDetails.threadOutlineAtom(threadRef) : NO_SHELL,
     (thread) =>
       thread
-        ? orchestrationV2WorktreePending(
-            thread.projection.thread.worktreePath ?? null,
-            thread.projection.runs,
-          )
+        ? orchestrationV2WorktreePending(thread.projection.thread, thread.projection.runs)
         : false,
   );
   // Saving a queued message's edit keeps `/clear` and `/usage-limits` as its text.

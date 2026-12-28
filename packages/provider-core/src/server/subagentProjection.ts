@@ -69,6 +69,7 @@ export function makeSubagentChildThread(input: {
     handoff: _handoff,
     movedFrom: _movedFrom,
     group: _group,
+    worktreeSetup: _worktreeSetup,
     ...inherited
   } = input.parentThread;
   return {
