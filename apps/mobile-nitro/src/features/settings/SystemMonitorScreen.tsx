@@ -237,7 +237,7 @@ function HostResources({
       DEFAULT_SYSTEM_MONITOR_REFRESH_SECONDS,
   );
   const atom = storage
-    ? serverEnvironment.hostResources({ environmentId, input: {} })
+    ? serverEnvironment.hostResources({ environmentId, input: { includeStorage: true } })
     : detailed
       ? serverEnvironment.liveSystemMonitor({
           environmentId,

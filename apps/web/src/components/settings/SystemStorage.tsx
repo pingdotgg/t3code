@@ -1,6 +1,10 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
-import { percentOf, type HostStorageSummary } from "@t3tools/client-runtime/host-storage";
+import {
+  percentOf,
+  summarizeHostStorage,
+  type HostStorageSummary,
+} from "@t3tools/client-runtime/host-storage";
 import {
   createStorageManager,
   storageTotals,
@@ -21,14 +25,7 @@ import {
   FolderIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import {
-  useContext,
-  useEffect,
-  type ReactNode,
-  useSyncExternalStore,
-  useRef,
-  useState,
-} from "react";
+import { useContext, type ReactNode, useSyncExternalStore, useState } from "react";
 
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
 import { isElectron } from "../../env";
@@ -37,6 +34,7 @@ import { formatBytes } from "../../lib/formatBytes";
 import { readLocalApi } from "../../localApi";
 import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { vcsEnvironment } from "../../state/vcs";
 import { Button } from "../ui/button";
@@ -50,7 +48,7 @@ import { StorageItemActions } from "./StorageItemActions";
 
 export function SystemStorage({
   environmentId,
-  disks,
+  disks: initialDisks,
 }: {
   environmentId: EnvironmentId;
   disks: HostStorageSummary["disks"];
@@ -58,7 +56,40 @@ export function SystemStorage({
   const gt = useGT();
   const allowed = useAtomValue(serverEnvironment.analyzeStorage.permissionAtom(environmentId));
   const [selected, setSelected] = useState<string | null>(null);
+  const { environments } = useEnvironments();
+  const env = environments.find((entry) => entry.environmentId === environmentId);
+  const mac = env?.serverConfig?.environment.platform.os === "darwin";
+  const local =
+    mac &&
+    isElectron &&
+    isMacPlatform(navigator.platform) &&
+    (env.entry.target._tag === "PrimaryConnectionTarget" ||
+      isDesktopLocalConnectionTarget(env.entry.target));
+  const readStorage = useAtomQueryRunner(serverEnvironment.hostResources, { refresh: true });
+  const [checking, setChecking] = useState(false);
+  const [checked, setChecked] = useState<{
+    environmentId: EnvironmentId;
+    disks: HostStorageSummary["disks"];
+    denied: boolean;
+  } | null>(null);
+  const access = checked?.environmentId === environmentId ? checked : null;
+  const disks = access?.disks ?? initialDisks;
   const volume = disks.find((disk) => disk.mount === selected) ?? disks[0];
+  const checkAccess = async () => {
+    setChecking(true);
+    try {
+      const result = await readStorage({ environmentId, input: { includeStorage: true } });
+      if (result._tag === "Success") {
+        setChecked({
+          environmentId,
+          disks: summarizeHostStorage(result.value)?.disks ?? initialDisks,
+          denied: result.value.macFullDiskAccess === false,
+        });
+      }
+    } finally {
+      setChecking(false);
+    }
+  };
 
   const diskPicker = (
     <Select value={volume?.mount ?? null} onValueChange={setSelected}>
@@ -83,7 +114,50 @@ export function SystemStorage({
   );
   return (
     <>
-      <MacFullDiskAccessBanner environmentId={environmentId} />
+      {mac && allowed && (
+        <div className="flex flex-wrap items-center gap-2 px-3 pt-3 sm:px-4">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={checking}
+            onClick={() => void checkAccess()}
+          >
+            {checking ? <Spinner /> : <ShieldCheckIcon />}
+            {access ? gt`Recheck disk access` : gt`Check disk access`}
+          </Button>
+          {access?.denied && local && (
+            <>
+              <p className="min-w-48 flex-1 text-xs text-muted-foreground">
+                {gt`In System Settings → Privacy & Security → Full Disk Access, turn on AK Code. If it’s missing, click + and select AK Code in Applications. Reopen AK Code if prompted.`}
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  void readLocalApi()
+                    ?.shell.openSystemSettings("full-disk-access")
+                    .catch(() => {
+                      toastManager.add({
+                        type: "error",
+                        title: gt`Could not open System Settings`,
+                      });
+                    });
+                }}
+              >
+                {gt`Open System Settings`}
+              </Button>
+            </>
+          )}
+          {access?.denied && !local && (
+            <p className="text-xs text-muted-foreground">
+              {gt`On the host Mac, enable Full Disk Access for the app running the server in System Settings → Privacy & Security → Full Disk Access.`}
+            </p>
+          )}
+          {access && !access.denied && (
+            <p className="text-xs text-muted-foreground">{gt`Disk list refreshed.`}</p>
+          )}
+        </div>
+      )}
       {!volume ? (
         <p className="p-4 text-sm text-muted-foreground">{gt`No disks reported by this environment.`}</p>
       ) : !allowed ? (
@@ -262,113 +336,6 @@ function StoragePanel({
         </div>
       )}
     </>
-  );
-}
-
-function MacFullDiskAccessBanner({ environmentId }: { environmentId: EnvironmentId }) {
-  const gt = useGT();
-  const registry = useContext(RegistryContext);
-  const { environments } = useEnvironments();
-  const env = environments.find((entry) => entry.environmentId === environmentId);
-  const isLocalMacDesktop =
-    isElectron &&
-    isMacPlatform(navigator.platform) &&
-    typeof window !== "undefined" &&
-    window.desktopBridge !== undefined &&
-    env !== undefined &&
-    (env.entry.target._tag === "PrimaryConnectionTarget" ||
-      isDesktopLocalConnectionTarget(env.entry.target));
-  const [granted, setGranted] = useState<boolean | null>(null);
-  const [checking, setChecking] = useState(false);
-  const previousGranted = useRef<boolean | null>(null);
-
-  const applyProbeResult = (ok: boolean | null) => {
-    const wasDenied = previousGranted.current === false;
-    previousGranted.current = ok;
-    setGranted(ok);
-    if (wasDenied && ok === true) {
-      registry.refresh(serverEnvironment.hostResources({ environmentId, input: {} }));
-    }
-  };
-
-  const recheck = async () => {
-    const bridge = window.desktopBridge;
-    if (!bridge || !isLocalMacDesktop) return;
-    setChecking(true);
-    const ok = await bridge.checkSystemPermission("full-disk-access").catch(() => null);
-    applyProbeResult(ok);
-    setChecking(false);
-  };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Sync macOS TCC Full Disk Access status on mount and when returning from System Settings.
-  useEffect(() => {
-    if (!isLocalMacDesktop) return;
-    let active = true;
-    const probe = () => {
-      void window.desktopBridge
-        ?.checkSystemPermission("full-disk-access")
-        .then((ok) => {
-          if (active) {
-            const wasDenied = previousGranted.current === false;
-            previousGranted.current = ok;
-            setGranted(ok);
-            if (wasDenied && ok === true) {
-              registry.refresh(serverEnvironment.hostResources({ environmentId, input: {} }));
-            }
-          }
-        })
-        .catch(() => {
-          if (active) {
-            previousGranted.current = null;
-            setGranted(null);
-          }
-        });
-    };
-    probe();
-    window.addEventListener("focus", probe);
-    return () => {
-      active = false;
-      window.removeEventListener("focus", probe);
-    };
-  }, [environmentId, isLocalMacDesktop, registry]);
-
-  if (!isLocalMacDesktop || granted !== false) return null;
-
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 bg-muted/20 px-3 py-3 sm:px-4">
-      <div className="flex min-w-0 flex-1 items-start gap-2.5">
-        <ShieldCheckIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 space-y-0.5">
-          <p className="text-sm font-medium text-foreground">
-            {gt`Grant Full Disk Access for Storage Management`}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {gt`Allow Full Disk Access once in macOS Privacy & Security so AK Code can measure external drives, app caches, and backups without repeated folder prompts.`}
-          </p>
-        </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          onClick={() => {
-            void readLocalApi()
-              ?.shell.openSystemSettings("full-disk-access")
-              .catch(() => {
-                toastManager.add({
-                  type: "error",
-                  title: gt`Could not open System Settings`,
-                  description: gt`Open Privacy & Security → Full Disk Access manually.`,
-                });
-              });
-          }}
-        >
-          {gt`Grant Full Disk Access`}
-        </Button>
-        <Button size="sm" variant="outline" disabled={checking} onClick={() => void recheck()}>
-          {checking ? <Spinner /> : gt`Recheck`}
-        </Button>
-      </div>
-    </div>
   );
 }
 

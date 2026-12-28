@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 
 import type { DesktopCliCommandState } from "@t3tools/contracts/ipc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isMacTccProtectedPath } from "@t3tools/shared/macFullDiskAccess";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -732,6 +733,14 @@ export const make = Effect.gen(function* () {
       if (!freshInstall) {
         return yield* logInfo("left the t3 command to Settings on an existing install");
       }
+      // Checking for a conflicting command would stat every PATH entry, including removable drives.
+      if (
+        environment.platform === "darwin" &&
+        pathEntries(env.PATH, ":").some((entry) =>
+          isMacTccProtectedPath(entry, environment.homeDirectory),
+        )
+      )
+        return;
       // Another T3 home's app owns the existing link; only Install in Settings may take it over.
       const existing = Option.getOrUndefined(yield* installedAt);
       if (existing !== undefined) {

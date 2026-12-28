@@ -188,6 +188,15 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       yield* later.installOnFirstLaunch;
       expect(yield* fs.exists(path.join(laterHome, ".local", "bin", "t3"))).toBe(false);
 
+      const macHome = yield* fs.makeTempDirectoryScoped();
+      const mac = yield* commandIn({
+        home: macHome,
+        platform: "darwin",
+        env: { PATH: path.join(macHome, "Documents", "bin") },
+      });
+      yield* mac.installOnFirstLaunch;
+      expect(yield* fs.exists(path.join(macHome, ".local", "bin", "t3"))).toBe(false);
+
       // An app that ran before left its settings or launcher. Its user may have removed t3 or
       // chosen another, so first launch leaves it to Settings, where Install still works.
       for (const left of ["userdata/desktop-settings.json", "bin/t3"]) {

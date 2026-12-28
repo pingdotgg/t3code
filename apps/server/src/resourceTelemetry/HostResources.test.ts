@@ -26,6 +26,7 @@ interface DiskFixture {
 }
 
 interface HostProbeOptions {
+  readonly fullDiskAccess?: () => Promise<boolean>;
   readonly hardware?: Pick<typeof HostResources.HostSystemProbes.Service, "cpu" | "gpu" | "time">;
   readonly busy?: number;
   readonly disk?: DiskFixture;
@@ -63,6 +64,7 @@ function makeHostProbes(options: HostProbeOptions = {}) {
   let statfsCalls = 0;
 
   const layer = Layer.succeed(HostResources.HostSystemProbes, {
+    ...(options.fullDiskAccess && { fullDiskAccess: options.fullDiskAccess }),
     cpu: options.hardware?.cpu ?? (() => Promise.resolve({ manufacturer: "", brand: "" })),
     gpu: options.hardware?.gpu ?? (() => Promise.resolve([])),
     time: options.hardware?.time ?? (() => Promise.resolve(null)),
@@ -1318,25 +1320,63 @@ const answersOnce = (level: number) => {
   });
 };
 
-const layerDarwin = (monitor: Partial<NativeTelemetryClient.NativeTelemetryClient["Service"]>) =>
+const layerDarwin = (
+  monitor: Partial<NativeTelemetryClient.NativeTelemetryClient["Service"]>,
+  probes?: ReturnType<typeof makeHostProbes>,
+) =>
   HostResources.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         NativeTelemetryClient.layerTest(monitor),
         Layer.succeed(HostProcess.Platform, "darwin"),
-        makeHostProbes().layer,
+        (probes ?? makeHostProbes()).layer,
         FileSystem.layerNoop({}),
         layerConfig,
         // Under pressure a new process may never start, so sampling must not spawn one.
-        Layer.succeed(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() => Effect.die("sampling spawned a process")),
-        ),
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, {
+          ...ChildProcessSpawner.make(() => Effect.die("sampling spawned a process")),
+          string: (command) => {
+            if (probes && command._tag === "StandardCommand") {
+              if (command.command === "/usr/bin/vm_stat") return Effect.succeed("");
+              if (command.command === "/sbin/mount")
+                return Effect.succeed(
+                  "/dev/disk3s1 on / (apfs, local, journaled)\n/dev/disk5s1 on /Volumes/SSD (apfs, local, journaled)",
+                );
+            }
+            return Effect.die("sampling spawned a process");
+          },
+        }),
       ),
     ),
   );
 
 describe("HostResources pressure on macOS", () => {
+  it.effect("checks Full Disk Access only for explicit storage reads", () => {
+    let checks = 0;
+    const probes = makeHostProbes({
+      fullDiskAccess: () => {
+        checks++;
+        return Promise.resolve(checks > 1);
+      },
+    });
+    return Effect.gen(function* () {
+      const host = yield* HostResources.HostResources;
+      const snapshot = yield* read;
+      expect(snapshot.disks?.map((disk) => disk.mount)).toEqual(["/"]);
+      yield* host.readWithGpu;
+      yield* host.readPressure;
+      expect(checks).toBe(0);
+      expect((yield* host.readStorage).macFullDiskAccess).toBe(false);
+      expect(checks).toBe(1);
+      yield* TestClock.adjust("2 seconds");
+      const storage = yield* host.readStorage;
+      expect(storage.macFullDiskAccess).toBe(true);
+      expect(storage.disks?.map((disk) => disk.mount)).toContain("/Volumes/SSD");
+      expect(yield* host.read).toEqual(snapshot);
+      expect(checks).toBe(2);
+    }).pipe(Effect.provide(layerDarwin({}, probes)));
+  });
+
   it.effect("keeps critical pressure visible but only warns above 8 GiB across the app", () => {
     let bytes = 2 * GiB;
     return Effect.gen(function* () {

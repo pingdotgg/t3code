@@ -19,7 +19,7 @@ import {
 } from "@t3tools/contracts/resourceTelemetry";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { hasMacFullDiskAccess } from "@t3tools/shared/macFullDiskAccess";
+import { hasMacFullDiskAccess, isMacTccProtectedPath } from "@t3tools/shared/macFullDiskAccess";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
@@ -47,6 +47,8 @@ export class HostResources extends Context.Service<
   HostResources,
   {
     readonly read: Effect.Effect<HostResourcesSnapshot>;
+    /** Only for explicit storage operations. May access protected macOS volumes. */
+    readonly readStorage: Effect.Effect<HostResourcesSnapshot>;
     readonly readWithGpu: Effect.Effect<HostResourcesSnapshot>;
     /** Lightweight instantaneous snapshot (1s cache) for Thread Details machine load. */
     readonly readLiveWithGpu: Effect.Effect<HostResourcesSnapshot>;
@@ -1141,7 +1143,9 @@ const make = Effect.fn("makeHostResources")(function* () {
     );
   };
 
-  const t3DiskDirs = [...new Set([config.baseDir, config.worktreesDir])];
+  const t3DiskDirs = [...new Set([config.baseDir, config.worktreesDir])].filter(
+    (dir) => platform !== "darwin" || !isMacTccProtectedPath(dir, homeDir),
+  );
 
   // The volume under the most pressure decides, so a severe small volume is not hidden by a larger one.
   const diskSpace = Effect.gen(function* () {
@@ -1247,16 +1251,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     return yield* Fiber.join(lookup);
   });
 
-  const macFullDiskAccess = yield* Effect.cachedWithTTL(
-    platform !== "darwin" || probes.fullDiskAccess === undefined
-      ? Effect.succeed(true)
-      : Effect.promise(() => probes.fullDiskAccess!(homeDir, platform)).pipe(
-          Effect.orElseSucceed(() => false),
-        ),
-    "5 seconds",
-  );
-
-  const sampleDisks = Effect.gen(function* () {
+  const sampleDisks = Effect.fnUntraced(function* (fullDiskAccess: boolean) {
     const previous = (yield* Ref.get(levels)).disk;
     const primaryStats = yield* Effect.forEach(t3DiskDirs, (dir) => readDiskSpace(dir), {
       concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
@@ -1267,10 +1262,10 @@ const make = Effect.fn("makeHostResources")(function* () {
     // Reserve primary slots strictly for `t3DiskDirs`; run all optional discovery and mount probes
     // (T3-first) under one shared deadline so slow drives never starve pressure checks or the 5 s RPC.
     yield* Effect.gen(function* () {
-      const fdaGranted = yield* macFullDiskAccess;
-      const discovered = (yield* discoverMounts).filter(
-        (entry) => platform !== "darwin" || fdaGranted || entry.isT3Storage || entry.mount === "/",
-      );
+      const discovered: ReadonlyArray<DiscoveredMount> =
+        platform === "darwin" && !fullDiskAccess
+          ? [{ mount: "/", isT3Storage: t3DiskDirs.length > 0 }]
+          : yield* discoverMounts;
       mounts = [
         ...discovered.filter((entry) => entry.isT3Storage),
         ...discovered.filter((entry) => !entry.isT3Storage),
@@ -1581,7 +1576,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     } satisfies HostPressure;
   });
 
-  const sample = Effect.fn("HostResources.sample")(function* () {
+  const sample = Effect.fn("HostResources.sample")(function* (macFullDiskAccess?: boolean) {
     const cgroup = yield* serverCgroup;
     const lastCpu = yield* Ref.get(lastSnapshotCpu);
     let cpu = yield* readServerCpu(cgroup);
@@ -1656,7 +1651,7 @@ const make = Effect.fn("makeHostResources")(function* () {
         memoryMax - (memoryCurrent - reclaimable),
       );
     }
-    const { disk, disks } = yield* sampleDisks;
+    const { disk, disks } = yield* sampleDisks(macFullDiskAccess === true);
     yield* Ref.set(lastSnapshotCpu, cpu);
     return {
       sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
@@ -1667,6 +1662,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       diskFreeBytes: disk?.free ?? null,
       diskTotalBytes: disk?.total ?? null,
       ...(disks.length > 0 ? { disks } : {}),
+      ...(macFullDiskAccess === undefined ? {} : { macFullDiskAccess }),
     };
   });
 
@@ -1686,6 +1682,20 @@ const make = Effect.fn("makeHostResources")(function* () {
     Effect.map((latest) => (latest._tag === "Some" ? latest.value : CALM_HOST_PRESSURE)),
   );
   const read = Cache.get(cache, "host");
+  // Keep protected volumes out of the cache shared by live telemetry and load balancing.
+  const checkAccess = probes.fullDiskAccess;
+  const readStorage =
+    platform === "darwin"
+      ? yield* Effect.gen(function* () {
+          const granted = checkAccess
+            ? yield* Effect.promise(() => checkAccess(homeDir, platform).catch(() => false)).pipe(
+                Effect.timeout("1 second"),
+                Effect.orElseSucceed(() => false),
+              )
+            : false;
+          return granted ? yield* sample(true) : { ...(yield* read), macFullDiskAccess: false };
+        }).pipe(Effect.cachedWithTTL("1 second"))
+      : read;
   const cpuModel = yield* boundedHardwareProbe(probes.cpu).pipe(
     Effect.map((cpu) => cpu && hardwareName(cpu.manufacturer, cpu.brand)),
     Effect.cachedWithTTL((exit) =>
@@ -1820,6 +1830,7 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   return HostResources.of({
     read,
+    readStorage,
     readWithGpu,
     readLiveWithGpu,
     readDetailed,

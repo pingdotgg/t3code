@@ -1585,6 +1585,7 @@ const WsServerDismissProgressTaskRpc = Rpc.make(WS_METHODS.serverDismissProgress
 const WsServerGetHostResourcesRpc = Rpc.make(WS_METHODS.serverGetHostResources, {
   payload: Schema.Struct({
     includeGpu: Schema.optionalKey(Schema.Boolean),
+    includeStorage: Schema.optionalKey(Schema.Boolean),
     detailed: Schema.optionalKey(Schema.Boolean),
     live: Schema.optionalKey(Schema.Boolean),
   }),

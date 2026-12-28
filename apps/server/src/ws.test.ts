@@ -431,6 +431,15 @@ const makeServerConfigRpcLayer = (id: string, scopes: ReadonlyArray<AuthEnvironm
   });
 
 const makeLayerConfigSources = () => {
+  const sample = Effect.succeed({
+    sampledAt: 0,
+    cpuUtilization: null,
+    cpuCount: 1,
+    availableMemoryBytes: 0,
+    totalMemoryBytes: 0,
+    diskFreeBytes: null,
+    diskTotalBytes: null,
+  });
   const base = ServerEnvironment.layerIdentity.pipe(
     Layer.provideMerge(makeMcpTestBaseLayer({ prefix: "t3-ws-config-" })),
   );
@@ -449,33 +458,10 @@ const makeLayerConfigSources = () => {
       HostResources.HostResources,
       HostResources.HostResources.of({
         readWithGpu: Effect.die("Unexpected GPU probe"),
-        readLiveWithGpu: Effect.succeed({
-          sampledAt: 0,
-          cpuUtilization: null,
-          cpuCount: 1,
-          availableMemoryBytes: 0,
-          totalMemoryBytes: 0,
-          diskFreeBytes: null,
-          diskTotalBytes: null,
-        }),
-        readDetailed: Effect.succeed({
-          sampledAt: 0,
-          cpuUtilization: null,
-          cpuCount: 1,
-          availableMemoryBytes: 0,
-          totalMemoryBytes: 0,
-          diskFreeBytes: null,
-          diskTotalBytes: null,
-        }),
-        read: Effect.succeed({
-          sampledAt: 0,
-          cpuUtilization: null,
-          cpuCount: 1,
-          availableMemoryBytes: 0,
-          totalMemoryBytes: 0,
-          diskFreeBytes: null,
-          diskTotalBytes: null,
-        }),
+        readStorage: sample,
+        readLiveWithGpu: sample,
+        readDetailed: sample,
+        read: sample,
         pressure: Stream.never,
         readPressure: Effect.succeed(CALM_HOST_PRESSURE),
       }),

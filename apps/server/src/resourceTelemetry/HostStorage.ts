@@ -13,7 +13,7 @@ import {
   type HostStorageManageInput,
 } from "@t3tools/contracts/resourceTelemetry";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { hasMacFullDiskAccess, isMacTccProtectedPath } from "@t3tools/shared/macFullDiskAccess";
+import { isMacTccProtectedPath } from "@t3tools/shared/macFullDiskAccess";
 import { isNetworkPath } from "@t3tools/shared/path";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Context from "effect/Context";
@@ -113,7 +113,9 @@ const make = Effect.gen(function* () {
       ),
     );
   const storage = Effect.fnUntraced(function* (selected?: string) {
-    const allDisks = (yield* host.read).disks ?? [];
+    const snapshot = yield* host.readStorage;
+    const allDisks = snapshot.disks ?? [];
+    const fullDiskAccess = platform !== "darwin" || snapshot.macFullDiskAccess === true;
     const disks = allDisks.filter(
       (disk) => !isNetworkPath(disk.mount) && (selected === undefined || selected === disk.mount),
     );
@@ -129,9 +131,6 @@ const make = Effect.gen(function* () {
       { concurrency: 3 },
     ).pipe(Effect.mapError(failed("Could not verify the protected folders on this disk.")));
     const realHome = yield* fs.realPath(home).pipe(Effect.orElseSucceed(() => home));
-    const fullDiskAccess = yield* Effect.promise(() =>
-      hasMacFullDiskAccess(realHome, platform),
-    ).pipe(Effect.orElseSucceed(() => platform !== "darwin"));
     const real = (target: string) =>
       isNetworkPath(target) || (!fullDiskAccess && isMacTccProtectedPath(target, realHome))
         ? Effect.succeed(target)

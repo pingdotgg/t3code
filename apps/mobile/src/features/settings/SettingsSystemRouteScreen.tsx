@@ -261,7 +261,7 @@ function HostResources({
     !canRead
       ? null
       : storage
-        ? serverEnvironment.hostResources({ environmentId, input: {} })
+        ? serverEnvironment.hostResources({ environmentId, input: { includeStorage: true } })
         : focused && foreground && !paused
           ? detailed
             ? serverEnvironment.liveSystemMonitor({

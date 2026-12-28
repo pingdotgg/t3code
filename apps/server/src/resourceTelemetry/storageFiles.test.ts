@@ -71,7 +71,7 @@ describe("host storage", () => {
               Layer.provide(Layer.merge(Sqlite.layerMemory, NodeCrypto.layer)),
             ),
             Layer.succeed(HostResources.HostResources, {
-              read: Effect.succeed({
+              readStorage: Effect.succeed({
                 sampledAt: 0,
                 cpuUtilization: null,
                 cpuCount: 1,
@@ -81,7 +81,7 @@ describe("host storage", () => {
               }),
             } as Pick<
               HostResources.HostResources["Service"],
-              "read"
+              "readStorage"
             > as HostResources.HostResources["Service"]),
           ),
         ),

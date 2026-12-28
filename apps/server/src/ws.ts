@@ -4574,7 +4574,9 @@ const layerWsRpc = (
                 ? hostResources.readLiveWithGpu
                 : input.includeGpu
                   ? hostResources.readWithGpu
-                  : hostResources.read,
+                  : input.includeStorage
+                    ? hostResources.readStorage
+                    : hostResources.read,
           [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
             processResourceMonitor.readHistory(input),
           [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),

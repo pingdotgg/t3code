@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Zero-prompt macOS Full Disk Access probe using O_RDONLY open().
+// oxlint-disable effecttsgo/node-builtin-import -- Storage tools check macOS access by opening a TCC database read-only.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -24,16 +24,10 @@ function macFullDiskAccessProbePaths(homeDir: string): readonly string[] {
   return [
     "/Library/Application Support/com.apple.TCC/TCC.db",
     NodePath.posix.join(homeDir, "Library", "Application Support", "com.apple.TCC", "TCC.db"),
-    NodePath.posix.join(homeDir, "Library", "Safari", "Bookmarks.plist"),
-    NodePath.posix.join(homeDir, "Library", "Safari", "CloudTabs.db"),
   ];
 }
 
-/**
- * Checks macOS Full Disk Access without triggering any OS TCC permission dialog.
- * Opening an FDA-only system database (`TCC.db` or Safari metadata) returns `EPERM`
- * silently when Full Disk Access is absent and succeeds when granted.
- */
+// Only run for an explicit storage request. Even opening a protected file can trigger TCC.
 export async function hasMacFullDiskAccess(
   homeDir: string,
   platform: NodeJS.Platform,
@@ -45,7 +39,7 @@ export async function hasMacFullDiskAccess(
       await handle.close().catch(() => {});
       return true;
     } catch {
-      // EPERM/EACCES/ENOENT: try next FDA-gated probe path without prompting the user.
+      // The system or user database may be absent or inaccessible.
     }
   }
   return false;

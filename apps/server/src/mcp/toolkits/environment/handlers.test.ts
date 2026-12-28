@@ -225,6 +225,7 @@ it.effect("environment load skips hardware probes until requested", () =>
             probes++;
             return { ...snapshot, ...hardware };
           }),
+          readStorage: Effect.die("Unexpected storage probe"),
           readLiveWithGpu: Effect.succeed({ ...snapshot, ...hardware }),
           readDetailed: Effect.succeed({ ...snapshot, ...hardware }),
           readPressure: Effect.succeed(CALM_HOST_PRESSURE),

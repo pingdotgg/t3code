@@ -330,6 +330,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
       HostResources.HostResources,
       HostResources.HostResources.of({
         readWithGpu: Effect.die("Unexpected GPU probe"),
+        readStorage: Effect.die("Unexpected storage probe"),
         readLiveWithGpu: Effect.die("Unexpected live GPU probe"),
         readDetailed: Effect.die("Unexpected detailed probe"),
         read: Effect.succeed({

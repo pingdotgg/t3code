@@ -260,7 +260,7 @@ export function createWorktreeScan(
     const options = begin();
     const resources = await executeAtomQuery(
       registry,
-      server.hostResources({ environmentId, input: {} }),
+      server.hostResources({ environmentId, input: { includeStorage: true } }),
       options,
     );
     if (options.signal.aborted) return;

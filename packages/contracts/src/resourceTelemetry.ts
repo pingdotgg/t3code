@@ -360,6 +360,7 @@ export const HostResourcesSnapshot = Schema.Struct({
   diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   /** Mounted local storage volumes on the host; absent from older servers or when unreadable. */
   disks: Schema.optionalKey(Schema.Array(HostDiskSnapshot)),
+  macFullDiskAccess: Schema.optionalKey(Schema.Boolean),
   diskIo: Schema.optionalKey(Schema.NullOr(HostDiskIoSnapshot)),
   network: Schema.optionalKey(Schema.Array(HostNetworkSnapshot)),
   processCount: Schema.optionalKey(NonNegativeInt),
