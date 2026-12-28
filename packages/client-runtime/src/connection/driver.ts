@@ -34,6 +34,7 @@ import {
 import { issueRemoteWebSocketTicket } from "../authorization/remote.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
+import * as ConnectionWakeups from "./wakeups.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 
 export type ConnectionDriverProgress =
@@ -376,6 +377,19 @@ export const make = Effect.gen(function* () {
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const routeOrder = yield* ConnectionRouteOrder;
   const httpClient = yield* HttpClient.HttpClient;
+  const { appState } = yield* ConnectionWakeups.ConnectionWakeups;
+
+  const appClosed =
+    appState === undefined
+      ? Effect.never
+      : Effect.callback<void>((resume) => {
+          const check = (current: string | null | undefined) => {
+            if (current === "background") resume(Effect.void);
+          };
+          const stop = appState.onChange(check);
+          check(appState.current());
+          return Effect.sync(stop);
+        });
 
   // The descriptor is public, so this sends no credential to whatever
   // answers at a saved LAN address on a different network.
@@ -515,7 +529,8 @@ export const make = Effect.gen(function* () {
           // Counts as failed until it is ready, so an interruption at any point is remembered.
           if (address !== null) ticketAddresses.set(address, yield* Clock.monotonicTimeNanos);
           const session = yield* sessions.connect(first).pipe(Scope.provide(headerScope));
-          // Not "synchronizing" yet: that gives the attempt more time than a ticket would have had.
+          // "synchronizing" gives the attempt more time, once per route. It is reported when the
+          // ticket is there, as without headers, and not again for the socket that uses it.
           yield* reportProgress({ stage: "opening", prepared: first, session });
           const inTime = Effect.timeoutOption(HEADER_SOCKET_PATIENCE);
           const failedOrSlow = session.socketOpened.pipe(
@@ -525,19 +540,27 @@ export const make = Effect.gen(function* () {
             ),
             Effect.catch(() => Effect.succeedNone),
             Effect.flatMap((ready) => (Option.isNone(ready) ? Effect.void : Effect.never)),
+            // A closed Android app has no timers, so there the socket with the ticket does not wait.
+            Effect.raceFirst(appClosed),
           );
+          const synchronizing = reportProgress({
+            stage: "synchronizing",
+            prepared: first,
+            session,
+          });
           const withTicketSocket = Effect.gen(function* () {
-            const [ticket] = yield* Effect.all([Effect.exit(ticketed), failedOrSlow], {
-              concurrency: "unbounded",
-            });
-            const prepared = yield* ticket;
+            const [prepared] = yield* Effect.all(
+              [Effect.tap(ticketed, synchronizing), failedOrSlow],
+              { concurrency: "unbounded" },
+            );
             // A token that had to be replaced was the reason, not the headers.
             if (address !== null && dpopToken(prepared) !== dpopToken(first)) {
               ticketAddresses.delete(address);
             }
-            const opened = yield* open(prepared);
-            yield* opened.session.socketOpened;
-            return opened;
+            const ticketSession = yield* sessions.connect(prepared);
+            yield* reportProgress({ stage: "opening", prepared, session: ticketSession });
+            yield* ticketSession.socketOpened;
+            return { prepared, session: ticketSession };
           });
           const { opened, loser } = yield* Effect.raceFirst(
             session.ready.pipe(
