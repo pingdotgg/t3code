@@ -135,12 +135,17 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
       Story.when(Thread.send(t1, "turn 2")),
       Story.turnStarts(t1, "turn 2"),
       ...tasks("tasks-2-first"),
+      Story.emit(Provider.plan(t1, { id: "session-plan", kind: "todo_list", steps: [] })),
       ...tasks("tasks-2-last", "tasks-2-first", "completed"),
       Story.emit(Provider.turnCompleted(t1)),
 
       ...["3", "4", "5"].flatMap((turn, index) => [
         Story.when(Thread.send(t1, `turn ${turn}`)),
         Story.turnStarts(t1, `turn ${turn}`),
+        // Its steps are now this turn's, so no rewind may bring them back.
+        ...(index === 0
+          ? [Story.emit(Provider.editAndRemoveTaskList(t1, "session-plan", "turn 3 only"))]
+          : []),
         ...tasks(`tasks-${turn}`, index === 0 ? "tasks-2-last" : `tasks-${index + 2}`),
         Story.emit(Provider.turnCompleted(t1)),
       ]),

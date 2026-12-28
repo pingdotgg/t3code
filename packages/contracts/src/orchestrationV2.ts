@@ -1900,6 +1900,11 @@ export const OrchestrationV2PlanArtifact = Schema.Union([
     explanation: Schema.optional(Schema.String),
     /** The run that sent the latest update; a later turn can update a list another run wrote. */
     reportedByRunId: Schema.optional(RunId),
+    /**
+     * The run whose own list replaced this superseded one, leaving these steps untouched. Absent
+     * when the list was removed, since a later turn may have edited its steps first.
+     */
+    replacedByRunId: Schema.optional(RunId),
   }),
 ]);
 export type OrchestrationV2PlanArtifact = typeof OrchestrationV2PlanArtifact.Type;

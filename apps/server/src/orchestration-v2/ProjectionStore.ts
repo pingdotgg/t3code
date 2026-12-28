@@ -591,7 +591,7 @@ export interface ProjectionCheckpointRollbackContext {
   readonly rootNodes: ReadonlyArray<OrchestrationV2ExecutionNode>;
   /** Task lists and proposed plans of the runs being rolled back that are not yet superseded. */
   readonly discardedPlans?: ReadonlyArray<OrchestrationV2PlanArtifact>;
-  /** Task lists of kept runs that a run being rolled back superseded, as they show again. */
+  /** Task lists of kept runs that a list of a run being rolled back replaced, as they show again. */
   readonly restoredTaskLists?: ReadonlyArray<OrchestrationV2PlanArtifact>;
   /** Ready checkpoints of the target scope and of repository scopes that the rollback discards. */
   readonly staleCheckpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
@@ -10121,7 +10121,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ORDER BY plan_id ASC`,
                 rolledBackRunIds.length === 0
                   ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
-                  : sql<PayloadRow>`SELECT json_set(payload_json, '$.status',
+                  : sql<PayloadRow>`SELECT json_set(json_remove(payload_json, '$.replacedByRunId'), '$.status',
               CASE WHEN NOT EXISTS (
                 SELECT 1 FROM json_each(payload_json, '$.steps') AS step
                 WHERE json_extract(step.value, '$.status') IS NOT 'completed'
@@ -10129,7 +10129,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               '$.reportedByRunId', run_id) AS payload_json
             FROM orchestration_v2_projection_plans
             WHERE thread_id = ${threadId} AND kind = 'todo_list' AND status = 'superseded'
-              AND json_extract(payload_json, '$.reportedByRunId') IN ${sql.in(rolledBackRunIds)}
+              AND json_extract(payload_json, '$.replacedByRunId') IN ${sql.in(rolledBackRunIds)}
               AND run_id IN (
                 SELECT run_id FROM orchestration_v2_projection_runs
                 WHERE thread_id = ${threadId} AND ordinal <= ${targetOrdinal}

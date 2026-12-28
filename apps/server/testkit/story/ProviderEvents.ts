@@ -538,7 +538,41 @@ export const ProviderEvents = {
             {
               type: "plan.updated",
               driver: turn.driver,
-              plan: { ...plan, status: "superseded" },
+              plan:
+                plan.kind === "todo_list"
+                  ? { ...plan, status: "superseded", replacedByRunId: turn.runId }
+                  : { ...plan, status: "superseded" },
+            },
+          ],
+          ingested: (event) =>
+            event.type === "plan.updated" &&
+            event.payload.id === plan.id &&
+            event.payload.status === "superseded",
+        };
+      }),
+    ),
+
+  /** ACP session plans keep their first run while a later turn edits and then removes them. */
+  editAndRemoveTaskList: (threadId: ThreadId, id: string, text: string) =>
+    builder(
+      threadId,
+      `edit and remove task list ${id}`,
+      Effect.fn("Story.Provider.editAndRemoveTaskList")(function* (turn, ctx) {
+        const { plans } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const plan = plans.find((candidate) => candidate.id === id);
+        if (plan?.kind !== "todo_list") {
+          return yield* new StepFailed({
+            message: `Provider.editAndRemoveTaskList: no task list ${id}`,
+          });
+        }
+        const edited = { ...plan, steps: [{ id: "step-1", text, status: "pending" as const }] };
+        return {
+          events: [
+            { type: "plan.updated", driver: turn.driver, plan: edited },
+            {
+              type: "plan.updated",
+              driver: turn.driver,
+              plan: { ...edited, status: "superseded" },
             },
           ],
           ingested: (event) =>

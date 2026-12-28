@@ -10952,7 +10952,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     emitProviderEvent({
                       type: "plan.updated" as const,
                       driver: CLAUDE_PROVIDER,
-                      plan: { ...previousPlan, status: "superseded" as const },
+                      plan:
+                        previousPlan.kind === "todo_list" && plan.runId !== null
+                          ? { ...previousPlan, status: "superseded", replacedByRunId: plan.runId }
+                          : { ...previousPlan, status: "superseded" },
                     }),
                   ]),
               emitProviderEvent({ type: "node.updated", driver: CLAUDE_PROVIDER, node }),

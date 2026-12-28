@@ -8615,6 +8615,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         const secondPlans = todoPlans().slice(countBeforeSecondTurn);
         assert.equal(secondPlans[0]?.id, firstPlan.id);
         assert.equal(secondPlans[0]?.status, "superseded");
+        assert.equal(secondPlans[0]?.replacedByRunId, secondPlans[1]?.runId);
         assert.deepEqual(secondPlans[1]?.steps, [
           { id: "task-1", text: "Inspect", status: "completed" },
           { id: "task-2", text: "Implemented", status: "completed" },
