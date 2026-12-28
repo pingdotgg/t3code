@@ -44,6 +44,7 @@ import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { type ProjectListRow, ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
+import { importableContext } from "../../orchestration-v2/importedHistory.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -547,10 +548,12 @@ const make = Effect.gen(function* () {
           item.text.trim() === ""
         )
           continue;
+        const context = item.type === "user_message" ? importableContext(item.context) : undefined;
         newestFirst.push({
           role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
           text: item.text.slice(0, 200_000),
           createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
+          ...(context ? { context } : {}),
         });
       }
       if (!page.hasEarlier) break;
@@ -569,17 +572,30 @@ const make = Effect.gen(function* () {
               text,
               createdAt: DateTime.formatIso(now),
             }));
-            const messages: Array<OrchestratorMcpImportedMessage> = [];
-            let bytes = chunks.reduce(
-              (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
-              0,
-            );
-            for (const imported of items) {
-              if (messages.length + chunks.length === 2_000) break;
-              bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
-              if (bytes > 4 * 1024 * 1024) break;
-              messages.push(imported);
+            const sizeOf = (message: OrchestratorMcpImportedMessage) =>
+              Buffer.byteLength(JSON.stringify(message)) + 1;
+            let room = 4 * 1024 * 1024 - chunks.reduce((sum, message) => sum + sizeOf(message), 0);
+            const selected: Array<{
+              readonly item: OrchestratorMcpImportedMessage;
+              readonly textOnly: OrchestratorMcpImportedMessage;
+              readonly textBytes: number;
+            }> = [];
+            for (const item of items) {
+              if (selected.length + chunks.length === 2_000) break;
+              const { context: _context, ...textOnly } = item;
+              const textBytes = sizeOf(textOnly);
+              if (textBytes > room) break;
+              room -= textBytes;
+              selected.push({ item, textOnly, textBytes });
             }
+            // Reserve text first so newer contexts never crowd out older messages.
+            const messages = selected.map(({ item, textOnly, textBytes }) => {
+              if (item.context === undefined) return textOnly;
+              const extraBytes = sizeOf(item) - textBytes;
+              if (extraBytes > room) return textOnly;
+              room -= extraBytes;
+              return item;
+            });
             if (chunks.length > 0) {
               // Both import budgets favor recent messages. Keep the last exchange after the reports.
               const user = messages.findIndex((message) => message.role === "user");

@@ -5,6 +5,7 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
+  GuestMessageId,
   NodeId,
   MessageId,
   PlanId,
@@ -12,6 +13,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import {
   linkOriginIsFenced,
   OrchestrationV2TurnItem,
@@ -635,6 +637,88 @@ it.live.each([
           threadId,
           orderKey: "gm",
         });
+        const reviewComment = {
+          version: 1,
+          kind: "review-comment",
+          contextId: ComposerContextId.make("comment"),
+          label: "cart.js L2",
+          sectionId: "section",
+          sectionTitle: "Changes",
+          filePath: "cart.js",
+          startIndex: 1,
+          endIndex: 1,
+          rangeLabel: "L2",
+          text: "Rename this to grandTotal73.",
+          diff: "+const total = 0;",
+        } as const;
+        const file = {
+          version: 1,
+          contextId: ComposerContextId.make("file"),
+          label: "cart.log",
+          attachmentId: "attachment-on-the-laptop",
+          name: "cart.log",
+          mimeType: "text/plain",
+          sizeBytes: 1,
+        } as const;
+        const seeded = yield* a.orchestrator.getThreadProjection(threadId);
+        const asked = seeded.turnItems.find((item) => item.type === "user_message")!;
+        const lastOrdinal = Math.max(...seeded.turnItems.map((item) => item.ordinal));
+        const now = yield* DateTime.now;
+        yield* a.sink.write({
+          events: [
+            ...(lost === 0 ? [{ text: `OLD_HISTORY ${"a".repeat(150_000)}` }] : []),
+            {
+              text: "Fix [cart.js L2](t3-context://v1/review-comment/comment)",
+              context: {
+                version: 1 as const,
+                guest: {
+                  guestMessageId: GuestMessageId.make("guest-message"),
+                  name: "Guest",
+                  text: "Fix",
+                },
+                records: [
+                  reviewComment,
+                  { ...file, kind: "file" as const },
+                  { ...file, kind: "image" as const, contextId: ComposerContextId.make("image") },
+                ],
+              },
+            },
+            ...(lost === 0
+              ? [
+                  {
+                    text: "OVERSIZED_CONTEXT",
+                    context: {
+                      version: 1 as const,
+                      // Fits within 4 MiB alone, but not in the room left after OLD_HISTORY.
+                      records: Array.from({ length: 64 }, (_, index) => ({
+                        version: 1 as const,
+                        kind: "terminal" as const,
+                        contextId: ComposerContextId.make(`terminal-${index}`),
+                        label: "Terminal",
+                        terminalId: "terminal",
+                        terminalLabel: "Terminal",
+                        lineStart: 1,
+                        lineEnd: 1,
+                        text: "x".repeat(64_000),
+                      })),
+                    },
+                  },
+                ]
+              : []),
+          ].map((message, index) => ({
+            type: "turn-item.updated" as const,
+            id: EventId.make(`event:context:${index}`),
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...asked,
+              ...message,
+              id: TurnItemId.make(`turn-item:context:${index}`),
+              messageId: MessageId.make(`message:context:${index}`),
+              ordinal: lastOrdinal + index + 1,
+            },
+          })),
+        });
         const { pinnedAt } = (yield* a.orchestrator.getThreadProjection(threadId)).thread;
 
         // The thread's work on the laptop: an unpushed commit, then uncommitted edits.
@@ -684,8 +768,24 @@ it.live.each([
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );
+        const context = { version: 1, records: [reviewComment] };
+        expect(there.messages.find(({ text }) => text.includes("cart.js"))?.context).toEqual(
+          context,
+        );
+        expect(
+          there.turnItems.find(
+            (item) => item.type === "user_message" && item.text.includes("cart.js"),
+          ),
+        ).toMatchObject({ context });
+        if (lost === 0) {
+          expect(there.messages.some(({ text }) => text.startsWith("OLD_HISTORY "))).toBe(true);
+          const oversized = there.messages.find(({ text }) => text === "OVERSIZED_CONTEXT");
+          expect(oversized).toBeDefined();
+          expect(oversized?.context).toBeUndefined();
+        }
         const [firstTurn] = yield* Ref.get(boxTurns);
         expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
+        expect(firstTurn?.text).toContain("grandTotal73");
         expect(firstTurn?.text).toContain("Continue where it left off.");
         // ...in a new worktree on the branch, with the commit and the edits.
         const worktree = there.thread.worktreePath!;
