@@ -70,7 +70,7 @@ function splitGlyphs(value: string) {
 export function projectMonogram(projectName: string): string {
   // NFKC splits Thai ำ and Lao ຳ into a combining nikhahit plus aa (สำ → สํา), so leave them whole.
   const normalized = projectName.replace(/[^\u0E33\u0EB3]+/gu, (part) => part.normalize("NFKC"));
-  const words = normalized.trim().match(WORD) ?? [];
+  const words = normalized.replace(/['‘’]/g, "").match(WORD) ?? [];
   const firstWord = words[0];
   if (!firstWord) return "PR";
 
