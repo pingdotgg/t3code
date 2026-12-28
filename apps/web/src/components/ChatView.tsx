@@ -1,3 +1,4 @@
+import { findLatestTaskList } from "@t3tools/client-runtime/task-progress";
 import { flushSync } from "react-dom";
 import ThreadGitActionsControl from "./GitActionsControl";
 import { registerCommitAndPush } from "./chat/commitAndPush";
@@ -58,6 +59,7 @@ import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
+import { ThreadTaskStrip } from "./chat/ThreadDetailsTasks";
 import { ThreadProgressBar } from "./chat/ThreadProgressBar";
 import {
   subagentFallbackBannerItem,
@@ -235,7 +237,6 @@ import {
   derivePhase,
   deriveActiveWorkStartedAt,
   deriveCanInterruptRunningThread,
-  findLatestTaskList,
   isLatestRunSettled,
   type TimelineEntry,
 } from "../session-logic";
@@ -4319,7 +4320,7 @@ export default function ChatView(props: ChatViewProps) {
     projectId: detailsProjectId,
     worktreePath: detailsWorktreePath,
   } = activeThread;
-  const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
+  const taskList = findLatestTaskList(serverProjection);
 
   const content = (
     <div
@@ -4653,7 +4654,12 @@ export default function ChatView(props: ChatViewProps) {
                     />
                     <div className="relative">
                       {!isDraftHeroState ? (
-                        <ThreadProgressBar environmentId={environmentId} threadId={threadId} />
+                        <>
+                          <ThreadProgressBar environmentId={environmentId} threadId={threadId} />
+                          {taskList?.active && (
+                            <ThreadTaskStrip key={threadId} progress={taskList} />
+                          )}
+                        </>
                       ) : null}
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
@@ -5055,7 +5061,7 @@ export default function ChatView(props: ChatViewProps) {
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                     contextWindow: contextWindowIsSelectedProviders ? activeContextWindow : null,
                   }}
-                  taskList={detailsTaskList}
+                  taskList={taskList}
                 />
 
                 <PullRequestThreadDialogHost

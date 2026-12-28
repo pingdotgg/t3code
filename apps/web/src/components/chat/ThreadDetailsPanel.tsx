@@ -28,7 +28,7 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
-import type { TaskListPlan } from "../../session-logic";
+import type { TaskProgress } from "@t3tools/client-runtime/task-progress";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import {
   resolveThreadDetailsOrder,
@@ -100,7 +100,7 @@ interface ThreadDetailsPanelProps extends Pick<
   onUpdateProjectScript: ComponentProps<typeof ProjectScriptsControl>["onUpdateScript"];
   onDeleteProjectScript: (scriptId: string) => Promise<ProjectScriptActionResult>;
   usage: ThreadDetailsUsageInput;
-  taskList: TaskListPlan | null;
+  taskList: TaskProgress | null;
 }
 
 const scratchWorkspaceRootAtomFamily = Atom.family((environmentId: EnvironmentId) =>
@@ -346,7 +346,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             ) : null,
           tasks:
             visible.tasks && props.taskList ? (
-              <ThreadDetailsTasks plan={props.taskList} compact={density !== "full"} />
+              <ThreadDetailsTasks
+                key={props.threadId}
+                progress={props.taskList}
+                compact={density !== "full"}
+              />
             ) : null,
           usage: visible.usage ? (
             <ThreadDetailsUsage

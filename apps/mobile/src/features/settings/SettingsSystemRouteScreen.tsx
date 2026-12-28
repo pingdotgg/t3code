@@ -44,6 +44,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 import { ThreadBuildHistory } from "../threads/ThreadBuildHistory";
 import { ThreadProgressCard } from "../threads/ThreadProgressCard";
+import { ThreadTaskCard } from "../threads/ThreadTaskCard";
 import { SonyHomeTheater } from "./SonyHomeTheater";
 import { EnvironmentDoctor } from "./EnvironmentDoctor";
 import { ListeningPorts } from "./ListeningPorts";
@@ -226,6 +227,7 @@ export function ThreadDetailsSheet({
           </View>
         </ListSection>
       ) : null}
+      <ThreadTaskCard threadRef={route.params} details />
       <ThreadBuildHistory environmentId={environmentId} threadId={route.params.threadId} />
       <HostResources environmentId={environmentId} />
       <ListSection>

@@ -43,6 +43,7 @@ import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ThreadBuildHistory } from "../thread/ThreadBuildHistory.tsx";
 import { ThreadProgressCard } from "../thread/ThreadProgressCard.tsx";
+import { ThreadTaskCard } from "../thread/ThreadTaskCard.tsx";
 import { SonyHomeTheater } from "./SonyHomeTheater.tsx";
 import { EnvironmentDoctor } from "./EnvironmentDoctor.tsx";
 import { ListeningPorts } from "./ListeningPorts.tsx";
@@ -198,6 +199,7 @@ export function ThreadDetailsScreen() {
             />
           </GroupedSection>
         ) : null}
+        <ThreadTaskCard threadRef={threadRef} details />
         <ThreadBuildHistory environmentId={environmentId} threadId={threadRef.threadId} />
         <HostResources environmentId={environmentId} />
         <GroupedSection>

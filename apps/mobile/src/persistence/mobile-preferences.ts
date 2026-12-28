@@ -161,6 +161,7 @@ export interface Preferences {
   readonly codeFontSize?: number | null;
   readonly codeWordBreak?: boolean;
   readonly markdownOpenMode?: ClientSettings["markdownOpenMode"];
+  readonly showTaskPercentage?: boolean;
   readonly usageLimitsShowUsed?: boolean;
   readonly mathRenderingEnabled?: boolean;
   /** Unset means on: crash reports are sent unless the user turns them off. */
@@ -301,6 +302,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     codeFontSize?: number | null;
     codeWordBreak?: boolean;
     markdownOpenMode?: ClientSettings["markdownOpenMode"];
+    showTaskPercentage?: boolean;
     usageLimitsShowUsed?: boolean;
     mathRenderingEnabled?: boolean;
     crashReportsEnabled?: boolean;
@@ -442,6 +444,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.codeWordBreak === "boolean") preferences.codeWordBreak = parsed.codeWordBreak;
   if (isMarkdownOpenMode(parsed.markdownOpenMode))
     preferences.markdownOpenMode = parsed.markdownOpenMode;
+  if (typeof parsed.showTaskPercentage === "boolean")
+    preferences.showTaskPercentage = parsed.showTaskPercentage;
   if (typeof parsed.usageLimitsShowUsed === "boolean")
     preferences.usageLimitsShowUsed = parsed.usageLimitsShowUsed;
   if (typeof parsed.mathRenderingEnabled === "boolean")

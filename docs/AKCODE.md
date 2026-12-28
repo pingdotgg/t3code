@@ -161,6 +161,12 @@ Open **Settings → System → Storage**, select a disk and start a scan. The co
 
 ![Storage analysis](./screenshots/ak-dark-storage.png)
 
+### Live checklist
+
+Expand **Tasks** above the composer to see what’s in progress. Click the percentage control to switch between a count and a percentage on this device. When work finishes, open **Thread Details** to review the latest checklist.
+
+![Live checklist](./screenshots/ak-dark-tasks.png)
+
 <p align="center">
   <img src="./screenshots/ak-dark-progress-eta.png" width="85%" alt="AK Code live progress and ETA bar during an Android ROM Ninja build" />
 </p>

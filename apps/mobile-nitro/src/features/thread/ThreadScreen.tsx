@@ -226,6 +226,7 @@ import {
 } from "./Timeline.tsx";
 import { SubagentContinuationCard } from "./SubagentContinuationCard.tsx";
 import { ThreadProgressCard } from "./ThreadProgressCard.tsx";
+import { ThreadTaskCard } from "./ThreadTaskCard.tsx";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
 import {
   syncWorktreeSetupDetails,
@@ -1345,6 +1346,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               canOperate={canOperate && missingWorkspace === null}
             />
             <ThreadProgressCard environmentId={environmentId} threadId={shell.id} />
+            <ThreadTaskCard threadRef={threadRef} />
           </>
         ) : null}
         {shell ? <SwarmCard {...threadRef} /> : null}

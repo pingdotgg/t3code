@@ -1,9 +1,10 @@
+import { taskStepStatus } from "@t3tools/client-runtime/task-progress";
 import type {
   OrchestrationV2PlanStep,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { msg, useGT, useMessages, type Msg } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import {
   CircleCheckIcon,
   CircleDotIcon,
@@ -25,12 +26,6 @@ import {
   TraceTitle,
 } from "../ui/trace";
 
-const STATUS_LABEL = {
-  pending: msg({ context: "task step that has not started" })`Pending`,
-  running: msg("Running"),
-  completed: msg("Completed"),
-} satisfies Record<OrchestrationV2PlanStep["status"], string | Msg>;
-
 type Steps = { steps: ReadonlyArray<OrchestrationV2PlanStep> };
 
 function Task({ step }: { step: OrchestrationV2PlanStep }) {
@@ -46,7 +41,7 @@ function Task({ step }: { step: OrchestrationV2PlanStep }) {
         <Icon />
       </TraceIcon>
       <TraceTitle wrap>
-        <span className="sr-only">{m(STATUS_LABEL[step.status])}: </span>
+        <span className="sr-only">{m(taskStepStatus[step.status])}: </span>
         <bdi dir={textDirection(step.text)}>{title}</bdi>
       </TraceTitle>
       {step.durationMs !== undefined ? (

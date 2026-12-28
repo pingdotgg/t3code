@@ -132,6 +132,12 @@ Open **Settings → System → Storage**, select a disk and start a scan. The co
 
 ![Storage analysis](./docs/screenshots/ak-dark-storage.png)
 
+### Live checklist
+
+Expand **Tasks** above the composer to see what’s in progress. Click the percentage control to switch between a count and a percentage on this device. When work finishes, open **Thread Details** to review the latest checklist.
+
+![Live checklist](./docs/screenshots/ak-dark-tasks.png)
+
 ### Build history
 
 Follow current work above the composer. Open **Thread details → Build history** to review completed runs and expand their lanes.

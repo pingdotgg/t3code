@@ -1,3 +1,4 @@
+import { findLatestTaskList } from "@t3tools/client-runtime/task-progress";
 import {
   MessageId,
   RuntimeRequestId,
@@ -33,7 +34,6 @@ import {
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
   deriveRevertTurnCountByUserMessageId,
   derivePhase,
-  findLatestTaskList,
   isLatestRunSettled,
   selectMessageImageResources,
   type TimelineEntry,
@@ -1765,6 +1765,32 @@ describe("findLatestTaskList", () => {
   it("stops showing a step as running once its run has ended", () => {
     expect(statuses("completed")).toEqual(["completed", "pending", "pending"]);
     expect(statuses("interrupted")).toEqual(["completed", "pending", "pending"]);
+  });
+
+  it("retires completed and interrupted checklists without showing outdated tasks", () => {
+    const active = withRun("running");
+    const plan = active.plans[0]!;
+    expect(findLatestTaskList(active)).toMatchObject({
+      active: true,
+      done: 1,
+      percent: 33,
+      current: { id: "2" },
+    });
+    expect(findLatestTaskList(withRun("interrupted"))?.active).toBe(false);
+    const replacement = { ...plan, id: PlanId.make("replacement"), steps: [plan.steps[0]!] };
+    const updated = { ...active, plans: [plan, replacement] };
+    expect(findLatestTaskList(updated)).toMatchObject({
+      active: false,
+      done: 1,
+      percent: 100,
+      steps: replacement.steps,
+    });
+    expect(
+      findLatestTaskList({ ...active, plans: [plan, { ...replacement, steps: [] }] }),
+    ).toBeNull();
+    expect(
+      findLatestTaskList({ ...active, plans: [plan, { ...replacement, status: "superseded" }] }),
+    ).toBeNull();
   });
 
   const withLaterRun = (reportedByRunId: RunId | undefined) => {
