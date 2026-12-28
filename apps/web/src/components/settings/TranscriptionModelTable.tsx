@@ -3,12 +3,11 @@ import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import {
   ArrowDownIcon,
+  ArrowDownUpIcon,
   ArrowUpIcon,
   ChevronDownIcon,
   FolderIcon,
   type LucideIcon,
-  SearchIcon,
-  XIcon,
 } from "lucide-react";
 import { part, plural, T, useGT, useLocale, Var } from "gt-react";
 import { Fragment, type ReactNode, useState } from "react";
@@ -17,7 +16,18 @@ import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRadioItemIndicator,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ModelProgress } from "./ModelCatalog";
@@ -27,8 +37,6 @@ import type { SpeechModelFigures, SpeechModelSort } from "./speechModelBrowser";
 const COLUMNS =
   "grid grid-cols-[minmax(0,1fr)_4.75rem_3.25rem_4rem_3.5rem] items-center @xl/speech-models:grid-cols-[minmax(0,1fr)_6rem_5.5rem_6rem_6rem]";
 const FIGURES = ["accuracy", "speed", "size"] as const satisfies readonly SpeechModelSort[];
-/** Rows of a long group in view before the rest is asked for. */
-const FOLDED_ROWS = 6;
 
 function useFigureText() {
   const locale = useFormattingLocale();
@@ -59,54 +67,72 @@ function useFigureLabels(): Record<SpeechModelSort, string> {
   };
 }
 
-export function ModelSearch(props: {
-  count: number;
-  value: string;
-  onChange: (search: string) => void;
+export type SpeechModelOrder = "recommended" | SpeechModelSort;
+
+/** How the table is ordered, and whether it shows only what is on the machine. */
+export function ModelOrderMenu(props: {
+  order: SpeechModelOrder;
+  onOrder: (order: SpeechModelOrder) => void;
+  /** Whose accuracy counts, in words. */
+  language: string;
+  downloadedOnly: boolean;
+  onDownloadedOnly: (downloadedOnly: boolean) => void;
 }) {
   const gt = useGT();
-  const { value, onChange } = props;
+  const { order, downloadedOnly } = props;
+  const labels: Record<SpeechModelOrder, string> = {
+    recommended: gt`Recommended`,
+    accuracy: gt`Most accurate`,
+    speed: gt`Fastest`,
+    size: gt`Smallest`,
+  };
   return (
-    <InputGroup
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented) return;
-        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        const composing = event.nativeEvent.isComposing || event.keyCode === 229;
-        if (!composing && !value && !event.repeat) return;
-        event.stopPropagation();
-        if (composing) return;
-        event.preventDefault();
-        onChange("");
-      }}
-    >
-      <InputGroupAddon>
-        <SearchIcon aria-hidden />
-      </InputGroupAddon>
-      {/* Native search inputs clear on Escape even during IME composition. */}
-      <InputGroupInput
-        type="text"
-        role="searchbox"
-        size="sm"
-        spellCheck={false}
-        autoComplete="off"
-        aria-label={gt`Search transcription models`}
-        placeholder={gt`Search ${{ count: props.count }} models`}
-        value={value}
-        onChange={(event) => onChange(event.currentTarget.value)}
-      />
-      {value ? (
-        <InputGroupAddon align="inline-end">
-          <Button
-            size="icon-micro"
-            variant="ghost-muted"
-            aria-label={gt`Clear search`}
-            onClick={() => onChange("")}
+    <Menu>
+      <MenuTrigger
+        render={<Button variant="outline" />}
+        aria-label={
+          downloadedOnly
+            ? gt`Sort and filter models: ${{ sort: labels[order] }}, downloaded only`
+            : gt`Sort and filter models: ${{ sort: labels[order] }}`
+        }
+      >
+        <ArrowDownUpIcon />
+        <span className="hidden @xl/speech-models:inline">
+          {downloadedOnly ? gt`Downloaded only` : labels[order]}
+        </span>
+        <ChevronDownIcon className="hidden @xl/speech-models:block" />
+      </MenuTrigger>
+      <MenuPopup align="end">
+        <MenuGroup>
+          <MenuGroupLabel>
+            <T>Sort by</T>
+          </MenuGroupLabel>
+          <MenuRadioGroup
+            value={order}
+            onValueChange={(value) => props.onOrder(value as SpeechModelOrder)}
           >
-            <XIcon />
-          </Button>
-        </InputGroupAddon>
-      ) : null}
-    </InputGroup>
+            {(Object.keys(labels) as SpeechModelOrder[]).map((value) => (
+              <MenuRadioItem key={value} value={value} closeOnClick>
+                <span className="flex items-center justify-between gap-3">
+                  {value === "accuracy"
+                    ? gt`Most accurate in ${{ language: props.language }}`
+                    : labels[value]}
+                  <MenuRadioItemIndicator />
+                </span>
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </MenuGroup>
+        <MenuSeparator />
+        <MenuCheckboxItem
+          indicatorPlacement="end"
+          checked={downloadedOnly}
+          onCheckedChange={props.onDownloadedOnly}
+        >
+          <T>Downloaded only</T>
+        </MenuCheckboxItem>
+      </MenuPopup>
+    </Menu>
   );
 }
 
@@ -121,7 +147,7 @@ export function ModelFromDisk(props: {
   const [path, setPath] = useState("");
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button size="xs" variant="ghost-muted" />}>
+      <PopoverTrigger render={<Button size="xs" variant="ghost-muted" className="-me-2" />}>
         <FolderIcon />
         <T>Add from disk</T>
       </PopoverTrigger>
@@ -161,6 +187,10 @@ export function ModelFromDisk(props: {
   );
 }
 
+/** The quiet icon and word beside a name. Only the icon where the table is narrow. */
+const MARK = "flex shrink-0 items-center gap-1.5 text-xs";
+const MARK_WORD = "sr-only @xl/speech-models:not-sr-only";
+
 /** What a row leaves out, on hover. */
 function ModelAbout({ model }: { model: EnvironmentSpeechModel }) {
   const gt = useGT();
@@ -180,17 +210,13 @@ function ModelAbout({ model }: { model: EnvironmentSpeechModel }) {
       : new Intl.ListFormat(locale).format(
           languages.map((code) => speechLanguageLabel(code, locale)),
         );
-  const facts = [
-    // Some descriptions already count them.
-    ...(described && model.description.includes(`${languages.length} `) ? [] : [spoken]),
-    ...(model.supportsStreaming ? [gt`Transcribes as you speak`] : []),
-    ...(model.supportsTranslation ? [gt`Translates to English`] : []),
-  ];
+  // Some descriptions already count them.
+  const counted = described && model.description.includes(`${languages.length} `);
   return (
     <div className="flex max-w-64 flex-col gap-1 text-pretty">
       <p className="font-medium">{model.name}</p>
       {described ? <p>{model.description}</p> : null}
-      {facts.length > 0 ? <p className="opacity-70">{facts.join(" · ")}</p> : null}
+      {counted ? null : <p className="opacity-70">{spoken}</p>}
       {model.linkedFrom ? (
         <p className="break-all opacity-70">
           <T>
@@ -207,6 +233,12 @@ export interface ModelTableEntry {
   readonly figures: SpeechModelFigures;
   /** Why it stands out, such as Recommended. */
   readonly note?: { readonly icon: LucideIcon; readonly label: string } | undefined;
+  /** What else it can do, explained on hover. */
+  readonly tags: readonly {
+    readonly icon: LucideIcon;
+    readonly label: string;
+    readonly hint: string;
+  }[];
   /** Filtered out, but kept so a test running in it survives. */
   readonly hidden?: boolean;
 }
@@ -215,13 +247,13 @@ export interface ModelTableGroup {
   readonly id: string;
   readonly label: string;
   readonly rows: readonly ModelTableEntry[];
-  /** Shows only its first rows until asked for the rest. */
-  readonly folds?: boolean;
+  /** Shows only this many rows until asked for the rest. */
+  readonly fold?: number | undefined;
 }
 
 export function ModelTableRow(props: {
   row: ModelTableEntry;
-  sort: SpeechModelSort;
+  sort: SpeechModelSort | null;
   actions: ReactNode;
   /** Shown under the row, such as a running test. */
   children?: ReactNode;
@@ -255,12 +287,26 @@ export function ModelTableRow(props: {
               percent={speechModelDownloadPercent(model.downloaded ?? 0, model.size)}
               verifying={model.state === "verifying"}
             />
-          ) : note ? (
-            <span className="flex shrink-0 items-center gap-1.5 text-xs">
-              <note.icon aria-hidden strokeWidth={1.75} className="size-3.5" />
-              <span className="sr-only @xl/speech-models:not-sr-only">{note.label}</span>
-            </span>
-          ) : null}
+          ) : (
+            <>
+              {note ? (
+                <span className={MARK}>
+                  <note.icon aria-hidden strokeWidth={1.75} className="size-3.5" />
+                  <span className={MARK_WORD}>{note.label}</span>
+                </span>
+              ) : null}
+              {props.row.tags.map((tag) => (
+                <SharedTooltipTrigger
+                  key={tag.label}
+                  render={<span className={MARK} />}
+                  label={tag.hint}
+                >
+                  <tag.icon aria-hidden strokeWidth={1.75} className="size-3.5" />
+                  <span className={MARK_WORD}>{tag.label}</span>
+                </SharedTooltipTrigger>
+              ))}
+            </>
+          )}
         </th>
         {FIGURES.map((kind) => (
           <td key={kind} className={cn(kind === props.sort && "text-foreground")}>
@@ -283,10 +329,13 @@ export function ModelTableRow(props: {
 /** Every model in short groups, best first in the chosen column. */
 export function ModelTable(props: {
   groups: readonly ModelTableGroup[];
-  sort: SpeechModelSort;
+  /** The column in order, or null for the recommended order. */
+  sort: SpeechModelSort | null;
   onSort: (sort: SpeechModelSort) => void;
   /** The hardware the speeds were measured on. */
   hardware: string;
+  /** Shares the last line with what unfolds the table. */
+  footer?: ReactNode;
   renderRow: (row: ModelTableEntry) => ReactNode;
 }) {
   const gt = useGT();
@@ -299,6 +348,22 @@ export function ModelTable(props: {
     size: gt`Space it takes on disk`,
   };
   const SortIcon = sort === "size" ? ArrowUpIcon : ArrowDownIcon;
+  const keep = (group: ModelTableGroup) =>
+    group.rows.filter(
+      ({ model }, index) =>
+        group.fold === undefined ||
+        expanded ||
+        index < group.fold ||
+        // Whatever is on the machine, or on its way, never folds away.
+        model.state !== "downloadable",
+    );
+  const hidden = props.groups.reduce(
+    (count, group) => count + group.rows.length - keep(group).length,
+    0,
+  );
+  const folds =
+    hidden > 0 ||
+    (expanded && props.groups.some((group) => group.rows.length > (group.fold ?? Infinity)));
   const visible = props.groups.filter((group) => group.rows.some((row) => !row.hidden));
   const headings = (
     <>
@@ -325,70 +390,67 @@ export function ModelTable(props: {
     </>
   );
   return (
-    <table className="block text-sm tabular-nums">
-      <thead className="block">
-        <tr className={cn(COLUMNS, "h-9 border-b border-border/60 text-xs text-muted-foreground")}>
-          <th scope="col" className="truncate text-start font-normal">
-            {visible[0]?.label}
-          </th>
-          {headings}
-        </tr>
-      </thead>
-      {props.groups.map((group) => {
-        const place = visible.indexOf(group);
-        const kept = group.rows.filter(
-          ({ model }, index) =>
-            !group.folds ||
-            expanded ||
-            index < FOLDED_ROWS ||
-            model.state === "downloading" ||
-            model.state === "verifying",
-        );
-        const hidden = group.rows.length - kept.length;
-        return [
-          place > 0 ? (
-            <tbody key={group.id} className="block">
-              <tr className="block">
-                <th
-                  scope="rowgroup"
-                  colSpan={5}
-                  className="flex h-13 items-end border-b border-border/60 pb-2.5 text-xs font-normal text-muted-foreground"
-                >
-                  {group.label}
-                </th>
-              </tr>
-            </tbody>
-          ) : null,
-          ...kept.map((row) => <Fragment key={row.model.id}>{props.renderRow(row)}</Fragment>),
-          group.folds && (hidden > 0 || (expanded && group.rows.length > FOLDED_ROWS)) ? (
-            <tbody key={`${group.id}-more`} className="block">
-              <tr className="block">
-                <td colSpan={5} className="block pt-1">
-                  <Button
-                    size="xs"
-                    variant="ghost-muted"
-                    className="-ms-2"
-                    aria-expanded={expanded}
-                    onClick={() => setExpanded(!expanded)}
-                  >
-                    <ChevronDownIcon className={cn(expanded && "rotate-180")} />
-                    {expanded ? gt`Show less` : gt`Show ${{ count: hidden }} more`}
-                  </Button>
-                </td>
-              </tr>
-            </tbody>
-          ) : null,
-        ];
-      })}
-      {visible.length === 0 ? (
-        <tbody className="block">
-          <tr className="block">
-            <td colSpan={5} className="block py-6 text-center text-muted-foreground">
-              <T>No models match.</T>
-            </td>
+    <>
+      <table className="block text-sm tabular-nums">
+        <thead className="block">
+          <tr
+            className={cn(COLUMNS, "h-9 border-b border-border/60 text-xs text-muted-foreground")}
+          >
+            <th scope="col" className="truncate text-start font-normal">
+              {visible[0]?.label}
+            </th>
+            {headings}
           </tr>
-        </tbody>
+        </thead>
+        {props.groups.map((group) => {
+          const place = visible.indexOf(group);
+          const kept = keep(group);
+          return [
+            place > 0 ? (
+              <tbody key={group.id} className="block">
+                <tr className="block">
+                  <th
+                    scope="rowgroup"
+                    colSpan={5}
+                    className="flex h-13 items-end border-b border-border/60 pb-2.5 text-xs font-normal text-muted-foreground"
+                  >
+                    {group.label}
+                  </th>
+                </tr>
+              </tbody>
+            ) : null,
+            ...kept.map((row) => <Fragment key={row.model.id}>{props.renderRow(row)}</Fragment>),
+          ];
+        })}
+        {visible.length === 0 ? (
+          <tbody className="block">
+            <tr className="block">
+              <td colSpan={5} className="block py-6 text-center text-muted-foreground">
+                <T>No models match.</T>
+              </td>
+            </tr>
+          </tbody>
+        ) : null}
+      </table>
+      {folds || props.footer ? (
+        <div className="flex items-center justify-between gap-2 pt-1">
+          {folds ? (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              className="-ms-2"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              <ChevronDownIcon className={cn(expanded && "rotate-180")} />
+              {expanded ? gt`Show less` : gt`Show ${{ count: hidden }} more`}
+            </Button>
+          ) : (
+            <span />
+          )}
+          {props.footer}
+        </div>
       ) : null}
-    </table>
+    </>
   );
 }

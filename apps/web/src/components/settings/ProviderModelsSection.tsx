@@ -3,9 +3,7 @@ import {
   ArrowUpIcon,
   MoreVertical,
   PlusIcon,
-  SearchIcon,
   StarIcon,
-  XIcon,
   ChevronDownIcon,
   ChevronUpIcon,
 } from "lucide-react";
@@ -34,7 +32,7 @@ import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { SettingsSearchInput } from "./SettingsSearchInput";
 import { Label } from "../ui/label";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -427,46 +425,15 @@ export function ProviderModelsSection({
         ) : (
           <div className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-2">
             {showFilter ? (
-              <InputGroup className="w-full @min-[28rem]/models:w-64">
-                <InputGroupAddon>
-                  <SearchIcon />
-                </InputGroupAddon>
-                <InputGroupInput
-                  ref={filterRef}
-                  value={filter}
-                  onChange={(event) => setFilter(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key !== "Escape" ||
-                      event.nativeEvent.isComposing ||
-                      event.keyCode === 229
-                    )
-                      return;
-                    if (!filter && !event.repeat) return;
-                    event.stopPropagation();
-                    setFilter("");
-                  }}
+              <div className="w-full @min-[28rem]/models:w-64">
+                <SettingsSearchInput
+                  inputRef={filterRef}
+                  label={gt`Search models`}
                   placeholder={gt`Search models`}
-                  size="sm"
-                  spellCheck={false}
-                  aria-label={gt`Search models`}
+                  value={filter}
+                  onChange={setFilter}
                 />
-                {filter ? (
-                  <InputGroupAddon align="inline-end">
-                    <Button
-                      size="icon-micro"
-                      variant="ghost-muted"
-                      aria-label={gt`Clear search`}
-                      onClick={() => {
-                        setFilter("");
-                        filterRef.current?.focus();
-                      }}
-                    >
-                      <XIcon />
-                    </Button>
-                  </InputGroupAddon>
-                ) : null}
-              </InputGroup>
+              </div>
             ) : null}
             <span className="text-xs text-muted-foreground tabular-nums">
               {isFiltering

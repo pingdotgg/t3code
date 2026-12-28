@@ -9,6 +9,8 @@ import { Menu, MenuCheckboxItem, MenuPopup, MenuSearchInput, MenuTrigger } from 
 
 /** Which languages a list of models must speak. */
 export function ModelLanguageFilter(props: {
+  /** `default` stands level with a search field, `sm` with a setting's other controls. */
+  size?: "default" | "sm";
   /** Every language the catalog's models speak, in display order. */
   languages: readonly string[];
   selected: readonly string[];
@@ -33,7 +35,7 @@ export function ModelLanguageFilter(props: {
     <MenuPrimitive.FilterProvider filter={null}>
       <Menu onOpenChange={(open) => (open ? undefined : setSearch(""))}>
         <MenuTrigger
-          render={<Button size="sm" variant="outline" className="max-w-44" />}
+          render={<Button size={props.size ?? "sm"} variant="outline" className="max-w-44" />}
           aria-label={gt`Filter by language: ${{ languagesLabel }}`}
         >
           <LanguagesIcon />

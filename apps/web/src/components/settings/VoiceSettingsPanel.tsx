@@ -44,7 +44,9 @@ import {
 import {
   DownloadIcon,
   KeyRoundIcon,
+  LanguagesIcon,
   LaptopIcon,
+  AudioLinesIcon,
   CheckIcon,
   type LucideIcon,
   MonitorIcon,
@@ -133,12 +135,14 @@ import { filterSpeechModels, speechModelFigures, type SpeechModelSort } from "./
 import { ModelCancelButton, ModelRemoveButton } from "./ModelCatalog";
 import {
   ModelFromDisk,
-  ModelSearch,
+  ModelOrderMenu,
   ModelTable,
   type ModelTableEntry,
+  type SpeechModelOrder,
   ModelTableRow,
 } from "./TranscriptionModelTable";
 import { ModelLanguageFilter } from "./ModelLanguageFilter";
+import { SettingsSearchInput } from "./SettingsSearchInput";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
   SettingsInertControl,
@@ -195,7 +199,7 @@ const spellingsOf = (words: SpeechCustomWords) =>
 
 type ModelCardProps = {
   readonly row: ModelTableEntry;
-  readonly sort: SpeechModelSort;
+  readonly sort: SpeechModelSort | null;
   readonly busy: boolean;
   readonly canCancel: boolean;
   readonly onDownload: () => void;
@@ -1095,7 +1099,8 @@ function SpeechModelsSection(props: {
     catalog: { status, models, run, controlsDisabled, canCancel, requestedDownload },
   } = props;
   const [search, setSearch] = useState("");
-  const [sort, setSort] = useState<SpeechModelSort>("accuracy");
+  const [order, setOrder] = useState<SpeechModelOrder>("recommended");
+  const [downloadedOnly, setDownloadedOnly] = useState(false);
   const canReadFiles = useEnvironmentScope(prepared.environmentId, AuthFilesystemReadScope);
   const [selection, setSelection] = useState<string[] | null>(null);
   const [preferred] = useState(preferredSpeechLanguages);
@@ -1120,7 +1125,18 @@ function SpeechModelsSection(props: {
     icon: CheckIcon,
     label: gt({ context: "the speech model dictation uses now" })`In use`,
   };
-  const listing = { locale, sort, benchmarkTier };
+  const sort = order === "recommended" ? null : order;
+  const listing = { locale, sort: sort ?? "accuracy", benchmarkTier } as const;
+  const streaming = {
+    icon: AudioLinesIcon,
+    label: gt({ context: "speech model capability" })`Streaming`,
+    hint: gt`This model can transcribe speech while you record.`,
+  };
+  const translate = {
+    icon: LanguagesIcon,
+    label: gt`Translate`,
+    hint: gt`Can write English text from speech in another language. Turn on Translate to English to use it.`,
+  };
   const rowFor = (model: EnvironmentSpeechModel): ModelTableEntry => {
     const role = recommendations.get(model.id);
     return {
@@ -1130,6 +1146,10 @@ function SpeechModelsSection(props: {
           : model,
       figures: speechModelFigures(model, selectedLanguages, benchmarkTier),
       note: model.active ? inUse : role && roles[role],
+      tags: [
+        ...(model.supportsStreaming ? [streaming] : []),
+        ...(model.supportsTranslation ? [translate] : []),
+      ],
     };
   };
   const matching = filterSpeechModels(models, { ...listing, search, languages: selectedLanguages });
@@ -1141,7 +1161,9 @@ function SpeechModelsSection(props: {
     models.filter((model) => model.state === "installed"),
     { ...listing, search: "", languages: [] },
   ).map((model) => ({ ...rowFor(model), hidden: !found.has(model.id) }));
-  const others = matching.filter((model) => model.state !== "installed").map(rowFor);
+  const others = downloadedOnly
+    ? []
+    : matching.filter((model) => model.state !== "installed").map(rowFor);
   const searching = search.trim() !== "";
   const cardFor = (row: ModelTableEntry): ModelCardProps => {
     const { model } = row;
@@ -1171,64 +1193,81 @@ function SpeechModelsSection(props: {
     };
   };
   return (
-    <SettingsSection
-      {...setting("speech-models")}
-      variant="plain"
-      headerAction={
-        status.supported && status.supportsModelLinking && canReadFiles ? (
-          <ModelFromDisk
-            disabled={controlsDisabled}
-            onSubmit={async (path) => {
-              let taken = false;
-              await run(gt`Could not use a model from that path`, async () => {
-                await runEnvironmentSpeech(linkEnvironmentSpeechModels(prepared, path));
-                taken = true;
-              });
-              return taken;
-            }}
-          />
-        ) : undefined
-      }
-    >
+    <SettingsSection {...setting("speech-models")}>
       {!status.supported ? (
         <SettingsEmpty>
           {gt`This environment can’t transcribe audio: ${{ reason: status.reason }}.`}
         </SettingsEmpty>
       ) : (
         <div className="@container/speech-models">
-          <div className="flex items-center gap-2 pb-2">
-            <ModelSearch
-              count={
-                models.filter((model) =>
-                  selectedLanguages.every((language) => model.languages.includes(language)),
-                ).length
-              }
-              value={search}
-              onChange={setSearch}
-            />
+          <div className="flex items-center gap-2 pt-3 pb-2">
+            <div className="min-w-0 flex-1">
+              <SettingsSearchInput
+                label={gt`Search transcription models`}
+                placeholder={gt`Search models`}
+                value={search}
+                onChange={setSearch}
+              />
+            </div>
             <ModelLanguageFilter
+              size="default"
               languages={languages}
               selected={selectedLanguages}
               onSelect={setSelection}
             />
+            <ModelOrderMenu
+              order={order}
+              onOrder={setOrder}
+              language={speechLanguageLabel(selectedLanguages[0] ?? "en", locale)}
+              downloadedOnly={downloadedOnly}
+              onDownloadedOnly={setDownloadedOnly}
+            />
           </div>
           <ModelTable
-            groups={[
-              { id: "downloaded", label: gt`Downloaded`, rows: downloaded },
-              {
-                id: "suggested",
-                label: gt({ context: "speech models worth downloading" })`Suggested`,
-                rows: others.filter((row) => recommendations.has(row.model.id)),
-              },
-              {
-                id: "more",
-                label: gt`More models`,
-                rows: others.filter((row) => !recommendations.has(row.model.id)),
-                folds: !searching,
-              },
-            ]}
+            groups={
+              sort
+                ? [
+                    {
+                      id: "all",
+                      label: gt`Models`,
+                      rows: matching
+                        .filter((model) => !downloadedOnly || model.state === "installed")
+                        .map(rowFor),
+                      fold: searching ? undefined : 10,
+                    },
+                  ]
+                : [
+                    { id: "downloaded", label: gt`Downloaded`, rows: downloaded },
+                    {
+                      id: "suggested",
+                      label: gt({ context: "speech models worth downloading" })`Suggested`,
+                      rows: others.filter((row) => recommendations.has(row.model.id)),
+                    },
+                    {
+                      id: "more",
+                      label: gt`More models`,
+                      rows: others.filter((row) => !recommendations.has(row.model.id)),
+                      fold: searching ? undefined : 6,
+                    },
+                  ]
+            }
             sort={sort}
-            onSort={setSort}
+            onSort={(column) => setOrder(column === order ? "recommended" : column)}
+            footer={
+              status.supportsModelLinking && canReadFiles ? (
+                <ModelFromDisk
+                  disabled={controlsDisabled}
+                  onSubmit={async (path) => {
+                    let taken = false;
+                    await run(gt`Could not use a model from that path`, async () => {
+                      await runEnvironmentSpeech(linkEnvironmentSpeechModels(prepared, path));
+                      taken = true;
+                    });
+                    return taken;
+                  }}
+                />
+              ) : null
+            }
             hardware={benchmarkTier === "cpu" ? "CPU" : "GPU"}
             renderRow={(row) =>
               row.model.active ? (

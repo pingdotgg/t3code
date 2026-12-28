@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { Globe2Icon, PaletteIcon, SearchIcon } from "lucide-react";
+import { Globe2Icon, PaletteIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import {
   FEATURED_OPEN_VSX_THEMES,
@@ -31,7 +31,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { SettingsSearchInput } from "./SettingsSearchInput";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Skeleton } from "../ui/skeleton";
 import { Spinner } from "../ui/spinner";
@@ -396,31 +396,18 @@ export function ThemeSearchSection({
         title={gt`Find a theme you like`}
         description={gt`Pick a popular one, or search every VS Code theme on Open VSX.`}
       />
-      <InputGroup>
-        <InputGroupAddon>
-          {isSearching ? <Spinner aria-hidden /> : <SearchIcon aria-hidden />}
-        </InputGroupAddon>
-        {/* Native search inputs clear on Escape even during IME composition. */}
-        <InputGroupInput
-          aria-label={gt`Search Open VSX themes`}
-          autoFocus
-          onChange={(event) => changeQuery(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-            if (event.key === "Escape" && (query || event.repeat)) {
-              event.preventDefault();
-              event.stopPropagation();
-              changeQuery("");
-            }
-            if (event.key === "Enter" && !isSearching && installingId === null)
-              themeSearch.searchNow();
-          }}
-          placeholder={gt`Search themes`}
-          role="searchbox"
-          type="text"
-          value={query}
-        />
-      </InputGroup>
+      <SettingsSearchInput
+        icon={isSearching ? <Spinner aria-hidden /> : undefined}
+        label={gt`Search Open VSX themes`}
+        placeholder={gt`Search themes`}
+        autoFocus
+        value={query}
+        onChange={changeQuery}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !isSearching && installingId === null)
+            themeSearch.searchNow();
+        }}
+      />
 
       <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
         <h4 className="text-xs font-medium text-muted-foreground">
