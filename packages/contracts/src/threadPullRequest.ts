@@ -99,6 +99,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
   owedChecks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   /** Reported approval holds keyed by workflow run URL, or check name when no run URL is known. */
   awaitingApproval: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** The holds in awaitingApproval that are commit statuses waiting for someone's command. */
+  commandHolds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   remarksThrough: IsoDateTime,
   /** Reported remarks at remarksThrough, so late arrivals at that timestamp still count. */
   remarkIds: Schema.Array(TrimmedNonEmptyString),
@@ -114,8 +116,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
    */
   awaitingBaseline: Schema.optional(Schema.Literals(["all", "checks"])),
   /**
-   * Since when the head has had no check other than held statuses, until another shows up or the
-   * wait runs out. Null once either happened; absent on watches saved before it existed.
+   * When the head was first read without any check, until a check shows up or the agent is told
+   * none did. Null once either happened; absent on watches saved before it existed.
    */
   checksAwaitedSince: Schema.optional(Schema.NullOr(IsoDateTime)),
   /**

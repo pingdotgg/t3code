@@ -461,6 +461,187 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(blocked.changes, []);
   });
 
+  it("tells of a required status held for a command, and of the rest passing without it", () => {
+    const required = (name: string, status: PullRequestCheck["status"]) => ({
+      ...check(name, status),
+      required: true,
+    });
+    const apply = (description: string): PullRequestCheck => ({
+      ...required("terragrunt-apply", "pending"),
+      description,
+      url: null,
+    });
+    const waiting = apply("Stacks changed, run @terragrunt-bot apply-and-merge");
+    const told = { ...waiting, status: "action-required" as const, required: false };
+
+    const running = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [required("lint", "pending"), waiting] }),
+      noRemarks,
+    );
+    assert.deepEqual(running.changes, [{ kind: "checks-awaiting-approval", checks: [told] }]);
+    assert.isTrue(running.next.checksPending);
+
+    const held = detail({ checks: [required("lint", "success"), waiting] });
+    const settled = evaluatePullRequestWatch(running.next, held, noRemarks);
+    assert.deepEqual(settled.changes, [
+      { kind: "checks-passed", count: 1, required: true },
+      { kind: "checks-awaiting-approval", checks: [told] },
+    ]);
+    assert.isFalse(settled.next.checksPending);
+    assert.deepEqual(evaluatePullRequestWatch(settled.next, held, noRemarks).changes, []);
+
+    // Someone ran the command: the status is running CI again, and its result is news.
+    const applying = evaluatePullRequestWatch(
+      settled.next,
+      detail({ checks: [required("lint", "success"), apply("Applying...")] }),
+      noRemarks,
+    );
+    assert.deepEqual(applying.changes, []);
+    assert.isTrue(applying.next.checksPending);
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        applying.next,
+        detail({
+          checks: [required("lint", "success"), required("terragrunt-apply", "success")],
+        }),
+        noRemarks,
+      ).changes,
+      [{ kind: "checks-passed", count: 2, required: true }],
+    );
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        applying.next,
+        detail({
+          checks: [required("lint", "success"), required("terragrunt-apply", "failure")],
+        }),
+        noRemarks,
+      ).changes.map((change) => change.kind),
+      ["checks-failed", "checks-finished"],
+    );
+  });
+
+  it("lets the required checks pass while an optional status, once held, runs its command", () => {
+    const lint = (status: PullRequestCheck["status"]) => ({
+      ...check("lint", status),
+      required: true,
+    });
+    const apply = (description: string): PullRequestCheck => ({
+      ...check("atlantis/apply", "pending"),
+      description,
+    });
+    const held = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [lint("pending"), apply("0/1 projects applied successfully.")] }),
+      noRemarks,
+    );
+    const applying = evaluatePullRequestWatch(
+      held.next,
+      detail({ checks: [lint("pending"), apply("Apply in progress...")] }),
+      noRemarks,
+    );
+    assert.deepEqual(applying.changes, []);
+    const green = detail({ checks: [lint("success"), apply("Apply in progress...")] });
+    const passed = evaluatePullRequestWatch(applying.next, green, noRemarks);
+    assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 1, required: true }]);
+    assert.isTrue(passed.next.checksPending);
+    // The running status need not say anything.
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        applying.next,
+        detail({ checks: [lint("success"), check("atlantis/apply", "pending")] }),
+        noRemarks,
+      ).changes,
+      passed.changes,
+    );
+    assert.deepEqual(evaluatePullRequestWatch(passed.next, green, noRemarks).changes, []);
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        passed.next,
+        detail({ checks: [lint("success"), check("atlantis/apply", "success")] }),
+        noRemarks,
+      ).changes,
+      [{ kind: "checks-passed", count: 2, required: false }],
+    );
+  });
+
+  it("keeps a held status pending while the workflow run that posted it is unfinished", () => {
+    const lint = (status: PullRequestCheck["status"]) => ({
+      ...check("lint", status),
+      required: true,
+    });
+    const apply: PullRequestCheck = {
+      ...check("apply", "pending"),
+      required: true,
+      description: "Comment /approve",
+      url: `${run(202)}/job/1`,
+    };
+    // Run 202 is queued without jobs, so the host lists it under the workflow's name.
+    const queued = { ...check("CI", "pending"), url: run(202) };
+    const started = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [lint("pending"), apply, queued] }),
+      noRemarks,
+    );
+    const waiting = evaluatePullRequestWatch(
+      started.next,
+      detail({ checks: [lint("success"), apply, queued] }),
+      noRemarks,
+    );
+    assert.deepEqual([started.changes, waiting.changes], [[], []]);
+    assert.isTrue(waiting.next.checksPending);
+    const finished = evaluatePullRequestWatch(
+      waiting.next,
+      detail({
+        checks: [
+          lint("success"),
+          apply,
+          { ...check("build", "success"), url: `${run(202)}/job/2` },
+        ],
+      }),
+      noRemarks,
+    );
+    assert.deepEqual(
+      finished.changes.map((change) => change.kind),
+      ["checks-passed", "checks-awaiting-approval"],
+    );
+    assert.isFalse(finished.next.checksPending);
+  });
+
+  it.each([
+    ["Stacks changed — run @terragrunt-bot apply-and-merge to unblock merge", true],
+    ["Waiting for approval: comment /approve", true],
+    ["1/2 projects applied successfully.", true],
+    ["Waiting for signoff", false],
+    ["Applying...", false],
+    ["CI queued — comment /status for updates", false],
+    ["CI queued — comment /cancel to leave the queue", false],
+    ["Build 60% complete — comment /status for progress", false],
+    ["Build 60% complete — comment /cancel to end early", false],
+    ["Build 60% complete — run @ci-bot status for progress", false],
+    ["Running build — comment /retry if it fails", false],
+    ["Waiting for a runner. Comment /status", false],
+    ["Build in progress\nTip: comment /approve to skip the wait", false],
+    ["Test run /ci/123 created", false],
+  ])("counts a pending status described as %j as held for a person: %s", (description, held) => {
+    // A default watch started while CI was pending, as the server seeds it.
+    const report = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all", checksPending: true }),
+      detail({
+        checks: [
+          { ...check("lint", "success"), required: true },
+          { ...check("build", "pending"), required: true, description, url: null },
+        ],
+      }),
+      noRemarks,
+    );
+    assert.equal(report.next.checksPending, !held);
+    assert.deepEqual(
+      report.changes.map((change) => change.kind),
+      held ? ["checks-awaiting-approval"] : [],
+    );
+  });
+
   it("tells of each held job in one workflow run, and keeps a hold that a read misses", () => {
     const job = (name: string, status: PullRequestCheck["status"], id: number) => ({
       ...check(name, status),
@@ -845,214 +1026,6 @@ describe("evaluatePullRequestWatch", () => {
     ]);
   });
 
-  // regression: a required status that waits for someone to comment a command stays pending, so the
-  // rest of CI finishing never woke the agent.
-  it("wakes once when only a status held for a person's command is left", () => {
-    const required = (name: string, status: PullRequestCheck["status"]) => ({
-      ...check(name, status),
-      required: true,
-    });
-    const gate = {
-      ...required("terragrunt-apply", "pending"),
-      description: "Stacks changed — run @terragrunt-bot apply-and-merge to unblock merge",
-      url: run(1),
-    };
-    const at = (
-      test: PullRequestCheck["status"],
-      e2e: PullRequestCheck["status"],
-      apply: PullRequestCheck = gate,
-    ) => detail({ checks: [required("test", test), check("e2e", e2e), apply] });
-    const done = at("success", "success");
-
-    const running = evaluatePullRequestWatch(watch(), at("pending", "pending"), noRemarks);
-    assert.deepEqual(running.changes, []);
-    const optional = evaluatePullRequestWatch(running.next, at("success", "pending"), noRemarks);
-    assert.deepEqual(optional.changes, []);
-    assert.isTrue(optional.next.checksPending);
-
-    const held = evaluatePullRequestWatch(optional.next, done, noRemarks);
-    assert.deepEqual(held.changes, [
-      { kind: "checks-passed", count: 2, required: false },
-      { kind: "checks-awaiting-approval", checks: [gate] },
-    ]);
-    assert.isFalse(held.next.checksPending);
-    const { text } = pullRequestWatchMessage({
-      number: 1,
-      url: "https://github.com/o/r/pull/1",
-      baseBranch: "main",
-      headSha: held.next.headSha,
-      report: held,
-    });
-    assert.include(
-      text,
-      `\n  - terragrunt-apply: "${gate.description}" (leave this to a person unless the user asked for it) ${gate.url}\n`,
-    );
-    assert.deepEqual(evaluatePullRequestWatch(held.next, done, noRemarks).changes, []);
-    const rerun = evaluatePullRequestWatch(held.next, at("success", "pending"), noRemarks);
-    assert.deepEqual(evaluatePullRequestWatch(rerun.next, done, noRemarks).changes, []);
-    // Queued approval notices are combined, so a second hold must not name the first one again.
-    // It is told even when optional, because the required checks cannot pass before the first one.
-    const audit = {
-      ...gate,
-      name: "vault-audit",
-      required: false,
-      description: "Comment /vault-audit to start",
-    };
-    const both = evaluatePullRequestWatch(
-      held.next,
-      detail({ checks: [...done.checks, audit] }),
-      noRemarks,
-    );
-    assert.deepEqual(both.changes, [{ kind: "checks-awaiting-approval", checks: [audit] }]);
-    // "Checks passed" alone reads as nothing left to do, so that names the first one again.
-    const audited = detail({ checks: [...done.checks, { ...audit, status: "success" }] });
-    assert.deepEqual(evaluatePullRequestWatch(both.next, audited, noRemarks).changes, [
-      { kind: "checks-passed", count: 3, required: false },
-      { kind: "checks-awaiting-approval", checks: [gate] },
-    ]);
-
-    const applying = evaluatePullRequestWatch(
-      held.next,
-      at("success", "success", { ...gate, description: "Applying..." }),
-      noRemarks,
-    );
-    assert.deepEqual(applying.changes, []);
-    assert.isTrue(applying.next.checksPending);
-    const applied = at("success", "success", { ...gate, status: "success", description: null });
-    assert.deepEqual(evaluatePullRequestWatch(applying.next, applied, noRemarks).changes, [
-      { kind: "checks-passed", count: 2, required: true },
-    ]);
-    const broken = {
-      ...gate,
-      status: "failure" as const,
-      description: "Apply failed, comment /apply to retry",
-    };
-    assert.deepEqual(
-      evaluatePullRequestWatch(applying.next, at("success", "success", broken), noRemarks).changes,
-      [
-        { kind: "checks-failed", failed: [broken] },
-        { kind: "checks-finished", passed: 2, failing: [broken] },
-      ],
-    );
-
-    const kinds = (start: ThreadPullRequestWatch, ...reads: ReadonlyArray<Detail>) => {
-      let next = start;
-      return reads.map((read) => {
-        const report = evaluatePullRequestWatch(next, read, noRemarks);
-        next = report.next;
-        return report.changes.map((change) => change.kind);
-      });
-    };
-    // A retry can fail between two reads, so being held clears the failure before it.
-    const lone = (apply: PullRequestCheck) => detail({ checks: [apply] });
-    assert.deepEqual(kinds(watch(), lone(broken), lone(gate), lone(broken)), [
-      ["checks-failed"],
-      [],
-      ["checks-failed"],
-    ]);
-    // The first read can miss the approvals. An apply that fails before the next one is still news.
-    const approvals = { ...check("Workflow approval status", "pending"), placeholder: true };
-    const partial = detail({ checks: [...done.checks, approvals] });
-    assert.deepEqual(
-      kinds(watch({ awaitingBaseline: "all" }), partial, at("success", "success", broken)),
-      [[], ["checks-failed", "checks-finished"]],
-    );
-    // A new plan can hold a status that passed. Once that is told, passing again is news.
-    assert.deepEqual(kinds(watch(), applied, done, applied), [
-      ["checks-passed"],
-      ["checks-passed", "checks-awaiting-approval"],
-      ["checks-passed"],
-    ]);
-    // Told names add up without required checks, but every later round is still news.
-    const free = ({ checks }: Detail) =>
-      detail({ checks: checks.map((check) => ({ ...check, required: false })) });
-    assert.deepEqual(kinds(watch(), free(done), free(applied), free(done), free(applied)), [
-      ["checks-passed", "checks-awaiting-approval"],
-      ["checks-passed"],
-      ["checks-awaiting-approval"],
-      ["checks-passed"],
-    ]);
-    // CI can finish before the watch starts.
-    assert.deepEqual(kinds(watch({ awaitingBaseline: "all" }), done), [
-      ["checks-awaiting-approval"],
-    ]);
-
-    // Beside a failure the rest finishing is the news, and the hold is told once that is fixed.
-    const red = evaluatePullRequestWatch(watch(), at("failure", "pending"), noRemarks);
-    const finished = evaluatePullRequestWatch(red.next, at("failure", "success"), noRemarks);
-    assert.deepEqual(finished.changes, [
-      { kind: "checks-finished", passed: 1, failing: [required("test", "failure")] },
-    ]);
-    assert.deepEqual(
-      evaluatePullRequestWatch(finished.next, done, noRemarks).changes,
-      held.changes,
-    );
-
-    // A job waiting for its reviewers can stay so for days, and does not hide the status.
-    const deploy = { ...check("deploy", "action-required"), url: `${run(2)}/job/3` };
-    const reviewed = evaluatePullRequestWatch(
-      running.next,
-      detail({ checks: [...done.checks, deploy] }),
-      noRemarks,
-    );
-    assert.deepEqual(reviewed.changes, [
-      { kind: "checks-passed", count: 2, required: false },
-      { kind: "checks-awaiting-approval", checks: [deploy, gate] },
-    ]);
-
-    // An optional hold leaves the required checks' own wake as it was, and is told after the rest.
-    const optionalGate = { ...gate, required: false };
-    const advisory = evaluatePullRequestWatch(
-      watch(),
-      at("success", "pending", optionalGate),
-      noRemarks,
-    );
-    assert.deepEqual(advisory.changes, [{ kind: "checks-passed", count: 1, required: true }]);
-    assert.isTrue(advisory.next.checksPending);
-    const optionalHeld = at("success", "success", optionalGate);
-    const optionalRuns = at("success", "success", { ...optionalGate, description: "Applying..." });
-    const optionalDone = at("success", "success", { ...optionalGate, status: "success" });
-    const rounds = [optionalHeld, optionalHeld, optionalRuns, optionalDone, optionalDone];
-    assert.deepEqual(kinds(advisory.next, ...rounds), [
-      ["checks-passed", "checks-awaiting-approval"],
-      [],
-      [],
-      ["checks-passed"],
-      [],
-    ]);
-    // Required CI can be green before the watch starts, with only the optional hold pending.
-    const started = watch({ awaitingBaseline: "all", checksPending: true });
-    const first = evaluatePullRequestWatch(started, optionalHeld, noRemarks);
-    assert.deepEqual(first.changes, [
-      { kind: "checks-passed", count: 1, required: true },
-      { kind: "checks-awaiting-approval", checks: [optionalGate] },
-    ]);
-    assert.isFalse(first.next.checksPending);
-    assert.deepEqual(kinds(first.next, optionalHeld, optionalDone), [[], ["checks-passed"]]);
-  });
-
-  it.each([
-    { description: "Vault audit required — a reviewer must comment /vault-audit", held: true },
-    { description: "1/2 projects applied.", held: true },
-    { description: "CI triggered by /ci comment", held: false },
-    { description: "Running pnpm run @acme:build", held: false },
-    { description: "CI running — comment /retry to start over", held: false },
-    { description: "CI queued — comment /retry if it fails", held: false },
-    { description: "Review in progress\n\nTip: comment @reviewer help", held: false },
-  ])("tells a held status from a running build: $description", ({ description, held }) => {
-    const status = { ...check("deploy", "pending"), description, url: null };
-    const report = evaluatePullRequestWatch(
-      watch(),
-      detail({ checks: [check("test", "success"), status] }),
-      noRemarks,
-    );
-    assert.equal(report.next.checksPending, !held);
-    assert.deepEqual(
-      report.changes.map((change) => change.kind),
-      held ? ["checks-passed", "checks-awaiting-approval"] : [],
-    );
-  });
-
   it("reports edits after the watermark once and counts them toward the wake limit", () => {
     const old = remark("greptile[bot]", "2026-10-02T11:00:00Z");
     const watching = watch({
@@ -1317,28 +1290,6 @@ describe("evaluatePullRequestWatch", () => {
       anHourLater(watch({ awaitingBaseline: "all" }), detail({ checks: [] })).flat(),
       ["no-checks"],
     );
-    // A held status did report, so a head with nothing else names it instead.
-    const held = { ...check("audit", "pending"), description: "Comment /audit to start" };
-    assert.deepEqual(
-      anHourLater(watch({ awaitingBaseline: "all" }), detail({ checks: [held] })).flat(),
-      ["checks-awaiting-approval"],
-    );
-    // Reading as running first stops the clock, and being held starts it again, on every host.
-    const anywhere = { capabilities: capabilities(false), headSha: undefined };
-    const planning = evaluatePullRequestWatch(
-      watch({ awaitingBaseline: "all" }),
-      detail({ ...anywhere, checks: [{ ...held, description: "Planning..." }] }),
-      noRemarks,
-    );
-    const alone = detail({ ...anywhere, checks: [held] });
-    assert.deepEqual(anHourLater(planning.next, alone).flat(), ["checks-awaiting-approval"]);
-    // Hosts still count the told status as pending, and watching again starts from their answer.
-    const waiting = evaluate(watch({ awaitingBaseline: "all" }), alone, noRemarks, 0);
-    assert.deepEqual(waiting.changes, []);
-    const told = evaluate(waiting.next, alone, noRemarks, 60 * 60_000);
-    const again = { ...told.next, checksPending: true };
-    assert.deepEqual(anHourLater(again, alone).flat(), []);
-    assert.isFalse(evaluate(again, alone, noRemarks, 0).next.checksPending);
   });
 });
 

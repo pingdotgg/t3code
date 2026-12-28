@@ -59,25 +59,26 @@ const approvalKey = (check: PullRequestCheck) => {
   return isRunJob(check) ? `${run} ${check.name}` : `${run}/`;
 };
 
-// A status a bot holds until someone comments a command reads as pending, like a running build.
-// Only its description tells them apart: it names the command, or counts what Atlantis applied.
-// A running build can name one too: the command it runs, or how to retry it if it fails. Some
-// hosts put a check run's whole summary there, and its later lines can hold usage tips.
-const HELD_STATUS =
-  /^(?:(?!\b(?:running|building|testing|deploying|planning|applying|in progress)\b).)*?\b(?:comments?|run)[\s:"'`]+[@/][\w-]+(?![\w/-])|^\d+\/\d+ projects applied/i;
-const RETRY_ADVICE =
-  /\b(?:if|when|on|in case)\b.*\bfail|\bto (?:retry|re-?run|cancel|abort|stop)\b/i;
-const isHeldStatus = (check: PullRequestCheck) => {
+// Hosts report a status a bot holds until someone comments a command as pending, like a running
+// build. Only its description tells them apart: it names the command, or is Atlantis' apply tally.
+const COMMAND = /\b(?:comments?|run)[\s:"'`]+(?:@[\w-]+\s+|\/)([\w-]+)(?![\w/-])/gi;
+// Commands that follow or end CI are offered while it runs, whatever the text around them says.
+const OPTIONAL_COMMAND =
+  /^(?:status|progress|info|details|logs?|help|cancel|abort|stop|skip|retry|re-?run|re-?test|unsubscribe)$/i;
+// Queued or running CI can name commands too and must stay pending.
+const STILL_WORKING =
+  /\b(?:queu\w+|scheduled|triggered|start(?:ed|ing)|running|building|testing|deploying|planning|applying|in progress|runners?|agents?|workers?)\b|\b(?:if|when|on|in case)\b.*\bfail/i;
+const awaitsCommand = (check: PullRequestCheck) => {
   if (check.status !== "pending" || check.description === null) return false;
-  const line = check.description.slice(0, 500).split("\n", 1)[0]!;
-  return HELD_STATUS.test(line) && !RETRY_ADVICE.test(line);
+  // Some hosts put a whole summary there, whose later lines can hold usage tips.
+  const line = check.description.slice(0, 300).split("\n", 1)[0]!;
+  if (STILL_WORKING.test(line)) return false;
+  if (/^\d+\/\d+ projects applied/i.test(line)) return true;
+  for (const [, command] of line.matchAll(COMMAND)) {
+    if (!OPTIONAL_COMMAND.test(command!)) return true;
+  }
+  return false;
 };
-// A told hold is kept in `passedChecks` under a name that replaces the check's own, so its passing
-// later is still news. The tab keeps it apart from real check names. Marks come first in the list,
-// so its first name tells whether it has any.
-const HELD_MARK = "\t(held)";
-const heldName = (check: PullRequestCheck) => check.name + HELD_MARK;
-const hasHeldMark = (names: ReadonlyArray<string>) => names[0]?.endsWith(HELD_MARK) === true;
 
 const runningReview = Schema.Struct({
   status: Schema.Literal("running"),
@@ -156,18 +157,32 @@ export function evaluatePullRequestWatch(
   let checksPending = headMoved ? false : (watch.checksPending ?? watch.checksAwaitedSince != null);
   // An unavailable approval read cannot establish success or that no checks exist.
   let unread = false;
-  // Statuses held for a person's command are not running CI, required or not.
-  const gated: PullRequestCheck[] = [];
-  let requiredGated = false;
   const checks: PullRequestCheck[] = [];
+  const commandHolds = new Set<string>();
+  const linkedHolds: Array<readonly [index: number, check: PullRequestCheck]> = [];
   for (const check of detail.checks) {
     if (check.placeholder === true) {
       unread = true;
-    } else if (isHeldStatus(check)) {
-      gated.push(check);
-      if (check.required === true) requiredGated = true;
+    } else if (awaitsCommand(check)) {
+      if (workflowRunOf(check.url) !== null) linkedHolds.push([checks.length, check]);
+      // It waits on a person like a run awaiting approval. A required one cannot pass before the
+      // command, so the required checks pass without it.
+      checks.push({ ...check, status: "action-required", required: false });
+      commandHolds.add(approvalKey(check));
     } else {
       checks.push(check);
+    }
+  }
+  if (linkedHolds.length > 0) {
+    // The workflow run that posted a status can still start jobs, some of them required. Until it
+    // has finished, the status stays pending CI.
+    const running = new Set(
+      checks.filter((check) => check.status === "pending").map((check) => workflowRunOf(check.url)),
+    );
+    for (const [index, check] of linkedHolds) {
+      if (!running.has(workflowRunOf(check.url))) continue;
+      checks[index] = check;
+      commandHolds.delete(approvalKey(check));
     }
   }
   const failed = checks.filter(isFailedCheck);
@@ -179,7 +194,7 @@ export function evaluatePullRequestWatch(
   const failedBefore = failedChecks;
   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
   let toldFailed = false;
-  if (checks.length > 0 || gated.length > 0) {
+  if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
     // An unfinished baseline read keeps the seed below for the next one.
     checksPending =
@@ -236,17 +251,21 @@ export function evaluatePullRequestWatch(
       }),
     ];
   }
-  // The required checks cannot all pass while a status among them is held, so then every one counts.
-  const required = requiredGated ? [] : checks.filter((check) => check.required === true);
+  const required = checks.filter((check) => check.required === true);
   // Holds this read shows leave the other checks to pass alone. Required ones wait for a held
   // workflow run, whose jobs may be required, but not for an optional job.
   const gate = required.length > 0 ? required : checks.filter((check) => !held.includes(check));
   const apart = checks
     .filter((check) => required.length === 0 || (check.required !== true && isRunJob(check)))
     .map(approvalKey);
+  // A told command hold that has started running is ordinary CI: `gate` waits for a required one,
+  // whatever its description says by then.
+  for (const key of headMoved ? [] : (watch.commandHolds ?? [])) {
+    if (awaitingApproval.includes(key)) commandHolds.add(key);
+  }
   const passedNow =
     gate.length > 0 &&
-    awaitingApproval.every((key) => apart.includes(key)) &&
+    awaitingApproval.every((key) => apart.includes(key) || commandHolds.has(key)) &&
     gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
@@ -267,12 +286,6 @@ export function evaluatePullRequestWatch(
       failed.length === 0 &&
       awaitingApproval.length === 0 &&
       checks.every((check) => check.status !== "pending");
-    const toldHolds = hasHeldMark(told) ? told.filter((name) => name.endsWith(HELD_MARK)) : [];
-    const holdResolved = toldHolds.some(
-      (mark) =>
-        checks.some((check) => heldName(check) === mark) &&
-        !gated.some((check) => heldName(check) === mark),
-    );
     // A read can miss a hold, so nothing owed is dropped while one is known.
     owedChecks = !gateFailed && told.length > 0 && awaitingApproval.length > 0 ? owedChecks : owed;
     if (passedNow && (told.length === 0 || gateGrew)) {
@@ -289,7 +302,7 @@ export function evaluatePullRequestWatch(
         required.length > 0
           ? unfinished.filter((check) => check.required !== true).map((check) => check.name)
           : [];
-    } else if (settled && (owed.length > 0 || holdResolved)) {
+    } else if (settled && owed.length > 0) {
       changes.push({ kind: "checks-passed", count: checks.length, required: false });
       owedChecks = [];
     } else if (gateFailed) {
@@ -319,57 +332,28 @@ export function evaluatePullRequestWatch(
       : !passedNow
         ? told
         : required.length > 0
-          ? toldHolds.length > 0
-            ? [...toldHolds, ...gateNames]
-            : gateNames
+          ? gateNames
           : [...new Set([...told, ...gateNames])];
   }
-  let awaiting = changes.some((change) => change.kind === "checks-passed") ? held : newlyAwaiting;
+  const awaiting = changes.some((change) => change.kind === "checks-passed") ? held : newlyAwaiting;
+  if (awaiting.length > 0) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
 
-  // "Checks passed" alone reads as nothing left to do, so it names every held status again.
-  if (hasHeldMark(passedChecks) && changes.some((change) => change.kind === "checks-passed")) {
-    passedChecks = passedChecks.filter((name) => !name.endsWith(HELD_MARK));
-  }
-  const newlyGated = gated.filter((check) => !passedChecks.includes(heldName(check)));
-  const nowIso = DateTime.formatIso(DateTime.makeUnsafe(now));
-  // Only a head never read with checks, or with nothing but an untold held status, waits for more;
-  // a legacy watch's clock starts at its next push. CI can register late on any host, so every host
-  // waits, but an empty list is news only where a host always reports checks: elsewhere it can mean
-  // there are none.
+  // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
+  // push. CI can register late on any host, so every host waits, but running out of time is news
+  // only where a host always reports checks: elsewhere an empty list can mean there are none.
   const awaitedBefore =
     headMoved || watch.awaitingBaseline === "all"
-      ? nowIso
-      : (watch.checksAwaitedSince ?? (newlyGated.length > 0 ? nowIso : null));
+      ? DateTime.formatIso(DateTime.makeUnsafe(now))
+      : (watch.checksAwaitedSince ?? null);
   let checksAwaitedSince = checks.length > 0 ? null : awaitedBefore;
   const awaitedMs = checksAwaitedSince === null ? 0 : now - Date.parse(checksAwaitedSince);
-  const timedOut = !unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS;
-  // Told once nothing runs or fails. A hold this read shows waits on a person too, so it does not
-  // delay this one, but a hold it misses may have been approved and be running.
-  const restDone = () =>
-    checks.length === 0
-      ? timedOut
-      : !unread &&
-        failed.length === 0 &&
-        checks.every((check) => check.status !== "pending") &&
-        awaitingApproval.every((key) => held.some((check) => approvalKey(check) === key));
-  if (newlyGated.length > 0 && restDone()) {
-    awaiting = [...awaiting, ...newlyGated];
-    // A finished check with the same name keeps it. Otherwise every read would tell its pass again.
-    const replaced = newlyGated.filter((check) => !checks.some(({ name }) => name === check.name));
-    passedChecks = [
-      ...newlyGated.map(heldName),
-      ...passedChecks.filter((name) => !replaced.some((check) => check.name === name)),
-    ];
-  }
-  if (awaiting.length > 0) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
-  if (timedOut) {
-    if (gated.length === 0 && detail.capabilities.checksAlwaysReport === true) {
+  if (!unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS) {
+    if (detail.capabilities.checksAlwaysReport === true) {
       changes.push({ kind: "no-checks", minutes: Math.round(awaitedMs / 60_000) });
     }
     checksAwaitedSince = null;
     checksPending = false;
-  } else if (checksAwaitedSince !== null || (checksBaseline && unread && gated.length > 0)) {
-    // A held status seen by an unfinished baseline read can fail before the next one.
+  } else if (checksAwaitedSince !== null) {
     checksPending = true;
   }
 
@@ -438,6 +422,7 @@ export function evaluatePullRequestWatch(
       passedChecks,
       owedChecks,
       awaitingApproval,
+      ...(commandHolds.size > 0 && { commandHolds: [...commandHolds] }),
       remarksThrough,
       remarkIds,
       conflicting,
@@ -446,7 +431,7 @@ export function evaluatePullRequestWatch(
       wakes,
       // Only a read that cannot be trusted to show the checks leaves the baseline to the next one.
       ...(checksBaseline &&
-        (unread || (detail.headSha === undefined && detail.checks.length === 0)) && {
+        (unread || (detail.headSha === undefined && checks.length === 0)) && {
           awaitingBaseline: "checks" as const,
         }),
       checksAwaitedSince,
@@ -550,13 +535,9 @@ function listed<T>(items: ReadonlyArray<T>, line: (item: T) => string): Array<st
 
 const approvalBatch = (checks: ReadonlyArray<PullRequestCheck>) => ({
   total: checks.length,
-  lines: checks.slice(0, LISTED_ITEMS).map((check) => {
-    // Agents watching a PR ran the quoted command themselves until the line said whose step it is.
-    const waitsFor = isHeldStatus(check)
-      ? `: "${snippet(check.description ?? "")}" (leave this to a person unless the user asked for it)`
-      : "";
-    return `  - ${check.name}${waitsFor}${check.url ? ` ${check.url}` : ""}`;
-  }),
+  lines: checks
+    .slice(0, LISTED_ITEMS)
+    .map((check) => `  - ${check.name}${check.url ? ` ${check.url}` : ""}`),
 });
 
 const approvalLines = (
