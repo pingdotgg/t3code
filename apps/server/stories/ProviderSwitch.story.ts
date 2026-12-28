@@ -164,10 +164,14 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     () => {
       const t = Thread.ref("scheduled-ask-stop-provider-switch");
       return story(
-        Story.runningTurn(t, "plan the release"),
+        Story.when(Thread.create(t, { modelSelection: claudeModel })),
+        Story.when(Thread.send(t, "plan the release")),
+        Story.turnStarts(t, /plan the release/, { provider: claude, model: claudeModel.model }),
         Story.emit(Provider.turnCompleted(t)),
-        Story.when(Thread.send(t, "check the branches", daily)),
-        Story.turnStarts(t, /check the branches/),
+        Story.when(Thread.send(t, "check the branches", { ...daily, modelSelection: codexModel })),
+        Story.call(claude.unloadThread, { threadId: t }),
+        Story.succeed(claude.unloadThread),
+        Story.turnStarts(t, /check the branches/, { provider: codex, model: codexModel.model }),
         Story.emit(askToDelete(t)),
 
         Story.when(Thread.queue(t, "run with Claude", { modelSelection: claudeModel })),
