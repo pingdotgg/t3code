@@ -29,7 +29,7 @@ import { Children, type CSSProperties, isValidElement, type ReactNode, useState 
 import type { MessageResolver } from "~/i18n/messages";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
-import { textDirection } from "~/textDirection";
+import { POP_DIRECTIONAL_ISOLATE, textDirection, textDirectionIsolate } from "~/textDirection";
 
 import { Badge } from "../ui/badge";
 import { InlineButton } from "../ui/button";
@@ -63,7 +63,11 @@ export function PullRequestLabelChip({
   const tooltip =
     name === label.name
       ? label.description
-      : [label.name, label.description].filter(Boolean).join(" · ");
+      : label.description
+        ? [label.name, label.description]
+            .map((text) => `${textDirectionIsolate(text)}${text}${POP_DIRECTIONAL_ISOLATE}`)
+            .join(" · ")
+        : label.name;
   const badge = (
     <Badge
       size={size}
