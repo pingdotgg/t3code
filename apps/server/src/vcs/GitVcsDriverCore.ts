@@ -2871,45 +2871,46 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return last === undefined || now - last >= Duration.toMillis(REMOTE_HEAD_REFRESH_INTERVAL);
   });
 
-  // Only `git config` honors `GIT_CONFIG`; fetch reads the full config stack.
-  const readRemoteConfig = (operation: string, cwd: string, args: readonly string[]) =>
-    executeGit(operation, cwd, args, {
-      allowNonZeroExit: true,
-      env: { GIT_CONFIG: undefined },
-    }).pipe(Effect.map(({ stdout }) => stdout));
-
-  // Git's own opt-outs from moving `<remote>/HEAD` on fetch; "create" and "always" still follow.
-  const followsRemoteHead = (cwd: string, gitDirArgs: readonly string[], remoteName: string) =>
-    readRemoteConfig("GitVcsDriver.refreshRemoteHead", cwd, [
-      ...gitDirArgs,
-      "config",
-      "--get",
-      `remote.${remoteName}.followRemoteHEAD`,
-    ]).pipe(
-      Effect.map(trimAsciiWhitespace),
-      Effect.map(
-        (follow) => follow !== "never" && follow !== "warn" && !follow.startsWith("warn-if-not-"),
-      ),
+  const readRemoteHeadConfig = Effect.fnUntraced(function* (
+    gitCommonDir: string,
+    cwd: string,
+    remoteName: string,
+  ) {
+    const { stdout } = yield* executeGit(
+      "GitVcsDriver.refreshRemoteHead",
+      cwd,
+      [
+        "--git-dir",
+        gitCommonDir,
+        "config",
+        "--null",
+        "--get-regexp",
+        "^remote\\..*\\.(fetch|followremotehead)$",
+      ],
+      // Only `git config` honors `GIT_CONFIG`; fetch reads the full config stack.
+      { allowNonZeroExit: true, env: { GIT_CONFIG: undefined } },
+    ).pipe(
+      // `git config` starts no hooks, so it needs no extra process to find the ones to turn off.
+      Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "all" }),
     );
-
-  // A fetch says nothing of a default branch it was not told to fetch, as in a single-branch clone.
-  const fetchesEveryBranch = (cwd: string, gitDirArgs: readonly string[], remoteName: string) =>
-    readRemoteConfig("GitVcsDriver.fetchRemoteForStatus", cwd, [
-      ...gitDirArgs,
-      "config",
-      "--get-all",
-      `remote.${remoteName}.fetch`,
-    ]).pipe(
-      Effect.map((refspecs) =>
-        refspecs
-          .split("\n")
-          .some(
-            (refspec) =>
-              trimAsciiWhitespace(refspec).replace(/^\+/, "") ===
-              `refs/heads/*:refs/remotes/${remoteName}/*`,
-          ),
-      ),
-    );
+    let follow = "";
+    let fetchesEveryBranch = false;
+    for (const record of stdout.split("\0")) {
+      const [key, value = ""] = record.split("\n");
+      if (key === `remote.${remoteName}.followremotehead`) follow = value;
+      if (
+        key === `remote.${remoteName}.fetch` &&
+        value.replace(/^\+/, "") === `refs/heads/*:refs/remotes/${remoteName}/*`
+      ) {
+        fetchesEveryBranch = true;
+      }
+    }
+    return {
+      // Git's own opt-outs from moving `<remote>/HEAD` on fetch; "create" and "always" still follow.
+      follows: follow !== "never" && follow !== "warn" && !follow.startsWith("warn-if-not-"),
+      fetchesEveryBranch,
+    };
+  });
 
   // Fetch never moves an existing `<remote>/HEAD` (before Git 2.48 nothing can make it), so a
   // remote that changed its default branch kept the old one here. Only the background poll is
@@ -2922,6 +2923,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         readonly sshEnv: NodeJS.ProcessEnv;
         readonly headDue: boolean;
         readonly headUnmoved: boolean;
+        readonly follows?: boolean | undefined;
       },
     ) {
       if (background?.headDue === false) return;
@@ -2936,7 +2938,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const fetchCwd =
         path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
       const gitDirArgs = ["--git-dir", gitCommonDir];
-      if (!(yield* followsRemoteHead(fetchCwd, gitDirArgs, remoteName))) return;
+      const follows =
+        background?.follows ??
+        (yield* readRemoteHeadConfig(gitCommonDir, fetchCwd, remoteName)).follows;
+      if (!follows) return;
       const before = yield* resolveDefaultBranchName(fetchCwd, remoteName, gitDirArgs);
       // `set-head --auto` rewrites `<remote>/HEAD` and appends to its reflog even when the
       // default is unchanged, so every poll would dirty the repository. Ask first.
@@ -3120,13 +3125,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           return yield* hookStarts;
         });
         if (yield* hookReady) {
-          // `ls-remote` makes the remote list every ref, pull requests included. From Git 2.48 this
-          // fetch can name a moved default branch on stdout instead, unless it is `--quiet`.
-          const reportsHead =
-            headDue &&
-            (yield* gitAtLeast(fetchCwd, 48)) &&
-            (yield* followsRemoteHead(fetchCwd, ["--git-dir", gitCommonDir], remoteName)) &&
-            (yield* fetchesEveryBranch(fetchCwd, ["--git-dir", gitCommonDir], remoteName));
+          // `ls-remote` makes the remote list every ref, pull requests included. From Git 2.49 this
+          // fetch can name a moved default branch on stdout instead, unless it is `--quiet`. In a
+          // bare repository, Git 2.48 checks the repository's own HEAD, not `<remote>/HEAD`.
+          const headConfig =
+            headDue && (yield* gitAtLeast(fetchCwd, 49))
+              ? yield* readRemoteHeadConfig(gitCommonDir, fetchCwd, remoteName)
+              : undefined;
+          // A fetch says nothing of a default branch it was not told to fetch, as in a
+          // single-branch clone.
+          const reportsHead = headConfig?.follows === true && headConfig.fetchesEveryBranch;
           const { stdout } = yield* executeGit(
             "GitVcsDriver.fetchRemoteForStatus",
             fetchCwd,
@@ -3158,7 +3166,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   ),
             ),
           );
-          return { sshEnv, headDue, headUnmoved: reportsHead && stdout === "" };
+          return {
+            sshEnv,
+            headDue,
+            headUnmoved: reportsHead && stdout === "",
+            follows: headConfig?.follows,
+          };
         }
         const { stderr } = yield* executeGit(
           "GitVcsDriver.fetchRemoteForStatus.download",

@@ -11548,7 +11548,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           ),
         );
         yield* polling.statusDetailsRemote(cwd);
-        assert.equal(listings, gitAtLeast(48) ? 0 : 1);
+        assert.equal(listings, gitAtLeast(49) ? 0 : 1);
 
         yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/main"]);
         yield* TestClock.adjust("5 minutes");
