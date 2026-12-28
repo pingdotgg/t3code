@@ -3613,6 +3613,16 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       tailCase: "thinking",
     },
     {
+      name: "older unresolved preserved metadata",
+      version: "2.1.325",
+      resumesAtThinking: false,
+      segmentOnly: false,
+      prepareDeclines: false,
+      sourceSegmentOnly: false,
+      shapeRejects: false,
+      tailCase: "missing-ids",
+    },
+    {
       name: "current",
       version: "2.1.326",
       resumesAtThinking: true,
@@ -3954,7 +3964,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           );
           assert.equal(h.claude.closeCount(), closesBeforeSegment);
           yield* h.runtime.discardPreparedCompaction!(prepared);
-        } else if (tailCase === "retained-only") {
+        } else if (tailCase === "retained-only" || tailCase === "missing-ids") {
           yield* fileSystem.writeFileString(sourcePath, transcript.join("\n") + "\n");
           const closesBeforeRetained = h.claude.closeCount();
           assert.isNull(

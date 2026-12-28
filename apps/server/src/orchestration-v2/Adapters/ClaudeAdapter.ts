@@ -19288,7 +19288,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               openEntries === undefined ||
               openTail === undefined ||
               (!sourceProcess?.resumesAtThinking &&
-                claudeCompactionCutIsThinkingOnly(openTail.entries, undefined, openTail.retained))
+                (openTail.retained === undefined ||
+                  claudeCompactionCutIsThinkingOnly(
+                    openTail.entries,
+                    undefined,
+                    openTail.retained,
+                  )))
             ) {
               return null;
             }
@@ -19311,7 +19316,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (
               tail === undefined ||
               (!sourceProcess?.resumesAtThinking &&
-                claudeCompactionCutIsThinkingOnly(tail.entries, undefined, tail.retained))
+                (tail.retained === undefined ||
+                  claudeCompactionCutIsThinkingOnly(tail.entries, undefined, tail.retained)))
             )
               return null;
             const uuids = yield* Effect.forEach(Array.from({ length: tail.size }), () =>

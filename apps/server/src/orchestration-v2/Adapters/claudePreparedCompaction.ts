@@ -565,7 +565,7 @@ const entriesLoadedThroughCut = (
   const boundaryIndex = throughCut.findLastIndex(isCompactBoundary);
   const boundary = boundaryIndex < 0 ? undefined : throughCut[boundaryIndex];
   const preserved = preservedUuids(entries, boundary);
-  if (preserved.unknown) return null;
+  if (preserved.unknown || preserved.unresolved) return null;
   const retained = preserved.uuids;
   const startUuid = boundary === undefined ? undefined : uuidOf(boundary);
   const start =
