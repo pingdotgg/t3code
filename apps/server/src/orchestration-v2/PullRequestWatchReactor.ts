@@ -894,7 +894,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         (detail.headSha !== undefined && detail.headSha !== watch.headSha) ||
         now - Date.parse(watch.pushedAt) >= PUSH_GRACE_MS,
     );
-    const running = detail.checks.some((check) => check.status === "pending");
+    const running = detail.checks.some((check) => check.status === "pending" && !check.placeholder);
     lastReads.set(group.key, {
       ...(pending && { pending }),
       ...(deferredThrough !== undefined && { deferredThrough }),

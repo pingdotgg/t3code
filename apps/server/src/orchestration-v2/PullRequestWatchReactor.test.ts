@@ -1095,13 +1095,25 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         yield* Queue.offer(events, undefined);
         // The clock never moves, so no sweep can be the one that reads the failure.
         yield* Queue.take(detailReads);
-        // Another change forces a read, but the watch already knows about the failure.
-        status = "failed and another check passed";
+        // A failed workflow lookup is not a running job. An unchanged sweep
+        // should not fetch the full detail again just for its placeholder.
+        checks = [
+          ...checks,
+          {
+            name: "Workflow status",
+            status: "pending",
+            description: null,
+            url: null,
+            placeholder: true,
+          },
+        ];
+        status = "failed and workflow status unavailable";
         yield* Queue.offer(events, undefined);
         yield* Queue.take(detailReads);
         // A sweep waits for the change read in flight.
         yield* reactor.sweep;
         yield* worker.drain();
+        assert.equal(yield* Queue.size(detailReads), 0);
         const woken = yield* wakes;
         assert.lengthOf(woken, 1);
         assert.include(woken[0]!.notification?.summary ?? "", "failed");
