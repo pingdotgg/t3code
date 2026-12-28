@@ -290,6 +290,10 @@ export const layer = Layer.effectDiscard(
             createdBy: "agent",
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
             creationSource: request.delivery === "message_text" ? "server" : "provider",
+            // App-owned text reads the same on any session; buffered output exists only on its own.
+            ...(request.delivery === "message_text"
+              ? {}
+              : { wakeProviderThreadId: request.providerThreadId }),
           })
           .pipe(Effect.tap((dispatched) => followRun(request, messageId, dispatched)));
         yield* (request.dispatchIfCurrent ?? Effect.asSome)(dispatch).pipe(
@@ -301,6 +305,12 @@ export const layer = Layer.effectDiscard(
                 providerThreadId: request.providerThreadId,
                 projectId: error.projectId,
                 instanceId: error.instanceId,
+              }).pipe(Effect.andThen(request.clearIfCurrent?.() ?? Effect.void)),
+            // Otherwise the adapter keeps the wake buffered and its session never reads as idle.
+            OrchestratorWakeSessionReplacedError: () =>
+              Effect.logInfo("orchestration-v2.provider-continuation.session-replaced", {
+                threadId: request.threadId,
+                providerThreadId: request.providerThreadId,
               }).pipe(Effect.andThen(request.clearIfCurrent?.() ?? Effect.void)),
           }),
         );

@@ -198,6 +198,61 @@ describe("ProviderContinuationService", () => {
     }).pipe(Effect.provide(harnessLayer("continuation-replaced-session")), Effect.scoped),
   );
 
+  it.effect(
+    "releases a wake whose session is active again on a thread now on another provider",
+    () =>
+      Effect.gen(function* () {
+        yield* createThread(threadId);
+        const now = yield* DateTime.now;
+        // A roster update from the old session makes its row the active one again.
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make(`evt:${providerThreadId}`),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: providerThreadId,
+                driver: ProviderDriverKind.make("claudeAgent"),
+                providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+                providerSessionId: null,
+                appThreadId: threadId,
+                ownerNodeId: null,
+                nativeThreadRef: null,
+                nativeConversationHeadRef: null,
+                status: "idle",
+                firstRunOrdinal: 1,
+                lastRunOrdinal: 1,
+                handoffIds: [],
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+        const wakeReleased = yield* Deferred.make<void>();
+        const runCreated = yield* awaitEvent(
+          (event) => event.type === "run.created" && event.threadId === threadId,
+        );
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        yield* requests.offer({
+          threadId,
+          providerThreadId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          detail: "Background command completed.",
+          clearIfCurrent: () => Effect.asVoid(Deferred.succeed(wakeReleased, undefined)),
+        });
+        const outcome = yield* Effect.raceFirst(
+          Fiber.join(runCreated).pipe(Effect.as("ran on the other provider")),
+          Deferred.await(wakeReleased).pipe(Effect.as("released")),
+        );
+
+        assert.equal(outcome, "released");
+      }).pipe(Effect.provide(harnessLayer("continuation-switched-provider")), Effect.scoped),
+  );
+
   it.effect("shortens an over-limit buffered wake and still refuses an over-limit prompt", () =>
     Effect.gen(function* () {
       yield* createThread(threadId);
@@ -690,7 +745,12 @@ describe("ProviderContinuationService", () => {
         const wakeQueued = yield* awaitEvent(
           (event) => event.type === "run.created" && event.payload.ordinal === 3,
         );
-        yield* requests.offer({ threadId, providerThreadId, driver, detail: null });
+        yield* requests.offer({
+          threadId,
+          providerThreadId: closing.providerThreadId!,
+          driver,
+          detail: null,
+        });
         yield* Fiber.join(wakeQueued);
 
         const now = yield* DateTime.now;

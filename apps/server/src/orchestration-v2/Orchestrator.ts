@@ -6,7 +6,7 @@ import {
   type GuestMessageId,
   type NodeId,
   type ProviderSessionId,
-  type ProviderThreadId,
+  ProviderThreadId,
   CommandId,
   MessageId,
   RunId,
@@ -544,6 +544,16 @@ export class OrchestratorCommandIdConflictError extends Schema.TaggedError<Orche
   }
 }
 
+/** A buffered wake whose session the thread no longer runs on; only that session holds its output. */
+export class OrchestratorWakeSessionReplacedError extends Schema.TaggedError<OrchestratorWakeSessionReplacedError>()(
+  "OrchestratorWakeSessionReplacedError",
+  { commandId: CommandId, threadId: ThreadId, providerThreadId: ProviderThreadId },
+) {
+  override get message(): string {
+    return `Thread ${this.threadId} no longer runs on provider thread ${this.providerThreadId}, so its buffered wake has no turn to run in.`;
+  }
+}
+
 export const OrchestratorV2Error = Schema.Union([
   OrchestratorDispatchError,
   OrchestratorThreadAlreadyExistsError,
@@ -559,6 +569,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
   OrchestratorSteerBlockedByQuestionError,
+  OrchestratorWakeSessionReplacedError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
@@ -572,10 +583,21 @@ export type QueuedRunEditCommand = Extract<
   /** An agent rewords the text without seeing what its links carry, so omitted ones are kept. */
   readonly keepContextLinks?: true;
 };
+export type MessageDispatchCommand = Extract<
+  OrchestrationV2Command,
+  { readonly type: "message.dispatch" }
+> & {
+  /** The session that buffered this wake. The dispatch is refused when its run would be on another. */
+  readonly wakeProviderThreadId?: ProviderThreadId;
+};
 type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "queued-run.edit" }>
+  | Exclude<
+      OrchestrationV2ServerCommand,
+      { readonly type: "run.interrupt" | "queued-run.edit" | "message.dispatch" }
+    >
   | RunInterruptCommand
-  | QueuedRunEditCommand;
+  | QueuedRunEditCommand
+  | MessageDispatchCommand;
 
 /** Chips that are words of the sentence. Rewording it may drop them, unlike something attached. */
 const SENTENCE_CHIP_KINDS = new Set(["mention", "skill", "environment"]);
@@ -9151,7 +9173,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    command: MessageDispatchCommand,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     options?: {
@@ -10154,6 +10176,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       askingProviderThreadId === undefined
         ? dispatchProviderThread(projection, { ...command, delegatedCompletion }, freshContext)
         : projection.providerThreads.find((candidate) => candidate.id === askingProviderThreadId);
+    // On any other session the run would prompt an agent that never produced the buffered output.
+    if (
+      command.wakeProviderThreadId !== undefined &&
+      activeProviderThread !== undefined &&
+      (activeProviderThread.id !== command.wakeProviderThreadId ||
+        activeProviderThread.providerInstanceId !== modelSelection.instanceId)
+    ) {
+      return yield* new OrchestratorWakeSessionReplacedError({
+        commandId: command.commandId,
+        threadId: command.threadId,
+        providerThreadId: command.wakeProviderThreadId,
+      });
+    }
     const activeRun = projection.runs.find(isActiveRun);
     // Messages after failed or stopped worktree setup must wait for a worktree,
     // rather than start in the project checkout.
@@ -20691,7 +20726,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-            cause._tag === "OrchestratorSteerBlockedByQuestionError"
+            cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
+            cause._tag === "OrchestratorWakeSessionReplacedError"
           ) {
             return yield* cause;
           }
