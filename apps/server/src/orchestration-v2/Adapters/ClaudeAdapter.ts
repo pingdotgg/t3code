@@ -385,7 +385,7 @@ function claudePromptCacheTtlMs(
 // getContextUsage reports a 150,000 window as a 117,000 threshold, for every catalog model.
 const CLAUDE_AUTO_COMPACT_RESERVE_TOKENS = 33_000;
 
-// A /compact of a large session takes minutes; one still running after this is stuck.
+// Copying or compacting a large session can take minutes; either one still running after this is stuck.
 const CLAUDE_BACKGROUND_COMPACTION_TIMEOUT = "20 minutes";
 
 // Claude Code's isEnvTruthy.
@@ -1736,6 +1736,7 @@ const runClaudeWorker = Effect.fn("runClaudeWorker")(function* (input: {
     | ForkSessionOptions
     | (GetSubagentMessagesOptions & { readonly agentId: string });
   readonly environment: NodeJS.ProcessEnv;
+  readonly timeout?: Duration.Input;
 }) {
   const path = yield* Path.Path;
   const fromSource = import.meta.url.endsWith(".ts");
@@ -1766,7 +1767,7 @@ const runClaudeWorker = Effect.fn("runClaudeWorker")(function* (input: {
     ),
     // Complete session histories have no status-probe size limit; stderr stays bounded.
     input.method === "forkSession" ? undefined : { maxStdoutBytes: Number.POSITIVE_INFINITY },
-  ).pipe(Effect.timeout("30 seconds"));
+  ).pipe(Effect.timeout(input.timeout ?? "30 seconds"));
   if (result.code !== 0) {
     return yield* new ClaudeAgentSdkQueryRunnerError({
       method: input.method,
@@ -19123,17 +19124,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* fileSystem
                 .symlink(source.path, linkedSource)
                 .pipe(Effect.catch(() => fileSystem.link(source.path, linkedSource)));
-              const { sessionId } = yield* queryRunner.forkSession({
-                sessionId: sourceNativeThreadId,
-                options: {
-                  upToMessageId: cutPoint,
-                  title: CLAUDE_COMPACTION_TITLE,
-                  readHead: false,
-                },
-                environment: { ...adapterOptions.environment, CLAUDE_CONFIG_DIR: home },
-                threadId,
-                providerSessionId: input.providerSessionId,
-              });
+              const { sessionId } = yield* queryRunner
+                .forkSession({
+                  sessionId: sourceNativeThreadId,
+                  options: {
+                    upToMessageId: cutPoint,
+                    title: CLAUDE_COMPACTION_TITLE,
+                    readHead: false,
+                  },
+                  environment: { ...adapterOptions.environment, CLAUDE_CONFIG_DIR: home },
+                  timeout: CLAUDE_BACKGROUND_COMPACTION_TIMEOUT,
+                  threadId,
+                  providerSessionId: input.providerSessionId,
+                })
+                .pipe(Effect.forkScoped, Effect.flatMap(Fiber.join), scopedInSession);
               const copyName = `${sessionId}.jsonl`;
               // Unlike a rename, a link never replaces a file that is already there.
               return yield* Effect.acquireRelease(
