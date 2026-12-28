@@ -98,6 +98,7 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 import { windowsMountFor } from "../workspace/windowsDriveMount.ts";
 
 const CHECKPOINT_REFS_PREFIX_SLASH = `${CHECKPOINT_REFS_PREFIX}/`;
+const REMOVED_CHECKOUT_REFS = `${CHECKPOINT_REFS_PREFIX}/removed-worktrees`;
 
 function filterPrivateCheckpointRefs(stdout: string): string {
   if (!stdout.includes(CHECKPOINT_REFS_PREFIX_SLASH)) {
@@ -4042,13 +4043,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
 
   // `<prefix>/heads/<branch>` or `<prefix>/detached`, at the commit. Keyed by path: Git drops the
-  // worktree's own metadata with it.
+  // worktree's own metadata with it. Under the checkpoint prefix, which branch listings skip.
   const removedCheckoutPrefix = Effect.fnUntraced(function* (worktreePath: string) {
     const hash = yield* digest.digest(
       Digest.sha256,
       new TextEncoder().encode(path.resolve(worktreePath)),
     );
-    return `refs/t3/removed-worktrees/${Hex.encode(hash).slice(0, 16)}`;
+    return `${REMOVED_CHECKOUT_REFS}/${Hex.encode(hash).slice(0, 16)}`;
   });
   const listRemovedCheckoutRefs = Effect.fnUntraced(function* (cwd: string, prefix: string) {
     const listed = yield* runGitStdout("GitVcsDriver.listRemovedCheckoutRefs", cwd, [
@@ -4065,25 +4066,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
   });
 
+  const deleteRemovedCheckoutRefs = (cwd: string, refs: ReadonlyArray<{ readonly ref: string }>) =>
+    Effect.forEach(
+      refs,
+      ({ ref }) =>
+        runGit("GitVcsDriver.deleteRemovedCheckoutRefs", cwd, [
+          "-c",
+          "core.hooksPath=/dev/null",
+          "update-ref",
+          "-d",
+          ref,
+        ]),
+      { discard: true },
+    );
+
   const forgetRemovedCheckout: GitVcsDriver.GitVcsDriver["Service"]["forgetRemovedCheckout"] =
     Effect.fn("GitVcsDriver.forgetRemovedCheckout")(function* ({ cwd, worktreePath }) {
       const refs = yield* listRemovedCheckoutRefs(cwd, yield* removedCheckoutPrefix(worktreePath));
-      yield* Effect.forEach(
-        refs,
-        ({ ref }) =>
-          runGit("GitVcsDriver.forgetRemovedCheckout", cwd, [
-            "-c",
-            "core.hooksPath=/dev/null",
-            "update-ref",
-            "-d",
-            ref,
-          ]),
-        { discard: true },
-      );
+      yield* deleteRemovedCheckoutRefs(cwd, refs);
     });
 
   const recordRemovedCheckout: GitVcsDriver.GitVcsDriver["Service"]["recordRemovedCheckout"] =
-    Effect.fn("GitVcsDriver.recordRemovedCheckout")(function* (worktreePath) {
+    Effect.fn("GitVcsDriver.recordRemovedCheckout")(function* ({ worktreePath, threadBranch }) {
       const head = trimAsciiWhitespace(
         yield* runGitStdout(
           "GitVcsDriver.recordRemovedCheckout.head",
@@ -4092,10 +4096,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           true,
         ),
       );
+      // A removal that failed after it was recorded can have left an older record.
+      yield* forgetRemovedCheckout({ cwd: worktreePath, worktreePath });
+      if (head === `refs/heads/${threadBranch}`) return;
       const { commitSha } = yield* resolveCommit({ cwd: worktreePath, revision: "HEAD" });
       const prefix = yield* removedCheckoutPrefix(worktreePath);
-      // First: an older record can hold a ref whose name this one would nest under.
-      yield* forgetRemovedCheckout({ cwd: worktreePath, worktreePath });
       yield* runGit("GitVcsDriver.recordRemovedCheckout", worktreePath, [
         "-c",
         "core.hooksPath=/dev/null",
@@ -11586,13 +11591,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
       : {};
 
-    // Both reads leave the repository alone, so they share one round trip before the checkout.
-    const [configuredCheckoutWorkers, base] = yield* Effect.all(
+    // These reads leave the repository alone, so they share one round trip before the checkout.
+    const [configuredCheckoutWorkers, base, removedCheckouts] = yield* Effect.all(
       [
         readConfigValue(input.cwd, "checkout.workers"),
         input.newRefName && input.baseRefName
           ? resolveBranchBase(input.cwd, input.baseRefName)
           : Effect.succeed(null),
+        listRemovedCheckoutRefs(input.cwd, REMOVED_CHECKOUT_REFS).pipe(
+          Effect.orElseSucceed(() => []),
+        ),
       ],
       { concurrency: "unbounded" },
     );
@@ -11807,6 +11815,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ),
       ),
     );
+
+    // A record of the worktree that was here before must not outlive this one.
+    if (removedCheckouts.length > 0) {
+      const prefix = `${yield* removedCheckoutPrefix(worktreePath)}/`;
+      yield* deleteRemovedCheckoutRefs(
+        input.cwd,
+        removedCheckouts.filter(({ ref }) => ref.startsWith(prefix)),
+      ).pipe(Effect.ignore({ log: true }));
+    }
 
     yield* updateWorktreeSubmodules(worktreePath, options);
 

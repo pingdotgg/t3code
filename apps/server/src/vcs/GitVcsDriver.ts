@@ -657,10 +657,14 @@ export class GitVcsDriver extends Context.Service<
       readonly branch?: string;
     }) => Effect.Effect<void, GitCommandError>;
     /**
-     * Keeps the branch or commit `worktreePath` has checked out, for a caller about to remove it.
-     * The record is a private ref in its repository, so Git keeps a detached commit too.
+     * Keeps what `worktreePath` has checked out, for a caller about to remove it. Nothing is kept
+     * for a checkout on its thread's branch, which restoring uses anyway. The record is a private
+     * ref in its repository, so Git keeps a detached commit too. `createWorktree` drops it.
      */
-    readonly recordRemovedCheckout: (worktreePath: string) => Effect.Effect<void, GitCommandError>;
+    readonly recordRemovedCheckout: (input: {
+      readonly worktreePath: string;
+      readonly threadBranch: string | null;
+    }) => Effect.Effect<void, GitCommandError>;
     /** Null when nothing was recorded for a worktree of the repository at `cwd`. */
     readonly findRemovedCheckout: (input: {
       readonly cwd: string;

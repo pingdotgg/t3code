@@ -163,7 +163,6 @@ export const recreateRemovedCheckout = Effect.fn("restoreMissingWorktree.recreat
         Effect.andThen(gitWorkflow.createWorktree({ cwd, ...refs, path: worktreePath }, options)),
         Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),
       );
-    yield* gitWorkflow.forgetRemovedCheckout(input).pipe(Effect.ignore({ log: true }));
     return true;
   },
 );

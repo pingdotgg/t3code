@@ -2482,16 +2482,21 @@ const make = Effect.gen(function* () {
                     Effect.filterOrElse(
                       (inspected) => inspected.keep !== null || !resumable,
                       (inspected) =>
-                        git.recordRemovedCheckout(checkout.worktreePath).pipe(
-                          Effect.as(inspected),
-                          Effect.catch((error) =>
-                            Effect.succeed({
-                              keep: cleanupFailureReason(error),
-                              force: false,
-                              bytes: inspected.bytes,
-                            }),
+                        git
+                          .recordRemovedCheckout({
+                            worktreePath: checkout.worktreePath,
+                            threadBranch: thread.branch,
+                          })
+                          .pipe(
+                            Effect.as(inspected),
+                            Effect.catch((error) =>
+                              Effect.succeed({
+                                keep: cleanupFailureReason(error),
+                                force: false,
+                                bytes: inspected.bytes,
+                              }),
+                            ),
                           ),
-                        ),
                     ),
                     Effect.tap((inspected) =>
                       Effect.sync(() => {
@@ -2874,7 +2879,8 @@ const make = Effect.gen(function* () {
             }
             const repository = yield* worktreeRepository(worktreePath);
             const adminDir = yield* worktreeAdminDir(worktreePath);
-            if (resumable) yield* git.recordRemovedCheckout(worktreePath);
+            if (resumable)
+              yield* git.recordRemovedCheckout({ worktreePath, threadBranch: thread.branch });
             yield* removeLinkedWorktree({
               operation: "StorageCleanup.cleanupGit",
               cwd: repository,

@@ -1734,8 +1734,19 @@ it.live("removes and restores a thread folder without layout commands nobody app
 
       // Approved as written now, both run again.
       yield* approveLayoutCommands;
-      yield* run(kept!.worktree.path, "switch", "-q", "-c", "other");
-      yield* (yield* GitVcsDriver.GitVcsDriver).recordRemovedCheckout(kept!.worktree.path);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const checkout = { worktreePath: kept!.worktree.path, threadBranch: "kept" };
+      const hookRuns = `${project}/.git/hook-runs`;
+      yield* run(checkout.worktreePath, "switch", "-q", "-c", "other");
+      yield* driver.recordRemovedCheckout(checkout);
+      // Set up once per folder: the hook fails when Git runs it there again.
+      yield* fileSystem.makeDirectory(`${project}/.git/hooks`, { recursive: true });
+      yield* fileSystem.writeFileString(`${project}/.git/info/exclude`, ".local-build/\n");
+      yield* fileSystem.writeFileString(
+        `${project}/.git/hooks/post-checkout`,
+        `#!/bin/sh\necho run >> "${hookRuns}"\nmkdir .local-build\n`,
+        { mode: 0o755 },
+      );
       yield* fileSystem.remove(kept!.worktree.path, { recursive: true });
       yield* run(project, "worktree", "prune");
       yield* taskFolders.restore({
@@ -1746,7 +1757,24 @@ it.live("removes and restores a thread folder without layout commands nobody app
       });
       assert.isTrue(yield* ran("create-2"));
       // The command lays out the thread's branch; the checkout had moved to another before removal.
-      assert.equal(yield* run(kept!.worktree.path, "symbolic-ref", "--short", "HEAD"), "other");
+      assert.equal(yield* run(checkout.worktreePath, "symbolic-ref", "--short", "HEAD"), "other");
+
+      // A command that already lays out the recorded branch leaves nothing to switch.
+      yield* driver.recordRemovedCheckout(checkout);
+      yield* fileSystem.remove(checkout.worktreePath, { recursive: true });
+      yield* fileSystem.remove(hookRuns);
+      yield* run(project, "worktree", "prune");
+      yield* taskFolders.restore({
+        taskFolder: keptFolder,
+        branch: "other",
+        projectCommands: "permitted",
+        recreate: () => Effect.die("the layout command rebuilds the folder"),
+      });
+      assert.equal(yield* run(checkout.worktreePath, "symbolic-ref", "--short", "HEAD"), "other");
+      assert.equal(yield* fileSystem.readFileString(hookRuns), "run\n");
+      assert.isNull(
+        yield* driver.findRemovedCheckout({ cwd: project, worktreePath: checkout.worktreePath }),
+      );
       yield* taskFolders.remove({
         root: keptFolder.root,
         force: true,

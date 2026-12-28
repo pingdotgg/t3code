@@ -306,7 +306,7 @@ it.effect("recreates the checkout cleanup recorded instead of the thread's branc
     yield* git(workspaceRoot, ["remote", "add", "origin", originRoot]);
     yield* git(workspaceRoot, ["worktree", "add", "-b", thread.branch, worktreePath]);
     const cleanUp = Effect.gen(function* () {
-      yield* driver.recordRemovedCheckout(worktreePath);
+      yield* driver.recordRemovedCheckout({ worktreePath, threadBranch: thread.branch });
       yield* driver.removeWorktree({ cwd: workspaceRoot, path: worktreePath });
     });
     const checkedOut = Effect.all([
@@ -329,7 +329,14 @@ it.effect("recreates the checkout cleanup recorded instead of the thread's branc
     yield* restore.restore(thread);
     assert.deepEqual(yield* checkedOut, ["", unpushed]);
 
-    // The record is used once: a worktree removed by hand comes back on the thread's branch.
+    // Another worktree made at the path ends the record. Removed by hand, it is the thread's branch
+    // that comes back.
+    yield* cleanUp;
+    yield* driver.createWorktree({
+      cwd: workspaceRoot,
+      refName: thread.branch,
+      path: worktreePath,
+    });
     yield* driver.removeWorktree({ cwd: workspaceRoot, path: worktreePath });
     yield* restore.restore(thread);
     assert.equal((yield* checkedOut)[0], thread.branch);

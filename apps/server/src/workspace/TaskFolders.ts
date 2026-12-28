@@ -1508,6 +1508,20 @@ const make = Effect.gen(function* () {
             projectIsWorktree:
               taskPlan.projectIsRepository && (yield* isRepository(empty.projectPath)),
           };
+          // The command made these without `createWorktree`, which drops an earlier folder's records.
+          yield* Effect.forEach(
+            [
+              ...taskFolder.repositories,
+              ...(taskFolder.projectIsWorktree
+                ? [{ worktreePath: taskFolder.projectPath, repositoryPath: taskFolder.projectRoot }]
+                : []),
+            ],
+            ({ repositoryPath, worktreePath }) =>
+              git
+                .forgetRemovedCheckout({ cwd: repositoryPath, worktreePath })
+                .pipe(Effect.ignore({ log: true })),
+            { concurrency: 4, discard: true },
+          );
           yield* store.put(taskFolder);
           return {
             taskFolder,
@@ -2093,7 +2107,16 @@ const make = Effect.gen(function* () {
       const removed = yield* git.findRemovedCheckout(recorded);
       if (removed === null) return;
       const { branch, refName, newRefName } = removed;
-      yield* gitDriver.execute({
+      const switched = Effect.gen(function* () {
+        if ((yield* git.currentBranch(worktreePath)) !== branch) return false;
+        if (branch !== null) return true;
+        const head = yield* gitDriver.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
+        return head.commitSha === refName;
+      });
+      // Git runs post-checkout again even for a switch that changes nothing.
+      if (yield* switched) return;
+      // That hook can fail in a folder it already set up, so where HEAD ends up decides.
+      const result = yield* gitDriver.execute({
         operation: "TaskFolders.switchToRemoved",
         cwd: worktreePath,
         args: [
@@ -2102,6 +2125,15 @@ const make = Effect.gen(function* () {
           refName,
         ],
         timeoutMs: null,
+        allowNonZeroExit: true,
+      });
+      if (yield* switched) return;
+      return yield* new GitCommandError({
+        operation: "TaskFolders.switchToRemoved",
+        command: "git switch",
+        cwd: worktreePath,
+        detail: `Could not switch to ${branch ?? refName}.`,
+        ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
       });
     }).pipe(
       // Left in place, the next turn would run on it as if it were the thread's own checkout.

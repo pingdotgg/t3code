@@ -1351,6 +1351,7 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       // A nested worktree's uncommitted work must survive its thread's cleanup.
       yield* fs.writeFileString(`${root}/dist/api/tracked.txt`, "uncommitted\n");
       yield* fs.writeFileString(`${api.path}/.git/info/exclude`, "node_modules/\n");
+      yield* command(`${root}/dist/web`, ["switch", "-c", "other"]);
       yield* fs.makeDirectory(`${root}/dist/api/node_modules`);
       yield* fs.writeFileString(`${root}/dist/api/node_modules/big.bin`, "package\n");
       setTaskFolders(taskFolders);
@@ -1378,6 +1379,10 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       expect(yield* fs.readFileString(`${root}/dist/api/tracked.txt`)).toBe("uncommitted\n");
       expect(yield* fs.exists(`${root}/dist/api/node_modules`)).toBe(false);
       expect(yield* fs.exists(`${root}/dist/web`)).toBe(false);
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      expect(
+        yield* git.findRemovedCheckout({ cwd: web.path, worktreePath: `${root}/dist/web` }),
+      ).toEqual({ branch: "other", refName: "other" });
       // The thread is alive, so the record keeps the whole layout for when it resumes.
       expect((yield* taskFolders.find(root))?.repositories).toHaveLength(2);
 
