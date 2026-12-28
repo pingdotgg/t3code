@@ -148,6 +148,57 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
+it.effect("guards sparse provider rows without ignoring changes or unknown fields", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const id = ThreadId.make("guard");
+    const empty = makeProviderThread(id, ProviderThreadId.make("guard-source"), now);
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("create", makeThread(id, now)),
+        providerThreadUpdatedEvent("source", {
+          ...empty,
+          pendingBackgroundTasks: [{ taskId: "work", kind: "background_task" }],
+        }),
+      ],
+    });
+    const {
+      providerThreads: [expected],
+    } = yield* store.getThreadRecords(id, ["providerThreads"]);
+    assert.isDefined(expected);
+    const clearTasks = sink.writeIfProviderThreadUnchanged({
+      expected,
+      events: [providerThreadUpdatedEvent("cleared", empty)],
+    });
+    const readPayload = sql<{ readonly payload_json: string }>`
+      SELECT payload_json FROM orchestration_v2_projection_provider_threads
+      WHERE provider_thread_id = ${empty.id}
+    `.pipe(Effect.map((rows) => rows[0]?.payload_json));
+    const original = yield* readPayload;
+    assert.isDefined(original);
+    assert.doesNotHaveAnyKeys(JSON.parse(original), ["contextUsage", "nativeMetadata", "goal"]);
+    assert.isNull(expected.nativeMetadata);
+    for (const field of [
+      "$.future",
+      "$.nativeMetadata.title",
+      "$.pendingBackgroundTasks[0].kind",
+    ]) {
+      yield* sql`UPDATE orchestration_v2_projection_provider_threads SET payload_json =
+        json_set(${original}, ${field}, 'new') WHERE provider_thread_id = ${empty.id}`;
+      const changed = yield* readPayload;
+      assert.notEqual(changed, original, field);
+      assert.isFalse((yield* clearTasks).committed, field);
+      assert.equal(yield* readPayload, changed);
+    }
+    yield* sql`UPDATE orchestration_v2_projection_provider_threads SET payload_json =
+      ${original} WHERE provider_thread_id = ${empty.id}`;
+    assert.isTrue((yield* clearTasks).committed);
+  }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
 it.effect("keeps usage reported after a turn settled over the run's older snapshots", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
