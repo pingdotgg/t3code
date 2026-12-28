@@ -1484,6 +1484,59 @@ describe("source file highlight quoting", () => {
     );
   });
 
+  it("keeps a file comment's full range when an edit inserts a line inside it", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const thread = { environmentId, threadId: ThreadId.make("range-comment-edit-thread") };
+    const original = [
+      "const one = 1;",
+      "const two = 2;",
+      "const three = 3;",
+      "const four = 4;",
+    ].join("\n");
+    state.file = {
+      relativePath: "src/range.ts",
+      contents: original,
+      byteLength: original.length,
+      truncated: false,
+    };
+    useComposerDraftStore.getState().addReviewComment(
+      thread,
+      buildFileReviewComment({
+        id: "range-comment",
+        filePath: "src/range.ts",
+        startLine: 2,
+        endLine: 3,
+        text: "Keep this range",
+        contents: original,
+      }),
+    );
+
+    await using screen = await render(filePreview("src/range.ts", null, null, thread));
+    const editor = await vi.waitFor(() => {
+      const content = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+      expect(content?.textContent).toContain("const three = 3;");
+      return content!;
+    });
+    await userEvent.click(editor.querySelector<HTMLElement>('[data-line="2"]')!);
+    await userEvent.keyboard("{End}{Enter}");
+
+    await vi.waitFor(() => expect(state.optimistic?.contents).toContain("const three = 3;"));
+    await vi.waitFor(() => {
+      const comment = useComposerDraftStore
+        .getState()
+        .getComposerDraft(thread)
+        ?.reviewComments.find((entry) => entry.id === "range-comment");
+      expect(comment).toMatchObject({
+        startIndex: 1,
+        endIndex: 3,
+        rangeLabel: "L2 to L4",
+      });
+    });
+  });
+
   it.each([
     "before the file view opens",
     "after it opened on cached contents",
