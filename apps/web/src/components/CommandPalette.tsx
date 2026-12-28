@@ -314,7 +314,9 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const ADD_PROJECT_ENVIRONMENTS_GROUP = "environments";
+const ADD_PROJECT_ENVIRONMENT_ITEM_PREFIX = "action:add-project:environment:";
 const NEW_THREAD_IN_GROUP = "projects";
+const NEW_THREAD_IN_ITEM_PREFIX = "new-thread-in:";
 const latestProjectOpen = new Map<DraftId | null, symbol>();
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
@@ -631,8 +633,10 @@ function OpenCommandPaletteDialog(props: {
   const [addProjectEnvironmentId, setAddProjectEnvironmentId] = useState<EnvironmentId | null>(
     null,
   );
-  // The machine highlighted when a path was typed; it belongs to the view it was typed in.
+  // The machine a path typed in New thread or Add project's machine list goes to, and the
+  // highlighted machine or project row it was typed on. Both belong to the view it was typed in.
   const [typedPathEnvironmentId, setTypedPathEnvironmentId] = useState<EnvironmentId | null>(null);
+  const typedOnRowRef = useRef<string | null>(null);
   const [isPickingProjectFolder, setIsPickingProjectFolder] = useState(false);
   const [addProjectCloneFlow, setAddProjectCloneFlow] = useState<AddProjectCloneFlow | null>(null);
   const [newProjectFlow, setNewProjectFlow] = useState<{
@@ -846,16 +850,11 @@ function OpenCommandPaletteDialog(props: {
           : false;
       })
       .toSorted(compareAddProjectEnvironmentBaseOrder)[0] ?? null;
-  const currentProjectEnvironmentId =
-    activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const browseEnvironmentId =
     workspaceFolder?.thread.environmentId ??
     typedPathEnvironmentId ??
     addProjectEnvironmentId ??
-    (currentProjectEnvironmentId !== null &&
-    connectedEnvironmentIds.has(currentProjectEnvironmentId)
-      ? currentProjectEnvironmentId
-      : defaultAddProjectEnvironmentId);
+    defaultAddProjectEnvironmentId;
   const canCreateProject = useEnvironmentScope(browseEnvironmentId, AuthOrchestrationOperateScope);
   const browseEnvironment =
     environments.find((environment) => environment.environmentId === browseEnvironmentId) ?? null;
@@ -929,6 +928,8 @@ function OpenCommandPaletteDialog(props: {
   const supportsThreadFind =
     environments.find((environment) => environment.environmentId === activeThread?.environmentId)
       ?.serverConfig?.threadFind === true;
+  const currentProjectEnvironmentId =
+    activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
   const scratchTargetEnvironmentId = scratchEnvironmentId(currentProjectEnvironmentId);
   const supportsTriage = (environmentId: EnvironmentId | null) =>
@@ -1159,6 +1160,7 @@ function OpenCommandPaletteDialog(props: {
     viewGeneration.current += 1;
     browseNavigation.invalidate();
     setPendingBrowseItemValue(null);
+    typedOnRowRef.current = null;
     setTypedPathEnvironmentId(null);
     dispatchSearch({ type: "push", view });
     highlightClearedRef.current = true;
@@ -1173,6 +1175,7 @@ function OpenCommandPaletteDialog(props: {
     setIsRemoteProjectLookingUp(false);
     setAddProjectCloneFlow(null);
     setNewProjectFlow(null);
+    typedOnRowRef.current = null;
     setTypedPathEnvironmentId(null);
     if (viewStack.length <= 1 || currentView?.groups[0]?.value === ADD_PROJECT_ENVIRONMENTS_GROUP) {
       setAddProjectEnvironmentId(null);
@@ -1185,30 +1188,54 @@ function OpenCommandPaletteDialog(props: {
 
   function chooseTypedPathEnvironment(nextQuery: string): void {
     const viewGroup = currentView?.groups[0]?.value;
+    const isNewThread = viewGroup === NEW_THREAD_IN_GROUP;
     const isMachineList =
       viewGroup === ADD_PROJECT_ENVIRONMENTS_GROUP || viewGroup === ADD_PROJECT_ENTRY_GROUP;
-    if (isBrowsing || (!isMachineList && viewGroup !== NEW_THREAD_IN_GROUP)) return;
-    const highlightedValue = highlight.getState().value;
-    // "~" matches no row, so "~/" keeps the machine chosen at its first character.
-    const startsOver = query === "" || !nextQuery.startsWith(query);
-    if (highlightedValue === null && !startsOver) return;
-    // Only the machine list targets its first row by default; New thread uses the active machine.
-    const item =
-      highlightedValue !== null || isMachineList ? findActiveItem(highlightedValue) : null;
-    const environmentId = (item?.kind === "action" && item.environmentId) || null;
-    if (environmentId !== null || startsOver) setTypedPathEnvironmentId(environmentId);
+    if (!isNewThread && !isMachineList) return;
+    if (!isBrowsing) {
+      const startsOver = query === "" || !nextQuery.startsWith(query);
+      // Only the machine list targets its first row by default; New thread uses the active machine.
+      const row =
+        highlight.getState().value ??
+        (isMachineList && startsOver ? (resultRows.itemValues[0] ?? null) : null);
+      const machineRow =
+        row?.startsWith(ADD_PROJECT_ENVIRONMENT_ITEM_PREFIX) ||
+        row?.startsWith(NEW_THREAD_IN_ITEM_PREFIX)
+          ? row
+          : null;
+      // "~" matches no row, so "~/" keeps the row its first character was typed on.
+      if (machineRow !== null || startsOver) typedOnRowRef.current = machineRow;
+    }
+    if (!isFilesystemBrowseQuery(nextQuery, "Win32")) {
+      setTypedPathEnvironmentId(null);
+      return;
+    }
+    const typedOnRow = typedOnRowRef.current;
+    const target = environments.find(({ connection, environmentId }) =>
+      typedOnRow === null
+        ? isNewThread &&
+          environmentId === currentProjectEnvironmentId &&
+          canCreateProjectInEnvironment(connection.phase)
+        : typedOnRow === `${ADD_PROJECT_ENVIRONMENT_ITEM_PREFIX}${environmentId}` ||
+          typedOnRow.startsWith(`${NEW_THREAD_IN_ITEM_PREFIX}${environmentId}:`),
+    );
+    const platform = getEnvironmentBrowsePlatform(target?.serverConfig?.environment.platform.os);
+    // A Windows path can't be on another system, so it stays on the default machine.
+    setTypedPathEnvironmentId(
+      target && !isUnsupportedWindowsProjectPath(nextQuery, platform) ? target.environmentId : null,
+    );
   }
 
   function handleQueryChange(nextQuery: string, source: EventTarget | null): void {
     browseNavigation.invalidate();
     setPendingBrowseItemValue(null);
-    chooseTypedPathEnvironment(nextQuery);
-    clearTypedHighlight();
     if (isRemoteProjectRepositoryStep && nextQuery !== query) {
       cloneLookupGeneration.current += 1;
       setIsRemoteProjectLookingUp(false);
     }
     const resolvedQuery = canBrowsePaths ? resolvePastedPath(query, nextQuery) : nextQuery;
+    chooseTypedPathEnvironment(resolvedQuery);
+    clearTypedHighlight();
     // A rewritten paste has no matching offsets, so its caret lands at the end.
     if (
       source instanceof HTMLInputElement &&
@@ -1451,7 +1478,6 @@ function OpenCommandPaletteDialog(props: {
   ): CommandPaletteActionItem => ({
     kind: "action",
     value,
-    environmentId: option.environmentId,
     searchTerms: [option.label, option.environmentId, option.isPrimary ? "this device" : ""],
     title: option.label,
     description: option.isConnected
@@ -1479,7 +1505,7 @@ function OpenCommandPaletteDialog(props: {
   const addProjectEnvironmentItems = orderedAddProjectEnvironmentOptions.map((option) =>
     buildEnvironmentItem(
       option,
-      `action:add-project:environment:${option.environmentId}`,
+      `${ADD_PROJECT_ENVIRONMENT_ITEM_PREFIX}${option.environmentId}`,
       startAddProjectSourceSelection,
     ),
   );

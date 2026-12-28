@@ -28,6 +28,7 @@ const scopes = vi.hoisted(() => ({
   isBrowsePending: false,
   lookupRepository: vi.fn(),
   hasRemote: false,
+  localOs: "linux",
   activeDraftThread: null as { environmentId: string; projectId: string } | null,
   projects: [] as EnvironmentProject[],
   remoteProviders: [] as ServerProvider[],
@@ -48,6 +49,7 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
   scopes.hasRemote = false;
+  scopes.localOs = "linux";
   scopes.activeDraftThread = null;
   scopes.projects = [];
   scopes.remoteProviders = [];
@@ -126,7 +128,10 @@ vi.mock("../state/environments", async (original) => ({
         connection: { phase: "connected" },
         entry: { target: { _tag: "PrimaryConnectionTarget" } },
         serverConfig: {
-          environment: { platform: { os: "linux" }, capabilities: { projectCloneTracking: true } },
+          environment: {
+            platform: { os: scopes.localOs },
+            capabilities: { projectCloneTracking: true },
+          },
           settings: { addProjectBaseDirectory: "/workspace/" },
           newProjectsRoot: "/workspace/",
           providers: [],
@@ -459,3 +464,20 @@ it("forgets the machine typed on in Add project after going back to New thread",
   await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
   expect(scopes.addProject.mock.calls[0]?.[0]).toMatchObject({ environmentId: "local" });
 });
+
+it.each([{ view: "the root palette" }, { view: "New thread", open: "new-thread-in" }] as const)(
+  "adds a Windows path typed in $view on the Windows machine while a Linux draft is active",
+  async ({ open }) => {
+    setup();
+    scopes.hasRemote = true;
+    scopes.localOs = "windows";
+    scopes.activeDraftThread = { environmentId: "remote", projectId: "demo" };
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    await act(() => openCommandPalette(open ? { open } : {}));
+    await page.getByRole("combobox").fill("C:\\code\\app");
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+    expect(scopes.addProject.mock.calls[0]?.[0]).toMatchObject({ environmentId: "local" });
+  },
+);

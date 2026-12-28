@@ -254,8 +254,6 @@ export interface CommandPaletteActionItem extends CommandPaletteItem {
   readonly kind: "action";
   readonly keepOpen?: boolean;
   readonly run: () => Promise<void>;
-  /** The machine a machine or project row stands for. */
-  readonly environmentId?: EnvironmentId;
   /** A pin toggle on the row, also reached with the pin shortcut while the row is highlighted. */
   readonly pin?: CommandPaletteItemPin;
   /** Set on toggle rows; exposed to assistive technology as `aria-checked`. */
@@ -436,7 +434,6 @@ export function buildProjectActionItems(input: {
     return {
       kind: "action",
       value: `${input.valuePrefix}:${project.environmentId}:${project.id}`,
-      environmentId: project.environmentId,
       searchTerms: [
         project.displayName,
         project.title,
