@@ -12,6 +12,7 @@ import { and, eq, exists, inArray, isNull, lt, ne, notExists } from "drizzle-orm
 import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
+import { PLAN_SEPARATELY } from "../persistence/planSeparately.ts";
 import { relayEnvironmentCredentials, relayEnvironmentLinks } from "../persistence/schema.ts";
 
 export class EnvironmentCredentialCreatePersistenceError extends Schema.TaggedError<EnvironmentCredentialCreatePersistenceError>()(
@@ -285,7 +286,8 @@ const make = Effect.gen(function* () {
                     ),
                     isNull(relayEnvironmentLinks.revokedAt),
                   ),
-                ),
+                )
+                .offset(PLAN_SEPARATELY),
             ),
           ),
         )
