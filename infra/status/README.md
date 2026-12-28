@@ -25,12 +25,16 @@ mostly kept answering 200 during the outage of 27 December 2026, while connectin
 **The checks never announce an outage.** They change a service's row, its bar and its uptime. The
 banner and `status.json` report a problem only once a maintainer posts one.
 
-The bars and percentages count what the checks measured. A problem that only a maintainer noticed is
+The bars and percentages count what the checks measured, plus the history below. Only "Down" minutes
+lower a percentage. A percentage appears once a service has 90 days
+of history; until then its row says when its history starts. A problem that only a maintainer noticed is
 listed under "Past incidents" but leaves no mark on the bars. The website check doesn't cover the
 download files, which GitHub serves.
 
-T3 Connect's history from 7 to 27 December 2026 comes from the relay's traces, judged by nearly the
-same limits (`migrations/0003_december_2026.sql`).
+T3 Connect's history from 1 to 27 December 2026 comes from the relay's traces, judged by nearly the
+same limits (`migrations/0003_december_2026.sql`, `0004_early_december_2026.sql`). Axiom keeps those
+traces for about four weeks. 4 October to 30 November 2026 were not measured: those days come from our issues
+and incident notes (`0005_october_november_2026.sql`).
 
 ## How it is built
 

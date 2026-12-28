@@ -197,6 +197,10 @@ const make = Effect.gen(function* () {
         branchPullRequest: null,
         activeProviderThreadId: null,
         historyOrigin: "v1_import",
+        movedFrom: {
+          environmentId: input.source.environmentId,
+          threadId: input.source.threadId,
+        },
         ...(workspace && input.subagentBranches?.length
           ? { movedSubagentBranches: input.subagentBranches.map(({ branch }) => branch) }
           : {}),
