@@ -456,6 +456,12 @@ export const RepositoryHooks = Context.Reference<RepositoryHooksPolicy>("t3/vcs/
 
 export const BackgroundGitWork = VcsProcess.BackgroundGitWork;
 
+/**
+ * Kept in a worktree's Git admin folder while a submodule clone borrows the source checkout's
+ * objects. Left behind, the clone breaks once the source's store goes away.
+ */
+export const SUBMODULE_REFERENCE_MARK = "t3-submodule-reference";
+
 export class GitVcsDriver extends Context.Service<
   GitVcsDriver,
   {
@@ -576,7 +582,10 @@ export class GitVcsDriver extends Context.Service<
      */
     readonly updateWorktreeSubmodules: (
       worktreePath: string,
-      options?: Pick<CreateWorktreeOptions, "progress" | "submodules">,
+      options?: Pick<CreateWorktreeOptions, "progress" | "submodules"> & {
+        /** Finishes stopped clones only; a submodule already in use keeps its commit. */
+        readonly interruptedOnly?: boolean | undefined;
+      },
     ) => Effect.Effect<void>;
     /** Deletes the macOS worktree checkout cache in the background. */
     readonly clearWorktreeCheckoutCache: Effect.Effect<void>;

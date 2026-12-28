@@ -14,6 +14,7 @@ import { assert, it, describe } from "@effect/vitest";
 import { afterAll, vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
@@ -9539,17 +9540,26 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect.each([["recursive", true]] as const)(
-      "finishes a slow submodule checkout (%s, progress: %s)",
-      ([submodules, progress]) =>
+    it.effect.each([
+      { submodules: "recursive", newerRemote: true },
+      { submodules: "top-level", newerRemote: false },
+    ] as const)(
+      "finishes a slow $submodules submodule checkout with an independent object store",
+      ({ submodules, newerRemote }) =>
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const pathService = yield* Path.Path;
 
           const submoduleRepo = yield* makeTmpDir("git-submodule-");
           yield* initRepoWithCommit(submoduleRepo);
-          yield* writeTextFile(submoduleRepo, ".gitattributes", "* text eol=lf\n");
+          yield* writeTextFile(submoduleRepo, ".gitattributes", "* text eol=lf\n*.bin binary\n");
           yield* writeTextFile(submoduleRepo, "SHARED.md", "# shared\n");
+          // Enough incompressible history for borrowing it to be worthwhile.
+          const random = yield* SecureRandom.SecureRandom;
+          yield* fileSystem.writeFile(
+            pathService.join(submoduleRepo, "history.bin"),
+            yield* random.randomBytes(4 * 1024 * 1024),
+          );
           yield* git(submoduleRepo, ["add", "."]);
           yield* git(submoduleRepo, ["commit", "-m", "shared"]);
 
@@ -9564,8 +9574,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           ]);
           yield* git(cwd, ["commit", "-m", "add submodule"]);
           const recordedHead = yield* git(submoduleRepo, ["rev-parse", "HEAD"]);
-          yield* writeTextFile(submoduleRepo, "SHARED.md", "# newer remote default\n");
-          yield* git(submoduleRepo, ["commit", "-am", "advance remote default"]);
+          if (newerRemote) {
+            yield* writeTextFile(submoduleRepo, "SHARED.md", "# newer remote default\n");
+            yield* git(submoduleRepo, ["commit", "-am", "advance remote default"]);
+          }
 
           const updateStarted = yield* Deferred.make<void>();
           const releaseUpdate = yield* Deferred.make<void>();
@@ -9609,20 +9621,21 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                 progress: {
                   onSubmodulesFinished: (result) =>
                     Ref.update(finished, (items) => [...items, result]),
-                  ...(progress
-                    ? {
-                        onSubmoduleLine: (line: string) =>
-                          Ref.update(lines, (items) => [...items, line]),
-                      }
-                    : {}),
+                  onSubmoduleLine: (line: string) => Ref.update(lines, (items) => [...items, line]),
                 },
               },
             )
             .pipe(Effect.forkChild);
           yield* Deferred.await(updateStarted);
           yield* TestClock.adjust("6 minutes");
+          // Recovery must not take a clone that is still running for one that was stopped.
+          yield* driver.updateWorktreeSubmodules(worktreePath, { interruptedOnly: true });
+          const admin = yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"]);
+          const mark = pathService.join(admin, GitVcsDriver.SUBMODULE_REFERENCE_MARK);
+          assert.equal(yield* fileSystem.exists(mark), gitAtLeast(18));
           yield* Deferred.succeed(releaseUpdate, undefined);
           yield* Fiber.join(creation);
+          assert.isFalse(yield* fileSystem.exists(mark));
 
           assert.deepEqual(yield* Ref.get(finished), [{ ok: true, detail: null }]);
           assert.equal(
@@ -9638,11 +9651,16 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             yield* git(pathService.join(worktreePath, "shared"), ["status", "--porcelain"]),
             "",
           );
-          if (progress) {
-            assert.isTrue(
-              (yield* Ref.get(lines)).some((line) => line.startsWith("Receiving objects")),
-            );
-          }
+          assert.equal(
+            (yield* Ref.get(lines)).some((line) => line.startsWith("Receiving objects")),
+            newerRemote || !gitAtLeast(18),
+          );
+          // No dependency on the source's object store may outlive creation.
+          yield* fileSystem.rename(
+            pathService.join(cwd, ".git", "modules", "shared"),
+            pathService.join(cwd, ".git", "removed-shared"),
+          );
+          yield* git(pathService.join(worktreePath, "shared"), ["fsck", "--full"]);
         }).pipe(withGitFileProtocol),
     );
 
@@ -9657,6 +9675,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const cwd = yield* makeTmpDir();
         const { initialBranch } = yield* initRepoWithCommit(cwd);
         yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(submoduleRepo).href, "shared"]);
+        // The source checkout has this one's history, but the server can no longer log in to it.
+        const privateRepo = yield* makeTmpDir("git-submodule-");
+        yield* initRepoWithCommit(privateRepo);
+        const random = yield* SecureRandom.SecureRandom;
+        yield* fileSystem.writeFile(
+          pathService.join(privateRepo, "history.bin"),
+          yield* random.randomBytes(4 * 1024 * 1024),
+        );
+        yield* git(privateRepo, ["add", "."]);
+        yield* git(privateRepo, ["commit", "-m", "history"]);
+        yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(privateRepo).href, "private"]);
+        const privateUrl = "ssh://git@private.invalid/repo.git";
+        yield* git(cwd, ["config", "-f", ".gitmodules", "submodule.private.url", privateUrl]);
+        yield* git(cwd, ["submodule", "sync", "private"]);
         yield* fileSystem.writeFileString(
           pathService.join(cwd, ".gitmodules"),
           (yield* fileSystem.readFileString(pathService.join(cwd, ".gitmodules"))) +
@@ -9693,11 +9725,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.lengthOf(results, 1);
         assert.isFalse(results[0]!.ok);
         assert.include(results[0]!.detail, "GitVcsDriver.createWorktree.updateSubmodules");
+        assert.isTrue(yield* fileSystem.exists(pathService.join(worktreePath, "shared", ".git")));
         // A submodule that did clone must not be left as a bare gitdir that reads as modified.
         assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
         // Resuming is best effort too: an unreachable submodule must not fail every later turn.
         yield* driver.updateWorktreeSubmodules(worktreePath);
-      }).pipe(withGitFileProtocol),
+      }).pipe(
+        Effect.updateService(HostProcess.Environment, (env) => ({
+          ...env,
+          GIT_ALLOW_PROTOCOL: "file:ssh",
+          GIT_SSH_COMMAND:
+            "echo 'git@private.invalid: Permission denied (publickey).' >&2; exit 255;",
+          GIT_SSH_VARIANT: "simple",
+        })),
+      ),
     );
 
     it.effect("resumes submodule clones that stopped before checkout, keeping edits", () =>
@@ -9741,13 +9782,35 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const nested = pathService.join(worktreePath, "lib1", "inner");
         yield* stopBeforeCheckout(stopped);
         yield* stopBeforeCheckout(nested);
+        // A killed --dissociate leaves every object borrowed until the next update.
+        const admin = yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"]);
+        const objects = pathService.join(admin, "modules", "lib[1]", "objects");
+        const borrowed = pathService.join(yield* makeTmpDir("git-submodule-"), "objects");
+        yield* fileSystem.rename(objects, borrowed);
+        yield* fileSystem.makeDirectory(pathService.join(objects, "info"), { recursive: true });
+        const alternates = pathService.join(objects, "info", "alternates");
+        const contents = borrowed.split(pathService.sep).join("/") + "\n";
+        yield* fileSystem.writeFileString(alternates, contents);
+        yield* fileSystem.writeFileString(
+          pathService.join(admin, GitVcsDriver.SUBMODULE_REFERENCE_MARK),
+          "lib[1]\0" + contents,
+        );
+
         // A configured merge would leave the existing clone as it is.
         yield* git(worktreePath, ["config", "submodule.lib[1].update", "merge"]);
         const edit = pathService.join(worktreePath, "lib1", "README.md");
         yield* fileSystem.writeFileString(edit, "local edit\n");
 
+        // A lock can block checkout without preventing the clone from copying its objects.
+        const lock = pathService.join(admin, "modules", "lib[1]", "index.lock");
+        yield* fileSystem.writeFileString(lock, "busy");
         yield* driver.updateWorktreeSubmodules(worktreePath);
+        assert.equal(yield* fileSystem.readFileString(lock), "busy");
+        assert.isFalse(yield* fileSystem.exists(alternates));
+        yield* git(stopped, ["fsck", "--full"]);
 
+        yield* fileSystem.remove(lock);
+        yield* driver.updateWorktreeSubmodules(worktreePath);
         assert.equal(yield* fileSystem.exists(pathService.join(stopped, "README.md")), true);
         assert.equal(yield* fileSystem.exists(pathService.join(nested, "README.md")), true);
         assert.equal(yield* fileSystem.readFileString(edit), "local edit\n");
