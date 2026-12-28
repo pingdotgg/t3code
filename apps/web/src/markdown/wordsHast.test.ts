@@ -257,6 +257,15 @@ describe("wordsHast", () => {
     expect(values("8. sınıf tamamlandı.\n\n6. sınıf da bitti.")).toEqual([undefined, "6"]);
     expect(values("8. sınıf tamamlandı.\n\n8. sınıf da bitti.")).toEqual([undefined, "8"]);
     expect(values("0. zero\n0. still zero")).toEqual([undefined, "0"]);
+    // Steps, then next-step options after one blank line, merge into one list.
+    expect(values("1. Boil.\n2. Steep.\n3. Pour.\n\n1. Coffee\n2. Iced\n3. Milk")).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      "1",
+      undefined,
+      undefined,
+    ]);
     expect(values("1. one\n1. two")).toEqual([undefined, undefined]);
     expect(values("4. four\n5. five")).toEqual([undefined, undefined]);
     expect(values("1. one\n1. two", { extensions: { userMessage: true } })).toEqual([
