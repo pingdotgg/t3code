@@ -1359,12 +1359,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     operation: string,
     cwd: string,
     excludePaths: ReadonlyArray<string> | undefined,
+    workTree?: string,
   ) {
     const paths = new Set<string>();
     yield* streamLines(
       operation,
       cwd,
       [
+        ...(workTree === undefined ? [] : [...longPaths, `--work-tree=${workTree}`]),
         "-c",
         "core.quotePath=true",
         "ls-files",
@@ -1382,6 +1384,70 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     );
     return paths;
   });
+
+  const listIgnoredAtCheckpoint = Effect.fnUntraced(function* (
+    operation: string,
+    cwd: string,
+    commitOid: string,
+    excludePaths: ReadonlyArray<string> | undefined,
+  ) {
+    // Even ls-files --cached reads ignore rules from disk. An unstaged .gitignore edit can
+    // expose an existing local file to an ordinary git add.
+    const ignoreFiles = ":(glob,icase)**/.gitignore";
+    const changes = yield* execute({
+      operation,
+      cwd,
+      args: [
+        ...longPaths,
+        "diff-index",
+        "--no-renames",
+        "--name-only",
+        commitOid,
+        "--",
+        ignoreFiles,
+        ...excludedPathspecs(excludePaths),
+      ],
+      maxOutputBytes: 1,
+      outputMode: "truncate",
+    });
+    if (!changes.stdoutTruncated) return undefined;
+
+    // Let Git read the same index under the checkpoint's rules before touching the workspace.
+    // Only ignored paths stay in memory, even for a large staged import.
+    const directory = yield* resolveGitCommonDir(cwd);
+    const workTree = yield* fileSystem
+      .makeTempDirectoryScoped({
+        directory,
+        prefix: "t3-checkpoint-ignore-",
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new VcsCheckpointStorageError({
+              operation,
+              cwd,
+              stage: "isolate",
+              cause,
+            }),
+        ),
+      );
+    yield* execute({
+      operation,
+      cwd,
+      args: [
+        ...longPaths,
+        `--work-tree=${workTree}`,
+        "restore",
+        "--source",
+        commitOid,
+        "--worktree",
+        "--",
+        ignoreFiles,
+      ],
+    });
+    // --work-tree starts at the repository root. The additions below apply the workspace scope.
+    return yield* listIgnoredIndexPaths(operation, cwd, undefined, workTree);
+  }, Effect.scoped);
 
   // Newest first: the commit each HEAD move landed on, when, and Git's reason for it.
   const readHeadMoves = (cwd: string) =>
@@ -3772,9 +3838,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       });
       // Listing ignored paths costs ten times as much, and usually nothing is added.
       if (added.stdout.length > 0) {
-        const ignored = yield* listIgnoredIndexPaths(operation, input.cwd, input.excludePaths);
+        const [ignored, ignoredAtCheckpoint] = yield* Effect.all(
+          [
+            listIgnoredIndexPaths(operation, input.cwd, input.excludePaths),
+            listIgnoredAtCheckpoint(operation, input.cwd, commitOid, input.excludePaths),
+          ],
+          {
+            concurrency: "unbounded",
+          },
+        );
         yield* streamLines(operation, input.cwd, addedArgs, (line) => {
-          if (ignored.has(line) && !/(?:^"?|\/)\.git[^/]*$/i.test(line)) stagedIgnored.add(line);
+          if (!ignored.has(line) && !ignoredAtCheckpoint?.has(line)) return;
+          if (!/(?:^"?|\/)\.git[^/]*$/i.test(line)) stagedIgnored.add(line);
         });
       }
       // A checkpoint's first parent is HEAD at capture. A file only that parent has was tracked but
