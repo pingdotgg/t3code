@@ -24,11 +24,13 @@ import {
   addPastedImages,
   addPastedTextAttachment,
   clearDraftAttachments,
+  discardThreadDraft,
   draftImportsPending,
   moveDraftAttachments,
   removeDraftAttachment,
   readDraftAttachments,
   restoreDraftAttachments,
+  startRestoredUploads,
   takeDraftAttachments,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
@@ -179,6 +181,7 @@ it("restores files with an unsent draft after relaunch", async () => {
       newChatPicks: { attachments: [canceledNewChat] },
     },
     "relaunch:before-files-were-saved": { text: "Older draft" },
+    "relaunch:unopened": { text: "Not opened yet", attachments: [savedPhoto("unopened")] },
   };
   disk.set(
     "composer-drafts.json",
@@ -231,11 +234,21 @@ it("restores files with an unsent draft after relaunch", async () => {
     "relaunch:thread": { text: "Keep this", attachments: [liveThreadPhoto, photo] },
     "relaunch:photo-only": { text: "", attachments: [livePhotoOnly, photoOnly] },
     "relaunch:before-files-were-saved": { text: "Older draft" },
+    "relaunch:unopened": savedDrafts["relaunch:unopened"],
   });
 
-  // No upload outlives the app, so each restored file is sent again after reconnecting.
+  // No upload outlives the app, so an open composer's files are sent again after reconnecting.
   atoms.set(phaseAtom, "connected");
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(4);
+  startRestoredUploads("relaunch:unopened");
+  expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(5);
+
+  discardThreadDraft("relaunch:unopened", environmentId);
+  await flushComposerDrafts();
+  expect(JSON.parse(disk.get("composer-drafts.json")!).drafts).not.toHaveProperty(
+    "relaunch:unopened",
+  );
+  expect(removeCacheFiles).toHaveBeenLastCalledWith("composer-attachments/unopened.png");
 
   removeDraftAttachment("relaunch:photo-only", environmentId, "photo-only");
   removeDraftAttachment("relaunch:photo-only", environmentId, "live-photo-only");

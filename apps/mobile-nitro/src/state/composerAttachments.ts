@@ -51,6 +51,7 @@ import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
+import { useEffect } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
@@ -60,9 +61,9 @@ import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
 import {
+  clearComposerDraft,
   clearSavedDraftFiles,
   discardFilesAfterDraftSave,
-  flushComposerDrafts,
   readComposerDraft,
   registerDraftFiles,
   scheduleSave,
@@ -89,6 +90,8 @@ export type DraftAttachment = PickedAttachment & {
 type Draft = {
   readonly environmentId: EnvironmentId;
   readonly attachments: ReadonlyArray<DraftAttachment>;
+  /** Restored after a relaunch and not opened since: uploading waits for its composer. */
+  readonly unopened?: true;
 };
 type UploadRequest = {
   readonly environmentId: EnvironmentId;
@@ -220,7 +223,11 @@ const uploadKey = (environmentId: EnvironmentId, attachmentId: string) =>
   `${environmentId}:${attachmentId}`;
 
 export function useDraftAttachments(key: string): ReadonlyArray<DraftAttachment> {
-  return useAtomValue(draftAttachmentsAtom(key));
+  const attachments = useAtomValue(draftAttachmentsAtom(key));
+  useEffect(() => {
+    if (attachments.length > 0) startRestoredUploads(key);
+  }, [key, attachments]);
+  return attachments;
 }
 
 export function useAttachmentUploadStatus(
@@ -390,7 +397,10 @@ const uploadAttachment = Effect.fn("ComposerAttachments.upload")(function* (
 // like apps/mobile's composer upload worker; a send joins the running upload.
 const uploadRequestsAtom = Atom.make((get) => {
   const disconnected = new Set<EnvironmentId>();
-  const drafts = [...Object.values(get(draftsAtom)), ...get(unsentAttachmentsAtom)];
+  const drafts = [
+    ...Object.values(get(draftsAtom)).filter((draft) => !draft.unopened),
+    ...get(unsentAttachmentsAtom),
+  ];
   const requests = drafts.flatMap(({ environmentId, attachments }): UploadRequest[] => {
     // The session and prepared connection outlive a dropped socket (Android closes it while a
     // system picker covers the app), and an upload started before the reconnect fails to mint.
@@ -467,23 +477,27 @@ function setDraft(
   else scheduleSave();
 }
 
-function discardRemovedFiles(attachments: ReadonlyArray<DraftAttachment>): void {
-  if (attachments.length === 0) return;
-  discardFilesAfterDraftSave(attachments);
-  void flushComposerDrafts();
+/** Uploads a restored draft's files now that its composer is open. */
+export function startRestoredUploads(key: string): void {
+  const draft = appAtomRegistry.get(draftsAtom)[key];
+  if (draft?.unopened) setLiveDraft(key, draft.environmentId, draft.attachments);
 }
 
 registerDraftFiles({
   read: () => appAtomRegistry.get(draftsAtom),
   hydrate: (files) => {
+    const current = appAtomRegistry.get(draftsAtom);
     const saved: Record<string, Draft> = {};
     for (const [key, attachments] of Object.entries(files)) {
       const ref = parseScopedThreadKey(key);
-      if (ref) saved[key] = { environmentId: ref.environmentId, attachments };
+      if (!ref) continue;
+      saved[key] = {
+        environmentId: ref.environmentId,
+        attachments,
+        ...(key in current ? {} : { unopened: true }),
+      };
     }
-    if (Object.keys(saved).length === 0) return;
-    uploads();
-    appAtomRegistry.set(draftsAtom, { ...appAtomRegistry.get(draftsAtom), ...saved });
+    if (Object.keys(saved).length > 0) appAtomRegistry.set(draftsAtom, { ...current, ...saved });
   },
 });
 
@@ -498,7 +512,7 @@ export function removeDraftAttachment(key: string, environmentId: EnvironmentId,
     environmentId,
     attachments.filter((attachment) => attachment.id !== id),
   );
-  discardRemovedFiles(attachments.filter((attachment) => attachment.id === id));
+  discardFilesAfterDraftSave(attachments.filter((attachment) => attachment.id === id));
 }
 
 export function clearDraftAttachments(key: string, environmentId: EnvironmentId): void {
@@ -506,7 +520,13 @@ export function clearDraftAttachments(key: string, environmentId: EnvironmentId)
   clearSavedDraftFiles(key);
   const attachments = readDraftAttachments(key);
   setDraft(key, environmentId, EMPTY);
-  discardRemovedFiles(attachments);
+  discardFilesAfterDraftSave(attachments);
+}
+
+/** Drops a deleted thread's unsent text and files, which no composer can reach any more. */
+export function discardThreadDraft(key: string, environmentId: EnvironmentId): void {
+  clearDraftAttachments(key, environmentId);
+  clearComposerDraft(key);
 }
 
 // A removed environment's draft attachments and their files go with it.

@@ -18,6 +18,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
+import { discardThreadDraft } from "../../state/composerAttachments.ts";
 import { readPreferences } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -188,6 +189,7 @@ async function executeAction(
     if (action === "archive" || action === "delete") {
       for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
     }
+    if (action === "delete") discardThreadDraft(key, thread.environmentId);
     return true;
   })();
   if (pendingActions.get(key) === action) pendingActions.delete(key);
@@ -1612,6 +1614,7 @@ export async function confirmDeleteThreads(
           return;
         }
         for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+        discardThreadDraft(key, thread.environmentId);
         deletedKeys.add(key);
       }),
     );

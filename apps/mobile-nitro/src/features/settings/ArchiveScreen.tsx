@@ -34,6 +34,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { discardThreadDraft } from "../../state/composerAttachments.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -163,6 +164,9 @@ async function runThreadAction(
   });
   if (result._tag === "Success") {
     appAtomRegistry.refresh(archivedSnapshotAtom(thread.environmentId));
+    if (action === "delete") {
+      discardThreadDraft(`${thread.environmentId}:${thread.id}`, thread.environmentId);
+    }
     return true;
   }
   const failure = squashAtomCommandFailure(result);
