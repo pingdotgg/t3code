@@ -86,7 +86,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-editing";
 import { fileDiffRows } from "@t3tools/client-runtime/review-guide-tour";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
-import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
+import { isHiddenTestFile, orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
@@ -864,7 +864,7 @@ function PullRequestCodeTab({
   const files = hideTestFiles
     ? loadedFiles.filter((file) => {
         const path = resolveFileDiffPath(file);
-        return path === revealRequest?.path || path === linkPath || !isTestChangedFile(path);
+        return path === revealRequest?.path || !isHiddenTestFile(path, linkPath);
       })
     : loadedFiles;
   const hiddenTestFileCount = loadedFiles.length - files.length;

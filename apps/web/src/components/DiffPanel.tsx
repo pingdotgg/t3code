@@ -60,6 +60,7 @@ import {
 } from "../diffPanelStore";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import { isHiddenTestFile } from "@t3tools/client-runtime/diff-file-order";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
@@ -1021,10 +1022,8 @@ export default function DiffPanel({
     isTestChangedFile(resolveFileDiffPath(file)),
   ).length;
   // Hiding is display-only: lazy loading indexes into the full list. A requested file stays visible.
-  const isFileShown = (file: FileDiffMetadata) => {
-    const path = resolveFileDiffPath(file);
-    return !hideTestFiles || path === selectedFilePath || !isTestChangedFile(path);
-  };
+  const isFileShown = (file: FileDiffMetadata) =>
+    !hideTestFiles || !isHiddenTestFile(resolveFileDiffPath(file), selectedFilePath);
   const shownFileEntries = renderableFileEntries.filter(({ fileDiff }) => isFileShown(fileDiff));
   const shownFileKeys = shownFileEntries.map((file) => file.fileKey);
   const defaultCollapsedDiffFileKeys =

@@ -1,6 +1,6 @@
 import { classifyChangedFile, isTestChangedFile } from "@t3tools/shared/changedFileKind";
 
-export function isHiddenTestFile(path: string, includePath?: string): boolean {
+export function isHiddenTestFile(path: string, includePath?: string | null): boolean {
   return path !== includePath && isTestChangedFile(path);
 }
 
