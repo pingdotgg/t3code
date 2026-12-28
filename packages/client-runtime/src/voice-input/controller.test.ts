@@ -87,10 +87,12 @@ describe("environment voice input", () => {
 
   it("attaches the stopped recording without sending audio to transcription or cleanup", async () => {
     const attach = vi.fn(async () => undefined);
+    const exportFile = vi.fn<(uri: string) => Promise<void>>();
     const getTranscriber = vi.fn(() => null);
     const postProcess = vi.fn(() => null);
     const harness = createHarness({
       getRecordingHandler: () => attach,
+      exportRejectedRecording: exportFile,
       recordingDurationMillis: () => 1234,
       getTranscriber,
       postProcess,
@@ -108,6 +110,13 @@ describe("environment voice input", () => {
     expect(harness.commits).toEqual([]);
     expect(harness.controller.currentState.phase).toBe("idle");
 
+    expect(exportFile).not.toHaveBeenCalled();
+    const exporting = deferred<void>();
+    const started = deferred<void>();
+    exportFile.mockImplementationOnce(() => {
+      started.resolve();
+      return exporting.promise;
+    });
     attach.mockRejectedValueOnce(
       new VoiceTranscriptionError({
         code: "transcription-failed",
@@ -115,7 +124,13 @@ describe("environment voice input", () => {
       }),
     );
     await harness.controller.start();
-    await harness.controller.stop();
+    const stopped = harness.controller.stop();
+    await started.promise;
+    expect(harness.deleted).toHaveLength(1);
+    exporting.reject(new Error("Share dismissed"));
+    await stopped;
+    expect(exportFile).toHaveBeenCalledExactlyOnceWith("file:///voice.m4a");
+    expect(harness.deleted).toHaveLength(2);
     expect(harness.controller.currentState).toMatchObject({
       phase: "error",
       error: "Attachment limit reached.",

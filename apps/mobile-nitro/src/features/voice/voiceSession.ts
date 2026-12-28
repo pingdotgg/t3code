@@ -13,6 +13,7 @@ import {
   type VoiceRecorder,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -32,6 +33,7 @@ import {
   preferredMicrophoneInput,
   rememberMicrophones,
 } from "./microphonePriority.ts";
+import { shareFile } from "../../ui/uikit.ts";
 import { resolvePendingVoiceSend } from "./voiceInputPresentation.ts";
 
 const LEVEL_COUNT = 128;
@@ -308,6 +310,15 @@ class GlobalVoiceSession {
       recorder: this.recorder,
       recordingDurationMillis: () => getNativeVoice().sampleRecording()?.durationMillis,
       canStart: () => canStartVoice(this.snapshot.rawAudio),
+      exportRejectedRecording: async (path) => {
+        const bytes = new Uint8Array(await getNativeVoice().readRecording(path));
+        // Android records headerless PCM. iOS already has a playable M4A.
+        const pcm = path.endsWith(".pcm");
+        await shareFile(
+          pcm ? encodeSpeechWav({ s16le: bytes }) : bytes,
+          `recording-${Date.now()}.${pcm ? "wav" : "m4a"}`,
+        );
+      },
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       getTranscriber: () => {
         const route = appAtomRegistry.get(voiceRouteAtom);

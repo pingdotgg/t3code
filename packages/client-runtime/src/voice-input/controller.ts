@@ -118,6 +118,8 @@ export type VoiceInputControllerDependencies = {
   readonly recordingDurationMillis?: () => number | undefined;
   /** Chosen once per recording. A file attachment bypasses all transcription services. */
   readonly getRecordingHandler?: () => VoiceRecordingHandler | null;
+  /** Let the user export a rejected native file before releasing its temporary URI. */
+  readonly exportRejectedRecording?: (uri: string) => Promise<void>;
   readonly canStart?: () => boolean;
   readonly getTranscriber: () => VoiceTranscriber | null;
   readonly requestPermission: () => Promise<{
@@ -679,10 +681,23 @@ export class VoiceInputController {
           this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
           return;
         }
-        const result = await this.recordingHandler(recordingUri, {
-          ...(durationMillis === undefined ? {} : { durationMillis }),
-          signal: this.transcriptionAbortController.signal,
-        });
+        const { signal } = this.transcriptionAbortController;
+        let result: void | "cancelled";
+        try {
+          result = await this.recordingHandler(recordingUri, {
+            ...(durationMillis === undefined ? {} : { durationMillis }),
+            signal,
+          });
+        } catch (error) {
+          if (this.isCurrent(operationToken) && !signal.aborted) {
+            try {
+              await this.dependencies.exportRejectedRecording?.(recordingUri);
+            } catch {
+              // A dismissed or unavailable share sheet must not mask the attachment error.
+            }
+          }
+          throw error;
+        }
         if (!this.isCurrent(operationToken)) return;
         if (result !== "cancelled") this.dependencies.onDraftCommitted?.();
         this.setState(IDLE_STATE);

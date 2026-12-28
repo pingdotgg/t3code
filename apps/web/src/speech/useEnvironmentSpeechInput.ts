@@ -38,6 +38,7 @@ import { useMessages, msg, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { downloadMediaBlob } from "../components/media/mediaContent";
 import { toastManager } from "../components/ui/toast";
 
 import {
@@ -449,7 +450,28 @@ export function useEnvironmentSpeechInput(input: HookInput) {
                   ...translatableMessage(msg("This draft is no longer available.")),
                 });
               }
-              await current.attachAudio(encodeSpeechWav(samples), addition);
+              const wav = encodeSpeechWav(samples);
+              try {
+                await current.attachAudio(wav, addition);
+              } catch (error) {
+                if (!signal.aborted) {
+                  // The recorder revokes its temporary URL as soon as this handler returns.
+                  const file = new File([wav], `recording-${Date.now()}.wav`, {
+                    type: "audio/wav",
+                  });
+                  toastManager.add({
+                    type: "error",
+                    title: m(msg("Could not finish voice recording.")),
+                    description: file.name,
+                    timeout: 0,
+                    actionProps: {
+                      children: m(msg("Download")),
+                      onClick: () => downloadMediaBlob(file, file.name),
+                    },
+                  });
+                }
+                throw error;
+              }
             };
             return attach().finally(() => endAttachmentAddition(addition));
           }

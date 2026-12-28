@@ -15,6 +15,7 @@ import type {
 
 import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
+import { ToastProvider } from "../components/ui/toast";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
@@ -137,7 +138,6 @@ vi.mock("../hooks/useSettings", () => ({
     }),
 }));
 vi.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: Effect.runPromise }));
-vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/voice-input")>()),
   getEnvironmentSpeechStatus: (prepared: PreparedConnection) =>
@@ -809,6 +809,38 @@ it("keeps a raw recording in its thread draft while a question prompt takes the 
     using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
     await act(() => mocks.voice.stop());
     await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
+    expect(mocks.transcribeCalls).toEqual([]);
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("keeps a downloadable WAV after a raw attachment is rejected", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    await using _screen = await render(
+      <ToastProvider>
+        <Probe ownerKey="thread-draft" persistent acceptsAudio />
+      </ToastProvider>,
+    );
+    await act(() => mocks.voice.start());
+    using _fetch = stubGlobal(
+      "fetch",
+      async () => new Response(new Float32Array([0.5, -0.5]).buffer),
+    );
+    mocks.committed.mockRejectedValueOnce(new Error("File too large"));
+    await act(() => mocks.voice.stop());
+    await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("error"));
+    using click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    using create = vi.spyOn(URL, "createObjectURL");
+    await page.getByRole("button", { name: "Download" }).click();
+    expect(click).toHaveBeenCalledOnce();
+    const file = create.mock.calls[0]?.[0] as File;
+    expect(file.type).toBe("audio/wav");
+    expect(file.name).toMatch(/^recording-\d+\.wav$/);
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(mocks.committed.mock.calls[0]?.[0]);
     expect(mocks.transcribeCalls).toEqual([]);
   } finally {
     localStorage.removeItem(key);
