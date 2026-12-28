@@ -402,8 +402,8 @@ export function UsagePriceOverrides({
             </p>
           ) : (
             <>
-              <div className="min-w-0 overflow-hidden rounded-lg border border-border">
-                <Table className="min-w-180 table-fixed" aria-label={gt`Custom model prices`}>
+              <div className="min-w-0 overflow-hidden rounded-lg border border-border [--table-min-width:45rem]">
+                <Table layout="fixed" aria-label={gt`Custom model prices`}>
                   <colgroup>
                     <col className="w-[22%]" />
                     <col className="w-[18%]" />

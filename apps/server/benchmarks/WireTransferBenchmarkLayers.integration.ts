@@ -45,6 +45,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
 import * as PairingGrantStore from "../src/auth/PairingGrantStore.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
+import * as ServerSelfUpdate from "../src/cloud/selfUpdate.ts";
 import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as BackgroundPolicy from "../src/background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../src/background/HostPowerMonitor.ts";
@@ -321,6 +322,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
       }),
     ),
     Layer.succeed(TerminalManager.TerminalManager, input.terminalManager),
+    ServerSelfUpdate.layerRefusedUpdates,
     Layer.succeed(
       HostResources.HostResources,
       HostResources.HostResources.of({

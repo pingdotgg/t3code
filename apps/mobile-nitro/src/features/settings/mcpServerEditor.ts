@@ -5,16 +5,15 @@ import {
   type McpServerFormMode,
   takenServerNames,
 } from "@t3tools/client-runtime/mcp-server-form";
+import { environmentFormChoice } from "@t3tools/client-runtime/environment-form";
 import {
   saveServerDraftTo,
   type ToolFormChoice,
-  toolFormChoice,
   toolFormDraft,
   toolFormTargets,
   toolNames,
   type ToolsEnvironment,
 } from "@t3tools/client-runtime/tools-matrix";
-import { configOf } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -53,7 +52,7 @@ export function startMcpServerEditor(target: McpServerEditorTarget): void {
     id: ++editors,
     draft: toolFormDraft(target.mode, readToolsEnvironments(), target.environmentIds),
     attempted: false,
-    choice: toolFormChoice(target.environmentIds),
+    choice: environmentFormChoice(target.environmentIds),
   });
 }
 
@@ -118,9 +117,6 @@ export const saveMcpServerEditor = (
   { mode, draft }: McpServerEditor,
   environments: ReadonlyArray<ToolsEnvironment>,
 ) =>
-  saveServerDraftTo(environments, mode, draft, toolCommands, (environmentId, name) =>
-    configOf(
-      appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.mcpServers ?? {},
-      name,
-    ),
+  saveServerDraftTo(environments, mode, draft, toolCommands, (environmentId) =>
+    appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
   );

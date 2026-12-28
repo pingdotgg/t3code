@@ -50,19 +50,8 @@ export function useProjectGroupUpdate() {
   ): Promise<AtomCommandResult<void, unknown>> => {
     const denied = checkProjectAccess(members, failureTitle, m);
     if (denied) return denied;
-    const unavailable = members.find((member) => {
-      const environment = readEnvironment(member.environmentId);
-      return environment?.connection.phase !== "connected" || !environment.serverConfig;
-    });
-    if (unavailable) {
-      return failWith(
-        failureTitle,
-        unavailable.environmentLabel == null
-          ? m(msg("Connect the selected environment and try again."))
-          : m(msg`Connect ${{ environment: unavailable.environmentLabel }} and try again.`),
-        m,
-      );
-    }
+    const unavailable = checkProjectConnection(members, failureTitle, m);
+    if (unavailable) return unavailable;
     for (const member of members) {
       // Access can be revoked between writes.
       const revoked = checkProjectAccess([member], failureTitle, m);
@@ -149,6 +138,27 @@ export function checkProjectAccess(
           : m(
               msg`This connection cannot change projects in ${{ environment: denied.environmentLabel }}.`,
             ),
+        m,
+      )
+    : null;
+}
+
+/** Reports the first member whose machine is not connected, and returns that failure. */
+export function checkProjectConnection(
+  members: ReadonlyArray<ProjectGroupMember>,
+  failureTitle: string,
+  m: M,
+): AtomCommandResult<void, unknown> | null {
+  const unavailable = members.find((member) => {
+    const environment = readEnvironment(member.environmentId);
+    return environment?.connection.phase !== "connected" || !environment.serverConfig;
+  });
+  return unavailable
+    ? failWith(
+        failureTitle,
+        unavailable.environmentLabel == null
+          ? m(msg("Connect the selected environment and try again."))
+          : m(msg`Connect ${{ environment: unavailable.environmentLabel }} and try again.`),
         m,
       )
     : null;

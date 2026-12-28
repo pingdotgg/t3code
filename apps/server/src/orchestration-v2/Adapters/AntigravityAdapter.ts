@@ -35,6 +35,7 @@ import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
+  makeAntigravitySubagentTranscriptBatch,
   readAntigravityChildrenAtWork,
   readAntigravityDetachedChildrenAtWork,
   readAntigravityExecutedModel,
@@ -125,6 +126,7 @@ function subagentModelSelection(
 export interface AntigravityAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly selfInvocation: SelfInvocation;
+  readonly environment?: NodeJS.ProcessEnv;
   readonly makeRuntime: (
     input: AntigravityAdapterRuntimeInput,
   ) => Effect.Effect<
@@ -395,6 +397,27 @@ export function makeAntigravityAcpAdapterFlavor(
     ),
   );
 
+  const wrapSubagentTranscriptReader = (
+    profileDir: string,
+    reader: typeof readAntigravitySubagentTranscript,
+  ): NonNullable<AcpAdapterFlavor["readSubagentTranscript"]> =>
+    Effect.fn("AntigravityAdapter.readSubagentTranscript")(function* ({ sessionId, ...input }) {
+      const transcript = yield* reader({
+        ...input,
+        profileDirectory: profileDir,
+        rootSessionId: sessionId,
+      });
+      if (!transcript.model || !options.models) return transcript;
+      return {
+        ...transcript,
+        modelSelection: subagentModelSelection(
+          options.instanceId,
+          yield* options.models,
+          transcript.model,
+        ),
+      };
+    });
+
   return {
     driver: ANTIGRAVITY_PROVIDER,
     runtimeHarness: "Antigravity",
@@ -501,42 +524,50 @@ export function makeAntigravityAcpAdapterFlavor(
           unsettledReplyVerifyGrace: "10 seconds",
           watchPromptOutcome: (sessionId, turnStart) =>
             watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
-          subagentsOutlivingPrompt: ({
-            sessionId,
-            nativeTaskIds,
-            childSessionIds,
-            parkedChildrenOnly,
-            parkedTaskIds,
-          }) =>
-            readAntigravityChildrenAtWork({
-              profileDirectory,
-              rootSessionId: sessionId,
-              toolCallIds: nativeTaskIds,
-              ...(childSessionIds === undefined ? {} : { childSessionIds }),
-              ...(parkedChildrenOnly === undefined ? {} : { parkedChildrenOnly }),
-              ...(parkedTaskIds === undefined ? {} : { parkedTaskIds }),
-            }),
-          toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
-          outlivingSubagentsAtWork: ({ sessionId }) =>
-            readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
-          readSubagentTranscript: Effect.fn("AntigravityAdapter.readSubagentTranscript")(
-            function* ({ sessionId, ...input }) {
-              const transcript = yield* readAntigravitySubagentTranscript({
-                ...input,
+          subagentsOutlivingPrompt: Effect.fn("AntigravityAdapter.subagentsOutlivingPrompt")(
+            function* ({
+              sessionId,
+              nativeTaskIds,
+              childSessionIds,
+              parkedChildrenOnly,
+              parkedTaskIds,
+            }) {
+              const { models, ...report } = yield* readAntigravityChildrenAtWork({
                 profileDirectory,
                 rootSessionId: sessionId,
+                toolCallIds: nativeTaskIds,
+                ...(childSessionIds === undefined ? {} : { childSessionIds }),
+                ...(parkedChildrenOnly === undefined ? {} : { parkedChildrenOnly }),
+                ...(parkedTaskIds === undefined ? {} : { parkedTaskIds }),
               });
-              if (!transcript.model || !options.models) return transcript;
+              if (models === undefined) return report;
+              const catalog = options.models === undefined ? [] : yield* options.models;
               return {
-                ...transcript,
-                modelSelection: subagentModelSelection(
-                  options.instanceId,
-                  yield* options.models,
-                  transcript.model,
+                ...report,
+                models: new Map(
+                  [...models].map(([taskId, model]) => [
+                    taskId,
+                    {
+                      model,
+                      modelSelection: subagentModelSelection(options.instanceId, catalog, model),
+                    },
+                  ]),
                 ),
               };
             },
           ),
+          toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
+          outlivingSubagentsAtWork: ({ sessionId }) =>
+            readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
+          readSubagentTranscript: wrapSubagentTranscriptReader(
+            profileDirectory,
+            readAntigravitySubagentTranscript,
+          ),
+          makeSubagentTranscriptBatch: () =>
+            wrapSubagentTranscriptReader(
+              profileDirectory,
+              makeAntigravitySubagentTranscriptBatch(),
+            ),
           hasPendingReply: (sessionId: string) =>
             readAntigravityPendingReply({
               profileDirectory,
@@ -567,6 +598,7 @@ export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(functi
     instanceId: options.instanceId,
     flavor: makeAntigravityAcpAdapterFlavor({ ...options, ...services }),
     selfInvocation: options.selfInvocation,
+    ...(options.environment === undefined ? {} : { environment: options.environment }),
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
     ...(options.continuationRequests === undefined
       ? {}

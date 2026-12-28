@@ -73,6 +73,7 @@ import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
+  PI_T3_INLINE_CONTEXT_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
@@ -1033,7 +1034,7 @@ describe("PiAdapter", () => {
   );
 
   piTest(
-    "adopts the run's provider thread identity instead of minting a second row",
+    "adopts the run's provider thread identity even when Pi starts slowly",
     Effect.gen(function* () {
       const { fake, harness } = yield* openPiSession();
       const now = yield* DateTime.now;
@@ -1054,9 +1055,17 @@ describe("PiAdapter", () => {
         createdAt: now,
         updatedAt: now,
       };
-      const thread = yield* harness.ensureThread({ existingProviderThread: placeholder });
+      fake.deferNextState();
+      const registering = yield* harness
+        .ensureThread({ existingProviderThread: placeholder })
+        .pipe(Effect.forkChild);
+      yield* fake.takeRequest("get_state");
+      yield* TestClock.adjust(Duration.seconds(20));
+      const sessionFile = (yield* Path.Path).resolve(FAKE_SESSION_FILE);
+      yield* fake.resolveDeferredState(recordedIdleState(sessionFile));
+      const thread = yield* Fiber.join(registering);
       assert.equal(thread.currentProviderThread().id, placeholder.id);
-      assert.equal(thread.currentProviderThread().nativeThreadRef?.nativeId, FAKE_SESSION_FILE);
+      assert.equal(thread.currentProviderThread().nativeThreadRef?.nativeId, sessionFile);
       assert.isEmpty(fake.requestsOf("new_session"));
       assert.equal(
         (yield* harness.awaitEventOf("provider_thread.updated")).providerThread.id,
@@ -1153,6 +1162,23 @@ describe("PiAdapter", () => {
           .flatMap((r) => (String(r["message"]).startsWith(tierCmd) ? [r["message"]] : [])),
         [`${tierCmd} priority`, `${tierCmd} priority`, `${tierCmd} ultrafast`, tierCmd],
       );
+    }),
+  );
+
+  piTest(
+    "tells Pi where handed-off history ends before the prompt",
+    Effect.gen(function* () {
+      const { fake, thread } = yield* openPi();
+      const history = "Earlier conversation:\nUser: $deploy the release\n\nUser message:\n";
+      const text = `${history}$review this`;
+      yield* thread.startTurn(text, { inlineContextLength: history.length });
+      const command = yield* fake.takeRequest("prompt");
+      const prompt = yield* fake.takeRequest("prompt");
+      assert.equal(
+        command["message"],
+        `/${PI_T3_INLINE_CONTEXT_COMMAND} ${history.length} ${text.length}`,
+      );
+      assert.equal(prompt["message"], text);
     }),
   );
 
@@ -2080,6 +2106,42 @@ describe("PiAdapter", () => {
       assert.deepEqual(promptC.turnRef, piRef("uC"));
       assert.isUndefined(promptC.retained);
     }),
+  );
+
+  piEach(
+    [{ listed: true }, { listed: false }],
+    "[#65641] holds pending context back only from a grouped command Pi lists: $listed",
+    ({ listed }) =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi({
+          override: (request, response) =>
+            Effect.succeed(
+              request["type"] === "get_commands"
+                ? {
+                    ...response,
+                    data: { commands: listed ? [{ name: "git/hello", source: "extension" }] : [] },
+                  }
+                : response,
+            ),
+        });
+        const { thread, harness } = yield* openPi({ fake });
+        const steps: Array<string> = [];
+        const text = "Earlier history\n\nUser message:\n/git/hello WORLD";
+        yield* thread.startTurn(text, {
+          onPromptOffer: Effect.sync(() => void steps.push("context")),
+          bareCommand: {
+            text: "/git/hello WORLD",
+            onSend: Effect.sync(() => void steps.push("bare")),
+          },
+        });
+        const prompt = yield* fake.takeRequest("prompt");
+        assert.equal(prompt["message"], listed ? "/git/hello WORLD" : text);
+        assert.deepEqual(steps, [listed ? "bare" : "context"]);
+        assert.equal(
+          harness.eventsOf("provider_turn.updated").at(-1)?.providerTurn.contextDeferred,
+          listed ? true : undefined,
+        );
+      }),
   );
 
   piTest(
@@ -3841,11 +3903,19 @@ describe("PiAdapter", () => {
       fake.setCompacting(true);
       yield* fake.emit(pi.compactStart());
       yield* awaitItem(harness, "compaction");
-      yield* turn.steer("Steer during compaction");
+      const messageId = yield* turn.steer("Steer during compaction");
+      assert.deepInclude(yield* harness.awaitEventOf("steer.updated"), {
+        messageId,
+        status: "pending",
+      });
       fake.setCompacting(false);
       const compactionEnded = fake.allRequests().length;
       yield* fake.emit(pi.compactEnd());
       assert.equal((yield* fake.takeRequest("prompt"))["message"], "Steer during compaction");
+      assert.deepInclude(
+        yield* harness.awaitEventOf("steer.updated", (event) => event.status !== "pending"),
+        { messageId, status: "completed" },
+      );
 
       fake.queueState(IDLE_STATE_PATCH);
       yield* fake.emitAll(pi.agentStart, pi.settled());
