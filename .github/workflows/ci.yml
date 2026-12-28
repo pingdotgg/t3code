@@ -80,7 +80,8 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           git init -q .
           git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
-          fetch() { git fetch --no-tags --depth=1 origin "$GITHUB_SHA"; }
+          # A hung HTTPS fetch otherwise consumes the whole job without reaching the retries.
+          fetch() { timeout -k 5 45 git fetch --no-tags --depth=1 origin "$GITHUB_SHA"; }
           fetch || { sleep 5 && fetch; } || { sleep 10 && fetch; }
           git sparse-checkout set --no-cone --stdin <<< "$SPARSE_PATTERNS"
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
