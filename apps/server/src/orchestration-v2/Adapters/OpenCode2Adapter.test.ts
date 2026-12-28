@@ -2136,6 +2136,75 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // regression: #67355
+  it.effect(
+    "keeps MCP app notes sent across an idle unload, unless the session changed since",
+    () =>
+      Effect.gen(function* () {
+        const prompts: Array<unknown> = [];
+        const now = yield* DateTime.now;
+        const seenAt = 1790656601500;
+        // On OpenCode's clock, as the session's own times are.
+        const at = (type: string, data: Record<string, unknown> = {}): ProviderReplayEntry => ({
+          type: "emit_inbound",
+          frame: {
+            type: "sdk.event",
+            event: {
+              id: `evt_${type.replaceAll(".", "")}0000`,
+              created: seenAt,
+              type,
+              data: { sessionID: SESSION, ...data },
+              durable: { aggregateID: SESSION, seq: 1, version: 1 },
+            },
+          },
+        });
+        const ended = at("session.execution.succeeded");
+        const reload = (time: { updated: number; idle?: number }) => [
+          ...reqData(
+            "session.get",
+            { sessionID: SESSION },
+            sessionInfo({ time: { created: 1790656601394, ...time } }),
+          ),
+          ...openRequests(),
+          ...activeSeq(),
+          ...instructionsPut(SESSION),
+          ...promptSeq(),
+          execStart(),
+        ];
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            at("session.inbox.delivered", { inboxID: turnNativeId(1, now) }),
+            ended,
+            ...reload({ updated: seenAt - 5, idle: seenAt }),
+            ended,
+            // Another client compacted the session, or undid messages, while the thread was unloaded.
+            ...reload({ updated: seenAt + 1, idle: seenAt + 2 }),
+            // OpenCode has not read this prompt, so another client can still cancel it unseen.
+            ended,
+            ...reload({ updated: seenAt - 5, idle: seenAt }),
+            execOk(),
+          ],
+          { onPrompt: (input) => prompts.push(input) },
+        );
+        const appContext = [{ key: "mcp_app_item-1", text: "The user picked BLUE" }];
+        const first = yield* thread.startTurn("hi", { appContext });
+        assert.equal((yield* first.awaitTerminal()).status, "completed");
+        let loaded = thread;
+        for (const [index, text] of ["unchanged", "changed", "unread"].entries()) {
+          const existingProviderThread = loaded.currentProviderThread();
+          yield* harness.session.unloadThread!({ providerThread: existingProviderThread });
+          loaded = yield* harness.ensureThread({ existingProviderThread });
+          yield* loaded.turn(text, { appContext, runOrdinal: index + 2 });
+        }
+        assert.deepEqual(
+          prompts.map((prompt) => JSON.stringify(prompt).includes("picked BLUE")),
+          [true, false, true, true],
+        );
+      }),
+  );
+
   it.effect("sends a prompt under a new ID when a restored database repeats its attempt", () =>
     Effect.gen(function* () {
       const prompts: Array<{ readonly id?: unknown }> = [];

@@ -5,6 +5,15 @@ export type AppNotes = NonNullable<ProviderAdapter.ProviderAdapterTurnInput["app
 /** The text of each note a session's history holds, by key. */
 export type DeliveredAppNotes = Map<string, string>;
 
+/** What is known of the notes sent to one native session. */
+export interface SentAppNotes {
+  readonly delivered: DeliveredAppNotes;
+  /** Turn prompts that carried notes and that the provider has not read from its queue yet. */
+  readonly unread: Set<string>;
+  /** The provider's clock at the newest event watched for the session. */
+  seenAt: number;
+}
+
 export const unseenAppNotes = (
   notes: AppNotes | undefined,
   delivered: ReadonlyMap<string, string>,
