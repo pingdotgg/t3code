@@ -811,30 +811,11 @@ const OPENCODE_RESTRICTED_PERMISSIONS = [
   "doom_loop",
 ] as const;
 
-const permissionAction = Schema.Literals(["allow", "ask", "deny"]);
-const permissionSettings = Schema.Union([
-  permissionAction,
-  Schema.Record(
-    Schema.String,
-    Schema.Union([permissionAction, Schema.Record(Schema.String, permissionAction)]),
-  ),
-]);
-const isPermissionSettings = Schema.is(permissionSettings);
-
-function configuredRules(settings: typeof permissionSettings.Type): PermissionRuleset {
-  if (typeof settings === "string") return [{ permission: "*", pattern: "*", action: settings }];
-  return Object.entries(settings).flatMap(([permission, value]) =>
-    typeof value === "string"
-      ? [{ permission, pattern: "*", action: value }]
-      : Object.entries(value).map(([pattern, action]) => ({ permission, pattern, action })),
-  );
-}
-
 /** OpenCode has no OS sandbox; permission rules must enforce non-interactive policies too. */
 export function openCodePermissionRules(
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
   disabledSkills: ReadonlyArray<string> = [],
-  configured: PermissionRuleset = [],
+  planAgent = false,
 ): PermissionRuleset {
   // Skills the user switched off; the last matching rule wins, so
   // these follow every allow below.
@@ -843,7 +824,8 @@ export function openCodePermissionRules(
     pattern: name,
     action: "deny" as const,
   }));
-  return [...openCodeRuntimePermissionRules(runtimePolicy), ...configured, ...skillRules];
+  if (!planAgent && usesOpenCodeAutoPermissions(runtimePolicy)) return skillRules;
+  return [...openCodeRuntimePermissionRules(runtimePolicy), ...skillRules];
 }
 
 function openCodeRuntimePermissionRules(
@@ -1356,29 +1338,11 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         ) {
           const tools =
             appThreadId === null ? undefined : (yield* mcpSessions.read(appThreadId))?.tools;
-          const fallback = () => openCodePermissionRules(policy, tools?.disabledSkills);
-          if (!usesOpenCodeAutoPermissions(policy)) return fallback();
-          // config.get includes the workspace. Only the user's global config may grant access.
-          const response = yield* OpenCodeRuntime.runOpenCodeSdk("global.config.get", (signal) =>
-            client.global.config.get({ signal }),
-          ).pipe(
-            Effect.timeout("3 seconds"),
-            Effect.orElseSucceed(() => undefined),
+          return openCodePermissionRules(
+            policy,
+            tools?.disabledSkills,
+            getModelSelectionStringOptionValue(selection, "agent") === "plan",
           );
-          const config = response?.data;
-          if (!config) return fallback();
-          const agent =
-            getModelSelectionStringOptionValue(selection, "agent") ??
-            config.default_agent ??
-            "build";
-          if (agent === "plan") return fallback();
-          const configured: PermissionRuleset = [];
-          for (const settings of [config.permission, config.agent?.[agent]?.permission]) {
-            if (settings === undefined) continue;
-            if (!isPermissionSettings(settings)) return fallback();
-            configured.push(...configuredRules(settings));
-          }
-          return openCodePermissionRules(policy, tools?.disabledSkills, configured);
         });
 
         const parentPermissionRules = Effect.fnUntraced(function* (

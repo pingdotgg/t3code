@@ -1,11 +1,13 @@
 import {
+  matchingTailscaleHost,
   tailscalePairingOrigin,
   requestTailscalePairing,
 } from "@t3tools/client-runtime/mobile-pairing";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopBridge, DesktopTailscalePeers } from "@t3tools/contracts/ipc";
 import { useGT } from "gt-react";
 import { PlusIcon, RefreshCwIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { reachesEnvironment } from "~/connection/onboarding";
 import { desktopTailscalePeersAtom } from "~/state/desktopNetworkAccess";
@@ -23,15 +25,56 @@ interface PairingActions {
   readonly onPair: (input: { host: string; pairingCode: string }) => Promise<void>;
 }
 
-export function TailscalePairing({
-  expectedEnvironmentId,
-  ...actions
-}: PairingActions & { readonly expectedEnvironmentId: EnvironmentId | null }) {
-  const gt = useGT();
-  const { busy, clearError } = actions;
+type PairingProps = PairingActions & {
+  readonly expectedEnvironmentId: EnvironmentId | null;
+  readonly expectedLabel: string | undefined;
+};
+
+export function TailscalePairing(props: PairingProps) {
   const canDiscover = Boolean(window.desktopBridge?.discoverTailscalePeers);
   const peers = useEnvironmentQuery(canDiscover ? desktopTailscalePeersAtom : null);
   const reaches = useAtomCommand(reachesEnvironment, { reportFailure: false });
+  return (
+    <TailscalePairingForm
+      {...props}
+      canDiscover={canDiscover}
+      peers={peers}
+      repairHttps={window.desktopBridge?.repairTailscalePairing}
+      check={async (input) => {
+        const result = await reaches(input);
+        return result._tag === "Success" && result.value;
+      }}
+    />
+  );
+}
+
+export function TailscalePairingForm({
+  expectedEnvironmentId,
+  expectedLabel,
+  canDiscover,
+  peers,
+  repairHttps,
+  check,
+  ...actions
+}: PairingProps & {
+  readonly canDiscover: boolean;
+  readonly peers: {
+    readonly data: DesktopTailscalePeers | null | undefined;
+    readonly isPending: boolean;
+    readonly refresh: () => void;
+  };
+  readonly repairHttps: DesktopBridge["repairTailscalePairing"];
+  readonly check: (input: {
+    host: string;
+    environmentId: EnvironmentId | null;
+  }) => Promise<boolean>;
+}) {
+  const gt = useGT();
+  const { clearError } = actions;
+  const [repairing, setRepairing] = useState(false);
+  const [sshUser, setSshUser] = useState("");
+  const [repairError, setRepairError] = useState<string | null>(null);
+  const busy = actions.busy || repairing;
   const [address, setAddress] = useState("");
   const origin = address ? tailscalePairingOrigin(address) : null;
   const [selection, setSelection] = useState<{
@@ -42,15 +85,62 @@ export function TailscalePairing({
   const chooseHost = async (selectedOrigin: string | null) => {
     if (!selectedOrigin) return;
     const pending = { origin: selectedOrigin, status: "checking" } as const;
+    setRepairError(null);
     setSelection(pending);
     clearError();
-    const result = await reaches({ host: selectedOrigin, environmentId: expectedEnvironmentId });
-    const verified = result._tag === "Success" && result.value;
+    const verified = await check({ host: selectedOrigin, environmentId: expectedEnvironmentId });
     setSelection((current) =>
       current === pending
         ? { origin: selectedOrigin, status: verified ? "verified" : "unreachable" }
         : current,
     );
+  };
+  const match = expectedEnvironmentId ? matchingTailscaleHost(hosts, expectedLabel) : null;
+  const selectMatch = useEffectEvent(chooseHost);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- check the matched device against the saved identity when desktop discovery finishes
+  useEffect(() => {
+    if (busy || peers.isPending || selection || !match) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void selectMatch(tailscalePairingOrigin(match));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [busy, peers.isPending, selection, match]);
+  const repair = async () => {
+    const run = repairHttps;
+    if (!run || busy || !expectedEnvironmentId || !selection || !sshUser.trim()) return;
+    setRepairing(true);
+    setRepairError(null);
+    try {
+      const report = await run({
+        host: new URL(selection.origin).hostname,
+        sshUser: sshUser.trim(),
+        expectedEnvironmentId,
+        openPairing: false,
+      });
+      if (report.status === "verified") await chooseHost(selection.origin);
+      else if (report.status === "update-required")
+        setRepairError(gt`Update AK Code on the other computer to enable SSH repair.`);
+      else if (report.status === "ssh-failed")
+        setRepairError(
+          gt`Check the SSH username, key and trusted host entry for the Tailscale IP.`,
+        );
+      else if (report.status === "other-environment" || report.status === "port-in-use")
+        setRepairError(
+          gt`Another service or environment owns this address. Choose a different route.`,
+        );
+      else
+        setRepairError(
+          gt`Could not verify HTTPS. Check Tailscale Serve permissions on the other computer.`,
+        );
+    } catch {
+      setRepairError(
+        gt`SSH repair failed. Check the username and run the command on the other computer.`,
+      );
+    }
+    setRepairing(false);
   };
   const deviceLabel = gt`Choose an online device`;
   return (
@@ -143,9 +233,44 @@ export function TailscalePairing({
       {selection && selection.status !== "verified" ? (
         <p className="text-xs text-muted-foreground" role="status">
           {selection.status === "checking"
-            ? gt`Checking for T3 Code…`
-            : gt`Could not reach this T3 Code environment. Check Tailscale HTTPS or use Remote link for a custom port.`}
+            ? gt`Checking the environment over HTTPS…`
+            : gt`Could not verify this device. Run "akcode pair --tailscale" there, then retry. For a custom port, use Remote link.`}
         </p>
+      ) : null}
+      {selection?.status === "unreachable" ? (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void chooseHost(selection.origin)}
+            >{gt`Retry`}</Button>
+            {canDiscover && expectedEnvironmentId && repairHttps ? (
+              <>
+                <Input
+                  data-broadcast-field
+                  className="min-w-28 flex-1"
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={busy}
+                  aria-label={gt`SSH username`}
+                  placeholder={gt`SSH username`}
+                  value={sshUser}
+                  onChange={(event) => setSshUser(event.target.value)}
+                />
+                <Button size="sm" disabled={busy || !sshUser.trim()} onClick={() => void repair()}>
+                  {repairing ? gt`Repairing…` : gt`Repair HTTPS over SSH`}
+                </Button>
+              </>
+            ) : null}
+          </div>
+          {repairError ? (
+            <p role="alert" className="text-xs text-destructive">
+              {repairError}
+            </p>
+          ) : null}
+        </div>
       ) : null}
       {selection?.status === "verified" ? (
         <VerifiedTailscalePairing key={selection.origin} origin={selection.origin} {...actions} />
@@ -198,20 +323,7 @@ function VerifiedTailscalePairing({
           {origin}
         </p>
         <p className="text-xs text-muted-foreground">
-          {gt`Both computers must be signed in to the same Tailscale account.`}
-        </p>
-      </div>
-      <Button className="w-full" disabled={disabled} onClick={() => void pairWithAccount()}>
-        {status === "requesting" ? gt`Pairing…` : gt`Pair with my Tailscale account`}
-      </Button>
-      {status === "unavailable" ? (
-        <p className="text-xs text-destructive" role="alert">
-          {gt`Account pairing failed. Check the account on both computers or enter a pairing code.`}
-        </p>
-      ) : null}
-      <div className="border-t pt-3">
-        <p className="text-xs text-muted-foreground">
-          {gt`On the selected computer, create a pairing code in Settings → Sharing & access.`}
+          {gt`Create a code on this device in Settings → Sharing & access or run "akcode pair --tailscale" there.`}
         </p>
       </div>
       <div className="flex items-center gap-2">
@@ -229,9 +341,8 @@ function VerifiedTailscalePairing({
           }}
         />
         <Button
-          variant="outline"
           disabled={disabled || !code.trim() || isUrl}
-          onClick={() => void onPair({ host: origin, pairingCode: code })}
+          onClick={() => void onPair({ host: origin, pairingCode: code.trim() })}
         >
           <PlusIcon aria-hidden />
           {submitLabel}
@@ -242,6 +353,19 @@ function VerifiedTailscalePairing({
           {isUrl ? gt`Enter just the code, or paste the URL under Remote link.` : error}
         </p>
       ) : null}
+      <div className="space-y-2 border-t pt-3">
+        <p className="text-xs text-muted-foreground">
+          {gt`Account pairing requires the same Tailscale account and a localhost-only server. Run "akcode pair --tailscale --auto-pair 1" there first.`}
+        </p>
+        <Button variant="outline" disabled={disabled} onClick={() => void pairWithAccount()}>
+          {status === "requesting" ? gt`Pairing…` : gt`Pair with my Tailscale account`}
+        </Button>
+        {status === "unavailable" ? (
+          <p className="text-xs text-destructive" role="alert">
+            {gt`Account pairing is unavailable or has expired. Enter a fresh code above.`}
+          </p>
+        ) : null}
+      </div>
     </>
   );
 }

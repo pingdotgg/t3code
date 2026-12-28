@@ -1147,6 +1147,11 @@ export interface ProviderAdapterSessionRuntime {
     /** A delayed Stop must not interrupt a task resumed after this request. */
     readonly requestedAt?: NonNullable<OrchestrationV2Subagent["startedAt"]>;
   }) => Effect.Effect<void | ProviderAdapterSubagentOutcome, ProviderAdapterError>;
+  /** Apply a committed mode to an already loaded thread. Pending decisions stay with the user. */
+  readonly updateRuntimeMode?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly runtimeMode: RuntimeMode;
+  }) => Effect.Effect<void, ProviderAdapterError>;
   readonly unloadThread?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     /** Wait for native unload before another runtime takes over this thread. */

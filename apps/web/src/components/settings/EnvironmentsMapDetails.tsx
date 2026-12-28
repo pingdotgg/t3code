@@ -39,7 +39,7 @@ import {
   linkNeedsAttention,
   linkTroubleRank,
 } from "@t3tools/client-runtime/environments-map";
-import { peerLinkStatusText, useForgetPeerLink } from "./LinkedEnvironmentsSettings";
+import { peerLinkStatusText, useForgetPeerLink, RenewPeerLink } from "./LinkedEnvironmentsSettings";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
 
 type GT = ReturnType<typeof useGT>;
@@ -892,6 +892,9 @@ function LinkDetails({
           </button>
         </h3>
         <div className="flex items-center gap-2">
+          {linkNeedsAttention(health) ? (
+            <RenewPeerLink environmentId={edge.sourceEnvironmentId} link={link} />
+          ) : null}
           {onLinkBack ? (
             <Button size="xs" variant="outline" onClick={onLinkBack}>
               {gt({ context: "button: also link the second machine to the first one" })`Link back…`}

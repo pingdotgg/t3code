@@ -16,6 +16,8 @@ import {
   PeerLinkError,
 } from "@t3tools/contracts/peerLink";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { readTailscaleStatusJson, resolvePeerHttps } from "@t3tools/tailscale";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -307,6 +309,13 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
+  const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+  const readStatus = Option.isSome(spawner)
+    ? readTailscaleStatusJson.pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+        Effect.orElseSucceed(() => null),
+      )
+    : Effect.succeed(null);
   const disabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
 
   /** A fresh name for one link's token; the row records it. */
@@ -532,8 +541,10 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     name: string,
   ) {
+    // Resolve only for a known machine. The HTTPS descriptor must still match before any code is sent.
+    const resolved = yield* resolvePeerHttps(urls, readStatus);
     const [valid, invalid] = Arr.separate(
-      yield* Effect.forEach(urls, (url) =>
+      yield* Effect.forEach(resolved, (url) =>
         Effect.gen(function* () {
           const origin = yield* peerOrigin(url);
           // Loopback is this machine, where anything may answer as the one picked.

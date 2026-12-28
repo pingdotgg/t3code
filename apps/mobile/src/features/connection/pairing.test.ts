@@ -1,6 +1,7 @@
 import {
   browseNearbyPairingHosts,
   mobilePairingAddress,
+  matchingTailscaleHost,
   nearbyPairingOrigin,
   requestTailscalePairing,
   tailscalePairingOrigin,
@@ -102,6 +103,11 @@ describe("mobilePairingAddress", () => {
 
 describe("Tailscale account pairing", () => {
   it("accepts typed MagicDNS names and HTTPS origins without paths or credentials", () => {
+    const hosts = ["work-pc.tail42.ts.net", "work-pc.tail43.ts.net"];
+    expect(matchingTailscaleHost(hosts, "work-pc")).toBeNull();
+    expect(matchingTailscaleHost(hosts, "work")).toBeNull();
+    expect(matchingTailscaleHost(hosts.slice(0, 1), "Work-PC")).toBe(hosts[0]);
+    expect(matchingTailscaleHost(hosts, "WORK-PC.tail43.ts.net.")).toBe(hosts[1]);
     expect(tailscalePairingOrigin(" Work-PC.tail42.ts.net ")).toBe("https://work-pc.tail42.ts.net");
     expect(tailscalePairingOrigin("https://pc.tail.ts.net:8443/")).toBe(
       "https://pc.tail.ts.net:8443",

@@ -441,6 +441,14 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_worktree_remove: tool(["Remove", "Removing", "Removed", "a worktree"], "worktree-remove"),
   t3_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
   t3_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
+  t3_tailscale_pairing_check: tool(
+    ["Check", "Checking", "Checked", "Tailscale pairing"],
+    "environment-read",
+  ),
+  t3_tailscale_pairing_repair: tool(
+    ["Repair", "Repairing", "Repaired", "Tailscale pairing"],
+    "environment-read",
+  ),
   t3_environment_doctor: tool(
     ["Check", "Checking", "Checked", "environment health"],
     "environment-read",

@@ -26,7 +26,66 @@ import {
   TailscaleCommandExitError,
 } from "./tailscale.ts";
 
+import { pairingPeerAddress, resolvePeerHttps } from "./pairing.ts";
+
 const encoder = new TextEncoder();
+
+describe("Tailscale pairing identity", () => {
+  const host = "mac.example.ts.net";
+  const ip = "100.99.132.116";
+  const peer = { ID: "peer", UserID: 7, Online: true, DNSName: host + ".", TailscaleIPs: [ip] };
+  const raw = (...peers: readonly object[]) =>
+    JSON.stringify({
+      BackendState: "Running",
+      Self: { ID: "self", UserID: 7 },
+      Peer: { ...peers },
+    });
+  it("requires exactly one online, untagged peer with the same owner", () => {
+    assert.equal(pairingPeerAddress(raw(peer), host), ip);
+    for (const change of [
+      { UserID: 8 },
+      { Online: false },
+      { Tags: ["tag:server"] },
+      { ID: "self" },
+      { Expired: true },
+      { InNetworkMap: false },
+      { TailscaleIPs: ["100.99.132.116;id"] },
+    ]) {
+      assert.isNull(pairingPeerAddress(raw({ ...peer, ...change }), host));
+    }
+    assert.isNull(pairingPeerAddress(raw(peer, peer), host));
+    assert.isNull(pairingPeerAddress(raw(peer), "mac.example.ts.net.evil.com"));
+  });
+  it.effect(
+    "upgrades an advertised peer to HTTPS without trusting shared address space or custom ports",
+    () =>
+      Effect.gen(function* () {
+        const url = "http://" + ip + ":3773";
+        const rest = [
+          "http://100.99.132.117:3773",
+          "http://192.168.1.37:3773",
+          "http://" + ip + ":8443",
+        ];
+        assert.deepEqual(yield* resolvePeerHttps([url, ...rest], Effect.succeed(raw(peer))), [
+          "https://" + host,
+          ...rest,
+        ]);
+        for (const value of [
+          null,
+          "invalid",
+          raw(peer, peer),
+          raw({ ...peer, UserID: 8 }),
+          raw({ ...peer, DNSName: "evil.example" }),
+        ]) {
+          assert.deepEqual(yield* resolvePeerHttps([url], Effect.succeed(value)), [url]);
+        }
+        assert.deepEqual(
+          yield* resolvePeerHttps(["https://mac.example.ts.net"], Effect.die("unexpected lookup")),
+          ["https://mac.example.ts.net"],
+        );
+      }),
+  );
+});
 
 function assertCarriesNoSecret(error: object, secret: string): void {
   const seen = new WeakSet<object>();

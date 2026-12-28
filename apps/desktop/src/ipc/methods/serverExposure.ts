@@ -2,8 +2,11 @@ import {
   DesktopServerExposureModeSchema,
   DesktopServerExposureStateSchema,
   DesktopTailscalePeers,
+  TailscalePairingRepair,
+  TailscalePairingReport,
 } from "@t3tools/contracts/ipc";
 import { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
+import { PairingService, pairingLayer } from "@t3tools/tailscale";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -16,6 +19,15 @@ import * as DesktopIpc from "../DesktopIpc.ts";
 const SetTailscaleServeEnabledInput = Schema.Struct({
   enabled: Schema.Boolean,
   port: Schema.optionalKey(Schema.Number),
+});
+
+export const repairTailscalePairing = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.REPAIR_TAILSCALE_PAIRING_CHANNEL,
+  payload: TailscalePairingRepair,
+  result: TailscalePairingReport,
+  handler: Effect.fn("desktop.ipc.serverExposure.repairTailscalePairing")(function* (input) {
+    return yield* (yield* PairingService).repair(input, Effect.void);
+  }, Effect.provide(pairingLayer)),
 });
 
 export const discoverTailscalePeers = DesktopIpc.makeIpcMethod({

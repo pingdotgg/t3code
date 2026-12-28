@@ -524,32 +524,33 @@ interface UserToolRules {
 const sessionRules = (
   policy: RulesPolicy,
   paths: ReadonlyArray<Rule>,
-  configured: ReadonlyArray<Rule>,
+  nativeAuto: boolean,
   grants: ReadonlyArray<Rule>,
   mcpServerName: string | null,
   userTools: UserToolRules,
 ): ReadonlyArray<Rule> => [
   ...(policy.runtimeMode === "full-access"
     ? [rule("*", "allow")]
-    : [
-        rule("shell", "ask"),
-        rule("edit", policy.runtimeMode === "auto-accept-edits" ? "allow" : "ask"),
-        rule("external_directory", "ask"),
-        // The thread's other folders count as workspace; `edit` still decides whether writes ask.
-        // A glob character in the path would allow sibling folders, so such a root keeps asking.
-        ...(policy.workspace?.extraRoots ?? [])
-          .filter((root) => !/[*?]/.test(root))
-          .map((root): Rule => ({
-            action: "external_directory",
-            resource: `${root.replace(/\/$/, "")}/*`,
-            effect: "allow",
-          })),
-      ]),
+    : nativeAuto
+      ? []
+      : [
+          rule("shell", "ask"),
+          rule("edit", policy.runtimeMode === "auto-accept-edits" ? "allow" : "ask"),
+          rule("external_directory", "ask"),
+          // The thread's other folders count as workspace; `edit` still decides whether writes ask.
+          // A glob character in the path would allow sibling folders, so such a root keeps asking.
+          ...(policy.workspace?.extraRoots ?? [])
+            .filter((root) => !/[*?]/.test(root))
+            .map((root): Rule => ({
+              action: "external_directory",
+              resource: `${root.replace(/\/$/, "")}/*`,
+              effect: "allow",
+            })),
+        ]),
   ...grants,
   // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
-  ...configured,
   ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
   ...(userTools.denyNativeBrowser ? [rule("browser", "deny")] : []),
   ...(userTools.denyNativeScheduler ? nativeSchedulerDenials : []),
@@ -5410,33 +5411,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return [...paths.values()];
     });
 
-    const configuredRulesFor = Effect.fnUntraced(function* (directory: string, agent: string) {
-      // agent.list includes the build agent's implicit "* allow" and the project's own rules.
-      // Only explicit user config can relax T3's asks. Keep OpenCode's document order.
-      const env = connection.environment;
-      const home = env.HOME ?? (yield* HostProcess.HomeDirectory);
-      const config =
-        env.OPENCODE_CONFIG_DIR ??
-        paths.join(env.XDG_CONFIG_HOME ?? paths.join(home, ".config"), "opencode");
-      const files = [paths.join(config, "opencode.json"), paths.join(config, "opencode.jsonc")];
-      if (env.OPENCODE_CONFIG && paths.isAbsolute(env.OPENCODE_CONFIG))
-        files.push(env.OPENCODE_CONFIG);
-      const userFiles = new Set(files.filter(paths.isAbsolute).map(directoryKey));
-      const documents = yield* client.config.get({ location: { directory } }).pipe(
-        Effect.timeout("3 seconds"),
-        Effect.orElseSucceed(() => []),
-      );
-      const global: Array<Rule> = [];
-      const agentRules: Array<Rule> = [];
-      for (const entry of documents) {
-        if (entry.type !== "document" || !entry.path || !userFiles.has(directoryKey(entry.path)))
-          continue;
-        global.push(...(entry.info.permissions ?? []));
-        agentRules.push(...(entry.info.agents?.[agent]?.permissions ?? []));
-      }
-      return [...global, ...agentRules];
-    });
-
     const rulesFor = Effect.fnUntraced(function* (
       thread: Pick<ThreadState, "directory" | "agent" | "grants">,
       policy: RulesPolicy,
@@ -5444,8 +5418,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       registered: ReadonlyArray<{ readonly name: string }> = [],
     ) {
       const plan = policy.interactionMode === "plan";
+      // OpenCode appends session rules after its agent and configuration. Leave native
+      // tool decisions to it in Auto, including explicit asks, denies and default allows.
+      const nativeAuto = usesOpenCodeAutoPermissions(policy) && thread.agent !== "plan";
       const paths =
-        policy.runtimeMode === "full-access" && !plan
+        nativeAuto || (policy.runtimeMode === "full-access" && !plan)
           ? []
           : yield* pathsFor(thread.directory, plan ? [thread.agent, "plan"] : [thread.agent]);
       const tools =
@@ -5462,10 +5439,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return sessionRules(
         policy,
         paths,
-        usesOpenCodeAutoPermissions(policy) && thread.agent !== "plan"
-          ? yield* configuredRulesFor(thread.directory, thread.agent)
-          : [],
-        policy.runtimeMode === "full-access" ? [] : thread.grants,
+        nativeAuto,
+        nativeAuto || policy.runtimeMode === "full-access" ? [] : thread.grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
         {
           // An external server may be that desktop app, so its browser stays.
@@ -7372,6 +7347,30 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           result: answer === undefined ? null : textOf(answer.content),
         } satisfies ProviderAdapter.ProviderAdapterSubagentOutcome;
       }),
+      updateRuntimeMode: Effect.fn("OpenCode2Adapter.updateRuntimeMode")(
+        function* ({ providerThread, runtimeMode }) {
+          const id = providerThread.nativeThreadRef?.nativeId;
+          const state = id == null ? undefined : threads.get(id);
+          if (!state || state.providerThread.id !== providerThread.id || state.subagent) return;
+          const policy = { ...state.policy, runtimeMode };
+          yield* writeRules(state, policy);
+          for (const call of runningCalls(state)) {
+            if (call.child) yield* writeRules(call.child, policy);
+          }
+        },
+        (effect, { providerThread }) =>
+          effect.pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterResumeThreadError({
+                  driver,
+                  providerSessionId: input.providerSessionId,
+                  providerThreadId: providerThread.id,
+                  cause,
+                }),
+            ),
+          ),
+      ),
       unloadThread: Effect.fn("OpenCode2Adapter.unloadThread")(function* ({ providerThread }) {
         const nativeId = providerThread.nativeThreadRef?.nativeId;
         const state = nativeId == null ? undefined : threads.get(nativeId);

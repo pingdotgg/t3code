@@ -100,6 +100,26 @@ const linkInput = () =>
   (mocks.link.mock.calls[0]![0] as { readonly input: Record<string, unknown> }).input;
 
 describe("LinkEnvironmentDialog", () => {
+  it("renews a relay link over a new address with the original machine and access", async () => {
+    await using _screen = await renderDialog({
+      choice: vmId,
+      renewAccess: "auto",
+      address: "https://old.t3coderelay.com",
+    });
+    await userEvent.fill(
+      page.getByPlaceholder("https://box.example.ts.net"),
+      "https://vm.example.ts.net",
+    );
+    await userEvent.fill(page.getByPlaceholder("From Sharing & access there, or t3 pair"), "CODE");
+    await userEvent.click(page.getByRole("button", { name: "Renew link", exact: true }));
+    await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+    expect(linkInput()).toMatchObject({
+      url: "https://vm.example.ts.net",
+      expectedEnvironmentId: vmId,
+      access: "auto",
+    });
+  });
+
   it("links a map machine at its reported address only if that address answers as it", async () => {
     await using _screen = await renderDialog();
 

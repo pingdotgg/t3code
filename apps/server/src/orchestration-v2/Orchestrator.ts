@@ -20903,6 +20903,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandThreadId: commandThreadId(command),
       });
     }
+    if (committed.committed && command.type === "thread.runtime-mode.set") {
+      // Re-read after serialization: an older dispatch must not restore its mode over a newer choice.
+      yield* threadReactions.run(
+        command.threadId,
+        Effect.gen(function* () {
+          const { thread, providerThreads } = yield* projectionStore.getThreadRecords(
+            command.threadId,
+            ["providerThreads"],
+          );
+          const providerThread = providerThreads.find(
+            (candidate) => candidate.id === thread.activeProviderThreadId,
+          );
+          if (providerThread?.providerSessionId == null) return;
+          const runtime = Option.getOrUndefined(
+            yield* providerSessions.get(providerThread.providerSessionId, { touchActivity: false }),
+          );
+          if (!runtime?.updateRuntimeMode) return;
+          yield* runtime
+            .updateRuntimeMode({ providerThread, runtimeMode: thread.runtimeMode })
+            .pipe(Effect.timeout("10 seconds"));
+        }).pipe(
+          Effect.catchCause(() =>
+            Effect.logWarning(
+              "Could not apply runtime mode to the live session. The next turn will refresh permissions.",
+              { threadId: command.threadId },
+            ),
+          ),
+        ),
+      );
+    }
     // No run update follows a Stop that reaches a failed restart continuation before its retry
     // or a restart-cancelled run held open by a recovered question.
     if (command.type === "thread.stop" || command.type === "run.interrupt") {

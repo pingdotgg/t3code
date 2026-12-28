@@ -406,6 +406,43 @@ export const DesktopTailscalePeers = Schema.Struct({
 });
 export type DesktopTailscalePeers = typeof DesktopTailscalePeers.Type;
 
+export const TailscalePairingTarget = Schema.Struct({
+  host: Schema.String.check(
+    Schema.isMaxLength(253),
+    Schema.isPattern(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net$/u),
+  ),
+  sshUser: Schema.String.check(Schema.isPattern(/^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$/u)),
+});
+export const TailscalePairingRepair = Schema.Struct({
+  ...TailscalePairingTarget.fields,
+  expectedEnvironmentId: EnvironmentId.check(
+    Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u),
+  ),
+  openPairing: Schema.Boolean,
+});
+export const TailscalePairingReport = Schema.Struct({
+  status: Schema.Literals([
+    "verified",
+    "https-missing",
+    "unreachable",
+    "other-environment",
+    "port-in-use",
+    "policy-blocked",
+    "server-not-running",
+    "https-disabled",
+    "tailscale-off",
+    "peer-unavailable",
+    "ssh-failed",
+    "update-required",
+    "operator-required",
+    "loopback-required",
+    "pairing-active",
+    "repair-failed",
+  ]),
+  environmentId: Schema.optionalKey(EnvironmentId),
+  remaining: Schema.optionalKey(Schema.Int),
+});
+
 export type DesktopSshHostSource = "ssh-config" | "known-hosts";
 export const DesktopSshHostSourceSchema = Schema.Literals(["ssh-config", "known-hosts"]);
 
@@ -1369,6 +1406,9 @@ export interface DesktopBridge {
   getConnectionCatalog: () => Promise<string | null>;
   setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
   discoverTailscalePeers?: () => Promise<DesktopTailscalePeers>;
+  repairTailscalePairing?: (
+    input: typeof TailscalePairingRepair.Type,
+  ) => Promise<typeof TailscalePairingReport.Type>;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;
   requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;

@@ -67,6 +67,10 @@ import { Input } from "../ui/input";
 import { QRCodeSvg } from "../ui/qr-code";
 import { Spinner } from "../ui/spinner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { peerLinkEnvironment } from "../../state/peerLinks";
+import { RenewPeerLink } from "./LinkedEnvironmentsSettings";
+import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 import { SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -375,10 +379,10 @@ export function AkCodeMigrationSection({
               <p className="text-sm font-medium text-foreground">
                 {isAkCode
                   ? gt`This device is migrated to AK Code`
-                  : gt`Switch seamlessly between T3 Code and AK Code`}
+                  : gt`Move from T3 Code to AK Code`}
               </p>
               <p className="text-xs text-muted-foreground">
-                {gt`AK Code and T3 Code share the same data folder and Electron profile, so your desktop sessions, paired Tailscale devices, and threads carry over with zero duplication.`}
+                {gt`AK Code uses your existing T3 Code profile and history. Check saved devices and renew agent access after switching.`}
               </p>
               {status ? (
                 <p className="font-mono text-xs text-muted-foreground" dir="ltr">
@@ -399,7 +403,7 @@ export function AkCodeMigrationSection({
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="default" size="sm" onClick={() => setWizardOpen(true)}>
                 <ArrowLeftRightIcon />
-                {gt`Migration wizard`}
+                {gt`Manage migration & connections`}
               </Button>
               {needsLinuxInstall ? (
                 <LinuxMigrationButton
@@ -658,7 +662,10 @@ function AkCodeMigrationWizardDialog({
       env.serverConfig?.environment.platform?.os === "linux" &&
       !isAkCodeServer(env.serverConfig.environment),
   );
-  const forwardHosts = [...linuxHosts, ...akCodeEnvs];
+  const saved = environments.filter((env) => env.entry.target._tag !== "PrimaryConnectionTarget");
+  const remote = saved.filter((env) => !isDesktopLocalConnectionTarget(env.entry.target));
+  const [route, setRoute] = useState<EnvironmentPresentation | null>(null);
+  const [routeError, setRouteError] = useState<string | null>(null);
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
   const migrateTrack = useAtomCommand(serverEnvironment.migrateTrack, { reportFailure: false });
@@ -676,6 +683,13 @@ function AkCodeMigrationWizardDialog({
   });
 
   const primaryEnv = connectedEnvs.find((e) => e.environmentId === primaryEnvironmentId);
+  const links = useEnvironmentQuery(
+    primaryEnv && offersLinkedEnvironments(primaryEnv.serverConfig)
+      ? peerLinkEnvironment.list({ environmentId: primaryEnvironmentId, input: {} })
+      : null,
+    m,
+  );
+  const attention = links.data?.links.filter((link) => link.status !== "reachable") ?? [];
   const [cloneFolder, setCloneFolder] = useState(
     primaryEnv?.serverConfig?.settings.defaultCloneDirectory ?? "",
   );
@@ -687,6 +701,10 @@ function AkCodeMigrationWizardDialog({
   const [deviceTrackState, setDeviceTrackState] = useState<
     Record<string, "idle" | "busy" | "akcode" | "t3code" | "upstream" | "error">
   >({});
+  const forwardHosts = [
+    ...linuxHosts,
+    ...akCodeEnvs.filter((env) => deviceTrackState[env.environmentId] === "t3code"),
+  ].filter((env) => deviceTrackState[env.environmentId] !== "akcode");
   const [deviceErrors, setDeviceErrors] = useState<Record<string, string>>({});
   const [headlessInstallState, setHeadlessInstallState] = useState<
     Record<string, "idle" | "busy" | "done" | "error">
@@ -968,9 +986,9 @@ function AkCodeMigrationWizardDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{gt`AK Code All-in-One Migration Wizard`}</DialogTitle>
+          <DialogTitle>{gt`Migration & connections`}</DialogTitle>
           <DialogDescription>
-            {gt`Move your desktop, Tailscale/LAN hosts, data directory, and mobile app to AK Code in one place, or switch back to T3 Code anytime.`}
+            {gt`Reconnect saved devices first. Moving folders and pairing a phone are optional.`}
           </DialogDescription>
         </DialogHeader>
 
@@ -982,7 +1000,7 @@ function AkCodeMigrationWizardDialog({
                 variant={step === 1 ? "default" : "outline"}
                 onClick={() => setStep(1)}
               >
-                {gt`1. Devices (${String(connectedEnvs.length)})`}
+                {gt`1. Devices (${String(environments.length)})`}
               </Button>
               <Button
                 size="xs"
@@ -1003,11 +1021,9 @@ function AkCodeMigrationWizardDialog({
             {step === 2 ? (
               <div className="space-y-4">
                 <div className="space-y-1 text-xs text-muted-foreground">
-                  <p className="font-medium text-foreground">
-                    {gt`Desktop pairing & history carry over automatically`}
-                  </p>
+                  <p className="font-medium text-foreground">{gt`Keep your current folders`}</p>
                   <p>
-                    {gt`AK Code Desktop reuses your existing T3 Code data directory and Electron profile (t3code-v2). Your ${String(connectedEnvs.length)} connected environment(s), Tailscale/LAN credentials, and chats stay paired on desktop without re-pairing.`}
+                    {gt`Your existing profile includes chat history and saved addresses. Leave these settings unchanged to keep using it.`}
                   </p>
                 </div>
 
@@ -1110,7 +1126,7 @@ function AkCodeMigrationWizardDialog({
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs text-muted-foreground">
-                    {gt`Linux hosts can install AK Code remotely using their existing systemd user service.`}
+                    {gt`Only connected devices can switch versions. Reconnect a device to keep its existing history.`}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
@@ -1133,6 +1149,26 @@ function AkCodeMigrationWizardDialog({
                 </div>
 
                 <div className="divide-y divide-border/60 border-t border-border/60">
+                  {remote
+                    .filter((env) => env.connection.phase !== "connected")
+                    .map((env) => (
+                      <div
+                        key={env.environmentId}
+                        className="flex items-center justify-between gap-3 py-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium" data-broadcast-private>
+                            {env.label}
+                          </p>
+                          <p className="text-xs text-muted-foreground">{gt`Disconnected. Use Tailscale, a pairing link or SSH.`}</p>
+                        </div>
+                        <Button
+                          size="xs"
+                          disabled={batchBusy}
+                          onClick={() => setRoute(env)}
+                        >{gt`Reconnect`}</Button>
+                      </div>
+                    ))}
                   {connectedEnvs.map((env) => {
                     const serverVersion = env.serverConfig?.environment.serverVersion;
                     const isUpstreamHost =
@@ -1172,7 +1208,16 @@ function AkCodeMigrationWizardDialog({
                           ) : null}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {state === "akcode" ? (
+                          {remote.includes(env) ? (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={batchBusy || state === "busy"}
+                              onClick={() => setRoute(env)}
+                            >{gt`Add route`}</Button>
+                          ) : null}
+                          {state === "akcode" ||
+                          (state === "idle" && isAkCodeServer(env.serverConfig?.environment)) ? (
                             <Badge variant="default">{gt`AK Code`}</Badge>
                           ) : state === "t3code" ? (
                             <Badge variant="secondary">{gt`T3 Code`}</Badge>
@@ -1201,14 +1246,18 @@ function AkCodeMigrationWizardDialog({
                             </Button>
                           ) : (
                             <>
-                              <Button
-                                size="xs"
-                                variant="outline"
-                                disabled={state === "busy" || batchBusy}
-                                onClick={() => void migrateOneDevice(env.environmentId, "akcode")}
-                              >
-                                {state === "busy" ? <Spinner /> : gt`To AK Code`}
-                              </Button>
+                              {state !== "akcode" &&
+                              (state !== "idle" ||
+                                !isAkCodeServer(env.serverConfig?.environment)) ? (
+                                <Button
+                                  size="xs"
+                                  variant="outline"
+                                  disabled={state === "busy" || batchBusy}
+                                  onClick={() => void migrateOneDevice(env.environmentId, "akcode")}
+                                >
+                                  {state === "busy" ? <Spinner /> : gt`To AK Code`}
+                                </Button>
+                              ) : null}
                               {hostPlatform === "linux" ? (
                                 <Button
                                   size="xs"
@@ -1242,6 +1291,41 @@ function AkCodeMigrationWizardDialog({
                     );
                   })}
                 </div>
+                {attention.length ? (
+                  <div className="space-y-2 border-t pt-3">
+                    <p className="text-sm font-medium">{gt`Agent access`}</p>
+                    <p className="text-xs text-muted-foreground">{gt`Desktop pairing lets you connect. Agents need a separate link from this machine to work on another device.`}</p>
+                    {attention.map((link) => (
+                      <div
+                        key={link.environmentId}
+                        className="flex items-center justify-between gap-3"
+                      >
+                        <span className="truncate text-sm" data-broadcast-private>
+                          {link.label} · {link.status === "expired" ? gt`Expired` : gt`Unreachable`}
+                        </span>
+                        <RenewPeerLink environmentId={primaryEnvironmentId} link={link} />
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                {route ? (
+                  <AddEnvironmentDialog
+                    open
+                    initialMode={
+                      window.desktopBridge?.discoverTailscalePeers ? "tailscale" : "remote"
+                    }
+                    routeTarget={route}
+                    savedEnvironments={saved}
+                    error={routeError}
+                    onErrorChange={setRouteError}
+                    onOpenChange={(next) => {
+                      if (!next) {
+                        setRoute(null);
+                        setRouteError(null);
+                      }
+                    }}
+                  />
+                ) : null}
               </div>
             ) : null}
 

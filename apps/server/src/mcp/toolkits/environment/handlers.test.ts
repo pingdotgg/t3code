@@ -1,3 +1,4 @@
+import { PairingService } from "@t3tools/tailscale";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -239,12 +240,17 @@ it.effect("environment load skips hardware probes until requested", () =>
   }).pipe(Effect.provide(layerEnvironment())),
 );
 
-it.effect("only a local full-access thread can scan or change storage, even after a wait", () =>
+it.effect("pairing and storage recheck local full access before changes", () =>
   Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
     const local = yield* McpInvocationContext.McpInvocationContext;
     const threads = yield* ThreadManagement.ThreadManagementService;
-    const item = { path: "/data/file", mount: "/data", action: "trash" as const, revision: "rev" };
+    const item = {
+      path: "/data/file",
+      mount: "/data",
+      action: "trash" as const,
+      revision: "rev",
+    };
     let scanned = 0;
     let changed = 0;
     let linked = false;
@@ -320,6 +326,33 @@ it.effect("only a local full-access thread can scan or change storage, even afte
           })),
       }),
     );
+    let repairs = 0;
+    const repair = (scope = local, confirm = true) =>
+      toolkit
+        .handle("t3_tailscale_pairing_repair", {
+          host: "pc.example.ts.net",
+          sshUser: "example",
+          expectedEnvironmentId: EnvironmentId.make("pc"),
+          openPairing: false,
+          confirm,
+        })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((results) => results.at(-1)?.result),
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(PairingService, {
+            check: () => Effect.die("unexpected check"),
+            repair: (_, authorize) =>
+              Effect.gen(function* () {
+                if (revoke) fullAccess = false;
+                yield* authorize;
+                repairs++;
+                return { status: "verified" as const };
+              }),
+          }),
+          Effect.provide(services),
+        );
     const scan = (scope = local) =>
       toolkit.handle("t3_storage_analyze", { mount: item.mount }).pipe(
         Stream.unwrap,
@@ -377,6 +410,7 @@ it.effect("only a local full-access thread can scan or change storage, even afte
       client("full-access"),
       { ...local, runtimeModeCeiling: "auto" as const },
     ]) {
+      expect(yield* repair(scope)).toMatchObject(denied);
       expect(yield* scan(scope)).toMatchObject(denied);
       expect(yield* manage(scope)).toMatchObject(denied);
       expect(yield* clean(scope)).toMatchObject(denied);
@@ -384,10 +418,19 @@ it.effect("only a local full-access thread can scan or change storage, even afte
       expect(yield* cacheClean(scope)).toMatchObject(denied);
     }
     linked = true;
+    expect(yield* repair()).toMatchObject(denied);
     expect(yield* scan()).toMatchObject(denied);
     expect(yield* manage()).toMatchObject(denied);
     expect(scanned).toBe(0);
     linked = false;
+    expect(yield* repair(local, false)).toMatchObject({ code: "invalid_request" });
+    expect(repairs).toBe(0);
+    expect(yield* repair()).toMatchObject({ status: "verified" });
+    revoke = true;
+    expect(yield* repair()).toMatchObject(denied);
+    expect(repairs).toBe(1);
+    fullAccess = true;
+    revoke = false;
     expect(yield* scan()).toMatchObject({ analysis: { mount: "/data" } });
     expect(yield* clean(local, false)).toMatchObject({ code: "invalid_request" });
     expect(yield* clean()).toMatchObject({ failed: [] });

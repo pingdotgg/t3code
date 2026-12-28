@@ -218,6 +218,9 @@ function LinkedEnvironmentRow({
           </p>
           <p className="truncate text-xs text-muted-foreground/80">{link.urls.join(", ")}</p>
         </div>
+        {health.kind !== "reachable" || health.expiresInDays !== null ? (
+          <RenewPeerLink environmentId={environmentId} link={link} />
+        ) : null}
         {canUnlink ? (
           <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
             <Button
@@ -232,6 +235,38 @@ function LinkedEnvironmentRow({
         ) : null}
       </div>
     </div>
+  );
+}
+
+export function RenewPeerLink({
+  environmentId,
+  link,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly link: PeerLinkSummary;
+}) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  const allowed = useAtomValue(peerLinkEnvironment.link.permissionAtom(environmentId));
+  if (!allowed) return null;
+  return (
+    <>
+      <Button size="xs" onClick={() => setOpen(true)}>{gt`Renew link`}</Button>
+      {open ? (
+        <LinkEnvironmentDialog
+          environmentId={environmentId}
+          open
+          onOpenChange={setOpen}
+          prefill={{
+            choice: link.environmentId,
+            address: link.urls[0] ?? "",
+            alternateAddresses: link.urls.slice(1),
+            expected: { environmentId: link.environmentId, label: link.label },
+            renewAccess: link.access,
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -261,6 +296,7 @@ function LinkEnvironmentAction({ environmentId }: { readonly environmentId: Envi
 export interface LinkEnvironmentPrefill {
   /** The machine to link to, by environment id, or `ANOTHER_ADDRESS` with `address`. */
   readonly choice: string | null;
+  readonly renewAccess?: AuthMcpClientAccess;
   readonly address?: string;
   /** With `address`: more addresses for the same machine, used while `address` is left as is. */
   readonly alternateAddresses?: ReadonlyArray<string>;
@@ -327,7 +363,9 @@ export function LinkEnvironmentDialog({
   const [pasted, setPasted] = useState({ key: "", code: "" });
   // The target the user chose to paste a code for while this app could not create one.
   const [manualFor, setManualFor] = useState<string | null>(null);
-  const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
+  const [access, setAccess] = useState<AuthMcpClientAccess>(
+    prefill?.renewAccess ?? "approval-required",
+  );
   const [busy, setBusy] = useState(false);
   // Machines whose minting already failed, so the dialog asks for a code instead.
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
@@ -355,7 +393,8 @@ export function LinkEnvironmentDialog({
   const prefilledAddress =
     selected === ANOTHER_ADDRESS && address.trim() === (prefill?.address ?? "").trim();
   const prefilledThrough = prefilledAddress ? (prefill?.through ?? null) : null;
-  const prefilledExpected = prefilledAddress ? (prefill?.expected ?? null) : null;
+  const prefilledExpected =
+    prefilledAddress || prefill?.renewAccess ? (prefill?.expected ?? null) : null;
   const machine = machines.find((candidate) => candidate.environmentId === selected) ?? null;
   const targetId = machine?.environmentId ?? null;
   const prepared = usePreparedConnection(targetId);
@@ -423,7 +462,7 @@ export function LinkEnvironmentDialog({
       setAddress(prefill?.address ?? "");
       setPasted({ key: "", code: "" });
       setManualFor(null);
-      setAccess("approval-required");
+      setAccess(prefill?.renewAccess ?? "approval-required");
       setMintFailed(new Set());
       setThroughFailed(new Set());
       setAlsoLinkBack(false);
@@ -472,7 +511,7 @@ export function LinkEnvironmentDialog({
     const [url, ...alternateUrls] =
       machine !== null && !needsAddress
         ? machine.urls
-        : prefilledAddress
+        : prefilledAddress || (prefill?.renewAccess && address.trim() === prefill.address?.trim())
           ? [address.trim(), ...(prefill?.alternateAddresses ?? [])]
           : [address.trim()];
     if (inFlight.current || !ready || url === undefined) return;
@@ -572,7 +611,9 @@ export function LinkEnvironmentDialog({
       <DialogPopup className="max-w-md">
         <DialogHeader>
           <DialogTitle>
-            {source === null ? (
+            {prefill?.renewAccess ? (
+              gt`Renew agent access`
+            ) : source === null ? (
               <T>Link an environment</T>
             ) : through !== null ? (
               gt`Link ${{ source: source.label }} to ${{ target: through.label }}`
@@ -599,7 +640,23 @@ export function LinkEnvironmentDialog({
               void submit();
             }}
           >
-            {machines.length > 0 && (through === null || through !== prefilledThrough) ? (
+            {prefill?.renewAccess ? (
+              <div className="space-y-1 rounded-lg border p-3 text-sm">
+                <p className="font-medium">{prefill.expected?.label}</p>
+                {machine?.urls.map((url) => (
+                  <p
+                    key={url}
+                    className="break-all font-mono text-xs text-muted-foreground"
+                    dir="ltr"
+                  >
+                    {url}
+                  </p>
+                ))}
+                {canMint ? (
+                  <p className="text-xs text-muted-foreground">{gt`Your connected session can renew this link without a pasted code.`}</p>
+                ) : null}
+              </div>
+            ) : machines.length > 0 && (through === null || through !== prefilledThrough) ? (
               <LinkMachineSelect
                 machines={machines}
                 value={selected}
@@ -611,7 +668,7 @@ export function LinkEnvironmentDialog({
                 }}
               />
             ) : null}
-            {machine?.linked ? (
+            {machine?.linked && !prefill?.renewAccess ? (
               <p className="text-xs text-muted-foreground">
                 <T>Already linked. Linking again renews it with the access you pick.</T>
               </p>
@@ -729,7 +786,11 @@ export function LinkEnvironmentDialog({
             <T>Cancel</T>
           </DialogClose>
           <Button form={formId} type="submit" disabled={busy || !ready}>
-            {busy ? gt`Linking…` : gt({ context: "verb, links an environment" })`Link`}
+            {busy
+              ? gt`Linking…`
+              : prefill?.renewAccess
+                ? gt`Renew link`
+                : gt({ context: "verb, links an environment" })`Link`}
           </Button>
         </DialogFooter>
       </DialogPopup>
@@ -740,7 +801,7 @@ export function LinkEnvironmentDialog({
 /** What a link's health means for the user, in a sentence. */
 export function peerLinkStatusText(health: PeerLinkHealth, gt: ReturnType<typeof useGT>): string {
   return health.kind === "expired"
-    ? gt`Expired. Link it again with a new pairing code.`
+    ? gt`Agent access expired. Renew the link to resume work on this machine.`
     : health.kind === "unreachable"
       ? (health.detail ?? gt`Not answering right now.`)
       : health.kind === "failing"

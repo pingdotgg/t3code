@@ -1,3 +1,4 @@
+import { PairingService } from "@t3tools/tailscale";
 import * as AiMemoryService from "../../../aiMemory/AiMemoryService.ts";
 import * as SessionImportService from "../../../sessionImport/SessionImportService.ts";
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
@@ -308,7 +309,7 @@ const machine = Effect.fnUntraced(function* (includeGpu: boolean) {
 
 // Outside MCP grants don't carry host filesystem and terminal permissions. A full-access
 // link and a local thread started by one must both be refused, even for directory names.
-const storageAccess = Effect.fnUntraced(function* (caller: Caller) {
+const localHostAccess = Effect.fnUntraced(function* (caller: Caller) {
   const { scope } = caller;
   const settings = yield* Settings.ServerSettingsService;
   const environment = yield* Environment.ServerEnvironment;
@@ -322,7 +323,7 @@ const storageAccess = Effect.fnUntraced(function* (caller: Caller) {
   ) {
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
-      message: "Host storage requires a local full-access thread on this environment.",
+      message: "This operation requires a local full-access thread on this environment.",
     });
   }
   return caller.caller?.activeRunId;
@@ -330,10 +331,10 @@ const storageAccess = Effect.fnUntraced(function* (caller: Caller) {
 
 // A scan or an edit can wait behind a long disk operation. Another run of the
 // same provider in the same thread must not inherit the first run's request.
-const authorizeStorage = Effect.fnUntraced(function* <R>(
+const authorizeLocalHost = Effect.fnUntraced(function* <R>(
   check: Effect.Effect<Caller, OrchestratorMcpFailure, R>,
 ) {
-  const authorize = check.pipe(Effect.flatMap(storageAccess));
+  const authorize = check.pipe(Effect.flatMap(localHostAccess));
   const runId = yield* authorize;
   return authorize.pipe(
     Effect.filterOrFail(
@@ -380,6 +381,21 @@ const access = Effect.gen(function* () {
   return { ...context, descriptor, settings: yield* Settings.ServerSettingsService };
 });
 export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
+  t3_tailscale_pairing_check: McpToolAccess.writesEnvironment((input, check) =>
+    Effect.gen(function* () {
+      const recheck = yield* authorizeLocalHost(check);
+      const result = yield* (yield* PairingService).check(input);
+      yield* recheck;
+      return result;
+    }),
+  ),
+  t3_tailscale_pairing_repair: McpToolAccess.writesEnvironment(({ confirm, ...input }, check) =>
+    Effect.gen(function* () {
+      const recheck = yield* authorizeLocalHost(check);
+      if (!confirm) return yield* invalid("Confirm the device and pairing mode first.");
+      return yield* (yield* PairingService).repair(input, recheck);
+    }),
+  ),
   t3_environment_doctor: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       yield* access;
@@ -409,7 +425,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
   ),
   t3_sessions_external_list: McpToolAccess.writesEnvironment((input, check) =>
     Effect.gen(function* () {
-      const recheck = yield* authorizeStorage(check);
+      const recheck = yield* authorizeLocalHost(check);
       const service = yield* SessionImportService.SessionImportService;
       const result = yield* service
         .list(input)
@@ -420,7 +436,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
   ),
   t3_ai_memory_list: McpToolAccess.writesEnvironment((input, check) =>
     Effect.gen(function* () {
-      const recheck = yield* authorizeStorage(check);
+      const recheck = yield* authorizeLocalHost(check);
       const service = yield* AiMemoryService.AiMemoryService;
       const result = yield* service
         .list(input)
@@ -431,7 +447,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
   ),
   t3_storage_dev_caches_scan: McpToolAccess.writesEnvironment((input, check) =>
     Effect.gen(function* () {
-      const recheck = yield* authorizeStorage(check);
+      const recheck = yield* authorizeLocalHost(check);
       const storage = yield* HostStorage.HostStorage;
       const result = yield* storage.scanHostDevCaches(input).pipe(Effect.mapError(storageFailure));
       yield* recheck;
@@ -440,7 +456,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
   ),
   t3_storage_dev_caches_clean: McpToolAccess.writesEnvironment(({ confirm, ...input }, check) =>
     Effect.gen(function* () {
-      const recheck = yield* authorizeStorage(check);
+      const recheck = yield* authorizeLocalHost(check);
       if (!confirm)
         return yield* invalid(
           "Confirm the selected IDs, cleanup mode and permanent native actions with the user first.",
@@ -453,7 +469,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
   ),
   t3_storage_scan_build_artifacts: McpToolAccess.writesEnvironment((input, check) =>
     Effect.gen(function* () {
-      const recheck = yield* authorizeStorage(check);
+      const recheck = yield* authorizeLocalHost(check);
       const storage = yield* HostStorage.HostStorage;
       const result = yield* storage.scanBuildArtifacts(input).pipe(Effect.mapError(storageFailure));
       yield* recheck;
@@ -463,7 +479,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
   t3_storage_clean_build_artifacts: McpToolAccess.writesEnvironment(
     ({ confirm, ...input }, check) =>
       Effect.gen(function* () {
-        const recheck = yield* authorizeStorage(check);
+        const recheck = yield* authorizeLocalHost(check);
         if (!confirm)
           return yield* invalid("Confirm the selected paths and cleanup mode with the user first.");
         const storage = yield* HostStorage.HostStorage;
@@ -474,7 +490,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
   ),
   t3_storage_analyze: McpToolAccess.writesEnvironment(({ mount, path }, check) =>
     Effect.gen(function* () {
-      const recheck = yield* authorizeStorage(check);
+      const recheck = yield* authorizeLocalHost(check);
       if (mount === undefined) {
         if (path !== undefined) return yield* invalid("Give the mount for this folder.");
         const resources = yield* HostResources.HostResources;
@@ -492,7 +508,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
   ),
   t3_storage_manage: McpToolAccess.writesEnvironment(({ confirm, ...input }, check) =>
     Effect.gen(function* () {
-      const recheck = yield* authorizeStorage(check);
+      const recheck = yield* authorizeLocalHost(check);
       if (confirm !== true) {
         return yield* invalid("Confirm this item, action and destination with the user first.");
       }

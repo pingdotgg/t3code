@@ -44,6 +44,15 @@ export function nearbyPairingOrigin(host: string, port: number) {
   return `https://${name}${port === 443 ? "" : `:${port}`}`;
 }
 
+export function matchingTailscaleHost(hosts: readonly string[], label: string | undefined) {
+  const name = label?.trim().toLowerCase().replace(/\.$/u, "");
+  if (!name) return null;
+  const matches = hosts.filter(
+    (host) => (host === name || host.split(".")[0] === name) && nearbyPairingOrigin(host, 443),
+  );
+  return matches.length === 1 ? (matches[0] ?? null) : null;
+}
+
 export function tailscalePairingOrigin(input: string) {
   const match = /^(?:https:\/\/)?([a-z0-9.-]+)(?::([0-9]{1,5}))?\/?$/i.exec(input.trim());
   return match?.[1] ? nearbyPairingOrigin(match[1], Number(match[2] ?? 443)) : null;

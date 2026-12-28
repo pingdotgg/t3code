@@ -1,3 +1,9 @@
+import {
+  TailscalePairingRepair,
+  TailscalePairingReport,
+  TailscalePairingTarget,
+} from "@t3tools/contracts/ipc";
+import { PairingService } from "@t3tools/tailscale";
 import { AiMemoryListInput, AiMemoryListResult } from "@t3tools/contracts/aiMemory";
 import { DoctorRunInput, DoctorReport } from "@t3tools/contracts/environmentDoctor";
 import { ListeningPortEntry, ListListeningPortsInput } from "@t3tools/contracts/listeningPorts";
@@ -304,7 +310,28 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
     servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
   }),
 }).annotate(Tool.Destructive, true);
+const pairing = { ...shared, dependencies: [...shared.dependencies, PairingService] };
 export const EnvironmentToolkit = Toolkit.make(
+  Tool.make("t3_tailscale_pairing_check", {
+    ...pairing,
+    description:
+      "Check one of your own online Tailscale devices by full MagicDNS host and sshUser. Uses strict noninteractive SSH and verifies AK Code HTTPS. Local full-access threads only. No changes or credentials. An expired agent link needs a separate renewal.",
+    parameters: TailscalePairingTarget,
+    success: TailscalePairingReport,
+  })
+    .annotate(Tool.Readonly, true)
+    .annotate(Tool.Destructive, false)
+    .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
+  Tool.make("t3_tailscale_pairing_repair", {
+    ...pairing,
+    description:
+      "After explicit user approval for this host, repair AK Code HTTPS over SSH. Use the environment ID from t3_tailscale_pairing_check. Preserve LAN and code pairing with openPairing=false. Only set true if asked to open one five-minute same-account slot. Never changes SSH trust, sudo or LAN settings. Local full-access threads only.",
+    parameters: Schema.Struct({ ...TailscalePairingRepair.fields, confirm: Schema.Boolean }),
+    success: TailscalePairingReport,
+  })
+    .annotate(Tool.Readonly, false)
+    .annotate(Tool.Destructive, true)
+    .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
   Tool.make("t3_environment_doctor", {
     ...shared,
     dependencies: [...shared.dependencies, Doctor.EnvironmentDoctorService],

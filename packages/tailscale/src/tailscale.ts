@@ -208,6 +208,7 @@ function normalizeMagicDnsName(status: TailscaleStatusJson): string | null {
 }
 
 export function isTailscaleIpv4Address(address: string): boolean {
+  if (!/^100(?:\.(?:0|[1-9][0-9]{0,2})){3}$/u.test(address)) return false;
   const parts = address.split(".");
   if (parts.length !== 4) {
     return false;

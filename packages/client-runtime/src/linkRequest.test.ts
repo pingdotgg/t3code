@@ -176,6 +176,23 @@ describe("linkedEnvironmentName", () => {
 });
 
 describe("linkableMachines", () => {
+  it("prefers a saved Tailscale HTTPS route over advertised LAN and shared-space addresses", () => {
+    const mac = presentation("environment-mac", "Mac", {
+      saved: ["https://mac.example.ts.net"],
+      reported: ["http://100.99.132.116:3773", "http://192.168.1.37:3773"],
+    });
+    const listed = linkableMachines({
+      environments: [mac],
+      threadEnvironmentId: null,
+      links: [],
+      connect: new Map(),
+    });
+    expect(listed[0]?.urls).toEqual([
+      "https://mac.example.ts.net",
+      "http://100.99.132.116:3773",
+      "http://192.168.1.37:3773",
+    ]);
+  });
   it("lists the other machines with reported addresses before saved ones, once each", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
     // A loopback address would name the linking server itself, so it is no address of the VPS.

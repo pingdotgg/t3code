@@ -3,6 +3,7 @@ import { detailFromError, translatableDetail } from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
+import { tailscalePairingOrigin } from "../mobilePairing.ts";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -387,7 +388,7 @@ const reachesEnvironment = Effect.fn("clientRuntime.connection.onboarding.reache
     if (url.username || url.password) return false;
     const descriptor = yield* fetchRemoteEnvironmentDescriptor({
       httpBaseUrl,
-      timeoutMs: REACHABILITY_TIMEOUT_MS,
+      timeoutMs: tailscalePairingOrigin(httpBaseUrl) ? 20_000 : REACHABILITY_TIMEOUT_MS,
       hedge: input.environmentId !== null,
     });
     return input.environmentId === null || descriptor.environmentId === input.environmentId;

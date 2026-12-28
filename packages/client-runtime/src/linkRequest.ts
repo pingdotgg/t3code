@@ -18,6 +18,7 @@ import {
   type EnvironmentPresentation,
 } from "./connection/presentation.ts";
 import { connectionRoutes, routeHttpBaseUrl } from "./connection/routes.ts";
+import { tailscalePairingOrigin } from "./mobilePairing.ts";
 import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -166,7 +167,13 @@ export function linkableMachines(input: {
             ...routes,
             ...(connect === undefined ? [] : [connect.httpBaseUrl]),
           ]),
-        ].filter((url) => !isLoopbackUrl(url)),
+        ]
+          .filter((url) => !isLoopbackUrl(url))
+          .sort(
+            (a, b) =>
+              Number(Boolean(tailscalePairingOrigin(b))) -
+              Number(Boolean(tailscalePairingOrigin(a))),
+          ),
       };
     });
   const savedIds = new Set<string>(saved.map((machine) => machine.environmentId));

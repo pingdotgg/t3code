@@ -81,9 +81,11 @@ export function AddEnvironmentDialog({
   routeTarget,
   error,
   savedEnvironments,
+  initialMode = "remote",
   onOpenChange,
   onErrorChange,
 }: {
+  readonly initialMode?: ConnectionMode;
   readonly open: boolean;
   /** A machine the user chose elsewhere to pair with; they supply only the pairing code. */
   readonly prefill?: AddEnvironmentPrefill | null;
@@ -122,7 +124,7 @@ export function AddEnvironmentDialog({
     }
     return keys;
   })();
-  const [savedBackendMode, setSavedBackendMode] = useState<ConnectionMode>("remote");
+  const [savedBackendMode, setSavedBackendMode] = useState<ConnectionMode>(initialMode);
   const [savedBackendHost, setSavedBackendHost] = useState(prefill?.host ?? "");
   const [savedBackendPairingCode, setSavedBackendPairingCode] = useState("");
   const [savedBackendSshHost, setSavedBackendSshHost] = useState("");
@@ -164,7 +166,7 @@ export function AddEnvironmentDialog({
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
       savedBackendSessionRef.current += 1;
-      setSavedBackendMode("remote");
+      setSavedBackendMode(initialMode);
       setSavedBackendHost(prefill?.host ?? "");
       setSavedBackendPairingCode("");
       setSavedBackendSshHost("");
@@ -744,6 +746,7 @@ export function AddEnvironmentDialog({
                 <TailscalePairing
                   key={(routeTarget ?? prefill)?.environmentId}
                   expectedEnvironmentId={(routeTarget ?? prefill)?.environmentId ?? null}
+                  expectedLabel={(routeTarget ?? prefill)?.label}
                   busy={isAddingSavedBackend}
                   submitLabel={
                     isAddingSavedBackend

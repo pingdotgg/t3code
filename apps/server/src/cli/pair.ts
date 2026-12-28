@@ -65,7 +65,8 @@ import { hostShellWord, resolveHostCliCommand, resolveHostCliHint } from "./invo
 const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/t3/environment";
 const PAIR_PROBE_TIMEOUT = Duration.millis(2_500);
 // Tailscale's first HTTPS request may take seconds to provision a certificate.
-const TAILSCALE_PROBE_ATTEMPTS = 5;
+const TAILSCALE_PROBE_ATTEMPTS = 12;
+const TAILSCALE_CERTIFICATE_TIMEOUT = Duration.seconds(60);
 const TAILSCALE_PROBE_RETRY_DELAY = Duration.seconds(1);
 
 export type PairStateVariant = "userdata" | "dev";
@@ -322,14 +323,15 @@ const GO_NOT_FOUND_BODY = "404 page not found\n";
 
 const probeEnvironmentDescriptor: (
   baseUrl: string,
+  timeout?: Duration.Duration,
 ) => Effect.Effect<EnvironmentProbeResult, never, HttpClient.HttpClient> = Effect.fn(
   "pair.probeEnvironmentDescriptor",
 )(
-  function* (baseUrl: string) {
+  function* (baseUrl: string, timeout = PAIR_PROBE_TIMEOUT) {
     const client = yield* HttpClient.HttpClient;
     const request = HttpClientRequest.get(new URL(WELL_KNOWN_ENVIRONMENT_PATH, baseUrl).toString());
     const response = yield* client.execute(request).pipe(
-      Effect.timeout(PAIR_PROBE_TIMEOUT),
+      Effect.timeout(timeout),
       Effect.mapError(() => ({ _tag: "unreachable" }) as const),
     );
     // Gateway errors identify stale proxy mappings that pairing may repair.
@@ -479,11 +481,11 @@ const makePairServerConfig = Effect.fn(function* (input: {
 const awaitEnvironmentDescriptor = Effect.fn(function* (baseUrl: string) {
   let last: EnvironmentProbeResult = { _tag: "unreachable" };
   for (let attempt = 0; attempt < TAILSCALE_PROBE_ATTEMPTS; attempt += 1) {
-    last = yield* probeEnvironmentDescriptor(baseUrl);
+    last = yield* probeEnvironmentDescriptor(baseUrl, TAILSCALE_CERTIFICATE_TIMEOUT);
     if (last._tag === "descriptor") {
       return last;
     }
-    yield* Effect.sleep(TAILSCALE_PROBE_RETRY_DELAY);
+    if (attempt + 1 < TAILSCALE_PROBE_ATTEMPTS) yield* Effect.sleep(TAILSCALE_PROBE_RETRY_DELAY);
   }
   return last;
 });
@@ -600,7 +602,12 @@ const publishTailscalePairingRoute = Effect.fn("pair.publishTailscalePairingRout
       `Tailscale Serve now maps ${baseUrl} to this server and persists across restarts. Remove it with \`tailscale serve --https=${String(input.servePort)} --set-path=/ off\`.`,
     );
 
-    const probed = yield* awaitEnvironmentDescriptor(baseUrl);
+    const probed = yield* awaitEnvironmentDescriptor(baseUrl).pipe(
+      Effect.timeoutOrElse({
+        duration: TAILSCALE_CERTIFICATE_TIMEOUT,
+        orElse: () => Effect.succeed({ _tag: "unreachable" } as const),
+      }),
+    );
     if (probed._tag === "descriptor") {
       if (probed.descriptor.environmentId !== input.target.descriptor.environmentId) {
         return yield* new ServesOtherEnvironmentError({ servePort: input.servePort });
@@ -777,7 +784,7 @@ const checkPairing = Effect.fn("pair.checkPairing")(function* (
       next,
     });
   const result = yield* preparePairing(flags).pipe(
-    Effect.map(({ route, notes }) => {
+    Effect.map(({ route, notes, target }) => {
       const willConfigureServe = route !== null && route.localTarget !== null;
       const next = Option.isSome(flags.autoPair)
         ? "Omit --check to open a limited pairing window for your own Tailscale devices."
@@ -789,7 +796,14 @@ const checkPairing = Effect.fn("pair.checkPairing")(function* (
         reason: "ready",
         ...(Option.isSome(flags.autoPair) ? { autoPair: flags.autoPair.value } : {}),
         ...(Option.isSome(flags.devices) ? { devices: flags.devices.value } : {}),
-        ...(route ? { tailscaleRunning: route.running, willConfigureServe } : {}),
+        ...(route
+          ? {
+              tailscaleRunning: route.running,
+              willConfigureServe,
+              host: new URL(route.baseUrl).origin,
+              environmentId: target.descriptor.environmentId,
+            }
+          : {}),
         next: [route?.running ? "Tailscale is on." : null, ...notes, next]
           .filter(Boolean)
           .join(" "),
@@ -838,6 +852,7 @@ export const printPairing = Effect.fn("pair.printPairing")(function* (
   flags: PairRouteFlags & {
     readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
     readonly label: Option.Option<string>;
+    readonly repairFor?: Option.Option<string>;
     readonly json: boolean;
   },
 ) {
@@ -856,6 +871,16 @@ export const printPairing = Effect.fn("pair.printPairing")(function* (
   const logLevel = Option.getOrElse(yield* GlobalFlag.LogLevel, () => "Warn" as const);
   const prepared = yield* preparePairing(flags);
   const { target, baseUrl, route, notes } = prepared;
+  const repairFor = flags.repairFor && Option.getOrUndefined(flags.repairFor);
+  if (
+    repairFor !== undefined &&
+    (!route || repairFor !== target.descriptor.environmentId || target.state.devUrl)
+  ) {
+    return yield* new CliError.UserError({
+      cause: "repair-for",
+      userMessage: "The running AK Code environment does not match the requested Tailscale target.",
+    });
+  }
   let verified = route !== null;
   if (route?.localTarget) {
     const result = yield* publishTailscalePairingRoute({
@@ -866,6 +891,17 @@ export const printPairing = Effect.fn("pair.printPairing")(function* (
     });
     notes.push(...result.notes);
     verified = result.verified;
+  }
+  if (repairFor !== undefined && Option.isNone(flags.autoPair)) {
+    const host = new URL(baseUrl).origin;
+    yield* Console.log(
+      flags.json
+        ? encodePairingJson({ host, environmentId: repairFor, verified })
+        : verified
+          ? "Verified " + host
+          : "Waiting for HTTPS at " + host,
+    );
+    return;
   }
   const config = yield* makePairServerConfig({ target, logLevel });
   if (Option.isSome(flags.autoPair)) {
@@ -949,6 +985,12 @@ export const pairCommand = Command.make("pair", {
   scopes: authScopesFlag(AuthStandardClientScopes),
   ttl: ttlFlag,
   label: labelFlag,
+  repairFor: Flag.String("repair-for").pipe(
+    Flag.withDescription(
+      "Repair Tailscale HTTPS only for this environment ID. Does not issue a code.",
+    ),
+    Flag.optional,
+  ),
   autoPairStatus: Flag.Boolean("auto-pair-status").pipe(
     Flag.withDescription("Show how many Tailscale devices can still pair."),
     Flag.withDefault(false),
@@ -982,6 +1024,20 @@ export const pairCommand = Command.make("pair", {
   ]),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
+      if (
+        Option.isSome(flags.repairFor) &&
+        (!flags.tailscale ||
+          flags.check ||
+          flags.autoPairStatus ||
+          flags.stopAutoPair ||
+          flags.discover ||
+          Option.isSome(flags.devices))
+      ) {
+        return yield* new CliError.UserError({
+          cause: "repair-for",
+          userMessage: "Use --repair-for with --tailscale and a running environment.",
+        });
+      }
       if (flags.stopAutoPair || flags.autoPairStatus) {
         if (
           flags.check ||

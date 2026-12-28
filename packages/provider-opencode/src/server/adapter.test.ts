@@ -1198,59 +1198,44 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
-  it.effect(
-    "uses only explicit global OpenCode permissions in Auto and drops them on mode change",
-    () =>
-      Effect.gen(function* () {
-        const changes: Array<Rules> = [];
-        const auto = policyOf("auto", { cwd: "/workspace" });
-        const supervised = policyOf("approval-required", { cwd: "/workspace" });
-        const h = yield* openHarness({
-          skipEnsure: true,
-          sdk: {
-            global: {
-              config: {
-                get: async () =>
-                  ok({
-                    permission: {
-                      bash: { "*": "allow", "git push *": "ask", "rm -rf *": "deny" },
-                      "context7_*": "allow",
-                    },
-                    agent: { build: { permission: { webfetch: "allow" } } },
-                  }),
-              },
-            },
+  it.effect("leaves native permissions to OpenCode in Auto and replaces them on mode change", () =>
+    Effect.gen(function* () {
+      const changes: Array<Rules> = [];
+      const auto = policyOf("auto", { cwd: "/workspace" });
+      const supervised = policyOf("approval-required", { cwd: "/workspace" });
+      const h = yield* openHarness({
+        skipEnsure: true,
+        session: {
+          create: async ({ permission }: { permission: Rules }) => {
+            changes.push(permission);
+            return ok(sess("root", { permission }));
           },
-          session: {
-            create: async ({ permission }: { permission: Rules }) => {
-              changes.push(permission);
-              return ok(sess("root", { permission }));
-            },
-            update: async ({ permission }: { permission: Rules }) => {
-              changes.push(permission);
-              return ok(sess("root", { permission }));
-            },
+          update: async ({ permission }: { permission: Rules }) => {
+            changes.push(permission);
+            return ok(sess("root", { permission }));
           },
-        });
-        const thread = yield* h.harness.ensureThread({
-          threadId: h.threadId,
-          title: "auto",
-          modelSelection: h.modelSelection,
-          runtimePolicy: auto,
-        });
-        yield* thread.startTurn("hello", { runtimePolicy: supervised });
-        assert.deepEqual(changes, [
-          [
-            ...openCodePermissionRules(auto),
-            { permission: "bash", pattern: "*", action: "allow" },
-            { permission: "bash", pattern: "git push *", action: "ask" },
-            { permission: "bash", pattern: "rm -rf *", action: "deny" },
-            { permission: "context7_*", pattern: "*", action: "allow" },
-            { permission: "webfetch", pattern: "*", action: "allow" },
-          ],
-          openCodePermissionRules(supervised),
-        ]);
-      }),
+        },
+      });
+      const thread = yield* h.harness.ensureThread({
+        threadId: h.threadId,
+        title: "auto",
+        modelSelection: h.modelSelection,
+        runtimePolicy: auto,
+      });
+      yield* thread.startTurn("hello", { runtimePolicy: supervised });
+      assert.deepEqual(changes, [[], openCodePermissionRules(supervised)]);
+      assert.deepEqual(openCodePermissionRules(auto, ["off"]), [
+        { permission: "skill", pattern: "off", action: "deny" },
+      ]);
+      assert.deepEqual(
+        openCodePermissionRules(auto, [], true),
+        openCodePermissionRules(supervised),
+      );
+      assert.deepEqual(
+        openCodePermissionRules({ ...auto, maxRuntimeMode: "auto" }),
+        openCodePermissionRules(supervised),
+      );
+    }),
   );
 
   it.effect("applies runtime policy changes to legacy and active subagent sessions", () =>

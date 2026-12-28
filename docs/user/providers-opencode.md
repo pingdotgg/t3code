@@ -29,7 +29,9 @@ T3 Code detects your installed version automatically. OpenCode 1.x has **Limited
 
 ## Auto permissions
 
-Choose **Auto** to use the permissions you set in your user-level `opencode.json` or `opencode.jsonc` on the machine running OpenCode. The usual location on Linux is `~/.config/opencode/`. T3 Code applies your global rules followed by the selected agent's rules. Put specific exceptions last. Project files and the built-in agent's default wildcard cannot turn off T3 Code's approval prompts.
+Choose **Auto** to use OpenCode’s native permission defaults and configuration on the machine running the agent. OpenCode evaluates its own user, project and agent rules. Its defaults may allow shell commands, network requests and file changes without a prompt. Use **Supervised** for approval prompts when opening an unfamiliar repository.
+
+AK Code keeps Plan mode, managed limits and disabled tools in force. On OpenCode 2, changing modes updates the loaded session and running subagents. An approval already on screen still needs a decision.
 
 For example, add these rules to your OpenCode 2 user configuration to allow listing files, ask before a push, and deny recursive forced deletion.
 
@@ -43,4 +45,4 @@ For example, add these rules to your OpenCode 2 user configuration to allow list
 }
 ```
 
-On OpenCode 1.x, use `"permission": { "bash": { "ls *": "allow", "git push *": "ask", "rm -rf *": "deny" } }`. Use **Supervised** to stop using your Auto rules. If the server cannot report a recognizable user configuration, including an external OpenCode 2 server with a different home directory, T3 Code keeps its usual approval prompts.
+On OpenCode 1.x, use `"permission": { "bash": { "ls *": "allow", "git push *": "ask", "rm -rf *": "deny" } }`.

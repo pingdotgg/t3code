@@ -241,6 +241,8 @@ describe("t3 pair", () => {
         reason: "ready",
         tailscaleRunning: true,
         willConfigureServe: true,
+        host: "https://host.tail.ts.net:8443",
+        environmentId: testDescriptor.environmentId,
         next: expect.stringContaining("persistent Tailscale Serve"),
       });
       assert.deepEqual(
@@ -289,6 +291,16 @@ describe("t3 pair", () => {
             Effect.provideService(FetchHttpClient.Fetch, async () => Response.json(testDescriptor)),
           ),
         );
+      expect(
+        JSON.parse(yield* run("--tailscale", "--repair-for", testDescriptor.environmentId)),
+      ).toEqual({
+        host: "https://host.tail.ts.net",
+        environmentId: testDescriptor.environmentId,
+        verified: true,
+      });
+      expect(NodeFS.readdirSync(NodePath.join(baseDir, "userdata"))).toEqual([
+        "server-runtime.json",
+      ]);
       const out = yield* run("--tailscale", "--auto-pair", "3");
       expect(JSON.parse(out)).toEqual({
         host: "https://host.tail.ts.net",
@@ -661,6 +673,19 @@ describe("t3 pair", () => {
 
         serveConfig = subPathConfig;
         notFoundBody = "404 page not found\n";
+        const mismatch = yield* provideCliTestLayers(
+          runCli(["pair", "--base-dir", baseDir, "--tailscale", "--repair-for", "wrong"]).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(FetchHttpClient.Fetch, async (input) =>
+              String(input).startsWith(origin)
+                ? Response.json(testDescriptor)
+                : new Response(notFoundBody, { status: 404 }),
+            ),
+            Effect.flip,
+          ),
+        );
+        assert.include(String(mismatch), "does not match");
+        assert.deepEqual(published, []);
         const output = yield* captureStdout(pair);
 
         assert.deepEqual(published, [["serve", "--bg", "--https=443", origin]]);

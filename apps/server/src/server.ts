@@ -259,6 +259,7 @@ import * as HistoryReads from "./diagnostics/HistoryReads.ts";
 import * as MigrationService from "./migration/MigrationService.ts";
 import * as ProgressReporterService from "./progress/ProgressReporterService.ts";
 import * as Doctor from "./doctor/EnvironmentDoctorService.ts";
+import { pairingLayer } from "@t3tools/tailscale";
 import * as ListeningPorts from "./ports/ListeningPortsService.ts";
 import * as HostStorage from "./resourceTelemetry/HostStorage.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
@@ -918,6 +919,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.mergeAll(
       WorktreeManagement.layer,
       Doctor.layer.pipe(Layer.provide(ProcessRunner.layer)),
+      pairingLayer,
       ListeningPorts.layer.pipe(Layer.provide(ProcessRunner.layer)),
       HostStorage.layer.pipe(Layer.provide(ProcessRunner.layer)),
       MigrationService.layer,
