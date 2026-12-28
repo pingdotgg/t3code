@@ -4,7 +4,7 @@ const { confirmMock, settingsMock, hydrateMock } = vi.hoisted(() => {
   const confirmMock = vi.fn<(message: string, options?: unknown) => Promise<boolean>>();
   return {
     confirmMock,
-    settingsMock: { confirmTerminalClose: true },
+    settingsMock: { confirmThreadArchive: false, confirmTerminalClose: true },
     hydrateMock: vi.fn<() => Promise<void>>(),
   };
 });
@@ -18,7 +18,15 @@ vi.mock("~/confirmDialog", () => ({
   requestConfirmDialog: confirmMock,
 }));
 
-import { confirmTerminalClose, isTerminalCloseConfirmPending } from "./terminalCloseConfirm";
+vi.mock("~/state/session", () => ({
+  readEnvironmentScope: () => false,
+}));
+
+import {
+  confirmTerminalClose,
+  confirmThreadArchive,
+  isTerminalCloseConfirmPending,
+} from "./terminalCloseConfirm";
 
 describe("terminal close confirmation", () => {
   beforeEach(() => {
@@ -40,6 +48,16 @@ describe("terminal close confirmation", () => {
     settingsMock.confirmTerminalClose = true;
     confirmMock.mockResolvedValue(false);
     await expect(confirmTerminalClose(["Terminal 1"], view)).resolves.toBe(false);
+    expect(confirmMock).toHaveBeenCalledOnce();
+  });
+
+  it("asks before archiving when settings hydration fails and terminal metadata is unavailable", async () => {
+    hydrateMock.mockRejectedValueOnce(new Error("storage unavailable"));
+    confirmMock.mockResolvedValue(false);
+
+    await expect(
+      confirmThreadArchive({ environmentId: "environment", threadId: "thread" } as never, "Build"),
+    ).resolves.toBe(false);
     expect(confirmMock).toHaveBeenCalledOnce();
   });
 });

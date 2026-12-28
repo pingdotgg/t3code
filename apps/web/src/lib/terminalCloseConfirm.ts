@@ -73,7 +73,7 @@ export async function confirmThreadArchive(
   title: string,
 ): Promise<boolean> {
   const m = await getMessages();
-  let settings = { confirmThreadArchive: false, confirmTerminalClose: true };
+  let settings = { confirmThreadArchive: true, confirmTerminalClose: true };
   try {
     await ensureClientSettingsHydrated();
     settings = getClientSettings();
