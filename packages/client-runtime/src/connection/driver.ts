@@ -482,7 +482,8 @@ export const make = Effect.gen(function* () {
       "connection.route.count": connectionRoutes(entry).length,
     });
     yield* reportProgress({ stage: "preparing" });
-    return yield* connectOverRoutes(
+    let headersUnanswered = false;
+    const overRoutes = connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
@@ -513,8 +514,9 @@ export const make = Effect.gen(function* () {
           yield* opened.session.socketOpened.pipe(
             Effect.timeoutOrElse({
               duration: first.socketOpenTimeoutMs ?? HEADER_SOCKET_OPEN_TIMEOUT_MS,
-              orElse: () =>
-                Effect.fail(
+              orElse: () => {
+                headersUnanswered = true;
+                return Effect.fail(
                   new ConnectionTransientError({
                     reason: "timeout",
                     ...translatableDetail(
@@ -523,7 +525,8 @@ export const make = Effect.gen(function* () {
                     hop: "server",
                     via: "direct",
                   }),
-                ),
+                );
+              },
             }),
           );
           if (address !== null) ticketAddresses.delete(address);
@@ -531,8 +534,8 @@ export const make = Effect.gen(function* () {
         });
         // The upgrade carries a DPoP credential no request showed the host accepts. When it is
         // refused, the ticket request finds out why: it renews a refused token, names a revoked
-        // one, and connects through whatever dropped the headers. An upgrade nobody answers is
-        // not tried again here, because another route may be waiting for its turn.
+        // one, and connects through whatever dropped the headers. An upgrade nobody answers gets
+        // its ticket only after the other routes had their turn.
         const openWithTicket = Effect.gen(function* () {
           yield* Scope.close(firstScope, Exit.void);
           yield* reportProgress({ stage: "preparing" });
@@ -589,6 +592,14 @@ export const make = Effect.gen(function* () {
       }),
       routeOrder,
       options,
+    );
+    // With no route left to give way to, an address that did not answer a socket with headers gets
+    // its ticket now. After earlier failures the next attempt can be minutes away.
+    return yield* overRoutes.pipe(
+      Effect.catchIf(
+        (error) => headersUnanswered && error._tag === "ConnectionTransientError",
+        () => overRoutes,
+      ),
     );
   });
 
