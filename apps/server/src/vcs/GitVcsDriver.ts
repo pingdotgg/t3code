@@ -556,6 +556,11 @@ export class GitVcsDriver extends Context.Service<
       input: VcsListRefsInput,
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
     readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
+    /**
+     * Fast-forwards to the upstream tracking ref as last fetched, without contacting the remote.
+     * Callers hold the checkout lease; concurrent calls for one checkout are not serialised here.
+     */
+    readonly fastForwardToUpstream: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,
       options?: CreateWorktreeOptions,

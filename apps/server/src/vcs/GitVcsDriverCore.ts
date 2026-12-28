@@ -7324,6 +7324,65 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   }, Effect.scoped);
 
+  // An automatic pull follows a status fetch, so the commits are already here. Pulling the
+  // tracking ref from "." keeps Git's own fast-forward and submodule update with no network
+  // fetch, which had no deadline and ran while the caller held the checkout lease.
+  const fastForwardToUpstream: GitVcsDriver.GitVcsDriver["Service"]["fastForwardToUpstream"] =
+    Effect.fn("fastForwardToUpstream")(function* (cwd) {
+      const operation = "GitVcsDriver.fastForwardToUpstream";
+      const [beforeSha = "", headRef = "", upstreamFullRef = ""] = (yield* runGitStdout(
+        operation,
+        cwd,
+        ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD", "@{upstream}"],
+        true,
+      ))
+        .split("\n")
+        .map(trimAsciiWhitespace);
+      const refName = branchNameFromHeadRef(headRef);
+      const upstreamRef = upstreamFullRef.replace(/^refs\/(?:remotes|heads)\//, "");
+      // `submodule.recurse` would otherwise fetch every submodule from its remote.
+      const args = [
+        "-c",
+        "fetch.recurseSubmodules=false",
+        "pull",
+        "--ff-only",
+        "--",
+        ".",
+        upstreamFullRef,
+      ];
+      if (!refName || !upstreamFullRef.startsWith("refs/") || beforeSha === "") {
+        return yield* new GitCommandError({
+          ...gitCommandContext({ operation, cwd, args }),
+          detail: "Current branch has no fetched upstream to fast-forward to.",
+        });
+      }
+      // A deadline would kill git mid-checkout (e.g. a slow LFS smudge) and strand a half-updated tree.
+      const result = yield* executeGitWithStableDiagnostics(operation, cwd, args, {
+        timeoutMs: null,
+        appendTruncationMarker: true,
+        allowNonZeroExit: true,
+      });
+      if (result.exitCode !== 0) {
+        const reason = classifyGitFailure(result.stderr);
+        return yield* new GitCommandError({
+          ...gitCommandContext({ operation, cwd, args }),
+          ...(reason === null ? {} : { reason }),
+          detail: pullFailureDetail(result.stderr),
+          exitCode: result.exitCode,
+          stdoutLength: result.stdout.length,
+          stderrLength: result.stderr.length,
+        });
+      }
+      const afterSha = yield* runGitStdout(operation, cwd, ["rev-parse", "HEAD"], true).pipe(
+        Effect.map(trimAsciiWhitespace),
+      );
+      return {
+        status: beforeSha === afterSha ? ("skipped_up_to_date" as const) : ("pulled" as const),
+        refName,
+        upstreamRef,
+      };
+    });
+
   const readRangeContext: GitVcsDriver.GitVcsDriver["Service"]["readRangeContext"] = Effect.fn(
     "readRangeContext",
   )(function* (cwd, baseRef) {
@@ -12787,6 +12846,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     pullCurrentBranch: Effect.fnUntraced(function* (cwd) {
       return yield* withListRefsInvalidation(cwd, withPullLock(cwd, pullCurrentBranch(cwd)));
+    }),
+    // No pull lock: FETCH_HEAD is per worktree and the caller's checkout lease already excludes
+    // other pulls there, so this never waits out another worktree's network fetch.
+    fastForwardToUpstream: Effect.fnUntraced(function* (cwd) {
+      return yield* withListRefsInvalidation(cwd, fastForwardToUpstream(cwd));
     }),
     readRangeContext,
     getReviewBranchCommits,

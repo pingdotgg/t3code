@@ -879,7 +879,7 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
             hasWorkingTreeChanges: cwd === "/dirty",
           });
         }),
-      pullCurrentBranch: (cwd) =>
+      fastForwardToUpstream: (cwd) =>
         Effect.sync(() => {
           pulled.push(cwd);
           return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };

@@ -1950,6 +1950,24 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("fast-forwards to the fetched upstream without contacting the remote", () =>
+    Effect.gen(function* () {
+      const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      yield* git(cwd, ["fetch", "origin"]);
+      // Any fetch from the remote now fails, as it would hang on a stalled one.
+      yield* git(cwd, ["remote", "set-url", "origin", `${cwd}/missing-remote`]);
+      const driver = yield* makeGitVcsDriverCore();
+
+      assert.deepEqual(yield* driver.fastForwardToUpstream(cwd), {
+        status: "pulled",
+        refName: initialBranch,
+        upstreamRef: `origin/${initialBranch}`,
+      });
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
+      assert.equal((yield* driver.fastForwardToUpstream(cwd)).status, "skipped_up_to_date");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("pulls a branch whose configured upstream's tracking ref is missing", () =>
     Effect.gen(function* () {
       const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;

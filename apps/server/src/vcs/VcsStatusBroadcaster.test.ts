@@ -919,21 +919,20 @@ describe("VcsStatusBroadcaster", () => {
       let manualEntered = false;
       const driverLayerGated = Layer.succeed(GitVcsDriver.GitVcsDriver, {
         ...driver,
+        fastForwardToUpstream: (pullCwd) =>
+          // Model Git holding the index lock during a fast-forward checkout.
+          Effect.acquireUseRelease(
+            fs.writeFileString(indexLock, ""),
+            () =>
+              Deferred.succeed(autoStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseAuto)),
+              ),
+            () => fs.remove(indexLock).pipe(Effect.orDie),
+          ).pipe(Effect.orDie, Effect.andThen(driver.fastForwardToUpstream(pullCwd))),
         pullCurrentBranch: (pullCwd) =>
-          Effect.gen(function* () {
-            if (pullCwd === cwd) {
-              // Model Git holding the index lock during a fast-forward checkout.
-              yield* Effect.acquireUseRelease(
-                fs.writeFileString(indexLock, ""),
-                () =>
-                  Deferred.succeed(autoStarted, undefined).pipe(
-                    Effect.andThen(Deferred.await(releaseAuto)),
-                  ),
-                () => fs.remove(indexLock).pipe(Effect.orDie),
-              ).pipe(Effect.orDie);
-            }
+          Effect.suspend(() => {
             if (pullCwd === nested) manualEntered = true;
-            return yield* driver.pullCurrentBranch(pullCwd);
+            return driver.pullCurrentBranch(pullCwd);
           }),
       });
       const vcsDriver = yield* GitVcsDriver.makeVcsDriver.pipe(Effect.provide(VcsProcess.layer));
