@@ -289,6 +289,34 @@ export function resolveThreadSwipeButtons(
   } as const;
 }
 
+const READ_ONLY_THREAD_MENU_ACTION_IDS = new Set([
+  "select",
+  "arrange",
+  "new-thread-on-branch",
+  "share-guest",
+  "copy-thread",
+  "copy-thread-id",
+]);
+
+function isReadOnlyThreadMenuAction(id: string | undefined): boolean {
+  return id !== undefined && READ_ONLY_THREAD_MENU_ACTION_IDS.has(id);
+}
+
+export function filterReadOnlyThreadMenu<T extends { readonly id?: string }>(
+  entries: readonly T[],
+  getChildren: (entry: T) => readonly T[] | undefined,
+  withChildren: (entry: T, children: readonly T[]) => T,
+): T[] {
+  return entries.flatMap((entry) => {
+    const children = getChildren(entry);
+    if (children === undefined) {
+      return isReadOnlyThreadMenuAction(entry.id) ? [entry] : [];
+    }
+    const filtered = filterReadOnlyThreadMenu(children, getChildren, withChildren);
+    return filtered.length === 0 ? [] : [withChildren(entry, filtered)];
+  });
+}
+
 function submenuOrSingle<A extends ThreadListMenuAction>(
   group: { readonly id: string; readonly title: string; readonly image: string },
   children: readonly ThreadListMenuGroup<A>[],

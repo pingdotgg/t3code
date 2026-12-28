@@ -17,6 +17,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  filterReadOnlyThreadMenu,
   layoutThreadListRowMenuActions,
   resolveThreadListProviderDrivers,
   resolveThreadListRowStatus,
@@ -422,15 +423,6 @@ function threadRowContextsEqual(left: ThreadRowContext, right: ThreadRowContext)
 
 const TRIAGE_ACTION_IDS = new Set(["select", "settle", "snooze", "unsettle", "unsnooze"]);
 
-const READ_ONLY_ACTION_IDS = new Set([
-  "select",
-  "arrange",
-  "new-thread-on-branch",
-  "share-guest",
-  "copy-thread",
-  "copy-thread-id",
-]);
-
 const defaultSnoozePresets: ReadonlyArray<SnoozePresetSetting> = [];
 const snoozePresetsBySettings = new WeakMap<
   ReadonlyArray<SnoozePresetSetting>,
@@ -723,11 +715,11 @@ function filterMenu(entries: ReadonlyArray<MenuEntry>, keep: (id: string) => boo
 
 /** Unlike `filterMenu`, looks inside submenus and drops the ones left empty. */
 function readOnlyMenu(entries: ReadonlyArray<MenuEntry>): MenuEntry[] {
-  return entries.flatMap((entry) => {
-    if (entry.children === undefined) return READ_ONLY_ACTION_IDS.has(entry.id) ? [entry] : [];
-    const children = readOnlyMenu(entry.children);
-    return children.length === 0 ? [] : [{ ...entry, children }];
-  });
+  return filterReadOnlyThreadMenu(
+    entries,
+    (entry) => entry.children,
+    (entry, children) => ({ ...entry, children }),
+  );
 }
 
 type CardContext = Pick<

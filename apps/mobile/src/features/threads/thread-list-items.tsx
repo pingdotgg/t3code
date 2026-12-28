@@ -140,6 +140,7 @@ import {
 } from "./threadGroupActions";
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 import {
+  filterReadOnlyThreadMenu,
   layoutThreadListRowMenuActions,
   resolveThreadListProviderStack,
   resolveThreadListRowStatus,
@@ -2357,8 +2358,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   }
   const primaryAction = swipeButton(buttons.primary ?? buttons.secondary);
   const secondaryAction = buttons.primary === null ? null : swipeButton(buttons.secondary);
+  const readOnly = !canOperateThread && !triageOnly;
   const canUseMenu =
-    canOperateThread || (triageOnly && TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary));
+    canOperateThread ||
+    readOnly ||
+    (triageOnly && TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary));
 
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const muteTitle =
@@ -2871,15 +2875,20 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
   const withMenu = (close: () => void, swipe?: ThreadSwipeAccessibility) => {
     const accessibility = rowAccessibility(swipe);
+    const actions = readOnly
+      ? filterReadOnlyThreadMenu(
+          menuActions,
+          (action) => action.subactions,
+          (action, subactions) => ({ ...action, subactions: [...subactions] }),
+        )
+      : triageOnly
+        ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
+        : menuActions;
     return (
       <Menu
         {...accessibility}
         accessibilityLabel={rowAccessibilityLabel}
-        actions={
-          triageOnly
-            ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
-            : menuActions
-        }
+        actions={actions}
         onPressAction={handleMenuAction}
         shouldOpenOnLongPress
       >
