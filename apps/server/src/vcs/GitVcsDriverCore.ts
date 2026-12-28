@@ -2294,13 +2294,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...(options.pushes ? { pushes: true } : {}),
       ...(options.raisesOomScore ? { raisesOomScore: true } : {}),
     });
-    return run.pipe(
-      Effect.flatMap((result) => {
-        if (result.exitCode === 0 || !options.retryAfterFailure) return Effect.succeed(result);
-        return options
-          .retryAfterFailure(result)
-          .pipe(Effect.flatMap((retry) => (retry ? run : Effect.succeed(result))));
-      }),
+    const retryAfterFailure = options.retryAfterFailure;
+    const execution = retryAfterFailure
+      ? run.pipe(
+          Effect.filterOrElse(
+            (result) => result.exitCode === 0,
+            (result) =>
+              retryAfterFailure(result).pipe(
+                Effect.flatMap((retry) => (retry ? run : Effect.succeed(result))),
+              ),
+          ),
+        )
+      : run;
+    return execution.pipe(
       Effect.flatMap((result) => {
         if (options.allowNonZeroExit || result.exitCode === 0) {
           return Effect.succeed(result);
