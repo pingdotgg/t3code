@@ -41,6 +41,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { getThemeRoleLabel, ThemeColorField } from "./ThemeColorPicker";
 import { ThemeCssEditor } from "./ThemeCssEditor";
+import { markThemeAppearancesEdited } from "./themeEditor.logic";
 import {
   clearThemeInspectorHover,
   clearThemeInspectorHighlights,
@@ -350,6 +351,7 @@ export function ThemeEditorPanel({
     context: {
       created: boolean;
       mergedAppearance?: ThemeAppearance;
+      activeAppearance?: ThemeAppearance;
     },
   ) => boolean;
   editingTheme: ThemeDefinition | null;
@@ -803,6 +805,7 @@ export function ThemeEditorPanel({
       }
       return next;
     });
+    setEditedAppearances((current) => markThemeAppearancesEdited(current, managedAppearances));
     setShouldRegenerateGuidedColors(false);
   };
 
@@ -966,6 +969,7 @@ export function ThemeEditorPanel({
         !onSaved(savedTheme, {
           created: editingTheme === null && mergedAppearance === null,
           ...(mergedAppearance ? { mergedAppearance } : {}),
+          ...(editingTheme === null && mergedAppearance === null ? { activeAppearance } : {}),
         })
       ) {
         if (!editingTheme && mergedAppearance === null) {
