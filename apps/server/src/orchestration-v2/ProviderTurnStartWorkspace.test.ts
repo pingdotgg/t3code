@@ -353,6 +353,18 @@ it.effect("recreates missing Scratch folders only in the Scratch root", () =>
     const worktreePath = path.join(scratch, "notes");
     yield* restore.restore({ ...thread, projectId, worktreePath, branch: null });
     assert.deepEqual(yield* fs.readDirectory(worktreePath), []);
+    const oldBaseDir = path.join(yield* fs.makeTempDirectoryScoped(), "old");
+    yield* fs.symlink(baseDir, oldBaseDir);
+    const oldScratch = path.join(oldBaseDir, "scratch");
+    const oldProjectId = yield* registerProject(oldScratch);
+    const oldFolder = path.join(oldScratch, "older-notes");
+    yield* restore.restore({
+      ...thread,
+      projectId: oldProjectId,
+      worktreePath: oldFolder,
+      branch: null,
+    });
+    assert.isTrue(yield* fs.exists(oldFolder));
     // Initialize Git in the Scratch root gives its threads a branch.
     const findRemovedWorktree = yield* WorktreeRestore.makeFindRemovedWorktree();
     assert.isTrue(Option.isNone(yield* findRemovedWorktree({ worktreePath, branch: "main" })));

@@ -459,7 +459,7 @@ const make = Effect.gen(function* () {
   // A previous release could create a second No project while the old name was
   // still a symlink. Each project's threads must stay under its own spelling
   // of the root so handoff can check that it is moving a direct child.
-  const scratchRootForProject = Effect.fnUntraced(
+  const scratchRootForProject = Effect.fn("ManagedProjectFolders.scratchRootForProject")(
     function* (projectId: ProjectId, root: string) {
       const project = yield* projectStore.get(projectId);
       if (Option.isNone(project)) return Option.none<string>();
