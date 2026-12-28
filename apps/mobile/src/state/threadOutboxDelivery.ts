@@ -951,11 +951,7 @@ export function createThreadOutboxDelivery(): {
       });
       if (
         AsyncResult.isFailure(runtimeResult) &&
-        !canSendInSavedRuntimeMode(
-          Cause.squash(runtimeResult.cause),
-          thread.runtimeMode,
-          settings.runtimeMode,
-        )
+        !canSendInSavedRuntimeMode(Cause.squash(runtimeResult.cause), settings.runtimeMode)
       ) {
         const m = yield* Effect.promise(() => getMessages());
         if (!hasAccess()) return;

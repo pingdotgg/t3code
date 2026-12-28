@@ -86,6 +86,7 @@ describe("resumeThread", () => {
 
   it.each([
     { saved: "auto", picked: "full-access", continues: true },
+    { saved: "approval-required", picked: "auto", continues: false },
     { saved: "full-access", picked: "auto", continues: false },
   ] as const)(
     "background work refusing $saved to $picked lets the run continue: $continues",

@@ -47,7 +47,7 @@ export async function resumeThread<E>(input: {
       });
       if (
         saved._tag === "Failure" &&
-        !canSendInSavedRuntimeMode(squashAtomCommandFailure(saved), thread.runtimeMode, runtimeMode)
+        !canSendInSavedRuntimeMode(squashAtomCommandFailure(saved), runtimeMode)
       ) {
         return saved;
       }

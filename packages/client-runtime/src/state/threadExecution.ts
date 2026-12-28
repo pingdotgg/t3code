@@ -27,7 +27,7 @@ import {
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import {
   backgroundWorkHoldsCompletion,
@@ -1127,14 +1127,11 @@ export function isBackgroundWorkRefusal(error: unknown): boolean {
 
 /**
  * Whether a message can go out in the thread's saved mode after the server refused to change it.
- * Never for a stricter pick: the turn would run with more access than the user chose.
+ * Only for a Full access pick: another client can change the saved mode before the message is
+ * dispatched, and any other pick could then run with more access than the user chose.
  */
-export function canSendInSavedRuntimeMode(
-  error: unknown,
-  saved: RuntimeMode,
-  picked: RuntimeMode,
-): boolean {
-  return isBackgroundWorkRefusal(error) && isRuntimeModeAbove(picked, saved);
+export function canSendInSavedRuntimeMode(error: unknown, picked: RuntimeMode): boolean {
+  return isBackgroundWorkRefusal(error) && picked === "full-access";
 }
 
 /** The latest run when background work refused it, which only Stop or the work's end clears. */

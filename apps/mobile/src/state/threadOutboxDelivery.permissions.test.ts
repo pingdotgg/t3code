@@ -181,7 +181,7 @@ vi.mock("./use-composer-drafts", async () => {
     setFreshSessionPending: vi.fn(),
     undoComposerDraftMerge: vi.fn(),
     updateComposerDraftSettings: vi.fn(),
-    waitForComposerDraftsLoaded: vi.fn(),
+    waitForComposerDraftsLoaded: vi.fn(async () => {}),
   };
 });
 
@@ -448,28 +448,39 @@ describe("queued task operation access", () => {
   });
 });
 
-it("sends a queued message in the saved mode when background work refuses a wider one", async () => {
-  setOperateGrant("secondary", true);
-  appAtomRegistry.set(state.threadShells, [{ ...state.thread, runtimeMode: "auto" }]);
-  state.runtime.mockResolvedValueOnce(
-    AsyncResult.failure(
-      Cause.fail(
-        new OrchestrationV2DispatchCommandError({
-          commandId: CommandId.make("mode"),
-          commandType: "thread.runtime-mode.set",
-          message: "Background work is running.",
-          code: ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
-        }),
-      ),
-    ),
-  );
-  await state.manager.enqueue(message({ runtimeMode: "full-access" }));
-  await runDrain();
-  expect(state.runtime).toHaveBeenCalledOnce();
-  expect(state.start).toHaveBeenCalledOnce();
-  expect(state.draftText).toBe("Keep this draft separate");
-  expect(remaining()).toEqual([]);
-});
+it.each([
+  { picked: "full-access", sends: true },
+  { picked: "auto", sends: false },
+] as const)(
+  "background work refusing $picked, then another client widening the thread, sends: $sends",
+  async ({ picked, sends }) => {
+    setOperateGrant("secondary", true);
+    appAtomRegistry.set(state.threadShells, [
+      { ...state.thread, runtimeMode: "approval-required" },
+    ]);
+    state.runtime.mockImplementationOnce(async () => {
+      appAtomRegistry.set(state.threadShells, [{ ...state.thread, runtimeMode: "full-access" }]);
+      return AsyncResult.failure(
+        Cause.fail(
+          new OrchestrationV2DispatchCommandError({
+            commandId: CommandId.make("mode"),
+            commandType: "thread.runtime-mode.set",
+            message: "Background work is running.",
+            code: ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+          }),
+        ),
+      );
+    });
+    await state.manager.enqueue(message({ runtimeMode: picked }));
+    await runDrain();
+    expect(state.runtime).toHaveBeenCalledOnce();
+    expect(state.start).toHaveBeenCalledTimes(sends ? 1 : 0);
+    expect(state.draftText).toBe(
+      sends ? "Keep this draft separate" : "Keep this draft separate\nKeep this queued",
+    );
+    expect(remaining()).toEqual([]);
+  },
+);
 
 describe("queued task launches", () => {
   const queuedTask = (creation: Partial<NonNullable<QueuedThreadMessage["creation"]>> = {}) =>

@@ -2573,13 +2573,7 @@ export default function ChatView(props: ChatViewProps) {
         () => undefined,
       );
       if (result._tag === "Failure") {
-        if (
-          !canSendInSavedRuntimeMode(
-            squashAtomCommandFailure(result),
-            serverThread.runtimeMode,
-            input.runtimeMode,
-          )
-        ) {
+        if (!canSendInSavedRuntimeMode(squashAtomCommandFailure(result), input.runtimeMode)) {
           return result;
         }
         result = AsyncResult.success(undefined);
