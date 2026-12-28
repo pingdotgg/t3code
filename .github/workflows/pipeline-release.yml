@@ -15,6 +15,11 @@ on:
         required: false
         default: false
         description: "Mark this GitHub Release as a prerelease"
+      build_macos:
+        type: boolean
+        required: false
+        default: false
+        description: "Also run hosted macos-latest Apple Silicon build job"
 
 permissions:
   contents: read
@@ -139,10 +144,9 @@ jobs:
           compression-level: 0
 
   build_macos:
-    if: github.repository == 'carlye0304/pipeline-open'
-    runs-on: macos-14
+    if: github.repository == 'carlye0304/pipeline-open' && inputs.build_macos == true
+    runs-on: macos-latest
     timeout-minutes: 45
-    continue-on-error: true
     permissions:
       contents: read
     outputs:
@@ -223,7 +227,7 @@ jobs:
           compression-level: 0
 
   publish_release:
-    if: always() && needs.build_linux.result == 'success'
+    if: always() && needs.build_linux.result == 'success' && (needs.build_macos.result == 'success' || needs.build_macos.result == 'skipped')
     needs: [build_linux, build_macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
