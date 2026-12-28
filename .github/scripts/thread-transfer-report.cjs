@@ -705,7 +705,7 @@ function renderWireBenchmark(current, baseline, ceilingChanges) {
       "| --- | --- | ---: | ---: | ---: | ---: | --- |",
       ...compositeRows,
       "",
-      `${rxTxLines.join(" · ")}`,
+      rxTxLines.join(" · "),
       "",
       scenarioSummary,
       ...(notableScenarios.length > 0 ? ["", ...scenarioHeader, ...notableScenarios] : []),

@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_PR_LIST_CONTROLS,
   distinctIgnoringCase,
@@ -10,6 +11,7 @@ import type { ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { ChipRow, FilterMenuChip } from "../../ui/MenuChips.tsx";
 import type { NavigationFilter } from "../../ui/NavigationBar.tsx";
 
@@ -67,11 +69,14 @@ function choices(
 
 /** apps/mobile's usePullRequestListFilters: the pills' menus and what each selection changes. */
 export function usePullRequestListFilters(props: {
-  readonly environments: readonly { readonly id: string; readonly label: string }[];
+  readonly environments: readonly { readonly id: EnvironmentId; readonly label: string }[];
   readonly environmentId: string | null;
   readonly onEnvironmentChange: (id: string | null) => void;
   readonly value: PullRequestListControls;
-  readonly onChange: (value: PullRequestListControls) => void;
+  /** Typed authors the menu cannot show still apply, so Reset stays available to clear them. */
+  readonly hidesAuthor: boolean;
+  /** `reset` also clears what the menu cannot show, like a hidden stored author. */
+  readonly onChange: (value: PullRequestListControls, reset?: boolean) => void;
   readonly authors: readonly string[];
   readonly labels: readonly string[];
   readonly projects: readonly { id: string; title: string; environmentId: string }[];
@@ -104,7 +109,7 @@ export function usePullRequestListFilters(props: {
           props.onEnvironmentChange(next);
         break;
       case "reset":
-        props.onChange(DEFAULT_PR_LIST_CONTROLS);
+        props.onChange(DEFAULT_PR_LIST_CONTROLS, true);
         break;
       case "state":
         props.onChange({ ...value, state: next as PullRequestListControls["state"] });
@@ -226,7 +231,7 @@ export function usePullRequestListFilters(props: {
       value.sort,
     ),
     // A disabled item is not expressible here, so Reset only appears when it would change something.
-    ...(count > 0 || value.sort !== "updated"
+    ...(count > 0 || props.hidesAuthor || value.sort !== "updated"
       ? [{ id: id("reset", ""), title: m(msg("Reset filters")), group: "", on: false }]
       : []),
   ];
@@ -235,6 +240,7 @@ export function usePullRequestListFilters(props: {
     ...(author && author !== "me" ? [author] : []),
     ...props.authors,
   ]).slice(0, 60);
+  const symbolOf = useEnvironmentSymbol();
   const labelItems: NavigationFilter[] = [
     { id: id("search", "labels"), title: m(msg("Search labels…")), group: "", on: false },
     {
@@ -280,7 +286,12 @@ export function usePullRequestListFilters(props: {
         ...props.environments.map((environment) => [environment.id, environment.label]),
       ]),
       props.environmentId ?? "",
-    ),
+    ).map((item) => {
+      const environment = props.environments.find(
+        (candidate) => id("environment", candidate.id) === item.id,
+      );
+      return environment === undefined ? item : { ...item, systemImage: symbolOf(environment.id) };
+    }),
     state: value.state,
     stateItems: choices(
       m(msg({ context: "filter menu" })`State`),

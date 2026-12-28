@@ -1,12 +1,12 @@
 // Agent steps in a linked environment: the same three operations, as that environment's T3 tools.
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
 import {
   fileBasename,
   isWindowsDrivePath,
@@ -35,8 +35,8 @@ import {
 // only ceiling on what it starts there is the access the link was paired with.
 const LIMITS = { runtimeMode: "full-access", interactionMode: "default" } as const;
 
-// T3 Connect's edge drops a request that is idle for about 100 s, so a wait goes out in pieces.
-const WAIT_PIECE = Duration.seconds(50);
+// T3 Connect's edge drops a request that is idle for about 100 s, and t3_thread_wait caps at 45 s.
+const WAIT_PIECE = Duration.seconds(45);
 
 /** The link is gone or the thread is: asking again cannot help. */
 const isFinal = (error: OrchestratorMcpFailure) =>
@@ -84,7 +84,11 @@ export const make = Effect.gen(function* () {
     callPeer(environment, tool, success, args).pipe(
       Effect.retry(retried),
       Effect.mapError(
-        (error) => new WorkflowAgentError({ reason: refused(environment, tool, error) }),
+        (error) =>
+          new WorkflowAgentError({
+            reason: refused(environment, tool, error),
+            final: isFinal(error),
+          }),
       ),
     );
 
@@ -95,13 +99,12 @@ export const make = Effect.gen(function* () {
     const target = normalizeProjectPathForComparison(path);
     let cursor: number | null = 0;
     while (cursor !== null) {
-      const page: Schema.Schema.Type<typeof ProjectToolkit.tools.t3_project_list.successSchema> =
-        yield* call(
-          environment,
-          "t3_project_list",
-          ProjectToolkit.tools.t3_project_list.successSchema,
-          { cursor, limit: 100 },
-        );
+      const page: typeof ProjectToolkit.tools.t3_project_list.successSchema.Type = yield* call(
+        environment,
+        "t3_project_list",
+        ProjectToolkit.tools.t3_project_list.successSchema,
+        { cursor, limit: 100 },
+      );
       const found = page.projects.find(
         (project) => normalizeProjectPathForComparison(project.workspaceRoot) === target,
       );
@@ -194,11 +197,8 @@ export const make = Effect.gen(function* () {
     requestId: string,
     here: EnvironmentId,
   ) {
-    if (!(yield* links.enabled)) {
-      return yield* new WorkflowAgentError({
-        reason:
-          "Linked environments is off on this machine, so an agent step cannot run in another one. Turn it on in Settings → Labs.",
-      });
+    if (links.disabled !== undefined) {
+      return yield* new WorkflowAgentError({ reason: links.disabled });
     }
     const outputSchema =
       input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema };
@@ -292,31 +292,44 @@ export const make = Effect.gen(function* () {
         left = Duration.toMillis(quiet);
       }
     });
+    // Seeing the turn at work breaks a streak of lost reads, even if the next drop is
+    // while collecting the finished turn's activity, output or reply.
+    let reached = false;
+    const withProgress = Effect.mapError((error: WorkflowAgentError) =>
+      reached && error.final !== true
+        ? new WorkflowAgentError({ reason: error.reason, reached })
+        : error,
+    );
     while (true) {
       const waited = yield* call(environment, "t3_thread_wait", OrchestratorMcpThreadWaitResult, {
         threadId: turn.threadId,
         runId: turn.turnId,
         timeoutMs: Duration.toMillis(WAIT_PIECE),
-      });
-      if (waited.timedOut) continue;
+      }).pipe(withProgress);
+      if (waited.timedOut) {
+        reached = true;
+        continue;
+      }
       // The wait follows restart continuations, so the run it names may be a later one.
       const turnId = waited.runId ?? turn.turnId;
+      // The newest activity carries a turn's error, so a failed turn needs no second read.
       const read = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
         threadId: turn.threadId,
-        limit: 1,
+        view: "activity",
+        limit: 10,
         runLimit: 50,
-      });
+      }).pipe(withProgress);
       // The read lists only the newest runs; an older turn's status is the one the wait gave.
       const status = read.recentRuns.find((run) => run.runId === turnId)?.status ?? waited.status;
       if (status === "completed") {
         const output =
           waited.output !== undefined || options?.quiet === undefined
             ? Option.fromUndefinedOr(waited.output)
-            : yield* owed(turnId, options.quiet);
+            : yield* owed(turnId, options.quiet).pipe(withProgress);
         return {
           ending: "completed",
           detail: "",
-          reply: yield* reply({ ...turn, turnId }, environment),
+          reply: yield* reply({ ...turn, turnId }, environment).pipe(withProgress),
           ...(Option.isNone(output) ? {} : { output: output.value }),
         };
       }
@@ -326,7 +339,14 @@ export const make = Effect.gen(function* () {
         status === "cancelled" ||
         status === "rolled_back"
       ) {
-        return { ending: status === "failed" ? "failed" : "stopped", detail: status, reply: "" };
+        const error = read.items.findLast(
+          (item) => item.type === "error" && item.runId === turnId,
+        )?.text;
+        return {
+          ending: status === "failed" ? "failed" : "stopped",
+          detail: error ? `${status}: ${error}` : status,
+          reply: "",
+        };
       }
       // The wait answered for a turn that has not ended. Asking again at once would spin.
       yield* Effect.sleep("5 seconds");
@@ -343,7 +363,7 @@ export const make = Effect.gen(function* () {
     const request = callPeer(environment, tool, OrchestratorMcpThreadInterruptResult, {
       threadId,
       ...(runId === undefined ? {} : { runId }),
-      reason: "Its workflow run was cancelled",
+      reason: options?.reason ?? "Its workflow run was cancelled",
     });
     return (options?.once ? request : request.pipe(Effect.retry(retried))).pipe(
       Effect.map((stopped): "stopped" | "ended" =>

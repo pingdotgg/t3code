@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- mocks node:fs renameSync and rmSync to fail rotation steps on demand
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
@@ -100,6 +100,28 @@ effectIt.layer(NodeServices.layer)("log rotation recovery", (it) => {
         expect(yield* fs.readFileString(`${filePath}.1`)).toBe(active ? "active" : "staged");
         if (active) expect(yield* fs.readFileString(`${filePath}.2`)).toBe("staged");
         if (backup) expect(yield* fs.readFileString(`${filePath}.3`)).toBe("backup");
+      }),
+  );
+
+  it.effect.each(modes.map((mode) => ({ mode })))(
+    "$mode sink rotates past a directory in the oldest backup slot",
+    ({ mode }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped();
+        const filePath = path.join(directory, "provider.log");
+        yield* fs.writeFileString(filePath, "active");
+        yield* fs.writeFileString(`${filePath}.1`, "one");
+        yield* fs.makeDirectory(`${filePath}.2`);
+        yield* fs.writeFileString(path.join(`${filePath}.2`, "stray.txt"), "x");
+
+        const sink = yield* openSink(mode, filePath, 4, 2);
+        yield* sink.write("next");
+
+        expect(yield* fs.readFileString(filePath)).toBe("next");
+        expect(yield* fs.readFileString(`${filePath}.1`)).toBe("active");
+        expect(yield* fs.readFileString(`${filePath}.2`)).toBe("one");
       }),
   );
 });

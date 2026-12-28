@@ -16,6 +16,7 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
   var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
 
   var placeholder = "" { didSet { view.setPlaceholder(placeholder) } }
+  var placeholderHint = "" { didSet { view.setPlaceholderHint(placeholderHint) } }
   var textColor = "" { didSet { view.setTextColor(cssColor(textColor)) } }
   var placeholderColor = "" { didSet { view.setPlaceholderColor(cssColor(placeholderColor)) } }
   var fontSize: Double = 17 { didSet { view.setTypography(size: fontSize, lineHeight: lineHeight) } }
@@ -42,7 +43,12 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
     didSet { view.textView.maxInputChars = maxInputChars > 0 ? Int(maxInputChars) : Int.max }
   }
 
+  func readDocument() throws -> ComposerEditorState {
+    view.currentState()
+  }
+
   func setDocument(state: ComposerEditorState, chips: [ComposerChip]) throws {
+    view.documentId = state.documentId
     view.setDocument(
       text: state.text, chips: chips,
       selection: (Int(state.selectionStart), Int(state.selectionEnd)))
@@ -80,7 +86,7 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
     view.onSubmit = listener
   }
 
-  func setOnPasteImages(listener: (any Callback<([String]), Void>)?) throws {
+  func setOnPasteImages(listener: (any Callback<([String], Bool, Bool), Void>)?) throws {
     view.onPasteImages = listener
   }
 
@@ -94,6 +100,11 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
 
   func setOnContentSizeChange(listener: (any Callback<(Double, Double, Double), Void>)?) throws {
     view.onContentSizeChange = listener
+  }
+
+  func measurePlaceholder(placeholder: String, hint: String, width: Double) throws -> ComposerContentSize {
+    let size = view.measurePlaceholder(placeholder, hint: hint, width: CGFloat(width))
+    return ComposerContentSize(width: Double(size.width), height: Double(size.height))
   }
 }
 
@@ -177,11 +188,23 @@ private final class ComposerBackGestureBlocker: UIPanGestureRecognizer, UIGestur
   }
 }
 
+/// Where a paste waits for JS to import it: an image as `pasted-<uuid>.<extension>`, a document
+/// as `<uuid>-<name>`, which JS reads the attachment's name back from.
+enum ComposerPasteStaging {
+  static let directoryName = "t3-composer-paste"
+  static let imagePrefix = "pasted-"
+
+  static func isDocument(_ url: URL) -> Bool {
+    url.deletingLastPathComponent().lastPathComponent == directoryName
+      && !url.lastPathComponent.hasPrefix(imagePrefix)
+  }
+}
+
 final class ComposerTextView: UITextView {
-  private static let pastedImageDirectoryName = "t3-composer-paste"
   private static let stalePastedImageAge: TimeInterval = 60 * 60
 
-  var onPasteImages: (([String]) -> Void)?
+  var onPasteImages: (([String], Bool, Bool) -> Void)?
+  private var pendingImageLoads = 0
   var onPasteText: ((String) -> Void)?
   var onSubmit: ((Bool) -> Void)?
   var textPasteThresholdBytes = 0
@@ -191,6 +214,7 @@ final class ComposerTextView: UITextView {
   var submitTitle = "Send Message"
   var alternateSubmitTitle = "Send Message"
   private var bypassTextPasteInterception = false
+  private var isShowingInlinePrediction = false
 
   override var keyCommands: [UIKeyCommand]? {
     var commands = super.keyCommands ?? []
@@ -249,7 +273,9 @@ final class ComposerTextView: UITextView {
     if action == #selector(paste(_:)), isEditable {
       let pasteboard = UIPasteboard.general
       if pasteboard.hasImages
-        || pasteboard.itemProviders.contains(where: { $0.canLoadObject(ofClass: UIImage.self) })
+        || pasteboard.itemProviders.contains(where: {
+          $0.canLoadObject(ofClass: UIImage.self) || Self.pastedFileType(of: $0) != nil
+        })
       {
         return true
       }
@@ -273,7 +299,7 @@ final class ComposerTextView: UITextView {
     if !itemProviders.isEmpty,
       itemProviders.allSatisfy({ $0.canLoadObject(ofClass: UIImage.self) })
     {
-      loadImages(from: itemProviders)
+      loadAttachments(from: itemProviders)
       return
     }
     super.paste(itemProviders: itemProviders)
@@ -282,9 +308,16 @@ final class ComposerTextView: UITextView {
   override func paste(_ sender: Any?) {
     guard isEditable else { return }
     let pasteboard = UIPasteboard.general
-    let imageProviders = pasteboard.itemProviders.filter { $0.canLoadObject(ofClass: UIImage.self) }
-    if !imageProviders.isEmpty {
-      loadImages(from: imageProviders)
+    let providers = pasteboard.itemProviders
+    // A file copied beside separate text items pastes the text, so the text is never dropped.
+    let pastesFiles = providers.allSatisfy {
+      $0.canLoadObject(ofClass: UIImage.self) || Self.pastedFileType(of: $0) != nil
+    }
+    let attachmentProviders = providers.filter {
+      $0.canLoadObject(ofClass: UIImage.self) || (pastesFiles && Self.pastedFileType(of: $0) != nil)
+    }
+    if !attachmentProviders.isEmpty {
+      loadAttachments(from: attachmentProviders)
       return
     }
     let images = pasteboard.images ?? []
@@ -292,10 +325,8 @@ final class ComposerTextView: UITextView {
       let urls = images.compactMap { $0.pngData() }.compactMap {
         Self.writeTemporaryImage($0, fileExtension: "png")
       }
-      if !urls.isEmpty {
-        onPasteImages?(urls)
-        return
-      }
+      onPasteImages?(urls, pendingImageLoads > 0, urls.count != images.count)
+      return
     }
     // pasteboard.string is only the first item; super.paste inserts every text item.
     if !bypassTextPasteInterception, let text = pasteboard.strings?.joined(),
@@ -357,13 +388,40 @@ final class ComposerTextView: UITextView {
     replaceDisplayRange(selectedRange)
   }
 
-  func loadImages(from providers: [NSItemProvider]) {
+  func loadAttachments(from providers: [NSItemProvider]) {
     guard !providers.isEmpty else { return }
+    pendingImageLoads += 1
+    onPasteImages?([], true, false)
     let group = DispatchGroup()
     let lock = NSLock()
     var images = [(data: Data, fileExtension: String)?](repeating: nil, count: providers.count)
+    var files = [String?](repeating: nil, count: providers.count)
     for (index, provider) in providers.enumerated() {
       group.enter()
+      // An image that also offers a file representation stays one image.
+      if !provider.canLoadObject(ofClass: UIImage.self),
+        let type = Self.pastedFileType(of: provider)
+      {
+        let load = { (suggestedName: String?) in
+          _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
+            // The provider deletes its file when this handler returns.
+            let file = Self.copyTemporaryFile(url, suggestedName: suggestedName, type: type)
+            lock.lock()
+            files[index] = file
+            lock.unlock()
+            group.leave()
+          }
+        }
+        // Without a suggested name the loaded copy has a generic one, such as "PDF document.pdf".
+        if provider.suggestedName == nil,
+          provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+        {
+          _ = provider.loadObject(ofClass: URL.self) { url, _ in load(url?.lastPathComponent) }
+        } else {
+          load(provider.suggestedName)
+        }
+        continue
+      }
       let store = { (image: (data: Data, fileExtension: String)?) in
         lock.lock()
         images[index] = image
@@ -387,16 +445,48 @@ final class ComposerTextView: UITextView {
       }
     }
     group.notify(queue: .main) { [weak self] in
-      guard let self, self.isEditable else { return }
-      let urls = images.compactMap { $0 }.compactMap {
-        Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension)
+      guard let self else { return }
+      self.pendingImageLoads -= 1
+      // The editor may have locked for a queued send since it accepted this paste.
+      let urls = zip(images, files).compactMap { image, file in
+        file ?? image.flatMap { Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension) }
       }
-      if !urls.isEmpty { self.onPasteImages?(urls) }
+      self.onPasteImages?(urls, self.pendingImageLoads > 0, urls.count != providers.count)
     }
   }
 
+  /// iOS shows an inline prediction by adding grey marked text after the caret. Compositions, such
+  /// as Japanese, use marked text too, but the user typed those, so they stay in the draft.
+  override func setAttributedMarkedText(_ markedText: NSAttributedString?, selectedRange: NSRange) {
+    isShowingInlinePrediction =
+      markedText.map {
+        $0.length > 0 && $0.attribute(.foregroundColor, at: 0, effectiveRange: nil) != nil
+      } == true && NSEqualRanges(selectedRange, NSRange(location: 0, length: 0))
+    super.setAttributedMarkedText(markedText, selectedRange: selectedRange)
+  }
+
+  override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+    isShowingInlinePrediction = false
+    super.setMarkedText(markedText, selectedRange: selectedRange)
+  }
+
+  fileprivate var inlinePredictionRange: NSRange? {
+    guard isShowingInlinePrediction, let marked = markedTextRange else { return nil }
+    return NSRange(
+      location: offset(from: beginningOfDocument, to: marked.start),
+      length: offset(from: marked.start, to: marked.end)
+    )
+  }
+
+  /// The draft: everything in the editor except an inline prediction the user has not accepted.
   func serializedText() -> String {
-    serializedText(in: NSRange(location: 0, length: attributedText.length))
+    let length = attributedText.length
+    guard let prediction = inlinePredictionRange else {
+      return serializedText(in: NSRange(location: 0, length: length))
+    }
+    let end = NSMaxRange(prediction)
+    return serializedText(in: NSRange(location: 0, length: prediction.location))
+      + serializedText(in: NSRange(location: end, length: length - end))
   }
 
   func serializedText(in range: NSRange) -> String {
@@ -425,6 +515,9 @@ final class ComposerTextView: UITextView {
         offset += attributeRange.length
       }
     }
+    if let prediction = inlinePredictionRange, prediction.location < bounded {
+      offset -= min(bounded, NSMaxRange(prediction)) - prediction.location
+    }
     return offset
   }
 
@@ -445,13 +538,60 @@ final class ComposerTextView: UITextView {
     return nil
   }
 
-  private static func writeTemporaryImage(_ data: Data, fileExtension: String) -> String? {
+  /// The type to load when a provider carries a document rather than rich text or a link.
+  private static func pastedFileType(of provider: NSItemProvider) -> UTType? {
+    let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
+    // A copied file can list its file URL as `public.url` too.
+    let hasFileURL = types.contains { $0.conforms(to: .fileURL) }
+    let isTextOrLink = types.contains { type in
+      [.text, .rtfd, .flatRTFD, .webArchive].contains { type.conforms(to: $0) }
+        || (type.conforms(to: .url) && !hasFileURL)
+    }
+    guard !isTextOrLink else { return nil }
+    return types.first { $0.conforms(to: .data) && !$0.conforms(to: .url) }
+  }
+
+  /// A failed load or copy still returns the URL, so JS reports the missing file by name.
+  private static func copyTemporaryFile(_ source: URL?, suggestedName: String?, type: UTType)
+    -> String?
+  {
+    let sourceExtension = source?.pathExtension ?? ""
+    let fileExtension =
+      sourceExtension.isEmpty ? type.preferredFilenameExtension ?? "" : sourceExtension
+    var name = (suggestedName ?? source?.lastPathComponent ?? "file")
+      .replacingOccurrences(of: "/", with: "-")
+    if !fileExtension.isEmpty,
+      (name as NSString).pathExtension.lowercased() != fileExtension.lowercased()
+    {
+      name += ".\(fileExtension)"
+    }
+    let prefix = "\(UUID().uuidString)-"
+    // Keep the tail, which has the extension, within the 255-byte filename limit.
+    while prefix.utf8.count + name.utf8.count > 255 {
+      name.removeFirst()
+    }
+    guard let destination = try? temporaryPasteDirectory().appendingPathComponent(prefix + name)
+    else { return nil }
+    if let source, (try? FileManager.default.copyItem(at: source, to: destination)) != nil {
+      // Copies keep the source's date, which the stale-file sweep reads.
+      try? FileManager.default.setAttributes(
+        [.modificationDate: Date()], ofItemAtPath: destination.path)
+    }
+    return destination.absoluteString
+  }
+
+  private static func temporaryPasteDirectory() throws -> URL {
     let directory = FileManager.default.temporaryDirectory
-      .appendingPathComponent(pastedImageDirectoryName, isDirectory: true)
+      .appendingPathComponent(ComposerPasteStaging.directoryName, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    removeStaleTemporaryImages(in: directory)
+    return directory
+  }
+
+  private static func writeTemporaryImage(_ data: Data, fileExtension: String) -> String? {
     do {
-      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-      removeStaleTemporaryImages(in: directory)
-      let url = directory.appendingPathComponent("pasted-\(UUID().uuidString).\(fileExtension)")
+      let url = try temporaryPasteDirectory().appendingPathComponent(
+        "\(ComposerPasteStaging.imagePrefix)\(UUID().uuidString).\(fileExtension)")
       try data.write(to: url, options: .atomic)
       return url.absoluteString
     } catch {
@@ -482,6 +622,10 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   // mid-edit; that swap can leave typed text laid out but never drawn.
   let textView = ComposerTextView(usingTextLayoutManager: false)
   private let placeholderLabel = UILabel()
+  private var placeholder = ""
+  private var placeholderHint = ""
+  private var placeholderColor: UIColor = .placeholderText
+  var documentId: Double = 0
   /// The source text JS last heard about, or set.
   private var value = ""
   private var tokens: [ChipToken] = []
@@ -499,7 +643,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   var onSelectionChange: (any Callback<(ComposerEditorState), Void>)?
   var onFocusChange: (any Callback<(Bool), Void>)?
   var onSubmit: (any Callback<(Bool), Void>)?
-  var onPasteImages: (any Callback<([String]), Void>)?
+  var onPasteImages: (any Callback<([String], Bool, Bool), Void>)?
   var onPasteText: (any Callback<(String, ComposerEditorState), Void>)?
   var onChipPress: (any Callback<(String, Double, Double), Void>)?
   var onContentSizeChange: (any Callback<(Double, Double, Double), Void>)?
@@ -513,7 +657,8 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     textView.textContainerInset = .zero
     textView.textContainer.lineFragmentPadding = 0
     textView.isScrollEnabled = false
-    textView.alwaysBounceVertical = false
+    textView.bounces = false
+    textView.contentInsetAdjustmentBehavior = .never
     textView.showsVerticalScrollIndicator = true
     // Scrolling a long draft must not drag the keyboard away; the feed above owns that gesture.
     textView.keyboardDismissMode = .none
@@ -527,7 +672,9 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
         edge.isHidden = true
       }
     }
-    textView.onPasteImages = { [weak self] urls in self?.onPasteImages?.callAndForget(urls) }
+    textView.onPasteImages = { [weak self] urls, loading, providerFailed in
+      self?.onPasteImages?.callAndForget(urls, loading, providerFailed)
+    }
     textView.onPasteText = { [weak self] text in
       guard let self else { return }
       self.onPasteText?.callAndForget(text, self.currentState())
@@ -554,8 +701,62 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   // MARK: Props
 
   func setPlaceholder(_ placeholder: String) {
-    placeholderLabel.text = placeholder
-    textView.accessibilityLabel = placeholder
+    self.placeholder = placeholder
+    applyPlaceholder()
+  }
+
+  func setPlaceholderHint(_ placeholderHint: String) {
+    self.placeholderHint = placeholderHint
+    applyPlaceholder()
+  }
+
+  // A hinted placeholder is an offer the user can take, so it wraps to show whole, and an empty
+  // draft reports its size. A plain one stays on one line.
+  private func applyPlaceholder() {
+    if placeholderHint.isEmpty {
+      placeholderLabel.numberOfLines = 1
+      placeholderLabel.text = placeholder
+      placeholderLabel.textColor = placeholderColor
+      textView.accessibilityLabel = placeholder
+    } else {
+      placeholderLabel.numberOfLines = 4
+      placeholderLabel.lineBreakMode = .byTruncatingTail
+      placeholderLabel.attributedText = hintedPlaceholder(placeholder, hint: placeholderHint)
+      textView.accessibilityLabel = placeholder + ", " + placeholderHint
+    }
+    setNeedsLayout()
+  }
+
+  private func hintedPlaceholder(_ placeholder: String, hint: String) -> NSAttributedString {
+    var attributes = baseAttributes()
+    attributes[.foregroundColor] = placeholderColor
+    let text = NSMutableAttributedString(string: placeholder, attributes: attributes)
+    text.append(NSAttributedString(string: "\u{2002}", attributes: attributes))
+    let pill = NSMutableAttributedString(
+      attributedString: composerHintPill(hint, font: placeholderLabel.font, color: placeholderColor))
+    pill.addAttributes(attributes, range: NSRange(location: 0, length: pill.length))
+    text.append(pill)
+    return text
+  }
+
+  /// The size `emitContentSizeIfNeeded` reports for an empty draft showing this hinted placeholder at `width`.
+  func measurePlaceholder(_ placeholder: String, hint: String, width: CGFloat) -> CGSize {
+    let inset = textView.textContainerInset
+    let label = UILabel()
+    label.font = placeholderLabel.font
+    label.numberOfLines = 4
+    label.lineBreakMode = .byTruncatingTail
+    label.attributedText = hintedPlaceholder(placeholder, hint: hint)
+    let fitted = label.sizeThatFits(
+      CGSize(width: max(0, width - inset.left - inset.right), height: .greatestFiniteMagnitude))
+    let height = max(lineHeight, ceil(fitted.height))
+    return CGSize(width: height <= lineHeight + 0.5 ? ceil(fitted.width) : 0, height: height)
+  }
+
+  private func fittedPlaceholderSize() -> CGSize {
+    let inset = textView.textContainerInset
+    return placeholderLabel.sizeThatFits(
+      CGSize(width: max(0, bounds.width - inset.left - inset.right), height: .greatestFiniteMagnitude))
   }
 
   func setTextColor(_ color: UIColor?) {
@@ -565,7 +766,8 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   }
 
   func setPlaceholderColor(_ color: UIColor?) {
-    placeholderLabel.textColor = color ?? .placeholderText
+    placeholderColor = color ?? .placeholderText
+    applyPlaceholder()
   }
 
   func setTypography(size: Double, lineHeight: Double) {
@@ -768,7 +970,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     placeholderLabel.font = font
     if textView.markedTextRange == nil { textView.typingAttributes = baseAttributes() }
     lastContentSize = CGRect(x: -1, y: -1, width: -1, height: -1)
-    setNeedsLayout()
+    applyPlaceholder()
   }
 
   private func renderedTokens() -> [ChipToken] {
@@ -811,11 +1013,11 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     return bounded - collapsed
   }
 
-  private func currentState() -> ComposerEditorState {
+  func currentState() -> ComposerEditorState {
     let selection = sourceSelection()
     return ComposerEditorState(
       text: textView.serializedText(), selectionStart: Double(selection.0),
-      selectionEnd: Double(selection.1))
+      selectionEnd: Double(selection.1), documentId: documentId)
   }
 
   // MARK: UITextViewDelegate
@@ -871,16 +1073,19 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   private func renderedTokensWithOffsets() -> [ChipToken] {
     var result: [ChipToken] = []
     var offset = 0
+    let prediction = textView.inlinePredictionRange
     let storage = textView.textStorage
     storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) {
       value, range, _ in
       if let attachment = value as? ComposerTextAttachment {
         let chip = attachment.token.chip
         let length = (chip.source as NSString).length
+        let predicted = prediction.map { $0.location < range.location ? $0.length : 0 } ?? 0
+        let start = offset - predicted
         result.append(
           ChipToken(
             chip: ComposerChip(
-              source: chip.source, start: Double(offset), end: Double(offset + length),
+              source: chip.source, start: Double(start), end: Double(start + length),
               label: chip.label, detail: chip.detail, systemImage: chip.systemImage,
               iconAsset: chip.iconAsset, tintsIcon: chip.tintsIcon, color: chip.color)))
         offset += length
@@ -909,7 +1114,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     _ textDroppableView: UIView & UITextDroppable, willPerformDrop drop: UITextDropRequest
   ) {
     guard textView.isEditable, let providers = droppedImageProviders(in: drop) else { return }
-    textView.loadImages(from: providers)
+    textView.loadAttachments(from: providers)
   }
 
   private func droppedImageProviders(in drop: UITextDropRequest) -> [NSItemProvider]? {
@@ -1007,14 +1212,15 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     {
       needsSelectionReveal = false
       textView.layoutIfNeeded()
-      if let selection = textView.selectedTextRange {
+      if let selection = textView.selectedTextRange, selection.isEmpty {
         textView.scrollRectToVisible(textView.caretRect(for: selection.end), animated: false)
       }
     }
     let inset = textView.textContainerInset
+    let lineHeight = max(lineHeight, placeholderLabel.font.lineHeight)
     placeholderLabel.frame = CGRect(
       x: inset.left, y: inset.top, width: max(0, bounds.width - inset.left - inset.right),
-      height: max(lineHeight, placeholderLabel.font.lineHeight))
+      height: placeholderHint.isEmpty ? lineHeight : max(lineHeight, fittedPlaceholderSize().height))
     emitContentSizeIfNeeded()
   }
 
@@ -1030,14 +1236,22 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   private func emitContentSizeIfNeeded() {
     guard bounds.width > 0 else { return }
     let inset = textView.textContainerInset
-    // Fit independently of the current frame: with scrolling off, its height can clip lines.
-    let fitted =
-      textView.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
-      - inset.top - inset.bottom
-    let height = max(lineHeight, ceil(fitted))
-    let width =
-      height <= lineHeight + 0.5
-      ? ceil(textView.layoutManager.usedRect(for: textView.textContainer).width) : 0
+    let height: CGFloat
+    let width: CGFloat
+    if value.isEmpty && !placeholderHint.isEmpty {
+      let fitted = fittedPlaceholderSize()
+      height = max(lineHeight, ceil(fitted.height))
+      width = height <= lineHeight + 0.5 ? ceil(fitted.width) : 0
+    } else {
+      // Fit independently of the current frame: with scrolling off, its height can clip lines.
+      let fitted =
+        textView.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
+        - inset.top - inset.bottom
+      height = max(lineHeight, ceil(fitted))
+      width =
+        height <= lineHeight + 0.5
+        ? ceil(textView.layoutManager.usedRect(for: textView.textContainer).width) : 0
+    }
     // x carries the editor's own width.
     let next = CGRect(x: bounds.width, y: 0, width: width, height: height)
     guard abs(next.width - lastContentSize.width) > 0.5
@@ -1048,4 +1262,24 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     onContentSizeChange?.callAndForget(
       Double(next.width), Double(next.height), Double(bounds.width))
   }
+}
+
+/// An outlined pill around `text`, like web's keyboard hint, as one unbreakable attachment.
+private func composerHintPill(_ text: String, font: UIFont, color: UIColor) -> NSAttributedString {
+  let label = NSAttributedString(
+    string: text, attributes: [.font: font.withSize(round(font.pointSize * 0.8)), .foregroundColor: color])
+  let textSize = label.size()
+  let padding = CGSize(width: 7, height: 1)
+  let size = CGSize(
+    width: ceil(textSize.width) + 2 * padding.width, height: ceil(textSize.height) + 2 * padding.height)
+  let image = UIGraphicsImageRenderer(size: size).image { _ in
+    let outline = UIBezierPath(
+      roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5), cornerRadius: size.height / 2)
+    color.withAlphaComponent(0.4).setStroke()
+    outline.stroke()
+    label.draw(at: CGPoint(x: padding.width, y: padding.height))
+  }
+  let attachment = NSTextAttachment(image: image)
+  attachment.bounds = CGRect(x: 0, y: (font.capHeight - size.height) / 2, width: size.width, height: size.height)
+  return NSAttributedString(attachment: attachment)
 }

@@ -1,9 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- writes template files into a real temp git checkout synchronously
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type { GitCommandError } from "@t3tools/contracts";
+import type { GitCommandError } from "@t3tools/contracts/git";
 
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -87,6 +87,37 @@ it.effect("reads the default-branch template whatever branch the pull request ta
         yield* readTemplate("release"),
         Option.some("Default branch template"),
       );
+    }),
+  ),
+);
+
+it.effect.each([
+  [
+    "falls back to a non-empty .txt template in the same directory",
+    [
+      [".azuredevops/pull_request_template.md", "   \n\t\n"],
+      [".azuredevops/pull_request_template.txt", "Fallback text template"],
+    ],
+    Option.some("Fallback text template"),
+  ],
+  [
+    "falls back to a lower-priority directory when higher-priority templates are empty",
+    [
+      [".azuredevops/pull_request_template.md", "   \n"],
+      ["docs/pull_request_template.md", "Docs template"],
+    ],
+    Option.some("Docs template"),
+  ],
+] as const)("%s", ([, files, expected]) =>
+  withRepository(({ git, write, commit, readTemplate }) =>
+    Effect.gen(function* () {
+      for (const [path, contents] of files) {
+        yield* write(path, contents);
+      }
+      yield* commit;
+      yield* publishMain(git);
+
+      assert.deepStrictEqual(yield* readTemplate(), expected);
     }),
   ),
 );

@@ -1,4 +1,4 @@
-import type { PullRequestReviewGuideStop } from "@t3tools/contracts";
+import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { CheckIcon } from "lucide-react";
 
@@ -46,7 +46,7 @@ export function GuideRail({
     <nav aria-label={gt`Review tour`} className="flex min-h-0 flex-col gap-4">
       <p className="text-xs text-muted-foreground tabular-nums @max-[56rem]/guide:hidden">
         {gt`${plural(
-          { total: stops.length },
+          { reviewed },
           {
             one: part`${{ reviewed }} of ${{ total: stops.length }} read`,
             other: part`${{ reviewed }} of ${{ total: stops.length }} read`,
@@ -80,7 +80,9 @@ function RailRow({
       onClick={onClick}
       className={cn(
         "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-        active ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
+        active
+          ? "bg-accent text-accent-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 forced-colors:focus-visible:outline-4 forced-colors:focus-visible:-outline-offset-4"
+          : "hover:bg-accent/50",
       )}
     >
       {lead}

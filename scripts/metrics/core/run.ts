@@ -1,6 +1,6 @@
 // The effectful half the benchmarks share: alternating A/B rounds, the machine watcher that
 // records what competed with each run, and the process helpers they build on.
-// @effect-diagnostics nodeBuiltinImport:off - NodeHttpServer takes a node:http server.
+// oxlint-disable effecttsgo/node-builtin-import -- NodeHttpServer takes a node:http server.
 import * as NodeHttp from "node:http";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -15,7 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 
 import { run } from "../../scenarios/shell.ts";
 import { competingBetween, round, type MachineState } from "./report.ts";

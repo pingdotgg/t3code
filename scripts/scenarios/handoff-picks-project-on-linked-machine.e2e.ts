@@ -29,10 +29,6 @@ test("A move can choose between projects on a linked machine", WEB, async ({ t3,
       Effect.gen(function* () {
         yield* run("git", ["fetch", "-u", source, "+main:main"], { cwd: second });
         const primary = yield* rpcClient(T3_HOME, origin);
-        const destination = yield* rpcClient(SECOND_HOME, host);
-        for (const client of [primary, destination]) {
-          yield* client["server.updateSettings"]({ patch: { linkedEnvironmentsEnabled: true } });
-        }
         const pairing = yield* remote.cli(["auth", "pairing", "create", "--json"]);
         const { credential } = yield* decodePairing(pairing.stdout);
         yield* primary["peerLinks.link"]({
@@ -58,7 +54,7 @@ test("A move can choose between projects on a linked machine", WEB, async ({ t3,
     await expect(screen.getByRole("option", /^First checkout/)).toBeVisible();
     await screen.getByRole("option", /^Second checkout/).tap();
     await screen.getByRole("button", /^Move to /).tap();
-    await screen.getByText(/^This thread continues on /).waitFor();
+    await screen.getByText("Thread moved", { exact: true }).waitFor();
     await runPromise(
       Effect.gen(function* () {
         const destination = yield* rpcClient(SECOND_HOME, host);

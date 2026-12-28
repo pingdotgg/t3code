@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-// @effect-diagnostics-next-line nodeBuiltinImport:off - fixture pages for the server's browser
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- fixture pages for the server's browser
 import * as NodeHttp from "node:http";
 
 import { expect } from "e2e";

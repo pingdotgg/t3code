@@ -1,5 +1,8 @@
+import { numberedListItems } from "@t3tools/shared/markdownClipboard";
+
 import { type Canvas2D, createCanvas } from "~/lib/imageCanvas";
 import { encodeCanvas } from "~/lib/imageCompression";
+import { textDirection } from "~/textDirection";
 
 /*
  * Paints a rendered table onto a canvas from the layout the browser has already computed: one
@@ -18,6 +21,11 @@ const ELLIPSIS = "…";
 /** Stands in for "no clip" on the axis an `overflow-x`/`overflow-y` box leaves visible. */
 const UNBOUNDED = 1e6;
 const XLINK_NAMESPACE = "http://www.w3.org/1999/xlink";
+const SVG_PAINT_PROPS =
+  "color color-scheme fill fill-rule fill-opacity stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin".split(
+    " ",
+  );
+const SVG_CUSTOM_PROP_REF = /var\(\s*(--[\w-]+)/g;
 
 interface Box {
   readonly x: number;
@@ -59,6 +67,39 @@ interface Scope {
   /** Decorations propagate to descendant text without being inherited in computed style. */
   readonly decorations: readonly CSSStyleDeclaration[];
   readonly ellipsis: Ellipsis | null;
+  /** The numbers of the nearest list's items. */
+  readonly itemNumbers: ReadonlyMap<Element, number> | null;
+}
+
+const ROMAN_DIGITS = Object.entries({
+  m: 1000,
+  cm: 900,
+  d: 500,
+  cd: 400,
+  c: 100,
+  xc: 90,
+  l: 50,
+  xl: 40,
+  x: 10,
+  ix: 9,
+  v: 5,
+  iv: 4,
+  i: 1,
+});
+
+/** The text of an ordered marker, for the list styles chat Markdown uses. */
+function orderedMarkerText(type: string, number: number): string | null {
+  if (type !== "decimal" && type !== "lower-alpha" && type !== "lower-roman") return null;
+  let text = "";
+  let rest = number;
+  if (type === "lower-alpha") {
+    for (; rest > 0; rest = Math.floor((rest - 1) / 26))
+      text = String.fromCharCode(97 + ((rest - 1) % 26)) + text;
+  } else if (type === "lower-roman" && number < 4000) {
+    for (const [digit, value] of ROMAN_DIGITS) for (; rest >= value; rest -= value) text += digit;
+  }
+  // Browsers also fall back to decimal outside a style's range.
+  return `${text || number}.`;
 }
 
 const PRESERVED_SPACES = /^(?:pre|pre-wrap|break-spaces)$/;
@@ -96,6 +137,26 @@ function transformText(text: string, transform: string): string {
 function cornerRadius(value: string, box: Box): number {
   const radius = Number.parseFloat(value) || 0;
   return value.endsWith("%") ? (Math.min(box.width, box.height) * radius) / 100 : radius;
+}
+
+function inlineSvgPaint(
+  source: SVGElement,
+  target: SVGElement,
+  style: CSSStyleDeclaration,
+  parent?: CSSStyleDeclaration,
+): void {
+  for (const prop of SVG_PAINT_PROPS) {
+    const value = style.getPropertyValue(prop);
+    if (!value || ((prop === "fill" || prop === "stroke") && /^url\(/i.test(value))) continue;
+    if (!parent || value !== parent.getPropertyValue(prop) || source.hasAttribute(prop))
+      target.style.setProperty(prop, value);
+  }
+  for (let i = 0; i < source.children.length; i++) {
+    const child = source.children[i];
+    const copy = target.children[i];
+    if (child instanceof SVGElement && copy instanceof SVGElement)
+      inlineSvgPaint(child, copy, getComputedStyle(child), style);
+  }
 }
 
 /** A cross-origin image would taint the canvas and fail the whole encode, so test it alone. */
@@ -461,7 +522,8 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       ellipsis.done = true;
       pushTruncated(node, start, end, scope, ellipsis.right);
     } else if (rects.length === 1 && !/[\t\n\r\f]/.test(text)) {
-      pushText(text, firstRect, scope);
+      // One rect is one bidi level, so its letters give the direction layout used for it.
+      pushText(text, firstRect, scope, textDirection(text));
     } else {
       // Wrapped lines, bidi runs, and tabs: place each word where layout put it.
       for (const match of slice.matchAll(/\S+/g)) {
@@ -471,7 +533,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
         const wordRects = range.getClientRects();
         const [wordRect] = wordRects;
         if (!wordRect) continue;
-        if (wordRects.length === 1) pushText(match[0], wordRect, scope);
+        if (wordRects.length === 1) pushText(match[0], wordRect, scope, textDirection(match[0]));
         else pushBrokenWord(node, wordStart, match[0], scope);
       }
     }
@@ -482,10 +544,12 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const clone = svg.cloneNode(true) as SVGSVGElement;
+    inlineSvgPaint(svg, clone, style);
     // Sprite icons point at a shared <symbol> elsewhere in the document; carry it along.
     const defs = document.createElementNS(svg.namespaceURI, "defs");
     const copied = new Set<string>();
-    const pending = [...clone.querySelectorAll("use")];
+    const clonedUses = [...clone.querySelectorAll("use")];
+    const pending = [...clonedUses];
     for (let use = pending.pop(); use; use = pending.pop()) {
       const href = use.getAttribute("href") ?? use.getAttributeNS(XLINK_NAMESPACE, "href");
       const id = href?.startsWith("#") ? href.slice(1) : null;
@@ -497,14 +561,31 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       defs.append(copy);
       pending.push(...copy.querySelectorAll("use"));
     }
-    if (copied.size) clone.prepend(defs);
+    if (copied.size) {
+      // The copied symbols lose the page's cascade, so give each <use> the custom properties they read.
+      const customProps = new Set(
+        [...new XMLSerializer().serializeToString(defs).matchAll(SVG_CUSTOM_PROP_REF)].flatMap(
+          (match) => match[1] ?? [],
+        ),
+      );
+      const sourceUses = svg.querySelectorAll("use");
+      clonedUses.forEach((clonedUse, i) => {
+        const sourceUse = sourceUses[i];
+        if (!sourceUse || !customProps.size) return;
+        const computed = getComputedStyle(sourceUse);
+        for (const prop of customProps) {
+          const value = computed.getPropertyValue(prop).trim();
+          if (value) clonedUse.style.setProperty(prop, value);
+        }
+      });
+      clone.prepend(defs);
+    }
     if (!clone.hasAttribute("viewBox")) {
       clone.setAttribute("viewBox", `0 0 ${rect.width} ${rect.height}`);
     }
     // Rasterize at the output scale so icons stay sharp.
     clone.setAttribute("width", String(rect.width * scale));
     clone.setAttribute("height", String(rect.height * scale));
-    clone.style.color = style.color;
     const url = URL.createObjectURL(
       new Blob([new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml" }),
     );
@@ -550,6 +631,82 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
         height: box.height - inset("Top") - inset("Bottom"),
       },
       image: source,
+      alpha,
+    });
+  };
+
+  /** The first line of an item's own content, and the font that placed it. */
+  const firstLineOf = (item: Element, style: CSSStyleDeclaration) => {
+    const walker = document.createTreeWalker(
+      item,
+      NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+      (node) =>
+        /^[OU]L$/.test(node.nodeName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    );
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      let rect: DOMRect | undefined;
+      if (node instanceof HTMLBRElement) {
+        rect = node.getClientRects()[0];
+      } else if (node instanceof Text) {
+        const start = node.data.search(/\S/);
+        if (start < 0) continue;
+        range.setStart(node, start);
+        range.setEnd(node, start + 1);
+        rect = range.getClientRects()[0];
+      }
+      if (rect?.height && node.parentElement) {
+        return { rect, font: canvasFont(getComputedStyle(node.parentElement)) };
+      }
+    }
+    const { left, top, width: itemWidth } = item.getBoundingClientRect();
+    const lineHeight =
+      Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.2;
+    return { rect: new DOMRect(left, top, itemWidth, lineHeight), font: canvasFont(style) };
+  };
+
+  /** A `::marker` has no node or rect to read, so its place comes from the item's first line. */
+  const pushListMarker = (item: Element, number: number, scope: Scope) => {
+    const { style, alpha } = scope;
+    const type = style.listStyleType;
+    if (type === "none") return;
+    const { color } = style;
+    const rtl = style.direction === "rtl";
+    const itemRect = item.getBoundingClientRect();
+    const edge = (rtl ? itemRect.right : itemRect.left) - originX;
+    const line = firstLineOf(item, style);
+    const baseline = baselineIn(line.rect, line.font);
+    if (type === "disc" || type === "circle" || type === "square") {
+      const fontSize = Number.parseFloat(style.fontSize);
+      const size = Math.max(4, fontSize * 0.35);
+      const gap = fontSize * 0.55;
+      const box = {
+        x: rtl ? edge + gap : edge - gap - size,
+        y: baseline - fontSize * 0.3 - size / 2,
+        width: size,
+        height: size,
+      };
+      const radius = type === "square" ? 0 : size / 2;
+      contentOps.push(
+        type === "circle"
+          ? { kind: "stroke", box, color, width: 1, radius, alpha }
+          : { kind: "fill", box, color, radius, alpha },
+      );
+      return;
+    }
+    const text = orderedMarkerText(type, number);
+    if (!text) return;
+    const font = canvasFont(style);
+    context.font = font;
+    const gap = context.measureText(" ").width;
+    contentOps.push({
+      kind: "text",
+      text,
+      x: rtl ? edge + gap : edge - gap - context.measureText(text).width,
+      y: baseline,
+      font,
+      color,
+      direction: rtl ? "rtl" : "ltr",
+      letterSpacing: "0px",
       alpha,
     });
   };
@@ -635,7 +792,14 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
           ? (parent?.decorations ?? [])
           : [...(parent?.decorations ?? []), style],
       ellipsis,
+      itemNumbers: /^[OU]L$/.test(element.tagName)
+        ? new Map(numberedListItems(element).map(({ item, number }) => [item, number]))
+        : (parent?.itemNumbers ?? null),
     };
+    const itemNumber = parent?.itemNumbers?.get(element);
+    if (visible && itemNumber !== undefined && style.display === "list-item") {
+      pushListMarker(element, itemNumber, scope);
+    }
     for (const child of element.childNodes) {
       if (child instanceof Element) visitElement(child, scope);
       else if (child instanceof Text) visitText(child, scope);

@@ -45,6 +45,7 @@ function FeedbackCard(props: {
         {submission.status === "uploading" ? null : (
           <Pressable
             onPress={props.onDismiss}
+            accessibilityTitle={m(msg("Dismiss feedback notice"))}
             layout={{
               width: 32,
               height: 32,
@@ -53,7 +54,7 @@ function FeedbackCard(props: {
               alignItems: "center",
             }}
           >
-            <Icon name="xmark" size={14} color={theme.muted} />
+            <Icon name="xmark" size={14} color={theme.iconMuted} />
           </Pressable>
         )}
       </View>

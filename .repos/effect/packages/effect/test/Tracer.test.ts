@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { assertNone, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
-import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Logger, Scheduler, Tracer } from "effect"
+import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Logger, References, Scheduler, Tracer } from "effect"
 import { HttpBody, HttpClient, HttpClientResponse } from "effect/http"
 import { OtlpSerialization, OtlpTracer } from "effect/observability"
 import { TestClock } from "effect/testing"
@@ -229,6 +229,44 @@ describe("Tracer", () => {
 
         strictEqual(result, 42)
       }))
+  })
+
+  describe("Effect.fn", () => {
+    it.effect("ends its span under the caller's tracer context and restores the caller's frame", () => {
+      let active: string | undefined
+      const endedUnder: Array<[string, string | undefined]> = []
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options)
+          const end = span.end
+          span.end = (endTime, exit) => {
+            endedUnder.push([span.name, active])
+            end.call(span, endTime, exit)
+          }
+          return span
+        },
+        context(primitive, fiber) {
+          const previous = active
+          active = fiber.cache.span?._tag === "Span" ? fiber.cache.span.name : undefined
+          try {
+            return primitive["~effect/Effect/evaluate"](fiber)
+          } finally {
+            active = previous
+          }
+        }
+      })
+      const inner = Effect.fn("inner")(() => References.CurrentStackFrame)
+      return Effect.gen(function*() {
+        const outerFrame = yield* References.CurrentStackFrame
+        const frame = yield* inner()
+        strictEqual(frame?.parent?.parent, outerFrame)
+        strictEqual(yield* References.CurrentStackFrame, outerFrame)
+      }).pipe(
+        Effect.withSpan("outer"),
+        Effect.withTracer(tracer),
+        Effect.map(() => deepStrictEqual(endedUnder, [["inner", "outer"], ["outer", undefined]]))
+      )
+    })
   })
 
   describe("ended spans", () => {

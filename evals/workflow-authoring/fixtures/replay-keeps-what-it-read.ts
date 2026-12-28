@@ -1,5 +1,5 @@
 // Written the way an agent with only the skill would write it.
-// @effect-diagnostics globalDateInEffect:off globalJsonInEffect:off
+// oxlint-disable effecttsgo/global-date-in-effect
 const { workflow, step, wait, stop } = T3;
 
 export default [

@@ -1,4 +1,5 @@
-import type { OrchestrationV2ThreadDetailSnapshot, ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadDetailSnapshot } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 
@@ -8,6 +9,7 @@ export type ThreadSnapshotHistoryMeta = {
   readonly historyCursor: string | null;
   readonly hasMoreHistory: boolean;
   readonly latestLocalTurnOrdinal?: number | null;
+  readonly historyGapCursor?: string;
 };
 
 export type ThreadSnapshotLoadResult =
@@ -21,6 +23,8 @@ export type ThreadSnapshotLoadResult =
 
 export type ThreadSnapshotLoadOptions = {
   readonly deferTurns?: boolean;
+  /** Ask for `historyGapCursor`; see `TimelineHistoryGaps`. */
+  readonly historyGap?: boolean;
 };
 
 export class ThreadSnapshotLoader extends Context.Service<

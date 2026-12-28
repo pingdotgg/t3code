@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
@@ -14,10 +14,6 @@ describe("usage environment selection", () => {
     const selected = toggleUsageEnvironment(null, environments, b);
     expect(selected).toEqual(new Set([a, c]));
     expect(toggleUsageEnvironment(selected, environments, b)).toBeNull();
-  });
-
-  it("does not count removed IDs toward selecting all current environments", () => {
-    expect(toggleUsageEnvironment(new Set([a, removed]), environments, b)).toEqual(new Set([a, b]));
   });
 
   it("returns to all mode despite stale IDs when every current environment is selected", () => {

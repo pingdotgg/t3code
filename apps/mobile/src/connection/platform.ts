@@ -6,8 +6,8 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import * as Clock from "effect/Clock";
+import { translatableDetail } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,6 +23,7 @@ import * as Runtime from "../lib/runtime";
 import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
+import { appState } from "./background-activity";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
 import { createMobileNetworkState } from "./network-state";
 import * as ConnectionStorage from "./storage";
@@ -37,6 +38,7 @@ const layerConnectivity = mobileNetworkState.layerConnectivity;
 const networkPathChanges = mobileNetworkState.networkPathChanges;
 
 const layerWakeups = Wakeups.layer({
+  appState,
   changes: Stream.mergeAll(
     [
       Stream.callback<"application-active-probe" | "application-active-long">((queue) =>
@@ -82,7 +84,9 @@ const layerCapabilities = Layer.effectContext(
           if (session === null) {
             return yield* new ConnectionBlockedError({
               reason: "authentication",
-              detail: m(msg`Sign in to ${{ product: "T3 Connect" }} to connect this environment.`),
+              ...translatableDetail(
+                msg`Sign in to ${{ product: "T3 Connect" }} to connect this environment.`,
+              ),
             });
           }
           const token = yield* session.readClerkToken().pipe(
@@ -97,7 +101,7 @@ const layerCapabilities = Layer.effectContext(
           if (token === null) {
             return yield* new ConnectionBlockedError({
               reason: "authentication",
-              detail: m(msg`The ${{ product: "T3 Connect" }} session is unavailable.`),
+              ...translatableDetail(msg`The ${{ product: "T3 Connect" }} session is unavailable.`),
             });
           }
           return token;
@@ -121,7 +125,7 @@ const layerCapabilities = Layer.effectContext(
               (cause) =>
                 new ConnectionTransientError({
                   reason: "remote-unavailable",
-                  detail: m(
+                  ...translatableDetail(
                     msg`Could not load the mobile device identity: ${{ cause: String(cause) }}`,
                   ),
                 }),
@@ -143,7 +147,7 @@ const layerCapabilities = Layer.effectContext(
             Effect.fail(
               new ConnectionBlockedError({
                 reason: "unsupported",
-                detail: m(
+                ...translatableDetail(
                   msg`${{ feature: "SSH" }} environments are only available in the desktop app.`,
                 ),
               }),
@@ -153,7 +157,7 @@ const layerCapabilities = Layer.effectContext(
             Effect.fail(
               new ConnectionBlockedError({
                 reason: "unsupported",
-                detail: m(
+                ...translatableDetail(
                   msg`${{ feature: "SSH" }} environments are only available in the desktop app.`,
                 ),
               }),

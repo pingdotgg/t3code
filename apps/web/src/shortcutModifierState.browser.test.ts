@@ -1,88 +1,30 @@
-import { describe, expect, it } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 
-import {
-  shortcutModifierStateAfterKeyboardEvent,
-  type ShortcutModifierState,
-} from "./shortcutModifierState";
+import { shortcutModifierStore } from "./shortcutModifierState";
 
-const emptyState = (): ShortcutModifierState => ({
-  metaKey: false,
-  ctrlKey: false,
-  altKey: false,
-  shiftKey: false,
-});
+it("tracks physical modifiers and clears a missed release on the next shortcut", () => {
+  using _subscription = { [Symbol.dispose]: shortcutModifierStore.subscribe(() => {}) };
+  const send = (type: "keydown" | "keyup", init: KeyboardEventInit) => {
+    window.dispatchEvent(new KeyboardEvent(type, init));
+    return shortcutModifierStore.getSnapshot();
+  };
+  const leftShift = { key: "Shift", code: "ShiftLeft" };
+  const rightShift = { key: "Shift", code: "ShiftRight" };
+  const meta = { key: "Meta", code: "MetaLeft" };
 
-function keyboardEventLike(type: "keydown" | "keyup", init: Partial<KeyboardEvent>): KeyboardEvent {
-  return {
-    type,
-    key: "",
-    metaKey: false,
-    ctrlKey: false,
-    altKey: false,
-    shiftKey: false,
-    ...init,
-  } as KeyboardEvent;
-}
+  send("keydown", leftShift);
+  send("keydown", rightShift);
+  expect(send("keyup", rightShift).shiftKey).toBe(true);
 
-describe("shortcutModifierState", () => {
-  it("tracks bare modifier keydown and keyup events explicitly", () => {
-    let state = emptyState();
-    state = shortcutModifierStateAfterKeyboardEvent(
-      state,
-      keyboardEventLike("keydown", {
-        key: "Meta",
-        metaKey: false,
-      }),
-    );
-    expect(state).toEqual({
-      metaKey: true,
-      ctrlKey: false,
-      altKey: false,
-      shiftKey: false,
-    });
-
-    state = shortcutModifierStateAfterKeyboardEvent(
-      state,
-      keyboardEventLike("keydown", {
-        key: "Shift",
-        metaKey: true,
-        shiftKey: false,
-      }),
-    );
-    expect(state).toEqual({
-      metaKey: true,
-      ctrlKey: false,
-      altKey: false,
-      shiftKey: true,
-    });
-
-    state = shortcutModifierStateAfterKeyboardEvent(
-      state,
-      keyboardEventLike("keyup", {
-        key: "Meta",
-        metaKey: true,
-        shiftKey: true,
-      }),
-    );
-    expect(state).toEqual({
-      metaKey: false,
-      ctrlKey: false,
-      altKey: false,
-      shiftKey: true,
-    });
-
-    state = shortcutModifierStateAfterKeyboardEvent(
-      state,
-      keyboardEventLike("keyup", {
-        key: "Shift",
-        shiftKey: true,
-      }),
-    );
-    expect(state).toEqual({
-      metaKey: false,
-      ctrlKey: false,
-      altKey: false,
-      shiftKey: false,
-    });
+  // The window missed the left Shift release before Command was pressed.
+  expect(send("keydown", meta)).toMatchObject({ metaKey: true, shiftKey: false });
+  expect(send("keydown", { ...rightShift, metaKey: true })).toMatchObject({
+    metaKey: true,
+    shiftKey: true,
   });
+  expect(send("keyup", { ...meta, metaKey: true, shiftKey: true })).toMatchObject({
+    metaKey: false,
+    shiftKey: true,
+  });
+  expect(send("keyup", { ...rightShift, shiftKey: true }).shiftKey).toBe(false);
 });

@@ -3,17 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./fakeSourceControlDriver": {
-      "types": "./src/fakeSourceControlDriver.ts",
-      "import": "./src/fakeSourceControlDriver.ts"
-    },
-    "./TestSourceControlHost": {
-      "types": "./src/TestSourceControlHost.ts",
-      "import": "./src/TestSourceControlHost.ts"
-    }
-  },
-  "scripts": {
-    "typecheck": "effect-tsgo tsrs --noEmit"
+    "./fakeSourceControlDriver": "./src/fakeSourceControlDriver.ts",
+    "./TestSourceControlHost": "./src/TestSourceControlHost.ts"
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",

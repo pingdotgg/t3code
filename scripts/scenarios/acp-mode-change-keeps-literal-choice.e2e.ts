@@ -1,7 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The scenario stages a local ACP replay.
+// oxlint-disable effecttsgo/node-builtin-import -- The scenario stages a local ACP replay.
 import * as NodePath from "node:path";
 
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 

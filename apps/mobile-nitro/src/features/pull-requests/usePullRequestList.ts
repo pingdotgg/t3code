@@ -1,5 +1,6 @@
 import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { nextPullRequestStatsRows } from "@t3tools/client-runtime/pull-request-list";
 import {
   editHeldPullRequestListEntries,
   pullRequestHostAnswer,
@@ -8,12 +9,16 @@ import {
 } from "@t3tools/client-runtime/state/pull-requests";
 import {
   executeAtomQuery,
+  isAwaitingAnswer,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, PullRequestDiffStat } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestDiffStat } from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 
@@ -280,20 +285,22 @@ export function usePullRequestList(
     () =>
       JSON.stringify(
         sources.flatMap(({ target, stats }) => {
-          const refs = data.entries
-            .filter(
-              (entry) =>
-                entry.environmentId === target.environmentId &&
-                entry.additions + entry.deletions === 0 &&
-                readPullRequestStat(stats.stats, entry) === undefined,
-            )
-            .slice(0, STATS_BATCH_SIZE)
-            .map(({ projectId, host, repository, number }) => ({
-              projectId,
-              host,
-              repository,
-              number,
-            }));
+          const uncounted = data.entries.filter(
+            (entry) =>
+              entry.environmentId === target.environmentId &&
+              entry.additions + entry.deletions === 0 &&
+              readPullRequestStat(stats.stats, entry) === undefined,
+          );
+          const refs = nextPullRequestStatsRows(
+            uncounted,
+            (entry) => readPullRequestStat(stats.answeredBy, entry) !== undefined,
+            STATS_BATCH_SIZE,
+          ).map(({ projectId, host, repository, number }) => ({
+            projectId,
+            host,
+            repository,
+            number,
+          }));
           return refs.length > 0 ? [{ environmentId: target.environmentId, input: { refs } }] : [];
         }),
       ),
@@ -347,7 +354,9 @@ export function usePullRequestList(
   const hasMore = sources.some(
     ({ pages, target }) => pages !== null && nextPullRequestListInput(pages, target.input) !== null,
   );
-  const waiting = sources.some(({ result }) => result.waiting || result._tag === "Initial");
+  const waiting = sources.some(
+    ({ result }) => result._tag === "Initial" || isAwaitingAnswer(result),
+  );
 
   return {
     listing,

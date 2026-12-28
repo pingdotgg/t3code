@@ -1,12 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ServerProviderUsageWindow,
-  ThreadId,
   UsageLimitsReport,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
 import {
   collectProviderUsageLimits,
   paceOf,
@@ -65,7 +64,11 @@ export function ComposerUsageLimits(props: {
       : null;
   const now = report ? Date.parse(report.createdAt) : props.openedAt;
   const close = (
-    <Pressable onPress={props.onClose} layout={{ padding: 4 }}>
+    <Pressable
+      onPress={props.onClose}
+      accessibilityTitle={m(msg("Dismiss usage limits"))}
+      layout={{ padding: 4 }}
+    >
       <Icon name="xmark" size={14} color={theme.muted} />
     </Pressable>
   );
@@ -232,7 +235,8 @@ function WindowRow(props: {
   );
   const pace = paceOf(window, now);
   const resetsIn = resetLabels(window, now, m)?.full;
-  const fill = remaining <= 10 ? theme.danger : remaining <= 30 ? theme.warning : props.color;
+  // apps/mobile's fixed bg-red-500 / bg-amber-500, the same in light and dark.
+  const fill = remaining <= 10 ? "#fb2c36" : remaining <= 30 ? "#fe9a00" : props.color;
   return (
     <View layout={{ gap: 4 }}>
       <View layout={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>

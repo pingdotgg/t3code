@@ -1,6 +1,6 @@
 import { act, render, type Screen } from "../../../test/render";
 import { RegistryProvider } from "@effect/atom-react";
-import { DEFAULT_SERVER_SETTINGS, type StorageCleanupReport } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, type StorageCleanupReport } from "@t3tools/contracts/settings";
 import { type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -157,6 +157,26 @@ it("saves a newly enabled retention rule only once its age is committed", async 
   await expect.element(ruleSwitch(screen)).toBeChecked();
 });
 
+it("saves an untouched first age when focus leaves the row, not when the window loses focus", async () => {
+  setup();
+  await using screen = await render(panel());
+  await userEvent.click(ruleSwitch(screen));
+  await expect.element(daysInput(screen)).toHaveFocus();
+
+  // The browser sends this while the field stays the document's active element.
+  await act(() =>
+    daysInput(screen)
+      .element()
+      .dispatchEvent(new FocusEvent("focusout", { bubbles: true })),
+  );
+  await expect.element(ruleSwitch(screen)).toBeChecked();
+  expect(state.update).not.toHaveBeenCalled();
+
+  await userEvent.click(screen.getByRole("heading", { name: rule }));
+  expect(saves()).toEqual([{ browserArtifactsAfterDays: 8 }]);
+  await expect.element(ruleSwitch(screen)).toBeChecked();
+});
+
 it("discards an unsaved edit to a saved retention age on Escape without closing Settings", async () => {
   setup();
   withSavedAge(30);
@@ -212,6 +232,41 @@ it("discards an unsaved edit to a saved retention age on Escape without closing 
   await expect.element(input).toHaveValue("30");
   await userEvent.keyboard("{Escape}");
   await expect.element(settings).not.toBeInTheDocument();
+  expect(state.update).not.toHaveBeenCalled();
+});
+
+it("keeps Settings and the typed age open on an IME Escape", async () => {
+  setup();
+  withSavedAge(30);
+  await using _screen = await render(
+    <RegistryProvider>
+      <AppRouteModal label="Settings">
+        <StorageCleanupSections />
+      </AppRouteModal>
+    </RegistryProvider>,
+    { router: "/settings/storage" },
+  );
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const input = page.getByLabelText(`${rule} in days`);
+  await userEvent.fill(input, "5");
+
+  for (const composition of [
+    { isComposing: true, keyCode: 27 },
+    { isComposing: false, keyCode: 229 },
+  ]) {
+    await act(() =>
+      input.element().dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          ...composition,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    await expect.element(settings).toHaveAttribute("data-open");
+    await expect.element(input).toHaveValue("5");
+  }
   expect(state.update).not.toHaveBeenCalled();
 });
 

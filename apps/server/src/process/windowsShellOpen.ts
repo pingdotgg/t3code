@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the shell-open worker process is an external runtime boundary.
-// @effect-diagnostics globalTimers:off -- The deadline runs at a child-process callback boundary outside any Effect fiber.
+// oxlint-disable effecttsgo/node-builtin-import -- the shell-open worker process is an external runtime boundary.
+// oxlint-disable effecttsgo/global-timers -- The deadline runs at a child-process callback boundary outside any Effect fiber.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";

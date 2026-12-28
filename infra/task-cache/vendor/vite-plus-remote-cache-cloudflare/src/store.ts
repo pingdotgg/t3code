@@ -1,4 +1,4 @@
-// @effect-diagnostics cryptoRandomUUID:off globalConsole:off - vendored upstream protocol, not an Effect service.
+// oxlint-disable effecttsgo/crypto-random-uuid, effecttsgo/global-console -- vendored upstream protocol, not an Effect service.
 import { cborResponse, decodeEnvelope, type StoreMetadata } from './cbor.ts';
 import {
   abandon,

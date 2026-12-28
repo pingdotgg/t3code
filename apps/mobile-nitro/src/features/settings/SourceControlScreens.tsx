@@ -22,16 +22,13 @@ import {
   type SourceControlHostCredentials,
   type SourceControlHostSettings,
 } from "@t3tools/client-runtime/source-control-clients";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type IssueTrackerConnection,
-  type IssueTrackerConnectionList,
-  type ProjectId,
-  type SourceControlSignInPrompt,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
+import type { SourceControlSignInPrompt } from "@t3tools/contracts/sourceControl";
 import * as Option from "effect/Option";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -49,9 +46,10 @@ import { environmentProjects } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption, promptSecret, showAlert } from "../../ui/uikit.ts";
-import { Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
+import { Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import { sourceControlMarks } from "./sourceControlIcons/index.ts";
 
@@ -161,14 +159,21 @@ function IntegrationRow(props: {
       ) : (
         <View layout={{ flex: 1 }}>{summary}</View>
       )}
+      {props.onPress && props.toggle ? (
+        <View
+          layout={{ width: 1, height: 24 }}
+          style={{ background: theme.iconMuted, opacity: 0.6 }}
+        />
+      ) : null}
       {props.toggle ? (
         <Switch
           value={props.toggle.value}
           disabled={props.toggle.disabled}
+          accessibilityTitle={props.label}
           onChange={props.toggle.onChange}
         />
       ) : null}
-      {props.onPress ? (
+      {props.onPress && !props.toggle ? (
         <Pressable
           onPress={props.onPress}
           layout={{ minWidth: 24, minHeight: 44, alignItems: "center", justifyContent: "center" }}
@@ -252,7 +257,7 @@ function ActionLine(props: {
 }) {
   const theme = useTheme();
   const tint =
-    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.primary;
+    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.primaryText;
   return (
     <GroupedRow
       icon={props.icon}
@@ -308,7 +313,7 @@ function EnvironmentProviders(props: {
   }
   const setOffered = (kind: string, value: boolean) => {
     setFailure(null);
-    void runAtomCommand(
+    return runAtomCommand(
       appAtomRegistry,
       serverEnvironment.updateSettings,
       {
@@ -425,13 +430,13 @@ export function SourceControlProviderScreen() {
   const disabled = !canWrite || !canUpdate;
   if (!environment || !definition) {
     return (
-      <SettingsPage>
+      <SettingsPage lazy>
         <Unavailable />
       </SettingsPage>
     );
   }
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {item ? (
         <Note>
           {[Option.getOrNull(item.version), sourceControlProviderSummary(item, m)]
@@ -837,7 +842,7 @@ export function IssueTrackerScreen() {
   const disabled = !canWrite || !canEdit;
   if (!environment || !tracker) {
     return (
-      <SettingsPage>
+      <SettingsPage lazy>
         <Unavailable />
       </SettingsPage>
     );
@@ -850,7 +855,7 @@ export function IssueTrackerScreen() {
       (query.data?.accounts ?? []).some((account) => account.tracker === tracker.tracker)) &&
     environment.serverConfig.environment.capabilities.issueTrackerAccounts === true;
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       <Note>{issueTrackerSummary(tracker, bindings, m)}</Note>
       <IssueTrackerCredentialForm
         title={tracker.credential.label}

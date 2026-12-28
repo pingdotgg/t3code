@@ -3,7 +3,7 @@
 // not keeps its last good version running. With no definitions there is no engine, unless runs
 // from before are kept: then one with nothing registered serves their history.
 import * as NodeAsyncHooks from "node:async_hooks";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the CommonJS cache is cleared in the same tick as the import.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the CommonJS cache is cleared in the same tick as the import.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
@@ -12,13 +12,14 @@ import type {
   WorkflowDefinitionChangeResult,
   WorkflowDefinitionFiles,
   WorkflowDefinitionProblem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -158,7 +159,7 @@ const forget = (file: string) => {
 const within = <A>(work: Promise<A>, ms: number): Promise<A | undefined> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => {
-    // @effect-diagnostics-next-line globalTimers:off -- an import runs on real time, not a test clock.
+    // oxlint-disable-next-line effecttsgo/global-timers -- an import runs on real time, not a test clock.
     timer = setTimeout(resolve, ms, undefined);
   });
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
@@ -969,6 +970,10 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
   const live = Effect.suspend(() => Deferred.await(ready));
   const current = Effect.map(live, Context.get(Workflows.Workflows));
   const definitions = Effect.map(live, Context.get(WorkflowDefinitions));
+  // A client that disconnects interrupts its request, which could leave a change recorded but its
+  // run not woken. The work goes on, and only a stopping server cuts it short.
+  const outliveCaller = <A, E>(effect: Effect.Effect<A, E>) =>
+    Effect.forkIn(effect, outer).pipe(Effect.flatMap(Fiber.join));
   // A watcher outlives a turn: each one hands it the next service's stream.
   const followed = <A>(pick: (service: Workflows.Workflows["Service"]) => Stream.Stream<A>) =>
     SubscriptionRef.changes(turns).pipe(
@@ -979,19 +984,19 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
       return yield* (yield* current).start(...input);
     }),
     signal: Effect.fn("Workflows.signal")(function* (...input) {
-      return yield* (yield* current).signal(...input);
+      return yield* outliveCaller(Effect.flatMap(current, (engine) => engine.signal(...input)));
     }),
     answer: Effect.fn("Workflows.answer")(function* (...input) {
-      return yield* (yield* current).answer(...input);
+      return yield* outliveCaller(Effect.flatMap(current, (engine) => engine.answer(...input)));
     }),
     resume: Effect.fn("Workflows.resume")(function* (...input) {
-      return yield* (yield* current).resume(...input);
+      return yield* outliveCaller(Effect.flatMap(current, (engine) => engine.resume(...input)));
     }),
     cancel: Effect.fn("Workflows.cancel")(function* (...input) {
-      return yield* (yield* current).cancel(...input);
+      return yield* outliveCaller(Effect.flatMap(current, (engine) => engine.cancel(...input)));
     }),
     withdraw: Effect.fn("Workflows.withdraw")(function* (...input) {
-      return yield* (yield* current).withdraw(...input);
+      return yield* outliveCaller(Effect.flatMap(current, (engine) => engine.withdraw(...input)));
     }),
     get: Effect.fn("Workflows.get")(function* (...input) {
       return yield* (yield* current).get(...input);

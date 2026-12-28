@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { deviceRowKey } from "@t3tools/client-runtime/access-matrix";
 import {
   mergeUnseenConnectDevices,
   unseenConnectDevices,
@@ -8,19 +9,21 @@ import {
   AuthAccessWriteScope,
   type AuthConnectDevice,
   type AuthPairingLink,
-  type EnvironmentId,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
 import { Fragment, useEffect, useRef } from "react";
 
 import { m } from "../../i18n/messages.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { authEnvironment } from "../../state/auth.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { loadPreferences, readPreferences, savePreferences } from "../../state/preferences.ts";
+import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { selectAllSettingsEnvironments } from "../settings/EnvironmentPicker.tsx";
 import {
   type ConnectDeviceApprovalPrompt,
   connectDeviceApprovalPrompts,
@@ -99,14 +102,7 @@ const announcedHosts = new Map<
   }
 >();
 
-const loadSeenThrough = async () => {
-  try {
-    await loadPreferences();
-    return readPreferences().connectDevicesSeenThrough;
-  } catch {
-    return null;
-  }
-};
+const readSeenThrough = () => readPreferences().connectDevicesSeenThrough;
 
 const markConnectDevicesSeen = (
   hosts: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly newest: number }>,
@@ -125,12 +121,29 @@ const markConnectDevicesSeen = (
   }).catch(() => undefined);
 };
 
+const reviewDevices = (devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyThumbprint">>) => {
+  const [device, ...others] = devices;
+  if (others.length > 0) selectAllSettingsEnvironments();
+  openAppLink({
+    kind: "settings",
+    screen:
+      device !== undefined && others.length === 0
+        ? {
+            name: "AccessClient",
+            clientKey: deviceRowKey(device.proofKeyThumbprint),
+            everywhere: true,
+          }
+        : { name: "Access" },
+  });
+};
+
 // One alert covers every host, so a device that signed in to all of them is announced once.
 // The notices still queued behind it then find nothing unseen and end without an alert.
 const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, answer) => {
   void (async () => {
-    const seen = await loadSeenThrough();
-    if (seen === null) return answer("done");
+    // Every host's watcher registers in the same commit; merge after all of them have.
+    await Promise.resolve();
+    const seen = readSeenThrough();
     const notice = mergeUnseenConnectDevices(
       [...announcedHosts].flatMap(([environmentId, host]) =>
         host.announce
@@ -159,38 +172,31 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
               },
             )}`,
           ),
-      notice.hosts.length === 1
-        ? notice.devices.length === 1
-          ? m(
-              msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, remove it in Settings → Access in T3 Code on that computer.`,
-            )
-          : m(
-              msg`${plural(
-                { count: notice.devices.length },
-                {
-                  one: part`${{ count: notice.devices.length }} device`,
-                  other: part`${{ count: notice.devices.length }} devices`,
-                },
-              )} connected through ${{ product: "T3 Connect" }}. If this was not you, remove them in Settings → Access in T3 Code on that computer.`,
-            )
-        : notice.devices.length === 1
-          ? m(
-              msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, remove it in Settings → Access in T3 Code on each computer.`,
-            )
-          : m(
-              msg`${plural(
-                { count: notice.devices.length },
-                {
-                  one: part`${{ count: notice.devices.length }} device`,
-                  other: part`${{ count: notice.devices.length }} devices`,
-                },
-              )} connected through ${{ product: "T3 Connect" }}. If this was not you, remove them in Settings → Access in T3 Code on each computer.`,
-            ),
-      [{ title: m(msg("OK")), style: "default" }],
+      notice.devices.length === 1
+        ? m(
+            msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, revoke it in Settings → Sharing & access.`,
+          )
+        : m(
+            msg`${plural(
+              { count: notice.devices.length },
+              {
+                one: part`${{ count: notice.devices.length }} device`,
+                other: part`${{ count: notice.devices.length }} devices`,
+              },
+            )} connected through ${{ product: "T3 Connect" }}. If this was not you, revoke them in Settings → Sharing & access.`,
+          ),
+      [
+        {
+          title: m(msg({ context: "button, look at a device before deciding about it" })`Review`),
+          style: "default",
+        },
+        { title: m(msg("OK")), style: "default" },
+      ],
     );
-    if (choice === 0) {
+    if (choice === 0 || choice === 1) {
       await markConnectDevicesSeen(notice.hosts);
       answer("done");
+      if (choice === 0) reviewDevices(notice.devices);
     } else {
       answer("later");
     }
@@ -225,9 +231,7 @@ function NewConnectDeviceWatcher(props: {
     const { environmentId, environmentLabel, announce } = latestRef.current;
     void (async () => {
       announcedHosts.set(environmentId, { label: environmentLabel, announce, devices });
-      const seen = await loadSeenThrough();
-      if (seen === null || announcedHosts.get(environmentId)?.devices !== devices) return;
-      const seenThrough = seen[environmentId];
+      const seenThrough = readSeenThrough()[environmentId];
       const { unseen, newest } = unseenConnectDevices(devices, seenThrough);
       if (!announce || unseen.length === 0) {
         if (seenThrough !== newest) await markConnectDevicesSeen([{ environmentId, newest }]);
@@ -298,6 +302,49 @@ const approvalPrompts = createApprovalPromptQueue<QueuedApprovalPrompt>((prompt,
   })();
 });
 
+const queuedApprovalPrompt = (
+  environmentId: EnvironmentId,
+  prompt: ConnectDeviceApprovalPrompt,
+): QueuedApprovalPrompt => ({
+  ...prompt,
+  environmentId,
+  approve: () =>
+    runAtomCommand(
+      appAtomRegistry,
+      authEnvironment.approveConnectDevice,
+      { environmentId, input: { pairingLinkId: prompt.pairingLinkId } },
+      { reportFailure: false },
+    ).then((result) =>
+      result._tag !== "Success" ? "failed" : result.value.approved ? "done" : "gone",
+    ),
+  deny: () =>
+    runAtomCommand(
+      appAtomRegistry,
+      authEnvironment.revokePairingLink,
+      { environmentId, input: { id: prompt.pairingLinkId } },
+      { reportFailure: false },
+    ).then((result) =>
+      result._tag !== "Success" ? "failed" : result.value.revoked ? "done" : "gone",
+    ),
+});
+
+/**
+ * Asks about one waiting device again, in the alert and queue that announced it. Only for the
+ * hosts watched here: connected, requiring approval, and managed by this phone.
+ */
+export function reviewWaitingConnectDevice(input: {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+  readonly pairingLinks: ReadonlyArray<AuthPairingLink>;
+  readonly pairingLinkId: string;
+}): void {
+  if (!watchedEnvironments.has(input.environmentId)) return;
+  const prompt = connectDeviceApprovalPrompts({ ...input, shownIds: new Set() }).find(
+    ({ pairingLinkId }) => pairingLinkId === input.pairingLinkId,
+  );
+  if (prompt) approvalPrompts.open(queuedApprovalPrompt(input.environmentId, prompt));
+}
+
 function EnvironmentApprovalWatcher(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
@@ -329,30 +376,7 @@ function EnvironmentApprovalWatcher(props: {
       pairingLinks: pairingLinks as ReadonlyArray<AuthPairingLink>,
       shownIds: approvalPrompts.known,
     });
-    approvalPrompts.offer(
-      prompts.map((prompt) => ({
-        ...prompt,
-        environmentId,
-        approve: () =>
-          runAtomCommand(
-            appAtomRegistry,
-            authEnvironment.approveConnectDevice,
-            { environmentId, input: { pairingLinkId: prompt.pairingLinkId } },
-            { reportFailure: false },
-          ).then((result) =>
-            result._tag !== "Success" ? "failed" : result.value.approved ? "done" : "gone",
-          ),
-        deny: () =>
-          runAtomCommand(
-            appAtomRegistry,
-            authEnvironment.revokePairingLink,
-            { environmentId, input: { id: prompt.pairingLinkId } },
-            { reportFailure: false },
-          ).then((result) =>
-            result._tag !== "Success" ? "failed" : result.value.revoked ? "done" : "gone",
-          ),
-      })),
-    );
+    approvalPrompts.offer(prompts.map((prompt) => queuedApprovalPrompt(environmentId, prompt)));
   }, [pairingLinks, props.environmentId]);
 
   return null;

@@ -16,7 +16,7 @@ export function GlobalVoiceInputControl() {
   const voice = useGlobalVoiceInput();
   const m = useMessages();
   const shownRef = useRef(false);
-  const presentation = resolveVoiceComposerPresentation(voice.state, voice.elapsedSeconds, m);
+  const presentation = resolveVoiceComposerPresentation(voice.state, m);
   const visible =
     presentation.statusLabel !== null &&
     !(voice.ownerKey !== null && voice.focusedOwners.has(voice.ownerKey));
@@ -24,9 +24,16 @@ export function GlobalVoiceInputControl() {
   const phase = voice.state.phase;
   const openSettings = phase === "error" && voice.state.errorAction === "settings";
   const label = voice.label ?? m(msg({ context: "noun, the draft being dictated into" })`Draft`);
-  const statusLabel = presentation.statusLabel ?? "";
+  const statusLabel =
+    voice.rawAudio && phase === "transcribing"
+      ? m(msg("Saving…"))
+      : (presentation.statusLabel ?? "");
   const elapsedText = formatVoiceElapsed(voice.elapsedSeconds);
-  const retryable = phase === "error" && (openSettings || voice.isAvailable);
+  const retryable =
+    phase === "error" && voice.state.errorCode !== "no-speech" && (openSettings || voice.canRetry);
+
+  // The hook returns a new object on every level update; the session behind it never changes.
+  const { session } = voice;
 
   useEffect(() => {
     if (!visible) {
@@ -43,18 +50,18 @@ export function GlobalVoiceInputControl() {
       statusLabel,
       elapsedText,
       retryable,
-      onCancel: () => voice.cancel(),
-      onStop: () => voice.stop(),
+      onCancel: () => session.cancel(),
+      onStop: () => session.stop(),
       onRetry: () => {
         if (openSettings) {
-          voice.cancel();
+          session.cancel();
           t3Platform().openAppSettings();
           return;
         }
-        voice.retry();
+        void session.retry();
       },
     });
-  }, [visible, phase, label, statusLabel, elapsedText, retryable, openSettings, voice]);
+  }, [visible, phase, label, statusLabel, elapsedText, retryable, openSettings, session]);
 
   useEffect(
     () => () => {

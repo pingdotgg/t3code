@@ -2,11 +2,27 @@ import {
   makeThreadRequestsResolvedAnnouncer,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { ApprovalRequestId, EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  ApprovalRequestId,
+  EnvironmentId,
+  ProjectId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
-import { beforeEach, expect, it, vi } from "vite-plus/test";
-import { useComposerDraftStore } from "./composerDraftStore";
-import { formatInlineContextReference } from "./lib/composerContextReferences";
+import { beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
+import {
+  addPreparingComposerImages,
+  cancelPreparingComposerImages,
+  countPreparingComposerImages,
+} from "./components/chat/preparingComposerImages";
+import { restoreComposerDraft } from "./components/chat/chatViewSend";
+import { toastManager } from "./components/ui/toast";
+import { shouldRenderThreadScopedToast } from "./components/ui/toast.logic";
+import { DraftId, queuedRunEditDraftId, useComposerDraftStore } from "./composerDraftStore";
+import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { threadContextReference } from "./lib/composerContextRecords";
 import {
   createPendingUserInputVoicePersistentDraft,
@@ -88,6 +104,69 @@ it("keeps a download held before its attachments were set aside out of the next 
   expect(useQuestionAttachmentPreparation.getState().counts[key] ?? 0).toBe(0);
 });
 
+// Finished attachments go to the composer's draft and images still preparing to the thread's, so
+// each needs room only for its share, unless both are one draft, as on a draft thread's route.
+it.each([
+  { target: "queued edit", full: "queued edit", ready: 1, preparing: 1, setAside: true },
+  { target: "queued edit", full: "thread", ready: 2, preparing: 0, setAside: true },
+  { target: "draft thread", full: "draft thread", ready: 1, preparing: 1, setAside: false },
+] as const)(
+  "answering from a $target while the $full is one short of the limit sets aside: $setAside",
+  ({ target, full, ready, preparing, setAside }) => {
+    const store = useComposerDraftStore.getState();
+    const thread = { environmentId, threadId };
+    const key = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
+    onTestFinished(() => {
+      cancelPreparingComposerImages(key);
+      cancelPreparingComposerImages(scopedThreadKey(thread));
+    });
+    const draftThread = DraftId.make("draft-1");
+    if (target === "draft thread") {
+      store.setProjectDraftThreadId(
+        scopeProjectRef(environmentId, ProjectId.make("project-1")),
+        draftThread,
+        { threadId },
+      );
+    }
+    const drafts = {
+      thread,
+      "queued edit": queuedRunEditDraftId(thread, "run-1"),
+      "draft thread": draftThread,
+    };
+    const file = (id: string) => ({
+      type: "file" as const,
+      id,
+      name: `${id}.txt`,
+      mimeType: "text/plain",
+      sizeBytes: 1,
+      file: new File(["x"], `${id}.txt`, { type: "text/plain" }),
+    });
+    const filler = Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, i) =>
+      file(`filler-${i}`),
+    );
+    store.addFiles(drafts[full], filler);
+    const readyIds = Array.from({ length: ready }, (_, i) => `ready-${i}`);
+    store.addFiles(key, readyIds.map(file));
+    const preparingIds = Array.from({ length: preparing }, (_, i) => `preparing-${i}`);
+    addPreparingComposerImages(
+      key,
+      preparingIds.map((id) => ({
+        id,
+        name: `${id}.png`,
+        file: new File(["p"], id),
+        hidden: false,
+      })),
+    );
+
+    expect(setQuestionAttachmentsAside(key, drafts[target], thread)).toEqual(
+      setAside ? [...readyIds, ...preparingIds] : null,
+    );
+    const landed = store.getComposerDraft(drafts[target])?.files.map(({ id }) => id) ?? [];
+    expect(landed.filter((id) => id.startsWith("ready-"))).toEqual(setAside ? readyIds : []);
+    expect(countPreparingComposerImages(scopedThreadKey(thread))).toBe(setAside ? preparing : 0);
+  },
+);
+
 it("clears attachment drafts for requests the thread resolved, wherever they were answered", () => {
   const store = useComposerDraftStore.getState();
   const pending = RuntimeRequestId.make("pending");
@@ -109,7 +188,7 @@ it("clears attachment drafts for requests the thread resolved, wherever they wer
     threadId,
   )([
     { id: pending, status: "pending" },
-    { id: resolved, status: "resolved" },
+    { id: resolved, status: "resolved", answers: { first: "Sent" } },
   ]);
 
   expect(store.getComposerDraft(keep)?.prompt).toBe("Answer context");
@@ -181,6 +260,65 @@ it.each(["cancelled"] as const)(
       persistedAttachments: [savedPhoto],
     });
     expect(usePendingUserInputAnswers.getState()).toEqual({});
+  },
+);
+
+it.each(["failed send", "stopped question"] as const)(
+  "a %s never drops images past the attachment limit without saying so",
+  (path) => {
+    const notify = vi.spyOn(toastManager, "add");
+    onTestFinished(() => notify.mockRestore());
+    const store = useComposerDraftStore.getState();
+    const thread = { environmentId, threadId };
+    const image = (id: string) => ({
+      type: "image" as const,
+      id,
+      name: `${id}.png`,
+      mimeType: "image/png",
+      sizeBytes: 1,
+      previewUrl: `blob:${id}`,
+      file: new File(["x"], `${id}.png`, { type: "image/png" }),
+    });
+    const newer = Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, i) =>
+      image(`newer-${i}`),
+    );
+    const returning = [image("returning-1"), image("returning-2")];
+    store.addImages(thread, newer);
+
+    if (path === "failed send") {
+      restoreComposerDraft(thread, {
+        draftText: "Unsent",
+        messageText: "Unsent",
+        images: returning,
+        files: [],
+        attachments: returning,
+        terminalContexts: [],
+        previewAnnotations: [],
+        reviewComments: [],
+        threadContexts: [],
+        environmentContexts: [],
+        replyTo: null,
+      });
+    } else {
+      const request = RuntimeRequestId.make("stopped-full");
+      store.addImages(
+        questionAttachmentDraftId(environmentId, threadId, request, "first"),
+        returning,
+      );
+      makeThreadRequestsResolvedAnnouncer(
+        environmentId,
+        threadId,
+      )([{ id: request, status: "cancelled" }]);
+    }
+
+    const kept = store.getComposerDraft(thread)?.images.map(({ name }) => name) ?? [];
+    const dropped = returning.filter(({ name }) => !kept.includes(name));
+    // The composer can be a side chat docked beside the thread the route names.
+    const parent = { environmentId, threadId: ThreadId.make("parent-thread") };
+    const visible = notify.mock.calls.filter(([toast]) =>
+      shouldRenderThreadScopedToast(toast.data, parent),
+    );
+    expect(dropped.length === 0 || visible.length > 0).toBe(true);
   },
 );
 

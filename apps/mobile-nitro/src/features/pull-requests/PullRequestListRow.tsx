@@ -52,7 +52,7 @@ const DiffStats = memo(function DiffStats(props: {
   const hasDel = props.deletions > 0;
   return (
     <View layout={hasAdd || hasDel ? DIFF_STATS_LAYOUT : COLLAPSED_LAYOUT}>
-      <Text fontSize={11} fontWeight="medium" color={theme.done}>
+      <Text fontSize={11} fontWeight="medium" color={theme.online}>
         {hasAdd ? `+${formatCount(props.additions)}` : ""}
       </Text>
       <Text
@@ -70,7 +70,6 @@ const DiffStats = memo(function DiffStats(props: {
 /** apps/mobile's PullRequestListRow: status, repository line, title, then labels and status glyphs. */
 export const PullRequestListRow = memo(function PullRequestListRow(props: {
   readonly entry: EnvironmentPullRequestListEntry;
-  readonly nowMs: number;
   readonly selected?: boolean;
   readonly onPress: () => void;
 }) {
@@ -117,9 +116,9 @@ export const PullRequestListRow = memo(function PullRequestListRow(props: {
         </>
       }
       updatedAt={entry.updatedAt}
-      nowMs={props.nowMs}
       title={entry.title}
       labels={entry.labels}
+      reserveFooter
       hasTrailing={Boolean(checks || review || diff)}
       trailing={
         <View layout={TRAILING_ROW_LAYOUT}>

@@ -1,0 +1,139 @@
+{
+  "name": "@effect/ui-native",
+  "type": "module",
+  "version": "4.2.0",
+  "license": "MIT",
+  "description": "React Native vocabulary and Fabric host for effect/ui, without React",
+  "homepage": "https://effect.website",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Effect-TS/effect.git",
+    "directory": "packages/ui/native"
+  },
+  "bugs": {
+    "url": "https://github.com/Effect-TS/effect/issues"
+  },
+  "tags": [
+    "typescript",
+    "ui",
+    "react-native",
+    "expo",
+    "native",
+    "effect"
+  ],
+  "keywords": [
+    "typescript",
+    "ui",
+    "react-native",
+    "expo",
+    "native",
+    "effect"
+  ],
+  "sideEffects": [
+    "./src/networking/index.ts",
+    "./dist/networking/index.js"
+  ],
+  "imports": {
+    "#dev": {
+      "production": "./src/internal/devOff.ts",
+      "node": "./src/internal/devOff.ts",
+      "default": "./src/internal/devOn.ts"
+    }
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    ".": "./src/index.ts",
+    "./assets": {
+      "types": "./src/assets.d.ts"
+    },
+    "./networking": "./src/networking/index.ts",
+    "./node": "./src/node/index.ts",
+    "./kit": "./src/kit/index.ts",
+    "./kit/*": "./src/kit/*.ts",
+    "./kit/internal/*": null,
+    "./testing": "./src/testing/index.ts",
+    "./*": "./src/*.ts",
+    "./internal/*": null,
+    "./index": null,
+    "./*/index": null
+  },
+  "files": [
+    "src/**/*.ts",
+    "android/build.gradle",
+    "android/src/**/*.java",
+    "ios/*.mm",
+    "macos/*.mm",
+    "EffectUINative.podspec",
+    "dist/**/*.js",
+    "dist/**/*.js.map",
+    "dist/**/*.d.ts",
+    "dist/**/*.d.ts.map",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "ai-docs/**/*"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true,
+    "imports": {
+      "#dev": {
+        "production": "./dist/internal/devOff.js",
+        "node": "./dist/internal/devOff.js",
+        "default": "./dist/internal/devOn.js"
+      }
+    },
+    "exports": {
+      "./package.json": "./package.json",
+      ".": "./dist/index.js",
+      "./assets": {
+        "types": "./src/assets.d.ts"
+      },
+      "./networking": "./dist/networking/index.js",
+      "./node": "./dist/node/index.js",
+      "./kit": "./dist/kit/index.js",
+      "./kit/*": "./dist/kit/*.js",
+      "./kit/internal/*": null,
+      "./testing": "./dist/testing/index.js",
+      "./*": "./dist/*.js",
+      "./internal/*": null,
+      "./index": null,
+      "./*/index": null
+    }
+  },
+  "scripts": {
+    "codegen": "effect-utils codegen",
+    "build": "tsc -b tsconfig.json && pnpm babel",
+    "babel": "babel dist --plugins annotate-pure-calls --out-dir dist --source-maps",
+    "check": "tsc -b tsconfig.json"
+  },
+  "peerDependencies": {
+    "effect": "workspace:^",
+    "flow-remove-types": "^2.343.0",
+    "react-native": ">=0.83.0",
+    "react-native-macos": ">=0.83.0",
+    "sucrase": "^3.35.1",
+    "vite": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react-native-macos": {
+      "optional": true
+    },
+    "flow-remove-types": {
+      "optional": true
+    },
+    "sucrase": {
+      "optional": true
+    },
+    "vite": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "effect": "workspace:^",
+    "flow-remove-types": "^2.343.0",
+    "react-native": "^0.88.1",
+    "sucrase": "^3.35.1",
+    "vite": "^8.4.0"
+  }
+}

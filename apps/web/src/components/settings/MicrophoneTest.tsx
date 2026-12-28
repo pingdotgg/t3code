@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { MICROPHONE_PERMISSION_ERROR } from "@t3tools/client-runtime/voice-input";
 import { MicIcon, PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
@@ -26,6 +26,7 @@ type Capture = {
   timer?: ReturnType<typeof setTimeout>;
   elapsedTimer?: ReturnType<typeof setInterval>;
   startedAt?: number;
+  disconnected?: boolean;
 };
 
 /**
@@ -121,7 +122,9 @@ export function MicrophoneTest({
         releaseCapture();
         setLevel(0);
         if (!blob.size) {
-          setError(gt`No audio was recorded. Try again.`);
+          if (!current.disconnected) {
+            setError(gt`No audio was recorded. Try again.`);
+          }
           setPhase("idle");
           return;
         }
@@ -142,6 +145,7 @@ export function MicrophoneTest({
           "ended",
           () => {
             if (capture.current !== current) return;
+            current.disconnected = true;
             setError(gt`The microphone disconnected.`);
             if (recorder.state !== "inactive") recorder.stop();
           },
@@ -187,7 +191,7 @@ export function MicrophoneTest({
           : name === "NotFoundError"
             ? gt`No microphone found.`
             : cause instanceof Error
-              ? (errorDisplayMessage(cause, m) ?? cause.message)
+              ? (errorDisplayMessage(cause, messages) ?? cause.message)
               : gt`Could not access the microphone.`,
       );
     }
@@ -345,7 +349,7 @@ function MicrophonePlayback({ src, duration }: { src: string; duration: number }
             if (audio.current) audio.current.currentTime = next;
             setPosition(next);
           }}
-          className="h-1 min-w-0 flex-1 cursor-pointer appearance-none rounded-full bg-muted accent-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-slider-thumb]:size-2.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-primary [&::-moz-range-thumb]:size-2.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-primary"
+          className="h-1 min-w-0 flex-1 cursor-pointer appearance-none rounded-full bg-muted accent-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-slider-thumb]:size-2.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-primary [&::-moz-range-thumb]:size-2.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-primary forced-colors:appearance-auto forced-colors:[&::-webkit-slider-thumb]:appearance-auto"
         />
       )}
       <span className="shrink-0 text-xs tabular-nums text-muted-foreground">

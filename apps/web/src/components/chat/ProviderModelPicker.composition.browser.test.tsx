@@ -1,14 +1,14 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useState } from "react";
-import { expect, it } from "vite-plus/test";
+import { createPortal } from "react-dom";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { act, render } from "../../../test/render";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
+import { PortalContainerContext } from "../ui/portal-container";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -50,7 +50,7 @@ function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig 
             ],
           ])
         }
-        triggerAriaLabel="Choose model"
+        settingLabel="Fallback model"
         onInstanceModelChange={(_, selected) => setModel(selected)}
       />
     </>
@@ -59,7 +59,7 @@ function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig 
 
 it("keeps composition keys out of model selection and dismissal", async () => {
   await using screen = await render(<Picker />);
-  await page.getByRole("button", { name: "Choose model" }).click();
+  await page.getByRole("button", { name: "Fallback model: Original model" }).click();
   const search = page.getByPlaceholder("Search models...");
   await search.fill("Target");
   await expect.element(page.getByRole("option", { name: /Target model/ })).toBeVisible();
@@ -86,8 +86,56 @@ it("keeps composition keys out of model selection and dismissal", async () => {
   await expect
     .element(screen.getByRole("status", { name: "Selected model" }))
     .toHaveTextContent("target");
-  await page.getByRole("button", { name: "Choose model" }).click();
+  await page.getByRole("button", { name: "Fallback model: Target model" }).click();
   await expect.element(search).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(search).not.toBeInTheDocument();
+});
+
+it("locks background scroll on the owning pop-out window instead of the main window", async () => {
+  const popout = window.open("about:blank", "", "popup,width=640,height=480");
+  if (popout === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popout.close() };
+
+  await using _screen = await render(
+    createPortal(
+      <OwnerWindowContext value={popout}>
+        <PortalContainerContext value={popout.document.body}>
+          <Picker />
+        </PortalContainerContext>
+      </OwnerWindowContext>,
+      popout.document.body,
+    ),
+  );
+
+  const trigger = popout.document.querySelector<HTMLButtonElement>(
+    'button[aria-label="Fallback model: Original model"]',
+  );
+  if (trigger === null) throw new Error("expected model picker trigger in pop-out");
+  await act(() => trigger.click());
+  const pickerContent = await vi.waitFor(() => {
+    const node = popout.document.querySelector<HTMLElement>("[data-model-picker-content]");
+    expect(node).not.toBeNull();
+    return node!;
+  });
+
+  const PopoutWheelEvent = (popout as typeof window).WheelEvent;
+  const wheel = (target: EventTarget, Wheel: typeof WheelEvent = PopoutWheelEvent) => {
+    const event = new Wheel("wheel", { bubbles: true, cancelable: true, deltaY: 120 });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  expect(wheel(popout.document.body)).toBe(true);
+  expect(popout.document.body.style.overflow).toBe("hidden");
+  expect(wheel(pickerContent)).toBe(false);
+  expect(wheel(document.body, WheelEvent)).toBe(false);
+  expect(document.body.style.overflow).not.toBe("hidden");
+
+  await act(() => trigger.click());
+  await vi.waitFor(() =>
+    expect(popout.document.querySelector("[data-model-picker-content]")).toBeNull(),
+  );
+  expect(wheel(popout.document.body)).toBe(false);
+  expect(popout.document.body.style.overflow).toBe("");
 });

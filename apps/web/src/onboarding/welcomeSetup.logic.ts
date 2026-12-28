@@ -1,15 +1,17 @@
-import {
-  isProviderAvailable,
-  type ProviderAuthInteraction,
-  type ProviderAuthState,
-  type ProviderInstallState,
-  type ProviderInstanceConfig,
-  type ServerProvider,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
+import type {
+  ProviderAuthInteraction,
+  ProviderAuthState,
+  ProviderInstallState,
+} from "@t3tools/contracts/providerSetup";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 
-import { readCodexSetupMode } from "../components/settings/CodexSetupSection.logic";
-import { isBrokenVersion, turnedOnInstance, welcomeAgentState } from "./welcomePage.logic";
+import {
+  readCodexSetupMode,
+  withProviderEnabled,
+} from "@t3tools/client-runtime/provider-instance-settings";
+import { isBrokenVersion, welcomeAgentState } from "./welcomePage.logic";
 
 type ComputerSettings = Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
 
@@ -18,6 +20,7 @@ const INSTALL_RUNNING = new Set<ProviderInstallState["phase"]>([
   "extracting",
   "verifying",
 ]);
+const REPORTS_SIGNED_OUT = new Set<string>(["claudeAgent", "codex"]);
 const AUTH_RUNNING = new Set<ProviderAuthState["phase"]>(["starting", "waiting", "verifying"]);
 
 export const isInstallRunning = (state: ProviderInstallState | null | undefined) =>
@@ -64,12 +67,15 @@ export function welcomeSetupStep(
     if (provider.setup === undefined) return "terminalInstall";
     return provider.setup.canInstall ? "install" : "done";
   }
-  // An installed agent whose check failed can still be fixed by signing in.
+  // Claude Code and Codex report a missing sign-in, so a failed check there may be an API key or
+  // endpoint that works; it shows its message instead. Other agents, such as Antigravity, verify
+  // credentials only on first use, so an unverified install still gets a sign-in.
   const needsSignIn =
     state === "signIn" ||
     (state === "attention" &&
       isProviderAvailable(provider) &&
-      provider.auth.status !== "authenticated");
+      provider.auth.status !== "authenticated" &&
+      !REPORTS_SIGNED_OUT.has(provider.driver));
   // Welcome never offers the ChatGPT account sign-in; Settings has it.
   if (needsSignIn && managed) return "done";
   if (needsSignIn) return provider.setup?.canAuthenticate ? "signIn" : "terminalSignIn";
@@ -81,7 +87,7 @@ export function setUpInstance(
   instance: ProviderInstanceConfig,
   setupModeLocked: boolean,
 ): ProviderInstanceConfig {
-  const on = turnedOnInstance(instance);
+  const on = withProviderEnabled(instance, true);
   if (setupModeLocked || readCodexSetupMode(on.config) !== "managed") return on;
   const config = typeof on.config === "object" && on.config !== null ? on.config : {};
   return { ...on, config: { ...config, setupMode: "existing" } };
@@ -153,7 +159,9 @@ export type AgentSetupStep =
       readonly kind: "credentials";
       readonly interactionId: string;
       readonly fields: CredentialFields;
-    };
+    }
+  // No keychain on the computer: the user decides whether the login may go in a plain file.
+  | { readonly kind: "plaintextStorage"; readonly interactionId: string };
 
 /** What the user did on this sign-in that the server cannot see. */
 export interface AgentSetupMarks {
@@ -232,6 +240,8 @@ function signInSteps(auth: ProviderAuthState | null): ReadonlyArray<AgentSetupSt
         },
       ];
     }
+    case "plaintextStorage":
+      return [{ kind: "plaintextStorage", interactionId: interaction.id }];
     case "terminal":
       return [{ kind: "terminalSignIn" }];
     default:
@@ -239,7 +249,7 @@ function signInSteps(auth: ProviderAuthState | null): ReadonlyArray<AgentSetupSt
         {
           kind: "signIn",
           status: auth.phase === "verifying" ? "verifying" : "starting",
-          message: null,
+          message: auth.message,
         },
       ];
   }

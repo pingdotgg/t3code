@@ -6,6 +6,7 @@ export {
   type PickedAttachment,
 } from "./T3UIKit.nitro";
 export { ActivityIndicatorView } from "./ActivityIndicatorView.nitro";
+export { ShimmerView } from "./ShimmerView.nitro";
 export {
   ComposerEditorView,
   type ComposerChip,
@@ -22,8 +23,10 @@ export { MenuButton } from "./MenuButton.nitro";
 export { ModalScreen } from "./ModalScreen.nitro";
 export { QrScannerView } from "./QrScannerView.nitro";
 export { ContextMenuView, type MenuItem } from "./ContextMenuView.nitro";
+export { SecureTextFieldView } from "./SecureTextFieldView.nitro";
 export { SegmentedControlView } from "./SegmentedControlView.nitro";
 export { SwipeActionsView, type SwipeAction } from "./SwipeActionsView.nitro";
+export { SwitchView } from "./SwitchView.nitro";
 export { SymbolIconView } from "./SymbolIconView.nitro";
 export { WebView, type WebViewSource } from "./WebView.nitro";
 export { TunnelWebView, type TunnelLoadError, type TunnelNavigation } from "./TunnelWebView.nitro";
