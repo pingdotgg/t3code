@@ -1547,8 +1547,11 @@
   "cba52a6b34d8905d": "Bezterminowo",
   "2f6c81d757321d23": "teraz",
   "8d962e28492f3fd6": [["minutes"], "m"],
+  "e48dba0e71d104c4": [["minutes", "plural", { "few": ["Uśpione, pozostały ", ["remaining"]], "one": ["Uśpione, pozostała ", ["remaining"]], "other": ["Uśpione, pozostało ", ["remaining"]] }]],
   "410d2dafa1c24692": [["hours"], "h"],
+  "1b43172eb12c288d": [["hours", "plural", { "few": ["Uśpione, pozostały ", ["remaining"]], "one": ["Uśpione, pozostała ", ["remaining"]], "other": ["Uśpione, pozostało ", ["remaining"]] }]],
   "82e06f1c9780e8ed": [["days"], "d"],
+  "fcc134741bd4606a": [["days", "plural", { "few": ["Uśpione, pozostały ", ["remaining"]], "one": ["Uśpione, pozostał ", ["remaining"]], "other": ["Uśpione, pozostało ", ["remaining"]] }]],
   "758efd84eae21704": [
     [
       "kind",
@@ -6375,7 +6378,6 @@
   "47858a23ae75e538": "Checkout przełączony, ale nie udało się zaktualizować wątku",
   "61538f025c25d18f": "Nie udało się zatrzymać pracy w tle.",
   "7675677d0e0f3d4d": "Ten wątek nie jest już dostępny",
-  "28b9ab2fb372233a": ["Uśpione, pozostało ", ["remaining"]],
   "5d941e754e3b1b2f": "Uśpione",
   "4a837115df4980bb": "Wybudzanie...",
   "623ede11df14bf5a": ["Dokończone ", ["time"]],

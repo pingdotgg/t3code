@@ -1201,8 +1201,11 @@
   "cba52a6b34d8905d": "Indefinidamente",
   "2f6c81d757321d23": "agora",
   "8d962e28492f3fd6": [["minutes"], " min"],
+  "e48dba0e71d104c4": [["minutes", "plural", { "one": ["Adiada, falta ", ["remaining"]], "other": ["Adiada, faltam ", ["remaining"]] }]],
   "410d2dafa1c24692": [["hours"], "h"],
+  "1b43172eb12c288d": [["hours", "plural", { "one": ["Adiada, falta ", ["remaining"]], "other": ["Adiada, faltam ", ["remaining"]] }]],
   "82e06f1c9780e8ed": [["days"], "d"],
+  "fcc134741bd4606a": [["days", "plural", { "one": ["Adiada, falta ", ["remaining"]], "other": ["Adiada, faltam ", ["remaining"]] }]],
   "758efd84eae21704": [
     [
       "kind",
@@ -5784,7 +5787,6 @@
   "47858a23ae75e538": "Checkout trocado, mas não foi possível atualizar a thread",
   "61538f025c25d18f": "Falha ao parar o trabalho em segundo plano.",
   "7675677d0e0f3d4d": "Esta thread não está mais disponível",
-  "28b9ab2fb372233a": ["Adiada, faltam ", ["remaining"]],
   "5d941e754e3b1b2f": "Adiada",
   "4a837115df4980bb": "Despertando...",
   "623ede11df14bf5a": ["Concluída ", ["time"]],

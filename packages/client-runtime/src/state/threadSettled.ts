@@ -458,13 +458,19 @@ export function snoozeWakeLabel(
   const now = () => resolve(msg({ context: "a snoozed thread wakes now" })`now`);
   if (Number.isNaN(wakeMs) || Number.isNaN(nowMs)) return now();
   if (wakeMs <= nowMs) return now();
+  return snoozeTimeLeft(wakeMs, nowMs, resolve).remaining;
+}
+
+export function snoozeTimeLeft(wakeMs: number, nowMs: number, resolve: M) {
   // Count clock minutes: callers pass a minute-floored or live `now`, and durations keep seconds.
   const minutes = Math.max(1, Math.floor(wakeMs / 60_000) - Math.floor(nowMs / 60_000));
-  if (minutes < 60) return resolve(msg`${{ minutes: String(minutes) }}m`);
+  if (minutes < 60) return { minutes, remaining: resolve(msg`${{ minutes: String(minutes) }}m`) };
   if (minutes < 24 * 60) {
-    return resolve(msg`${{ hours: String(Math.ceil(minutes / 60)) }}h`);
+    const hours = Math.ceil(minutes / 60);
+    return { hours, remaining: resolve(msg`${{ hours: String(hours) }}h`) };
   }
-  return resolve(msg`${{ days: String(Math.ceil(minutes / (24 * 60))) }}d`);
+  const days = Math.ceil(minutes / (24 * 60));
+  return { days, remaining: resolve(msg`${{ days: String(days) }}d`) };
 }
 
 export type CustomSnoozeInput =
