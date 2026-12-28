@@ -3439,6 +3439,28 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       return true;
     }),
 
+    isIndexLocked: Effect.fn("GitVcsDriver.checkpoints.isIndexLocked")(
+      function* (cwd) {
+        const realCwd = yield* fileSystem.realPath(cwd);
+        let indexPath = yield* resolveDirectIndexPath(realCwd);
+        if (indexPath === null) {
+          const resolved = yield* execute({
+            operation: "GitVcsDriver.checkpoints.isIndexLocked",
+            cwd,
+            args: ["rev-parse", "--git-path", "index"],
+            env: { GIT_OPTIONAL_LOCKS: "0" },
+            allowNonZeroExit: true,
+          });
+          if (resolved.exitCode !== 0) return false;
+          const gitPath = resolved.stdout.replace(/\r?\n$/, "");
+          if (gitPath.length === 0) return false;
+          indexPath = path.resolve(realCwd, gitPath);
+        }
+        return yield* fileSystem.exists(`${indexPath}.lock`);
+      },
+      Effect.orElseSucceed(() => false),
+    ),
+
     prepareRestore: Effect.fn("GitVcsDriver.checkpoints.prepareRestore")(
       function* (input) {
         const operation = "GitVcsDriver.checkpoints.prepareRestore";
