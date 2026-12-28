@@ -1,6 +1,6 @@
 import { DEFAULT_SERVER_SETTINGS, SecretProviderKind } from "@t3tools/contracts/settings";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
-import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
@@ -11,6 +11,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { RegisterSecretRequestFill } from "../src/components/thread/secretRequestFill.ts";
@@ -28,8 +29,9 @@ const button = (name: string) => HtmlLocator.role("button", { name });
 /** The clamp turn, finished, followed by `items` the agent left for the user. */
 const appWith = (
   items: ReadonlyArray<ReturnType<typeof Turns.item>>,
-  options: Pick<PlayAppOptions, "history"> & {
+  options: Pick<PlayAppOptions, "history" | "saved"> & {
     readonly serverConfig?: NonNullable<PlayAppOptions["primary"]>["serverConfig"];
+    readonly connections?: NonNullable<PlayAppOptions["primary"]>["connections"];
   } = {},
 ) => {
   const timeline: FakeTimeline = {
@@ -44,8 +46,10 @@ const appWith = (
   return threadApp({
     url: `/local/${THREAD}`,
     ...(options.history === undefined ? {} : { history: options.history }),
+    ...(options.saved === undefined ? {} : { saved: options.saved }),
     primary: {
       ...(options.serverConfig === undefined ? {} : { serverConfig: options.serverConfig }),
+      ...(options.connections === undefined ? {} : { connections: options.connections }),
       shell: { threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })] },
       threads: { timelines: { [THREAD]: timeline } },
     },
@@ -408,6 +412,80 @@ it.effect(
             linkStatus: "pending",
           }),
         ]),
+      ),
+    ),
+);
+
+const BUILD_BOX = EnvironmentId.make("env-build-box");
+const OLD_LAPTOP = EnvironmentId.make("env-old-laptop");
+const pickMachineRequest = Turns.item(4, {
+  id: "link-1",
+  type: "link_request",
+  reason: "",
+  linkStatus: "pending",
+});
+
+it.effect(
+  "a link request marks the machine this environment already links to, and reuses that link, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(button("Choose machine…"));
+      const dialog = HtmlLocator.role("dialog", { name: "Link a machine" });
+      const buildBox = HtmlLocator.role("radio", { name: "Build box" });
+      yield* play.expect(Locator.inside(dialog, Locator.text("Linked", { exact: true }))).toExist();
+      yield* play.click(buildBox);
+      yield* play
+        .expect(
+          Locator.inside(
+            dialog,
+            Locator.text("This environment is already linked to Build box.", { exact: false }),
+          ),
+        )
+        .toExist();
+      yield* play.click(Locator.inside(dialog, button("Use this link")));
+      yield* play.expect(dialog).toBeAbsent();
+      assert.deepStrictEqual(
+        server.feedback.linkAnswers.map(({ answer }) => answer),
+        [{ type: "use-existing", environmentId: BUILD_BOX }],
+      );
+    }).pipe(
+      Effect.provide(
+        appWith([pickMachineRequest], {
+          saved: [{ environmentId: BUILD_BOX, label: "Build box" }],
+          connections: { linkedTo: [{ environmentId: BUILD_BOX, label: "Build box" }] },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a link request to a saved machine that is offline waits for it with Reconnect, or takes a code, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(button("Choose machine…"));
+      const dialog = HtmlLocator.role("dialog", { name: "Link a machine" });
+      // The list waits a moment for a machine's config, which an offline one never sends.
+      yield* TestClock.adjust("1 second");
+      yield* play.click(HtmlLocator.role("radio", { name: "Old laptop" }));
+      yield* play.click(Locator.inside(dialog, button("Continue")));
+      yield* play.expect(Locator.inside(dialog, button("Reconnect"))).toExist();
+      yield* play.expect(HtmlLocator.label("Pairing code")).toHaveCount(0);
+      yield* play.click(Locator.inside(dialog, button("Use a pairing code instead")));
+      yield* play.expect(HtmlLocator.label("Pairing code")).toExist();
+    }).pipe(
+      Effect.provide(
+        appWith([pickMachineRequest], {
+          saved: [
+            {
+              environmentId: OLD_LAPTOP,
+              label: "Old laptop",
+              transport: (host) => host.setWebSocketTicketFault({ status: 503 }),
+            },
+          ],
+        }),
       ),
     ),
 );

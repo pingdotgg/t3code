@@ -13,6 +13,11 @@ const EXPIRES_AT = DateTime.makeUnsafe("2027-11-27T00:00:00.000Z");
 export interface ConnectionsOptions {
   /** The machines this server is peer-linked to, whose threads its agents can read; none unless set. */
   readonly peerLinks?: ReadonlyArray<PeerLinkName>;
+  /** The machines this server already links to, as its link list reports them; none unless set. */
+  readonly linkedTo?: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }>;
 }
 
 /**
@@ -25,8 +30,21 @@ export const install = (ctx: ServerContext, options: ConnectionsOptions = {}) =>
   const peerLinkNameReads = answer(ctx.host, WS_METHODS.peerLinksNames, () => ({
     links: options.peerLinks ?? [],
   }));
-  // Links this server makes to others, which answer at once: none until a story links one.
-  let linked: ReadonlyArray<PeerLinkSummary> = [];
+  // Links this server makes to others, which answer at once: those `linkedTo` names, then any a
+  // story links.
+  let linked: ReadonlyArray<PeerLinkSummary> = (options.linkedTo ?? []).map(
+    ({ environmentId, label }) => ({
+      environmentId,
+      label,
+      urls: [`http://${environmentId}.test`],
+      access: "approval-required",
+      linkedAt: LINKED_AT,
+      expiresAt: EXPIRES_AT,
+      lastReachedAt: LINKED_AT,
+      lastError: null,
+      status: "reachable",
+    }),
+  );
   answer(ctx.host, WS_METHODS.peerLinksList, () => ({ links: linked }));
   const links = answer(ctx.host, WS_METHODS.peerLinksLink, (input) => {
     const link = {

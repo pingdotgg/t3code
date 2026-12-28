@@ -17,7 +17,10 @@ import {
   linkRequestTarget,
   linkRequestTargetName,
   type LinkRequestItem,
+  linkPairing,
+  linkPairingNotice,
   rankMachinesByHint,
+  staleLinkChoices,
 } from "@t3tools/client-runtime/link-request";
 import {
   configuredSecretSources,
@@ -57,6 +60,7 @@ import {
   ArrowUpRight,
   Check,
   ChevronDown,
+  CloudOff,
   Eye,
   EyeOff,
   KeyRound,
@@ -69,6 +73,11 @@ import {
 } from "lucide";
 
 import {
+  Alert,
+  AlertDescription,
+  AlertLayout,
+  AlertTitle,
+  Badge,
   Button,
   Card,
   Collapsible,
@@ -89,8 +98,11 @@ import { AGENTS_ACCESS_LEVELS } from "../settings/AgentsScopes.ts";
 import * as T3Connect from "../../services/T3Connect.ts";
 import {
   GetLinkRequestMachines,
+  type LinkMachineState,
   type LinkRequestMachine,
+  LiveLinkMachineStates,
 } from "../../queries/GetLinkRequestMachines.ts";
+import * as Environments from "../../services/Environments.ts";
 import { RegisterSecretRequestFill, secretRequestScope } from "./secretRequestFill.ts";
 import { ThreadRow } from "../../domain/thread/timeline.ts";
 
@@ -142,7 +154,26 @@ const LinkCardMessage = UiSchema.TaggedEnum({
   SucceededAnswer: {},
   FailedAnswer: { message: Schema.String, mintFailed: Schema.NullOr(EnvironmentId) },
   FailedDecline: { message: Schema.String },
+  /** Turns a saved machine back on, or retries its connection, so its code can be created. */
+  PressedReconnect: { environmentId: EnvironmentId, enable: Schema.Boolean },
+  PressedUseCode: { key: Schema.String },
 });
+
+/** apps/web LinkPairingWait's Reconnect: a retry does nothing while the machine is off. */
+class ReconnectLinkMachine extends Command.Service<ReconnectLinkMachine>()(
+  "t3/thread/ReconnectLinkMachine",
+  { args: { environmentId: EnvironmentId, enable: Schema.Boolean } },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Environments.Environments;
+      return ({ environmentId, enable }) =>
+        enable
+          ? environments.setEnabled(environmentId, true).pipe(Effect.ignore)
+          : environments.retry(environmentId);
+    }),
+  );
+}
 
 /**
  * Saves `values`, answers with `reference`, or declines with null values. The values stay
@@ -1079,6 +1110,8 @@ const LinkCardModel = Schema.Struct({
   pasted: Schema.Struct({ key: Schema.String, code: Secret }),
   /** Machines whose code could not be created, so the dialog asks for one instead. */
   mintFailed: Schema.Array(EnvironmentId),
+  /** The target the user chose to paste a code for while this app could not create one. */
+  manualFor: Schema.NullOr(Schema.String),
   busy: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
 });
@@ -1093,6 +1126,7 @@ const closedLink = (model: LinkCardModel): LinkCardModel => ({
   access: null,
   pasted: { key: "", code: emptySecret },
   mintFailed: [],
+  manualFor: null,
   busy: false,
   error: null,
 });
@@ -1102,12 +1136,24 @@ const linkState = (
   row: typeof ThreadRow.cases.LinkRequest.Type,
   model: LinkCardModel,
   listed: ReadonlyArray<LinkRequestMachine>,
+  live: ReadonlyArray<LinkMachineState>,
   m: Messages,
 ) => {
   const item = linkItem(row);
   const pickMachine = picksMachine(row);
-  const machines: ReadonlyArray<LinkRequestMachine & LinkableMachine> = rankMachinesByHint(
-    listed.map((machine) => ({ ...machine, linked: false, saved: null })),
+  const states = new Map(live.map((state) => [state.environmentId, state]));
+  const machines: ReadonlyArray<
+    LinkRequestMachine & LinkableMachine & { readonly access: LinkMachineState["access"] }
+  > = rankMachinesByHint(
+    listed.map((machine) => {
+      const state = states.get(machine.environmentId);
+      return {
+        ...machine,
+        saved:
+          state === undefined ? null : { enabled: state.enabled, connection: state.connection },
+        access: state?.access ?? (machine.mintable ? "granted" : "denied"),
+      };
+    }),
     item.hint,
   );
   const selected = model.choice ?? linkRequestInitialMachine(item, machines);
@@ -1124,12 +1170,24 @@ const linkState = (
   const targetKey = `${machine?.environmentId ?? target.kind}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = model.pasted.key === targetKey ? Redacted.value(model.pasted.code) : "";
   const useExisting = target.kind === "machine" && target.linked;
-  const canMint =
-    machine !== undefined &&
-    machine.mintable &&
-    !needsAddress &&
-    !model.mintFailed.includes(machine.environmentId) &&
-    pairingCode.trim().length === 0;
+  const pairingInput = {
+    machine,
+    needsAddress,
+    prepared: true,
+    access: machine?.access ?? "denied",
+    mintFailed: machine !== undefined && model.mintFailed.includes(machine.environmentId),
+    pasted: pairingCode.trim().length > 0,
+    pasteChosen: model.manualFor === targetKey,
+  };
+  // apps/web drops these choices as the machine comes and goes; here they lapse while stale.
+  const stale = staleLinkChoices(pairingInput);
+  const pairing = linkPairing({
+    ...pairingInput,
+    mintFailed: pairingInput.mintFailed && !stale.mintFailed,
+    pasteChosen: pairingInput.pasteChosen && !stale.pasteChosen,
+  });
+  const canMint = pairing.kind === "mint";
+  const waiting = pairing.kind === "checking" || pairing.kind === "unavailable" ? pairing : null;
   // An address the agent gave is already filled in; only one the user must type is asked for.
   const asksAddress = needsAddress && row.url === "";
   const steps: ReadonlyArray<typeof LinkStep.Type> =
@@ -1153,6 +1211,8 @@ const linkState = (
     pairingCode,
     useExisting,
     canMint,
+    pairing,
+    waiting,
     asksAddress,
     steps,
     current,
@@ -1201,6 +1261,12 @@ export const LinkRequestCard = Html.component({
           : undefined,
       restore: false,
     },
+    live: {
+      query: LiveLinkMachineStates,
+      args: ({ props, model }) =>
+        model.open && props.environmentId !== undefined ? {} : undefined,
+      restore: false,
+    },
   },
   restore: (model) => closedLink(model),
 })
@@ -1214,6 +1280,7 @@ export const LinkRequestCard = Html.component({
         access: null,
         pasted: { key: "", code: emptySecret },
         mintFailed: [],
+        manualFor: null,
         busy: false,
         error: null,
       }),
@@ -1232,6 +1299,7 @@ export const LinkRequestCard = Html.component({
           $.props,
           $.model,
           Option.getOrElse(AsyncResult.value($.queries.machines), () => []),
+          Option.getOrElse(AsyncResult.value($.queries.live), () => []),
           messagesFor($.reads.i18n.locale),
         );
         if (!state.finishesHere) {
@@ -1285,6 +1353,13 @@ export const LinkRequestCard = Html.component({
           mintFailed: (failed) => (mintFailed === null ? failed : [...failed, mintFailed]),
         }),
       FailedDecline: ($, { message }) => $.evolve({ busy: false, error: message }),
+      PressedReconnect: ($, { environmentId, enable }) =>
+        $.evolve({
+          mintFailed: (failed) => failed.filter((id) => id !== environmentId),
+          manualFor: null,
+          error: null,
+        }).run(ReconnectLinkMachine.make({ environmentId, enable }).pipe(Command.asNoop)),
+      PressedUseCode: ($, { key }) => $.evolve({ manualFor: key }),
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
@@ -1371,6 +1446,7 @@ export const LinkRequestCard = Html.component({
                 row,
                 model,
                 Option.getOrElse(AsyncResult.value(h.queries.machines), () => []),
+                Option.getOrElse(AsyncResult.value(h.queries.live), () => []),
                 m,
               ),
               m,
@@ -1379,8 +1455,76 @@ export const LinkRequestCard = Html.component({
     },
   })
   .pipe(
-    Component.provide([AnswerLink.layer, GetSessionGrants.layer, GetLinkRequestMachines.layer]),
+    Component.provide([
+      AnswerLink.layer,
+      GetSessionGrants.layer,
+      GetLinkRequestMachines.layer,
+      LiveLinkMachineStates.layer,
+      ReconnectLinkMachine.layer,
+    ]),
   );
+
+const T3_CONNECT_NAME = "T3 Connect";
+
+/** apps/web LinkMachineBadge: linked already, or how this app knows a machine it is not on. */
+const LinkMachineBadge = <M>(
+  h: Html.H<M>,
+  machine: { readonly linked: boolean; readonly connected: boolean; readonly connectOnly: boolean },
+  m: Messages,
+) =>
+  machine.linked
+    ? Badge(h, { variant: "success", size: "sm" }).children(m(msg("Linked")))
+    : machine.connected
+      ? undefined
+      : Badge(h, { variant: "outline", size: "sm" }).children(
+          machine.connectOnly ? T3_CONNECT_NAME : m(msg("Not connected")),
+        );
+
+/** apps/web LinkPairingWait: why a saved machine can't create its code yet, and Reconnect. */
+const LinkPairingWait = (
+  h: Html.H<typeof LinkCardMessage.Type>,
+  machine: LinkableMachine,
+  pairing: Extract<ReturnType<typeof linkPairing>, { kind: "checking" | "unavailable" }>,
+  disabled: boolean,
+  /** The target a pasted code would be for; null where a code can't be used yet. */
+  useCodeFor: string | null,
+  m: Messages,
+) => {
+  const notice = linkPairingNotice(pairing, machine, m);
+  const turnedOff = pairing.kind === "unavailable" && pairing.reason === "disabled";
+  return h.div.class("space-y-1.5").children(
+    Alert(h, { variant: pairing.kind === "unavailable" ? "warning" : "default" }).children(
+      AlertLayout(h, {
+        ...(pairing.kind === "unavailable" ? { icon: LucideIcon(h, CloudOff, { size: 16 }) } : {}),
+        content: [
+          AlertTitle(h).children(notice.title),
+          notice.detail === null ? null : AlertDescription(h).children(notice.detail),
+        ],
+        ...(notice.reconnect
+          ? {
+              action: Button(h, {
+                size: "xs",
+                variant: "outline",
+                disabled,
+                onPress: LinkCardMessage.PressedReconnect({
+                  environmentId: machine.environmentId,
+                  enable: machine.saved?.enabled === false,
+                }),
+              }).children(turnedOff ? m(msg("Turn on")) : m(msg("Reconnect"))),
+            }
+          : {}),
+      }),
+    ),
+    useCodeFor === null
+      ? null
+      : Button(h, {
+          size: "xs",
+          variant: "ghost-muted",
+          disabled,
+          onPress: LinkCardMessage.PressedUseCode({ key: useCodeFor }),
+        }).children(m(msg("Use a pairing code instead"))),
+  );
+};
 
 /** apps/web LinkRequestDialog: where to link, then what agents may do there. */
 const LinkRequestDialog = (
@@ -1451,6 +1595,7 @@ const LinkRequestDialog = (
                               value: machine.environmentId as string,
                               label: machine.label,
                               icon: MachineIcon(h, machine.machine, 16),
+                              badge: LinkMachineBadge(h, machine, m),
                             })),
                             { value: ANOTHER_ADDRESS, label: m(msg("Another address…")) },
                           ],
@@ -1484,6 +1629,12 @@ const LinkRequestDialog = (
                                     ),
                               ),
                         ),
+                      // Reconnecting may find an address, so it is offered before one is asked for.
+                      state.asksAddress &&
+                        !state.machineReady &&
+                        state.waiting !== null &&
+                        state.machine !== undefined &&
+                        LinkPairingWait(h, state.machine, state.waiting, busy, null, m),
                     ]
                   : [
                       row.url !== "" &&
@@ -1494,38 +1645,56 @@ const LinkRequestDialog = (
                         : [
                             state.canMint
                               ? null
-                              : h.label.class("block space-y-1.5").children(
-                                  h.span
-                                    .class("block text-xs font-medium text-foreground")
-                                    .children(m(msg("Pairing code"))),
-                                  Input(h, {
-                                    value: state.pairingCode,
-                                    disabled: busy,
-                                    onUpdate: (value) =>
-                                      LinkCardMessage.UpdatedPairingCode({
-                                        key: state.targetKey,
-                                        value: Redacted.make(value),
-                                      }),
-                                  })
-                                    .attr("data-broadcast-field", "")
-                                    .attr("aria-label", m(msg("Pairing code")))
-                                    .attr("placeholder", m(msg("Paste the code")))
-                                    .attr("autocomplete", "one-time-code")
-                                    .attr("spellcheck", "false"),
-                                  h.span
-                                    .class("block text-xs text-muted-foreground")
-                                    .children(
-                                      state.unnamed
-                                        ? m(
-                                            msg(
-                                              "Create a link on a machine: Settings → Sharing & access → Clients → Create link, then paste its code here.",
-                                            ),
-                                          )
-                                        : m(
-                                            msg`Create a link on ${{ targetName }}: Settings → Sharing & access → Clients → Create link, then paste its code here.`,
+                              : state.waiting !== null && state.machine !== undefined
+                                ? LinkPairingWait(
+                                    h,
+                                    state.machine,
+                                    state.waiting,
+                                    busy,
+                                    state.targetKey,
+                                    m,
+                                  )
+                                : h.label.class("block space-y-1.5").children(
+                                    h.span
+                                      .class("block text-xs font-medium text-foreground")
+                                      .children(m(msg("Pairing code"))),
+                                    Input(h, {
+                                      value: state.pairingCode,
+                                      disabled: busy,
+                                      onUpdate: (value) =>
+                                        LinkCardMessage.UpdatedPairingCode({
+                                          key: state.targetKey,
+                                          value: Redacted.make(value),
+                                        }),
+                                    })
+                                      .attr("data-broadcast-field", "")
+                                      .attr("aria-label", m(msg("Pairing code")))
+                                      .attr("placeholder", m(msg("Paste the code")))
+                                      .attr("autocomplete", "one-time-code")
+                                      .attr("spellcheck", "false"),
+                                    state.pairing.kind === "manual" &&
+                                      state.pairing.denied &&
+                                      h.span
+                                        .class("block text-xs text-muted-foreground")
+                                        .children(
+                                          m(
+                                            msg`Your session on ${{ targetName }} cannot create pairing codes.`,
                                           ),
-                                    ),
-                                ),
+                                        ),
+                                    h.span
+                                      .class("block text-xs text-muted-foreground")
+                                      .children(
+                                        state.unnamed
+                                          ? m(
+                                              msg(
+                                                "Create a link on a machine: Settings → Sharing & access → Clients → Create link, then paste its code here.",
+                                              ),
+                                            )
+                                          : m(
+                                              msg`Create a link on ${{ targetName }}: Settings → Sharing & access → Clients → Create link, then paste its code here.`,
+                                            ),
+                                      ),
+                                  ),
                             linkAccessPicker(h, m, state.access, busy),
                           ]),
                     ],

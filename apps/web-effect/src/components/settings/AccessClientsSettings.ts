@@ -18,7 +18,6 @@ import {
   accessFailureMessage,
   hiddenAccessNote,
   offlineAccessNote,
-  openLinkLeft,
   pairingLinksDeniedNote,
   otherClientsRevocationCopy,
   otherClientsTargets,
@@ -57,6 +56,7 @@ import { Button, Dialog, LucideIcon, Menu, Settings, Table, Toast } from "../../
 import { MachineIcon } from "./AgentsMachineIcon.ts";
 import { AccessRevokeDialog, RevokeStep } from "./AccessRevokeDialog.ts";
 import { formatAccessTimestamp } from "./AgentsSettingsUi.ts";
+import { PairingLinkRow } from "./PairingLinkRow.ts";
 
 /** The settings search target of the clients view. */
 export const ALL_CLIENTS_SECTION_ID = "all-clients";
@@ -694,7 +694,7 @@ const ClientDetails = (
   });
 };
 
-/** A link this page didn't create: its code was never given here, so it can only be revoked. */
+/** apps/web's LinkDetails without `sharing`: a link this page didn't create, whose code it lacks. */
 const LinkPage = (
   h: H,
   dialog: Parameters<Parameters<typeof Dialog.Root>[1]["view"]>[0],
@@ -707,7 +707,6 @@ const LinkPage = (
   const environment = row.places[0]?.environment;
   const link = row.link;
   if (environment === undefined || link === null) return [];
-  const revoking = model.revokingLink === link.id;
   return [
     Dialog.Header(h).children(
       Dialog.Title(h, dialog).children(m(msg("Pairing link"))),
@@ -717,45 +716,35 @@ const LinkPage = (
     ),
     Dialog.Panel(h).children(
       h.div
-        .attr("data-broadcast-private", "")
         .class(
-          "flex items-center gap-3 rounded-xl border border-border/60 bg-card/40 px-3 py-3 text-foreground shadow-xs/5 sm:px-4",
+          "relative overflow-visible rounded-xl border border-border/60 bg-card/40 text-foreground shadow-xs/5",
         )
         .children(
-          h.div
-            .class("min-w-0 flex-1 space-y-1")
-            .children(
-              h.p
-                .class("text-sm font-medium")
-                .attr("dir", textDirection(row.name))
-                .children(row.name),
-              h.p
-                .class("text-xs text-muted-foreground")
-                .children(
-                  m(
-                    openLinkLeft(
-                      Date.parse(link.expiresAt) - toServerClock(environment.environmentId, nowMs),
-                    ),
-                  ),
-                ),
-              h.p
-                .class("text-2xs text-muted-foreground/70")
-                .children(m(msg("Create a new link to share from this client."))),
-            ),
-          environment.canWrite && !broadcasting
-            ? Button(h, {
-                size: "xs",
-                variant: "destructive-outline",
-                disabled: revoking,
-                onPress: AccessClientsMessage.PressedRevokeLink({
-                  environmentId: environment.environmentId,
-                  id: link.id,
-                  label: environment.label,
-                }),
-              })
-                .attr("aria-label", m(msg`Revoke ${{ name: row.name }}`))
-                .children(revoking ? m(msg("Revoking…")) : m(msg("Revoke")))
-            : null,
+          PairingLinkRow(
+            h,
+            {
+              endpoints: [],
+              endpointUrl: null,
+              servedByEnvironment: false,
+              defaultKey: null,
+              pickedEndpoint: null,
+              revoking: model.revokingLink,
+              nowMs: toServerClock(environment.environmentId, nowMs),
+              canWrite: environment.canWrite && !broadcasting,
+              canCopy: false,
+              copied: null,
+              mayBeUsed: environment.read !== "ready",
+            },
+            link,
+            null,
+            (id) =>
+              AccessClientsMessage.PressedRevokeLink({
+                environmentId: environment.environmentId,
+                id,
+                label: environment.label,
+              }),
+            m,
+          ),
         ),
     ),
   ];

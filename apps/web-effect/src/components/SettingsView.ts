@@ -119,6 +119,7 @@ import {
 import * as ProjectFavicons from "../services/ProjectFavicons.ts";
 import { faviconTargetsKey } from "./settings/DataProjectFavicon.ts";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
+import { resolveAccessEnvironmentId } from "@t3tools/client-runtime/environment-access";
 
 export const SettingsProps = Schema.Struct({
   section: Schema.String,
@@ -244,24 +245,6 @@ const connectedEnvironmentsOf = (props: SettingsProps) =>
 function offlineScopeOf(props: SettingsProps) {
   return (props.environments ?? []).find(
     (env) => env.environmentId === props.scope && env.offline === true,
-  );
-}
-
-/**
- * apps/web's resolveAccessEnvironmentId: the requested environment when listed, else the
- * primary, else the first connected one, else the first.
- */
-function resolveAccessEnvironmentId(
-  candidates: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly connected: boolean }>,
-  requested: EnvironmentId | null,
-  primary: EnvironmentId | null,
-): EnvironmentId | null {
-  const isListed = (id: EnvironmentId | null) =>
-    candidates.some((candidate) => candidate.environmentId === id);
-  if (isListed(requested)) return requested;
-  if (isListed(primary)) return primary;
-  return (
-    (candidates.find((candidate) => candidate.connected) ?? candidates[0])?.environmentId ?? null
   );
 }
 
@@ -401,6 +384,8 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   OpenedMcpIssue: { environmentId: EnvironmentId },
   /** apps/web's settings `#hash`: the setting a link names, revealed once, then the hash dropped. */
   OpenedHashTarget: { targetId: Schema.String },
+  /** A page's own row to bring into view, such as a waiting device's approve row. */
+  RequestedScrollTarget: { targetId: Schema.String },
   ReceivedJump: {
     seq: Schema.Number,
     targetId: Schema.String,
@@ -571,7 +556,7 @@ function revealTarget(target: HTMLElement) {
  * only within the instance that issues the Command); the mount watches its own subtree instead.
  * A new target, or none, drops the wait for the last one.
  */
-const RevealSettingsTarget = Mount.makeStream(
+export const RevealSettingsTarget = Mount.makeStream(
   "RevealSettingsTarget",
   { args: { targetId: Schema.String } },
   (node: HTMLElement, _args, changes) =>
@@ -1369,6 +1354,7 @@ const SettingsViewBase = SettingsDef.make({
         resolveActiveSection($.props.section),
         targetId,
       ),
+    RequestedScrollTarget: ($, { targetId }) => $.evolve({ scrollTarget: targetId }),
     OpenedMcpIssue: ($, { environmentId }) =>
       $.run(
         Router.replace(
@@ -1380,8 +1366,12 @@ const SettingsViewBase = SettingsDef.make({
         ).pipe(Command.asNoop),
       ),
     OpenedAccessRequest: ($, { environmentId }) =>
-      $.evolve({ scrollTarget: "connect-devices" }).emit(
-        SettingsEvents.SelectedEnvironment({ environmentId }),
+      $.emit(
+        SettingsContentEvents.RequestedScopedJump({
+          environmentId,
+          targetId: "connect-devices",
+          checkout: null,
+        }),
       ),
     OpenedAccessCreateLink: ($, { environmentId }) =>
       $.emit(
@@ -1685,11 +1675,11 @@ const SettingsViewBase = SettingsDef.make({
         address: env.address,
         connected: env.offline !== true,
       }));
-    const accessEnvironment = resolveAccessEnvironmentId(
-      accessCandidates,
-      h.props.scope ?? null,
-      scopeEnvironments.find((env) => env.primary)?.environmentId ?? null,
-    );
+    const accessEnvironment = resolveAccessEnvironmentId({
+      environments: accessCandidates,
+      selected: h.props.scope ?? null,
+      primaryEnvironmentId: scopeEnvironments.find((env) => env.primary)?.environmentId ?? null,
+    });
     const severalAccess = activeSection === "access" && accessCandidates.length > 1;
     // apps/web: Sharing & access follows the settings filter; All environments lists every client.
     const showsClients = severalAccess && (h.props.scope ?? null) === null;
@@ -1755,6 +1745,7 @@ const SettingsViewBase = SettingsDef.make({
       onSelectEnvironment: (environmentId) =>
         SettingsMessage.SelectedEnvironment({ environmentId }),
       onAddProject: () => SettingsMessage.PressedAddProject(),
+      onScrollTo: (targetId) => SettingsMessage.RequestedScrollTarget({ targetId }),
       props: {
         importEnvironment: importEnvironmentOf(h.props),
         environments: connectedScopeEnvironments.map(

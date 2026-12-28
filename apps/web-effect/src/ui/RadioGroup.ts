@@ -54,6 +54,8 @@ export const List = <M, V extends string>(
       readonly description?: string | undefined;
       /** Leads the label, such as a project's icon. */
       readonly icon?: View.Input<M> | undefined;
+      /** Ends the row, such as a badge saying how the option stands. */
+      readonly badge?: View.Input<M> | undefined;
       readonly disabled?: boolean | undefined;
     }>;
     readonly onChange: (value: V) => M | undefined;
@@ -88,7 +90,7 @@ export const List = <M, V extends string>(
                   .class("flex h-5 items-center")
                   .children(Item(h, radioGroup, { value: option.value, label: option.label })),
                 h.span
-                  .class("flex min-w-0 flex-col gap-0.5")
+                  .class("flex min-w-0 flex-1 flex-col gap-0.5")
                   .children(
                     option.icon === undefined
                       ? h.span.attr("dir", textDirection(option.label)).children(option.label)
@@ -102,6 +104,9 @@ export const List = <M, V extends string>(
                       ? null
                       : h.span.class("text-xs text-muted-foreground").children(option.description),
                   ),
+                option.badge === undefined
+                  ? null
+                  : h.span.class("flex h-5 shrink-0 items-center").children(option.badge),
               ),
           ),
         ),
