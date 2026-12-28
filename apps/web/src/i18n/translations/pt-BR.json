@@ -3639,7 +3639,7 @@
   "d83ad0e030e11756": "Projeto criado",
   "34a59f5a86403a52": "Não foi possível transformar a thread em projeto",
   "47ceb9578c6420dc": "Falha ao atualizar a conclusão automática",
-  "00f68a5894d5b9be": "Finish or stop the thread's current work before moving it.",
+  "00f68a5894d5b9be": "Conclua ou pare o trabalho atual da thread antes de movê-la.",
   "d496164500ab1b6d": "Caminho indisponível",
   "aed3c03f29d8a756": "Esta thread não tem um caminho de workspace para copiar.",
   "4bc62b1c19ddcfc8": ["Arquivar a thread \"", ["title"], "\"?"],

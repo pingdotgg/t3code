@@ -3701,7 +3701,7 @@
   "d83ad0e030e11756": "Projet créé",
   "34a59f5a86403a52": "Impossible de transformer le fil en projet",
   "47ceb9578c6420dc": "Échec de la mise à jour de la clôture automatique",
-  "00f68a5894d5b9be": "Finish or stop the thread's current work before moving it.",
+  "00f68a5894d5b9be": "Terminez ou arrêtez le travail en cours du fil avant de le déplacer.",
   "d496164500ab1b6d": "Chemin indisponible",
   "aed3c03f29d8a756": "Ce fil n’a pas de chemin d’espace de travail à copier.",
   "4bc62b1c19ddcfc8": ["Archiver le fil « ", ["title"], " » ?"],
