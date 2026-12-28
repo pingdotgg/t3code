@@ -10489,6 +10489,36 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("keeps a removed worktree's record when another repository takes its path", () =>
+      Effect.gen(function* () {
+        const source = yield* makeTmpDir();
+        yield* initRepoWithCommit(source);
+        const pathService = yield* Path.Path;
+        const root = yield* makeTmpDir("git-worktrees-");
+        const bare = pathService.join(root, "bare.git");
+        const worktree = pathService.join(root, "worktree");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        // Git refuses to discover a bare repository from its own folder.
+        const inBare = (...args: string[]) => git(source, ["--git-dir", bare, ...args]);
+        const saved = inBare("for-each-ref", "--format=%(refname)", "refs/t3/");
+        const remove = driver.removeKeepingHead(
+          { path: worktree, branch: "main" },
+          inBare("worktree", "remove", worktree),
+        );
+        yield* git(source, ["clone", "--quiet", "--bare", source, bare]);
+        yield* inBare("worktree", "add", "--detach", worktree);
+
+        yield* remove;
+        const record = yield* saved;
+        assert.match(record, /^refs\/t3\/removed-worktrees\/[0-9a-f]{64}\/detached$/);
+
+        yield* git(source, ["worktree", "add", "-b", "other", worktree]);
+        yield* Effect.flip(remove);
+        assert.equal(yield* saved, record);
+        assert.equal(yield* git(source, ["for-each-ref", "refs/t3/"]), "");
+      }),
+    );
+
     it.effect("removes a worktree when git worktree remove emits over 1 MB of output", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
