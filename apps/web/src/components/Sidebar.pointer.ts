@@ -16,7 +16,8 @@ type Options = {
   onAttach: (sensor: SidebarPointerSensor) => void;
   onFinish: (started: boolean) => void;
   /** Return true to claim the move and hide this position from sorting. */
-  onMove?: (point: { x: number; y: number }) => boolean;
+  /** True when the move is handled. A function moves the row itself, by calling what it is given. */
+  onMove?: (point: { x: number; y: number }) => boolean | ((move: () => void) => void);
   /** Return true to consume the release and cancel sorting. */
   onDrop?: (point: { x: number; y: number }) => boolean;
   commitReleasePosition?: boolean;
@@ -114,8 +115,11 @@ export class SidebarPointerSensor {
     }
     if (this.phase === "dragging") {
       if (event.cancelable) event.preventDefault();
-      if (this.props.options.onMove?.(coordinates) === true) return;
-      this.props.onMove(coordinates);
+      const handled = this.props.options.onMove?.(coordinates);
+      if (handled === true) return;
+      const move = () => this.props.onMove(coordinates);
+      if (typeof handled === "function") handled(move);
+      else move();
     }
   };
 

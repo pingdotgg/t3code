@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { SIDEBAR_ROW_LINES } from "@t3tools/shared/sidebarRowLayout";
 import * as shared from "@t3tools/client-runtime/thread-row-layout";
 import type {
@@ -7,6 +8,17 @@ import type {
 } from "@t3tools/client-runtime/thread-row-layout";
 
 export * from "@t3tools/client-runtime/thread-row-layout";
+
+/** The names thread rows show: with one environment they would all say the same, so none do. */
+export function rowEnvironmentLabels(
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>,
+): ReadonlyMap<EnvironmentId, string> {
+  return new Map(
+    environments.length > 1
+      ? environments.map(({ environmentId, label }) => [environmentId, label] as const)
+      : [],
+  );
+}
 
 /** This frontend's own default: the title and status, with the project on the line under them. */
 const TWO_LINE_DEFAULT = {

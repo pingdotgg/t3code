@@ -81,6 +81,8 @@ vi.mock(import("../state/server"), async (original) => {
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+1", command: "thread.jump.1" },
     { key: "mod+2", command: "thread.jump.2" },
+    { key: "mod+8", command: "thread.jump.8" },
+    { key: "mod+9", command: "thread.jump.9" },
     { key: "mod+shift+[", command: "thread.previous" },
   ]);
   return { ...(await original()), primaryServerKeybindingsAtom: Atom.make(keybindings) };
@@ -343,6 +345,18 @@ describe("sidebar numbered jumps", () => {
     await vi.waitFor(() =>
       expect(screen.router!.state.location.pathname).toBe(`/draft/${draftId}`),
     );
+
+    // Like browser tabs: 9 is always the last row, and so is a number past the end.
+    for (const key of ["9", "8"]) {
+      await userEvent.keyboard(`{Control>}${key}{/Control}`);
+      await vi.waitFor(() =>
+        expect(screen.router!.state.location.pathname).toBe(`/local/${thread.id}`),
+      );
+      await userEvent.keyboard("{Control>}1{/Control}");
+      await vi.waitFor(() =>
+        expect(screen.router!.state.location.pathname).toBe(`/draft/${draftId}`),
+      );
+    }
   });
 });
 
@@ -1143,15 +1157,16 @@ function overflowingParts(card: HTMLElement) {
 describe("sidebar thread card layout", () => {
   const states = ["plain", "long", "linked", "working", "pinned"] as const;
   const RUNNING_TERMINALS = ["term-1"];
-  // Heights per thread state, in the order above, including the li's py-0.5.
+  // Heights per thread state, in the order above, including the li's py-0.5. With one environment
+  // its name is left out, so a line with only the agent icon on it folds.
   it.each([
-    { name: "default", layout: {}, heights: [82, 82, 82, 82, 82] },
+    { name: "default", layout: {}, heights: [64, 64, 82, 64, 64] },
     // Heights are measured back at the 16px default, so the card must scale with its contents.
     {
       name: "default, 20px interface font",
       layout: {},
       fontSize: 20,
-      heights: [82, 82, 82, 82, 82],
+      heights: [64, 64, 82, 64, 64],
     },
     {
       name: "everything on one line",
@@ -1243,8 +1258,8 @@ describe("sidebar thread card layout", () => {
       // Under Fit, only the long title takes a second line; the hint stays at one line.
       name: "title wrapping onto two lines",
       layout: { middle: ["title:wrap"] },
-      heights: [82, 102, 82, 82, 82],
-      reserved: [82, 82, 82, 82, 82],
+      heights: [64, 84, 82, 64, 64],
+      reserved: [64, 64, 82, 64, 64],
     },
     {
       // Same height reserves the second line on every card.
@@ -1261,7 +1276,7 @@ describe("sidebar thread card layout", () => {
         bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
         hidden: ["projectName"],
       },
-      heights: [78, 78, 78, 78, 78],
+      heights: [60, 60, 78, 60, 60],
     },
     {
       // With the time hidden, a status still shows, at the end of the top line.
@@ -1272,7 +1287,7 @@ describe("sidebar thread card layout", () => {
         bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
         hidden: ["time"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [64, 82, 82, 82, 82],
     },
     {
       // A time that ends the top line sits in the status slot, even after agents fold into it.
@@ -1511,7 +1526,7 @@ describe("sidebar thread card layout", () => {
           timeLine === "top" ? 0 : timeLine === "bottom" ? lines.length - 1 : 1,
         );
       }
-      // The environment shows wherever the layout places it, as on main, even with one machine.
+      // With one environment every row would name the same one, so none does.
       const resolved = resolveSidebarRowLayout(layout);
       const placesEnvironment = (["top", "middle", "bottom"] as const).some((line) =>
         resolved[line].some((token) => token.id === "environment"),
@@ -1520,7 +1535,9 @@ describe("sidebar thread card layout", () => {
       const showsEnvironment =
         card.querySelector(`[aria-label="${environmentLabel}"]`) !== null ||
         card.textContent?.includes(environmentLabel) === true;
-      expect(showsEnvironment, `${state}: environment shown`).toBe(placesEnvironment);
+      expect(showsEnvironment, `${state}: environment shown`).toBe(
+        placesEnvironment && environments > 1,
+      );
       const title = screen.getByText(thread(state).title, { exact: true }).first().element();
       expect(title.getBoundingClientRect().width, state).toBeGreaterThan(0);
       // Hover swaps the status label for the row's controls.
@@ -1780,6 +1797,7 @@ describe("sidebar thread hover card", () => {
     vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(activeProject.id, 0)]);
     vi.mocked(useEnvironmentIdentities).mockReturnValue([
       { environmentId: activeProject.environmentId, label: machineName },
+      { environmentId: EnvironmentId.make("remote"), label: "Studio Mac" },
     ]);
     stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
     await using screen = await render(
@@ -1801,7 +1819,7 @@ describe("sidebar thread hover card", () => {
 });
 
 describe("sidebar thread group toggle", () => {
-  it("opens and closes a group instantly without animating the list", async () => {
+  it("folds a group's rows away and out again without leaving copies behind", async () => {
     await using _viewport = await useDesktopViewport();
     const proj = project("Project One");
     const members = ["First grouped thread", "Second grouped thread"].map((title, index) =>
@@ -1848,17 +1866,23 @@ describe("sidebar thread group toggle", () => {
     const list = heading.element().closest("ul")!;
     for (const animation of list.getAnimations({ subtree: true })) animation.finish();
 
-    using animateSpy = vi.spyOn(Element.prototype, "animate");
+    const copies = () => list.querySelectorAll(':scope > [aria-hidden="true"]').length;
+    const finish = () => {
+      for (const animation of list.getAnimations({ subtree: true })) animation.finish();
+    };
 
     await userEvent.click(heading);
     expect(heading.element().getAttribute("aria-expanded")).toBe("false");
-    expect(animateSpy).not.toHaveBeenCalled();
-    expect(list.querySelectorAll(':scope > [aria-hidden="true"]')).toHaveLength(0);
-
+    expect(copies()).toBe(1);
+    // Opening again midway takes the sheet over instead of adding one.
     await userEvent.click(heading);
     expect(heading.element().getAttribute("aria-expanded")).toBe("true");
-    expect(animateSpy).not.toHaveBeenCalled();
-    expect(list.querySelectorAll(':scope > [aria-hidden="true"]')).toHaveLength(0);
+    expect(copies()).toBe(1);
+
+    finish();
+    await userEvent.click(heading);
+    finish();
+    await expect.poll(copies).toBe(0);
   });
 });
 

@@ -11,6 +11,7 @@ import {
   useComposerDraftStore,
 } from "~/composerDraftStore";
 import { capturePreviewAnnotationScreenshot } from "~/lib/previewAnnotation";
+import { readableImage } from "~/lib/readableImage";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
 
 import { AssistantCitationCommentEditor } from "../chat/AssistantCitationCommentEditor";
@@ -61,6 +62,54 @@ export type SendAnnotation = (
   image: ComposerImageAttachment | null,
 ) => void;
 
+type Screenshot = PreviewAnnotationPayload["screenshot"];
+
+/** Draws the region with some of what surrounds it, and outlines it. */
+function crop(
+  source: CanvasImageSource,
+  bounds: { width: number; height: number },
+  rect: PreviewAnnotationRect,
+): Screenshot {
+  const pad = 64;
+  const sx = Math.max(0, rect.x - pad),
+    sy = Math.max(0, rect.y - pad);
+  const w = Math.min(bounds.width - sx, rect.x + rect.width + pad - sx),
+    h = Math.min(bounds.height - sy, rect.y + rect.height + pad - sy);
+  const scale = Math.min(2, 1440 / Math.max(w, h));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.ceil(w * scale);
+  canvas.height = Math.ceil(h * scale);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  try {
+    ctx.scale(scale, scale);
+    ctx.drawImage(source, -sx, -sy, bounds.width, bounds.height);
+    ctx.strokeStyle = "#fff";
+    ctx.beginPath();
+    ctx.roundRect(
+      rect.x - sx + 1 / scale,
+      rect.y - sy + 1 / scale,
+      rect.width - 2 / scale,
+      rect.height - 2 / scale,
+      5,
+    );
+    ctx.lineWidth = 4 / scale;
+    ctx.stroke();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2 / scale;
+    ctx.stroke();
+    return {
+      dataUrl: canvas.toDataURL(),
+      width: canvas.width,
+      height: canvas.height,
+      cropRect: { x: sx, y: sy, width: w, height: h },
+    };
+  } catch {
+    /* Cross-origin assets may prohibit pixel access. Keep the coordinates. */
+    return null;
+  }
+}
+
 function capture(root: HTMLElement, box: PreviewAnnotationRect) {
   const panel = root.getBoundingClientRect();
   const x = panel.left + box.x,
@@ -110,45 +159,13 @@ function capture(root: HTMLElement, box: PreviewAnnotationRect) {
   ]
     .filter(Boolean)
     .join(", ");
-  let screenshot: PreviewAnnotationPayload["screenshot"] = null;
+  let screenshot: Promise<Screenshot> = Promise.resolve(null);
   if (source && !frame) {
-    const pad = 64;
-    const sx = Math.max(0, left - pad),
-      sy = Math.max(0, top - pad);
-    const w = Math.min(bounds.width - sx, left + rect.width + pad - sx),
-      h = Math.min(bounds.height - sy, top + rect.height + pad - sy);
-    const scale = Math.min(2, 1440 / Math.max(w, h));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.ceil(w * scale);
-    canvas.height = Math.ceil(h * scale);
-    const ctx = canvas.getContext("2d");
-    if (ctx)
-      try {
-        ctx.scale(scale, scale);
-        ctx.drawImage(source, -sx, -sy, bounds.width, bounds.height);
-        ctx.strokeStyle = "#fff";
-        ctx.beginPath();
-        ctx.roundRect(
-          left - sx + 1 / scale,
-          top - sy + 1 / scale,
-          rect.width - 2 / scale,
-          rect.height - 2 / scale,
-          5,
-        );
-        ctx.lineWidth = 4 / scale;
-        ctx.stroke();
-        ctx.strokeStyle = ink;
-        ctx.lineWidth = 2 / scale;
-        ctx.stroke();
-        screenshot = {
-          dataUrl: canvas.toDataURL(),
-          width: canvas.width,
-          height: canvas.height,
-          cropRect: { x: sx, y: sy, width: w, height: h },
-        };
-      } catch {
-        /* Cross-origin assets may prohibit pixel access. Keep the coordinates. */
-      }
+    screenshot =
+      source instanceof HTMLImageElement
+        ? readableImage(source).then((image) => image && crop(image, bounds, rect))
+        : // Drawn now, since a video plays on.
+          Promise.resolve(crop(source, bounds, rect));
   }
   return { rect, location, screenshot, id: nextFileCommentId() };
 }
@@ -253,6 +270,7 @@ export function RegionComment({
     if (!pick || busy) return;
     setBusy(true);
     const id = pick.id;
+    const screenshot = await pick.screenshot;
     const annotation: PreviewAnnotationPayload = {
       id,
       pageUrl: path,
@@ -263,7 +281,7 @@ export function RegionComment({
       strokes: [],
       styleChanges: [],
       createdAt: new Date().toISOString(),
-      screenshot: pick.screenshot,
+      screenshot,
     };
     const store = useComposerDraftStore.getState();
     let image: ComposerImageAttachment | null = null;
@@ -279,7 +297,7 @@ export function RegionComment({
           name: file.name,
           mimeType: file.type,
           sizeBytes: file.size,
-          previewUrl: pick.screenshot!.dataUrl,
+          previewUrl: screenshot!.dataUrl,
         };
         if (!store.addImage(target, image)) return rejected();
       } else if (result.status === "failed") return rejected();

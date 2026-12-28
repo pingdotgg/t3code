@@ -28,6 +28,7 @@ export const canMoveThreadWorkspaceAtom = Atom.family((environmentId: Environmen
 export interface ThreadWorkspaceDialogRequest {
   readonly id: number;
   readonly thread: ScopedThreadRef;
+  readonly additionalThreads?: readonly ScopedThreadRef[];
   readonly mode: "project" | "scratch";
   /** Listed first, set when the thread was dropped on a project folder. */
   readonly projectId?: ProjectId;
@@ -53,6 +54,17 @@ registerThreadOverlay((shown) => {
 });
 
 let nextRequestId = 0;
+
+export function openThreadProjectPicker(threads: readonly ScopedThreadRef[]) {
+  const [thread, ...additionalThreads] = threads;
+  if (!thread) return;
+  appAtomRegistry.set(threadWorkspaceDialogAtom, {
+    id: ++nextRequestId,
+    thread,
+    additionalThreads,
+    mode: "project",
+  });
+}
 
 export function openThreadWorkspaceDialog(
   thread: ScopedThreadRef,

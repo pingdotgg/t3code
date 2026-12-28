@@ -208,7 +208,7 @@ export function isThreadTriageAction(action: string): boolean {
 }
 
 /** Lists the groups to join. With none to join, the entry opens the dialog for a new group. */
-export function buildGroupMenuItems(
+function buildGroupMenuItems(
   state: {
     readonly grouped: boolean;
     readonly groups: ReadonlyArray<ThreadGroup>;
@@ -366,6 +366,54 @@ function lockForReadOnly(
   });
 }
 
+export function buildSidebarOrganizeMenu(
+  state: Pick<
+    SidebarThreadMenuState,
+    "grouped" | "canMoveWorkspace" | "canTurnIntoProject" | "isRunning" | "canOperate"
+  >,
+  resolve: MessageResolver,
+) {
+  const organize: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
+    ...(state.grouped !== undefined
+      ? [
+          {
+            id: "group" as const,
+            label: state.grouped ? resolve(msg("Move to group…")) : resolve(msg("Add to group…")),
+          },
+          ...(state.grouped
+            ? [{ id: "ungroup" as const, label: resolve(msg("Remove from group")) }]
+            : []),
+        ]
+      : []),
+    ...(state.canMoveWorkspace
+      ? [
+          {
+            id: "move-workspace" as const,
+            label: resolve(msg("Move to project…")),
+            disabled: state.isRunning,
+          },
+        ]
+      : []),
+    ...(state.canTurnIntoProject
+      ? [
+          {
+            id: "turn-into-project" as const,
+            label: resolve(msg("Turn into project")),
+            disabled: state.isRunning,
+          },
+        ]
+      : []),
+  ];
+  const items = submenuOrSingle(
+    {
+      id: "organize",
+      label: resolve(msg({ context: "submenu, organize the thread" })`Organize`),
+    },
+    organize,
+  );
+  return state.canOperate ? items : lockForReadOnly(items, false);
+}
+
 /**
  * The sidebar row menu: text only, in four groups (status, edit and organize, transfer and copy,
  * remove). Header-only actions such as New thread on branch and Auto-settle stay in the thread
@@ -418,37 +466,6 @@ export function buildSidebarThreadMenuItems(
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")) }]
       : []),
   ];
-  const organize: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
-    ...(state.grouped !== undefined
-      ? [
-          {
-            id: "group" as const,
-            label: state.grouped ? resolve(msg("Move to group…")) : resolve(msg("Add to group…")),
-          },
-          ...(state.grouped
-            ? [{ id: "ungroup" as const, label: resolve(msg("Remove from group")) }]
-            : []),
-        ]
-      : []),
-    ...(state.canMoveWorkspace
-      ? [
-          {
-            id: "move-workspace" as const,
-            label: resolve(msg("Move to project…")),
-            disabled: state.isRunning,
-          },
-        ]
-      : []),
-    ...(state.canTurnIntoProject
-      ? [
-          {
-            id: "turn-into-project" as const,
-            label: resolve(msg("Turn into project")),
-            disabled: state.isRunning,
-          },
-        ]
-      : []),
-  ];
   const handOff: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.canContinueElsewhere
       ? [
@@ -483,13 +500,7 @@ export function buildSidebarThreadMenuItems(
             },
           ]
         : []),
-      ...submenuOrSingle(
-        {
-          id: "organize",
-          label: resolve(msg({ context: "submenu, organize the thread" })`Organize`),
-        },
-        organize,
-      ),
+      ...buildSidebarOrganizeMenu(state, resolve),
     ],
     [
       ...(state.canPopout

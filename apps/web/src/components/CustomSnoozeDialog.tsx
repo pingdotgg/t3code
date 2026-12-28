@@ -9,16 +9,25 @@ import {
   type CustomSnoozeInput,
 } from "@t3tools/client-runtime/state/thread-settled";
 import { Button } from "./ui/button";
-import { CalendarIcon, Settings2Icon } from "lucide-react";
+import { Settings2Icon } from "lucide-react";
 import { Calendar } from "./ui/calendar";
-import { weekStartsOn } from "../timestampFormat";
+import { useClientSettings } from "../hooks/useSettings";
+import { formatDateTimeTimestamp, weekStartsOn } from "../timestampFormat";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useFormattingLocale } from "../i18n/I18nProvider";
 import { Popover, PopoverTrigger, PopoverPopup } from "./ui/popover";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
+
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
-import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from "./ui/select";
+import {
+  Select,
+  SelectButton,
+  SelectTrigger,
+  SelectValue,
+  SelectPopup,
+  SelectItem,
+} from "./ui/select";
 import {
   NumberField,
   NumberFieldGroup,
@@ -42,6 +51,126 @@ function startOfLocalDay(ms: number) {
   return day;
 }
 
+function WakeClock({ wake }: { wake: string | null }) {
+  const date = wake ? new Date(wake) : null;
+  const minutes = date?.getMinutes() ?? 0;
+  return (
+    <svg
+      aria-hidden
+      className="size-10 shrink-0"
+      viewBox="0 0 40 40"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+    >
+      <circle cx="20" cy="20" r="19" strokeOpacity=".15" />
+      {Array.from({ length: 12 }, (_, i) => (
+        <path
+          key={i}
+          d={i % 3 === 0 ? "M20 4v3" : "M20 4v1"}
+          strokeOpacity={i % 3 === 0 ? ".7" : ".35"}
+          transform={`rotate(${i * 30} 20 20)`}
+        />
+      ))}
+      {date && (
+        <>
+          <path
+            d="M20 20V12"
+            strokeWidth="2.5"
+            transform={`rotate(${date.getHours() * 30 + minutes / 2} 20 20)`}
+          />
+          <path d="M20 20V8" strokeWidth="1.5" transform={`rotate(${minutes * 6} 20 20)`} />
+        </>
+      )}
+      <circle cx="20" cy="20" r="1.5" fill="currentColor" />
+    </svg>
+  );
+}
+
+const shortcuts = [
+  [15, "minutes"],
+  [30, "minutes"],
+  [1, "hours"],
+  [2, "hours"],
+  [4, "hours"],
+  [8, "hours"],
+  [1, "days"],
+] as const;
+
+function SnoozeStrip({
+  input,
+  today,
+  onDate,
+  onDuration,
+}: {
+  input: CustomSnoozeInput;
+  today: Date;
+  onDate: (day: Date) => void;
+  onDuration: (
+    amount: string,
+    unit: Extract<CustomSnoozeInput, { mode: "duration" }>["unit"],
+  ) => void;
+}) {
+  const name = useId();
+  const locale = useFormattingLocale();
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: "short" });
+  const fullDate = new Intl.DateTimeFormat(locale, { dateStyle: "full", calendar: "gregory" });
+  const number = new Intl.NumberFormat(locale);
+  const choices =
+    input.mode === "date"
+      ? Array.from({ length: 7 }, (_, index) => {
+          const day = new Date(today);
+          day.setDate(day.getDate() + index);
+          return {
+            label: fullDate.format(day),
+            selected: localSnoozeDate(day) === input.date,
+            select: () => onDate(day),
+            content: (
+              <>
+                <span className="max-w-full truncate text-xs font-normal opacity-70">
+                  {weekday.format(day)}
+                </span>
+                {number.format(day.getDate())}
+              </>
+            ),
+          };
+        })
+      : shortcuts.map(([amount, unit]) => {
+          const format = (unitDisplay: "narrow" | "long") =>
+            amount.toLocaleString(locale, {
+              style: "unit",
+              unit: unit.slice(0, -1),
+              unitDisplay,
+            });
+          return {
+            label: format("long"),
+            selected: input.unit === unit && Number(input.amount) === amount,
+            select: () => onDuration(String(amount), unit),
+            content: <span className="max-w-full truncate">{format("narrow")}</span>,
+          };
+        });
+  return (
+    <div className="grid grid-cols-7 gap-1">
+      {choices.map(({ label, selected, select, content }) => (
+        <label
+          key={label}
+          className="relative flex h-13.5 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg text-sm font-medium tabular-nums transition-colors hover:bg-foreground/5 has-focus-visible:outline-2 has-focus-visible:outline-ring has-checked:bg-foreground has-checked:text-background motion-reduce:transition-none"
+        >
+          <input
+            type="radio"
+            name={name}
+            className="sr-only"
+            aria-label={label}
+            checked={selected}
+            onChange={select}
+          />
+          {content}
+        </label>
+      ))}
+    </div>
+  );
+}
+
 export function CustomSnoozeDialog() {
   const gt = useGT();
   const locale = useFormattingLocale();
@@ -50,7 +179,9 @@ export function CustomSnoozeDialog() {
   const [initial] = useState(() => new Date(Date.now() + 3_600_000));
   const nowMinute = useNowMinute();
   // Follows the clock so a dialog left open past midnight stops offering yesterday.
-  const today = startOfLocalDay(Date.parse(`${nowMinute}Z`));
+  const nowMs = Date.parse(`${nowMinute}Z`);
+  const today = startOfLocalDay(nowMs);
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [mode, setMode] = useState<CustomSnoozeInput["mode"]>("date");
   const [date, setDate] = useState(initial);
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -63,6 +194,8 @@ export function CustomSnoozeDialog() {
   const unparsedAmounts = useRef(new Set<string>());
   const input: CustomSnoozeInput =
     mode === "date" ? { mode, date: localSnoozeDate(date), time } : { mode, amount, unit };
+  const wake = resolveCustomSnooze(input, new Date(nowMs));
+  const wakeLabel = wake ? formatDateTimeTimestamp(wake, timestampFormat) : null;
   return (
     <Dialog
       open
@@ -70,12 +203,14 @@ export function CustomSnoozeDialog() {
         if (!open) finishCustomSnooze(null);
       }}
     >
-      <DialogPopup className="sm:max-w-md">
+      <DialogPopup size="md">
         <form
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
-            const unparsed = unparsedAmounts.current.has(amountInputRef.current?.value ?? "");
+            const unparsed =
+              mode === "duration" &&
+              unparsedAmounts.current.has(amountInputRef.current?.value ?? "");
             // Base UI redisplays the stored amount after blur, so drop it or a second submit reuses it.
             if (unparsed) setAmount("");
             const snoozedUntil = unparsed ? null : resolveCustomSnooze(input, new Date());
@@ -91,15 +226,27 @@ export function CustomSnoozeDialog() {
           }}
         >
           <DialogHeader>
-            <DialogTitle>
-              <T>Custom snooze</T>
-            </DialogTitle>
-            <DialogDescription>
-              <T>Choose when snoozed threads return to your inbox.</T>
-            </DialogDescription>
+            <div className="flex items-center gap-3">
+              <WakeClock wake={wake} />
+              <div className="min-w-0 space-y-0.5">
+                <DialogTitle>
+                  <T>Custom snooze</T>
+                </DialogTitle>
+                <DialogDescription>
+                  {wakeLabel ? (
+                    <time dateTime={wake ?? undefined} aria-live="polite">
+                      <span className="hidden sm:inline">{gt`Back in your inbox · ${{ time: wakeLabel }}`}</span>
+                      <span className="sm:hidden">{wakeLabel}</span>
+                    </time>
+                  ) : (
+                    <T>Choose when snoozed threads return to your inbox.</T>
+                  )}
+                </DialogDescription>
+              </div>
+            </div>
           </DialogHeader>
           <DialogPanel>
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-3">
               <ToggleGroup
                 aria-label={gt`Schedule type`}
                 className="w-full *:flex-1"
@@ -117,30 +264,35 @@ export function CustomSnoozeDialog() {
                   <T>Duration</T>
                 </Toggle>
               </ToggleGroup>
-              <div className="flex flex-col gap-4">
+              <SnoozeStrip
+                input={input}
+                today={today}
+                onDate={(day) => {
+                  setDate(day);
+                  setError(null);
+                }}
+                onDuration={(next, nextUnit) => {
+                  setUnit(nextUnit);
+                  unparsedAmounts.current.clear();
+                  setAmount(next);
+                  setError(null);
+                }}
+              />
+              <div>
                 {mode === "date" ? (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-2 gap-3">
                     <div className="flex min-w-0 flex-col gap-2">
-                      <Label htmlFor={`${id}-date`}>
+                      <Label className="sr-only" htmlFor={`${id}-date`}>
                         <T context="calendar date">Date</T>
                       </Label>
                       <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
-                        <PopoverTrigger
-                          render={
-                            <Button
-                              id={`${id}-date`}
-                              variant="outline"
-                              className="w-full justify-between"
-                            />
-                          }
-                        >
+                        <PopoverTrigger render={<SelectButton id={`${id}-date`} />}>
                           {date.toLocaleDateString(locale, {
                             calendar: "gregory",
                             month: "short",
                             day: "numeric",
                             year: "numeric",
                           })}
-                          <CalendarIcon className="size-4 text-muted-foreground" />
                         </PopoverTrigger>
                         <PopoverPopup align="start" aria-label={gt`Choose snooze date`}>
                           <Calendar
@@ -159,13 +311,15 @@ export function CustomSnoozeDialog() {
                         </PopoverPopup>
                       </Popover>
                     </div>
-                    <Label className="flex min-w-0 flex-col items-stretch" htmlFor={`${id}-time`}>
-                      <T context="time of day">Time</T>
+                    <div className="flex min-w-0 flex-col gap-2">
+                      <Label className="sr-only" htmlFor={`${id}-time`}>
+                        <T context="time of day">Time</T>
+                      </Label>
                       <Input
                         nativeInput
                         id={`${id}-time`}
-                        className="h-9 sm:h-8"
                         type="time"
+
                         required
                         value={time}
                         onChange={(event) => {
@@ -173,10 +327,10 @@ export function CustomSnoozeDialog() {
                           setError(null);
                         }}
                       />
-                    </Label>
+                    </div>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-2 gap-3">
                     <NumberField
                       key={locale ?? "system"}
                       id={`${id}-amount`}
@@ -190,13 +344,14 @@ export function CustomSnoozeDialog() {
                         setError(null);
                       }}
                     >
-                      <Label htmlFor={`${id}-amount`}>
+                      <Label className="sr-only" htmlFor={`${id}-amount`}>
                         <T>Snooze for</T>
                       </Label>
                       <NumberFieldGroup>
                         <NumberFieldDecrement aria-label={gt`Decrease duration`} />
                         <NumberFieldInput
                           ref={amountInputRef}
+
                           required
                           onChange={(event) =>
                             unparsedAmounts.current.add(event.currentTarget.value)
@@ -205,8 +360,10 @@ export function CustomSnoozeDialog() {
                         <NumberFieldIncrement aria-label={gt`Increase duration`} />
                       </NumberFieldGroup>
                     </NumberField>
-                    <Label className="flex min-w-0 flex-col items-stretch" htmlFor={`${id}-unit`}>
-                      <T context="unit of time">Unit</T>
+                    <div className="flex min-w-0 flex-col gap-2">
+                      <Label className="sr-only" htmlFor={`${id}-unit`}>
+                        <T context="unit of time">Unit</T>
+                      </Label>
                       <Select
                         value={unit}
                         items={{ minutes: gt`Minutes`, hours: gt`Hours`, days: gt`Days` }}
@@ -231,7 +388,7 @@ export function CustomSnoozeDialog() {
                           </SelectItem>
                         </SelectPopup>
                       </Select>
-                    </Label>
+                    </div>
                   </div>
                 )}
               </div>
@@ -247,7 +404,7 @@ export function CustomSnoozeDialog() {
               type="button"
               size="multiline"
               variant="ghost-muted"
-              className="sm:mr-auto"
+              className="sm:-ms-2.5 sm:me-auto"
               onClick={() => {
                 finishCustomSnooze(null);
                 void navigate({
@@ -259,7 +416,7 @@ export function CustomSnoozeDialog() {
               <Settings2Icon />
               <T>Edit snooze options</T>
             </Button>
-            <Button type="button" variant="outline" onClick={() => finishCustomSnooze(null)}>
+            <Button type="button" variant="ghost" onClick={() => finishCustomSnooze(null)}>
               <T>Cancel</T>
             </Button>
             <Button type="submit">

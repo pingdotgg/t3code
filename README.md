@@ -141,11 +141,11 @@ Usage is a full page. It opens on what each day cost, or how many tokens it used
   <img src="./.github/readme/better-t3/limits-light.webp" width="100%" alt="The Limits page in its detailed view: the weekly limit left over time for Codex and Claude, with a dashed line to the time each one runs out" />
 </picture>
 
-### Horizon, a quiet look
+### The Better T3 theme, a quiet look
 
-Horizon is the default theme. It is black, white and gray, so the color that is left means something. Use it light or dark, plain or with a planet behind the chat. Every other T3 Code theme is still there.
+Better T3 is the default theme. It is black, white and gray, so the color that is left means something. Use it light or dark, plain or with a planet behind the chat. Every other T3 Code theme is still there.
 
-<img src="./.github/readme/better-t3/horizon.webp" width="100%" alt="A new chat on the Planet version of Horizon, split down the middle: light on the left, dark on the right" />
+<img src="./.github/readme/better-t3/horizon.webp" width="100%" alt="A new chat on the Planet version of the Better T3 theme, split down the middle: light on the left, dark on the right" />
 
 ### Settings with room to breathe
 
@@ -153,7 +153,7 @@ Settings is a full page, and every setting says what it does. Text is set in DM 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./.github/readme/better-t3/settings-dark.webp" />
-  <img src="./.github/readme/better-t3/settings-light.webp" width="100%" alt="The Appearance page in Settings, with pictures of the system, light and dark modes and a grid of themes, Horizon selected" />
+  <img src="./.github/readme/better-t3/settings-light.webp" width="100%" alt="The Appearance page in Settings, with pictures of the system, light and dark modes and a grid of themes, Better T3 selected" />
 </picture>
 
 ### Arrange it your way

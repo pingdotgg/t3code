@@ -3,17 +3,19 @@ import { ProjectMonogramText } from "@t3tools/contracts/project";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import * as Schema from "effect/Schema";
 import { msg, type Msg } from "gt-react";
-import { lucideIconNames } from "./lib/lucideIconByName";
-export { PROJECT_ICON_COLORS, projectIconColorClassName } from "./projectIconColors";
+import { lucideIconByName, lucideIconNames } from "./lib/lucideIconByName";
 
 const isProjectMonogramText = Schema.is(ProjectMonogramText);
 
-export const PROJECT_ICON_CATEGORIES: ReadonlyArray<{
+const categories: ReadonlyArray<{
   readonly label: string | Msg;
   readonly icons: ReadonlyArray<string>;
+  readonly families: RegExp;
 }> = [
   {
     label: msg({ context: "icon picker section" })`Work`,
+    families:
+      /^(briefcase|kanban|calendar|chart|clipboard|list|mail|message|inbox|user|contact|presentation|notebook|megaphone|table|wallet|building|banknote|badge|handshake)(?:-|$)/,
     icons: [
       "briefcase",
       "kanban",
@@ -36,9 +38,11 @@ export const PROJECT_ICON_CATEGORIES: ReadonlyArray<{
   },
   {
     label: msg({ context: "icon picker section" })`Code`,
+    families:
+      /^(code|terminal|braces|brackets|binary|bug|git|cloud-download|cloud-upload|database|hard-drive|server|cpu|bot|circuit|network|pc-case|laptop|monitor|smartphone|mouse|usb|workflow|webhook|wifi|router|component|blocks|panels|square-code|square-terminal|plug|cable|memory|square-function|keyboard)(?:-|$)/,
     icons: [
       "folder-code",
-      "code-2",
+      "code-xml",
       "terminal",
       "braces",
       "bug",
@@ -59,6 +63,8 @@ export const PROJECT_ICON_CATEGORIES: ReadonlyArray<{
   },
   {
     label: msg({ context: "icon picker section" })`Files`,
+    families:
+      /^(folder|file|archive|book|bookmark|notebook|paperclip|package|image|library|sheet|newspaper)(?:-|$)/,
     icons: [
       "folder",
       "folder-open",
@@ -78,6 +84,8 @@ export const PROJECT_ICON_CATEGORIES: ReadonlyArray<{
   },
   {
     label: msg({ context: "icon picker section" })`Status`,
+    families:
+      /^(circle-check|check|circle-x|x|circle-alert|triangle-alert|info|badge|bell|timer|hourglass|alarm|clock|shield|lock|key|heart|flag|star|pin|zap|eye|loader|battery|signal|progress|thumbs)(?:-|$)/,
     icons: [
       "circle-check",
       "circle-alert",
@@ -98,6 +106,8 @@ export const PROJECT_ICON_CATEGORIES: ReadonlyArray<{
   },
   {
     label: msg({ context: "icon picker section" })`Objects`,
+    families:
+      /^(wrench|hammer|cog|flask|beaker|test-tube|key|palette|pen|paint|brush|pencil|eraser|camera|video|music|guitar|gamepad|dices|gift|shopping|brain|lightbulb|wine|coffee|cup|glass|utensils|pizza|cake|apple|bike|car|plane|rocket|box|scissors|tool|drill|sword|gem|crown|lamp)(?:-|$)/,
     icons: [
       "rocket",
       "wrench",
@@ -118,12 +128,14 @@ export const PROJECT_ICON_CATEGORIES: ReadonlyArray<{
   },
   {
     label: msg({ context: "icon picker section" })`Places`,
+    families:
+      /^(globe|earth|house|map|compass|plane|leaf|sun|moon|tree|flower|mountain|waves|wind|snowflake|cloud|rainbow|sprout|palmtree|landmark|school|church|hospital|castle|factory|building|store|university|tent|hotel|home|navigation|route|train|ship|tower|bridge|warehouse|footprints|signpost)(?:-|$)/,
     icons: [
-      "globe-2",
+      "earth",
       "cloud",
       "smartphone",
       "monitor",
-      "layers-3",
+      "layers",
       "house",
       "map",
       "compass",
@@ -135,9 +147,17 @@ export const PROJECT_ICON_CATEGORIES: ReadonlyArray<{
   },
 ];
 
-const CATEGORY_ICONS = PROJECT_ICON_CATEGORIES.flatMap((category) => category.icons);
+export const PROJECT_ICON_CATEGORIES = categories.map(({ label, icons, families }) => ({
+  label,
+  icons: [...new Set([...icons, ...lucideIconNames.filter((name) => families.test(name))])],
+}));
 
-export const PROJECT_EMOJI_CATEGORIES: ReadonlyArray<{
+const CATEGORY_ICONS = categories.flatMap((category) => category.icons);
+const ALL_ICONS = [...new Set([...CATEGORY_ICONS, ...lucideIconNames])].filter((name) =>
+  lucideIconByName(name),
+);
+
+const PROJECT_EMOJI_CATEGORIES: ReadonlyArray<{
   readonly label: string | Msg;
   readonly emojis: ReadonlyArray<{ readonly emoji: string; readonly label: string | Msg }>;
 }> = [
@@ -191,7 +211,7 @@ export const PROJECT_EMOJI_CATEGORIES: ReadonlyArray<{
 export const PROJECT_EMOJIS = PROJECT_EMOJI_CATEGORIES.flatMap((category) => category.emojis);
 
 export function filterProjectIconNames(query: string): ReadonlyArray<string> {
-  return searchIconNames(lucideIconNames, query) ?? CATEGORY_ICONS;
+  return searchIconNames(lucideIconNames, query, lucideIconNames.length) ?? ALL_ICONS;
 }
 
 // The server also rejects monograms longer than two graphemes (ProjectCommands.ts).

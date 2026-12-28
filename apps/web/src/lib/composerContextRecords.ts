@@ -326,11 +326,28 @@ export function pullRequestContextKindLabel(
 }
 
 /** Without `resolve` the fallback stays English, for records sent to the agent. */
+/**
+ * A comment on part of a file ends with a line that tells the agent where that part is.
+ * This keeps the line apart from what the user wrote, so only the agent has to read it.
+ */
+export function splitRegionComment(annotation: Pick<PreviewAnnotationPayload, "id" | "comment">): {
+  readonly text: string;
+  readonly location: string | undefined;
+} {
+  const location = annotation.id.startsWith("file-comment-")
+    ? annotation.comment.match(/(?:^|\n)(\[[^\n]*top-left \([^\n]+\])$/)?.[1]
+    : undefined;
+  return {
+    text: location ? annotation.comment.slice(0, -location.length).trimEnd() : annotation.comment,
+    location,
+  };
+}
+
 export function previewAnnotationContextLabel(
-  annotation: PreviewAnnotationPayload,
+  annotation: Pick<PreviewAnnotationPayload, "id" | "comment" | "pageTitle">,
   resolve?: MessageResolver,
 ): string {
-  const comment = annotation.comment.trim().replace(/\s+/g, " ");
+  const comment = splitRegionComment(annotation).text.trim().replace(/\s+/g, " ");
   if (comment) {
     if (comment.length <= PREVIEW_LABEL_MAX_CHARS) return comment;
     const characters = Array.from(comment);

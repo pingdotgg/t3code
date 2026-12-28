@@ -163,6 +163,22 @@ describe("composerContextRecords", () => {
     expect(image).toMatchObject({ attachmentId: "uploaded-image" });
   });
 
+  it("sends where a file comment points without showing it in the label", () => {
+    const location = "[top-left (274, 171), size 129×130 in 507×634 rendered content]";
+    const comment = { ...annotation, id: "file-comment-1", pageTitle: "poster.png" };
+
+    const written = previewAnnotationContextRecord({
+      ...comment,
+      comment: `Bigger moon [like last year]\n${location}`,
+    });
+    expect(written.label).toBe("Bigger moon like last year");
+    expect(written.comment).toContain(location);
+
+    const empty = previewAnnotationContextRecord({ ...comment, comment: `\n${location}` });
+    expect(empty.label).toBe("poster.png");
+    expect(empty.comment).toBe(location);
+  });
+
   it("restores multiple edits on one target without parsing display strings", () => {
     const styleChanges = [
       ...annotation.styleChanges,

@@ -9,6 +9,7 @@ export type TracePattern =
   | "command"
   | "group"
   | "stop"
+  | "resume"
   | "done"
   | "fail"
   | "ask"
@@ -17,6 +18,7 @@ export type TracePattern =
   | "merge"
   | "fresh"
   | "move"
+  | "compact"
   | "link";
 
 export function tracePattern(icon: WorkEntryIconName): TracePattern {
@@ -42,6 +44,8 @@ export function tracePattern(icon: WorkEntryIconName): TracePattern {
       return "fail";
     case "circle-alert":
       return "stop";
+    case "play":
+      return "resume";
     default:
       return "work";
   }

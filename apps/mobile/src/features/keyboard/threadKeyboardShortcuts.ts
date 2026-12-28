@@ -2,6 +2,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   createThreadJumpHints,
   threadJumpHintLabels,
+  threadJumpRowKey,
 } from "@t3tools/client-runtime/thread-jump-hints";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
 import { useSyncExternalStore } from "react";
@@ -36,7 +37,7 @@ export function threadJumpTarget(
   const index = threadJumpIndex(command);
   if (index < 0) return null;
   const jumpItems = threadJumpItems(items);
-  const key = threadJumpHints.order(jumpItems.map((item) => item.key))[index];
+  const key = threadJumpRowKey(threadJumpHints.order(jumpItems.map((item) => item.key)), index);
   return jumpItems.find((item) => item.key === key) ?? null;
 }
 

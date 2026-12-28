@@ -7,7 +7,11 @@ import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
-import { projectIconTintClassName } from "../../projectIconColors";
+import {
+  projectIconTintClassName,
+  projectIconTintStyle,
+  type IconTint,
+} from "../../projectIconColors";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
@@ -32,7 +36,6 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
-import type { ProjectIconColor } from "@t3tools/contracts/project";
 
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
@@ -140,6 +143,7 @@ import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { MAX_STACK_EDGES, SIDEBAR_MOTION, STACK_EDGE_REM } from "../Sidebar.fold";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
@@ -633,6 +637,7 @@ export function SortableThreadRow(
         ? SIDEBAR_SORTABLE_DRAG_DISABLED
         : SIDEBAR_SORTABLE_DRAG_ENABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,
+    transition: SIDEBAR_MOTION,
   });
   // dnd-kit memoizes each field but not the bag, so the memoized row would
   // rerender on every shell update without this.
@@ -660,7 +665,7 @@ export function SortableThreadRow(
   return <SidebarThreadRow key={rowProps.variant} {...rowProps} thread={thread} sortable={bag} />;
 }
 export type SidebarSweepAction = "settle" | "unsettle" | "unsnooze";
-const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
+export const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
   pin: (
     <>
       <PinIcon aria-hidden className="size-3" />
@@ -707,32 +712,65 @@ const TOP_STATUS_ICONS = {
 } as const;
 
 /**
- * The rail and branch joining a row to its group's heading. One opacity group: the rail and the
- * branch share pixels where they meet, and two translucent lines add up there. It ends at the row
- * surface.
+ * The rail and branch joining a row to its group's heading. Both are one stroke in a solid color:
+ * drawn as two lines, they blend where they run together and show as brighter, uneven patches.
+ * The stroke is longer than any row and cut to this one, so the rows' lengths meet exactly.
  */
 function GroupConnector(props: {
-  active: boolean | undefined;
+  /** The open thread's path from the heading: it ends at this row, or passes it on the way down. */
+  open: "ends" | "passes" | undefined;
   last: boolean | undefined;
+  /** Puts the branch level with the middle of the row's first line. */
   branchClassName: string;
 }) {
   return (
     <span
       aria-hidden
-      className={cn(
-        "pointer-events-none absolute start-3 -top-px bottom-0 w-2",
-        "text-sidebar-foreground",
-        props.active ? "opacity-40" : "opacity-20",
-      )}
+      data-group-connector=""
+      className="sidebar-group-connector pointer-events-none absolute start-[round(0.75rem,1px)] -top-px bottom-0 w-2 overflow-hidden rtl:-scale-x-100"
     >
-      {props.last ? null : <span className="absolute inset-y-0 start-0 border-s border-current" />}
-      <span
-        className={cn(
-          "absolute start-0 top-0 w-full rounded-es border-s border-b border-current",
-          props.branchClassName,
-        )}
-      />
+      <svg
+        className={cn("absolute left-0 h-px w-2 overflow-visible", props.branchClassName)}
+        fill="none"
+        stroke="currentColor"
+      >
+        <path d={props.last ? "M.5 -999V-6.5Q.5 .5 7.5 .5" : "M.5 -999V999M.5 -6.5Q.5 .5 7.5 .5"} />
+        {props.open ? (
+          <path
+            className="sidebar-group-connector-open"
+            d={props.open === "ends" ? "M.5 -999V-6.5Q.5 .5 7.5 .5" : "M.5 -999V999"}
+          />
+        ) : null}
+      </svg>
     </span>
+  );
+}
+
+/** The edges of the cards behind a row, one for each hidden thread up to a limit. */
+function StackEdges(props: { count: number; floating?: boolean }) {
+  const count = Math.min(props.count, MAX_STACK_EDGES);
+  return (
+    <div
+      aria-hidden
+      data-stack-edges=""
+      data-testid="sidebar-stack-edges"
+      className={cn("pointer-events-none relative", props.floating && "h-0 translate-y-px")}
+      style={props.floating ? undefined : { height: `${count * STACK_EDGE_REM.drop}rem` }}
+    >
+      {Array.from({ length: count }, (_, index) => (
+        <span
+          key={index}
+          className="sidebar-stack-edge absolute h-1 rounded-b-sm border border-t-0"
+          style={
+            {
+              "--stack-depth": index,
+              top: `${index * STACK_EDGE_REM.drop}rem`,
+              insetInline: `${(index + 1) * STACK_EDGE_REM.inset}rem`,
+            } as CSSProperties
+          }
+        />
+      ))}
+    </div>
   );
 }
 
@@ -889,19 +927,24 @@ type SidebarThreadRowProps = {
   variant: "card" | "slim" | "folder" | "folder-multiline" | "outline";
   /** Outline rows: the last row ends the group's connector line. */
   lastInGroup?: boolean | undefined;
+  dragStackSize?: number | undefined;
+  /** The row id of the group heading this row lists under. */
+  threadGroup?: string | undefined;
+  /** How many threads a collapsed group hides behind this row. Set only while it is collapsed. */
+  hiddenBehind?: number | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
   followsGroupDrag?: boolean | undefined;
   /** While this row is dragged: whether the drop puts it in a group. Null when it is not dragged. */
   dragInGroup?: boolean | null | undefined;
-  /** Outline rows: the open thread is in this group. */
-  activeGroup?: boolean | undefined;
+  /** Whether the bright line to the group's open thread ends at this row or passes it. */
+  groupLine?: "ends" | "passes" | undefined;
   /**
    * A card row under a thread group: it keeps the card's layout and draws the group's connector,
-   * like an outline row. `lastInGroup` and `activeGroup` style the connector.
+   * like an outline row. `lastInGroup` and `groupLine` style the connector.
    */
   inGroup?: boolean | undefined;
   /** Outline and grouped card rows: the group's color, drawn behind the row. */
-  groupTint?: ProjectIconColor | undefined;
+  groupTint?: IconTint | undefined;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
@@ -1317,10 +1360,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     }
   };
 
-  // A thread dragged on its own can land in another group, so it drops its tint.
-  const groupTint =
-    variant === "outline" && props.dragInGroup == null ? props.groupTint : undefined;
+  const groupTint = variant === "outline" ? props.groupTint : undefined;
+  const stackSize = props.sortable?.isDragging ? props.dragStackSize : undefined;
   const rowSurfaceClassName = cn(
+    stackSize && "sidebar-drag-stack",
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     variantAction === "unsettle" &&
       !props.isActive &&
@@ -1340,9 +1383,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isFileDragOver && "ring-1 ring-inset ring-primary/70",
     isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",
     props.sortable?.isDragging &&
-      "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg",
+      "sidebar-lifted-card text-sidebar-foreground opacity-100 shadow-lg",
   );
   const sortable = props.sortable;
+  const dragStack = props.dragStackSize ? (stackSize ? "lead" : "rest") : undefined;
+  // The open row of a collapsed group drags out by itself, so its stack stays off the card.
+  const stackEdges = sortable?.isDragging ? (
+    stackSize && <StackEdges count={stackSize - 1} floating />
+  ) : props.hiddenBehind ? (
+    <StackEdges count={props.hiddenBehind} />
+  ) : null;
   const sortableRootProps = sortable
     ? {
         ref: sortable.setNodeRef,
@@ -1354,7 +1404,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           // A zero-height boundary also makes dnd-kit scale the source to
           // zero. Only projected peers use scaleY as a visibility sentinel.
           visibility:
-            !sortable.isDragging && !props.followsGroupDrag && sortable.transform?.scaleY === 0
+            dragStack === "rest" ||
+            (!sortable.isDragging && !props.followsGroupDrag && sortable.transform?.scaleY === 0)
               ? ("hidden" as const)
               : undefined,
         },
@@ -1366,15 +1417,24 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     : props.sweepAction === "unsnooze"
       ? "wake"
       : props.sweepAction;
-  const dragDestination =
-    destinationVerb !== null ? (
-      <span
-        role="status"
-        className="pointer-events-none ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 text-2xs font-medium text-primary"
-      >
-        {dropVerbBadge[destinationVerb]}
+  const dragDestination = stackSize ? (
+    <span
+      role="status"
+      className="pointer-events-none ms-auto inline-flex shrink-0 items-center gap-1.5 text-xs font-medium"
+    >
+      {destinationVerb && dropVerbBadge[destinationVerb]}
+      <span className="inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-sidebar-foreground px-0.5 font-semibold text-3xs leading-none text-sidebar tabular-nums">
+        {stackSize}
       </span>
-    ) : null;
+    </span>
+  ) : destinationVerb !== null ? (
+    <span
+      role="status"
+      className="pointer-events-none ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border border-sidebar-foreground/25 bg-sidebar-row-hover px-1.5 text-2xs font-medium text-sidebar-foreground"
+    >
+      {dropVerbBadge[destinationVerb]}
+    </span>
+  ) : null;
 
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
@@ -1807,7 +1867,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const inFolderVariant = variant !== "card" && variant !== "slim";
   // Folder and outline rows sit under a heading and draw the title themselves: the title's line
   // keeps its other items, and every other line joins one line under it.
-  // An outline row ends the line under its title with its pull request and provider icon.
+  // An outline row ends its last line with its pull request and provider icon.
   const endsOutline = (token: SidebarRowToken) =>
     variant === "outline" && (token.id === "pullRequest" || token.id === "agents");
   const withoutFolderItems = (tokens: ReadonlyArray<SidebarRowToken>) =>
@@ -1825,12 +1885,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       (token) => endsOutline(token) && token.id === id,
     ),
   );
-  const joinedLine = withoutStraySpacers(
-    (["top", "middle", "bottom"] as const)
-      .filter((line) => line !== titleLine)
-      .flatMap((line) => withoutFolderItems(props.layout[line]))
-      .concat(outlineEnd),
-  );
+  const underTitle = (["top", "middle", "bottom"] as const)
+    .filter((line) => line !== titleLine)
+    .flatMap((line) => withoutFolderItems(props.layout[line]));
+  // The rows around an outline row have one line, so it takes a second only for something to read.
+  const oneLineOutline =
+    variant === "outline" &&
+    !underTitle.some((token) => token.id !== "spacer" && nodeFor(token) !== null);
+  const joinedLine = withoutStraySpacers(underTitle.concat(outlineEnd));
   // In the row layout an end sits right after a spacer, or after a title stretching on a line
   // without one. The joined line has no title, and may have lost its spacers, so it adds one back.
   const sitsRight = (token: SidebarRowToken) => {
@@ -1860,14 +1922,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       ? {
           lines: {
             top: [],
-            middle: withoutFolderItems(props.layout[titleLine]),
-            bottom: underTitleLine,
+            middle: withoutFolderItems(props.layout[titleLine]).concat(
+              oneLineOutline ? outlineEnd : [],
+            ),
+            bottom: oneLineOutline ? [] : underTitleLine,
           },
           titleLine: "middle",
           // The merged line keeps whenever any of the card's lines is kept. Outline rows keep it
           // when an end item draws, so the provider icon stays under the title.
           keepLines:
-            props.layout.keepLines.length > 0 || (variant === "outline" && endLead !== undefined)
+            !oneLineOutline &&
+            (props.layout.keepLines.length > 0 || (variant === "outline" && endLead !== undefined))
               ? ["bottom"]
               : [],
           hasContent: (token) => nodeFor(token) !== null,
@@ -1948,31 +2013,38 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     return (
       <li
         data-thread-item={threadKey}
+        data-drag-stack={dragStack}
+        data-lifted={sortable?.isDragging || props.followsGroupDrag ? "" : undefined}
+        data-thread-group={props.threadGroup}
+        data-open-thread={props.isActive ? "" : undefined}
         data-sidebar-section={props.section}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
           "list-none",
-          !outline && skipOffscreenClassName,
+          !outline && !stackSize && skipOffscreenClassName,
           sortable?.isDragging && "relative z-20",
-          props.followsGroupDrag && "z-20 bg-sidebar",
+          props.followsGroupDrag && "z-20 bg-(--sidebar-backdrop,var(--color-sidebar))",
           // A dragged row sits at the depth the drop gives it.
           (props.dragInGroup ?? outline) && "ps-5",
           outline && "relative",
+          groupTint && projectIconTintClassName(groupTint),
+          // The block behind the group's rows. A lifted row leaves it.
           groupTint &&
+            props.dragInGroup == null &&
             cn(
               "isolate before:absolute before:inset-x-0 before:-top-px before:bottom-0 before:-z-10",
               props.lastInGroup && "before:rounded-b-md",
-              projectIconTintClassName(groupTint),
             ),
         )}
+        style={{ ...sortableRootProps.style, ...projectIconTintStyle(groupTint) }}
       >
-        {outline && props.dragInGroup !== false ? (
+        {outline || props.dragInGroup != null ? (
           <GroupConnector
-            active={props.activeGroup}
+            open={props.groupLine}
             last={props.lastInGroup}
             // Meets the middle of the title line at any interface font size.
-            branchClassName="h-[calc(--spacing(4.5)+1px)]"
+            branchClassName="top-[round(1.125rem,1px)]"
           />
         ) : null}
         <ThreadHoverCardTrigger
@@ -2187,6 +2259,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </div>
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>
+        {stackEdges}
       </li>
     );
   }
@@ -2194,6 +2267,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   return (
     <li
       data-thread-item={threadKey}
+      data-drag-stack={dragStack}
+      data-lifted={sortable?.isDragging || props.followsGroupDrag ? "" : undefined}
+      data-thread-group={props.threadGroup}
+      data-open-thread={props.isActive ? "" : undefined}
       data-sidebar-section={props.section}
       {...sortableRootProps}
       {...(fileDropHandlers ?? {})}
@@ -2203,12 +2280,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         "list-none py-0.5",
         // content-visibility clips a box's contents to that box, and the group connector crosses
         // the 1px gap above the row. Groups are short, so their cards always paint.
-        !props.inGroup && "[content-visibility:auto]",
+        !props.inGroup && !stackSize && "[content-visibility:auto]",
         sortable?.isDragging && "relative z-20",
-        props.followsGroupDrag && "z-20 bg-sidebar",
+        props.followsGroupDrag && "z-20 bg-(--sidebar-backdrop,var(--color-sidebar))",
         // A dragged row sits at the depth the drop gives it.
         (props.dragInGroup ?? props.inGroup) && "ps-5",
         props.inGroup && "relative",
+        variant === "card" && props.groupTint && projectIconTintClassName(props.groupTint),
         // Grouped cards carry the group's tint as outline rows do, so a group reads as one block.
         props.inGroup &&
           props.groupTint &&
@@ -2216,18 +2294,22 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           cn(
             "isolate before:absolute before:inset-x-0 before:-top-px before:bottom-0 before:-z-10",
             props.lastInGroup && "before:rounded-b-md",
-            projectIconTintClassName(props.groupTint),
           ),
       )}
-      style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
+      style={{
+        ...sortableRootProps.style,
+        ...projectIconTintStyle(props.groupTint),
+        containIntrinsicSize: `auto ${cardHeight}`,
+      }}
     >
-      {props.inGroup && props.dragInGroup !== false ? (
+      {/* A lifted row can join a group, so it always has a branch for the drag's lines to copy. */}
+      {props.inGroup || props.dragInGroup != null ? (
         <GroupConnector
-          active={props.activeGroup}
+          open={props.groupLine}
           last={props.lastInGroup}
           // Meets the middle of the card's first line: the li's padding, the card's inset, and
           // half the line.
-          branchClassName="h-[calc(--spacing(0.5)+var(--sidebar-content-inset)+--spacing(2.5)+1px)]"
+          branchClassName="top-[round(calc(--spacing(0.5)+var(--sidebar-content-inset)+--spacing(2.5)),1px)]"
         />
       ) : null}
       <ThreadHoverCardTrigger
@@ -2408,6 +2490,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           {metaLine}
         </div>
       </ThreadHoverCardTrigger>
+      {stackEdges}
     </li>
   );
 });
