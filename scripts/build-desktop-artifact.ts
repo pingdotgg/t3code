@@ -3410,7 +3410,8 @@ export const stageWindowsServerDist = Effect.fn("stageWindowsServerDist")(functi
   yield* fs.makeDirectory(destination, { recursive: true });
   // A preview's imports must not make the bundler read files from the signing host.
   if (yield* untrustedDesktopBundle) return yield* fs.copy(source, destination);
-  for (const name of yield* fs.readDirectory(source)) {
+  const names = yield* fs.readDirectory(source);
+  for (const name of names) {
     if (!name.endsWith(".mjs") && !name.endsWith(".mjs.map")) {
       yield* fs.copy(path.join(source, name), path.join(destination, name));
     }
@@ -3433,7 +3434,14 @@ export const stageWindowsServerDist = Effect.fn("stageWindowsServerDist")(functi
         plugins: [
           {
             name: "windows-server-startup",
-            buildEnd() {
+            buildEnd(error) {
+              if (error) return;
+              // A server entry missing from `input` would otherwise be absent only on Windows.
+              const bundled = new Set([...this.getModuleIds()].map((id) => path.basename(id)));
+              const dropped = names.filter((name) => name.endsWith(".mjs") && !bundled.has(name));
+              if (dropped.length > 0) {
+                this.error(`Windows server entries do not reach ${dropped.join(", ")}`);
+              }
               groups = windowsServerStartupGroups(this, path);
             },
           },
