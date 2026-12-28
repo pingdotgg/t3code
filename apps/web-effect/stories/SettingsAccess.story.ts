@@ -535,6 +535,29 @@ it.effect("a device waiting for approval opens its environment, where it can be 
 );
 
 it.effect(
+  "on one environment's page, a waiting device's row brings its approve row into view",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: "Hall phone" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Approve" })).toExist();
+      yield* play.expectMount(RevealSettingsTarget({ targetId: "connect-devices" }));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/access",
+            primary: {
+              access: { pairingLinks: [connectRequest("request-1", "Hall phone", "XYZ-789")] },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
   "an environment that stops answering keeps its place on an open client's page, as Unknown",
   () =>
     Effect.gen(function* () {

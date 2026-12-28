@@ -298,14 +298,23 @@ const AccessSettingsMessage = UiSchema.TaggedEnum({
   PressedRevoke: { action: AccessAction, id: Schema.String },
   PressedApproveDevice: { id: Schema.String },
   OpenedLink: { linkId: Schema.String },
+  OpenedRequest: {},
   ClosedLink: {},
   CompletedAccessAction: { error: Schema.NullOr(Schema.String) },
   DismissedError: {},
 });
 type Msg = typeof AccessSettingsMessage.Type;
+
+export const AccessSettingsEvents = UiSchema.TaggedEnum({
+  /** A device waiting in the Clients table: its row under T3 Connect devices, to approve. */
+  RequestedScrollTarget: { targetId: Schema.String },
+});
 type H = Html.H<Msg>;
 
 // apps/web/src/components/settings/itemRows.ts.
+/** Where a device waiting for approval is approved. */
+export const CONNECT_DEVICES_SECTION_ID = "connect-devices";
+
 const ITEM_ROW = "first:rounded-t-xl last:rounded-b-xl px-3 py-3 sm:px-4";
 const ITEM_ROW_INNER = "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between";
 
@@ -1064,7 +1073,7 @@ const ConnectDevicesSection = (
   m: Messages,
 ) =>
   Settings.Section(h, {
-    id: "connect-devices",
+    id: CONNECT_DEVICES_SECTION_ID,
     title: m(msg("T3 Connect devices")),
     children: requests.map((request) =>
       h.div
@@ -1367,6 +1376,7 @@ export const AccessSettings = Html.component({
   props: SettingsSectionProps,
   model: AccessSettingsModel,
   message: AccessSettingsMessage,
+  events: AccessSettingsEvents,
   reads: { now: AppClock, i18n: I18n, desktop: DesktopWindow, cloud: CloudConfigured },
   queries: {
     access: {
@@ -1595,6 +1605,10 @@ export const AccessSettings = Html.component({
         ),
       CompletedSaveSettings: ($, { error }) => (error === null ? $.model : $.evolve({ error })),
       OpenedLink: ($, { linkId }) => $.evolve({ openLink: linkId, nowMs: appClockMs($.reads.now) }),
+      OpenedRequest: ($) =>
+        $.emit(
+          AccessSettingsEvents.RequestedScrollTarget({ targetId: CONNECT_DEVICES_SECTION_ID }),
+        ),
       ClosedLink: ($) => $.evolve({ openLink: null, reveal: null }),
       Ticked: ($, { nowMs }) => $.evolve({ nowMs }),
       PressedUseInAnotherApp: ($) => $.evolve({ useInAnotherApp: true }),
@@ -1795,7 +1809,7 @@ export const AccessSettings = Html.component({
                   case "OpenedLink":
                     return AccessSettingsMessage.OpenedLink({ linkId: event.linkId });
                   case "OpenedRequest":
-                    return undefined;
+                    return AccessSettingsMessage.OpenedRequest();
                 }
               },
             }),

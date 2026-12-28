@@ -97,9 +97,11 @@ export function renderSettingsSection<Msg>(
     readonly onSelectEnvironment: (environmentId: EnvironmentId) => Msg;
     /** Projects' "Add project": the command palette's add-project flow. */
     readonly onAddProject: () => Msg;
+    /** A row the page asks the dialog to bring into view, as a settings link's hash does. */
+    readonly onScrollTo: (targetId: string) => Msg;
   },
 ) {
-  const { props, formProps, onCoreEvent, onSelectEnvironment, onAddProject } = options;
+  const { props, formProps, onCoreEvent, onSelectEnvironment, onAddProject, onScrollTo } = options;
   const core = { props: formProps, onEmit: onCoreEvent };
   switch (id) {
     case "general":
@@ -128,7 +130,7 @@ export function renderSettingsSection<Msg>(
     case "connections":
       return ConnectionsSettings(h, { props });
     case "access":
-      return AccessSettings(h, { props });
+      return AccessSettings(h, { props, onEmit: ({ targetId }) => onScrollTo(targetId) });
     case "devices":
       return DevicesSettings(h, { props });
     case "secrets":

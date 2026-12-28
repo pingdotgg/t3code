@@ -384,6 +384,8 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   OpenedMcpIssue: { environmentId: EnvironmentId },
   /** apps/web's settings `#hash`: the setting a link names, revealed once, then the hash dropped. */
   OpenedHashTarget: { targetId: Schema.String },
+  /** A page's own row to bring into view, such as a waiting device's approve row. */
+  RequestedScrollTarget: { targetId: Schema.String },
   ReceivedJump: {
     seq: Schema.Number,
     targetId: Schema.String,
@@ -1352,6 +1354,7 @@ const SettingsViewBase = SettingsDef.make({
         resolveActiveSection($.props.section),
         targetId,
       ),
+    RequestedScrollTarget: ($, { targetId }) => $.evolve({ scrollTarget: targetId }),
     OpenedMcpIssue: ($, { environmentId }) =>
       $.run(
         Router.replace(
@@ -1742,6 +1745,7 @@ const SettingsViewBase = SettingsDef.make({
       onSelectEnvironment: (environmentId) =>
         SettingsMessage.SelectedEnvironment({ environmentId }),
       onAddProject: () => SettingsMessage.PressedAddProject(),
+      onScrollTo: (targetId) => SettingsMessage.RequestedScrollTarget({ targetId }),
       props: {
         importEnvironment: importEnvironmentOf(h.props),
         environments: connectedScopeEnvironments.map(
