@@ -118,7 +118,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   const listeners = new Set<() => void>();
 
   // Persisted, non-archived, non-hidden, non-moved threads (includes subagents opened in main view),
-  // and unsent drafts with content.
+  // and visited drafts that are unsent and have content.
   const openableKeys = () => {
     const active = registry
       .get(environmentThreadShells.visibleThreadShellsAtom)
@@ -129,12 +129,16 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
       ...active
         .filter((t) => !moved.has(threadKey(scopeThreadRef(t.environmentId, t.id))))
         .map(threadKeyOf),
-      ...Object.entries(draftThreadsByThreadKey)
-        .filter(
-          ([id, session]) =>
-            session.promotedTo == null && composerDraftHasUserContent(draftsByThreadKey[id]),
-        )
-        .map(([id]) => `${DRAFT_KEY_PREFIX}${id}`),
+      ...readThreadVisits().filter((key) => {
+        const draftId = draftIdOf(key);
+        const session = draftId === null ? undefined : draftThreadsByThreadKey[draftId];
+        return (
+          draftId !== null &&
+          session !== undefined &&
+          session.promotedTo == null &&
+          composerDraftHasUserContent(draftsByThreadKey[draftId])
+        );
+      }),
     ]);
   };
 
@@ -163,7 +167,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
       releaseKeys?.();
       releaseKeys = null;
     }
-    // A thread archived or deleted while the list was open is not opened.
+    // A thread archived or deleted, or a draft discarded, while the list was open is not opened.
     if (result.switchTo !== null && openableKeys().has(result.switchTo))
       navigateTo(result.switchTo);
   };
