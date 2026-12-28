@@ -17,6 +17,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { m, onLocaleChange } from "../i18n/messages.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
+import { linuxTrayIconRegistered } from "./LinuxTrayHost.ts";
 
 export class DesktopTray extends Context.Service<
   DesktopTray,
@@ -167,6 +168,25 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  // Electron looks for a tray host only when it creates the icon, so an icon older than the host
+  // never shows up there.
+  const dropUnseenIcon = Effect.gen(function* () {
+    if (platform !== "linux" || tray === null || (yield* linuxTrayIconRegistered)) return;
+    yield* destroyTray;
+  }).pipe(
+    Effect.catchCause((cause) => logWarning("failed to remove an unseen tray icon", { cause })),
+  );
+
+  yield* Ref.set(
+    state.restoreTrayIcon,
+    dropUnseenIcon.pipe(
+      Effect.andThen(Effect.suspend(() => (tray === null ? apply : Effect.void))),
+      configureMutex.withPermits(1),
+      Effect.asVoid,
+      Effect.withSpan("desktop.tray.restoreIcon"),
+    ),
+  );
+
   const applyEnabled = Effect.suspend(() => {
     // Every settings change comes here, and a new menu closes one that is open.
     if (platform === "darwin" || (keepRunning && tray !== null)) return Effect.void;
@@ -216,8 +236,9 @@ export const make = Effect.gen(function* () {
     setWorkingAgents: Effect.fn("desktop.tray.setWorkingAgents")(function (agents) {
       return Effect.suspend(() => {
         if (agents === workingAgents) return Effect.succeed(tray !== null);
+        const startsHiding = workingAgents === null;
         workingAgents = agents;
-        return apply;
+        return startsHiding ? dropUnseenIcon.pipe(Effect.andThen(apply)) : apply;
       }).pipe(configureMutex.withPermits(1));
     }),
   });

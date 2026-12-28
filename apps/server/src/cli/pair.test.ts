@@ -273,6 +273,100 @@ describe("t3 pair", () => {
       ).pipe(Effect.provide(layerCliRuntime)),
   );
 
+  // Tailscale itself answers 404 for a path without a handler, so a 404 does not mean the root is held.
+  // A listener the Serve config does not show must keep the port, and so must an app on Funnel, which
+  // `tailscale serve` would take off the internet.
+  it.effect("publishes at the Serve root when another app only holds a sub-path", () =>
+    withDescriptorServer((origin) =>
+      Effect.gen(function* () {
+        const fetch = yield* FetchHttpClient.Fetch;
+        const published: Array<ReadonlyArray<string>> = [];
+        const subPath = {
+          TCP: { "443": { HTTPS: true } },
+          Web: {
+            "host-a.tail.ts.net:443": {
+              Handlers: { "/app": { Proxy: "http://127.0.0.1:9000" } },
+            },
+          },
+        };
+        const subPathConfig = JSON.stringify(subPath);
+        const funnelConfig = JSON.stringify({
+          ...subPath,
+          AllowFunnel: { "host-a.tail.ts.net:443": true },
+        });
+        let serveConfig = subPathConfig;
+        let notFoundBody = "404 page not found\n";
+        const spawner = ChildProcessSpawner.make((command) => {
+          const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+          if (args[0] === "serve" && args[1] === "--bg") published.push(args);
+          const stdout =
+            args[0] === "status"
+              ? '{"BackendState":"Running","Self":{"DNSName":"host-a.tail.ts.net.","TailscaleIPs":["100.64.0.1"],"CapMap":{"https":null}}}'
+              : args[0] === "serve" && args[1] === "status"
+                ? serveConfig
+                : "";
+          return Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({
+                _tag: "Exited",
+                code: ChildProcessSpawner.ExitCode(0),
+              }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.make(new TextEncoder().encode(stdout)),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          );
+        });
+
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-ts-subpath-"));
+        yield* persistServerRuntimeState({
+          path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+          state: yield* makePersistedServerRuntimeState({
+            config: { host: "127.0.0.1", devUrl: undefined },
+            port: Number(new URL(origin).port),
+          }),
+        });
+
+        const pair = runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+            if (String(input).startsWith(origin)) return fetch(input, init);
+            return published.length > 0
+              ? Response.json(testDescriptor)
+              : new Response(notFoundBody, { status: 404 });
+          }),
+        );
+
+        for (const held of [
+          { config: "{}", body: "404 page not found\n" },
+          { config: subPathConfig, body: "<center>nginx</center>" },
+          { config: funnelConfig, body: "404 page not found\n" },
+        ]) {
+          serveConfig = held.config;
+          notFoundBody = held.body;
+          assert.instanceOf(yield* Effect.flip(pair), ServePortOccupiedError);
+          assert.deepEqual(published, []);
+        }
+
+        serveConfig = subPathConfig;
+        notFoundBody = "404 page not found\n";
+        const output = yield* captureStdout(pair);
+
+        assert.deepEqual(published, [["serve", "--bg", "--https=443", origin]]);
+        assert.include(output, "Pairing URL: https://host-a.tail.ts.net/pair#token=");
+      }),
+    ).pipe(Effect.provide(layerCliRuntime)),
+  );
+
   it.effect("mints a token and prints a QR pairing URL for a live server", () =>
     withDescriptorServer((origin) =>
       Effect.gen(function* () {

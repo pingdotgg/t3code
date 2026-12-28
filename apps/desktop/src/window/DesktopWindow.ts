@@ -1196,9 +1196,14 @@ export const make = Effect.gen(function* () {
       runFork(
         Effect.gen(function* () {
           // Hidden without an icon, the app would run with no way to see or stop it.
-          const canHide =
-            (yield* Ref.get(desktopState.closeToTray)) &&
-            (environment.platform !== "linux" || (yield* linuxTrayHostAvailable));
+          let canHide = yield* Ref.get(desktopState.closeToTray);
+          if (canHide && environment.platform === "linux") {
+            canHide = yield* linuxTrayHostAvailable;
+            if (canHide) {
+              yield* yield* Ref.get(desktopState.restoreTrayIcon);
+              canHide = yield* Ref.get(desktopState.closeToTray);
+            }
+          }
           const mustAsk = !canHide && (yield* agentsMayWork);
           closeCheck = "none";
           if (window.isDestroyed() || quitRequested()) return;
@@ -1230,9 +1235,10 @@ export const make = Effect.gen(function* () {
       fitUnmaximizedWindowAfterDisplayRemoval(window, () => lastDisplayId);
       // Mouse drivers can deliver Back/Forward as macOS swipe gestures instead of buttons.
       window.on("swipe", (_event, direction) => {
-        const history = window.webContents.navigationHistory;
-        if (direction === "left" && history.canGoBack()) history.goBack();
-        else if (direction === "right" && history.canGoForward()) history.goForward();
+        // The page moves itself: webContents history also counts pages visited inside HTML files.
+        if (direction === "left") window.webContents.send(MENU_ACTION_CHANNEL, "navigation.back");
+        else if (direction === "right")
+          window.webContents.send(MENU_ACTION_CHANNEL, "navigation.forward");
       });
     }
     window.on("enter-full-screen", () => {
