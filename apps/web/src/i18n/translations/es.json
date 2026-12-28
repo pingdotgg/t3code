@@ -12611,7 +12611,7 @@
   "67d8d81163c601bc": [["count", "plural", { "one": [["count"], " nota"], "other": [["count"], " notas"] }]],
   "00e01016036ec853": "Notas de esta parada",
   "21f01eabc7b5096e": "Recorrido de revisión",
-  "16d94435a8c5fa70": [["total", "plural", { "one": [["reviewed"], " de ", ["total"], " leído"], "other": [["reviewed"], " de ", ["total"], " leídos"] }]],
+  "d22a13ba4fc16aaf": [["reviewed", "plural", { "one": [["reviewed"], " de ", ["total"], " leído"], "other": [["reviewed"], " de ", ["total"], " leídos"] }]],
   "a4d53f024fc1fa78": ["Parada ", ["number"], ", leída"],
   "3c1b7cb5b0ae0669": "Míralo con atención",
   "b4c1ea2f33787ddd": "Una disyuntiva que valorar",
