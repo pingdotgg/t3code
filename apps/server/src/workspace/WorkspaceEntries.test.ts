@@ -79,6 +79,34 @@ const appendSeparator = (input: string) =>
 
 it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
   describe("list", () => {
+    it.effect("normalizes macOS decomposed paths in list results", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-korean-list-" });
+        yield* writeTextFile(cwd, "시안/보고서.md".normalize("NFD"), "needle");
+        const darwinLayer = Layer.effect(
+          WorkspaceEntries.WorkspaceEntries,
+          WorkspaceEntries.make,
+        ).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(WorkspacePaths.layer),
+          Layer.provide(VcsProcess.layer),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
+        );
+
+        const result = yield* Effect.gen(function* () {
+          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+          return yield* workspaceEntries.list({ cwd });
+        }).pipe(Effect.provide(darwinLayer));
+
+        expect(result.entries).toContainEqual({ path: "시안/보고서.md", kind: "file" });
+        expect(result.entries).not.toContainEqual({
+          path: "시안/보고서.md".normalize("NFD"),
+          kind: "file",
+        });
+      }),
+    );
+
     it.effect("lists immediate children including ignored and empty directories", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ git: true });
@@ -509,6 +537,42 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           ".worktrees/x/src/only.ts",
           ".worktrees/xyz/src/only.ts",
         ]);
+      }),
+    );
+
+    it.effect("does not duplicate a decomposed nested-worktree match on macOS", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-korean-worktree-", git: true });
+        yield* writeTextFile(cwd, "tracked.txt");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"]);
+        yield* git(cwd, ["worktree", "add", "wt"]);
+        yield* writeTextFile(cwd, `wt/${"보고서.md".normalize("NFD")}`);
+        const darwinLayer = Layer.effect(
+          WorkspaceEntries.WorkspaceEntries,
+          WorkspaceEntries.make,
+        ).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(WorkspacePaths.layer),
+          Layer.provide(VcsProcess.layer),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
+        );
+
+        const listed = yield* Effect.gen(function* () {
+          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+          return yield* workspaceEntries.list({ cwd });
+        }).pipe(Effect.provide(darwinLayer));
+        expect(listed.entries).toContainEqual({ path: "wt/보고서.md", kind: "file" });
+
+        const result = yield* searchWorkspaceEntries({
+          cwd,
+          query: "wt/보고서.md",
+          limit: 10,
+          kind: "file",
+        }).pipe(Effect.provide(darwinLayer));
+
+        expect(result.entries).toEqual([{ path: "wt/보고서.md", kind: "file" }]);
       }),
     );
 

@@ -196,6 +196,10 @@ export const make = Effect.gen(function* () {
   // macOS stores many file names in NFD, while the UI and keyboard input use NFC.
   const normalizeDisplayPath = (filePath: string) =>
     hostPlatform === "darwin" ? filePath.normalize("NFC") : filePath;
+  const normalizeFilesystemPath = (filePath: string) =>
+    hostPlatform === "darwin" ? filePath.normalize("NFD") : filePath;
+  const normalizeComparablePath = (filePath: string) =>
+    hostPlatform === "darwin" ? filePath.normalize("NFC") : filePath;
   const normalizeSearchQuery = (query: string) =>
     hostPlatform === "darwin" ? query.normalize("NFD") : query;
   const normalizeProjectEntriesResult = <
@@ -440,11 +444,16 @@ export const make = Effect.gen(function* () {
     const trimmed = query.trim();
     const hostPath = (yield* HostProcess.isWindows) ? trimmed.replaceAll("\\", "/") : trimmed;
     const relativePath = hostPath.replace(/^(?:\.\/)+/, "");
-    const isIndexed = (filePath: string) =>
-      indexed.some(
-        (entry) =>
-          entry.kind === "file" && (entry.path === filePath || entry.path.endsWith(`/${filePath}`)),
-      );
+    const isIndexed = (filePath: string) => {
+      const comparable = normalizeComparablePath(filePath);
+      return indexed.some((entry) => {
+        const indexedPath = normalizeComparablePath(entry.path);
+        return (
+          entry.kind === "file" &&
+          (indexedPath === comparable || indexedPath.endsWith(`/${comparable}`))
+        );
+      });
+    };
     if (
       !relativePath.includes("/") ||
       relativePath.endsWith("/") ||
@@ -485,7 +494,10 @@ export const make = Effect.gen(function* () {
       // A `prunable` record's directory is gone; another checkout may now sit there.
       if (worktree === undefined || fields.some((field) => field.startsWith("prunable"))) return [];
       const root = worktree.slice("worktree ".length);
-      const relativeRoot = path.relative(realCwd, root);
+      const relativeRoot = path.relative(
+        normalizeComparablePath(realCwd),
+        normalizeComparablePath(root),
+      );
       return relativeRoot === "" ||
         relativeRoot === ".." ||
         relativeRoot.startsWith(`..${path.sep}`) ||
@@ -495,17 +507,21 @@ export const make = Effect.gen(function* () {
     });
     const isFile = (candidate: string) =>
       Effect.promise(async () => {
-        const stat = await NodeFSP.stat(path.join(realCwd, candidate)).catch(() => null);
-        return stat?.isFile() ? candidate : null;
+        const filesystemPath = normalizeFilesystemPath(candidate);
+        const stat = await NodeFSP.stat(path.join(realCwd, filesystemPath)).catch(() => null);
+        return stat?.isFile() ? filesystemPath : null;
       });
     const findFiles = Effect.fnUntraced(function* (filePath: string) {
       // A pasted workspace-relative path may already name the worktree. A checkout can also
       // hold a directory of its own name, so a miss still searches inside each worktree.
-      if (
-        worktreeRoots.some((root) => filePath.startsWith(`${root}/`)) &&
-        (yield* isFile(filePath)) !== null
-      ) {
-        return [{ path: filePath, kind: "file" } satisfies ProjectEntry];
+      const comparableFilePath = normalizeComparablePath(filePath);
+      const directFile = worktreeRoots.some((root) =>
+        comparableFilePath.startsWith(`${normalizeComparablePath(root)}/`),
+      )
+        ? yield* isFile(filePath)
+        : null;
+      if (directFile !== null) {
+        return [{ path: directFile, kind: "file" } satisfies ProjectEntry];
       }
       const matches = yield* Effect.forEach(
         worktreeRoots,
@@ -685,10 +701,10 @@ export const make = Effect.gen(function* () {
           !/[*?[\\]/.test(directoryGitPath) &&
           (yield* checkIgnore([target.relativePath]))?.exitCode === 0
         ) {
-          return {
+          return normalizeProjectEntriesResult({
             entries: entries.map((entry) => ({ ...entry, ignored: true })),
             truncated: false,
-          };
+          });
         }
         // check-ignore reads each path as a glob pathspec when it looks for tracked files, so
         // `[id]/page.tsx` counts as tracked when `i/page.tsx` is. status takes literal pathspecs.
@@ -814,19 +830,21 @@ export const make = Effect.gen(function* () {
             }
           }
         }
-        return {
+        return normalizeProjectEntriesResult({
           entries: entries.map((entry) =>
             ignored.has(entry.path) ? { ...entry, ignored: true } : entry,
           ),
           truncated: false,
-        };
+        });
       }
       const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
       markSearched(indexKey, yield* Clock.currentTimeMillis);
-      return yield* Effect.gen(function* () {
-        const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
-        return yield* searchIndex.list();
-      }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
+      return normalizeProjectEntriesResult(
+        yield* Effect.gen(function* () {
+          const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
+          return yield* searchIndex.list();
+        }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey))),
+      );
     },
   );
 
