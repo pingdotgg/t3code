@@ -633,19 +633,22 @@ export function openAppLink(link: AppLink): void {
       const top = stack === undefined ? undefined : topOf(stack);
       // A pairing link over an open Add Environment form fills that form instead of stacking another,
       // unless the form pairs one saved environment again.
-      if (
-        name === "AddEnvironment" &&
-        stack !== undefined &&
-        top?.name === "AddEnvironment" &&
-        routeParams(top).linked === undefined
-      ) {
+      if (name === "AddEnvironment" && stack !== undefined && top?.name === "AddEnvironment") {
         container.navigate("Tabs", { screen: "SettingsTab" });
-        container.dispatch({
-          type: "SET_PARAMS",
-          payload: { params },
-          source: top.key,
-          target: stack.key,
-        });
+        if (routeParams(top).linked === undefined) {
+          container.dispatch({
+            type: "SET_PARAMS",
+            payload: { params },
+            source: top.key,
+            target: stack.key,
+          });
+        } else {
+          container.dispatch({
+            type: "PUSH",
+            payload: { name, params },
+            target: stack.key,
+          });
+        }
         return;
       }
       const environmentParams =
