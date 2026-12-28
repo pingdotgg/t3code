@@ -17,6 +17,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus
 import { WebSocket } from "ws";
 
 import { utcNow } from "../db.ts";
+import { isTunnelHost } from "../environments/TunnelAllocations.ts";
 import { organization } from "../persistence/auth-schema.ts";
 import { type Cloud, type CloudUser, makeMachine, startCloud } from "../testkit/cloudServer.ts";
 import { Tunnel } from "./Tunnel.ts";
@@ -458,6 +459,51 @@ describe("a peer that does not read", () => {
     for (let count = 0; count < 984; count++) tunnel.openHttp(REQUEST);
     expect(() => tunnel.openHttp(REQUEST)).toThrow("too_many_streams");
     expect(() => tunnel.openHttp(REQUEST, "cloud")).not.toThrow();
+  });
+});
+
+describe("a tunnel domain that is also the parent of the cloud's own names", () => {
+  const shared = {
+    publicOrigin: "https://cloud.example.com",
+    webOrigins: ["https://cloud.example.com", "https://admin.example.com"],
+    tunnelBaseDomain: "example.com",
+  };
+
+  it("keeps only the cloud's own names out of the tunnel", () => {
+    for (const name of ["cloud.example.com", "admin.example.com"]) {
+      for (const host of [name, `${name}:443`, `${name}.`, name.toUpperCase()]) {
+        expect(isTunnelHost(shared, host), host).toBe(false);
+      }
+    }
+    const machine = `${"a".repeat(32)}.example.com`;
+    for (const host of [machine, "unknown.example.com", "x.cloud.example.com"]) {
+      expect(isTunnelHost(shared, host), host).toBe(true);
+    }
+  });
+
+  it("serves the API on those names and never on another", async () => {
+    const sharing = await startCloud({ ...shared, allowPublicSignup: true });
+    try {
+      const get = async (host: string, path: string) =>
+        (await sharing.send("GET", path, { host })).status;
+      for (const host of ["cloud.example.com", "admin.example.com"]) {
+        expect(await get(host, "/health")).toBe(200);
+        expect(await get(host, "/api/auth/get-session")).toBe(200);
+      }
+      for (const path of ["/health", "/api/auth/get-session"]) {
+        expect(await get("unknown.example.com", path)).toBe(530);
+      }
+      // The machine connects through the cloud's own name and is reached on its own.
+      const owner = await sharing.signUp("Lin", { origin: "https://cloud.example.com" });
+      const { host, hostname } = await sharing.onlineMachine(owner);
+      expect(hostname).toMatch(/^[0-9a-f]{32}\.example\.com$/);
+      const reply = sharing.send("GET", "/health", { host: hostname });
+      const { streamId } = await host.next("http.open");
+      host.respond(streamId, "from the machine");
+      expect((await reply).text).toBe("from the machine");
+    } finally {
+      await sharing.stop();
+    }
   });
 });
 

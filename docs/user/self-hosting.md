@@ -5,7 +5,7 @@ CabriCode Cloud gives your team accounts, organizations, shared issues, and acce
 You need:
 
 - A Linux server with a public address, [Docker](https://docs.docker.com/engine/install/) with Compose, and Git. Building the images needs about 8 GB of memory.
-- TCP ports 80 and 443 open to the internet, and UDP 443 for HTTP/3.
+- TCP ports 80 and 443 open to the internet, and UDP 443 for HTTP/3. If you can't open ports, see [Behind home NAT](#behind-home-nat-cloudflare-tunnel).
 - A domain whose DNS you can edit, and an API token for its DNS provider.
 
 These steps use `example.com`. Put your own domain in its place.
@@ -126,6 +126,40 @@ Your proxy must:
 
 [`deploy/Caddyfile`](https://github.com/ElCabrii/CabriCode/blob/main/deploy/Caddyfile) is a complete example. Change the ports with `CLOUD_PORT`, `WEB_PORT`, and `ADMIN_PORT`.
 
+## Behind home NAT (Cloudflare Tunnel)
+
+A [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) needs no public address and no open port, and Cloudflare provides the certificates. One domain on the Free plan is enough. Its free certificate covers `*.example.com` but not `*.tunnels.example.com`, so machines get names directly under your domain.
+
+1. In Cloudflare, create a tunnel that is managed in the dashboard and copy its token.
+2. In `.env`, set:
+
+   ```bash
+   CLOUD_DOMAIN=cloud.example.com
+   CABRICODE_ADMIN_DOMAIN=admin.example.com
+   TUNNEL_BASE_DOMAIN=example.com
+   COMPOSE_PROFILES=cloudflared
+   CLOUDFLARE_TUNNEL_TOKEN=<token>
+   ```
+
+   Keep `CABRICODE_TRUST_PROXY=true`, and leave `CADDY_DNS_TOKEN` empty.
+
+3. Add these routes to the tunnel, in this order. The first match wins.
+
+   | Hostname            | Path                                                                  | Service             |
+   | ------------------- | --------------------------------------------------------------------- | ------------------- |
+   | `cloud.example.com` | `^/(api\|v1\|v2\|cabricode/issue)/\|^/\.well-known/oauth-\|^/health$` | `http://cloud:8080` |
+   | `cloud.example.com` |                                                                       | `http://web:8080`   |
+   | `admin.example.com` | `^/(api/auth\|v1)/`                                                   | `http://cloud:8080` |
+   | `admin.example.com` |                                                                       | `http://admin:8080` |
+   | `*.example.com`     |                                                                       | `http://cloud:8080` |
+
+4. In the DNS settings of the domain, check that `cloud`, `admin`, and `*` are proxied `CNAME` records to `<tunnel ID>.cfargotunnel.com`. Add any that is missing. Other names with a record of their own keep working.
+5. Turn on **Always Use HTTPS** for the domain, then [start the services](#3-start-it).
+
+Browsers treat your machines and the cloud as one site when they share a domain. The cloud's sign-in cookies are protected: they are never sent to a machine, and their `__Host-` prefix stops a page there from replacing them. Other apps you run under the same domain may not have that protection, so use a separate domain for `TUNNEL_BASE_DOMAIN` if you have one.
+
+Cloudflare decrypts the traffic on its way through, including what your machines send.
+
 ## Backups
 
 Back up two things together: the database and `deploy/.env`. One is of no use without the other.
@@ -161,6 +195,7 @@ The database is updated before the new version starts. Machines and apps reconne
 
 - **A service isn't healthy**: `docker compose logs cloud`, or the name of the service.
 - **No certificate**: `docker compose logs caddy`. Check that the names point to this server, that ports 80 and 443 are open, and that the DNS token may edit the tunnel domain.
+- **Cloudflare Tunnel doesn't connect**: `docker compose logs cloudflared`. If it asks for the ID or name of the tunnel, `CLOUDFLARE_TUNNEL_TOKEN` is empty.
 - **A machine doesn't connect**: see [CabriCode Cloud troubleshooting](./t3-connect-troubleshooting.md).
 - **Someone's laptop was stolen**: choose **Revoke sessions** for them in **Users**.
 - **An organization has to stop for a while**: a superadmin can **Suspend** it in **Organizations**. Its members lose access, and its machines wait and reconnect once it is unsuspended.

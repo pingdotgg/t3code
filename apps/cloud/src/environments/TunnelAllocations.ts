@@ -12,7 +12,10 @@ import type * as CloudConfig from "../config.ts";
 import type { CloudDatabase } from "../db.ts";
 import { tunnelAllocations } from "../persistence/schema.ts";
 
-type EndpointConfig = Pick<CloudConfig.CloudConfig["Service"], "tunnelBaseDomain" | "publicOrigin">;
+type EndpointConfig = Pick<
+  CloudConfig.CloudConfig["Service"],
+  "tunnelBaseDomain" | "publicOrigin" | "webOrigins"
+>;
 
 /**
  * Names a machine's hostname. It covers the owner because environment ids are not secret: an id
@@ -27,16 +30,25 @@ export const endpointKeyFor = (ownerUserId: string, environmentId: string): stri
 export const endpointHostname = (config: EndpointConfig, endpointKey: string): string =>
   `${endpointKey}.${config.tunnelBaseDomain}`;
 
+const hostnameOf = (host: string | undefined) =>
+  host?.toLowerCase().replace(/\.?(:\d+)?$/, "") ?? "";
+
 const subdomainOf = ({ tunnelBaseDomain }: EndpointConfig, host: string | undefined) => {
-  const hostname = host?.toLowerCase().replace(/\.?(:\d+)?$/, "") ?? "";
+  const hostname = hostnameOf(host);
   return hostname.endsWith(`.${tunnelBaseDomain}`)
     ? hostname.slice(0, -tunnelBaseDomain.length - 1)
     : null;
 };
 
-/** True for every name under the tunnel domain: none of them may reach the cloud's own API. */
+/**
+ * True for every name under the tunnel domain except the cloud's own, which may share that domain.
+ * Unknown names count too: none of them may reach the cloud's own API.
+ */
 export const isTunnelHost = (config: EndpointConfig, host: string | undefined): boolean =>
-  subdomainOf(config, host) !== null;
+  subdomainOf(config, host) !== null &&
+  ![config.publicOrigin, ...config.webOrigins].some(
+    (origin) => new URL(origin).hostname === hostnameOf(host),
+  );
 
 /** The endpoint key a `Host` header names, or null when it names none. */
 export const endpointKeyFromHost = (

@@ -139,6 +139,24 @@ services:
       admin:
         condition: service_healthy
 
+  cloudflared:
+    <<: *hardened
+    profiles: ["cloudflared"]
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      # Not `:?`: Compose checks it even with this profile off, and every other setup would fail.
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    networks: [frontend]
+    depends_on:
+      cloud:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+      admin:
+        condition: service_healthy
+
 networks:
   # The database has no route out.
   backend:
