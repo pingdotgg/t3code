@@ -144,6 +144,8 @@ import {
   toStackMembership,
   toViewerPermissions,
   decodePullRequestFilesJson,
+  type GitHubDiffFile,
+  toFilesPatch,
   decodePullRequestStacksJson,
   buildLabelRequest,
   PULL_REQUEST_SEARCH_MAX_ROWS,
@@ -1685,14 +1687,11 @@ export const make = Effect.gen(function* () {
     return decoded;
   });
 
-  const diffFilesPage = (input: {
-    readonly cwd: string;
-    readonly repository: string;
-    readonly host: string;
-    readonly number: number;
-    readonly page: number;
-    readonly commit?: string | undefined;
-  }): Effect.Effect<GitHubPullRequestDiffSlice, GitHubPullRequestApiError> => {
+  type DiffInput = Parameters<GitHubPullRequestApi["Service"]["getPullRequestDiff"]>[0];
+
+  const diffFilesPage = (
+    input: DiffInput & { readonly page: number },
+  ): Effect.Effect<GitHubPullRequestDiffSlice, GitHubPullRequestApiError> => {
     const { owner, name } = parseRepositorySelector(input.repository);
     const paging = `per_page=${DIFF_FILES_PAGE_SIZE}&page=${input.page}`;
     return api
@@ -1725,6 +1724,12 @@ export const make = Effect.gen(function* () {
             response.body,
           );
         }),
+        Effect.flatMap(({ files, rawCount, revisions }) =>
+          readDiffEntries(input, files, revisions).pipe(
+            Effect.orElseSucceed(() => files),
+            Effect.map((entries) => ({ ...toFilesPatch(entries), rawCount })),
+          ),
+        ),
         Effect.map((files) => {
           // Use raw row counts so malformed files cannot prematurely end pagination.
           const morePages = files.rawCount >= DIFF_FILES_PAGE_SIZE;
@@ -1740,68 +1745,140 @@ export const make = Effect.gen(function* () {
       );
   };
 
+  const diffRevisions = Effect.fn("GitHubPullRequestApi.diffRevisions")(function* (
+    input: DiffInput,
+    operation: "getPullRequestDiff" | "getPullRequestDiffFileContents",
+    onlyNew: boolean,
+  ) {
+    const { owner, name } = parseRepositorySelector(input.repository);
+    const refsResponse = yield* api.rest({
+      host: input.host,
+      operation,
+      path:
+        input.commit === undefined
+          ? `repos/${owner}/${name}/pulls/${input.number}`
+          : `repos/${owner}/${name}/commits/${input.commit}`,
+      timeout: DIFF_TIMEOUT,
+    });
+    const refs = decodeRevisionRefs(refsResponse.body);
+    const baseRef = Option.isSome(refs)
+      ? input.commit === undefined
+        ? refs.value.base?.sha
+        : (refs.value.parents?.[0]?.sha ?? "")
+      : undefined;
+    const headRef = Option.isSome(refs)
+      ? input.commit === undefined
+        ? refs.value.head?.sha
+        : refs.value.sha
+      : undefined;
+    const rootCommitNewFile = input.commit !== undefined && onlyNew && baseRef === "";
+    if (
+      headRef === undefined ||
+      (!rootCommitNewFile && (baseRef === undefined || !isCommitSha(baseRef))) ||
+      !isCommitSha(headRef)
+    ) {
+      return yield* new GitHubDiffRevisionsUnavailableError({
+        cwd: input.cwd,
+        number: input.number,
+        ...(input.commit === undefined ? {} : { commit: input.commit }),
+      });
+    }
+    // Page 2 of a compare leaves out the file list. Content reads can fall back to the base
+    // tip, but comparing modes there could attribute someone else's chmod to this PR.
+    const fallback = operation === "getPullRequestDiff" ? "" : (baseRef ?? "");
+    const oldRef =
+      input.commit === undefined && !onlyNew
+        ? yield* api
+            .rest({
+              host: input.host,
+              operation,
+              path: `repos/${owner}/${name}/compare/${baseRef}...${headRef}?per_page=1&page=2`,
+              timeout: DIFF_TIMEOUT,
+            })
+            .pipe(
+              Effect.map((response) =>
+                decodeMergeBase(response.body).pipe(
+                  Option.map((compare) => compare.merge_base_commit.sha),
+                  Option.filter(isCommitSha),
+                  Option.getOrElse(() => fallback),
+                ),
+              ),
+              Effect.orElseSucceed(() => fallback),
+            )
+        : (baseRef ?? "");
+
+    return { oldRef, headRef };
+  });
+
+  const entryResolver = GraphQLResolver.aliased(client.DiffFileEntry, {
+    batchKey: GitHubGraphQlClient.batchKey,
+  }).pipe(RequestResolver.batchN(DIFF_FILES_PAGE_SIZE * 2));
+
+  // A files page lacks modes even for edits. Only supplement text hunks when their blob
+  // ID lets us verify that the separately read head still matches the page.
+  const readDiffEntries = Effect.fn("GitHubPullRequestApi.readDiffEntries")(function* (
+    input: DiffInput,
+    files: ReadonlyArray<GitHubDiffFile>,
+    revisions: { oldRef: string; headRef: string } | undefined,
+  ) {
+    const needsEntry = (file: GitHubDiffFile) =>
+      (!file.patch && !file.additions && !file.deletions) ||
+      (file.sha && (file.status === "modified" || file.status === "renamed"));
+    const pending = files.filter(needsEntry);
+    if (pending.length === 0) return files;
+    const { owner, name } = parseRepositorySelector(input.repository);
+    const { oldRef, headRef } =
+      revisions ??
+      (yield* diffRevisions(
+        input,
+        "getPullRequestDiff",
+        pending.every((file) => file.status === "added"),
+      ));
+    if (!headRef) return files;
+    const entry = (revision: string, path: string) =>
+      GraphQLResolver.request({ owner, name, revision, path }, entryResolver).pipe(
+        Effect.map(({ repository }) =>
+          repository?.object?.__typename === "Commit" ? repository.object.file : null,
+        ),
+        Effect.orElseSucceed(() => null),
+      );
+    return yield* Effect.forEach(
+      files,
+      (file) => {
+        if (!needsEntry(file)) return Effect.succeed(file);
+        const removed = file.status === "removed";
+        return Effect.all(
+          {
+            before:
+              file.status === "added" || !oldRef
+                ? Effect.succeed(null)
+                : entry(oldRef, file.previous_filename ?? file.filename),
+            after: removed ? Effect.succeed(null) : entry(headRef, file.filename),
+          },
+          { concurrency: "unbounded" },
+        ).pipe(
+          Effect.map(({ before, after }) => {
+            if ((!before && file.status !== "added") || (!after && !removed)) return file;
+            if (file.sha && file.sha !== (removed ? before : after)?.oid) return file;
+            return { ...file, before, after };
+          }),
+        );
+      },
+      { concurrency: "unbounded" },
+    ).pipe(graphql({ ...input, operation: "getPullRequestDiff" }));
+  });
+
   const getPullRequestDiffFileContents: GitHubPullRequestApi["Service"]["getPullRequestDiffFileContents"] =
     Effect.fn("GitHubPullRequestApi.getPullRequestDiffFileContents")(function* (input) {
       if (input.commit !== undefined && !isCommitSha(input.commit)) {
         return yield* new GitHubDiffCommitError({ cwd: input.cwd });
       }
       const { owner, name } = parseRepositorySelector(input.repository);
-      const refsResponse = yield* api.rest({
-        host: input.host,
-        operation: "getPullRequestDiffFileContents",
-        path:
-          input.commit === undefined
-            ? `repos/${owner}/${name}/pulls/${input.number}`
-            : `repos/${owner}/${name}/commits/${input.commit}`,
-        timeout: DIFF_TIMEOUT,
-      });
-      const refs = decodeRevisionRefs(refsResponse.body);
-      const baseRef = Option.isSome(refs)
-        ? input.commit === undefined
-          ? refs.value.base?.sha
-          : (refs.value.parents?.[0]?.sha ?? "")
-        : undefined;
-      const headRef = Option.isSome(refs)
-        ? input.commit === undefined
-          ? refs.value.head?.sha
-          : refs.value.sha
-        : undefined;
-      const rootCommitNewFile =
-        input.commit !== undefined && input.changeType === "new" && baseRef === "";
-      if (
-        headRef === undefined ||
-        (!rootCommitNewFile && (baseRef === undefined || !isCommitSha(baseRef))) ||
-        !isCommitSha(headRef)
-      ) {
-        return yield* new GitHubDiffRevisionsUnavailableError({
-          cwd: input.cwd,
-          number: input.number,
-          ...(input.commit === undefined ? {} : { commit: input.commit }),
-        });
-      }
-      // A pull request's patch runs from the merge base, and the base branch may have moved on
-      // since, so its old side is read there. Page 2 of a compare leaves out the file list; a
-      // failed read falls back to the base branch tip.
-      const oldRef =
-        input.commit === undefined && input.changeType !== "new"
-          ? yield* api
-              .rest({
-                host: input.host,
-                operation: "getPullRequestDiffFileContents",
-                path: `repos/${owner}/${name}/compare/${baseRef}...${headRef}?per_page=1&page=2`,
-                timeout: DIFF_TIMEOUT,
-              })
-              .pipe(
-                Effect.map((response) =>
-                  decodeMergeBase(response.body).pipe(
-                    Option.map((compare) => compare.merge_base_commit.sha),
-                    Option.filter(isCommitSha),
-                    Option.getOrElse(() => baseRef ?? ""),
-                  ),
-                ),
-                Effect.orElseSucceed(() => baseRef ?? ""),
-              )
-          : (baseRef ?? "");
+      const { oldRef, headRef } = yield* diffRevisions(
+        input,
+        "getPullRequestDiffFileContents",
+        input.changeType === "new",
+      );
 
       const readFile = (revision: string, filePath: string) =>
         api
@@ -3240,15 +3317,7 @@ export const make = Effect.gen(function* () {
     ),
 
     getPullRequestDiff: Effect.fn("GitHubPullRequestApi.getPullRequestDiff")(function (input) {
-      const filesPage = (page: number) =>
-        diffFilesPage({
-          cwd: input.cwd,
-          repository: input.repository,
-          host: input.host,
-          number: input.number,
-          page,
-          ...(input.commit === undefined ? {} : { commit: input.commit }),
-        });
+      const filesPage = (page: number) => diffFilesPage({ ...input, page });
       if (input.commit !== undefined && !isCommitSha(input.commit)) {
         return Effect.fail(new GitHubDiffCommitError({ cwd: input.cwd }));
       }
