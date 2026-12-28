@@ -272,10 +272,11 @@ function ProjectDetail({
   const canEditGroup = group.memberProjects.every((member) =>
     editableIds.has(member.environmentId),
   );
+  // `group` is also its preferred checkout; its members can start with another machine.
   const filePickerProject =
-    group.memberProjects.find(
-      (member) => environmentById.get(member.environmentId)?.serverConfig != null,
-    ) ?? group.memberProjects[0]!;
+    [group, ...group.memberProjects].find(
+      (checkout) => environmentById.get(checkout.environmentId)?.serverConfig != null,
+    ) ?? group;
   const removeProjectMembers = useRemoveProjectMembers();
   const projectNameEditedRef = useRef(false);
 
