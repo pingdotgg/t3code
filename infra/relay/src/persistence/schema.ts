@@ -264,6 +264,9 @@ export const relayHostRequests = pgTable(
       .on(table.environmentId, table.hostKeyThumbprint)
       .where(sql`${table.status} in ('pending', 'approved')`),
     index("idx_relay_host_requests_expires").on(table.expiresAt),
+    index("idx_relay_host_requests_approver")
+      .on(table.approverUserId)
+      .where(sql`${table.status} = 'approved'`),
   ],
 );
 
