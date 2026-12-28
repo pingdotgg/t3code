@@ -13815,6 +13815,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     status: "idle" as const,
                     updatedAt: now,
                   });
+                  if (resumedProviderThread.appThreadId !== null) {
+                    yield* Ref.set(lastTurnRoute, {
+                      threadId: resumedProviderThread.appThreadId,
+                      providerThreadId: resumedProviderThread.id,
+                    });
+                    if (followsAgentWorkState && (yield* Ref.get(wakeBuffer)).length > 0) {
+                      yield* offerContinuationRun(sessionId);
+                    }
+                  }
                   return resumedProviderThread;
                 }),
               );

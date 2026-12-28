@@ -2973,4 +2973,66 @@ describe("AcpRegistryAdapter", () => {
         });
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("offers ACP v2 continuation wakes after resumeThread before any turn starts", () =>
+    Effect.gen(function* () {
+      const init = defaultAcpInitializeResult({
+        protocolVersion: 2,
+        agentInfo: { name: "amp-acp", version: "0.14.0" },
+        agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
+      });
+      const resumed = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/amp-acp" },
+        runtime: {
+          sessionId: ROOT,
+          initializeResult: init,
+          onLoadSession: (id) => Effect.succeed(startResult(id, init)),
+          onResumeSession: (id) => Effect.succeed(startResult(id, init)),
+        },
+      });
+      const providerThread = yield* resumed.thread.resume();
+      yield* emit(
+        resumed.controller(),
+        u.state("running"),
+        u.chunk("Colleague replied.", "external-1"),
+        u.idle(),
+      );
+      yield* resumed.awaitMarker("after resumed wake");
+      assert.lengthOf(resumed.offers, 1);
+      assert.equal(resumed.offers[0]!.threadId, resumed.threadId);
+      assert.equal(resumed.offers[0]!.providerThreadId, providerThread.id);
+      yield* resumed.offers[0]!.dispatchIfCurrent!(Effect.void);
+      const { turn: cont, terminal } = yield* resumed.thread.turn("wake", resumed.continuation);
+      assert.equal(terminal.status, "completed");
+      assert.include(resumed.harness.assistantText(cont), "Colleague replied.");
+
+      const buffered = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/amp-acp" },
+        runtime: {
+          sessionId: ROOT,
+          initializeResult: init,
+          onLoadSession: (id) => Effect.succeed(startResult(id, init)),
+          onResumeSession: (id) => Effect.succeed(startResult(id, init)),
+        },
+      });
+      yield* emit(
+        buffered.controller(),
+        u.state("running"),
+        u.chunk("Arrived before resume.", "external-2"),
+        u.idle(),
+      );
+      yield* buffered.awaitMarker("before resume");
+      assert.lengthOf(buffered.offers, 0);
+      yield* buffered.thread.resume();
+      yield* Queue.take(buffered.offered);
+      assert.lengthOf(buffered.offers, 1);
+      yield* buffered.offers[0]!.dispatchIfCurrent!(Effect.void);
+      const { turn: cont2, terminal: terminal2 } = yield* buffered.thread.turn(
+        "wake",
+        buffered.continuation,
+      );
+      assert.equal(terminal2.status, "completed");
+      assert.include(buffered.harness.assistantText(cont2), "Arrived before resume.");
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
