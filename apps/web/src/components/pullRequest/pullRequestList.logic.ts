@@ -722,14 +722,15 @@ export function scorePullRequestMatch(entry: PullRequestListEntry, query: string
   if (repository.includes(needle)) return 40;
 
   const visibleFields = [title, repository, branch, author];
+  const matchesVisibleTerm = (term: string) => visibleFields.some((field) => field.includes(term));
   const matchesNumberTerm = (term: string) =>
-    /^#?\d+$/u.test(term) && term.replace(/^#/u, "") === String(entry.number);
+    /^#?\d+$/u.test(term) &&
+    (term.replace(/^#/u, "") === String(entry.number) ||
+      matchesVisibleTerm(term.replace(/^#/u, "")));
   if (
     terms.length > 1 &&
     terms.every((term) =>
-      /^#?\d+$/u.test(term)
-        ? matchesNumberTerm(term)
-        : visibleFields.some((field) => field.includes(term)),
+      /^#?\d+$/u.test(term) ? matchesNumberTerm(term) : matchesVisibleTerm(term),
     )
   ) {
     return 35;
