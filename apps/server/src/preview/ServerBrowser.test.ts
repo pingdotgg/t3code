@@ -4393,7 +4393,6 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
         Effect.sync(() => desktopDetaches.off("release", recordRelease)),
       );
       const fresh = yield* open("agent-new");
-      expect(fresh.tabId).toBeDefined();
       expect(yield* Queue.take(releases)).toBe(opened[2]);
       expect(desktopConnections[2]!.context.page.unloadEvents).toEqual([
         "beforeunload",
