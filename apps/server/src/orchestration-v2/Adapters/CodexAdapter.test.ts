@@ -3391,13 +3391,34 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
   // regression: #68019 Codex resends earlier recordings, so they count toward its 64 MiB budget.
   // Codex drops older audio itself, but only for a provider named "OpenAI".
   it.effect.each([
-    { provider: "Hub", expected: [3, 0] },
-    { provider: "OpenAI", expected: [3, 1] },
-  ])("counts earlier turns' native audio toward Codex's decoded budget ($provider)", (row) =>
+    { provider: "Hub", extension: "wav", reloaded: false, expected: [3, 0] },
+    // iOS records AAC, whose size on disk is a fraction of its decoded size.
+    { provider: "Hub", extension: "m4a", reloaded: true, expected: [3, 0] },
+    { provider: "OpenAI", extension: "wav", reloaded: false, expected: [3, 1] },
+  ])("counts earlier turns' native audio toward Codex's decoded budget (%o)", (row) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const attachmentsDir = yield* fs.makeTempDirectoryScoped();
       const makeClip = Effect.fnUntraced(function* (id: string, seconds: number) {
+        if (row.extension === "m4a") {
+          const movie = Buffer.alloc(100);
+          movie.writeUInt32BE(1_000, 12);
+          movie.writeUInt32BE(seconds * 1_000, 16);
+          const bytes = Buffer.from(
+            box("ftyp", "isom\0\0\0\0") +
+              box("moov", box("mvhd", movie.toString("latin1")) + track("soun")),
+            "latin1",
+          );
+          const clip = {
+            type: "file" as const,
+            id,
+            name: `${id}.m4a`,
+            mimeType: "audio/mp4",
+            sizeBytes: bytes.length,
+          };
+          yield* fs.writeFile(resolveAttachmentPath({ attachmentsDir, attachment: clip })!, bytes);
+          return clip;
+        }
         const dataBytes = seconds * 16_000 * 2;
         const clip = {
           type: "file" as const,
@@ -3422,7 +3443,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         makeClip(`voice-${index}`, seconds),
       );
       const later = yield* makeClip("voice-later", 402);
-      const { thread, controller } = yield* openCodexHarness({
+      const { thread, controller, nativeThreadId } = yield* openCodexHarness({
         scenario: "codex-wav-thread-decoded-budget",
         attachmentsDir,
         client: {
@@ -3461,6 +3482,12 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         ]),
       });
       yield* thread.turn("", { attachments: earlier });
+      const historyReads = () =>
+        controller.requests().filter(({ method }) => method === "thread/items/list").length;
+      assert.equal(historyReads(), 0);
+      if (row.reloaded) {
+        yield* controller.emitNotification("thread/closed", { threadId: nativeThreadId() });
+      }
       yield* thread.turn("", { attachments: [later] });
       const nativeClips = controller
         .requests()
@@ -3472,6 +3499,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
             ).input.filter((item) => item.type === "localAudio").length,
         );
       assert.deepEqual(nativeClips, row.expected);
+      assert.equal(historyReads(), row.reloaded ? 1 : 0);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -4041,7 +4069,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
   );
 
   // regression: #33747 Codex refuses thread/resume until an unsubscribed thread finishes closing
-  it.effect("waits for thread/closed after a closing error on resume", () =>
+  it.effect("historyReads for thread/closed after a closing error on resume", () =>
     Effect.gen(function* () {
       let resumeAttempts = 0;
       const { harness, thread, nativeThreadId } = yield* openCodexHarness({
@@ -5931,77 +5959,79 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("keeps commands interrupted after native thread closure and waits on awaitClosed", () =>
-    Effect.gen(function* () {
-      const releaseClose = yield* Deferred.make<void>();
-      const {
-        harness,
-        thread,
-        controller,
-        hasPendingBackgroundWork,
-        nativeThreadId,
-        continuationRequests,
-      } = yield* openCodexHarness({
-        scenario: "codex-bg-thread-closed",
-        client: {
-          onTurnStart: ({ threadId, turnId, controller }) =>
-            Effect.gen(function* () {
-              yield* controller.emitCommand({
-                threadId,
-                turnId,
-                id: "bg-cmd",
-                command: BG_COMMAND,
-                processId: "4242",
-                status: "inProgress",
-              });
-              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
-            }),
-          onRequest: (method, params, ctrl, fallback) => {
-            if (method === "thread/backgroundTerminals/list") {
-              return Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null });
-            }
-            if (method === "thread/unsubscribe") {
-              const threadId = (params as { readonly threadId: string }).threadId;
-              return ctrl
-                .schedule(
-                  Deferred.await(releaseClose).pipe(
-                    Effect.andThen(ctrl.emitNotification("thread/closed", { threadId })),
-                  ),
-                )
-                .pipe(Effect.as({ status: "unsubscribed" }));
-            }
-            return fallback();
+  it.effect(
+    "keeps commands interrupted after native thread closure and historyReads on awaitClosed",
+    () =>
+      Effect.gen(function* () {
+        const releaseClose = yield* Deferred.make<void>();
+        const {
+          harness,
+          thread,
+          controller,
+          hasPendingBackgroundWork,
+          nativeThreadId,
+          continuationRequests,
+        } = yield* openCodexHarness({
+          scenario: "codex-bg-thread-closed",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.emitCommand({
+                  threadId,
+                  turnId,
+                  id: "bg-cmd",
+                  command: BG_COMMAND,
+                  processId: "4242",
+                  status: "inProgress",
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+            onRequest: (method, params, ctrl, fallback) => {
+              if (method === "thread/backgroundTerminals/list") {
+                return Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null });
+              }
+              if (method === "thread/unsubscribe") {
+                const threadId = (params as { readonly threadId: string }).threadId;
+                return ctrl
+                  .schedule(
+                    Deferred.await(releaseClose).pipe(
+                      Effect.andThen(ctrl.emitNotification("thread/closed", { threadId })),
+                    ),
+                  )
+                  .pipe(Effect.as({ status: "unsubscribed" }));
+              }
+              return fallback();
+            },
           },
-        },
-      });
-      yield* thread.turn("Start bg.");
-      assert.isTrue(yield* hasPendingBackgroundWork);
+        });
+        yield* thread.turn("Start bg.");
+        assert.isTrue(yield* hasPendingBackgroundWork);
 
-      const unload = yield* harness.session.unloadThread!({
-        providerThread: thread.currentProviderThread(),
-        awaitClosed: true,
-      }).pipe(Effect.forkScoped);
-      yield* controller.emitNotification("thread/closed", { threadId: "unrelated-thread" });
-      assert.isTrue(yield* hasPendingBackgroundWork);
+        const unload = yield* harness.session.unloadThread!({
+          providerThread: thread.currentProviderThread(),
+          awaitClosed: true,
+        }).pipe(Effect.forkScoped);
+        yield* controller.emitNotification("thread/closed", { threadId: "unrelated-thread" });
+        assert.isTrue(yield* hasPendingBackgroundWork);
 
-      yield* Deferred.succeed(releaseClose, undefined);
-      yield* Fiber.join(unload);
-      yield* harness.awaitEventOf(
-        "turn_item.updated",
-        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
-      );
-      // A late item/completed after thread/closed must not wake or reopen the command.
-      yield* controller.emitCommand({
-        threadId: nativeThreadId(),
-        turnId: "fake-codex-turn-1",
-        id: "bg-cmd",
-        command: BG_COMMAND,
-        processId: "4242",
-        status: "completed",
-      });
-      assert.isFalse(yield* hasPendingBackgroundWork);
-      assert.isEmpty(continuationRequests);
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+        yield* Deferred.succeed(releaseClose, undefined);
+        yield* Fiber.join(unload);
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
+        );
+        // A late item/completed after thread/closed must not wake or reopen the command.
+        yield* controller.emitCommand({
+          threadId: nativeThreadId(),
+          turnId: "fake-codex-turn-1",
+          id: "bg-cmd",
+          command: BG_COMMAND,
+          processId: "4242",
+          status: "completed",
+        });
+        assert.isFalse(yield* hasPendingBackgroundWork);
+        assert.isEmpty(continuationRequests);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([true, "still_running", "thread_unloaded"] as const)(
