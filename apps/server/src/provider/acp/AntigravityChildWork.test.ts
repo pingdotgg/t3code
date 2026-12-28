@@ -827,8 +827,8 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             .makeDirectory(path.dirname(file), { recursive: true })
             .pipe(Effect.andThen(fs.writeFileString(file, body)));
         };
-        const pending = () =>
-          readAntigravityPendingReply({ profileDirectory: profile, sessionId: ROOT });
+        const pending = (promptSentAt?: number) =>
+          readAntigravityPendingReply({ profileDirectory: profile, sessionId: ROOT, promptSentAt });
 
         // Empty profile or invalid session id fails closed.
         expect(yield* pending()).toBe(false);
@@ -853,6 +853,15 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           }),
         );
         expect(yield* pending()).toBe(true);
+
+        // One the latest prompt left unread is not waiting; one queued since that prompt is.
+        const queuedAt = "2026-12-04T12:23:29.839402Z";
+        yield* write(
+          ["messages", "high-1.json"],
+          JSON.stringify({ id: "high-1", priority: "MESSAGE_PRIORITY_HIGH", timestamp: queuedAt }),
+        );
+        expect(yield* pending(Date.parse(queuedAt) + 1)).toBe(false);
+        expect(yield* pending(Date.parse(queuedAt) - 1)).toBe(true);
 
         // Once marked read in read.json and followed by a completed PLANNER_RESPONSE, nothing is pending.
         yield* write(["messages", "read.json"], JSON.stringify({ "high-1": true }));

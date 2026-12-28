@@ -84,7 +84,8 @@ export function filePreviewKind(
   if (binary) return binary;
   if (mime === "application/pdf") return "pdf";
   if (mime === "text/html") return "html";
-  if (mime === "text/markdown" || mime === "text/x-markdown") return "markdown";
+  if (mime === "text/markdown" || mime === "text/x-markdown" || mime === "text/mdx")
+    return "markdown";
   // Linux's MIME database assigns .mdx to Sega 32X ROMs; text decoding still rejects binary bytes.
   if (extension === ".mdx" && mime === "application/x-genesis-32x-rom") return "markdown";
   if (richDocuments && mime === "text/vnd.mermaid") return "mermaid";
@@ -98,6 +99,9 @@ export function filePreviewKind(
   if (mime.startsWith("image/")) return "image";
   // PLS and ASX playlists are text that no browser plays; Chromium still labels them audio/* or video/*.
   if (mime === "audio/x-scpls" || mime === "audio/x-ms-asx" || isAsxPlaylistName(name))
+    return "text";
+  // HLS streams (.m3u8) can carry the same MIME type as a text playlist.
+  if (extension === ".m3u" && (mime === "audio/x-mpegurl" || mime === "audio/mpegurl"))
     return "text";
   if (isGoModuleFile(name, mime)) return "text";
   if (mime.startsWith("video/") && !generic) return "video";
