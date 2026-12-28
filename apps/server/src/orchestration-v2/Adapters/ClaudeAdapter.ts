@@ -9122,7 +9122,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     : task.kind === "command" &&
                       previous?.command === undefined &&
                       isClaudeSleepTimer(task.command);
-                roster.set(task.taskId, task);
+                // Claude can name the owner in the task list and leave it out of the task's start.
+                roster.set(
+                  task.taskId,
+                  task.parentTaskId === undefined && previous?.parentTaskId !== undefined
+                    ? { ...task, parentTaskId: previous.parentTaskId }
+                    : task,
+                );
                 return [startedWait, new Map(current).set(nativeThreadId, roster)] as const;
               },
             );
@@ -17709,7 +17715,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     if (
                       message.status === "completed" &&
                       !launchedInForeground &&
-                      [...roster.values()].some((task) => task.parentTaskId === message.task_id)
+                      // A listed task is a command or monitor, which owns no work.
+                      !roster.has(message.task_id) &&
+                      roster.values().some((task) => task.parentTaskId === message.task_id)
                     ) {
                       appliedSubagentOutcomes.add(message);
                       waitingSubagentNotices.set(message.task_id, message);
