@@ -12,7 +12,7 @@ import {
   type PublishComparison,
   type PublishObservation,
 } from "./shadowPublish.ts";
-import { claimDeviceTokens } from "./tokenClaims.ts";
+import { claimDeviceTokens, releaseDroppedTokens } from "./tokenClaims.ts";
 
 const PRUNE_INTERVAL_MS = 60 * 60_000;
 
@@ -48,12 +48,21 @@ export const layer = ActivityAccountObject.make(
           userId: string,
           copy: AccountCopy,
         ) {
-          const generation = yield* run(ActivityAccountStore.applyCopy(copy));
-          yield* claimDeviceTokens({
+          const after = copy.state?.devices ?? [];
+          // Before the copy is stored, so a failure here is repeated with it.
+          yield* releaseDroppedTokens({
             userId,
-            devices: copy.state?.devices ?? [],
+            before: yield* run(ActivityAccountStore.devices),
+            after,
+            release: (digest, release) => owners.getByName(digest).release(release),
+          });
+          const generation = yield* run(ActivityAccountStore.applyCopy(copy));
+          const { refused } = yield* claimDeviceTokens({
+            userId,
+            devices: after,
             claim: (digest, claim) => owners.getByName(digest).claim(claim),
           });
+          yield* Effect.annotateCurrentSpan({ "relay.activity_shadow.tokens_refused": refused });
           if (copy.state !== null) yield* schedulePrune;
           return { generation };
         }),

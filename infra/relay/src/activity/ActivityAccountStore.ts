@@ -120,9 +120,10 @@ export const applyCopy = Effect.fn("ActivityAccountStore.applyCopy")(function* (
         `;
       }
       for (const thread of copy.state?.threads ?? []) {
-        // Only fills gaps: a thread this object already has is at least as new.
+        // A thread this object already has is usually at least as new. It is older when nobody was
+        // to be told about its last publish, or when its machine left the account and came back.
         yield* sql`
-          INSERT OR IGNORE INTO threads ${sql.insert({
+          INSERT INTO threads ${sql.insert({
             environment_id: thread.environmentId,
             environment_public_key: thread.environmentPublicKey,
             thread_id: thread.threadId,
@@ -132,6 +133,9 @@ export const applyCopy = Effect.fn("ActivityAccountStore.applyCopy")(function* (
             proof_jtis: encodeStrings(thread.proofJtis),
             previous_proof_jtis: encodeStrings(thread.previousProofJtis),
           })}
+          ON CONFLICT DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at
+            WHERE excluded.updated_at > threads.updated_at
+              OR (excluded.updated_at = threads.updated_at AND threads.state = 'null')
         `;
       }
       yield* sql`DELETE FROM devices`;

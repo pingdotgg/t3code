@@ -12,7 +12,12 @@ import * as ActivityShadow from "../../src/activity/ActivityShadow.ts";
 import * as PermissionWatermarkStore from "../../src/activity/PermissionWatermarkStore.ts";
 import * as PushTokenOwnerStore from "../../src/activity/PushTokenOwnerStore.ts";
 import { observePublish, type PublishComparison } from "../../src/activity/shadowPublish.ts";
-import { claimDeviceTokens } from "../../src/activity/tokenClaims.ts";
+import {
+  claimDeviceTokens,
+  releaseDroppedTokens,
+  tokenDigest,
+  type TokenKind,
+} from "../../src/activity/tokenClaims.ts";
 
 /** One in-memory SQLite database per object, running the objects' real stores. */
 const makeObjects = (
@@ -67,10 +72,18 @@ export const makeFakeActivityWorker = Effect.gen(function* () {
         "apply-copy",
         userId,
         Effect.gen(function* () {
-          const generation = yield* accounts.run(userId, ActivityAccountStore.applyCopy(copy));
-          const refused = yield* claimDeviceTokens({
+          const after = copy.state?.devices ?? [];
+          yield* releaseDroppedTokens({
             userId,
-            devices: copy.state?.devices ?? [],
+            before: yield* accounts.run(userId, ActivityAccountStore.devices),
+            after,
+            release: (digest, release) =>
+              tokenOwners.run(digest, PushTokenOwnerStore.release(release)),
+          });
+          const generation = yield* accounts.run(userId, ActivityAccountStore.applyCopy(copy));
+          const { refused } = yield* claimDeviceTokens({
+            userId,
+            devices: after,
             claim: (digest, claim) => tokenOwners.run(digest, PushTokenOwnerStore.claim(claim)),
           });
           if (refused > 0) refusedTokens.push({ userId, refused });
@@ -98,6 +111,10 @@ export const makeFakeActivityWorker = Effect.gen(function* () {
     watermark: watermarks.run("permissions", PermissionWatermarkStore.read),
     comparisons,
     refusedTokens,
+    tokenHolder: (platform: "ios" | "android", kind: TokenKind, token: string) =>
+      tokenDigest(platform, kind, token).pipe(
+        Effect.flatMap((digest) => tokenOwners.run(digest, PushTokenOwnerStore.holder)),
+      ),
     unreachable,
     layer: Layer.merge(
       Layer.succeed(ActivityObjects.ActivityObjects, service),

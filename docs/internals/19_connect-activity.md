@@ -28,13 +28,14 @@ Postgres stays authoritative for who may publish and who receives. An account ob
   permissions, so they match. An object replaces its copy only with a higher generation, which makes
   late, repeated and reordered deliveries harmless. Filling a new account is the same operation.
 - **Accounts that lost a permission go first** in each round. Accounts that gained one don't wait for
-  them. When a machine moves between accounts, the old account may keep showing what it already had
+  them, and an account whose object fails waits until every other one had its turn. When a machine moves between accounts, the old account may keep showing what it already had
   for up to the freshness limit, but it can't receive anything new: the machine's old credential no
   longer works.
 
 ## Proving the copy is fresh
 
-An object must not act on a copy more than 30 seconds old. A heartbeat would only prove that the feed
+An object must stop accepting publishes and sending when it can't prove that its copy is recent (see
+[accountCopy.ts](../../infra/relay/src/activity/accountCopy.ts) for the limit). A heartbeat would only prove that the feed
 is running. The watermark proves more: it is the answer to one query, made at time `T`, for every
 account that still has an undelivered change. So at `T`, every other account was up to date. A change
 still inside an open transaction isn't in the answer, but it also commits after `T`.
@@ -42,7 +43,7 @@ still inside an open transaction isn't in the answer, but it also commits after 
 The query must read the primary without a cache. It asks for one more account than the watermark can
 list, and publishes nothing when there are too many. An account may accept publishes and send only
 while the watermark is recent and does not list it, so one broken object blocks only itself. The limit
-in code is 25 seconds. The other 5 allow for clock differences between Cloudflare machines.
+in code is a little shorter than the promise, because Cloudflare's machines don't share a clock.
 
 When Postgres stalls, the watermark ages out and phone updates stop. That is intended: without proof,
 the object cannot know that a machine was unlinked. Hosts get the rate-limit answer they already
@@ -58,6 +59,8 @@ its provider, type and value.
   arrives. A copied account claims its tokens with their original registration times, so an old copy
   never beats a later registration. The same rule fills in tokens from before claims existed.
 - **Release.** A sign-out leaves an empty record with its time, so an old copy can't revive the token.
+  A token that a newer copy no longer lists is released as of its own registration, not as of now:
+  another account may have registered it since, and its claim may arrive later.
 - **Check.** Right before calling APNs or FCM, the sender checks that its claim is still current. A
   push already on its way to Apple or Google can't be recalled.
 

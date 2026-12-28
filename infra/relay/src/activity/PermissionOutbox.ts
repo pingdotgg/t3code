@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
-import { and, asc, desc, eq, gte, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lt, ne, notInArray, sql } from "drizzle-orm";
 
 import * as RelayDb from "../db.ts";
 import {
@@ -59,17 +59,25 @@ export class PermissionOutbox extends Context.Service<
     readonly forget: (input: {
       readonly userId: string;
     }) => Effect.Effect<void, PermissionOutboxPersistenceError>;
-    /** Whether any account is copied to an object. */
-    readonly hasCopies: Effect.Effect<boolean, PermissionOutboxPersistenceError>;
+    /**
+     * Whether any account is copied to an object. Here and below, `shadows` is false while the
+     * shadow is turned off, which leaves only deleted accounts.
+     */
+    readonly hasCopies: (input: {
+      readonly shadows: boolean;
+    }) => Effect.Effect<boolean, PermissionOutboxPersistenceError>;
     /** Accounts whose object is behind, those that lost a permission first. */
     readonly pendingCopies: (input: {
       readonly limit: number;
+      readonly shadows: boolean;
+      readonly except: ReadonlySet<string>;
     }) => Effect.Effect<
       ReadonlyArray<{ readonly userId: string; readonly copy: AccountCopy }>,
       PermissionOutboxPersistenceError
     >;
     readonly pendingAccounts: (input: {
       readonly limit: number;
+      readonly shadows: boolean;
     }) => Effect.Effect<ReadonlyArray<string>, PermissionOutboxPersistenceError>;
     /**
      * Records the generation an object holds, which can be older than the account's latest. One
@@ -84,10 +92,14 @@ export class PermissionOutbox extends Context.Service<
 
 const byUserId = Order.mapInput(Order.String, (change: PermissionChange) => change.userId);
 
-const isPending = and(
-  ne(relayActivityAccounts.mode, "off"),
-  lt(relayActivityAccounts.deliveredGeneration, relayActivityAccounts.generation),
-);
+// Turning the shadow off stops its copies, but a deleted account must still be emptied.
+const isCopied = (shadows: boolean) =>
+  shadows ? ne(relayActivityAccounts.mode, "off") : eq(relayActivityAccounts.mode, "deleted");
+const isPending = (shadows: boolean) =>
+  and(
+    isCopied(shadows),
+    lt(relayActivityAccounts.deliveredGeneration, relayActivityAccounts.generation),
+  );
 const revocationsFirst = [
   desc(
     sql`${relayActivityAccounts.revokedGeneration} > ${relayActivityAccounts.deliveredGeneration}`,
@@ -255,17 +267,21 @@ const make = Effect.gen(function* () {
       Effect.mapError(failure("forget")),
     ),
 
-    hasCopies: db
-      .select({ userId: relayActivityAccounts.userId })
-      .from(relayActivityAccounts)
-      .where(ne(relayActivityAccounts.mode, "off"))
-      .limit(1)
-      .pipe(
-        Effect.map((rows) => rows.length > 0),
-        Effect.mapError(failure("read")),
-      ),
+    hasCopies: Effect.fn("relay.permission_outbox.has_copies")(function* ({ shadows }) {
+      const rows = yield* db
+        .select({ userId: relayActivityAccounts.userId })
+        .from(relayActivityAccounts)
+        .where(isCopied(shadows))
+        .limit(1)
+        .pipe(Effect.mapError(failure("read")));
+      return rows.length > 0;
+    }),
 
-    pendingCopies: Effect.fn("relay.permission_outbox.pending_copies")(function* ({ limit }) {
+    pendingCopies: Effect.fn("relay.permission_outbox.pending_copies")(function* ({
+      limit,
+      shadows,
+      except,
+    }) {
       const rows = yield* db
         .select({
           userId: relayActivityAccounts.userId,
@@ -276,7 +292,7 @@ const make = Effect.gen(function* () {
           threads: threadsOfAccount,
         })
         .from(relayActivityAccounts)
-        .where(isPending)
+        .where(and(isPending(shadows), notInArray(relayActivityAccounts.userId, [...except])))
         .orderBy(...revocationsFirst)
         .limit(limit)
         .pipe(Effect.mapError(failure("read")));
@@ -307,11 +323,14 @@ const make = Effect.gen(function* () {
       }));
     }),
 
-    pendingAccounts: Effect.fn("relay.permission_outbox.pending_accounts")(function* ({ limit }) {
+    pendingAccounts: Effect.fn("relay.permission_outbox.pending_accounts")(function* ({
+      limit,
+      shadows,
+    }) {
       const rows = yield* db
         .select({ userId: relayActivityAccounts.userId })
         .from(relayActivityAccounts)
-        .where(isPending)
+        .where(isPending(shadows))
         .limit(limit)
         .pipe(Effect.mapError(failure("read")));
       return rows.map((row) => row.userId);
