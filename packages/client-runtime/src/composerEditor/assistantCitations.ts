@@ -5,10 +5,10 @@ import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
+import { composerCodeBlockRanges } from "@t3tools/shared/composerCodeFence";
 import type { EnvironmentThreadShell } from "../state/models.ts";
 import { threadHandoffClosesComposer } from "../state/peerLinks.ts";
 import { resolveThreadOrigin } from "../threadOrigin.ts";
-import { composerCodeBlockRanges } from "./codeFence.ts";
 import { leadingBoundary } from "./inlineContextReferences.ts";
 
 export function subagentCitationParent(thread: EnvironmentThreadShell | null) {
