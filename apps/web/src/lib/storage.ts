@@ -144,13 +144,12 @@ const recordOf = (field: SavedField | undefined) =>
 export function createTabMergedStorage(options?: {
   /** Each companion entry is saved from the same tab as the source entry it describes. */
   readonly pairedFields?: ReadonlyArray<readonly [sourceField: string, companionField: string]>;
-  /** Entries with the same key in these fields are all saved from the tab that changed one of them. */
-  readonly groupedFields?: ReadonlyArray<string>;
 }): PersistStorage<SavedFields> & {
-  /** Also drops an entry that only another tab saved, with the next write. */
-  forget: (key: string) => void;
-  /** Saves this tab's plain value with the next write. Without it, the stored one is kept. */
-  claim: (field: string) => void;
+  /**
+   * Saves what this tab holds for a record key, or for a field with one value, with the next write:
+   * also when it did not change here, and also when this tab holds nothing for it.
+   */
+  claim: (key: string) => void;
 } {
   const memory = createMemoryStorage();
   const storage = () => (typeof window === "undefined" ? memory : window.localStorage);
@@ -161,7 +160,6 @@ export function createTabMergedStorage(options?: {
   let lastWrite: { text: string; value: StorageValue<SavedFields> } | null = null;
   /** Stored text without entries from other tabs. While it is still stored there is nothing to merge. */
   let ownText: string | null = null;
-  const forgotten = new Set<string>();
   const claimed = new Set<string>();
 
   const readStored = (text: unknown) => {
@@ -190,8 +188,7 @@ export function createTabMergedStorage(options?: {
         // A failed read or write leaves the baseline alone, so the next change saves this one too.
         const storedText = storage().getItem(name);
         const own = storedText === ownText;
-        const edited = forgotten.size > 0 || claimed.size > 0;
-        if (!own && !edited && baseline && Equal.equals(baseline, value)) return;
+        if (!own && claimed.size === 0 && baseline && Equal.equals(baseline, value)) return;
         const stored = own ? null : readStored(storedText);
         const merges = stored?.version === value.version;
         const state: SavedFields = { ...value.state };
@@ -206,26 +203,11 @@ export function createTabMergedStorage(options?: {
               local,
               recordOf(baseline?.state[field]),
             );
-            for (const key of forgotten) {
-              if (!(key in local)) delete entries[key];
-            }
-            state[field] = entries;
-          }
-          const grouped = (options?.groupedFields ?? []).map((field) => ({
-            entries: recordOf(state[field]),
-            local: recordOf(value.state[field]),
-            previous: recordOf(baseline?.state[field]),
-          }));
-          const changedKeys = grouped.flatMap(({ local, previous }) =>
-            Object.keys({ ...local, ...previous }).filter(
-              (key) => !Equal.equals(local[key], previous[key]),
-            ),
-          );
-          for (const key of new Set(changedKeys)) {
-            for (const { entries, local } of grouped) {
+            for (const key of claimed) {
               if (key in local) entries[key] = local[key];
               else delete entries[key];
             }
+            state[field] = entries;
           }
           for (const [sourceField, companionField] of options?.pairedFields ?? []) {
             const local = recordOf(value.state[sourceField]);
@@ -252,7 +234,6 @@ export function createTabMergedStorage(options?: {
         lastWrite = { text, value: merged };
         ownText = merges ? null : text;
         baseline = value;
-        forgotten.clear();
         claimed.clear();
       } catch {}
     },
@@ -263,7 +244,6 @@ export function createTabMergedStorage(options?: {
         storage().removeItem(name);
       } catch {}
     },
-    forget: (key) => void forgotten.add(key),
-    claim: (field) => void claimed.add(field),
+    claim: (key) => void claimed.add(key),
   };
 }

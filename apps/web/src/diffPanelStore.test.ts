@@ -207,17 +207,21 @@ describe("diffPanelStore", () => {
       expect(await saved(refA)).toEqual({ selection: release, repository: "/work/web" });
       expect((await openTab()).getState().defaultScope).toBe("unstaged");
 
-      // The first tab's repository does not have this commit.
+      // The first tab's repository does not have this commit. The second pick is no change here.
+      second.getState().selectCommit(refA, "abc123", null);
+      first.getState().selectGitScope(refA, "unstaged");
       second.getState().selectCommit(refA, "abc123", null);
       expect(await saved(refA)).toEqual({
         selection: { kind: "commit", sha: "abc123", baseRef: null },
         repository: null,
       });
 
-      // Only the repository changes in the tab that saves last, and its scope pick is not a change.
       first.getState().selectGitRepository(refA, "/work/api");
       second.getState().setDefaultScope("branch");
-      expect(await saved(refA)).toEqual({ selection: release, repository: "/work/api" });
+      expect(await saved(refA)).toEqual({
+        selection: { kind: "unstaged" },
+        repository: "/work/api",
+      });
       expect((await openTab()).getState().defaultScope).toBe("branch");
 
       first.getState().removeThread(refB);
