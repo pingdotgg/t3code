@@ -68,6 +68,7 @@ export function IssueFilterSearchScreen({
       onQueryChange={setQuery}
       candidates={candidates}
       allowed
+      notice={candidates.length > 0 ? known.error : null}
       pending={known.isPending && !loaded}
       loadError={known.error}
       onRetry={() => refreshIssueFilterCandidates(scopes)}

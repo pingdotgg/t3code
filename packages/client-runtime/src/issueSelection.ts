@@ -31,35 +31,37 @@ const asCandidate = (actor: IssueActor): IssueAssigneeCandidate => ({ ...actor, 
  */
 export function matchingIssueAssignees(
   detail: Assigned | null,
-  loaded: ReadonlyArray<IssueAssigneeCandidate>,
+  loaded: ReadonlyArray<IssueAssigneeCandidate> | null,
   searched: ReadonlyArray<IssueAssigneeCandidate>,
   query: string,
 ): ReadonlyArray<IssueAssigneeCandidate> {
   const needle = foldSearchText(query.trim());
-  const known = new Set(loaded.map((candidate) => candidate.id));
+  const known = new Set(loaded?.map((candidate) => candidate.id));
   const matched = new Set(searched.map((candidate) => candidate.id));
   const candidates = [
-    ...loaded.filter(
+    ...(loaded ?? []).filter(
       (candidate) =>
         matched.has(candidate.id) ||
         foldSearchText(`${candidate.login} ${candidate.name ?? ""}`).includes(needle),
     ),
     ...searched.filter((candidate) => !known.has(candidate.id)),
   ];
-  // The current assignee can be outside the team or the page the tracker returned.
-  const current = detail && singleAssignee(detail) ? detail.assignees[0] : undefined;
-  if (current && foldSearchText(`${current.login} ${current.name ?? ""}`).includes(needle)) {
-    const index = candidates.findIndex((person) => sameLogin(person, current));
-    if (index < 0) candidates.unshift(asCandidate(current));
-    else if (index > 0) candidates.unshift(...candidates.splice(index, 1));
-  }
-  return candidates;
+  // The current assignee can be outside the team or the page the tracker returned. Until that
+  // page is read the list stays empty, so a picker still shows its loading or error state.
+  const current =
+    loaded && detail && singleAssignee(detail)
+      ? detail.assignees.find((actor) => !candidates.some((person) => sameLogin(person, actor)))
+      : undefined;
+  return current && foldSearchText(`${current.login} ${current.name ?? ""}`).includes(needle)
+    ? [asCandidate(current), ...candidates]
+    : candidates;
 }
 
 /** An assignee picker's list while the tracker searches past what it loaded; a stale answer never shows. */
 export function issueAssigneeSearchView(input: {
   readonly detail: Assigned | null;
-  readonly loaded: ReadonlyArray<IssueAssigneeCandidate>;
+  /** Null until the tracker's list is read. */
+  readonly loaded: ReadonlyArray<IssueAssigneeCandidate> | null;
   readonly searchable: boolean;
   readonly query: string;
   readonly debouncedQuery: string;

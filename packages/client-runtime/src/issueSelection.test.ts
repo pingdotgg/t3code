@@ -47,6 +47,7 @@ describe("issue picker picks", () => {
     const bob = person("bob", "u3");
     const [sam] = matchingIssueAssignees(detail, [alice, bob], [], "sam");
     if (!sam) throw new Error("The current assignee must be removable");
+    expect(matchingIssueAssignees(detail, null, [], "")).toEqual([]);
     const initial = issueAssigneeSelection(detail, emptySelection());
     expect(initial.selected(sam)).toBe(true);
     const cleared = initial.toggle(sam);

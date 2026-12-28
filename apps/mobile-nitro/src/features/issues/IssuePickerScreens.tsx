@@ -99,7 +99,12 @@ export function IssueAssigneesScreen() {
   const { detail, access, draft } = picker;
   const allowed = access?.assignees === true;
   const selection = issueAssigneeSelection(detail, draft);
-  const candidates = matchingIssueAssignees(detail, picker.candidates?.assignees ?? [], [], query);
+  const candidates = matchingIssueAssignees(
+    detail,
+    picker.candidates?.assignees ?? null,
+    [],
+    query,
+  );
   return (
     <IssueCandidatesScreen
       title={m(msg("Assignees"))}

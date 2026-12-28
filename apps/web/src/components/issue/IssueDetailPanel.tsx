@@ -274,7 +274,7 @@ function IssueAssigneePicker({
   );
   const view = issueAssigneeSearchView({
     detail,
-    loaded: candidatesQuery.data?.assignees ?? [],
+    loaded: candidatesQuery.data?.assignees ?? null,
     searchable,
     query,
     debouncedQuery,

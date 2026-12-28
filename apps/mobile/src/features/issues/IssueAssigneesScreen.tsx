@@ -45,7 +45,7 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
   );
   const view = issueAssigneeSearchView({
     detail,
-    loaded: result.data?.assignees ?? [],
+    loaded: result.data?.assignees ?? null,
     searchable,
     query,
     debouncedQuery,
