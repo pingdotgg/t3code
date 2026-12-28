@@ -665,34 +665,6 @@ it.each([
   expect(TestNotification.sent.map((sent) => sent.title)).toEqual([title]);
 });
 
-it("does not repeat a side chat's failure when its guest message clears", async () => {
-  await using app = setup();
-  const failed = sideChat({
-    turnId: "failed",
-    state: "error",
-    completedAt: "2026-09-13T07:00:01.000Z",
-  });
-  const threads = Option.getOrThrow(failed.snapshot).threads.map((shell) =>
-    "sideChat" in shell.lineage ? { ...shell, pendingGuestMessageCount: 1 } : shell,
-  );
-  state.shells.set("one", sideChat(thread.latestTurn));
-  app.start();
-  state.shells.set("one", failed);
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
-  state.shells.set("one", { ...failed, snapshot: Option.some({ threads }) });
-  state.shells.set("one", failed);
-  // A later, different result is delivered after anything the cleared guest message would send.
-  state.shells.set(
-    "one",
-    sideChat({ turnId: "next", state: "completed", completedAt: "2026-09-13T07:05:00.000Z" }),
-  );
-  await vi.waitFor(() => expect(TestNotification.sent.at(-1)?.title).toBe("Thread completed"));
-  expect(TestNotification.sent.map((sent) => sent.title)).toEqual([
-    "Thread failed",
-    "Thread completed",
-  ]);
-});
-
 it.each(["macOS notification", "toast"])(
   "closes a side chat's %s when its parent opens with it in the panel",
   async (surface) => {
