@@ -65,13 +65,13 @@ it.effect(
       const report = { service: "connect", level: "problems", title: "", body: "" };
       expect((yield* AdminSite.handle(submit("/report", report), AUTHOR)).status).toBe(303);
       const second = yield* AdminSite.handle(
-        submit("/report", { ...report, body: "Reported twice." }),
+        submit("/report", { ...report, level: "down", body: "Reported twice." }),
         AUTHOR,
       );
       expect(second.status).toBe(409);
-      // The text moves to the open incident's update form, not to a report about something else.
+      // The text and level move to the open incident's update form, not to a report about something else.
       expect(yield* Effect.promise(() => second.text())).toMatch(
-        /action="\/post"[\s\S]*>Reported twice\.<\/textarea[\s\S]*action="\/resolve"/,
+        /action="\/post"[\s\S]*value="down"\s+checked[\s\S]*>\n?Reported twice\.<\/textarea[\s\S]*action="\/resolve"/,
       );
       expect(yield* status).toMatchObject({
         connect: { state: "problems" },
@@ -97,7 +97,7 @@ it.effect("a problem elsewhere never reads as a T3 Connect outage", () =>
     const report = { service: "other", level: "down", title: "", body: "Downloads fail." };
     const refused = yield* AdminSite.handle(submit("/report", report), AUTHOR);
     expect(refused.status).toBe(400);
-    expect(yield* Effect.promise(() => refused.text())).toMatch(/>Downloads fail\.<\/textarea/);
+    expect(yield* Effect.promise(() => refused.text())).toMatch(/>\n?Downloads fail\.<\/textarea/);
     yield* AdminSite.handle(submit("/report", { ...report, title: "Downloads fail" }), AUTHOR);
     expect(yield* status).toMatchObject({
       connect: { state: "unknown" },

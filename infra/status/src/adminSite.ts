@@ -194,8 +194,20 @@ const levels = (selected: typeof Incidents.Level.Type) =>
     </div>
   </fieldset>`;
 
-/** `message` is an update someone already typed; it opens the form with it filled in. */
-const incidentPanel = (incident: Incidents.Incident, now: number, message: string | undefined) =>
+const written = (draft: FormData | undefined, name: string) => {
+  const value = draft?.get(name);
+  return typeof value === "string" ? value : "";
+};
+
+const levelIn = (draft: FormData | undefined, fallback: typeof Incidents.Level.Type) =>
+  written(draft, "level") === "problems"
+    ? "problems"
+    : written(draft, "level") === "down"
+      ? "down"
+      : fallback;
+
+/** `draft` is a refused report about this incident; it opens the update form with it filled in. */
+const incidentPanel = (incident: Incidents.Incident, now: number, draft: FormData | undefined) =>
   html` <section class="incident">
     <h1 class="now">${mark(incident.level)}<span>${incident.title}</span></h1>
     <p class="quiet">Started ${moment(incident.startedAt, now)} UTC</p>
@@ -208,13 +220,14 @@ const incidentPanel = (incident: Incidents.Incident, now: number, message: strin
           </div>`,
       )}
     </dl>
-    <details class="panel main" ${message !== undefined && html` open`}>
+    <details class="panel main" ${draft !== undefined && html` open`}>
       <summary>Post an update</summary>
       <form method="post" action="/post">
         <input type="hidden" name="incidentId" value="${incident.id}" />
-        ${levels(incident.level)}
+        ${levels(levelIn(draft, incident.level))}
         <label class="field"
-          >Message<textarea name="body" required maxlength="1000">${message ?? ""}</textarea>
+          >Message<textarea name="body" required maxlength="1000">
+${written(draft, "body")}</textarea>
         </label>
         <button>Publish update</button>
       </form>
@@ -235,11 +248,7 @@ const incidentPanel = (incident: Incidents.Incident, now: number, message: strin
 const reportForm = (open: ReadonlyArray<Incidents.Incident>, draft: FormData | undefined) => {
   const isMain = open.length === 0;
   const connectIsOpen = open.some((incident) => incident.service === "connect");
-  const written = (name: string) => {
-    const value = draft?.get(name);
-    return typeof value === "string" ? value : "";
-  };
-  const other = written("service") === "other";
+  const other = written(draft, "service") === "other";
   // T3 Connect can only have one open incident, so a second report is always about something else.
   const service = connectIsOpen
     ? html`<input type="hidden" name="service" value="other" />`
@@ -261,19 +270,20 @@ const reportForm = (open: ReadonlyArray<Incidents.Incident>, draft: FormData | u
   return html` <details class="panel${isMain && html` main`}" ${draft !== undefined && html` open`}>
     <summary>${connectIsOpen ? "Report another problem" : "Report a problem"}</summary>
     <form method="post" action="/report">
-      ${service} ${levels(written("level") === "problems" ? "problems" : "down")}
+      ${service} ${levels(levelIn(draft, "down"))}
       <label class="field"
         >Title<input
           type="text"
           name="title"
           maxlength="100"
           autocomplete="off"
-          value="${written("title")}"
+          value="${written(draft, "title")}"
           ${required}
         />${hint('For T3 Connect you can leave this empty. It then says "T3 Connect is down" or "is having problems".')}</label
       >
       <label class="field"
-        >Message<textarea name="body" maxlength="1000" ${required}>${written("body")}</textarea
+        >Message<textarea name="body" maxlength="1000" ${required}>
+${written(draft, "body")}</textarea
         >${hint("For T3 Connect you can leave this empty to use the standard message.")}</label
       >
       <button>Publish report</button>
@@ -291,8 +301,7 @@ const adminPage = (input: {
   const open = input.incidents.filter(({ resolvedAt }) => resolvedAt === null);
   // Someone else reported T3 Connect first, so what this person typed becomes an update to that.
   const isUpdate = (incident: Incidents.Incident) =>
-    incident.service === "connect" && input.draft?.get("service") === "connect";
-  const written = String(input.draft?.get("body") ?? "");
+    incident.service === "connect" && written(input.draft, "service") === "connect";
   return page({
     title: "T3 Code status admin",
     head: html`<style>
@@ -302,7 +311,7 @@ const adminPage = (input: {
       ${
         open.length > 0
           ? open.map((incident) =>
-              incidentPanel(incident, input.now, isUpdate(incident) ? written : undefined),
+              incidentPanel(incident, input.now, isUpdate(incident) ? input.draft : undefined),
             )
           : html`<section class="incident">
               <h1 class="now">${mark("clear")}<span>No open incident</span></h1>
