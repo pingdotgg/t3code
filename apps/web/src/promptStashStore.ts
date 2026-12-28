@@ -1,5 +1,5 @@
 import { EnvironmentId, ForwardCompatibleArray } from "@t3tools/contracts/baseSchemas";
-import { ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import { ComposerContextId, ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import {
   collectComposerContextReferences,
   toKindScopedComposerContextId,
@@ -33,6 +33,7 @@ const StashEntrySchema = Schema.Struct({
   droppedImageNames: Schema.Array(Schema.String),
   unreadableImageNames: Schema.optionalKey(Schema.Array(Schema.String)),
   pendingImageCount: Schema.optionalKey(Schema.Number),
+  pendingImageIds: Schema.optionalKey(Schema.Array(ComposerContextId)),
   records: Schema.optionalKey(ForwardCompatibleArray(ComposerContextRecord)),
 });
 export type PromptStashEntry = typeof StashEntrySchema.Type;
@@ -47,12 +48,17 @@ const decodePersistedPromptStashState = Schema.decodeUnknownSync(PersistedPrompt
 // Encoders cannot survive their tab; clear orphaned counts so entries remain restorable.
 function clearOrphanedPendingImages(entry: PromptStashEntry): PromptStashEntry {
   if (!entry.pendingImageCount) return entry;
-  let prompt = entry.prompt;
-  for (const { kind, contextId } of collectComposerContextReferences(entry.prompt)) {
-    if (kind === "image") prompt = removeInlineContextReference(prompt, contextId).prompt;
-  }
+  const boundIds = entry.pendingImageIds?.length ? new Set(entry.pendingImageIds) : undefined;
+  const imageIds = new Set(
+    collectComposerContextReferences(entry.prompt, boundIds)
+      .filter((reference) => reference.kind === "image")
+      .map((reference) => reference.contextId),
+  );
+  const prompt =
+    imageIds.size > 0 ? removeInlineContextReference(entry.prompt, imageIds).prompt : entry.prompt;
+  const { pendingImageIds: _pendingImageIds, ...rest } = entry;
   return {
-    ...entry,
+    ...rest,
     prompt,
     pendingImageCount: 0,
     unreadableImageNames: [
@@ -312,8 +318,9 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
       ).prompt;
     }
     const nextEntries = [...entries];
+    const { pendingImageIds: _pendingImageIds, ...rest } = existing;
     nextEntries[index] = {
-      ...existing,
+      ...rest,
       prompt,
       attachments: images.attachments,
       droppedImageNames: images.droppedImageNames,

@@ -2299,12 +2299,15 @@ describe("MessagesTimeline attachments", () => {
     const onFileOpen = vi.fn();
     await using screen = await renderTimeline(
       [
-        message(`Why?\n\`\`\`text\n${formatComposerContextReference(file)}\n\`\`\``, {
-          createdBy: "agent",
-          senderThreadId: SENDER_THREAD_ID,
-          attachments: [{ ...attachment, type: "file" }],
-          context: { version: 1, records: [file] },
-        }),
+        message(
+          `Why?\n\`\`\`text\n${formatComposerContextReference(file)}\n\`\`\`\n\`\`\`MERMAID\ngraph TD\nA["${formatComposerContextReference(file)}"]\n\`\`\``,
+          {
+            createdBy: "agent",
+            senderThreadId: SENDER_THREAD_ID,
+            attachments: [{ ...attachment, type: "file" }],
+            context: { version: 1, records: [file] },
+          },
+        ),
       ],
       { onFileOpen },
     );
@@ -2313,7 +2316,7 @@ describe("MessagesTimeline attachments", () => {
     expect(onFileOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "log" }));
 
     const block = await vi.waitFor(() => {
-      const pre = screen.container.querySelector("pre:not([aria-hidden])");
+      const pre = screen.container.querySelector('[data-language="text"] pre:not([aria-hidden])');
       expect(pre?.textContent).toContain("t3-context://v1/file/file_log");
       return pre!;
     });
@@ -2326,6 +2329,17 @@ describe("MessagesTimeline attachments", () => {
       );
       expect(clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME)).toContain("file_log");
     }
+    const mermaid = screen.container.querySelector('[data-language="MERMAID"]')!;
+    selection.selectAllChildren(mermaid);
+    const mermaidClipboard = new DataTransfer();
+    mermaid.dispatchEvent(
+      new ClipboardEvent("copy", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: mermaidClipboard,
+      }),
+    );
+    expect(mermaidClipboard.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME)).toBe("");
     selection.removeAllRanges();
   });
 

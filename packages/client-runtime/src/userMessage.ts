@@ -55,10 +55,11 @@ export function withoutVoiceReferences(
       : [],
   );
   if (!ids?.length) return text;
+  const idSet = new Set(ids);
   let result = "";
   let cursor = 0;
-  for (const ref of collectComposerContextReferences(text, new Set(ids))) {
-    if (!ids.includes(ref.contextId)) continue;
+  for (const ref of collectComposerContextReferences(text, idSet)) {
+    if (!idSet.has(ref.contextId)) continue;
     result += text.slice(cursor, ref.start);
     cursor = ref.end;
     if (text[cursor] === " " && (!result || result.endsWith(" "))) cursor++;

@@ -943,7 +943,7 @@ function UserTimelineRow({
         copiedMarkdown.push(element.getAttribute("data-markdown-copy") ?? "");
       }
       // A code block shows a link as text. A selection inside a diagram clones without its wrapper.
-      const diagram = '[data-language="mermaid"]';
+      const diagram = '[data-language="mermaid" i], [data-markdown-mermaid]';
       const ancestor = range.commonAncestorContainer;
       const scope =
         ancestor.nodeType === Node.ELEMENT_NODE ? (ancestor as Element) : ancestor.parentElement;

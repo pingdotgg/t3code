@@ -1,3 +1,4 @@
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { removeLocalStorageItem } from "./hooks/useLocalStorage";
@@ -425,6 +426,53 @@ describe("promptStashStore", () => {
       const { entry } = afterReload.usePromptStashStore.getState().takeEntry("pending-image");
       expect(entry?.pendingImageCount).toBe(0);
       expect(entry?.prompt).toBe("Compare with [Terminal 1](t3-context://v1/terminal/ctx-1) here");
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("drops fenced pending image links across reload while keeping unbound examples", async () => {
+    vi.stubGlobal("localStorage", createMemoryStorage());
+    vi.stubGlobal("window", new EventTarget());
+    vi.stubGlobal("navigator", {});
+    vi.stubGlobal("BroadcastChannel", TabChannel);
+    vi.useFakeTimers();
+    vi.resetModules();
+    TabChannel.open.clear();
+    try {
+      const beforeReload = await import("./promptStashStore");
+      beforeReload.usePromptStashStore.getState().stashEntry({
+        ...makeEntry({
+          id: "pending-fenced-image",
+          prompt: [
+            "```md",
+            "drop ![shot.png](t3-context://v1/image/image_img-1) here",
+            "keep ![example.png](t3-context://v1/image/image_example)",
+            "```",
+          ].join("\n"),
+        }),
+        pendingImageCount: 1,
+        pendingImageIds: [ComposerContextId.make("image_img-1")],
+      });
+      TabChannel.open.clear();
+      vi.resetModules();
+      const afterReload = await import("./promptStashStore");
+      await vi.advanceTimersByTimeAsync(1_000);
+      const { entry } = afterReload.usePromptStashStore
+        .getState()
+        .takeEntry("pending-fenced-image");
+      expect(entry?.pendingImageCount).toBe(0);
+      expect(entry?.pendingImageIds).toBeUndefined();
+      expect(entry?.prompt).toBe(
+        [
+          "```md",
+          "drop here",
+          "keep ![example.png](t3-context://v1/image/image_example)",
+          "```",
+        ].join("\n"),
+      );
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();

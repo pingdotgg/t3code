@@ -774,6 +774,13 @@ export function useComposerStash(input: {
         droppedImageNames: [],
         unreadableImageNames: [],
         pendingImageCount: images.length,
+        ...(images.length > 0
+          ? {
+              pendingImageIds: images.map((image) =>
+                toKindScopedComposerContextId("image", image.id),
+              ),
+            }
+          : {}),
         ...(stashedRecords.length > 0 ? { records: stashedRecords } : {}),
       });
 

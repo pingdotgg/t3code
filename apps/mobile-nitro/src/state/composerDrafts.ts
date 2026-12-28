@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
+  ComposerContextId,
   OrchestrationMessageContext,
   type ComposerContextRecord,
 } from "@t3tools/contracts/composerContext";
@@ -68,6 +69,7 @@ export interface ComposerDraft {
   readonly newChatPicks?: typeof NewChatPicks.Type;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
+  readonly queuedAttachmentIds?: ReadonlyArray<ComposerContextId>;
 }
 
 const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
@@ -89,6 +91,7 @@ const SavedDraft = Schema.Struct({
   context: Schema.optional(OrchestrationMessageContext),
   newChat: Schema.optionalKey(NewChat),
   newChatPicks: Schema.optionalKey(NewChatPicks),
+  queuedAttachmentIds: Schema.optionalKey(Schema.Array(ComposerContextId)),
 });
 const draftsDocument = <Draft extends Schema.Top>(draft: Draft) =>
   Schema.fromJsonString(
@@ -154,10 +157,12 @@ function load() {
           const existing = saved[key];
           const newChat = existing?.newChat ?? draft.newChat;
           const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
+          const queuedAttachmentIds = existing?.queuedAttachmentIds ?? draft.queuedAttachmentIds;
           saved[key] = {
             ...(existing ? putAhead(existing, draft.text, records) : { text: draft.text, records }),
             ...(newChat ? { newChat, newChatFromCache: true } : {}),
             ...(newChatPicks ? { newChatPicks } : {}),
+            ...(queuedAttachmentIds?.length ? { queuedAttachmentIds } : {}),
           };
         }
       }
@@ -173,13 +178,22 @@ function load() {
         const threadKey = key.slice(0, marker);
         // Attachment chips with no record are the queued message's own, which stay with it.
         const recordIds = new Set(draft.records.map((record) => record.contextId));
-        const text = replaceComposerContextReferences(draft.text, (reference) =>
-          (reference.kind === "file" || reference.kind === "image") &&
-          !recordIds.has(reference.contextId)
-            ? ""
-            : reference.source,
+        const queuedAttachmentIds = draft.queuedAttachmentIds?.length
+          ? new Set(draft.queuedAttachmentIds)
+          : undefined;
+        const text = replaceComposerContextReferences(
+          draft.text,
+          (reference) =>
+            (reference.kind === "file" || reference.kind === "image") &&
+            !recordIds.has(reference.contextId)
+              ? ""
+              : reference.source,
+          queuedAttachmentIds,
         );
-        if (isEmptyComposerDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
+        if (isEmptyComposerDraft(drafts[threadKey])) {
+          const { queuedAttachmentIds: _queued, ...recovered } = draft;
+          drafts[threadKey] = { ...recovered, text };
+        }
       }
       appAtomRegistry.set(state, { drafts, ready: true });
     });
@@ -207,6 +221,14 @@ function save() {
                     text: draft.text,
                     ...(draft.newChat ? { newChat: draft.newChat } : {}),
                     ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
+                    ...(draft.queuedAttachmentIds?.length
+                      ? {
+                          queuedAttachmentIds: draft.queuedAttachmentIds.slice(
+                            0,
+                            COMPOSER_CONTEXT_MAX_RECORDS,
+                          ),
+                        }
+                      : {}),
                     // One draft over the limit would stop the save of all of them.
                     ...(draft.records.length > 0
                       ? {
@@ -326,8 +348,11 @@ export function composerDraftContext(
 
 export function clearComposerDraft(key: string): void {
   const draft = readComposerDraft(key);
-  if (draft.text === "" && draft.records.length === 0) return;
-  update(key, ({ text: _text, records: _records, ...newChat }) => ({ ...EMPTY_DRAFT, ...newChat }));
+  if (draft.text === "" && draft.records.length === 0 && !draft.queuedAttachmentIds?.length) return;
+  update(key, ({ text: _text, records: _records, queuedAttachmentIds: _queued, ...newChat }) => ({
+    ...EMPTY_DRAFT,
+    ...newChat,
+  }));
 }
 
 /** Keeps a sent message in the file, though its composer is clear, until the returned call. */
@@ -346,7 +371,7 @@ export function keepUnsentMessage(
 
 /** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
 export function moveComposerDraft(from: string, to: string): void {
-  const draft = readComposerDraft(from);
+  const { queuedAttachmentIds: _queued, ...draft } = readComposerDraft(from);
   update(to, () => draft);
   clearComposerDraft(from);
 }
@@ -402,8 +427,12 @@ export function restoreComposerDraft(
   key: string,
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
+  queuedAttachmentIds?: ReadonlyArray<ComposerContextId>,
 ): void {
-  update(key, (draft) => putAhead(draft, text, records));
+  update(key, (draft) => ({
+    ...putAhead(draft, text, records),
+    ...(queuedAttachmentIds?.length ? { queuedAttachmentIds } : {}),
+  }));
 }
 
 const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));

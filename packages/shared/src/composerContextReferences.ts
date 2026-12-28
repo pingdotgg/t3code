@@ -377,8 +377,9 @@ function replaceOccurrences(
 export function replaceComposerContextReferences(
   text: string,
   replace: (occurrence: ComposerContextReferenceOccurrence) => string,
+  boundIds?: { has(contextId: ComposerContextId): boolean },
 ): string {
-  return replaceOccurrences(text, collectComposerContextReferences(text), replace);
+  return replaceOccurrences(text, collectComposerContextReferences(text, boundIds), replace);
 }
 
 /** Visits examples in code blocks too: return `source` for a link without a record. */

@@ -5,6 +5,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   formatComposerContextReference,
@@ -49,6 +50,15 @@ vi.mock("../platform/native.ts", () => ({
           "recovered:chat": savedNewChat("Typed since", "new"),
           "env:idle~queued-edit~run-1": {
             text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
+          },
+          "env:fenced~queued-edit~run-4": {
+            text: [
+              "```md",
+              "drop [notes.txt](t3-context://v1/file/att-1)",
+              "keep [example.txt](t3-context://v1/file/example-1)",
+              "```",
+            ].join("\n"),
+            queuedAttachmentIds: ["att-1"],
           },
           "env:stale": {
             text: "",
@@ -135,6 +145,9 @@ it("returns an edit left open at quit to its thread's composer only when that is
   // The queued message keeps its attachment, so its chip stays behind.
   expect(readComposerDraft("env:idle").text).toBe("Unsaved edit ");
   expect(readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
+  expect(readComposerDraft("env:fenced").text).toBe(
+    ["```md", "drop ", "keep [example.txt](t3-context://v1/file/example-1)", "```"].join("\n"),
+  );
   expect(readComposerDraft("env:stale").text).toBe("Recovered over a deleted mention");
   expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
   expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
@@ -287,9 +300,19 @@ const {
   waitForReviewCommentsLoaded,
 } = await import("./reviewComments.ts");
 
-it("keeps a queued message's existing mention when the run starts during the edit", () => {
+it("keeps a queued message's existing mention when the run starts during the edit", async () => {
   const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
-  const text = `Read ${formatComposerContextReference(record)}`;
+  const fileRecord = {
+    version: 1 as const,
+    kind: "file" as const,
+    contextId: ComposerContextId.make("file-queued"),
+    label: "notes.txt",
+    attachmentId: "att-queued",
+    name: "notes.txt",
+    mimeType: "text/plain",
+    sizeBytes: 10,
+  };
+  const text = `Read ${formatComposerContextReference(record)}\n\`\`\`md\n${formatComposerContextReference(fileRecord)}\n\`\`\``;
   const target = { ...ref, threadId: ThreadId.make("queued-thread") };
   const threadKey = composerDraftKey(target);
   beginQueuedRunEdit(target, {
@@ -297,17 +320,25 @@ it("keeps a queued message's existing mention when the run starts during the edi
     messageId: MessageId.make("message"),
     originalText: text,
     existingAttachments: [],
-    context: { version: 1, records: [record] },
+    context: { version: 1, records: [record, fileRecord] },
     modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
     followsThreadSelection: true,
   });
+  await flushComposerDrafts();
+  expect(
+    JSON.parse(writeDocumentFile.mock.lastCall![1]).drafts[composerDraftKey(target)]
+      .queuedAttachmentIds,
+  ).toEqual(["file-queued"]);
   const revised = `${text} and summarize`;
   setComposerDraftText(composerDraftKey(target), revised);
   appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "running" }] } });
 
   expect(composerDraftKey(target)).toBe(threadKey);
-  expect(readComposerDraft(threadKey).text).toBe(revised);
-  expect(composerDraftContext(threadKey, revised)).toEqual([record]);
+  expect(readComposerDraft(threadKey).text).toBe(
+    `Read ${formatComposerContextReference(record)}\n\`\`\`md\n\n\`\`\` and summarize`,
+  );
+  expect(readComposerDraft(threadKey).queuedAttachmentIds).toBeUndefined();
+  expect(composerDraftContext(threadKey, readComposerDraft(threadKey).text)).toEqual([record]);
 });
 
 const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }>({
