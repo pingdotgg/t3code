@@ -58,8 +58,6 @@ export interface AuthorizedRemoteEnvironment {
   readonly httpBaseUrl: string;
   readonly socketUrl: string;
   readonly socketHeaders?: Readonly<Record<string, string>>;
-  /** How long the host has to accept a socket with headers, when not the usual 10 s. */
-  readonly socketOpenTimeoutMs?: number;
   readonly httpAuthorization: PreparedHttpAuthorization;
   readonly descriptor?: ExecutionEnvironmentDescriptor;
 }
@@ -68,7 +66,7 @@ export interface RemoteEnvironmentAuthorizationOptions {
   /**
    * Authenticate the WebSocket upgrade with headers instead of a ticket, on direct addresses.
    * Needs a `Socket.WebSocketConstructor` that accepts `{ headers }`. `"dpop"` leaves Bearer
-   * tokens on tickets: only a DPoP upgrade that does not open is tried again with a ticket.
+   * tokens on tickets: only a DPoP upgrade that does not open falls back to a ticket.
    */
   readonly directWebSocketHeaders?: boolean | "dpop";
 }
@@ -814,13 +812,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       dpopSocketHeaders &&
       input.socketTicket !== true
     ) {
-      const { token, identity, descriptor, fromCache } = yield* getDpopToken(request);
+      const { token, identity, descriptor } = yield* getDpopToken(request);
       const socket = yield* dpopHeaderSocket(endpoint.wsBaseUrl, token.accessToken);
       yield* assertSession(identity);
       return {
         ...httpAuthorization(token, endpoint.httpBaseUrl),
         ...socket,
-        ...(fromCache ? { socketOpenTimeoutMs: CACHED_ENDPOINT_SOCKET_TIMEOUT_MS } : {}),
         descriptor: descriptor ?? directDescriptor,
       };
     }

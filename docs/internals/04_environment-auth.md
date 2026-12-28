@@ -36,10 +36,12 @@ model.
   over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
   proof-key bound at upgrade. A client whose socket can set headers skips the ticket on an
   address it reaches directly and authenticates the upgrade like an HTTP request. No request has
-  then shown that the host accepts the credential, so a refused DPoP upgrade is tried once more
-  with a ticket. One that nobody answers waits for its ticket until the other routes had their
-  turn. Code that must know before a socket opens (a route check, the updater) asks for a ticket.
-  A successful handshake grants no extra authority: every RPC declares and checks its required
+  then shown that the host accepts the credential, and a refusal gives no reason. So a DPoP upgrade
+  that is refused, or not open after a second, gets the ticket path beside it. The first socket to
+  open wins, and otherwise the ticket path decides how the connect ends. Do not give the upgrade a
+  time limit of its own instead: any limit cuts off some slow host that a ticket reaches. Code that
+  must know before a socket opens (a route check, the updater) asks for a ticket. A successful
+  handshake grants no extra authority: every RPC declares and checks its required
   scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
