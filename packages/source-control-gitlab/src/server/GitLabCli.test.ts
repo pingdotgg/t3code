@@ -323,9 +323,8 @@ layer("GitLabCli.layer", (it) => {
       ]) {
         const error = yield* Effect.flip(glab.getRepositoryCloneUrls({ cwd: "/repo", repository }));
         expect(error).toMatchObject({
-          _tag: "GitLabCliCommandError",
+          _tag: "GitLabRepositoryUrlError",
           userFacingDetail: "Enter a valid GitLab project URL.",
-          cause: "Enter a valid GitLab project URL.",
         });
       }
       expect(mockedRun).not.toHaveBeenCalled();

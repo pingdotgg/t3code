@@ -29,7 +29,6 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const RESOURCE_NOT_FOUND = "GitLab project or resource not found.";
-const INVALID_REPOSITORY_URL = "Enter a valid GitLab project URL.";
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
@@ -249,6 +248,27 @@ export class GitLabRepositoryDecodeError extends Schema.TaggedError<GitLabReposi
   }
 }
 
+export class GitLabRepositoryUrlError extends Schema.TaggedError<GitLabRepositoryUrlError>()(
+  "GitLabRepositoryUrlError",
+  {
+    operation: Schema.Literal("getRepositoryCloneUrls"),
+    command: Schema.Literal("glab"),
+    cwd: Schema.String,
+  },
+) {
+  get userFacingDetail(): string {
+    return "Enter a valid GitLab project URL.";
+  }
+
+  get detail(): string {
+    return this.userFacingDetail;
+  }
+
+  override get message(): string {
+    return `GitLab CLI failed in ${this.operation}: ${this.detail}`;
+  }
+}
+
 export class GitLabNamespaceDecodeError extends Schema.TaggedError<GitLabNamespaceDecodeError>()(
   "GitLabNamespaceDecodeError",
   {
@@ -294,6 +314,7 @@ export const GitLabCliError = Schema.Union([
   GitLabMergeRequestListDecodeError,
   GitLabMergeRequestDecodeError,
   GitLabRepositoryDecodeError,
+  GitLabRepositoryUrlError,
   GitLabNamespaceDecodeError,
   GitLabMergeRequestBodyReadError,
 ]);
@@ -787,12 +808,10 @@ export const make = Effect.gen(function* () {
       const lookup = parseRepositoryLookup(input.repository);
       if (lookup === null) {
         return Effect.fail(
-          new GitLabCliCommandError({
-            operation: "execute",
+          new GitLabRepositoryUrlError({
+            operation: "getRepositoryCloneUrls",
             command: "glab",
             cwd: input.cwd,
-            cause: INVALID_REPOSITORY_URL,
-            userFacingDetail: INVALID_REPOSITORY_URL,
           }),
         );
       }
