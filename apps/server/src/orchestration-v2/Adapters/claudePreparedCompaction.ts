@@ -479,6 +479,21 @@ export function claudeCompactionCutPoint(entries: Entries): string | undefined {
   return cutUuid === undefined || compactedAfter(entries, cutUuid) ? undefined : cutUuid;
 }
 
+/** Whether the cut is an assistant reply that Claude may drop when loading an older session. */
+export function claudeCompactionCutIsThinkingOnly(entries: Entries, cutPoint: string): boolean {
+  const cut = entries?.find((entry) => uuidOf(entry) === cutPoint);
+  if (field(cut, "type") !== "assistant") return false;
+  const content = field(field(cut, "message"), "content");
+  return (
+    Array.isArray(content) &&
+    content.length > 0 &&
+    content.every((block) => {
+      const type = field(block, "type");
+      return type === "thinking" || type === "redacted_thinking";
+    })
+  );
+}
+
 // Claude sizes a resumed session by its last recorded usage. The source's usage still counts what
 // the summary replaced, so Claude would compact the copy again. Its next response records the real size.
 function withoutTokenUsage(message: unknown) {

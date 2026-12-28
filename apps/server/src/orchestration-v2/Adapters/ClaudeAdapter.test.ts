@@ -128,6 +128,7 @@ import {
 } from "./ClaudeQueryFake.ts";
 import {
   claudeCompactionCutPoint,
+  claudeCompactionCutIsThinkingOnly,
   claudePreparedCompactionTail,
   CLAUDE_COMPACTION_TITLE,
   isUnusedClaudeCompaction,
@@ -3570,6 +3571,120 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     assert.isFalse(isUnused(copy(inherited, enqueue(notification), enqueue("/compact")), "s1"));
   });
 
+  it.effect.each([
+    { name: "unknown", version: undefined, prepares: false },
+    { name: "older", version: "2.1.325", prepares: false },
+    { name: "current", version: "2.1.326", prepares: true },
+  ] as const)(
+    "declines a thinking-only prepared cut for $name Claude Code and keeps the current version path",
+    ({ version, prepares }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-claude-bg-cmp-thinking-",
+        });
+        const sourceSessionId = "66666666-6666-4666-8666-666666666666";
+        const projectDir = NodePath.join(configDir, "projects", "-workspace");
+        yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+        const sourcePath = NodePath.join(projectDir, sourceSessionId + ".jsonl");
+        const uuid = (index: number) =>
+          "eeeeeeee-0000-4000-8000-" + String(index).padStart(12, "0");
+        const entry = (
+          index: number,
+          type: "user" | "assistant",
+          content: unknown,
+          stopReason?: string,
+        ) =>
+          encodeJsonString({
+            type,
+            uuid: uuid(index),
+            parentUuid: index === 1 ? null : uuid(index - 1),
+            sessionId: sourceSessionId,
+            cwd: "/workspace",
+            isSidechain: false,
+            timestamp: "2026-12-10T00:00:00.000Z",
+            message:
+              type === "user"
+                ? { role: "user", content }
+                : { role: "assistant", content, stop_reason: stopReason ?? null },
+          });
+        const transcript = [
+          entry(1, "user", "Think through the next step."),
+          entry(
+            2,
+            "assistant",
+            [{ type: "thinking", thinking: "The next step is safe." }],
+            "end_turn",
+          ),
+        ];
+        yield* fileSystem.writeFileString(sourcePath, transcript[0] + "\n");
+
+        const realRunner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner.pipe(
+          Effect.provide(
+            ClaudeAdapter.layerQueryRunner.pipe(
+              Layer.provide(PortScanner.layerTest),
+              Layer.provide(
+                Layer.succeed(
+                  ProviderEventLoggers.ProviderEventLoggers,
+                  ProviderEventLoggers.NoOpProviderEventLoggers,
+                ),
+              ),
+            ),
+          ),
+        );
+        const h = yield* makeClaudeHarness({
+          environment: { CLAUDE_CONFIG_DIR: configDir },
+          backgroundCompaction: true,
+          runtimePolicy: { cwd: configDir },
+          query: {
+            sessionId: sourceSessionId,
+            onForkSession: realRunner.forkSession,
+            onOpen: (input, ctrl, processIndex) => {
+              if (input.options.resume === undefined) return Effect.void;
+              const copyId = input.options.resume;
+              return Effect.gen(function* () {
+                yield* ctrl.emitAll(
+                  [
+                    F.compactBoundary(
+                      { trigger: "manual", pre_tokens: 50_000, post_tokens: 8_000 },
+                      { uuid: uuid(3), sessionId: copyId },
+                    ),
+                    F.result({ uuid: uuid(4), sessionId: copyId, result: "" }),
+                  ],
+                  processIndex,
+                );
+                yield* ctrl.endProcess(processIndex);
+              }).pipe(Effect.orDie);
+            },
+          },
+        });
+        yield* h.startTurn("Think through the next step.");
+        yield* h.claude.emitAndWait(
+          F.init({
+            session_id: sourceSessionId,
+            ...(version === undefined ? {} : { claude_code_version: version }),
+          }),
+        );
+        yield* h.claude.emitTo(
+          0,
+          F.result({ uuid: uuid(5), sessionId: sourceSessionId, result: "done" }),
+        );
+        yield* h.awaitTerminal(1);
+        yield* fileSystem.writeFileString(sourcePath, transcript.join("\n") + "\n");
+
+        const prepared = yield* h.runtime.prepareCompaction!({
+          providerThread: h.providerThread,
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        });
+        assert.equal(prepared === null, !prepares);
+        assert.lengthOf(h.claude.forkCalls(), prepares ? 1 : 0);
+        if (prepared !== null) {
+          assert.equal(prepared.cutPoint, uuid(2));
+          yield* h.runtime.discardPreparedCompaction!(prepared);
+        }
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it("discards a failed copy that only holds Claude's notice that it is a copy", () => {
     // Recorded from Claude Code 2.1.355: this notice has isMeta and no promptSource.
     const notice =
@@ -3709,6 +3824,42 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     assert.isUndefined(tail([...finished, '{"type":"user"'], "a0"));
     assert.isUndefined(tail(finished, "r1"));
     assert.isUndefined(tail(parallel, "a0"));
+
+    const thinkingCut = line(
+      "a-thinking",
+      "a2",
+      "assistant",
+      [{ type: "thinking", thinking: "A thought before the next step." }],
+      "end_turn",
+    );
+    const redactedThinkingCut = line(
+      "a-redacted-thinking",
+      "a2",
+      "assistant",
+      [{ type: "redacted_thinking", data: "opaque" }],
+      "end_turn",
+    );
+    assert.isTrue(
+      claudeCompactionCutIsThinkingOnly(
+        readClaudeTranscriptText(thinkingCut).entries,
+        "a-thinking",
+      ),
+    );
+    assert.isTrue(
+      claudeCompactionCutIsThinkingOnly(
+        readClaudeTranscriptText(redactedThinkingCut).entries,
+        "a-redacted-thinking",
+      ),
+    );
+    assert.isFalse(
+      claudeCompactionCutIsThinkingOnly(readClaudeTranscriptText(finished.at(-1)!).entries, "a2"),
+    );
+
+    const thinkingTail = line("a-thinking-tail", "a2", "assistant", [
+      { type: "thinking", thinking: "A thought after the cut." },
+    ]);
+    const copiedThinkingTail = tail([...finished, thinkingTail], "a2");
+    assert.include(copiedThinkingTail?.at(-1) ?? "", "A thought after the cut.");
 
     const withId = (raw: string, id: string) => {
       const entry = JSON.parse(raw);

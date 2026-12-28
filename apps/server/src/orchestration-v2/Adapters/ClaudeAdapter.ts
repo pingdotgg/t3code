@@ -41,6 +41,7 @@ import {
 import {
   CLAUDE_COMPACTION_TITLE,
   claudeCompactionCutPoint,
+  claudeCompactionCutIsThinkingOnly,
   claudeCopyOf,
   claudeCursorInTranscript,
   claudeTranscriptLines,
@@ -19097,6 +19098,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (source === undefined) return null;
             const cutPoint = claudeCompactionCutPoint(source.entries);
             if (cutPoint === undefined) return null;
+            // Claude Code before 2.1.326, or a CLI whose version is unknown, drops a root reply
+            // made only of thinking when it loads a fork. The tail starts after this cut, so let
+            // normal compaction handle it instead of silently losing that reply.
+            if (
+              !live.resumesAtThinking &&
+              claudeCompactionCutIsThinkingOnly(source.entries, cutPoint)
+            ) {
+              return null;
+            }
             const projectDir = path.dirname(source.path);
             const scope = yield* Effect.scope;
             const prepared = yield* Effect.gen(function* () {
