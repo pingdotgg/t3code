@@ -155,6 +155,8 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const unaskedEditFolders = new Map<ProviderInstanceId, Set<string>>();
+  // Finding the folder reads files, and a later report must not be overtaken by an earlier one.
+  const unaskedEditPermit = yield* Semaphore.make(1);
 
   const withForegroundStartup: AcpRegistryRuntimeCoordinator["Service"]["withForegroundStartup"] = (
     agentId,
@@ -274,20 +276,22 @@ const make = Effect.gen(function* () {
         Stream.runForEach((entry) => onUpdate(entry.configuration, entry.revision)),
       );
 
-  /** `cwd`, or the main checkout when it is a linked worktree, whose `.git` file points there. */
+  const readLine = (file: string) =>
+    fileSystem.readFileString(file).pipe(
+      Effect.map((text) => text.trim()),
+      Effect.orElseSucceed(() => ""),
+    );
+
+  /** The Git folder a checkout shares with its linked worktrees, or `cwd` outside a checkout. */
   const projectFolder = Effect.fnUntraced(function* (cwd: string) {
-    const gitFile = yield* fileSystem
-      .readFileString(path.join(cwd, ".git"))
-      .pipe(Effect.orElseSucceed(() => ""));
-    const gitDir = /^gitdir: (.+?)[\r\n]*$/u.exec(gitFile)?.[1];
-    const worktrees = gitDir === undefined ? undefined : path.dirname(path.resolve(cwd, gitDir));
-    const folder =
-      worktrees !== undefined &&
-      path.basename(worktrees) === "worktrees" &&
-      path.basename(path.dirname(worktrees)) === ".git"
-        ? path.dirname(path.dirname(worktrees))
-        : cwd;
-    return yield* fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
+    const dotGit = path.join(cwd, ".git");
+    const pointer = /^gitdir: (.+)$/u.exec(yield* readLine(dotGit))?.[1];
+    const gitDir = pointer === undefined ? dotGit : path.resolve(cwd, pointer);
+    const commonDir = path.resolve(gitDir, yield* readLine(path.join(gitDir, "commondir")));
+    return yield* fileSystem.realPath(commonDir).pipe(
+      Effect.catch(() => fileSystem.realPath(cwd)),
+      Effect.orElseSucceed(() => cwd),
+    );
   });
 
   const setEditsWithoutAsking: AcpRegistryRuntimeCoordinator["Service"]["setEditsWithoutAsking"] =
@@ -301,6 +305,7 @@ const make = Effect.gen(function* () {
         if (folders.size > 0) unaskedEditFolders.set(instanceId, folders);
         else unaskedEditFolders.delete(instanceId);
       },
+      (effect) => unaskedEditPermit.withPermit(effect),
     );
 
   const editsWithoutAsking: AcpRegistryRuntimeCoordinator["Service"]["editsWithoutAsking"] =
@@ -311,7 +316,8 @@ const make = Effect.gen(function* () {
     });
 
   const clearEditsWithoutAsking: AcpRegistryRuntimeCoordinator["Service"]["clearEditsWithoutAsking"] =
-    (instanceId) => Effect.sync(() => void unaskedEditFolders.delete(instanceId));
+    (instanceId) =>
+      unaskedEditPermit.withPermit(Effect.sync(() => void unaskedEditFolders.delete(instanceId)));
 
   const requestUrlAuthentication: AcpRegistryRuntimeCoordinator["Service"]["requestUrlAuthentication"] =
     Effect.fn("AcpRegistryRuntimeCoordinator.requestUrlAuthentication")(

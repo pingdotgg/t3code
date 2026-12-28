@@ -267,6 +267,15 @@ const claudeUnrelated: ReadonlyArray<EmitItem> = [
   ["unlinked-child", u.chunk("Unlinked output", "unlinked-reply")],
 ];
 
+const permissionModeOption = (currentValue: string) => ({
+  id: "permission-mode",
+  name: "Mode",
+  category: "mode",
+  type: "select" as const,
+  currentValue,
+  options: ["ask", "loose", "auto"].map((value) => ({ value, name: value })),
+});
+
 interface OpenRegistryHarnessOptions {
   readonly settings?: string | Record<string, unknown>;
   readonly environment?: NodeJS.ProcessEnv;
@@ -592,22 +601,14 @@ describe("AcpRegistryAdapter", () => {
     { stored: "loose", live: "auto", kind: "a mode the agent switched to itself", limited: true },
   ])("limits Supervised after an unasked edit in $kind: $limited", ({ stored, live, limited }) =>
     Effect.gen(function* () {
-      const modeOption = (currentValue: string) => ({
-        id: "permission-mode",
-        name: "Mode",
-        category: "mode",
-        type: "select" as const,
-        currentValue,
-        options: ["ask", "loose", "auto"].map((value) => ({ value, name: value })),
-      });
       const reg = yield* openRegistryHarness({
         settings: { source: "local", commandPath: "/opt/bin/some-agent", commandArgs: ["acp"] },
         storedOptions: [{ id: "permission-mode", value: stored }],
         runtime: {
           initializeResult: defaultAcpInitializeResult(),
-          configOptions: [modeOption("ask")],
+          configOptions: [permissionModeOption("ask")],
           onPrompt: emitPrompt(
-            { sessionUpdate: "config_option_update", configOptions: [modeOption(live)] },
+            { sessionUpdate: "config_option_update", configOptions: [permissionModeOption(live)] },
             u.tool("edit", { title: "Edit a.ts", kind: "edit", status: "completed" }),
           ),
         },
@@ -629,16 +630,7 @@ describe("AcpRegistryAdapter", () => {
         storedOptions: [{ id: "permission-mode", value: "loose" }],
         runtime: {
           initializeResult: defaultAcpInitializeResult(),
-          configOptions: [
-            {
-              id: "permission-mode",
-              name: "Mode",
-              category: "mode",
-              type: "select",
-              currentValue: "ask",
-              options: ["ask", "loose"].map((value) => ({ value, name: value })),
-            },
-          ],
+          configOptions: [permissionModeOption("ask")],
           onPrompt: (_p, _o, ctrl) =>
             emit(
               ctrl,
@@ -659,6 +651,33 @@ describe("AcpRegistryAdapter", () => {
       });
       assert.isTrue(yield* reg.editsWithoutAsking());
       assert.equal(notices(), 1, "the thread already has its warning");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("does not take a mode the agent switched to as the user's pick on the next turn", () =>
+    Effect.gen(function* () {
+      const steps: Array<EmitItem> = [
+        { sessionUpdate: "config_option_update", configOptions: [permissionModeOption("auto")] },
+        u.tool("edit", { title: "Edit a.ts", kind: "edit", status: "completed" }),
+      ];
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/some-agent", commandArgs: ["acp"] },
+        storedOptions: [{ id: "permission-mode", value: "ask" }],
+        runtime: {
+          initializeResult: defaultAcpInitializeResult(),
+          configOptions: [permissionModeOption("ask")],
+          onPrompt: (_p, _o, ctrl) => emit(ctrl, steps.shift()!).pipe(Effect.as(END_TURN)),
+        },
+      });
+      yield* reg.thread.turn("switch your mode");
+      assert.isFalse(yield* reg.editsWithoutAsking());
+      yield* reg.thread.turn("edit", {
+        modelSelection: {
+          ...reg.modelSelection,
+          options: [{ id: "permission-mode", value: "auto" }],
+        },
+      });
+      assert.isTrue(yield* reg.editsWithoutAsking());
     }).pipe(Effect.provide(layerTest)),
   );
 

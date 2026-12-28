@@ -14,19 +14,25 @@ import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.
 const layerTest = AcpRegistryRuntimeCoordinator.layer.pipe(Layer.provideMerge(NodeServices.layer));
 
 describe("AcpRegistryRuntimeCoordinator", () => {
-  it.effect("keeps unasked edits to one project and its worktrees", () =>
+  it.effect.each([
+    { layout: "in the project", gitDir: "a/.git" },
+    { layout: "outside the project", gitDir: "metadata" },
+  ])("keeps unasked edits to one project and its worktrees, Git folder $layout", ({ gitDir }) =>
     Effect.gen(function* () {
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
       const fileSystem = yield* FileSystem.FileSystem;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-unasked-" });
       const [project, worktree, other] = [`${root}/a`, `${root}/a-wt`, `${root}/b`];
-      yield* fileSystem.makeDirectory(`${project}/.git/worktrees/a-wt`, { recursive: true });
+      const worktreeGitDir = `${root}/${gitDir}/worktrees/a-wt`;
+      yield* fileSystem.makeDirectory(worktreeGitDir, { recursive: true });
+      yield* fileSystem.writeFileString(`${worktreeGitDir}/commondir`, "../..\n");
+      yield* fileSystem.makeDirectory(project, { recursive: true });
       yield* fileSystem.makeDirectory(worktree);
       yield* fileSystem.makeDirectory(other);
-      yield* fileSystem.writeFileString(
-        `${worktree}/.git`,
-        `gitdir: ${project}/.git/worktrees/a-wt\n`,
-      );
+      yield* fileSystem.writeFileString(`${worktree}/.git`, `gitdir: ${worktreeGitDir}\n`);
+      if (gitDir === "metadata") {
+        yield* fileSystem.writeFileString(`${project}/.git`, `gitdir: ${root}/metadata\n`);
+      }
       const instanceId = ProviderInstanceId.make("agent");
       const limited = Effect.forEach([project, worktree, other], (cwd) =>
         coordinator.editsWithoutAsking(instanceId, cwd),
@@ -37,6 +43,13 @@ describe("AcpRegistryRuntimeCoordinator", () => {
       yield* coordinator.setEditsWithoutAsking(instanceId, other, false);
       expect(yield* limited).toEqual([true, true, false]);
       yield* coordinator.setEditsWithoutAsking(instanceId, project, false);
+      expect(yield* limited).toEqual([false, false, false]);
+
+      yield* Effect.forEach(
+        [true, false],
+        (value) => coordinator.setEditsWithoutAsking(instanceId, project, value),
+        { concurrency: "unbounded" },
+      );
       expect(yield* limited).toEqual([false, false, false]);
     }).pipe(Effect.provide(layerTest)),
   );

@@ -3291,9 +3291,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const activeInteractionMode = yield* Ref.make<ProviderInteractionMode | null>(null);
         // Mode values configureSession left the agent in; a later difference is the agent's own change.
         const configuredModes = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
-        // Mode values the agent itself starts a session in. Unknown when this adapter opened on a
+        // Mode values the agent starts a session in or last switched to itself. Unknown when this adapter opened on a
         // resumed session, whose modes can be an earlier pick.
-        let agentDefaultModes: ReadonlyMap<string, string> = new Map();
+        let agentOwnModes: ReadonlyMap<string, string> = new Map();
         const readModes = Effect.gen(function* () {
           const modes = new Map<string, string>();
           let hasNativeSessionModeOption = false;
@@ -6976,11 +6976,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const modePicked = (yield* Ref.get(activeSelection))?.options?.some(
             (option) =>
               modes.get(option.id) === option.value &&
-              agentDefaultModes.get(option.id) !== option.value,
+              agentOwnModes.get(option.id) !== option.value,
           );
-          if (modePicked !== true) yield* flavor.onEditApprovalObserved(false, cwd);
-          if (editApproval === "skipped") return;
+          const warned = editApproval === "skipped";
           editApproval = "skipped";
+          if (modePicked !== true) yield* flavor.onEditApprovalObserved(false, cwd);
+          if (warned) return;
           yield* emitNotice(context, {
             severity: "warning",
             title: "This agent changed files without asking",
@@ -10908,7 +10909,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* publishSessionConfiguration(runtime);
         });
 
-        if (started.sessionId !== input.initialNativeThreadId) agentDefaultModes = yield* readModes;
+        if (started.sessionId !== input.initialNativeThreadId) agentOwnModes = yield* readModes;
         yield* configureSession(
           started,
           input.modelSelection,
@@ -11165,6 +11166,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : undefined;
           const configured = yield* Ref.get(configuredModes);
           const live = yield* readModes;
+          agentOwnModes = new Map([
+            ...agentOwnModes,
+            ...[...live].filter(([id, value]) => value !== configured.get(id)),
+          ]);
           const changes: Array<{ id: string; from: string; to: string }> = [];
           const options = selection.options?.map((option) => {
             const value = live.get(option.id);
