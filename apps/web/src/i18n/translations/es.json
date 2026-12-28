@@ -3655,6 +3655,7 @@
   "d83ad0e030e11756": "Proyecto creado",
   "34a59f5a86403a52": "No se pudo convertir el hilo en un proyecto",
   "47ceb9578c6420dc": "No se pudo actualizar la resolución automática",
+  "00f68a5894d5b9be": "Finish or stop the thread's current work before moving it.",
   "d496164500ab1b6d": "Ruta no disponible",
   "aed3c03f29d8a756": "Este hilo no tiene una ruta de espacio de trabajo para copiar.",
   "4bc62b1c19ddcfc8": ["¿Archivar el hilo \"", ["title"], "\"?"],

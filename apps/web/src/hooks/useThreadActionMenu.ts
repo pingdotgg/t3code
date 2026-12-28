@@ -4,7 +4,7 @@ import {
   ungrouped,
   useSetThreadGroups,
 } from "../components/ThreadGroupDialog";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage, translatableError } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
@@ -64,7 +64,11 @@ import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
-import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
+import {
+  canTurnThreadIntoProject,
+  ThreadArchiveBlockedError,
+  useThreadActions,
+} from "./useThreadActions";
 
 function failureToast(title: string, error: unknown, m: M) {
   toastManager.add(
@@ -317,7 +321,7 @@ export function useThreadActionMenu(input: {
           onStartRename?.();
           return;
         case "regenerate-title": {
-          if (isRegeneratingTitle) return;
+          if (readThreadShell(threadRef)?.titleRegeneration != null) return;
           const toast = titleRegenerationToast(
             [
               await regenerateThreadTitle({
@@ -334,6 +338,19 @@ export function useThreadActionMenu(input: {
           markThreadUnread(threadRef);
           return;
         case "move-workspace":
+          {
+            const currentThread = readThreadShell(threadRef);
+            if (currentThread && !threadRuntimeCanArchive(currentThread.runtime)) {
+              failureToast(
+                m(msg("Thread action unavailable")),
+                translatableError(
+                  msg("Finish or stop the thread's current work before moving it."),
+                ),
+                m,
+              );
+              return;
+            }
+          }
           openThreadWorkspaceDialog(threadRef, "project");
           return;
         case "continue-elsewhere":
@@ -388,6 +405,18 @@ export function useThreadActionMenu(input: {
           copyThreadIdToClipboard(thread.id, { threadId: thread.id });
           return;
         case "archive": {
+          const currentThread = readThreadShell(threadRef);
+          if (currentThread && !threadRuntimeCanArchive(currentThread.runtime)) {
+            failureToast(
+              m(msg("Failed to archive thread")),
+              new ThreadArchiveBlockedError({
+                environmentId: threadRef.environmentId,
+                threadId: threadRef.threadId,
+              }),
+              m,
+            );
+            return;
+          }
           if (confirmThreadArchive) {
             const confirmed = await settlePromise(() =>
               api.dialogs.confirm(m(msg`Archive thread "${{ title: thread.title }}"?`)),

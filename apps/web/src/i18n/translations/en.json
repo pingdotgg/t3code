@@ -3173,6 +3173,7 @@
   "d83ad0e030e11756": "Project created",
   "34a59f5a86403a52": "Could not turn thread into a project",
   "47ceb9578c6420dc": "Failed to update auto-settle",
+  "00f68a5894d5b9be": "Finish or stop the thread's current work before moving it.",
   "d496164500ab1b6d": "Path unavailable",
   "aed3c03f29d8a756": "This thread does not have a workspace path to copy.",
   "4bc62b1c19ddcfc8": ["Archive thread \"", ["title"], "\"?"],

@@ -18,6 +18,8 @@ const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   effects: [] as string[],
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
+  running: false,
+  titleRegeneration: null as object | null,
   completed: deferred<void>(),
   show: vi.fn<
     (
@@ -69,8 +71,9 @@ vi.mock("../state/entities", () => ({
     branch: "main",
     worktreePath: null,
     lineage: { relationshipToParent: null },
-    runtime: null,
     latestRun: state.latestRun,
+    runtime: state.running ? { status: "running" } : null,
+    titleRegeneration: state.titleRegeneration,
   }),
   readProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
@@ -85,6 +88,13 @@ vi.mock("../state/threadHandoff", () => ({
 }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
 vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
+vi.mock("../state/use-orchestration-command", () => ({
+  threadTriagePermitted: () => true,
+  useOrchestrationCommand: () => async () => {
+    recordEffect("regenerate-title");
+    return AsyncResult.success(undefined);
+  },
+}));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => async () => {
     recordEffect("metadata");
@@ -118,7 +128,7 @@ vi.mock("../uiStateStore", () => ({
 }));
 vi.mock("../components/ui/toast", () => ({
   stackedThreadToast: (toast: unknown) => toast,
-  toastManager: { add: () => state.completed.resolve() },
+  toastManager: { add: () => recordEffect("toast") },
 }));
 vi.mock("../components/Sidebar.snooze", () => ({
   resolveSnoozePresets: () => [
@@ -144,6 +154,7 @@ vi.mock("./useSettings", () => ({
 }));
 vi.mock("./useThreadActions", () => ({
   canTurnThreadIntoProject: () => false,
+  ThreadArchiveBlockedError: class ThreadArchiveBlockedError extends Error {},
   useThreadActions: () =>
     Object.fromEntries(
       [
@@ -187,6 +198,8 @@ beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
   state.latestRun = null;
+  state.running = false;
+  state.titleRegeneration = null;
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
 });
@@ -200,7 +213,43 @@ describe("thread menu permissions", () => {
     state.granted.delete("secondary");
     choice.resolve(action);
     await state.completed.promise;
+    expect(state.effects).toEqual(["toast"]);
+  });
+});
+
+describe("thread menu live state", () => {
+  beforeEach(() => {
+    state.granted.add("secondary");
+  });
+
+  it("does not regenerate a title after another action starts it", async () => {
+    const menu = createMenu().readMenu();
+    expect(menu).not.toBeNull();
+    state.titleRegeneration = {};
+
+    await menu!.run("regenerate-title");
+
     expect(state.effects).toEqual([]);
+  });
+
+  it("refuses a retained archive before asking for confirmation when the thread starts running", async () => {
+    const menu = createMenu().readMenu();
+    expect(menu).not.toBeNull();
+    state.running = true;
+
+    await menu!.run("archive");
+
+    expect(state.effects).toEqual(["toast"]);
+  });
+
+  it("refuses a retained workspace move before opening its dialog when the thread starts running", async () => {
+    const menu = createMenu().readMenu();
+    expect(menu).not.toBeNull();
+    state.running = true;
+
+    await menu!.run("move-workspace");
+
+    expect(state.effects).toEqual(["toast"]);
   });
 });
 
