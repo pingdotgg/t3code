@@ -13,6 +13,8 @@ Updates that only keep up with T3 Code don't need an entry.
 
 ## December 28, 2026: Project and group icons
 
+![Edit group with the custom color picker open beside the icon categories](../../.github/readme/better-t3/group-icons-dark.webp)
+
 - Browse project and group icons by category and choose a custom color on this device
 - See which threads will leave a group before you ungroup them
 - New threads show the group icon and name above the project question

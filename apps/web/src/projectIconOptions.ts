@@ -157,7 +157,7 @@ const ALL_ICONS = [...new Set([...CATEGORY_ICONS, ...lucideIconNames])].filter((
   lucideIconByName(name),
 );
 
-export const PROJECT_EMOJI_CATEGORIES: ReadonlyArray<{
+const PROJECT_EMOJI_CATEGORIES: ReadonlyArray<{
   readonly label: string | Msg;
   readonly emojis: ReadonlyArray<{ readonly emoji: string; readonly label: string | Msg }>;
 }> = [
