@@ -8,6 +8,7 @@
  */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -81,6 +82,53 @@ const ForkBaseRecord = Schema.Struct({
 export type ForkBaseRecord = typeof ForkBaseRecord.Type;
 const decodeRecord = Schema.decodeUnknownSync(Schema.fromJsonString(ForkBaseRecord));
 const encodeRecord = Schema.encodeSync(Schema.fromJsonString(ForkBaseRecord));
+
+const canonicalPath = (root: string) => {
+  try {
+    return NodeFS.realpathSync(root);
+  } catch {
+    return NodePath.resolve(root);
+  }
+};
+
+// macOS puts tmpdir() under /var/folders, but scratchpads also use /tmp and its real path.
+const tempRoots = new Set([
+  NodePath.resolve(NodeOS.tmpdir()),
+  canonicalPath(NodeOS.tmpdir()),
+  ...(NodePath.sep === "/" ? ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"] : []),
+]);
+
+const underTempDir = (path: string) => {
+  for (const temp of tempRoots) {
+    const relative = NodePath.relative(temp, path);
+    if (!NodePath.isAbsolute(relative) && relative.split(NodePath.sep, 1)[0] !== "..") return true;
+  }
+  return false;
+};
+
+const isTemporaryRoot = (root: string) =>
+  underTempDir(NodePath.resolve(root)) || underTempDir(canonicalPath(root));
+
+const liveRoot = (root: string | undefined) =>
+  root !== undefined && NodeFS.existsSync(root) ? root : undefined;
+
+export const sourceAfterBuild = (
+  live: string | undefined,
+  main: string,
+  result: "built" | "failed",
+) => {
+  if (result === "failed") return live ?? (isTemporaryRoot(main) ? undefined : main);
+  if (live !== undefined && !isTemporaryRoot(live) && isTemporaryRoot(main)) return live;
+  return main;
+};
+
+const sourceCheckout = (repository: ForkRepository, root: string): Checkout => ({
+  root,
+  cwd: root,
+  repository,
+  head: "",
+  branch: null,
+});
 
 /** The bases built with the current key that are still usable, newest first. */
 const usableBases = (record: ForkBaseRecord | null, key: string, now: number) =>
@@ -305,10 +353,9 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
       },
       catch: (cause) => new BaseBuildFailed({ step: "record", cause }),
     });
-  /** Where and when this host last used the repository, which the sweep's refresh goes by. */
-  const withUsage = (record: ForkBaseRecord, sourceRoot: string): ForkBaseRecord => {
-    const lastUsedAt = usedAt.get(record.repository) ?? record.lastUsedAt;
-    return { ...record, sourceRoot, ...(lastUsedAt === undefined ? {} : { lastUsedAt }) };
+  const withUsage = (record: ForkBaseRecord): ForkBaseRecord => {
+    const lastUsedAt = usedAt.get(record.repository);
+    return lastUsedAt === undefined ? record : { ...record, lastUsedAt };
   };
 
   // Steps of one build, which has its own span.
@@ -505,7 +552,7 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
       const newest = usable[0];
       return latest !== null && newest !== undefined && !rebuildDue(newest, tip, now)
         ? {
-            record: withUsage({ ...latest, checkedAt: fetchedAt, failure: null }, sourceRoot),
+            record: withUsage({ ...latest, checkedAt: fetchedAt, failure: null }),
             unchanged: newest,
             candidates: usable,
           }
@@ -547,7 +594,8 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
     const built = { imageId, sha: tip, builtAt: yield* Clock.currentTimeMillis };
     const { drop } = yield* updateRecord(repository, (latest) => {
       const next = afterBuild(latest, repository.repository, key, built, failedOn);
-      return { ...next, record: withUsage(next.record, sourceRoot) };
+      const source = sourceAfterBuild(liveRoot(latest?.sourceRoot), sourceRoot, "built");
+      return { ...next, record: withUsage({ ...next.record, sourceRoot: source }) };
     });
     yield* Effect.logInfo("worktree fork base built", {
       repository: repository.repository,
@@ -562,8 +610,17 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
   const settle = Effect.fnUntraced(function* (checkout: Checkout) {
     const { repository } = checkout;
     const key = keyOf(repository);
-    const sourceRoot = yield* mainCheckout(checkout.root);
-    return yield* build(checkout, sourceRoot).pipe(
+    const main = yield* mainCheckout(checkout.root);
+    const latest = readRecordNow(repository);
+    const saved = latest?.failure === null ? liveRoot(latest.sourceRoot) : undefined;
+    // A linked worktree can supply its own ship files. Another clone may have none.
+    const useSaved =
+      saved !== undefined &&
+      main !== saved &&
+      canonicalPath(main) !== canonicalPath(saved) &&
+      (!isTemporaryRoot(saved) || isTemporaryRoot(main));
+    const sourceRoot = useSaved ? saved : main;
+    return yield* build(useSaved ? sourceCheckout(repository, saved) : checkout, sourceRoot).pipe(
       Effect.tapError((error) =>
         Effect.gen(function* () {
           yield* Effect.logWarning("worktree fork base build failed", {
@@ -577,14 +634,12 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
             const attempts =
               (record?.failure?.key === key ? (record.failure.attempts ?? 1) : 0) + 1;
             return {
-              record: withUsage(
-                {
-                  ...(record ?? { repository: repository.repository, key, bases: [] }),
-                  checkedAt: at,
-                  failure: { key, at, message: error.message, attempts },
-                },
-                sourceRoot,
-              ),
+              record: withUsage({
+                ...(record ?? { repository: repository.repository, key, bases: [] }),
+                checkedAt: at,
+                failure: { key, at, message: error.message, attempts },
+                sourceRoot: sourceAfterBuild(liveRoot(record?.sourceRoot), sourceRoot, "failed"),
+              }),
             };
           }).pipe(Effect.ignore);
         }),
@@ -611,23 +666,37 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
     return done;
   });
 
+  const sourceForUse = Effect.fnUntraced(function* (record: ForkBaseRecord, checkout: Checkout) {
+    if (record.sourceRoot === checkout.root) return record.sourceRoot;
+    const saved = liveRoot(record.sourceRoot);
+    if (saved !== undefined && !isTemporaryRoot(saved)) return saved;
+    const main = yield* mainCheckout(checkout.root);
+    if (!NodeFS.existsSync(main)) return record.sourceRoot;
+    const failedWithoutSource = record.sourceRoot === undefined && record.failure !== null;
+    return (saved !== undefined || failedWithoutSource) && isTemporaryRoot(main) ? saved : main;
+  });
+
   const current: Bases["current"] = Effect.fn("WorktreeForks.currentBase")(
     function* (checkout, waitForFirst) {
       const key = keyOf(checkout.repository);
-      const record = yield* readRecord(checkout.repository);
+      let record = yield* readRecord(checkout.repository);
       const now = yield* Clock.currentTimeMillis;
       usedAt.set(checkout.repository.repository, now);
-      // The sweep goes by these after a restart; an hour stale is close enough for its three days.
-      if (
-        record?.key === key &&
-        (record.sourceRoot === undefined ||
-          record.lastUsedAt === undefined ||
-          now - record.lastUsedAt >= HOUR)
-      ) {
-        const sourceRoot = record.sourceRoot ?? (yield* mainCheckout(checkout.root));
-        yield* updateRecord(checkout.repository, (latest) => ({
-          record: latest?.key === key ? withUsage(latest, latest.sourceRoot ?? sourceRoot) : null,
-        })).pipe(Effect.ignore);
+      if (record?.key === key) {
+        const previous = record.sourceRoot;
+        const sourceRoot = yield* sourceForUse(record, checkout);
+        const changed = sourceRoot !== previous;
+        // Usage can lag by an hour, but a replacement checkout should not inherit the old backoff.
+        if (changed || record.lastUsedAt === undefined || now - record.lastUsedAt >= HOUR) {
+          const updated = yield* updateRecord(checkout.repository, (latest) => {
+            if (latest?.key !== key) return { record: null };
+            const replace = changed && latest.sourceRoot === previous;
+            return {
+              record: withUsage(replace ? { ...latest, sourceRoot, failure: null } : latest),
+            };
+          }).pipe(Effect.orElseSucceed(() => null));
+          record = updated?.record ?? record;
+        }
       }
       const base = pickBase(record, key, now);
       const blocked = backingOff(record, key, now, host.baseRefreshMs);
@@ -688,7 +757,7 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
         refreshDue(record, key, now, host.baseRefreshMs) &&
         !backingOff(record, key, now, host.baseRefreshMs)
       )
-        yield* buildOnce({ root, cwd: root, repository, head: "", branch: null });
+        yield* buildOnce(sourceCheckout(repository, root));
     }
   });
 
