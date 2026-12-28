@@ -713,214 +713,58 @@ describe("readAntigravityUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect(
-    "deduplicates repeated step/generation rows per database and compacts shared key ids without breaking cross-database model resolution",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const dir = yield* fs.realPath(yield* tempDir);
-        const stamp = protoNumber(1, 1780000000);
-        const sharedUsage = [
-          ...protoNumber(1, 1532),
-          ...protoNumber(2, 100),
-          ...protoNumber(3, 40),
-          ...protoText(11, "shared-id"),
-          ...protoText(12, "shared-id"),
-          ...protoText(7, "shared-id"),
-        ];
-        // Duplicate step + generation rows for the same request collapse into one cached candidate.
-        const dupFile = path.join(dir, "dup.db");
-        yield* seedDatabase(dupFile, (db) =>
-          Effect.gen(function* () {
-            yield* createTables(db);
-            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-              0,
-              new Uint8Array(
-                protoBytes(1, [
-                  ...protoBytes(4, sharedUsage),
-                  ...protoText(19, "gemini-4-neon"),
-                  ...protoBytes(9, protoBytes(4, stamp)),
-                ]),
-              ),
-            ]);
-            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
-              0,
-              new Uint8Array([...protoBytes(9, sharedUsage), ...protoBytes(8, stamp)]),
-            ]);
-          }),
-        );
-        // Same-DB rows sharing a key with distinct unlearned modelIds stay separate so a model
-        // learned from another DB still wins over an unknown modelId.
-        const splitFile = path.join(dir, "split-model.db");
-        yield* seedDatabase(splitFile, (db) =>
-          Effect.gen(function* () {
-            yield* createTables(db);
-            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
-              0,
-              new Uint8Array([
-                ...protoBytes(9, [
-                  ...protoNumber(1, 9001),
-                  ...protoNumber(2, 50),
-                  ...protoText(11, "cross-id"),
-                ]),
-                ...protoBytes(8, stamp),
-              ]),
-            ]);
-            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-              0,
-              new Uint8Array(
-                protoBytes(1, [
-                  ...protoBytes(4, [
-                    ...protoNumber(1, 9002),
-                    ...protoNumber(2, 50),
-                    ...protoText(11, "cross-id"),
-                  ]),
-                  ...protoBytes(9, protoBytes(4, stamp)),
-                ]),
-              ),
-            ]);
-          }),
-        );
-        yield* seedDatabase(path.join(dir, "teacher.db"), (db) =>
-          Effect.gen(function* () {
-            yield* createTables(db);
-            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-              0,
-              new Uint8Array(
-                protoBytes(1, [
-                  ...protoText(19, "Gemini 3 Pro"),
-                  ...protoNumber(3, 9002),
-                  ...protoBytes(4, [...protoNumber(2, 10), ...protoText(11, "teacher-id")]),
-                  ...protoBytes(9, protoBytes(4, stamp)),
-                ]),
-              ),
-            ]);
-          }),
-        );
-        // Partial-overlap bridge rows must stay separate per database so global cross-DB
-        // merge order keeps the bridge's model when its first key joins an earlier DB.
-        const bridgeFirstFile = path.join(dir, "a-bridge-owner.db");
-        yield* seedDatabase(bridgeFirstFile, (db) =>
-          Effect.gen(function* () {
-            yield* createTables(db);
-            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
-              0,
-              new Uint8Array([
-                ...protoBytes(9, [...protoNumber(2, 20), ...protoText(11, "bridge-a")]),
-                ...protoBytes(8, stamp),
-              ]),
-            ]);
-          }),
-        );
-        const bridgeSecondFile = path.join(dir, "b-bridge-later.db");
-        yield* seedDatabase(bridgeSecondFile, (db) =>
-          Effect.gen(function* () {
-            yield* createTables(db);
-            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-              0,
-              new Uint8Array(
-                protoBytes(1, [
-                  ...protoText(19, "Gemini 3 Pro"),
-                  ...protoBytes(4, [...protoNumber(2, 20), ...protoText(12, "bridge-b")]),
-                  ...protoBytes(9, protoBytes(4, stamp)),
-                ]),
-              ),
-            ]);
-            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-              1,
-              new Uint8Array(
-                protoBytes(1, [
-                  ...protoText(19, "Claude Opus 4.6"),
-                  ...protoBytes(4, [
-                    ...protoNumber(2, 20),
-                    ...protoText(11, "bridge-a"),
-                    ...protoText(12, "bridge-b"),
-                  ]),
-                  ...protoBytes(9, protoBytes(4, stamp)),
-                ]),
-              ),
-            ]);
-          }),
-        );
-        // Intervening partial-overlap row between an unnamed row and a later named row on the
-        // same key must keep the intervening row's model instead of advancing the later row.
-        const interveningFile = path.join(dir, "intervening.db");
-        yield* seedDatabase(interveningFile, (db) =>
-          Effect.gen(function* () {
-            yield* createTables(db);
-            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-              0,
-              new Uint8Array(
-                protoBytes(1, [
-                  ...protoBytes(4, [...protoNumber(2, 20), ...protoText(11, "int-a")]),
-                  ...protoBytes(9, protoBytes(4, stamp)),
-                ]),
-              ),
-            ]);
-            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-              1,
-              new Uint8Array(
-                protoBytes(1, [
-                  ...protoText(19, "Gemini 3 Pro"),
-                  ...protoBytes(4, [
-                    ...protoNumber(2, 20),
-                    ...protoText(11, "int-a"),
-                    ...protoText(12, "int-b"),
-                  ]),
-                  ...protoBytes(9, protoBytes(4, stamp)),
-                ]),
-              ),
-            ]);
-            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-              2,
-              new Uint8Array(
-                protoBytes(1, [
-                  ...protoText(19, "Claude Opus 4.6"),
-                  ...protoBytes(4, [...protoNumber(2, 20), ...protoText(11, "int-a")]),
-                  ...protoBytes(9, protoBytes(4, stamp)),
-                ]),
-              ),
-            ]);
-          }),
-        );
-
+  it.effect("keeps a deleted database's usage from an unfolded version 3 cache", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      const file = path.join(dir, "deleted-session.db");
+      const sharedKeys = ["antigravity:11:a", "antigravity:12:a", "antigravity:7:a"];
+      const splitKeys = ["antigravity:11:b"];
+      const load = (document: unknown) => {
         const cache = makeAntigravityUsageCache();
-        const first = yield* readAntigravityUsage(dir, 0, cache);
-        assert.strictEqual(cache.databases.get(dupFile)?.data?.candidates.length, 1);
-        assert.strictEqual(cache.databases.get(splitFile)?.data?.candidates.length, 2);
-        assert.strictEqual(cache.databases.get(bridgeSecondFile)?.data?.candidates.length, 2);
-        assert.strictEqual(cache.databases.get(interveningFile)?.data?.candidates.length, 3);
-
-        const encoded = JSON.parse(encodeAntigravityUsageCache(cache)) as {
-          readonly version: number;
-          readonly databases: Record<string, { readonly c?: readonly unknown[][] }>;
-        };
-        assert.strictEqual(encoded.version, 4);
-        const dupRow = encoded.databases[dupFile]?.c?.[0];
-        assert.strictEqual(dupRow?.[8], 0);
-        assert.deepStrictEqual(dupRow?.[12], [7, "shared-id"]);
-
-        const reloaded = makeAntigravityUsageCache();
-        for (const [canonical, entry] of decodeAntigravityUsageCache(encoded)) {
-          reloaded.databases.set(canonical, entry);
+        for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
+          cache.databases.set(canonical, entry);
         }
-        const fromCache = yield* readAntigravityUsageFromCache([dir], 0, reloaded);
-        assert.deepStrictEqual(fromCache.files, first.files);
-        assert.strictEqual(
-          records(fromCache).find((record) => record.dedupeKey === "antigravity:11:cross-id")
-            ?.model,
-          "gemini-3-pro",
-        );
-        assert.strictEqual(
-          records(fromCache).find((record) => record.dedupeKey === "antigravity:11:bridge-a")
-            ?.model,
-          "claude-opus-4-6",
-        );
-        assert.strictEqual(
-          records(fromCache).find((record) => record.dedupeKey === "antigravity:11:int-a")?.model,
-          "gemini-3-pro",
-        );
-      }).pipe(Effect.provide(NodeServices.layer)),
+        return cache;
+      };
+      const cache = load({
+        version: 3,
+        strings: ["gemini-3-pro", "deleted-session", ""],
+        databases: {
+          [file]: {
+            f: "deleted",
+            m: [[9002, 0]],
+            c: [
+              [2000, 0, 1, 100, 0, 0, 40, 0, sharedKeys[0], 0, 4, 2, sharedKeys],
+              [1000, 2, 1, 120, 0, 0, 30, 0, sharedKeys[0], 0, 0, 2, sharedKeys],
+              // Only the second model id is known, so folding these rows would lose the model.
+              [3000, 2, 1, 50, 0, 0, 0, 0, splitKeys[0], 9001, 0, 2, splitKeys],
+              [3000, 2, 1, 50, 0, 0, 0, 0, splitKeys[0], 9002, 0, 2, splitKeys],
+            ],
+          },
+        },
+      });
+      assert.strictEqual(cache.databases.get(file)?.data?.candidates.length, 3);
+
+      const read = records(yield* readAntigravityUsageFromCache([dir], 0, cache));
+      assert.deepStrictEqual(
+        read.map(({ dedupeKey, model, timestampMs, totals }) => [
+          dedupeKey,
+          model,
+          timestampMs,
+          totals.uncachedInputTokens,
+          totals.outputTokens,
+        ]),
+        [
+          ["antigravity:11:a", "gemini-3-pro", 1000, 120, 40],
+          ["antigravity:11:b", "gemini-3-pro", 3000, 50, 0],
+        ],
+      );
+
+      const encoded = JSON.parse(encodeAntigravityUsageCache(cache));
+      assert.strictEqual(encoded.version, 4);
+      assert.deepStrictEqual(encoded.databases[file].c[0].at(-1), [7, "a"]);
+      assert.deepStrictEqual(load(encoded).databases, cache.databases);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

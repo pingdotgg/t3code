@@ -520,124 +520,66 @@ function usageCandidates(
       }
     }
   }
-  return deduplicateDatabaseCandidates(records);
+  return foldRepeatedCandidates(records);
 }
 
-function mergeCandidateFields<T extends UsageCandidate & { owner: number }>(
-  target: T,
-  source: T,
-  mergeKeys: boolean,
-): T {
-  const first = target.owner < source.owner ? target : source;
-  const second = first === target ? source : target;
-  const bestModel =
-    source.modelQuality === target.modelQuality
-      ? first
-      : source.modelQuality > target.modelQuality
-        ? source
-        : target;
+/** Merges two candidates for the same request; `first` is the one read earlier. */
+function mergeCandidates(first: UsageCandidate, second: UsageCandidate) {
+  const bestModel = second.modelQuality > first.modelQuality ? second : first;
   const bestTime =
-    source.timestampQuality > target.timestampQuality ||
-    (source.timestampQuality === target.timestampQuality &&
-      source.record.timestampMs < target.record.timestampMs)
-      ? source
-      : target;
-  const x = target.record.totals;
-  const y = source.record.totals;
-  target.record = {
-    ...first.record,
-    model: bestModel.record.model,
-    timestampMs: bestTime.record.timestampMs,
-    totals: {
-      uncachedInputTokens: Math.max(x.uncachedInputTokens, y.uncachedInputTokens),
-      cachedInputTokens: Math.max(x.cachedInputTokens, y.cachedInputTokens),
-      cacheCreationTokens: Math.max(x.cacheCreationTokens, y.cacheCreationTokens),
-      outputTokens: Math.max(x.outputTokens, y.outputTokens),
-      reasoningTokens: Math.max(x.reasoningTokens, y.reasoningTokens),
+    second.timestampQuality > first.timestampQuality ||
+    (second.timestampQuality === first.timestampQuality &&
+      second.record.timestampMs < first.record.timestampMs)
+      ? second
+      : first;
+  const x = first.record.totals;
+  const y = second.record.totals;
+  return {
+    record: {
+      ...first.record,
+      model: bestModel.record.model,
+      timestampMs: bestTime.record.timestampMs,
+      totals: {
+        uncachedInputTokens: Math.max(x.uncachedInputTokens, y.uncachedInputTokens),
+        cachedInputTokens: Math.max(x.cachedInputTokens, y.cachedInputTokens),
+        cacheCreationTokens: Math.max(x.cacheCreationTokens, y.cacheCreationTokens),
+        outputTokens: Math.max(x.outputTokens, y.outputTokens),
+        reasoningTokens: Math.max(x.reasoningTokens, y.reasoningTokens),
+      },
     },
+    modelQuality: bestModel.modelQuality,
+    timestampQuality: bestTime.timestampQuality,
   };
-  target.modelId = bestModel.modelId;
-  target.modelQuality = bestModel.modelQuality;
-  target.timestampQuality = bestTime.timestampQuality;
-  if (mergeKeys) {
-    const keys = [...first.keys];
-    for (const key of second.keys) {
-      if (!keys.includes(key)) keys.push(key);
-    }
-    target.keys = keys;
-  }
-  target.owner = first.owner;
-  return first;
 }
 
-// Collapse isolated exact-key-set buckets per database before caching.
-// Any key shared across distinct key sets stays unfolded so `resolveCandidates`
-// preserves cross-database merge order and intervening model upgrades.
-function deduplicateDatabaseCandidates(candidates: readonly UsageCandidate[]): UsageCandidate[] {
-  if (candidates.length < 2) return [...candidates];
-  type IndexedCandidate = UsageCandidate & { owner: number };
-  const buckets = new Map<
-    string,
-    { readonly keys: readonly string[]; items: IndexedCandidate[] }
-  >();
-  const keyOwnerSignature = new Map<string, string | null>();
-  const kept: IndexedCandidate[] = [];
-
-  for (const [owner, candidate] of candidates.entries()) {
-    const indexed: IndexedCandidate = { ...candidate, owner };
+// A row folds into an earlier one with the same keys only when it can never supply the model, so
+// `resolveCandidates` returns what it would for the raw rows, whatever other databases add.
+function foldRepeatedCandidates(candidates: readonly UsageCandidate[]): UsageCandidate[] {
+  const kept: UsageCandidate[] = [];
+  const indexesByKeys = new Map<string, number[]>();
+  for (const candidate of candidates) {
     if (candidate.keys.length === 0) {
-      kept.push(indexed);
+      kept.push(candidate);
       continue;
     }
-    const uniqueKeys =
-      candidate.keys.length === 1 ? candidate.keys : [...new Set(candidate.keys)].sort();
-    const signature = JSON.stringify(uniqueKeys);
-    for (const key of uniqueKeys) {
-      const existing = keyOwnerSignature.get(key);
-      if (existing === undefined) keyOwnerSignature.set(key, signature);
-      else if (existing !== signature) keyOwnerSignature.set(key, null);
-    }
-    const bucket = buckets.get(signature);
-    if (bucket === undefined) buckets.set(signature, { keys: uniqueKeys, items: [indexed] });
-    else bucket.items.push(indexed);
-  }
-
-  const foldGroup = (group: readonly IndexedCandidate[]): IndexedCandidate => {
-    const target = { ...group[0]! };
-    for (let index = 1; index < group.length; index += 1) {
-      mergeCandidateFields(target, group[index]!, true);
-    }
-    return target;
-  };
-
-  for (const [signature, { keys, items }] of buckets) {
-    if (items.length === 1 || keys.some((key) => keyOwnerSignature.get(key) !== signature)) {
-      kept.push(...items);
-      continue;
-    }
-    if (items.some((candidate) => candidate.modelQuality === 4)) {
-      kept.push(foldGroup(items));
-      continue;
-    }
-    const byModelId = new Map<number, IndexedCandidate[]>();
-    for (const candidate of items) {
-      const group = byModelId.get(candidate.modelId);
-      if (group === undefined) byModelId.set(candidate.modelId, [candidate]);
-      else group.push(candidate);
-    }
-    for (const group of byModelId.values()) {
-      kept.push(group.length === 1 ? group[0]! : foldGroup(group));
+    const signature = JSON.stringify(candidate.keys);
+    const indexes = indexesByKeys.get(signature) ?? [];
+    const match = indexes.find((index) => {
+      const { modelId, modelQuality } = kept[index]!;
+      return (
+        modelQuality === 4 ||
+        (modelId === candidate.modelId && modelQuality >= candidate.modelQuality)
+      );
+    });
+    if (match === undefined) {
+      indexes.push(kept.length);
+      indexesByKeys.set(signature, indexes);
+      kept.push(candidate);
+    } else {
+      kept[match] = { ...kept[match]!, ...mergeCandidates(kept[match]!, candidate) };
     }
   }
-
-  kept.sort((a, b) => a.owner - b.owner);
-  return kept.map(({ record, modelId, modelQuality, keys, timestampQuality }) => ({
-    record,
-    modelId,
-    modelQuality,
-    keys,
-    timestampQuality,
-  }));
+  return kept;
 }
 
 export type AntigravityDatabaseData = Effect.Success<ReturnType<typeof readDatabase>>;
@@ -686,6 +628,8 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
 const ANTIGRAVITY_CACHE_VERSION = 4 as const;
+// Version 3 holds unfolded rows with plain keys. Dropping it would lose the usage of deleted databases.
+const ANTIGRAVITY_UNFOLDED_CACHE_VERSION = 3 as const;
 const ANTIGRAVITY_KEY_FIELDS = [11, 12, 7] as const;
 
 type SerializedCandidateKeys = readonly [mask: number, sharedId: string] | readonly string[];
@@ -706,48 +650,32 @@ type SerializedCandidate = readonly [
   keys: SerializedCandidateKeys,
 ];
 
+const unpackCandidateKeys = (mask: number, sharedId: string) =>
+  ANTIGRAVITY_KEY_FIELDS.flatMap((field, bit) =>
+    (mask & (1 << bit)) === 0 ? [] : [`antigravity:${field}:${sharedId}`],
+  );
+
 function encodeCandidateKeys(keys: readonly string[]): SerializedCandidateKeys {
-  if (keys.length === 0) return keys;
-  let sharedId: string | undefined;
+  const firstKey = keys[0];
+  if (firstKey === undefined) return keys;
+  const sharedId = firstKey.slice(firstKey.indexOf(":", "antigravity:".length) + 1);
   let mask = 0;
-  let fieldCursor = 0;
-  for (const key of keys) {
-    let matched = false;
-    for (let i = fieldCursor; i < ANTIGRAVITY_KEY_FIELDS.length; i += 1) {
-      const prefix = `antigravity:${ANTIGRAVITY_KEY_FIELDS[i]}:`;
-      if (!key.startsWith(prefix)) continue;
-      const id = key.slice(prefix.length);
-      if (id.length === 0) return keys;
-      if (sharedId === undefined) sharedId = id;
-      else if (sharedId !== id) return keys;
-      mask |= 1 << i;
-      fieldCursor = i + 1;
-      matched = true;
-      break;
-    }
-    if (!matched) return keys;
+  let matched = 0;
+  for (const [bit, field] of ANTIGRAVITY_KEY_FIELDS.entries()) {
+    if (keys[matched] !== `antigravity:${field}:${sharedId}`) continue;
+    mask |= 1 << bit;
+    matched += 1;
   }
-  return sharedId !== undefined && mask > 0 ? [mask, sharedId] : keys;
+  return matched === keys.length ? [mask, sharedId] : keys;
 }
 
 function decodeCandidateKeys(raw: unknown): readonly string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
-  if (
-    raw.length === 2 &&
-    typeof raw[0] === "number" &&
-    Number.isSafeInteger(raw[0]) &&
-    raw[0] >= 1 &&
-    raw[0] <= 7 &&
-    typeof raw[1] === "string" &&
-    raw[1].length > 0
-  ) {
-    const mask = raw[0];
-    const sharedId = raw[1];
-    const keys: string[] = [];
-    for (const [i, field] of ANTIGRAVITY_KEY_FIELDS.entries()) {
-      if ((mask & (1 << i)) !== 0) keys.push(`antigravity:${field}:${sharedId}`);
-    }
-    return keys;
+  const [mask, sharedId] = raw as readonly unknown[];
+  if (raw.length === 2 && typeof mask === "number" && typeof sharedId === "string") {
+    return Number.isInteger(mask) && mask >= 1 && mask <= 7
+      ? unpackCandidateKeys(mask, sharedId)
+      : undefined;
   }
   return raw.every((key): key is string => typeof key === "string") ? raw : undefined;
 }
@@ -819,7 +747,8 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
   };
   const strings = root.strings;
   if (
-    root.version !== ANTIGRAVITY_CACHE_VERSION ||
+    (root.version !== ANTIGRAVITY_CACHE_VERSION &&
+      root.version !== ANTIGRAVITY_UNFOLDED_CACHE_VERSION) ||
     !Array.isArray(strings) ||
     !strings.every((value): value is string => typeof value === "string") ||
     typeof root.databases !== "object" ||
@@ -928,7 +857,16 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
       });
     }
     if (!valid) continue;
-    databases.set(canonical, { fingerprint: entry.f, data: { candidates, models } });
+    databases.set(canonical, {
+      fingerprint: entry.f,
+      data: {
+        candidates:
+          root.version === ANTIGRAVITY_UNFOLDED_CACHE_VERSION
+            ? foldRepeatedCandidates(candidates)
+            : candidates,
+        models,
+      },
+    });
   }
   return databases;
 }
@@ -968,8 +906,11 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
     if (groups[a]!.size < groups[b]!.size) [a, b] = [b, a];
     const target = groups[a]!;
     const source = groups[b]!;
-    const first = mergeCandidateFields(target, source, false);
-    target.fileIndex = first.fileIndex;
+    const [first, second] = target.owner < source.owner ? [target, source] : [source, target];
+    Object.assign(target, mergeCandidates(first, second), {
+      owner: first.owner,
+      fileIndex: first.fileIndex,
+    });
     target.size += source.size;
     source.parent = a;
     return a;
