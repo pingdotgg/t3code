@@ -1,8 +1,9 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { eq } from "drizzle-orm";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ApnsDeliveries from "../src/agentActivity/ApnsDeliveries.ts";
 import * as ApnsDeliveryQueue from "../src/agentActivity/ApnsDeliveryQueue.ts";
@@ -424,6 +425,41 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         updatedAt: finishedAt,
       }),
       Story.ok(),
+      Story.expect("a failed renewal before dispatch leaves the alert retryable", ({ ctx }) =>
+        ctx.run(
+          Effect.gen(function* () {
+            const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+            const attempts = yield* DeliveryAttempts.DeliveryAttempts;
+            const claim = attempts.claimSourceJob;
+            using _delay = vi
+              .spyOn(attempts, "claimSourceJob")
+              .mockImplementationOnce((input) =>
+                claim(input).pipe(Effect.tap(() => TestClock.adjust("21 seconds"))),
+              );
+            yield* Effect.promise(() =>
+              ctx.pg.exec(`
+              create function fail_renewal() returns trigger language plpgsql as
+                $$ begin raise exception 'renewal failed'; end $$;
+              create trigger fail_renewal before update on relay_live_activities
+                for each row when (old.remote_start_queued_at is not null and new.remote_start_queued_at is not null)
+                execute function fail_renewal();
+            `),
+            );
+            const job = ctx.queues.apnsJobs[0];
+            expect(yield* Effect.flip(deliveries.processSignedJob(job))).toMatchObject({
+              _tag: "LiveActivityDeliveryMarkPersistenceError",
+            });
+            expect(ctx.http.apnsRequests).toHaveLength(0);
+            yield* Effect.promise(() =>
+              ctx.pg.exec("drop trigger fail_renewal on relay_live_activities"),
+            );
+          }),
+        ),
+      ),
+      Story.advance("30 seconds"),
+      Story.do("redeliver the alert alongside its retry", ({ ctx }) => {
+        ctx.queues.apnsJobs.push(ctx.queues.apnsJobs[0]);
+      }),
       Story.drainApns(),
       expectAlerts("the first delivery alerts", ["Side question"]),
 

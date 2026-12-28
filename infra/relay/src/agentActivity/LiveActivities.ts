@@ -169,14 +169,14 @@ type ClaimedTarget = TargetRow & {
   readonly renew: Effect.Effect<boolean, LiveActivityDeliveryMarkPersistenceError>;
 };
 
-interface DeliveryClaim {
+export interface DeliveryClaim {
   readonly userId: string;
   readonly deviceId: string;
   readonly token: string;
   readonly owner: string;
 }
 
-const ownsDelivery = (claim: DeliveryClaim) =>
+export const ownsDelivery = (claim: DeliveryClaim) =>
   and(
     eq(relayLiveActivities.userId, claim.userId),
     eq(relayLiveActivities.deviceId, claim.deviceId),

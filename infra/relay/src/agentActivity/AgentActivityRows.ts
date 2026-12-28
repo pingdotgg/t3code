@@ -12,7 +12,12 @@ import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
 import { PLAN_SEPARATELY } from "../persistence/planSeparately.ts";
-import { relayAgentActivityRows, relayEnvironmentLinks } from "../persistence/schema.ts";
+import {
+  relayAgentActivityRows,
+  relayEnvironmentLinks,
+  relayLiveActivities,
+} from "../persistence/schema.ts";
+import * as LiveActivities from "./LiveActivities.ts";
 import { MAX_AGENT_ACTIVITY_ROW_TTL_MS } from "./agentActivityPayloads.ts";
 
 export class AgentActivityRowUpsertPersistenceError extends Schema.TaggedError<AgentActivityRowUpsertPersistenceError>()(
@@ -79,6 +84,12 @@ export class AgentActivityRows extends Context.Service<
       ReadonlyArray<RelayAgentActivityState>,
       AgentActivityRowListPersistenceError
     >;
+    readonly listForDelivery: (
+      claim: LiveActivities.DeliveryClaim,
+    ) => Effect.Effect<
+      ReadonlyArray<RelayAgentActivityState> | null,
+      AgentActivityRowListPersistenceError
+    >;
     readonly getForUserThread: (input: {
       readonly userId: string;
       readonly environmentId: string;
@@ -113,6 +124,35 @@ const rowsOfLinkedEnvironment = (threadId?: string) =>
 
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
+
+  const listRows = Effect.fnUntraced(function* (
+    userId: string,
+    claim?: LiveActivities.DeliveryClaim,
+  ) {
+    const links = and(
+      eq(relayEnvironmentLinks.userId, userId),
+      isNull(relayEnvironmentLinks.revokedAt),
+      eq(relayEnvironmentLinks.liveActivitiesEnabled, true),
+    );
+    // An owned card with no content still returns one null row. Losing the claim
+    // returns no rows, so a stale end cannot dismiss the replacement card.
+    const select = db.select({ stateJson: relayAgentActivityRows.stateJson });
+    const query = claim
+      ? select
+          .from(relayLiveActivities)
+          .leftJoin(relayEnvironmentLinks, links)
+          .leftJoinLateral(rowsOfLinkedEnvironment(), sql`true`)
+          .where(LiveActivities.ownsDelivery(claim))
+      : select.from(relayEnvironmentLinks).crossJoinLateral(rowsOfLinkedEnvironment()).where(links);
+    const rows = yield* query
+      .orderBy(desc(relayAgentActivityRows.updatedAt))
+      .pipe(
+        Effect.mapError((cause) => new AgentActivityRowListPersistenceError({ userId, cause })),
+      );
+    return rows.length === 0
+      ? null
+      : rows.flatMap((row) => Option.toArray(decodeRelayAgentActivityState(row.stateJson)));
+  });
 
   return AgentActivityRows.of({
     write: Effect.fn("relay.agent_activity_rows.write")(function* (input) {
@@ -208,30 +248,11 @@ const make = Effect.gen(function* () {
     ),
 
     listForUser: Effect.fn("relay.agent_activity_rows.list_for_user")(function* (input) {
-      return yield* db
-        .select({ stateJson: relayAgentActivityRows.stateJson })
-        .from(relayEnvironmentLinks)
-        .crossJoinLateral(rowsOfLinkedEnvironment())
-        .where(
-          and(
-            eq(relayEnvironmentLinks.userId, input.userId),
-            isNull(relayEnvironmentLinks.revokedAt),
-            eq(relayEnvironmentLinks.liveActivitiesEnabled, true),
-          ),
-        )
-        .orderBy(desc(relayAgentActivityRows.updatedAt))
-        .pipe(
-          Effect.map((rows) =>
-            rows.flatMap((row) => Option.toArray(decodeRelayAgentActivityState(row.stateJson))),
-          ),
-          Effect.mapError(
-            (cause) =>
-              new AgentActivityRowListPersistenceError({
-                userId: input.userId,
-                cause,
-              }),
-          ),
-        );
+      return (yield* listRows(input.userId)) ?? [];
+    }),
+
+    listForDelivery: Effect.fn("relay.agent_activity_rows.list_for_delivery")(function* (claim) {
+      return yield* listRows(claim.userId, claim);
     }),
 
     getForUserThread: Effect.fn("relay.agent_activity_rows.get_for_user_thread")(function* (input) {
