@@ -2094,6 +2094,21 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...activeSeq(),
         ...reqData("session.inbox.list", { sessionID: SESSION }, []),
       ];
+      const compactedAt = (created: number) =>
+        msgList(
+          [
+            {
+              id: "msg_compaction",
+              type: "compaction",
+              status: "completed",
+              reason: "manual",
+              summary: "",
+              recent: "",
+              time: { created },
+            },
+          ],
+          { type: "compaction" },
+        );
       const { harness, thread } = yield* openResumed(
         [
           ...promptSeq(),
@@ -2116,6 +2131,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           execOk(),
           ...reload,
           ...messageGet(turnNativeId(3, now)),
+          ...compactedAt(1),
           ...instructionsPut(SESSION),
           ...promptSeq(),
           execStart(),
@@ -2125,6 +2141,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           execOk(),
           ...reload,
           ...messageGet(turnNativeId("2:5", now), "missing"),
+          ...instructionsPut(SESSION),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          ...reload,
+          ...messageGet(turnNativeId("3:6", now)),
+          ...compactedAt(2),
           ...instructionsPut(SESSION),
           ...promptSeq(),
           execStart(),
@@ -2158,9 +2181,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         { key: "mcp_app_item-2", text: "The user picked RED twice" },
       ];
       yield* reloaded.turn("changed", { appContext: changed, runOrdinal: 5 });
-      // Another client cancelled that prompt while the thread was unloaded.
+      // While the thread was unloaded, another client cancelled that prompt, then compacted.
       const cancelled = yield* reloadThread;
       yield* cancelled.turn("cancelled", { appContext: changed, runOrdinal: 6 });
+      const compacted = yield* reloadThread;
+      yield* compacted.turn("compacted", { appContext: changed, runOrdinal: 7 });
       const sent = prompts.map((prompt) => JSON.stringify(prompt));
       assert.deepEqual(
         sent.map((prompt) => [prompt.includes("picked BLUE"), prompt.includes("picked RED")]),
@@ -2171,6 +2196,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           [true, true],
           [false, false],
           [false, true],
+          [true, true],
           [true, true],
         ],
       );

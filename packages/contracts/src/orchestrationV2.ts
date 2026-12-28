@@ -1441,6 +1441,8 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
       notes: Schema.Record(Schema.String, Schema.String),
       /** Prompts still queued when this was saved; one cancelled since never delivered its notes. */
       unreadPromptIds: Schema.optional(Schema.Array(Schema.String)),
+      /** When OpenCode last read a T3 prompt, in its epoch milliseconds; a later compaction voids this. */
+      readAt: Schema.optional(Schema.Number),
     }),
   ),
   /** Digests of the T3 instructions already in this native conversation's history. */
