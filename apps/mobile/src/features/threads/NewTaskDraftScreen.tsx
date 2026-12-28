@@ -234,12 +234,12 @@ export function NewTaskDraftScreen(props: {
     selectedProject?.environmentId ?? null,
   );
   const environmentConnected = connectionState === "connected";
-  const showsConnected =
+  const showsOffline =
     useAtomValue(
       selectedProject === null
         ? NO_CONNECTION_PHASE_ATOM
         : shownConnectionPhaseAtom(selectedProject.environmentId),
-    ) === "connected";
+    ) !== "connected";
   const canOperate = useEnvironmentScope(
     selectedProject?.environmentId ?? null,
     AuthOrchestrationOperateScope,
@@ -839,7 +839,8 @@ export function NewTaskDraftScreen(props: {
 
   const environmentControl = (
     <DraftEnvironmentControl
-      connected={showsConnected}
+      connected={environmentConnected}
+      showsOffline={showsOffline}
       label={selectedEnvironmentLabel}
       machineKind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
       disabled={isComposerInteractionLocked}
@@ -978,9 +979,11 @@ export function NewTaskDraftScreen(props: {
       <View className="min-w-0 shrink">
         <ComposerInlineControl
           accessibilityLabel={
-            showsConnected
-              ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
-              : gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
+            showsOffline
+              ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
+              : environmentConnected
+                ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
+                : undefined
           }
           chevronDirection="right"
           disabled={isComposerInteractionLocked}
@@ -995,7 +998,7 @@ export function NewTaskDraftScreen(props: {
           maxWidth="100%"
           onPress={() => openContextPicker("NewTaskEnvironment")}
           suffix={
-            showsConnected ? null : <ConnectionStatusDot state="error" pulse={false} size={6} />
+            showsOffline ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null
           }
         />
       </View>

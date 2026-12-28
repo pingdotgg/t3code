@@ -10,19 +10,22 @@ import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 export function DraftEnvironmentControl(props: {
   readonly label: string;
   readonly connected: boolean;
+  /** False while the opened app connects, which is not worth a mark yet. */
+  readonly showsOffline: boolean;
   readonly machineKind: EnvironmentMachineKind;
   readonly disabled: boolean;
   readonly onChooseEnvironment: () => void;
 }) {
   const gt = useGT();
-  const disconnected = !props.connected;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={
-        disconnected
+        props.showsOffline
           ? gt`Choose environment, ${{ label: props.label }}, Offline`
-          : gt`Choose environment, ${{ label: props.label }}, Connected`
+          : props.connected
+            ? gt`Choose environment, ${{ label: props.label }}, Connected`
+            : undefined
       }
       disabled={props.disabled}
       onPress={props.onChooseEnvironment}
@@ -39,7 +42,7 @@ export function DraftEnvironmentControl(props: {
         </T>
       </Text>
       <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-muted" />
-      {disconnected ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null}
+      {props.showsOffline ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null}
     </Pressable>
   );
 }

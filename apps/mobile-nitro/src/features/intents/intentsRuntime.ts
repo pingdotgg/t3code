@@ -50,10 +50,10 @@ const catalogSourceAtom = Atom.make((get): IntentCatalogSource => {
     labels,
     // Rows keep a running thread's status while the opened app connects. Siri counts it only on a
     // connected machine.
-    threads: get(environmentThreadShells.threadShellsAtom).map((thread) => ({
-      ...thread,
-      connectionPhase: presentations.get(thread.environmentId)?.connection.phase,
-    })),
+    threads: get(environmentThreadShells.threadShellsAtom).map((thread) => {
+      const connectionPhase = presentations.get(thread.environmentId)?.connection.phase;
+      return thread.connectionPhase === connectionPhase ? thread : { ...thread, connectionPhase };
+    }),
     projects: get(environmentProjects.projectsAtom),
     scheduledTasks,
   };
