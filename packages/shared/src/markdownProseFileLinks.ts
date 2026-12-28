@@ -17,13 +17,7 @@ const escaped = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
  * their text. `windowsDrivePaths: false` leaves `C:\x` as text.
  */
 export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?: boolean): string {
-  // Emphasis marks around a path (`**/tmp/a.md**`) are not path boundaries in the source; the
-  // text nodes below no longer hold them.
-  if (
-    absoluteFilePathMatches(markdown, windowsDrivePaths, true).length === 0 &&
-    absoluteFilePathMatches(markdown.replace(/[*_~]+/g, " "), windowsDrivePaths).length === 0
-  )
-    return markdown;
+  if (absoluteFilePathMatches(markdown, windowsDrivePaths, true).length === 0) return markdown;
   // remark-parse leaves one leading BOM out of its offsets.
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = markdown.slice(bom.length);

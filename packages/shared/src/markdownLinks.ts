@@ -1377,17 +1377,25 @@ const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;
 // A separator right before a root starts the next path, so `/a.md,/b.md` is two paths.
 const pathFrom = (root: string, nextRoot: string) =>
   `${root}(?:(?!(?:${PATH_SEPARATOR})(?:${nextRoot}))[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`])+`;
-const bareAbsolutePath = (path: string) =>
-  new RegExp(`(^|[\\s(["'${TYPOGRAPHIC_QUOTES}]|${PATH_SEPARATOR})(${path})`, "gu");
+// In Markdown source an emphasis mark may open right before a path (`**/tmp/a.md**`). A lone `~`
+// is a home directory, so only `~~` counts.
+const bareAbsolutePath = (path: string, inSource = false) =>
+  new RegExp(
+    `(^|[\\s(["'${TYPOGRAPHIC_QUOTES}${inSource ? "*_" : ""}]|${inSource ? "~~|" : ""}${PATH_SEPARATOR})(${path})`,
+    "gu",
+  );
 const DRIVE_ROOT = "[A-Za-z]:[\\\\/]";
 const FILE_URL_PREFIX = "file://";
 const POSIX_ROOT = `(?:${FILE_URL_PREFIX})?\\/`;
 const POSIX_PATH = pathFrom(POSIX_ROOT, POSIX_ROOT);
 const BARE_ABSOLUTE_PATH = bareAbsolutePath(POSIX_PATH);
 // Only a drive path splits before a drive root: POSIX allows `,a:` in a name (`/tmp/notes,a:/x.md`).
-const BARE_ABSOLUTE_OR_DRIVE_PATH = bareAbsolutePath(
-  `${POSIX_PATH}|${pathFrom(DRIVE_ROOT, `${POSIX_ROOT}|${DRIVE_ROOT}`)}`,
-);
+const POSIX_OR_DRIVE_PATH = `${POSIX_PATH}|${pathFrom(DRIVE_ROOT, `${POSIX_ROOT}|${DRIVE_ROOT}`)}`;
+const BARE_ABSOLUTE_OR_DRIVE_PATH = bareAbsolutePath(POSIX_OR_DRIVE_PATH);
+const SOURCE_ABSOLUTE_PATH = bareAbsolutePath(POSIX_PATH, true);
+const SOURCE_ABSOLUTE_OR_DRIVE_PATH = bareAbsolutePath(POSIX_OR_DRIVE_PATH, true);
+// Where emphasis may close after a path. A `_` inside a name stays (`my_report.md`, `__init__.py`).
+const EMPHASIS_AFTER_PATH = /[*~]|_+(?=[.,;!?:…]*$|[^\p{L}\p{N}_.])/u;
 
 // Bare prose paths need a filesystem root, a position or `file://`, so `/api/users.json` stays a
 // route, and a file-shaped last segment.
@@ -1488,27 +1496,38 @@ export interface AbsoluteFilePathMatch {
 
 /** Bare absolute file paths and `file:///` URLs in prose. Drive paths (`C:\x`) count unless the
  * host cannot open them (`windowsDrivePaths: false`). Callers pass Markdown source text, where `\.` is still a
- * separator and not an escape. A path holding `*` is a glob and left out, unless `keepWildcards`:
- * in a whole document's source, the `*` may be emphasis around a file. */
+ * separator and not an escape. A path holding `*` is a glob and left out. `inSource` asks whether
+ * parsing a whole document can find a path: emphasis marks around one count, `*` included. */
 export function absoluteFilePathMatches(
   text: string,
   windowsDrivePaths?: boolean,
-  keepWildcards = false,
+  inSource = false,
 ): AbsoluteFilePathMatch[] {
   if (!text.includes("/") && (windowsDrivePaths === false || !text.includes("\\"))) {
     return [];
   }
   const paths: AbsoluteFilePathMatch[] = [];
-  const pattern = windowsDrivePaths === false ? BARE_ABSOLUTE_PATH : BARE_ABSOLUTE_OR_DRIVE_PATH;
+  const drives = windowsDrivePaths !== false;
+  const pattern = inSource
+    ? drives
+      ? SOURCE_ABSOLUTE_OR_DRIVE_PATH
+      : SOURCE_ABSOLUTE_PATH
+    : drives
+      ? BARE_ABSOLUTE_OR_DRIVE_PATH
+      : BARE_ABSOLUTE_PATH;
   for (const match of text.matchAll(pattern)) {
     const candidate = match[2]!;
     const cut = scriptPunctuationAfterAscii(candidate);
     const source = cut > 0 ? throughFullWidthGroups(candidate, cut) : candidate;
-    const path =
+    let path =
       bareFilePathBeforeDash(source) ??
       (cut > 0 && source.length > cut ? bareFilePathBeforeDash(candidate.slice(0, cut)) : null);
+    if (!path && inSource) {
+      const mark = source.search(EMPHASIS_AFTER_PATH);
+      if (mark > 0) path = bareFilePathBeforeDash(source.slice(0, mark));
+    }
     // Drop a glob only here: cutting `/tmp/a.md—*.log` at its dash would link another file.
-    if (!path || (!keepWildcards && path.includes("*"))) continue;
+    if (!path || (!inSource && path.includes("*"))) continue;
     const isUrl = path.startsWith(FILE_URL_PREFIX);
     // A URL may encode its drive (`file:///C%3A/x`), so test the path its link opens.
     const isDrivePath = isWindowsDrivePath(
