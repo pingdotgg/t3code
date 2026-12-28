@@ -34,7 +34,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import * as Atom from "effect/reactivity/Atom";
 import { useEffect, type RefObject } from "react";
-import { useAssetUrls } from "../../assets/assetUrls";
+import { useShownImageAssetUrls } from "../../assets/assetUrls";
 import {
   composerDraftHasUserContent,
   queuedRunEditDraftId,
@@ -294,7 +294,7 @@ export function useQueuedRunEdit(input: {
   const imageResources = (editing?.existingAttachments ?? [])
     .filter((attachment) => attachment.type === "image")
     .map((attachment) => ({ _tag: "attachment" as const, attachmentId: attachment.id }));
-  const imageUrls = useAssetUrls(environmentId, imageResources);
+  const imageUrls = useShownImageAssetUrls(environmentId, imageResources);
   const urlByAttachmentId = new Map(
     imageResources.map((resource, index) => [resource.attachmentId, imageUrls[index] ?? null]),
   );

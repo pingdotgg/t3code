@@ -88,7 +88,11 @@ vi.mock(import("~/state/orchestration"), async (original) => {
 vi.mock(import("~/state/presentation"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
-  const paired = Atom.make({ connection: { phase: "connected" } });
+  const paired = Atom.make<{ connection: { phase: "connected" | "reconnecting" } }>({
+    connection: { phase: "connected" },
+  });
+  const pairedPhase = Atom.make((get) => get(paired).connection.phase);
+  assetPresentation.paired = paired;
   return {
     ...actual,
     environmentPresentations: {
@@ -99,6 +103,12 @@ vi.mock(import("~/state/presentation"), async (original) => {
           : actual.environmentPresentations.presentationAtom(
               environmentId,
             )) as typeof actual.environmentPresentations.presentationAtom,
+      connectionPhaseAtom: ((environmentId) =>
+        String(environmentId) === "paired-machine"
+          ? pairedPhase
+          : actual.environmentPresentations.connectionPhaseAtom(
+              environmentId,
+            )) as typeof actual.environmentPresentations.connectionPhaseAtom,
     },
   };
 });
@@ -116,6 +126,10 @@ vi.mock(import("~/state/query"), async (original) => ({
 }));
 
 const stubbedAsset = vi.hoisted(() => ({ url: "", failed: false }));
+type TestAssetPresentation = { connection: { phase: "connected" | "reconnecting" } };
+const assetPresentation = vi.hoisted(() => ({
+  paired: null as Atom.Writable<TestAssetPresentation> | null,
+}));
 vi.mock(import("~/assets/assetUrls"), async (original) => {
   const actual = await original();
   return {
@@ -130,7 +144,7 @@ vi.mock(import("~/assets/assetUrls"), async (original) => {
             : actual.useAssetUrlState(...args)) as typeof actual.useAssetUrlState,
     useAssetUrls: ((...args: Parameters<typeof actual.useAssetUrls>) =>
       stubbedAsset.url
-        ? args[1].map(() => stubbedAsset.url)
+        ? args[1].map(() => (stubbedAsset.failed ? null : stubbedAsset.url))
         : actual.useAssetUrls(...args)) as typeof actual.useAssetUrls,
   };
 });
@@ -1985,6 +1999,45 @@ describe("MessagesTimeline agent messages", () => {
 });
 
 describe("MessagesTimeline attachments", () => {
+  it("retains a sent image through reconnecting", async () => {
+    const entries = [
+      message("", {
+        attachments: [
+          {
+            type: "image",
+            id: "sent-image",
+            name: "sent.png",
+            mimeType: "image/png",
+            sizeBytes: 1,
+          },
+        ],
+      }),
+    ];
+    const props = baseProps();
+    const timeline = () => (
+      <MessagesTimeline
+        {...props}
+        activeThreadEnvironmentId={EnvironmentId.make("paired-machine")}
+        timelineEntries={entries}
+      />
+    );
+    stubbedAsset.url = "https://host.example/sent.png";
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+      stubbedAsset.failed = false;
+      if (assetPresentation.paired !== null) {
+        appAtomRegistry.set(assetPresentation.paired, { connection: { phase: "connected" } });
+      }
+    });
+    await using screen = await renderElement(timeline());
+    expect(screen.getByRole("button", { name: "Preview sent.png" })).toBeTruthy();
+
+    stubbedAsset.failed = true;
+    appAtomRegistry.set(assetPresentation.paired!, { connection: { phase: "reconnecting" } });
+    await screen.rerender(timeline());
+    expect(screen.getByRole("button", { name: "Preview sent.png" })).toBeTruthy();
+  });
+
   const annotation = {
     version: 1 as const,
     kind: "preview-annotation" as const,

@@ -35,7 +35,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { useAssetUrls } from "~/assets/assetUrls";
+import { useShownImageAssetUrls } from "~/assets/assetUrls";
 import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { GuestMessageAttachments } from "./GuestMessageAttachments";
@@ -288,7 +288,7 @@ export function GuestPendingMessages({
   const pending = share?.messages.filter((message) => message.status === "pending") ?? [];
   // The files are the thread's attachments, which the owner's environment serves like any other.
   const images = pending.flatMap((message) => message.attachments ?? []).filter(isImageAttachment);
-  const imageUrls = useAssetUrls(
+  const imageUrls = useShownImageAssetUrls(
     threadRef.environmentId,
     images.map((image) => ({ _tag: "attachment" as const, attachmentId: image.id })),
   );

@@ -142,6 +142,49 @@ export function useAssetUrls(
   return urls;
 }
 
+/** Image URLs stay through a dropped connection and clear when the host refuses them. */
+export function useShownImageAssetUrls(
+  environmentId: EnvironmentId,
+  resources: ReadonlyArray<AssetResource>,
+): ReadonlyArray<string | null> {
+  const preparedConnection = usePreparedConnection(environmentId);
+  const results = useAtomValue(assetEnvironment.createUrls({ environmentId, resources }));
+  const hasFailure = results.some(
+    (result) => result !== undefined && AsyncResult.isFailure(result),
+  );
+  const connectionPhase = useAtomValue(
+    hasFailure
+      ? environmentPresentations.connectionPhaseAtom(environmentId)
+      : NO_CONNECTION_PHASE_ATOM,
+  );
+  const [retained, setRetained] = useState<ReadonlyMap<string, ShownAssetUrl>>(() => new Map());
+  const next = new Map<string, ShownAssetUrl>();
+  const urls: Array<string | null> = [];
+  for (const [index, resource] of resources.entries()) {
+    const result = results[index];
+    const state = assetUrlStateFromResult(
+      result ?? AsyncResult.initial(),
+      preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
+    );
+    const key = JSON.stringify([environmentId, resource]);
+    const shown = retainShownAssetUrl(
+      retained.get(key) ?? null,
+      key,
+      state,
+      isAssetUrlRefused(state, connectionPhase, result?.waiting === true),
+    );
+    if (shown !== null) next.set(key, shown);
+    urls.push(state._tag === "Success" ? state.url : (shown?.state.url ?? null));
+  }
+  if (
+    next.size !== retained.size ||
+    [...next].some(([key, value]) => retained.get(key) !== value)
+  ) {
+    setRetained(next);
+  }
+  return urls;
+}
+
 function isFileResource(resource: AssetResource): boolean {
   return (
     resource._tag === "workspace-file" ||

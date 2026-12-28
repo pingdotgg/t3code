@@ -205,7 +205,7 @@ import { Image as ExpoImage } from "expo-image";
 import { useResolveClassNames } from "uniwind";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useFilePreviewGallery, FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
-import { assetImageSource } from "../../lib/assetImageSource";
+import { assetImageSource, useCachedAssetImageUri } from "../../lib/assetImageSource";
 import {
   filePreviewSourceIdentifier,
   remoteAttachmentImageSource,
@@ -776,7 +776,14 @@ function MessageAttachmentImage(props: {
   const { resource } = previewSource;
   const sourceIdentifier = filePreviewSourceIdentifier(previewSource);
   const imageState = useImageAssetUrlState(props.environmentId, resource);
-  const uri = imageState._tag === "Success" ? imageState.url : null;
+  const presentation = useEnvironmentPresentation(props.environmentId).presentation;
+  const cachedUri = useCachedAssetImageUri(
+    props.environmentId,
+    resource,
+    imageState._tag !== "Success" && presentation?.connection.phase !== "connected",
+    ExpoImage.getCachePathAsync,
+  );
+  const uri = imageState._tag === "Success" ? imageState.url : cachedUri;
   const refreshAssetUrl = useRefreshAssetUrl(props.environmentId, resource);
   const retriedImage = useRef(false);
   const { handoff } = props;

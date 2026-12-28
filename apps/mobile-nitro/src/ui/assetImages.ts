@@ -3,6 +3,8 @@ import type { AssetUrlState } from "@t3tools/client-runtime/state/assets";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
+import { useAtomValue } from "@effect/atom-react";
+import * as Atom from "effect/reactivity/Atom";
 import { useLayoutEffect } from "react";
 
 import { imageStore } from "../connection/cache.ts";
@@ -10,6 +12,7 @@ import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.
 import { isImage } from "../connection/imageStore.ts";
 import { useInspectorPane } from "../navigation/splitView.ts";
 import { environmentCatalog } from "../state/environmentCatalog.ts";
+import { environmentPresentations } from "../state/environments.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { downloadImage, imageLoaderFor } from "./RemoteImage.tsx";
 
@@ -18,6 +21,16 @@ const MAX_BYTES_IN_MEMORY = 64 * 1024 * 1024;
 // About what the picture takes that a loader decodes from its file for the width of a phone.
 const DECODED_BYTES = 1024 * 1024;
 const MIN_UNSEEN_MS = 1_000;
+const NO_CONNECTION_PHASE_ATOM = Atom.make<
+  | "available"
+  | "offline"
+  | "connecting"
+  | "reconnecting"
+  | "connected"
+  | "error"
+  | "unsupported"
+  | undefined
+>(undefined);
 
 interface AssetImage {
   readonly environmentId: EnvironmentId;
@@ -114,8 +127,8 @@ function holdImage(image: AssetImage) {
 }
 
 /**
- * The loader of an environment's image, null until it has a URL. An image whose content has a key
- * stays on the phone as a file and leaves the memory after its last view. Others load by URL.
+ * The loader of an environment's image. Attachment images can reuse a disk cache while offline,
+ * while other images wait for a freshly authorized URL.
  */
 export function useAssetImageLoader(
   environmentId: EnvironmentId,
@@ -128,12 +141,20 @@ export function useAssetImageLoader(
   // renders them again when it comes back, which takes a loader before the view asks for one.
   useInspectorPane();
   const asset = state?._tag === "Success" ? state : null;
+  const connectionPhase = useAtomValue(
+    asset === null
+      ? environmentPresentations.connectionPhaseAtom(environmentId)
+      : NO_CONNECTION_PHASE_ATOM,
+  );
   const key =
-    asset === null ? undefined : assetImageCacheKey(environmentId, resource, asset.fileRevision);
-  const image =
-    asset === null || key === undefined ? null : assetImage(environmentId, key, asset.url);
+    asset === null
+      ? connectionPhase !== "connected" && resource._tag === "attachment"
+        ? assetImageCacheKey(environmentId, resource)
+        : undefined
+      : assetImageCacheKey(environmentId, resource, asset.fileRevision);
+  const image = key === undefined ? null : assetImage(environmentId, key, asset?.url ?? "");
   // Before the next task, so an image that a view has just taken is never freed.
   useLayoutEffect(() => (image === null ? undefined : holdImage(image)), [image]);
-  if (asset === null) return null;
-  return image === null ? imageLoaderFor(asset.url) : image.loader;
+  if (asset === null && key === undefined) return null;
+  return image === null ? (asset === null ? null : imageLoaderFor(asset.url)) : image.loader;
 }

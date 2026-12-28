@@ -39,7 +39,7 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 
-import { useAssetUrls } from "../../assets/assetUrls";
+import { useShownImageAssetUrls } from "../../assets/assetUrls";
 import { threadEnvironment } from "../../state/threads";
 import { useQuietThreadProjection } from "../../state/entities";
 import { useThreadTitle } from "../../state/threadTitles";
@@ -134,7 +134,7 @@ export function QueuedRunsControl({
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
   const acknowledgedMessageIds = new Set((projection?.messages ?? []).map((message) => message.id));
   const queuedImageAttachmentResources = queuedImageResources(projection);
-  const queuedImageAttachmentUrls = useAssetUrls(
+  const queuedImageAttachmentUrls = useShownImageAssetUrls(
     props.environmentId,
     queuedImageAttachmentResources,
   );
