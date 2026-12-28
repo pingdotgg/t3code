@@ -36,8 +36,10 @@ const RELEASE_CONCURRENCY = 4;
 // Hosts share the Cloudflare limit and retry at most 5 minutes apart. Deletions wait out this long
 // after a rate limit pause ends, so hosts get their tunnels back first.
 const RATE_LIMIT_QUIET_PERIOD = Duration.minutes(10);
-// Outlasts the longest pause (2 minutes) plus the quiet period, so a held job spends one retry.
-const RATE_LIMITED_RETRY_DELAY_SECONDS = 12 * 60;
+// A 429 pauses every Cloudflare call for up to two minutes; a retry inside the pause is refused
+// and spends one of the message's retries.
+const RATE_LIMITED_RETRY_DELAY_SECONDS = 120;
+export const RELEASE_MAX_RETRIES = 5;
 
 const decodeJob = Schema.decodeUnknownOption(ReleaseJob);
 
@@ -54,6 +56,7 @@ export const processBatch = Effect.fn("relay.managed_endpoint_reaper.release_bat
   let disabled = 0;
   let deferred = 0;
   let failed = 0;
+  let quiet = false;
   let rateLimited = false;
 
   // Cloudflare keeps the first ack/retry decision; decide before Alchemy acknowledges the batch.
@@ -78,22 +81,25 @@ export const processBatch = Effect.fn("relay.managed_endpoint_reaper.release_bat
         disabled += 1;
         return;
       }
-      // Reread for every deletion: a batch can outlast a pause that another isolate recorded.
-      if (!rateLimited) {
-        const quietUntil =
-          (yield* pause.pausedUntilMillis) + Duration.toMillis(RATE_LIMIT_QUIET_PERIOD);
-        if ((yield* Clock.currentTimeMillis) < quietUntil) rateLimited = true;
-      }
-      if (rateLimited) {
-        // Sweeps queue the same tunnel every minute, so a job that never ran is dropped, or its
-        // duplicates would all run once the limit lifts. One that ran may have deleted the tunnel
-        // without recording it, which no sweep can find again.
-        if (message.attempts > 1) {
-          message.retry({ delaySeconds: RATE_LIMITED_RETRY_DELAY_SECONDS });
-        } else {
-          message.ack();
+      // Dropped, not retried: the next sweep queues the tunnel again, and retries would pile up as
+      // duplicates. Legacy jobs and retries never wait here: a legacy tunnel can be deleted without
+      // being marked released, and then only its queued jobs can repair that.
+      if (!legacy && message.attempts === 1) {
+        // Reread for every deletion: a batch can outlast a pause that another isolate recorded.
+        if (!quiet) {
+          const quietUntil =
+            (yield* pause.pausedUntilMillis) + Duration.toMillis(RATE_LIMIT_QUIET_PERIOD);
+          if ((yield* Clock.currentTimeMillis) < quietUntil) quiet = true;
         }
-        deferred += 1;
+        if (quiet) {
+          message.ack();
+          deferred += 1;
+          return;
+        }
+      }
+      // One 429 pauses every Cloudflare call, so the rest of the batch would only fail too.
+      if (rateLimited) {
+        message.retry({ delaySeconds: RATE_LIMITED_RETRY_DELAY_SECONDS });
         return;
       }
       const result = yield* provider

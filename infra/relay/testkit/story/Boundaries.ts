@@ -1125,7 +1125,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     return { processed: batch.length, acked, retried };
   });
 
-  /** Runs queued tunnel releases through the real consumer; retried jobs go back on the queue. */
+  /** Runs queued tunnel releases through the real consumer; retried jobs go back until they run out. */
   const drainTunnelReleaseQueue = Effect.fn("RelayStory.drainTunnelReleaseQueue")(function* () {
     const batch = tunnelReleaseJobs.splice(0, tunnelReleaseJobs.length);
     let retried = 0;
@@ -1138,6 +1138,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
         attempts,
         ack: () => {},
         retry: () => {
+          if (attempts > ManagedEndpointReleaseQueue.RELEASE_MAX_RETRIES) return;
           retried++;
           tunnelReleaseJobs.push({ body, attempts: attempts + 1 });
         },
