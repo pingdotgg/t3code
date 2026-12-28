@@ -159,8 +159,10 @@ const stripGitSuffix = (path: string) => path.replace(/\.git$/i, "");
 
 function canonicalPathSegment(segment: string): string {
   try {
+    // Git keeps a `%` that starts no escape as typed, so it names the same path as `%25`.
+    const decoded = decodeURIComponent(segment.replace(/%(?![\da-f]{2})/gi, "%25"));
     // Lowercase before encoding: lowercasing the escape `%C3%84` never reaches the `Ä` it names.
-    return encodeURIComponent(decodeURIComponent(segment).toLowerCase()).toLowerCase();
+    return encodeURIComponent(decoded.toLowerCase()).toLowerCase();
   } catch {
     return segment.toLowerCase();
   }

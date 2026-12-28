@@ -201,7 +201,7 @@ function repositoryPathOf(canonicalKey: string, remoteUrl: string): string {
   const canonicalPath = segments.join("/");
   const displayPath = repositoryPathFromRemoteUrl(remoteUrl);
   if (displayPath === null) return canonicalPath;
-  const scp = displayPath.includes("%") && isScpLikeCloneUrl(remoteUrl);
+  const scp = isScpLikeCloneUrl(remoteUrl);
   const expected = canonicalRepositoryPath(canonicalPath);
   // A host that names repositories literally keeps the `.git` the display path drops.
   return (
