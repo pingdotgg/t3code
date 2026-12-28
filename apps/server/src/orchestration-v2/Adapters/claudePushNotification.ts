@@ -1,14 +1,21 @@
 import type { HookCallback, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
+import * as Schema from "effect/Schema";
 
 export const CLAUDE_PUSH_NOTIFICATION_TOOL = "PushNotification";
 // The tool asks the model for under 200 characters; phones cut longer text.
 const MAX_MESSAGE_LENGTH = 200;
 
+const isNotificationInput = Schema.is(Schema.Struct({ message: Schema.String }));
+const refusedAsUserPresent = Schema.is(
+  Schema.Struct({
+    disabledReason: Schema.Literal("user_present"),
+    pushSent: Schema.optionalKey(Schema.Literal(false)),
+    localSent: Schema.optionalKey(Schema.Literal(false)),
+  }),
+);
+
 function readMessage(toolInput: unknown): string | null {
-  if (typeof toolInput !== "object" || toolInput === null || !("message" in toolInput)) {
-    return null;
-  }
-  if (typeof toolInput.message !== "string") return null;
+  if (!isNotificationInput(toolInput)) return null;
   const oneLine = toolInput.message.trim().replace(/\s+/g, " ");
   if (oneLine.length === 0) return null;
   const characters = Array.from(oneLine);
@@ -17,20 +24,10 @@ function readMessage(toolInput: unknown): string | null {
     : oneLine;
 }
 
-type ToolResponse = Readonly<Record<string, unknown>>;
-
-function refusedAsUserPresent(toolResponse: unknown): toolResponse is ToolResponse {
-  return (
-    typeof toolResponse === "object" &&
-    toolResponse !== null &&
-    "disabledReason" in toolResponse &&
-    toolResponse.disabledReason === "user_present" &&
-    !("pushSent" in toolResponse && toolResponse.pushSent === true) &&
-    !("localSent" in toolResponse && toolResponse.localSent === true)
-  );
-}
-
-function toolOutput(toolResponse: ToolResponse, delivered: boolean): SyncHookJSONOutput {
+function toolOutput(
+  toolResponse: Readonly<Record<string, unknown>>,
+  delivered: boolean,
+): SyncHookJSONOutput {
   return {
     hookSpecificOutput: {
       hookEventName: "PostToolUse",

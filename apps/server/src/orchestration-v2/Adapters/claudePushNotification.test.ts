@@ -56,6 +56,23 @@ describe("claudePushNotification", () => {
     NodeAssert.deepEqual(delivered, [{ id: "tool-1", body: "fleet.lock stuck" }]);
   });
 
+  it("reports no listener when Claude omits the delivery flags and nobody is connected", async () => {
+    const hook = makeClaudePushNotificationHook(async () => false);
+    NodeAssert.deepEqual(await run(hook, { response: { disabledReason: "user_present" } }), {
+      hookSpecificOutput: {
+        hookEventName: "PostToolUse",
+        updatedToolOutput: {
+          message: "Not sent. No T3 Code client with notifications on is connected.",
+          pushSent: false,
+          localSent: false,
+          disabledReason: "no_transport",
+        },
+        additionalContext:
+          "This notification reached nobody: no T3 Code client with notifications on is connected.",
+      },
+    });
+  });
+
   it("leaves every other result as Claude wrote it", async () => {
     const delivered: Array<string> = [];
     const hook = makeClaudePushNotificationHook(async (alert) => {
@@ -64,6 +81,8 @@ describe("claudePushNotification", () => {
     });
 
     for (const response of [
+      { ...USER_PRESENT, pushSent: "false" },
+      { ...USER_PRESENT, localSent: null },
       { ...USER_PRESENT, pushSent: true },
       { ...USER_PRESENT, localSent: true },
       { message: "Sent", pushSent: true, localSent: true },

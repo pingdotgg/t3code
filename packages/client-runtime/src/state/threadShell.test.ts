@@ -19,7 +19,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
-import type { EnvironmentShellState } from "./shell.ts";
+import type { AgentAlert } from "@t3tools/contracts/agentAlert";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { watchForegroundAgentAlerts } from "./agentAlerts.ts";
+import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
@@ -93,6 +96,76 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
     }),
   };
 }
+
+it("delivers a mobile alert once after its shell arrives, except on the visible thread or in the background", async () => {
+  const { registry, catalogValueAtom, threads } = makeHarness();
+  const shell = Atom.make<EnvironmentShellState>({
+    ...EMPTY_SHELL_STATE,
+    status: "live",
+    snapshot: Option.some({ ...v2ShellSnapshot, threads: [] }),
+  });
+  const events = Atom.make<AsyncResult.AsyncResult<AgentAlert>>(AsyncResult.initial());
+  let subscribed = 0;
+  let permission = false;
+  const displayed: string[] = [];
+  const threadId = v2ThreadShell.id;
+  const target = `/threads/${environmentId}/${threadId}`;
+  let active = true;
+  let onScreen: string | undefined;
+  const alerts = watchForegroundAgentAlerts({
+    registry,
+    catalog: catalogValueAtom,
+    server: {
+      configValueAtom: () =>
+        Atom.make({ environment: { capabilities: { agentAlerts: true } } } as ServerConfig),
+      agentAlerts: () => {
+        subscribed++;
+        return events;
+      },
+    },
+    shell: () => shell,
+    hiddenThreadKeys: threads.hiddenThreadKeysAtom,
+    delegatedUnderParent: threads.delegatedUnderParentAtom,
+    active: () => active,
+    hasPermission: () => Promise.resolve(permission),
+    onScreen: () => onScreen,
+    present: ({ deepLink, body }) => {
+      displayed.push(`${deepLink} ${body}`);
+    },
+  });
+  const send = (id: string) =>
+    registry.set(events, AsyncResult.success({ id, threadId, body: id }, { waiting: true }));
+  try {
+    await alerts.refresh();
+    expect(subscribed).toBe(0);
+    permission = true;
+    await alerts.refresh();
+    expect(subscribed).toBe(1);
+    send("early");
+    send("early");
+    registry.update(shell, (state) => ({ ...state, snapshot: Option.some(v2ShellSnapshot) }));
+    onScreen = target;
+    send("visible");
+    onScreen = undefined;
+    send("visible");
+    send("received");
+    active = false;
+    await alerts.refresh();
+    // A stale permission read must not reattach the stream after backgrounding.
+    active = true;
+    const pending = alerts.refresh();
+    active = false;
+    await alerts.refresh();
+    active = true;
+    await pending;
+    send("background");
+    expect(subscribed).toBe(1);
+    expect(displayed).toEqual([`${target} early`, `${target} received`]);
+  } finally {
+    alerts.dispose();
+    registry.dispose();
+  }
+});
 
 describe("v2 thread shell lists", () => {
   it("reads a machine's threads as ungrouped while its Thread groups setting is off", () => {

@@ -282,45 +282,50 @@ function iosMajorVersion(): number {
   return Number.isFinite(major) ? major : 18;
 }
 
+export const agentAlertPermission = Effect.gen(function* () {
+  const permissions = yield* Effect.tryPromise({
+    try: () => Notifications.getPermissionsAsync(),
+    catch: (cause) =>
+      new AgentAwarenessOperationError({
+        operation: "read-notification-permissions",
+        cause,
+      }),
+  });
+  const alertsEnabled =
+    permissions.granted &&
+    (Platform.OS === "android" && Number(Platform.Version) >= 26
+      ? yield* Effect.tryPromise({
+          try: () => Notifications.getNotificationChannelAsync("agent-alerts"),
+          catch: (cause) =>
+            new AgentAwarenessOperationError({
+              operation: "read-notification-permissions",
+              cause,
+            }),
+        }).pipe(
+          Effect.map((channel) => channel?.importance !== Notifications.AndroidImportance.NONE),
+          Effect.orElseSucceed(() => false),
+        )
+      : true);
+  return { granted: permissions.granted, alertsEnabled };
+});
+
 const nativePushTokenRegistration = Effect.fn("remoteRegistration.nativePushTokenRegistration")(
   function* (observedPushToken?: string) {
     if (!canRegisterPushNotifications() || !supportsAgentAwarenessPush()) {
       return { notificationsEnabled: false, pushToken: null, notificationPermissionGranted: false };
     }
-    const permissions = yield* Effect.tryPromise({
-      try: () => Notifications.getPermissionsAsync(),
-      catch: (cause) =>
-        new AgentAwarenessOperationError({
-          operation: "read-notification-permissions",
-          cause,
-        }),
-    });
+    const { granted, alertsEnabled } = yield* agentAlertPermission;
     // Android FCM data delivery is independent of notification presentation permission.
-    if (!permissions.granted && Platform.OS !== "android") {
+    if (!granted && Platform.OS !== "android") {
       return { notificationsEnabled: false, pushToken: null, notificationPermissionGranted: false };
     }
-    const alertsEnabled =
-      permissions.granted &&
-      (Platform.OS === "android" && Number(Platform.Version) >= 26
-        ? yield* Effect.tryPromise({
-            try: () => Notifications.getNotificationChannelAsync("agent-alerts"),
-            catch: (cause) =>
-              new AgentAwarenessOperationError({
-                operation: "read-notification-permissions",
-                cause,
-              }),
-          }).pipe(
-            Effect.map((channel) => channel?.importance !== Notifications.AndroidImportance.NONE),
-            Effect.orElseSucceed(() => false),
-          )
-        : true);
     if (observedPushToken) {
       lastNativePushToken = observedPushToken;
       nativePushTokenRotations++;
       return {
         notificationsEnabled: alertsEnabled,
         pushToken: observedPushToken,
-        notificationPermissionGranted: permissions.granted,
+        notificationPermissionGranted: granted,
       };
     }
     const rotationsBeforeLookup = nativePushTokenRotations;
@@ -352,7 +357,7 @@ const nativePushTokenRegistration = Effect.fn("remoteRegistration.nativePushToke
     return {
       notificationsEnabled: alertsEnabled,
       pushToken,
-      notificationPermissionGranted: permissions.granted,
+      notificationPermissionGranted: granted,
     };
   },
 );

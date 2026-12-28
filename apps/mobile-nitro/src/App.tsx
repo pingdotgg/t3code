@@ -60,6 +60,7 @@ import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./route
 import { beginNewChat, restoreUnsentNewChats } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { installIdleThreadPages } from "./state/threads.ts";
+import { installForegroundAgentAlerts } from "./features/notifications/foregroundAgentAlerts.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
 import { installMovedThreadDrafts } from "./state/threadRun.ts";
@@ -178,6 +179,7 @@ export function App() {
       if (state === "active") void restoreUnsentNewChats();
       else void flushComposerDrafts();
     });
+    const stopAlerts = installForegroundAgentAlerts();
     const stopShortcuts = installAppShortcuts();
     const stopIntents = installAppIntents();
     const stopShares = installIncomingShareRuntime();
@@ -192,6 +194,7 @@ export function App() {
       stopStoreUpdateChecks();
       stopDraftFlush();
       stopAgentRowLayout();
+      stopAlerts();
       stopShortcuts();
       stopIntents();
       stopShares();

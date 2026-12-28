@@ -699,14 +699,20 @@ it("shows an agent's alert once as a desktop notification that opens its thread"
   app.alert("one", { ...alert, id: "tool-2", threadId: "gone" });
   // An older server must never receive an alert subscription.
   expect(registry.getNodes().has(alertAtom("two"))).toBe(false);
-  state.shells.set("one", shell({ archivedAt: "2026-09-13T07:00:00.000Z" }));
+  state.shells.set("one", shell({ archivedAt: "2026-09-13T07:00:00.000Z" }, { id: "live" }));
   app.alert("one", { ...alert, id: "tool-4" });
+  // Wait for a later presentation on the same stream before checking what stayed quiet.
+  app.alert("one", { id: "tool-5", threadId: "live", body: "still live" });
+  await vi.waitFor(() =>
+    expect(TestNotification.sent.map((n) => n.options.body)).toContain("still live"),
+  );
 
   expect(TestNotification.sent.map(({ title, options }) => [title, options.body])).toEqual([
     ["Test thread", "fleet.lock stuck"],
     ["Test thread", "another alert"],
+    ["Test thread", "still live"],
   ]);
-  expect(state.badge).toHaveBeenLastCalledWith(2);
+  expect(state.badge).toHaveBeenLastCalledWith(3);
   expect(TestNotification.sent[0]!.close).not.toHaveBeenCalled();
   TestNotification.sent[0]!.dispatchEvent(new Event("click"));
   expect(state.navigate).toHaveBeenCalledWith({

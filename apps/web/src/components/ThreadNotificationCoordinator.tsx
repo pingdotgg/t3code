@@ -15,7 +15,7 @@ import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestratio
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { watchAgentAlerts } from "@t3tools/client-runtime/state/agent-alerts";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import {
   BellIcon,
@@ -545,57 +545,25 @@ export function startThreadNotifications(
       }),
     };
     let threads: ReadonlyArray<OrchestrationV2ThreadShell> | null = null;
-    // Alerts can beat the batched shell row, even when the shell is already live.
-    const pendingAlerts = new Map<
-      string,
-      { alert: AgentAlert; visitedAt: number | undefined; presenting: boolean }
-    >();
-    const recent = new Set<string>();
-    const finishAlert = (key: string) => {
-      pendingAlerts.delete(key);
-      if (recent.size === 64) recent.delete(recent.values().next().value!);
-      recent.add(key);
-    };
-    const flushAlerts = () => {
-      if (threads === null || pendingAlerts.size === 0) return;
-      for (const [key, item] of pendingAlerts) {
-        const { alert } = item;
-        const state = entry.previous.get(alert.threadId);
-        if (!state || item.presenting) continue;
-        if (state.thread.archivedAt !== null) {
-          finishAlert(key);
-          continue;
-        }
-        // Keep the visit known at receipt across resync. For a new thread use its first row.
-        item.visitedAt ??= visitedAtMs(state.thread);
-        const baseline = item.visitedAt;
-        item.presenting = true;
-        void getMessages().then((m) => {
-          if (pendingAlerts.get(key) !== item || watched.get(environmentId) !== entry) return;
-          item.presenting = false;
-          const current = entry.previous.get(alert.threadId);
-          if (threads === null || !current) return;
-          finishAlert(key);
-          // Not `latestRunQuiet`: a scheduled run whose only reply was this alert completes quiet.
-          if (
-            current.thread.archivedAt !== null ||
-            current.raw.latestRunStopRequested ||
-            isSnoozedForNotification(current.thread, null, Date.now()) ||
-            visitedAtMs(current.thread) > baseline
-          )
-            return;
-          present(environmentId, current, "input", m, alert);
-        });
-      }
-    };
+    const alerts = watchAgentAlerts<NotificationState, MessageResolver>({
+      registry,
+      environmentId,
+      server: serverEnvironment,
+      live: () => threads !== null,
+      lookup: (id) => entry.previous.get(id),
+      // A resting side chat can already be in the snapshot but not tracked yet.
+      onMissing: (id) => {
+        if (threads?.some((row) => row.id === id && row.lineage.sideChat)) reobserve();
+      },
+      schedule: (show) => {
+        void getMessages().then(show);
+      },
+      present: (state, alert, m) => present(environmentId, state, "input", m, alert),
+    });
     const reobserve = () => {
       if (threads === null) return;
-      const alertThreads =
-        pendingAlerts.size === 0
-          ? null
-          : new Set(Array.from(pendingAlerts.values(), ({ alert }) => alert.threadId));
-      observeThreads(environmentId, entry, threads, alertThreads);
-      flushAlerts();
+      observeThreads(environmentId, entry, threads, alerts.pendingThreadIds());
+      alerts.flush();
     };
     const unsubscribeShell = registry.subscribe(
       environmentShell.stateValueAtom(environmentId),
@@ -627,56 +595,11 @@ export function startThreadNotifications(
       environmentThreadShells.delegatedUnderParentAtom,
       reobserve,
     );
-    const subscribeAlerts = () => {
-      // The atom keeps its last alert, so the one it holds on subscribing is old, and each id
-      // is shown once.
-      let initial = true;
-      return registry.subscribe(
-        serverEnvironment.agentAlerts({ environmentId, input: {} }),
-        (result) => {
-          // Every value of a stream that is still open is `waiting`, so that flag says nothing here.
-          const alert = AsyncResult.isSuccess(result) ? result.value : null;
-          const replay = initial;
-          initial = false;
-          if (!alert) return;
-          const key = JSON.stringify([alert.threadId, alert.id]);
-          if (recent.has(key) || pendingAlerts.has(key)) return;
-          if (replay) return finishAlert(key);
-          if (pendingAlerts.size === 32) finishAlert(pendingAlerts.keys().next().value!);
-          const state = entry.previous.get(alert.threadId);
-          pendingAlerts.set(key, {
-            alert,
-            visitedAt: state && visitedAtMs(state.thread),
-            presenting: false,
-          });
-          if (state) flushAlerts();
-          // An idle side chat may already be in the snapshot but not tracked yet.
-          else if (threads?.some((row) => row.id === alert.threadId && row.lineage.sideChat))
-            reobserve();
-        },
-        { immediate: true },
-      );
-    };
-    // Older servers do not serve the stream, so follow it only where it is advertised.
-    let unsubscribeAlerts: (() => void) | null = null;
-    const unsubscribeConfig = registry.subscribe(
-      serverEnvironment.configValueAtom(environmentId),
-      (config) => {
-        const advertised = config?.environment.capabilities.agentAlerts === true;
-        if (advertised === (unsubscribeAlerts !== null)) return;
-        unsubscribeAlerts?.();
-        pendingAlerts.clear();
-        unsubscribeAlerts = advertised ? subscribeAlerts() : null;
-      },
-      { immediate: true },
-    );
     entry.unsubscribe = () => {
       unsubscribeShell();
       unsubscribeRequests();
       unsubscribeDelegated();
-      unsubscribeConfig();
-      unsubscribeAlerts?.();
-      pendingAlerts.clear();
+      alerts.dispose();
       entry.gate.clear();
     };
     return entry;
