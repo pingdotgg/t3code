@@ -741,7 +741,7 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
   notifyOnCompletion: Schema.optional(
     Schema.Boolean.annotate({
-      description: "Wake once when this message's run ends; act on its result quickly.",
+      description: "Wake when this run ends.",
     }),
   ),
 });
