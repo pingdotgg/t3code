@@ -6,7 +6,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { shouldCheckoutNewTaskBranch } from "./new-task-context-presentation";
-import type { VcsRef } from "@t3tools/client-runtime/state/vcs";
+import { trackBranchPick, type VcsRef } from "@t3tools/client-runtime/state/vcs";
 import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -32,6 +32,7 @@ import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSym
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
 import { useEnvironmentScope } from "../../state/session";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsEnvironment } from "../../state/vcs";
 import { useRefreshBranchesOnFocus } from "./use-refresh-branches-on-focus";
@@ -331,13 +332,19 @@ export function NewTaskBranchPickerRouteScreen() {
     const releaseRemovalGuard = navigation.addListener("beforeRemove", (event) => {
       event.preventDefault();
     });
-    const result = await checkoutNewTaskBranch({
+    const checkout = checkoutNewTaskBranch({
       branch,
       project,
       workspaceMode: flow.workspaceMode,
       readRefs,
       switchRef,
-    }).finally(releaseRemovalGuard);
+    });
+    // An iOS swipe gets past the guard, so the draft also refuses to send until this settles.
+    const result = await trackBranchPick(
+      appAtomRegistry,
+      { environmentId: project.environmentId, cwd: project.workspaceRoot },
+      checkout,
+    ).finally(releaseRemovalGuard);
     setSwitchingBranchName(null);
     if (result._tag === "Failure") {
       selectingBranchNameRef.current = null;

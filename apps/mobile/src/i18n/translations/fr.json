@@ -740,6 +740,7 @@
   "92be104537cb5f65": "Démarrage du fil…",
   "7787148f1b8bc2dd": "Attendez la fin du clonage du projet.",
   "ff8f9123d05a95f9": "Lecture des branches du projet en cours.",
+  "755aadb7853a48be": "Attendez la fin du changement de branche.",
   "90f531e74be9f1ea": ["Que devons-nous construire dans ", ["project"], " ?"],
   "3054a3b9fe618eeb": ["Dans le groupe ", ["name"]],
   "4cea84cc88f5c326": [["term", "select", { "cr": ["Depuis la demande de modification #", ["number"]], "mr": ["Depuis la MR #", ["number"]], "other": ["Depuis la PR #", ["number"]] }]],

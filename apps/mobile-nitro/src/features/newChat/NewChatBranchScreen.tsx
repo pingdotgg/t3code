@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { trackBranchPick } from "@t3tools/client-runtime/state/vcs";
 import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import type { VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
@@ -27,7 +28,7 @@ import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
-import { useNewChatContext } from "./newChatContext.ts";
+import { switchedBranchAtom, useNewChatContext } from "./newChatContext.ts";
 
 const PAGE_SIZE = 100;
 const FIRST_PAGE: ReadonlyArray<number | undefined> = [undefined];
@@ -212,18 +213,26 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
       return;
     }
     setSwitching(branch.name);
-    const result = await runAtomCommand(
+    const { environmentId, workspaceRoot: cwd } = project;
+    const checkout = runAtomCommand(
       appAtomRegistry,
       vcsEnvironment.switchRef,
-      {
-        environmentId: project.environmentId,
-        input: { cwd: project.workspaceRoot, refName: branch.name },
-      },
+      { environmentId, input: { cwd, refName: branch.name } },
       { reportFailure: false },
-    );
+    ).then((settled) => {
+      if (settled._tag === "Success") {
+        appAtomRegistry.set(switchedBranchAtom, {
+          branch: settled.value.refName ?? branch.name,
+          replaces: context.branchList,
+        });
+      }
+      return settled;
+    });
+    const result = await trackBranchPick(appAtomRegistry, { environmentId, cwd }, checkout);
     setSwitching(null);
     if (result._tag === "Success") {
-      navigation.goBack();
+      // Back works during the switch, and a second one would close the draft.
+      if (navigation.isFocused()) navigation.goBack();
       return;
     }
     const error = squashAtomCommandFailure(result);

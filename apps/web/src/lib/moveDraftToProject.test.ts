@@ -23,7 +23,7 @@ import {
 import { composerTargetKey, DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { getClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
+import { readPendingWorkspaceDefault, trackPendingDraftCheckout } from "./draftWorkspaceDefaults";
 import { startFollowingWorkspaceDefaults } from "./followWorkspaceDefaults";
 import { moveDraftToProject } from "./moveDraftToProject";
 
@@ -237,4 +237,27 @@ it("moves only drafts without their own workspace onto a changed default", async
   vi.useRealTimers();
   newest.resolve({ envMode: "local" });
   expect(await sentIn).toBe("local");
+});
+
+it("keeps a send waiting for the newest checkout when a superseded one settles first", async () => {
+  const settled: string[] = [];
+  const superseded = Promise.withResolvers<boolean>();
+  const newest = Promise.withResolvers<boolean>();
+  trackPendingDraftCheckout(draftId, currentRef, superseded.promise);
+  const send = readPendingWorkspaceDefault(draftId)!.then((outcome) => {
+    settled.push("send");
+    return outcome;
+  });
+  trackPendingDraftCheckout(
+    draftId,
+    currentRef,
+    newest.promise.finally(() => settled.push("newest checkout")),
+  );
+  superseded.resolve(false);
+  await superseded.promise;
+  newest.resolve(true);
+
+  expect(await send).toBe(true);
+  expect(settled).toEqual(["newest checkout", "send"]);
+  expect(readPendingWorkspaceDefault(draftId)).toBeNull();
 });

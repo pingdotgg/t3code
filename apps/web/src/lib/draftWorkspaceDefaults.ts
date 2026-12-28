@@ -41,7 +41,12 @@ function acceptsWorkspaceDefault(
 
 type CheckoutOutcome = boolean | "moved";
 
-const pendingCheckouts = new Map<DraftId, Promise<CheckoutOutcome>>();
+interface PendingCheckout {
+  readonly promise: Promise<CheckoutOutcome>;
+  readonly resolve: (outcome: CheckoutOutcome | PromiseLike<CheckoutOutcome>) => void;
+}
+
+const pendingCheckouts = new Map<DraftId, PendingCheckout>();
 
 /**
  * A waiting send can resume only after the current checkout has been applied. Moving the draft
@@ -53,10 +58,14 @@ export function trackPendingDraftCheckout(
   checkoutReady: Promise<boolean>,
 ) {
   const { promise: settled, resolve } = Promise.withResolvers<CheckoutOutcome>();
-  const isCurrent = () => pendingCheckouts.get(draftId) === settled;
+  const pending = { promise: settled, resolve };
+  const previous = pendingCheckouts.get(draftId);
+  previous?.resolve(settled);
+  const isCurrent = () => pendingCheckouts.get(draftId) === pending;
   const release = (outcome: CheckoutOutcome) => {
     unsubscribe();
-    if (isCurrent()) pendingCheckouts.delete(draftId);
+    if (!isCurrent()) return;
+    pendingCheckouts.delete(draftId);
     resolve(outcome);
   };
   const releaseIfMoved = () => {
@@ -64,7 +73,7 @@ export function trackPendingDraftCheckout(
     if (!isInProject(draft, projectRef)) release("moved");
   };
   const unsubscribe = useComposerDraftStore.subscribe(releaseIfMoved);
-  pendingCheckouts.set(draftId, settled);
+  pendingCheckouts.set(draftId, pending);
   // The draft can move while its page opens, before this subscribes.
   releaseIfMoved();
   checkoutReady.then(release, () => release(false));
@@ -76,7 +85,7 @@ export function readPendingWorkspaceDefault(
   draftId: DraftId,
 ): Promise<CheckoutOutcome | void> | null {
   const checkout = pendingCheckouts.get(draftId);
-  if (checkout) return checkout;
+  if (checkout) return checkout.promise;
   const pending = pendingDefaults.get(draftId);
   if (!pending) return null;
   const draft = useComposerDraftStore.getState().getDraftSession(draftId);

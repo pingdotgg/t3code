@@ -740,6 +740,7 @@
   "92be104537cb5f65": "正在启动会话…",
   "7787148f1b8bc2dd": "请等待项目克隆完成。",
   "ff8f9123d05a95f9": "仍在读取项目的分支。",
+  "755aadb7853a48be": "请等待分支切换完成。",
   "90f531e74be9f1ea": ["要在 ", ["project"], " 中构建什么？"],
   "3054a3b9fe618eeb": ["分组：", ["name"]],
   "4cea84cc88f5c326": [["term", "select", { "cr": ["来自 change request #", ["number"]], "mr": ["来自 MR #", ["number"]], "other": ["来自 PR #", ["number"]] }]],

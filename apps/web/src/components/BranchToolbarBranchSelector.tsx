@@ -33,6 +33,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type Ref,
 } from "react";
+import { flushSync } from "react-dom";
 
 import {
   useComposerDraftStore,
@@ -41,6 +42,7 @@ import {
 } from "../composerDraftStore";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { readLocalApi } from "../localApi";
+import { trackPendingDraftCheckout } from "../lib/draftWorkspaceDefaults";
 import { useOpenPrLink } from "../lib/openPullRequestLink";
 import { usePaginatedBranches } from "../state/queries";
 import { useProjectClone } from "../state/projectClones";
@@ -484,7 +486,7 @@ export function BranchToolbarBranchSelector({
       });
   };
 
-  const runBranchAction = (action: () => Promise<void>) => {
+  const runBranchAction = (action: () => Promise<boolean>) => {
     if (
       !readEnvironmentScope(environmentId, AuthSourceControlWriteScope) ||
       (hasServerThread && !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
@@ -496,12 +498,15 @@ export function BranchToolbarBranchSelector({
           description: gt`This connection cannot change the thread's branch.`,
         }),
       );
-      return;
+      return false;
     }
+    let applied = Promise.resolve(false);
     startBranchActionTransition(async () => {
-      await action();
+      applied = action();
+      await applied;
       branchRefState.refresh();
     });
+    return applied;
   };
 
   const latestSelectionRef = useRef<symbol | null>(null);
@@ -535,6 +540,18 @@ export function BranchToolbarBranchSelector({
     return () => latestDraftPicks.get(targetId)?.token === token;
   };
 
+  /** A draft sent before its picked branch is checked out would be saved on the old branch. */
+  const holdSendForPick = (applied: Promise<boolean>) => {
+    if (!draftId || hasServerThread || !activeProjectRef) return;
+    const ready = applied.then((result) => {
+      // The waiting send reads the rendered draft.
+      flushSync(() => {});
+      // Choosing another workspace meanwhile drops the pick, and the send follows that choice.
+      return result || !latestDraftPicks.has(draftId);
+    });
+    trackPendingDraftCheckout(draftId, activeProjectRef, ready);
+  };
+
   // The picker's list, and the server's coalesced ref listing, can predate a checkout an agent
   // ran itself. Only the claimed worktree's live HEAD confirms the claim; an unconfirmed one
   // falls back to a real checkout, which Git refuses if the branch is checked out elsewhere.
@@ -547,18 +564,18 @@ export function BranchToolbarBranchSelector({
   };
 
   const selectBranch = async (listedRef: VcsRef) => {
-    if (!canUpdateThreadBranch || !branchCwd || !activeProjectCwd || isBranchActionPending) return;
+    if (!canUpdateThreadBranch || !branchCwd || !activeProjectCwd) return false;
     const isCurrentPick = beginBranchPick();
     const projectCheckoutRoot = activeProjectCheckoutRoot;
     const projectRefName = projectStatusQuery.data?.refName ?? null;
 
     let latest = readLatestThreadState();
     if (isSelectingWorktreeBase) {
-      if (latest.worktreePath) return;
+      if (latest.worktreePath) return false;
       setThreadBranch(listedRef.name, null, false, listedRef.isRemote === true);
       handleOpenChange(false);
       onComposerFocusRequest?.();
-      return;
+      return true;
     }
 
     handleOpenChange(false);
@@ -568,7 +585,7 @@ export function BranchToolbarBranchSelector({
       ? await readSelectedRef(listedRef.worktreePath, listedRef)
       : listedRef;
     // A later pick made while this one was confirming its worktree wins.
-    if (!isCurrentPick()) return;
+    if (!isCurrentPick()) return false;
     latest = readLatestThreadState();
     const selectionTarget = resolveBranchSelectionTarget({
       activeProjectCwd,
@@ -584,21 +601,20 @@ export function BranchToolbarBranchSelector({
         nextWorktreePath: selectionTarget.nextWorktreePath,
       })
     )
-      return;
+      return false;
 
     if (
       selectionTarget.reuseExistingWorktree &&
       !(selectionTarget.staysInActiveCheckout && canWriteSourceControl)
     ) {
-      setThreadBranch(refName.name, selectionTarget.nextWorktreePath);
-      return;
+      return setThreadBranch(refName.name, selectionTarget.nextWorktreePath);
     }
 
     const selectedBranchName = refName.isRemote
       ? deriveLocalBranchNameFromRemoteRef(refName.name, refName.remoteName)
       : refName.name;
 
-    runBranchAction(async () => {
+    return runBranchAction(async () => {
       const previousBranch = resolvedActiveBranch;
       setOptimisticBranch(selectedBranchName);
       const checkoutKey = pickerCheckoutKey(environmentId, selectionTarget.checkoutCwd);
@@ -613,7 +629,7 @@ export function BranchToolbarBranchSelector({
       ) {
         pickerCheckouts.delete(checkoutKey);
         setOptimisticBranch(previousBranch);
-        return;
+        return false;
       }
       const checkoutResult = await switchRef({
         environmentId,
@@ -653,7 +669,7 @@ export function BranchToolbarBranchSelector({
           });
         }
         setOptimisticBranch(applied ? nextBranchName : previousBranch);
-        return;
+        return applied;
       }
       pickerCheckouts.delete(checkoutKey);
       setOptimisticBranch(previousBranch);
@@ -661,19 +677,20 @@ export function BranchToolbarBranchSelector({
       if (movesThread) {
         await moveServerThread(latest.branch, latest.worktreePath, selectedBranchName);
       }
+      return false;
     });
   };
 
-  const createRef = (rawName: string) => {
-    if (!canChangeThreadBranch) return;
+  const createRef = async (rawName: string) => {
+    if (!canChangeThreadBranch) return false;
     const name = sanitizeNewRefName(rawName);
-    if (!branchCwd || !name || isBranchActionPending) return;
+    if (!branchCwd || !name) return false;
     const isCurrentPick = beginBranchPick();
 
     handleOpenChange(false);
     onComposerFocusRequest?.();
 
-    runBranchAction(async () => {
+    return runBranchAction(async () => {
       const previousBranch = resolvedActiveBranch;
       setOptimisticBranch(name);
       const checkoutKey = pickerCheckoutKey(environmentId, branchCwd);
@@ -700,7 +717,7 @@ export function BranchToolbarBranchSelector({
           });
         }
         setOptimisticBranch(applied ? nextBranchName : previousBranch);
-        return;
+        return applied;
       }
       pickerCheckouts.delete(checkoutKey);
       setOptimisticBranch(previousBranch);
@@ -716,6 +733,7 @@ export function BranchToolbarBranchSelector({
           }),
         );
       }
+      return false;
     });
   };
 
@@ -849,11 +867,10 @@ export function BranchToolbarBranchSelector({
       beginBranchPick();
       handleOpenChange(false);
       onCheckoutPullRequestRequest(prReference);
-    } else if (itemValue === createBranchItemValue) {
-      createRef(trimmedBranchQuery);
-    } else {
+    } else if (!isBranchActionPending) {
       const refName = branchByName.get(itemValue);
-      if (refName) void selectBranch(refName);
+      if (itemValue === createBranchItemValue) holdSendForPick(createRef(trimmedBranchQuery));
+      else if (refName) holdSendForPick(selectBranch(refName));
     }
   }
 

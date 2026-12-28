@@ -740,6 +740,7 @@
   "92be104537cb5f65": "Iniciando el hilo…",
   "7787148f1b8bc2dd": "Espera a que termine de clonarse el proyecto.",
   "ff8f9123d05a95f9": "Aún se están leyendo las ramas del proyecto.",
+  "755aadb7853a48be": "Espera a que termine el cambio de rama.",
   "90f531e74be9f1ea": ["¿Qué construimos en ", ["project"], "?"],
   "3054a3b9fe618eeb": ["En el grupo ", ["name"]],
   "4cea84cc88f5c326": [["term", "select", { "cr": ["De la solicitud de cambios #", ["number"]], "mr": ["De la MR #", ["number"]], "other": ["De la PR #", ["number"]] }]],
