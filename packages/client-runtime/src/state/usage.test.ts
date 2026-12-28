@@ -1,4 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderResetCredits } from "@t3tools/contracts/providerUsageLimits";
 import {
   UsageDay,
   USAGE_CONTRACT_VERSION,
@@ -16,6 +18,10 @@ import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { refreshUsage, refreshUsageLimits, resetCreditsForWindow } from "./usage.ts";
 
 describe("resetCreditsForWindow", () => {
+  const account = (driver: string, resetCredits: ServerProviderResetCredits) => ({
+    driver: ProviderDriverKind.make(driver),
+    limits: { checkedAt: "2026-09-05T12:00:00Z", windows: [], resetCredits },
+  });
   const option = (creditId: string, label: string, availableCount: number) => ({
     creditId,
     label,
@@ -26,7 +32,10 @@ describe("resetCreditsForWindow", () => {
   const weekly = option("wk", "Weekly reset", 1);
   const full = option("fl", "Full reset", 1);
   const idsFor = (options: Array<typeof fable & { windowIds?: string[] }>, windowId: string) => {
-    const credits = resetCreditsForWindow({ availableCount: 4, options }, windowId);
+    const credits = resetCreditsForWindow(
+      account("claudeAgent", { availableCount: 4, options }),
+      windowId,
+    );
     return [credits?.availableCount, credits?.options?.map(({ creditId }) => creditId)];
   };
 
@@ -46,9 +55,13 @@ describe("resetCreditsForWindow", () => {
     expect(idsFor(options, "seven_day_fable")).toEqual([3, ["fb", "fl"]]);
   });
 
-  it("keeps a bare total, such as Codex's, on every window", () => {
-    const credits = { availableCount: 2 };
-    expect(resetCreditsForWindow(credits, "primary")).toBe(credits);
+  it("keeps a bare total on every Codex window but on no Claude window", () => {
+    const credits = { availableCount: 1, nextCreditId: "grant_a" };
+    expect(resetCreditsForWindow(account("codex", credits), "primary")).toBe(credits);
+    expect(resetCreditsForWindow(account("claudeAgent", credits), "seven_day")).toEqual({
+      availableCount: 0,
+      options: [],
+    });
   });
 });
 

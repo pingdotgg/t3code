@@ -199,7 +199,7 @@ export function UsageAccountScreen() {
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
-  const credits = window && resetCreditsForWindow(account?.limits.resetCredits, window.id);
+  const credits = account && window && resetCreditsForWindow(account, window.id);
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
 

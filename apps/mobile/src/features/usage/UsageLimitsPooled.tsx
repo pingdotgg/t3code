@@ -341,8 +341,7 @@ function PoolWindowRow({
         const remaining = remainingPercent(window);
         const used = usageLimitDisplayPercent(remaining, true);
         const timeLeft = paceRemainingPercent(window, now);
-        const credits =
-          resetCreditsForWindow(account.limits.resetCredits, window.id)?.availableCount ?? 0;
+        const credits = resetCreditsForWindow(account, window.id)?.availableCount ?? 0;
         const resetsIn = resetLabels(window, now, m)?.compact;
         return (
           <Pressable
@@ -443,8 +442,7 @@ function PoolWindowRow({
         const segmentColor = normalizeProviderAccentColor(account.accentColor) ?? color;
         const remaining = remainingPercent(window);
         const used = usageLimitDisplayPercent(remaining, true);
-        const credits =
-          resetCreditsForWindow(account.limits.resetCredits, window.id)?.availableCount ?? 0;
+        const credits = resetCreditsForWindow(account, window.id)?.availableCount ?? 0;
         const reset = resetLabels(window, now, m);
         const resetsIn = reset?.full;
         return (
@@ -770,7 +768,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
-  const credits = window && resetCreditsForWindow(account?.limits.resetCredits, window.id);
+  const credits = account && window && resetCreditsForWindow(account, window.id);
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);

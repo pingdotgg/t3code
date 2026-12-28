@@ -6,7 +6,7 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
-import { claudeScopedWindowId } from "@t3tools/shared/usageLimits";
+import { claudeScopedWindowId, type LimitAccount } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type * as Atom from "effect/reactivity/Atom";
@@ -73,10 +73,16 @@ const LEGACY_RESET_WINDOWS = new Map<string, readonly string[]>([
 
 /** The banked resets that refill one usage window. */
 export function resetCreditsForWindow(
-  credits: ServerProviderResetCredits | undefined,
+  { driver, limits }: Pick<LimitAccount, "driver" | "limits">,
   windowId: string,
 ): ServerProviderResetCredits | undefined {
-  if (!credits?.options) return credits;
+  const credits = limits.resetCredits;
+  if (!credits?.options) {
+    // An older Claude server's bare total may be all Fable resets, so no window can claim it.
+    return driver === "claudeAgent" && credits?.availableCount
+      ? { availableCount: 0, options: [] }
+      : credits;
+  }
   const options = credits.options.filter((option) => {
     const windowIds = option.windowIds ?? LEGACY_RESET_WINDOWS.get(option.label);
     return windowIds === undefined || windowIds.includes(windowId);

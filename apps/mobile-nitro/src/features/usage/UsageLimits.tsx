@@ -402,9 +402,7 @@ function PoolWindowRow(props: {
                   </Text>
                 </View>
               ) : null}
-              <CreditCount
-                credits={resetCreditsForWindow(account.limits.resetCredits, window.id)}
-              />
+              <CreditCount credits={resetCreditsForWindow(account, window.id)} />
             </Pressable>
           );
         })}
