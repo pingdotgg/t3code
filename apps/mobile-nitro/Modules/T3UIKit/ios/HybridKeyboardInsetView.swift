@@ -77,7 +77,7 @@ final class KeyboardInsetHostView: UIView {
 
   private var contentRoomShort = false
   private var reportedEditorRoom: CGFloat = 0
-  private weak var composerEditor: UITextView?
+  private weak var composerEditor: ComposerTextView?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -198,7 +198,7 @@ final class KeyboardInsetHostView: UIView {
       short = top < contentRoomNeeded
       if short {
         if composerEditor?.isDescendant(of: composer) != true {
-          composerEditor = KeyboardInsetHostView.firstTextView(in: composer)
+          composerEditor = KeyboardInsetHostView.editor(in: composer)
         }
         editorRoom = (top + (composerEditor?.bounds.height ?? 0)).rounded(.down)
       }
@@ -209,10 +209,11 @@ final class KeyboardInsetHostView: UIView {
     onContentRoomShort?.callAndForget(short, Double(editorRoom))
   }
 
-  private static func firstTextView(in view: UIView) -> UITextView? {
-    if let textView = view as? UITextView { return textView }
+  /// Labels are text views too, so only the editor's own class counts.
+  private static func editor(in view: UIView) -> ComposerTextView? {
+    if let editor = view as? ComposerTextView { return editor }
     for subview in view.subviews {
-      if let found = firstTextView(in: subview) { return found }
+      if let found = editor(in: subview) { return found }
     }
     return nil
   }

@@ -7,7 +7,6 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import androidx.core.view.ViewCompat
@@ -144,8 +143,8 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     return null
   }
 
-  private fun findEditor(root: View): EditText? {
-    if (root is EditText) return root
+  private fun findEditor(root: View): ComposerEditText? {
+    if (root is ComposerEditText) return root
     if (root !is ViewGroup) return null
     for (i in 0 until root.childCount) {
       findEditor(root.getChildAt(i))?.let { return it }
