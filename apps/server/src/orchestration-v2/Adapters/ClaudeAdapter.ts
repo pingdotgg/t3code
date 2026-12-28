@@ -276,6 +276,7 @@ import {
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
+  claudeOverageAllowed,
   claudeRateLimitEventToUpdate,
   type ClaudeScopedLimitNames,
 } from "../../provider/claudeUsageLimits.ts";
@@ -6099,6 +6100,7 @@ const isClaudeBlockedAssistantRateLimit = Schema.is(
         resetsAt: Schema.optionalKey(Schema.Unknown),
         overageStatus: Schema.optionalKey(Schema.String),
         overageDisabledReason: Schema.optionalKey(Schema.Unknown),
+        overageEnabled: Schema.optionalKey(Schema.Boolean),
         errorCode: Schema.optionalKey(Schema.Unknown),
         isUsingOverage: Schema.optionalKey(Schema.Boolean),
         overageInUse: Schema.optionalKey(Schema.Boolean),
@@ -7188,7 +7190,7 @@ export interface ClaudeAdapterOptions {
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
   readonly queryRunner: ClaudeAgentSdkQueryRunnerShape;
   readonly scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>;
-  readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
+  readonly usage?: Pick<ManagedServerProvider, "getSnapshot" | "applyUsageLimits">;
   /**
    * Called with the requested cwd on a process's first init message, after its synchronous
    * SessionStart hooks have run, so cwd-keyed workspace scans can be refreshed.
@@ -13731,13 +13733,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const names = adapterOptions.scopedLimitNames
               ? yield* Ref.get(adapterOptions.scopedLimitNames)
               : { overageIncluded: undefined };
-            const update = claudeRateLimitEventToUpdate(rateLimitInfo, names);
             const now = yield* DateTime.now;
-            if (update && adapterOptions.onUsageLimits) {
-              yield* adapterOptions.onUsageLimits({
-                ...update,
-                checkedAt: DateTime.formatIso(now),
-              });
+            if (adapterOptions.usage) {
+              const { usageLimits } = yield* adapterOptions.usage.getSnapshot;
+              const update = claudeRateLimitEventToUpdate(rateLimitInfo, names, usageLimits);
+              if (update)
+                yield* adapterOptions.usage.applyUsageLimits({
+                  ...update,
+                  checkedAt: DateTime.formatIso(now),
+                });
             }
             const context = yield* Ref.get(activeTurn);
             if (context === null) {
@@ -13748,11 +13752,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               });
               return;
             }
-            const overageAllowed =
-              rateLimitInfo.overageStatus === "allowed" ||
-              rateLimitInfo.overageStatus === "allowed_warning" ||
-              rateLimitInfo.isUsingOverage === true ||
-              rateLimitInfo.overageInUse === true;
+            const overageAllowed = claudeOverageAllowed(rateLimitInfo);
             const blocked =
               rateLimitInfo.status === "rejected" &&
               !overageAllowed &&
@@ -14482,13 +14482,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 message.error === "rate_limit" ? { type: null, resetAt: null } : null;
               if (message.error === "rate_limit" && isClaudeBlockedAssistantRateLimit(message)) {
                 const info = message.api_error_params.rate_limit_info;
-                const overageAllowed =
-                  info.overageStatus === "allowed" ||
-                  info.overageStatus === "allowed_warning" ||
-                  info.isUsingOverage === true ||
-                  info.overageInUse === true;
                 if (isClaudeNonResettingRateLimit(info)) context.latestAssistantRateLimit = null;
-                else if (!overageAllowed) {
+                else if (!claudeOverageAllowed(info)) {
                   context.latestAssistantRateLimit = {
                     type: typeof info.rateLimitType === "string" ? info.rateLimitType : "unknown",
                     resetAt: claudeUsageLimitResetAt(info.resetsAt),
@@ -20224,7 +20219,7 @@ export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
     input: ProviderAdapterDriverCreateInput<ClaudeSettings>,
     hooks: Pick<
       ClaudeAdapterOptions,
-      "scopedLimitNames" | "onUsageLimits" | "onSessionInit" | "modelCatalog" | "routeModelCatalog"
+      "scopedLimitNames" | "usage" | "onSessionInit" | "modelCatalog" | "routeModelCatalog"
     > = {},
   ) {
     const { instanceId, environment, enabled, config } = input;

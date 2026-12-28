@@ -111,6 +111,9 @@ export function applyUsageLimitsUpdate(input: {
     const next: ServerProviderUsageWindow = {
       ...window,
       usedPercent: clampPercent(window.usedPercent),
+      ...(window.overageAllowed === undefined && existing?.overageAllowed !== undefined
+        ? { overageAllowed: existing.overageAllowed }
+        : {}),
       ...(window.resetsAt === undefined && existing?.resetsAt !== undefined
         ? { resetsAt: existing.resetsAt }
         : {}),
@@ -195,7 +198,17 @@ export function resolveUsageLimitsAfterProbe(input: {
     ) {
       const merged = new Map(probed.windows.map((window) => [window.id, window]));
       for (const window of published.windows) {
-        if ((updateTimes.get(window) ?? "") > probed.checkedAt) merged.set(window.id, window);
+        const updatedAt = updateTimes.get(window);
+        if (updatedAt && updatedAt > probed.checkedAt) {
+          const fromProbe = merged.get(window.id);
+          if (window.overageAllowed === undefined && fromProbe?.overageAllowed !== undefined) {
+            const next = { ...window, overageAllowed: fromProbe.overageAllowed };
+            updateTimes.set(next, updatedAt);
+            merged.set(window.id, next);
+          } else {
+            merged.set(window.id, window);
+          }
+        }
       }
       const windows = sortWindows(merged.values());
       probes.set(windows, probed);

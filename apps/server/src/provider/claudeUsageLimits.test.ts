@@ -1,3 +1,5 @@
+import type { SDKControlGetUsageResponse, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import { claudeRateLimitEventToUpdate, claudeUsageResponseToLimits } from "./claudeUsageLimits.ts";
@@ -118,14 +120,104 @@ describe("claudeUsageResponseToLimits", () => {
         kind: "session",
         label: "Session",
         usedPercent: 12,
+        overageAllowed: true,
         windowDurationMins: 300,
       },
       monthlyWindow,
     ]);
   });
+
+  it("only lets a full weekly allowance use enabled credits with room to spend", () => {
+    const credits = { is_enabled: true, monthly_limit: 100, used_credits: 99, utilization: 100 };
+    type Extra = NonNullable<SDKControlGetUsageResponse["rate_limits"]>["extra_usage"];
+    const allowed = (extra_usage: NonNullable<Extra>) =>
+      claudeUsageResponseToLimits({
+        checkedAt,
+        response: {
+          rate_limits_available: true,
+          rate_limits: {
+            seven_day: { utilization: 100, resets_at: null },
+            extra_usage,
+          },
+        },
+      }).limits.windows[0]?.overageAllowed === true;
+
+    expect(allowed(credits)).toBe(true);
+    expect(allowed({ ...credits, used_credits: 100 })).toBe(false);
+    expect(allowed({ ...credits, is_enabled: false })).toBe(false);
+    expect(allowed({ ...credits, monthly_limit: 0, utilization: 0 })).toBe(false);
+    expect(allowed({ ...credits, monthly_limit: null, utilization: null })).toBe(true);
+
+    // Enterprise spend budget without extra_usage still authorizes overage unless zero-capped.
+    const enterpriseOnly = claudeUsageResponseToLimits({
+      checkedAt,
+      response: {
+        rate_limits_available: true,
+        rate_limits: {
+          seven_day: { utilization: 100, resets_at: null },
+          extra_usage: null,
+          ...({ spend: enterpriseResponse.rate_limits.spend } as object),
+        },
+      },
+    });
+    expect(enterpriseOnly.limits.windows[0]?.overageAllowed).toBe(true);
+    const enterpriseZeroCap = claudeUsageResponseToLimits({
+      checkedAt,
+      response: {
+        rate_limits_available: true,
+        rate_limits: {
+          seven_day: { utilization: 100, resets_at: null },
+          extra_usage: null,
+          ...({
+            spend: {
+              ...enterpriseResponse.rate_limits.spend,
+              limit: { amount_minor: 0, currency: "USD", exponent: 2 },
+            },
+          } as object),
+        },
+      },
+    });
+    expect(enterpriseZeroCap.limits.windows[0]?.overageAllowed).toBeUndefined();
+    expect(enterpriseZeroCap.limits.zeroSpendCap).toBe(true);
+  });
 });
 
 describe("claudeRateLimitEventToUpdate", () => {
+  it("keeps overage through a usage tick and revokes it when Claude rejects credits", () => {
+    const tick = { status: "allowed", rateLimitType: "seven_day", utilization: 1 } as const;
+    const previous = applyUsageLimitsUpdate({
+      checkedAt,
+      previous: undefined,
+      update: claudeRateLimitEventToUpdate({ ...tick, overageStatus: "allowed" }, noNames)!,
+    });
+    const apply = (info: SDKRateLimitInfo, base = previous) => {
+      const update = claudeRateLimitEventToUpdate(info, noNames, base);
+      const next = update ? applyUsageLimitsUpdate({ checkedAt, previous: base, update }) : base;
+      return next?.windows[0]?.overageAllowed === true;
+    };
+
+    expect(apply(tick)).toBe(true);
+    expect(apply({ ...tick, overageDisabledReason: "fetch_error" })).toBe(true);
+    expect(apply({ ...tick, overageStatus: "rejected", isUsingOverage: true })).toBe(false);
+    expect(
+      apply({
+        status: "rejected",
+        rateLimitType: "overage",
+        overageDisabledReason: "out_of_credits",
+      }),
+    ).toBe(false);
+    // Live server permission overrides a stale zero-cap or full-spend probe.
+    const staleBlocked = {
+      checkedAt,
+      zeroSpendCap: true,
+      windows: [
+        { id: "seven_day", kind: "weekly" as const, label: "Weekly", usedPercent: 100 },
+        { id: "monthly_spend", kind: "monthly" as const, label: "Monthly spend", usedPercent: 100 },
+      ],
+    };
+    expect(apply({ ...tick, overageStatus: "allowed" }, staleBlocked)).toBe(true);
+  });
+
   it("scales the 0–1 utilization and epoch-second reset onto the probe's window id", () => {
     expect(
       claudeRateLimitEventToUpdate(

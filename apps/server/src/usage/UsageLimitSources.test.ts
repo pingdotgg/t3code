@@ -432,6 +432,12 @@ it.each([
     expected: null,
   },
   {
+    name: "unknown while an account can use credits past its weekly limit",
+    accounts: [{ windows: [{ ...spent("seven_day", 5), overageAllowed: true }] }],
+    model: "claude-haiku-5-5",
+    expected: null,
+  },
+  {
     name: "unknown while an account could not be read",
     accounts: [{ windows: [spent("five_hour", 1)] }, { unavailable: true as const }],
     model: "claude-haiku-5-5",

@@ -109,6 +109,31 @@ describe("resolveUsageLimitsAfterProbe", () => {
     const newer = { ...probed, checkedAt: "2026-09-03T12:00:06.000Z" };
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: sameTime })).toEqual(sameTime);
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: newer })).toEqual(newer);
+
+    // A partial tick during a probe keeps the probe's overageAllowed and update time.
+    const liveTick = applyUsageLimitsUpdate({
+      previous: undefined,
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [{ ...weekly, usedPercent: 100 }] },
+    });
+    const probedWithCredits = {
+      checkedAt,
+      windows: [{ ...weekly, usedPercent: 100, overageAllowed: true }],
+    };
+    const mergedTick = resolveUsageLimitsAfterProbe({
+      published: liveTick,
+      probed: probedWithCredits,
+    });
+    expect(mergedTick?.windows[0]?.overageAllowed).toBe(true);
+    expect(
+      resolveUsageLimitsAfterProbe({
+        published: mergedTick,
+        probed: {
+          checkedAt: "2026-09-03T12:00:01.000Z",
+          windows: [{ ...weekly, usedPercent: 50, overageAllowed: true }],
+        },
+      })?.windows[0]?.usedPercent,
+    ).toBe(100);
   });
 
   it("keeps the last good windows through a failed probe but not an unsupported one", () => {
