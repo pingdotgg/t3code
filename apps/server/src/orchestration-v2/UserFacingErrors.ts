@@ -175,13 +175,20 @@ export function userFacingDispatchErrorMessage(cause: unknown): string | undefin
 // A uuid, an id with a prefix such as `thread:`, a drive letter, or a folder between slashes.
 const ID_OR_PATH = /[0-9a-f]{8}-[0-9a-f]{4}-|\w:[\w\\]|[/\\][\w.-]+[/\\]/i;
 
+const TOKEN_CHARACTER = /[\p{L}\p{N}\p{M}_]/u;
+
 /** Whole tokens only, so a short id does not match inside an ordinary word. */
 function containsId(message: string, id: string): boolean {
   if (id.length === 0) return false;
-  const literal = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?<![\\p{L}\\p{N}\\p{M}_])${literal}(?![\\p{L}\\p{N}\\p{M}_])`, "u").test(
-    message,
-  );
+  // Ids have no length limit, and a pattern built from a very long one does not compile.
+  for (let start = message.indexOf(id); start !== -1; start = message.indexOf(id, start + 1)) {
+    const end = start + id.length;
+    // Two code units hold any one character.
+    const before = Array.from(message.slice(Math.max(0, start - 2), start)).at(-1) ?? "";
+    const after = Array.from(message.slice(end, end + 2))[0] ?? "";
+    if (!TOKEN_CHARACTER.test(before) && !TOKEN_CHARACTER.test(after)) return true;
+  }
+  return false;
 }
 
 const isPreviousRejection = (
