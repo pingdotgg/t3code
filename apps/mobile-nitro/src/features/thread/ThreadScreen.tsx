@@ -108,6 +108,7 @@ import {
   type SplitInspectorConfig,
   useCanUseInspectorSheet,
   useCanUseSplitInspector,
+  useInspectorPane,
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -488,6 +489,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["Thread"];
   const inspectorPreview = props?.inspectorPreview;
+  const inspectorPane = useInspectorPane();
+  const screenVisibleRef = useRef(false);
+  useLayoutEffect(() => {
+    screenVisibleRef.current = inspectorPane?.active !== false;
+    return () => {
+      screenVisibleRef.current = false;
+    };
+  }, [inspectorPane?.active]);
   const params = inspectorPreview ?? routeParams;
   const { environmentId, threadId } = params;
   const canUseInspectorColumn = useCanUseSplitInspector() && inspectorPreview === undefined;
@@ -547,6 +556,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     if (isBackgroundWorkRefusal(squashAtomCommandFailure(result))) {
       showBackgroundWork();
     }
+    if (!screenVisibleRef.current || !navigation.isFocused()) return;
     void showAlert(m(msg("Could not resume thread")), atomCommandFailureMessage(result, m));
   };
 
