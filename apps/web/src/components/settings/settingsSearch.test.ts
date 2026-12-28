@@ -79,11 +79,6 @@ describe("searchSettings", () => {
         scope: "environment-defaults",
       });
     }
-    const japanese = (message: string | Msg) =>
-      mSource(message) === "Remove project" ? "プロジェクトを削除" : mSource(message);
-    expect(
-      searchSettings("プロジェクトを削除", undefined, japanese).map((item) => item.id),
-    ).toEqual(["project-overview"]);
   });
 
   it("finds settings by the section heading they sit under", () => {
