@@ -1,4 +1,5 @@
 import { Children, isValidElement, type ReactNode } from "react";
+import { decodeHTMLStrict } from "entities";
 import type { Element } from "hast";
 
 import type { DiffThemeName } from "../../lib/diffRendering";
@@ -61,45 +62,80 @@ export function extractFenceTitle(meta: string | undefined): string | null {
 
 const MARKDOWN_ESCAPE_REGEX = /\\([!-/:-@[-`{-~])/g;
 // `C:\.env` or `..\.env` is a Windows path even when Markdown read every backslash as an escape.
-const WINDOWS_PATH_PREFIX_REGEX = /^(?:[A-Za-z]:|\.{1,2})\\/;
+const WINDOWS_PATH_PREFIX_REGEX = /^(?:[^\s=\\]+=)?["']?(?:[A-Za-z]:|\.{1,2})\\/;
+// What such a path looks like once decoded: `C:.env`, `C:_My` or `...env`.
+const DECODED_WINDOWS_PATH_PREFIX_REGEX = /(?:^|[\s="'])(?:[A-Za-z]:|\.{1,2})[!-.:-@[-`{-~]/;
+const FENCE_OPENER_REGEX = /^(?:`{3,}|~{3,})[ \t]*\S*\s*/;
+const QUOTED_ATTR_START_REGEX = /^[^\s=\\]+=(["'])/;
+
+/** The word each metadata token was written as, or the token when the opening line does not say. */
+function writtenFenceWords(tokens: ReadonlyArray<string>, info: string): ReadonlyArray<string> {
+  const words = info.replace(FENCE_OPENER_REGEX, "").split(/\s+/);
+  const unescaped = (word: string) => word.replace(MARKDOWN_ESCAPE_REGEX, "$1");
+  const written: string[] = [];
+  // Words pair up in order. One with an entity can decode to several tokens (`A&nbsp;B`), and
+  // those stay as parsed.
+  for (const word of words) {
+    if (written.length === tokens.length) break;
+    const withEntities = word.includes("&") ? decodeHTMLStrict(word) : word;
+    const parsed = unescaped(withEntities).split(/\s+/).filter(Boolean);
+    const expected = tokens.slice(written.length, written.length + parsed.length);
+    if (parsed.length !== expected.length || parsed.some((part, i) => part !== expected[i])) break;
+    const kept = !word.includes("\\\\") && unescaped(withEntities) === expected[0];
+    written.push(...(kept ? [withEntities] : expected));
+  }
+  if (written.length === tokens.length) return written;
+  // The line is not what was parsed from here on: only a word that kept a backslash is looked
+  // up, by what it decodes to.
+  const byDecoded = new Map(
+    words
+      .filter((word) => word.includes("\\") && !word.includes("\\\\"))
+      .map((word) => [unescaped(word), word]),
+  );
+  for (const token of tokens.slice(written.length)) {
+    written.push(token.includes("\\") ? (byDecoded.get(token) ?? token) : token);
+  }
+  return written;
+}
 
 // Markdown reads `\.` and `\_` as escapes, so `C:\repo\.env` arrives as `C:\repo.env`. A surviving
 // backslash or a drive prefix marks a Windows path; a lone escape such as `a\_b.ts` and a doubled
-// `C:\\a` stay decoded. Words pair up from the end of the line, where the fence and language are not.
+// `C:\\a` stay decoded.
 function restoreWindowsPaths(meta: string, info: string): string {
   const tokens = Array.from(meta.matchAll(/\S+/g));
-  const words = info.trim().split(/\s+/);
-  const skipped = words.length - tokens.length;
-  if (skipped < 0) return meta;
-  const written = tokens.map(([token], index) => {
-    const word = words[skipped + index] ?? token;
-    return !word.includes("\\\\") && word.replace(MARKDOWN_ESCAPE_REGEX, "$1") === token
-      ? word
-      : token;
-  });
+  const written = writtenFenceWords(
+    tokens.map(([token]) => token),
+    info,
+  );
 
-  // A quoted title is one path across its spaces. Other quoted attributes keep the per-word rule,
-  // so their contents cannot start a path that hides a bare file name after them.
+  // A quoted title that starts as a Windows path is one path across its spaces.
   const title = FENCE_TITLE_ATTR_REGEX.exec(meta);
   const titleEnd = title ? title.index + title[0].length : 0;
   const titleStart = title ? tokens.findIndex((token) => token.index >= title.index) : -1;
   const titleIsPath =
     title !== null &&
-    (title[0].includes("\\") ||
-      WINDOWS_PATH_PREFIX_REGEX.test((written[titleStart] ?? "").replace(/^[^=]*=["']?/, "")));
+    (WINDOWS_PATH_START_REGEX.test(title[1] ?? title[2] ?? title[3] ?? "") ||
+      WINDOWS_PATH_PREFIX_REGEX.test(written[titleStart] ?? ""));
 
   let afterPathStart = false;
+  let quote: string | undefined;
   let restored = "";
   let end = 0;
   tokens.forEach((match, index) => {
     const token = match[0];
     const word = written[index] ?? token;
-    const isPath = title
-      ? titleIsPath && index >= titleStart && match.index < titleEnd
-      : afterPathStart || token.includes("\\") || WINDOWS_PATH_PREFIX_REGEX.test(word);
+    const opened = quote === undefined ? QUOTED_ATTR_START_REGEX.exec(token) : null;
+    const quoted = quote !== undefined || opened !== null;
+    if (opened) quote = token.indexOf(opened[1]!, opened[0].length) === -1 ? opened[1] : undefined;
+    else if (quote !== undefined && token.includes(quote)) quote = undefined;
+
+    const inPathTitle = titleIsPath && index >= titleStart && match.index < titleEnd;
+    const isPath =
+      inPathTitle || afterPathStart || token.includes("\\") || WINDOWS_PATH_PREFIX_REGEX.test(word);
     const next = isPath ? word : token;
-    // The rest of an unquoted path with spaces: `Files\.env` after `C:\Program`.
-    afterPathStart ||= WINDOWS_PATH_START_REGEX.test(next);
+    // The rest of an unquoted path with spaces: `Files\.env` after `C:\Program`. A quoted
+    // attribute's path ends at its quote, so it cannot claim the file name after it.
+    afterPathStart ||= !quoted && WINDOWS_PATH_START_REGEX.test(next);
     restored += meta.slice(end, match.index) + next;
     end = match.index + token.length;
   });
@@ -124,8 +160,12 @@ export function extractPreCodeMeta(node: unknown, text: string): string | undefi
   const meta = codeNode?.properties?.dataCodeMeta ?? codeNode?.data?.meta;
   if (typeof meta !== "string" || meta.trim().length === 0) return undefined;
   const start = pre?.position?.start.offset;
-  if (start === undefined) return meta.trim();
-  // Only the opening line is read: this runs for every rendered fence that has metadata.
+  if (
+    start === undefined ||
+    (!meta.includes("\\") && !DECODED_WINDOWS_PATH_PREFIX_REGEX.test(meta))
+  ) {
+    return meta.trim();
+  }
   const lineBreak = /[\r\n]/g;
   lineBreak.lastIndex = start;
   const info = text.slice(start, lineBreak.exec(text)?.index);

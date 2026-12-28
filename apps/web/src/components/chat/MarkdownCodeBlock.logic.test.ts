@@ -109,6 +109,18 @@ describe("Windows paths in a fence title", () => {
     [String.raw`ts C:\Program Files\.env`, null],
     // Another attribute's quoted path does not hide the file name after it.
     [String.raw`ts cwd="C:\Program Files\.config" src\index.ts`, String.raw`src\index.ts`],
+    [String.raw`ts cwd="C:\Program Files\tools" a\_b.ts`, "a_b.ts"],
+    // An entity that decodes to a space changes the word count after the path.
+    [String.raw`ts title="C:\repo\.env" note="A&nbsp;B"`, String.raw`C:\repo\.env`],
+    [String.raw`ts C:\repo\.env note="A&nbsp;B"`, String.raw`C:\repo\.env`],
+    [
+      String.raw`ts title="C:\repo a\.ts a.ts end" note="A&nbsp;B"`,
+      String.raw`C:\repo a\.ts a.ts end`,
+    ],
+    [String.raw`ts title="C:\My&nbsp;Docs\.env"`, "C:\\My\u00a0Docs.env"],
+    // A title that only mentions a backslash is not a path.
+    [String.raw`ts title="Match \d+ in user\_id.ts"`, String.raw`Match \d+ in user_id.ts`],
+    [String.raw`ts title="user\_id.ts: match \d+"`, String.raw`user_id.ts: match \d+`],
     // Not Windows paths: the escapes stay decoded.
     [String.raw`ts a\_b.ts`, "a_b.ts"],
     [String.raw`ts title="a\_b c.ts"`, "a_b c.ts"],
