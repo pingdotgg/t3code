@@ -24,6 +24,7 @@ import {
   connectionRouteId,
   connectionRouteKind,
   connectionRoutes,
+  movedServerRoutes,
   routeEntry,
   routeHttpBaseUrl,
   routeKeepsItsHost,
@@ -83,6 +84,9 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 // farther direct route has answered, a LAN still silent gets only this long,
 // even the one used last: a better-route check moves back to it if it answers.
 const NEARBY_ROUTE_GRACE_MS = 100;
+// A firewall drops requests to a closed port, so waiting for the saved address to fail takes the
+// whole request timeout. A healthy server answers sooner than this and is never searched for.
+const MOVED_SERVER_SEARCH_DELAY_MS = 1_000;
 
 export interface ConnectionConnectOptions {
   /** Cooled-down routes attempted only after every non-cooled route fails. */
@@ -406,6 +410,41 @@ export const make = Effect.gen(function* () {
     );
   };
 
+  /** Prepares the route, or the same server on another port when the saved one does not answer. */
+  const prepareRoute = Effect.fnUntraced(function* (
+    entry: ConnectionCatalogEntry,
+    route: ConnectionRoute,
+  ) {
+    const prepare = (at: ConnectionRoute) => resolver.prepare(routeEntry(entry, at));
+    const elsewhere = movedServerRoutes(route);
+    if (elsewhere.length === 0) return yield* prepare(route);
+
+    const saved = yield* Effect.forkChild(prepare(route));
+    const findMoved = Effect.raceAll(
+      elsewhere.map((moved) =>
+        checkRoute(entry, moved).pipe(
+          Effect.filterOrFail((check) => check === "answered"),
+          Effect.as(moved),
+        ),
+      ),
+    ).pipe(Effect.option);
+    const savedAnswered = Fiber.join(saved).pipe(
+      Effect.asVoid,
+      Effect.catch((error) => (isHostCredentialRefusal(error) ? Effect.void : Effect.never)),
+      Effect.as(Option.none<ConnectionRoute>()),
+    );
+    const moved = yield* Effect.raceFirst(
+      savedAnswered,
+      Fiber.await(saved).pipe(
+        Effect.timeoutOption(MOVED_SERVER_SEARCH_DELAY_MS),
+        Effect.andThen(findMoved),
+      ),
+    );
+    if (Option.isNone(moved)) return yield* Fiber.join(saved);
+    yield* Fiber.interrupt(saved);
+    return yield* prepare(moved.value);
+  });
+
   const checkHost = (prepared: PreparedConnection) =>
     checkDescriptor(
       prepared.httpBaseUrl,
@@ -467,9 +506,9 @@ export const make = Effect.gen(function* () {
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing", target: route.target });
         // A failed route must not be blamed for time the next route's check spends.
-        const prepared = yield* resolver
-          .prepare(routeEntry(entry, route))
-          .pipe(Effect.tapError(() => reportProgress({ stage: "preparing" })));
+        const prepared = yield* prepareRoute(entry, route).pipe(
+          Effect.tapError(() => reportProgress({ stage: "preparing" })),
+        );
         const directBearerToken =
           prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
             ? prepared.httpAuthorization.token
