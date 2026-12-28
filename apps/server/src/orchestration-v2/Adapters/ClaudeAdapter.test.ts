@@ -3674,6 +3674,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     const rewound = rows.map((entry) =>
       entry.uuid === "old-text" ? { ...entry, parentUuid: "rewound-parent" } : entry,
     );
+    // This helper intentionally differs from SDK loading. Its active-chain parent check excludes
+    // rewound same-ID snapshots, which is the conservative safety boundary we intend to preserve.
     assert.isTrue(
       claudeCompactionCutIsThinkingOnly(rewound, "current-answer"),
       "a same-id snapshot on another parent remains excluded",
