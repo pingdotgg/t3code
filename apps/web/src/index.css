@@ -745,7 +745,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 /* The query container is the space left between the logo and the row controls. */
-@media (prefers-reduced-motion: no-preference) and (pointer: fine) {
+@media (prefers-reduced-motion: no-preference) and (not (pointer: coarse)) {
   /* The name keeps its full width until it has slid back. */
   .model-picker-name {
     transition:
