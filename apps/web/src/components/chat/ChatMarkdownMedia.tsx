@@ -17,6 +17,7 @@ import { msg, useGT, useMessages } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import {
   createContext,
+  Fragment,
   memo,
   use,
   useState,
@@ -239,6 +240,8 @@ const CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME = cn(
  */
 export function ChatMarkdownImage(props: {
   readonly src: string | null;
+  /** The file's type, when `src` does not end in its name. */
+  readonly mimeType?: string | undefined;
   readonly sourceFailed?: boolean | undefined;
   readonly unavailableDetail?: string | undefined;
   readonly alt: string;
@@ -261,14 +264,14 @@ export function ChatMarkdownImage(props: {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const src = props.src ?? loadedSrc;
   const failed = props.sourceFailed === true || (src !== null && failedSrc === src);
-  const mimeType = mediaMimeType(src ?? "") ?? undefined;
+  const mimeType = props.mimeType ?? mediaMimeType(src ?? "") ?? undefined;
   const decoded = isDecodedImage("", mimeType);
-  const settled = src !== null && !failed && (decoded || !props.standalone || loadedSrc !== null);
   // Cached images are complete before `onLoad` can fire.
-  const markLoadedIfComplete = (image: HTMLImageElement | null) => {
+  const attachImage = (image: HTMLImageElement | null, imageSrc: string) => {
     if (!image) return;
     if (image.complete && image.naturalWidth > 0)
-      setLoadedSrc(decoded ? src : image.currentSrc || image.src);
+      // A decoded picture's own URL is a blob, not the file's.
+      setLoadedSrc(decoded ? imageSrc : image.currentSrc || image.src);
     markdownImageItems.set(image, {
       src,
       name: props.alt.trim() || "image",
@@ -287,48 +290,59 @@ export function ChatMarkdownImage(props: {
       setLoadedSrc(null);
     },
   });
+  const renderImage = (imageSrc: string, decoding = false) => (
+    <MediaActions source={props.actionsSource}>
+      <AttachmentImage
+        {...props.imageProps}
+        name=""
+        mimeType={mimeType}
+        ref={(image) => attachImage(image, imageSrc)}
+        src={imageSrc}
+        alt={props.alt}
+        data-markdown-copy={props.copyMarkdown}
+        decoding="async"
+        loading="lazy"
+        className={cn(
+          CHAT_MARKDOWN_IMAGE_SIZE_CLASS_NAME,
+          props.className,
+          props.onImageExpand && "cursor-zoom-in",
+          // Lazy loading needs a hidden picture to have a size.
+          decoding && [CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME, "invisible absolute"],
+        )}
+        style={props.style}
+        {...expandableMarkdownImageProps(props.onImageExpand, props.alt, m)}
+        {...imageEvents(imageSrc)}
+      />
+    </MediaActions>
+  );
 
-  if (settled) {
-    // Stays mounted, which keeps the decoded picture, at its frame's size, which lazy loading needs.
-    const decoding = decoded && loadedSrc !== src;
-    const image = (
-      <MediaActions source={props.actionsSource}>
-        <AttachmentImage
-          {...props.imageProps}
-          name=""
-          mimeType={mimeType}
-          ref={markLoadedIfComplete}
-          src={src}
-          alt={props.alt}
-          data-markdown-copy={props.copyMarkdown}
-          decoding="async"
-          loading="lazy"
-          className={cn(
-            CHAT_MARKDOWN_IMAGE_SIZE_CLASS_NAME,
-            props.className,
-            props.onImageExpand && "cursor-zoom-in",
-            decoding && [CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME, "invisible absolute"],
-          )}
-          style={props.style}
-          {...expandableMarkdownImageProps(props.onImageExpand, props.alt, m)}
-          {...imageEvents(src)}
-        />
-      </MediaActions>
-    );
-    if (!decoded) return image;
+  if (src !== null && !failed && decoded) {
+    // Keyed by URL: a decoded picture lives as long as its element, so the last one stays on
+    // screen while a re-signed URL decodes.
+    const sources = loadedSrc !== null && loadedSrc !== src ? [loadedSrc, src] : [src];
     return (
       <>
-        {image}
-        {decoding && props.standalone ? (
-          <span
-            role="status"
-            aria-label={gt`Loading image`}
-            className={cn("inline-block!", CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME)}
-            style={props.frameStyle ?? props.style}
-          />
+        {sources.map((imageSrc) => (
+          <Fragment key={imageSrc}>{renderImage(imageSrc, imageSrc !== loadedSrc)}</Fragment>
+        ))}
+        {loadedSrc === null && props.standalone ? (
+          <MediaActions source={props.actionsSource}>
+            <span
+              role="status"
+              aria-label={gt`Loading image`}
+              className={cn(
+                CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME,
+                CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME,
+              )}
+              style={props.frameStyle ?? props.style}
+            />
+          </MediaActions>
         ) : null}
       </>
     );
+  }
+  if (src !== null && !failed && (!props.standalone || loadedSrc !== null)) {
+    return renderImage(src);
   }
   if (!props.standalone) {
     return failed ? (
@@ -369,7 +383,7 @@ export function ChatMarkdownImage(props: {
           </span>
         ) : src !== null ? (
           <img
-            ref={markLoadedIfComplete}
+            ref={(image) => attachImage(image, src)}
             src={src}
             alt={props.alt}
             decoding="async"
