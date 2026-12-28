@@ -123,7 +123,7 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
   Link: (({ children }: { children: ReactNode }) => <a>{children}</a>) as never,
 }));
 
-import { AssistantCitationChip } from "./AssistantCitationChip";
+import { AssistantCitationChip, AssistantCitationEmbed } from "./AssistantCitationChip";
 
 const citation = {
   version: 1 as const,
@@ -538,4 +538,27 @@ describe("citation comment voice persistence across thread switches", () => {
     await finishEscaped("must not be written after escape");
     expect(storedPrompts["thread-keepalive"]).toBe(expectedSaved);
   });
+});
+
+it.each([
+  {
+    name: "an English term inside a Hebrew sentence",
+    text: "Blue Bakery",
+    prefix: "אפשר להזמין עוגה של ",
+    suffix: " כבר מחר בבוקר",
+  },
+  {
+    name: "a short Hebrew quote between English sentences",
+    text: "בוקר טוב",
+    prefix: "ts every guest with a short note ",
+    suffix: " and then lists the cakes for tod",
+  },
+])("starts the card at the right edge with $name", async ({ text, prefix, suffix }) => {
+  await using screen = await render(
+    <AssistantCitationEmbed citation={{ ...citation, text, prefix, suffix }} leading trailing />,
+  );
+  const quote = screen.container.querySelector("mark")!;
+  const card = quote.parentElement!;
+  expect(card.textContent).toBe(`${text}${suffix}…`);
+  expect(quote.getBoundingClientRect().right).toBeCloseTo(card.getBoundingClientRect().right, 0);
 });

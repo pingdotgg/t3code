@@ -37,7 +37,7 @@ import {
 import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCommentDismissal";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
 import { composerFloatingLayerProps } from "./composerEventScope";
-import { textDirection } from "~/textDirection";
+import { textDirection, type TextDirection } from "~/textDirection";
 
 function useCitationSourceLinkProps(citation: AssistantCitation) {
   const navigate = useNavigate();
@@ -109,6 +109,7 @@ function ResponseCard({
   label,
   title,
   preview,
+  previewDirection,
   comment,
   leading,
   trailing,
@@ -119,6 +120,7 @@ function ResponseCard({
   label: string;
   title?: string | undefined;
   preview: ReactNode;
+  previewDirection: TextDirection | undefined;
   comment?: string | undefined;
   leading: boolean;
   trailing: boolean;
@@ -141,7 +143,7 @@ function ResponseCard({
         className={citationCardClassName}
       >
         {title ? <CitationCardTitle>{title}</CitationCardTitle> : null}
-        <span className="line-clamp-2" dir={textDirection(citation.text)}>
+        <span className="line-clamp-2" dir={previewDirection}>
           {preview}
         </span>
       </Link>
@@ -154,7 +156,7 @@ function ResponseCard({
   );
 }
 
-/** A passage quoted from a response, with its surrounding context and the user's comment. */
+/** A passage quoted from a response, then the text that follows it there and the user's comment. */
 export function AssistantCitationEmbed({
   citation,
   leading,
@@ -167,6 +169,7 @@ export function AssistantCitationEmbed({
   const gt = useGT();
   const wholeResponse = citation.prefix === "" && citation.suffix === "";
   const { comment, ...quoted } = citation;
+  const quoteDirection = textDirection(citation.text);
   return (
     <ResponseCard
       citation={citation}
@@ -176,13 +179,19 @@ export function AssistantCitationEmbed({
       comment={comment}
       leading={leading}
       trailing={trailing}
+      // An English term can be quoted from a Hebrew sentence, so the text after it counts too.
+      previewDirection={
+        quoteDirection === "rtl" ? "rtl" : textDirection(citation.text + citation.suffix)
+      }
       preview={
         wholeResponse ? (
           flat(citation.text)
         ) : (
           <>
-            {citation.prefix ? `…${flat(citation.prefix)}` : null}
-            <mark className="rounded-sm bg-foreground/12 px-0.5 text-foreground">
+            <mark
+              className="rounded-sm bg-foreground/12 px-0.5 text-foreground"
+              dir={quoteDirection}
+            >
               {flat(citation.text)}
             </mark>
             {citation.suffix ? `${flat(citation.suffix)}…` : null}
@@ -213,6 +222,7 @@ export function ResponseReplyCard({
       label={gt`Go to the response this replies to: ${{ label: record.label }}`}
       title={record.subagents?.map((subagent) => subagent.title).join(", ")}
       preview={flat(record.citation.text)}
+      previewDirection={textDirection(record.citation.text)}
       leading={leading}
       trailing={trailing}
     />
