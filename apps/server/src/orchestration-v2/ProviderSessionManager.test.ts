@@ -3581,6 +3581,60 @@ it.effect(
 );
 
 it.effect(
+  "ProviderSessionManagerV2 archives a settled child delegated from a linked environment",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const unloads = yield* Queue.unbounded<string>();
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-linked-child");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        const created = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
+        yield* eventSink.write({
+          events: [
+            {
+              ...created,
+              payload: {
+                ...created.payload,
+                // The parent thread and its task record exist only in the linked environment.
+                delegatedFrom: {
+                  environmentId: EnvironmentId.make("linked-environment"),
+                  threadId: ThreadId.make("thread-parent-in-linked-environment"),
+                  title: "Parent",
+                },
+                settledOverride: "settled",
+                settledAt: now,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: makeProviderThread({
+                idAllocator,
+                threadId,
+                providerSessionId,
+                now,
+                nativeThreadId: "native-linked-child",
+              }),
+            },
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        yield* manager.detach({ providerSessionId, threadId });
+        assert.deepEqual(yield* Queue.clear(unloads), ["archive:native-linked-child"]);
+      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1000, unloads })), Effect.scoped);
+    }),
+);
+
+it.effect(
   "ProviderSessionManagerV2 marks a shared session stopped after its last thread idle-unloads",
   () =>
     Effect.gen(function* () {
