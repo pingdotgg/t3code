@@ -99,8 +99,6 @@ export type VoiceRecorderStatus = {
   readonly hasError: boolean;
   readonly error: string | null;
   readonly url: string | null;
-  /** The recording already holds sound worth keeping, so an error must not discard it. */
-  readonly heard?: boolean;
 };
 
 export interface VoiceRecorder {
@@ -632,9 +630,10 @@ export class VoiceInputController {
     if (this.state.phase !== "recording") return;
     if (status.url && this.recordingUri && status.url !== this.recordingUri) return;
     if (status.hasError) {
+      // Meters are only polled and can miss speech, so the recorded file decides what it holds.
       return this.recordingFailed(
         status.error === null ? undefined : { message: status.error },
-        status.heard,
+        true,
         status.url,
       );
     }

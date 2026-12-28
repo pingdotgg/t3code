@@ -582,7 +582,7 @@ describe("VoiceInputController", () => {
     expect(harness.controller.currentState.error).toContain("draft changed");
   });
 
-  it("discards recorder errors and audio interruptions without transcribing", async () => {
+  it("discards audio interruptions without transcribing", async () => {
     const transcribe = vi.fn(async () => "ignored");
     const preparationEntered = deferred<AbortSignal>();
     const harness = createHarness({
@@ -596,12 +596,10 @@ describe("VoiceInputController", () => {
     await harness.controller.start();
     const signal = await preparationEntered.promise;
     harness.recorder.uri = "file:///reset-empty.m4a";
-    await harness.controller.handleRecorderStatus({
-      isFinished: true,
-      hasError: true,
-      error: "Audio route changed",
-      url: "file:///voice.m4a",
-    });
+    await harness.controller.interruptRecording(
+      { message: "Audio route changed" },
+      "file:///voice.m4a",
+    );
 
     expect(harness.commits).toEqual([]);
     expect(transcribe).not.toHaveBeenCalled();
@@ -623,7 +621,6 @@ describe("VoiceInputController", () => {
       hasError: true,
       error: "Recording failed",
       url: null,
-      heard: true,
     };
     harness.recorder.stop.mockRejectedValueOnce(new Error("Already stopped"));
     await harness.controller.start();

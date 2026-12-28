@@ -176,7 +176,6 @@ function canStartVoice(rawAudio: boolean): boolean {
 class GlobalVoiceSession {
   private controller: VoiceInputController | null = null;
   private target: VoiceInputTarget | null = null;
-  private heard = false;
   private snapshot: VoiceInputSnapshot = EMPTY_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
@@ -397,7 +396,6 @@ class GlobalVoiceSession {
   }
 
   private startRecordingActivity(): void {
-    this.heard = false;
     getNativeVoice().setKeepAwake(true);
     this.sampleRecording();
     this.meteringTimer = setInterval(() => this.sampleRecording(), METERING_INTERVAL_MS);
@@ -421,12 +419,10 @@ class GlobalVoiceSession {
         hasError: true,
         error: null,
         url: this.recorder.uri,
-        heard: this.heard,
       });
       return;
     }
     const nextLevel = normalizeDecibels(sample.metering);
-    this.heard ||= nextLevel !== 0;
     const levelsChanged =
       nextLevel !== 0 || this.snapshot.levels.some((existing) => existing !== 0);
     const levels = levelsChanged
