@@ -469,6 +469,22 @@ describe("document preview contents", () => {
     }
   });
 
+  it("keeps text boxes saved by Word versions before 97 in RTF previews", () => {
+    // Before Word 97, a text box is a drawing object alone, without a \shp shape around it.
+    const box = String.raw`{\*\do\dobxcolumn\dobypara\dodhgt8192\dptxbx\dptxbxmar36{\dptxbxtext \pard\plain \f4 Output\par 8 \tab 1\par }\dpx0\dpy0\dpxsize3780\dpysize1440\dplinehollow}`;
+    const result = openRtf(bytes(String.raw`{\rtf1 Before\par ${box}After\par}`));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>Before<br>Output<br>8 \t1<br>After<br></p>",
+    );
+    // Later versions repeat a shape as a drawing object for older readers; it still shows once.
+    const shape = openRtf(
+      bytes(String.raw`{\rtf1 {\shp{\*\shpinst{\shptxt Output\par}}{\shprslt${box}}}After\par}`),
+    );
+    if (shape.type !== "document") throw new Error("Expected document");
+    expect(shape.pages[0]!.html).toBe("<p data-rtf-whitespace>Output<br>After<br></p>");
+  });
+
   it("keeps a UTF-8 U+FEFF that starts a formatted run", () => {
     for (const source of [
       String.raw`{\rtf1\ansi\ansicpg65001 A{\b \'ef\'bb\'bfB}}`,
