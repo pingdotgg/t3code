@@ -1326,9 +1326,12 @@ const make = Effect.gen(function* () {
     const forgotten =
       owing !== undefined &&
       records.runs.some((later) => later.freshContext === true && later.ordinal > owing.ordinal) &&
-      contextBoundaryOrdinal(
-        yield* orchestrator.getThreadRecords(input.threadId, ["runs", "turnItems"]),
-      ) > owing.ordinal;
+      contextBoundaryOrdinal({
+        runs: records.runs,
+        turnItems: (yield* orchestrator.getThreadRecords(input.threadId, ["turnItems"], {
+          turnItemTypes: ["user_message"],
+        })).turnItems,
+      }) > owing.ordinal;
     const owed = forgotten ? undefined : owing;
     const run = active?.outputSchema !== undefined ? active : owed;
     if (active === undefined || run?.outputSchema === undefined) {
@@ -2474,14 +2477,18 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.stopWorkflow",
   )(
     function* (input) {
-      const records = yield* orchestrator
-        .getThreadRecords(input.threadId, ["subagents", "runs", "providerThreads"])
-        .pipe(
+      const readUnavailable = <A, E>(effect: Effect.Effect<A, E>) =>
+        effect.pipe(
           Effect.mapError(
             (cause) =>
               new OrchestrationV2StopWorkflowError({ ...input, reason: "unavailable", cause }),
           ),
         );
+      const records = yield* readUnavailable(
+        orchestrator.getThreadRecords(input.threadId, ["subagents"], {
+          subagentIds: [input.subagentId],
+        }),
+      );
       if (records.thread.deletedAt !== null) {
         return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "unavailable" });
       }
@@ -2514,14 +2521,27 @@ const make = Effect.gen(function* () {
       }
       const providerThreadId =
         task.providerThreadId ??
-        records.runs.find((run) => run.id === task.runId)?.providerThreadId;
-      const providerThread = records.providerThreads.find(
-        (candidate) =>
-          candidate.id === providerThreadId &&
-          candidate.appThreadId === input.threadId &&
-          candidate.providerInstanceId === task.providerInstanceId &&
-          candidate.driver === task.driver,
-      );
+        (task.runId === null
+          ? undefined
+          : (yield* readUnavailable(
+              orchestrator.getThreadRecords(input.threadId, ["runs"], {
+                runIds: [task.runId],
+              }),
+            )).runs.find((run) => run.id === task.runId)?.providerThreadId);
+      const providerThread =
+        providerThreadId == null
+          ? undefined
+          : (yield* readUnavailable(
+              orchestrator.getThreadRecords(input.threadId, ["providerThreads"], {
+                providerThreadIds: [providerThreadId],
+              }),
+            )).providerThreads.find(
+              (candidate) =>
+                candidate.id === providerThreadId &&
+                candidate.appThreadId === input.threadId &&
+                candidate.providerInstanceId === task.providerInstanceId &&
+                candidate.driver === task.driver,
+            );
       const taskId = task.nativeTaskRef?.nativeId;
       if (providerThread?.providerSessionId == null || taskId == null || taskId.length === 0) {
         return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "unavailable" });

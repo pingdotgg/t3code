@@ -3924,13 +3924,21 @@ const make = Effect.gen(function* () {
             ),
           );
         const stopped = yield* threadManagement
-          .getThreadRecords(childThreadId, ["runs", "messages"], { messageRoles: ["user"] })
+          .getThreadRecords(childThreadId, ["runs"], { runStatuses: ["queued"] })
           .pipe(Effect.mapError(threadManagementFailure));
-        const parentMessageIds = new Set(
-          stopped.messages
-            .filter((message) => message.senderThreadId === scope.thread.threadId)
-            .map((message) => message.id),
-        );
+        const parentMessageIds =
+          stopped.runs.length === 0
+            ? new Set<string>()
+            : new Set(
+                (yield* threadManagement
+                  .getThreadRecords(childThreadId, ["messages"], {
+                    messageIds: [...new Set(stopped.runs.map((run) => run.userMessageId))],
+                    messageRoles: ["user"],
+                  })
+                  .pipe(Effect.mapError(threadManagementFailure))).messages
+                  .filter((message) => message.senderThreadId === scope.thread.threadId)
+                  .map((message) => message.id),
+              );
         for (const run of stopped.runs) {
           if (
             run.status !== "queued" ||
@@ -4010,7 +4018,9 @@ const make = Effect.gen(function* () {
           status: cancelled ? "cancelled" : current.status,
         } satisfies OrchestratorMcpTaskCancelResult;
       }
-      const child = yield* loadThreadRecords(childThreadId, ["runs"]);
+      const child = yield* loadThreadRecords(childThreadId, ["runs"], {
+        runStatuses: [...ThreadManagementService.ACTIVE_RUN_STATUSES, "queued"],
+      });
       if (
         !current.hasPendingQuestion &&
         current.workState !== "waiting_for_children" &&
