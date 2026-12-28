@@ -58,9 +58,9 @@ function topLine(viewer: Viewer): TopLine | null {
     if (!root) return null;
     let row = hitRow(root, bounds, y, "[data-line]");
     if (!row) {
-      const between = hitRow(root, bounds, y, "[data-separator], [data-line-annotation]");
-      if (between) {
-        row = hitRow(root, bounds, between.getBoundingClientRect().bottom + 1, "[data-line]");
+      const separator = hitRow(root, bounds, y, "[data-separator]");
+      if (separator) {
+        row = hitRow(root, bounds, separator.getBoundingClientRect().bottom + 1, "[data-line]");
       }
     }
     // A row cut by the header is not the first one the user could read.
