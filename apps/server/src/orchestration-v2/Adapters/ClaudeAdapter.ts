@@ -7090,8 +7090,14 @@ const decodeClaudeTaskFile = Schema.decodeUnknownOption(
   ),
 );
 
+// A server started from one of T3's own agents inherits that agent's list, which nobody chose.
+function claudeUserTaskListId(environment: NodeJS.ProcessEnv): string | undefined {
+  const listId = environment.CLAUDE_CODE_TASK_LIST_ID?.trim();
+  return listId && listId !== environment[PortScanner.AGENT_THREAD_ENV] ? listId : undefined;
+}
+
 function claudeTaskListId(environment: NodeJS.ProcessEnv, threadId: ThreadId): string {
-  return environment.CLAUDE_CODE_TASK_LIST_ID?.trim() || threadId;
+  return claudeUserTaskListId(environment) ?? threadId;
 }
 
 const claudeTaskListDirectory = Effect.fnUntraced(function* (
@@ -7115,7 +7121,7 @@ const adoptClaudeSessionTaskList = Effect.fnUntraced(
     readonly threadId: ThreadId;
     readonly resumedSessionId: string;
   }) {
-    if (input.environment.CLAUDE_CODE_TASK_LIST_ID?.trim()) return;
+    if (claudeUserTaskListId(input.environment) !== undefined) return;
     const fileSystem = yield* FileSystem.FileSystem;
     const target = yield* claudeTaskListDirectory(input.environment, input.cwd, input.threadId);
     if (yield* fileSystem.exists(target)) return;
@@ -7162,6 +7168,71 @@ const readClaudeTaskList = Effect.fnUntraced(
   },
   Effect.orElseSucceed((): ClaudeTaskList | undefined => undefined),
 );
+
+const decodeClaudeTaskRecord = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
+// Claude has no way to rewind its task files. Edits them one by one, since they hold fields and
+// the directory holds files that a plan's steps do not describe.
+const restoreClaudeTaskFiles = Effect.fn("ClaudeAdapter.restoreClaudeTaskFiles")(function* (input: {
+  readonly directory: string;
+  readonly steps: ReadonlyArray<OrchestrationV2PlanStep>;
+}) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const missing = new Map(
+    input.steps.flatMap((step) => {
+      const id = /^task-(\d+)$/.exec(step.id)?.[1];
+      return id === undefined ? [] : [[id, step] as const];
+    }),
+  );
+  // A TodoWrite list lives in the conversation and says nothing about the task files.
+  if (missing.size !== input.steps.length) return;
+  const kept = new Set(missing.keys());
+  const write = (id: string, task: Readonly<Record<string, unknown>>) =>
+    fileSystem.writeFileString(
+      path.join(input.directory, `${id}.json`),
+      JSON.stringify(task, null, 2),
+    );
+  const nativeStatus = (step: OrchestrationV2PlanStep) =>
+    step.status === "running" ? "in_progress" : step.status;
+  const keptIds = (ids: unknown) =>
+    Array.isArray(ids) ? ids.filter((id) => kept.has(String(id))) : [];
+
+  yield* fileSystem.makeDirectory(input.directory, { recursive: true });
+  for (const name of yield* fileSystem.readDirectory(input.directory)) {
+    if (!/^\d+\.json$/.test(name)) continue;
+    const file = path.join(input.directory, name);
+    const contents = yield* fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
+    const task = Option.getOrUndefined(decodeClaudeTaskFile(contents));
+    if (task === undefined || task.metadata?._internal) continue;
+    const step = missing.get(task.id);
+    if (step === undefined) {
+      yield* fileSystem.remove(file);
+      continue;
+    }
+    missing.delete(task.id);
+    const record = yield* decodeClaudeTaskRecord(contents);
+    yield* write(task.id, {
+      ...record,
+      subject: step.text,
+      status: nativeStatus(step),
+      blocks: keptIds(record.blocks),
+      blockedBy: keptIds(record.blockedBy),
+    });
+  }
+  for (const [id, step] of missing) {
+    yield* write(id, {
+      id,
+      subject: step.text,
+      description: "",
+      status: nativeStatus(step),
+      blocks: [],
+      blockedBy: [],
+    });
+  }
+});
 
 function claudeTaskSteps(tasks: ClaudeTaskList): ReadonlyArray<OrchestrationV2PlanStep> {
   return [...tasks].map(([id, task]) => ({ id: `task-${id}`, ...task }));
@@ -20125,6 +20196,42 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       }),
                 ),
               ),
+          ),
+          restoreTaskList: Effect.fn("ClaudeAdapter.restoreTaskList")(
+            function* ({ providerThread, steps }) {
+              // A list the user named can be shared with sessions this rewind does not cover.
+              if (
+                providerThread.appThreadId === null ||
+                claudeUserTaskListId(adapterOptions.environment) !== undefined
+              ) {
+                return;
+              }
+              const directory = yield* claudeTaskListDirectory(
+                adapterOptions.environment,
+                input.runtimePolicy.cwd,
+                providerThread.appThreadId,
+              );
+              const nativeThreadId = resolveAdoptedNativeThreadId(
+                yield* getNativeThreadId(providerThread),
+              );
+              yield* restoreClaudeTaskFiles({ directory, steps });
+              // The next task tool reads the files again.
+              yield* Ref.update(taskListsByNativeThread, (current) => {
+                const updated = new Map(current);
+                updated.delete(nativeThreadId);
+                return updated;
+              });
+            },
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CLAUDE_PROVIDER,
+                  detail: "Claude's task files could not be rewound.",
+                  cause,
+                }),
+            ),
           ),
           forkThread: Effect.fn("ClaudeAdapter.forkThread")(
             function* (forkInput) {

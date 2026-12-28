@@ -25,6 +25,7 @@ import {
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderSession,
   OrchestrationV2PlanArtifact,
+  OrchestrationV2PlanStep,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderRetry,
@@ -1173,6 +1174,14 @@ export interface ProviderAdapterSessionRuntime {
   readonly rollbackThread: (
     input: ProviderAdapterRollbackThreadInput,
   ) => Effect.Effect<ProviderAdapterThreadSnapshot, ProviderAdapterError>;
+  /**
+   * Puts the agent's own stored task list back to `steps` after a rewind discarded newer ones.
+   * Absent when the agent keeps no list outside its conversation.
+   */
+  readonly restoreTaskList?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly steps: ReadonlyArray<OrchestrationV2PlanStep>;
+  }) => Effect.Effect<void, ProviderAdapterError>;
   readonly forkThread: (
     input: ProviderAdapterForkThreadInput,
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterError>;

@@ -93,6 +93,12 @@ export interface RollbackThreadCallView extends CallViewBase {
   readonly turnCount: number;
 }
 
+interface RestoreTaskListCallView extends CallViewBase {
+  readonly providerThreadId: ProviderThreadId;
+  /** The step texts, comma separated. */
+  readonly tasks: string;
+}
+
 export interface ApplyModelSelectionCallView extends CallViewBase {
   readonly providerThreadId: ProviderThreadId;
   readonly modelSelection: ModelSelection;
@@ -140,6 +146,7 @@ export interface ProviderOpSpec {
     readonly view: RollbackThreadCallView;
     readonly reply: ProviderAdapter.ProviderAdapterThreadSnapshot;
   };
+  readonly restoreTaskList: { readonly view: RestoreTaskListCallView; readonly reply: never };
   readonly applyModelSelection: {
     readonly view: ApplyModelSelectionCallView;
     readonly reply: never;
@@ -197,6 +204,7 @@ export const makeProviderOps = (instanceId?: ProviderInstanceId): ProviderOps =>
     interruptTurn: op("interruptTurn"),
     respondToRuntimeRequest: op("respondToRuntimeRequest"),
     rollbackThread: op("rollbackThread"),
+    restoreTaskList: op("restoreTaskList"),
     applyModelSelection: op("applyModelSelection"),
     applyThreadTitle: op("applyThreadTitle"),
     forkThread: op("forkThread"),

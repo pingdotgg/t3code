@@ -45,6 +45,8 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
         Story.when(Thread.rollback(t1, 1, { restoreFiles: false })),
         Story.call(Provider.rollbackThread, { threadId: t1 }),
         Story.succeed(Provider.rollbackThread),
+        Story.call(Provider.restoreTaskList, { threadId: t1, tasks: "Kept step" }),
+        Story.succeed(Provider.restoreTaskList),
 
         Story.runs(t1, ["completed", "rolled_back"]),
         Story.projection(t1, (p) => {
@@ -110,10 +112,12 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
         }),
       ),
     ];
-    const rewindTo = (ordinal: number) => [
+    const rewindTo = (ordinal: number, agentTasks: string) => [
       Story.when(Thread.rollback(t1, ordinal, { restoreFiles: false })),
       Story.call(Provider.rollbackThread, { threadId: t1 }),
       Story.succeed(Provider.rollbackThread),
+      Story.call(Provider.restoreTaskList, { threadId: t1, tasks: agentTasks }),
+      Story.succeed(Provider.restoreTaskList),
     ];
     const shownTaskLists = (
       runs: Parameters<typeof Story.runs>[1],
@@ -150,18 +154,18 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
         Story.emit(Provider.turnCompleted(t1)),
       ]),
 
-      ...rewindTo(4),
+      ...rewindTo(4, "tasks-4"),
       ...shownTaskLists(
         ["completed", "completed", "completed", "completed", "rolled_back"],
         [["tasks-4", "active"]],
       ),
       // Two turns at once, after an earlier rewind.
-      ...rewindTo(2),
+      ...rewindTo(2, "tasks-2-last"),
       ...shownTaskLists(
         ["completed", "completed", "rolled_back", "rolled_back", "rolled_back"],
         [["tasks-2-last", "completed"]],
       ),
-      ...rewindTo(1),
+      ...rewindTo(1, ""),
       ...shownTaskLists(
         ["completed", "rolled_back", "rolled_back", "rolled_back", "rolled_back"],
         [],

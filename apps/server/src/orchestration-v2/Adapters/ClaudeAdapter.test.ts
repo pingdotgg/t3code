@@ -8669,6 +8669,101 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("puts Claude's task files back to the kept turn's list after a rewind", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const configDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-tasks-" });
+      // The server was started from another T3 agent, whose list is not this thread's.
+      const h = yield* makeClaudeHarness({
+        environment: {
+          CLAUDE_CONFIG_DIR: configDir,
+          CLAUDE_CODE_TASK_LIST_ID: "outer-thread",
+          T3CODE_THREAD_ID: "outer-thread",
+        },
+      });
+      const directory = `${configDir}/tasks/${h.threadId}`;
+      yield* fs.makeDirectory(directory, { recursive: true });
+      const task = (id: string, subject: string, status: string, more = {}) => ({
+        id,
+        subject,
+        description: `About ${subject}`,
+        status,
+        blocks: [],
+        blockedBy: [],
+        ...more,
+      });
+      const internal = task("4", "Internal", "pending", { metadata: { _internal: true } });
+      const readTasks = Effect.gen(function* () {
+        const names = (yield* fs.readDirectory(directory)).filter((name) => name.endsWith(".json"));
+        return yield* Effect.forEach(names.toSorted(), (name) =>
+          fs.readFileString(`${directory}/${name}`).pipe(Effect.map((text) => JSON.parse(text))),
+        );
+      });
+
+      // What the discarded turn left: both tasks moved on, and it added a third.
+      yield* h.startTurn("Go on.", { nativeThreadHasTurns: true });
+      for (const file of [
+        task("1", "Inspect", "completed", { owner: "agent" }),
+        task("2", "Implement", "in_progress", { blockedBy: ["1", "3"] }),
+        task("3", "Discarded", "pending", { blocks: ["2"] }),
+        internal,
+      ]) {
+        yield* fs.writeFileString(`${directory}/${file.id}.json`, encodeJsonString(file));
+      }
+      yield* fs.writeFileString(`${directory}/.highwatermark`, "4");
+      yield* emitTaskCall(h, {
+        name: "TaskUpdate",
+        input: { taskId: "2", status: "in_progress" },
+        output: { success: true, taskId: "2", updatedFields: ["status"] },
+      });
+      yield* h.finishTurn();
+
+      yield* h.runtime.restoreTaskList!({
+        providerThread: h.lastProviderThread(),
+        steps: [
+          { id: "task-1", text: "Inspect", status: "running" },
+          { id: "task-2", text: "Implement", status: "pending" },
+        ],
+      });
+      assert.deepEqual(yield* readTasks, [
+        task("1", "Inspect", "in_progress", { owner: "agent" }),
+        task("2", "Implement", "pending", { blockedBy: ["1"] }),
+        internal,
+      ]);
+      assert.equal(yield* fs.readFileString(`${directory}/.highwatermark`), "4");
+
+      // The next edit builds on the restored list, not on what the adapter had cached.
+      yield* h.startTurn("Add one.");
+      yield* emitTaskCall(h, {
+        name: "TaskCreate",
+        input: { subject: "Verify", description: "Check it" },
+        output: { task: { id: "5", subject: "Verify" } },
+      });
+      yield* h.finishTurn();
+      const lists = h.harness
+        .eventsOf("plan.updated")
+        .flatMap((e) => (e.plan.kind === "todo_list" ? [e.plan.steps] : []));
+      assert.deepEqual(lists.at(-1), [
+        { id: "task-1", text: "Inspect", status: "running" },
+        { id: "task-2", text: "Implement", status: "pending" },
+        { id: "task-5", text: "Verify", status: "pending" },
+      ]);
+
+      // A list the user named may be shared with other sessions.
+      const shared = yield* makeClaudeHarness({
+        environment: { CLAUDE_CONFIG_DIR: configDir, CLAUDE_CODE_TASK_LIST_ID: h.threadId },
+      });
+      yield* shared.startTurn("Hello.");
+      yield* shared.finishTurn();
+      const before = yield* readTasks;
+      yield* shared.runtime.restoreTaskList!({
+        providerThread: shared.lastProviderThread(),
+        steps: [],
+      });
+      assert.deepEqual(yield* readTasks, before);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("resolves API retries on resumed assistant activity and cancels the retry budget", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();

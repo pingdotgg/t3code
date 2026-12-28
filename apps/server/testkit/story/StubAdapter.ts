@@ -369,6 +369,13 @@ export const make = (input: {
                   },
               ),
             ),
+        restoreTaskList: ({ providerThread, steps }) =>
+          calls
+            .suspend("restoreTaskList", {
+              ...threadOf(providerThread),
+              tasks: steps.map((step) => step.text).join(", "),
+            })
+            .pipe(Effect.asVoid),
         forkThread: Effect.fn("Story.StubAdapter.forkThread")(function* (fork) {
           const forkedAt = yield* DateTime.now;
           const forked = yield* calls.suspend("forkThread", {

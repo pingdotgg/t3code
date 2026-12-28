@@ -70,6 +70,7 @@ export const make = (quiescence: QuiescenceTracker) => {
     interruptTurn: [],
     respondToRuntimeRequest: [],
     rollbackThread: [],
+    restoreTaskList: [],
     applyModelSelection: [],
     applyThreadTitle: [],
     forkThread: [],

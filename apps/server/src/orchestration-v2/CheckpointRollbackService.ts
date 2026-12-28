@@ -708,6 +708,43 @@ export const layer: Layer.Layer<
       );
       if (committed === null) return;
 
+      // Otherwise the agent's next task edit would bring the discarded turns' tasks back.
+      if (
+        session?.restoreTaskList !== undefined &&
+        committed.discardedPlans?.some((plan) => plan.kind === "todo_list")
+      ) {
+        const { restoreTaskList } = session;
+        yield* Effect.gen(function* () {
+          const { plans, runs } = yield* projections.getThreadRecords(input.threadId, [
+            "plans",
+            "runs",
+          ]);
+          const keptOrdinals = new Map(
+            runs.flatMap((run) => (run.status === "rolled_back" ? [] : [[run.id, run.ordinal]])),
+          );
+          const kept = plans
+            .flatMap((plan) => {
+              const ordinal = plan.runId === null ? undefined : keptOrdinals.get(plan.runId);
+              return plan.kind === "todo_list" && ordinal !== undefined ? [{ plan, ordinal }] : [];
+            })
+            .toSorted((left, right) => right.ordinal - left.ordinal);
+          const shown = kept.find(({ plan }) => plan.status !== "superseded");
+          // Kept lists that are all hidden leave the state at the rewind point unknown.
+          if (shown === undefined && kept.length > 0) return;
+          yield* restoreTaskList({
+            providerThread: snapshot.providerThread,
+            steps: shown?.plan.steps ?? [],
+          });
+        }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Edit from here left the agent's own task list as it was", {
+              threadId: input.threadId,
+              cause,
+            }),
+          ),
+        );
+      }
+
       // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
       // hold until its Git timeout. Still before this effect ends, so the next turn's baseline
       // is taken after them. Run root and repository cleanup concurrently to shorten the lock hold.
