@@ -41,6 +41,49 @@ vi.mock("../platform/native.ts", () => ({
           "env:idle~queued-edit~run-1": {
             text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
           },
+          "env:pick-only": {
+            text: "Saved composer text",
+            context: {
+              version: 1,
+              records: [
+                {
+                  version: 1,
+                  contextId: "saved-record",
+                  label: "Saved context",
+                  kind: "thread",
+                  environmentId: "saved-environment",
+                  threadId: "saved-thread",
+                  title: "Saved thread",
+                },
+              ],
+            },
+            newChat: {
+              threadId: "saved-thread",
+              environmentId: "saved-environment",
+              projectId: "saved-project",
+              workspaceMode: null,
+              baseBranch: null,
+              startFromOrigin: null,
+              repositories: null,
+            },
+            newChatPicks: {
+              modelSelection: { instanceId: "codex", model: "saved-model" },
+              attachments: [
+                {
+                  id: "saved-attachment",
+                  kind: "file",
+                  path: "composer-attachments/saved.txt",
+                  name: "saved.txt",
+                  mimeType: "text/plain",
+                  sizeBytes: 1,
+                  width: 0,
+                  height: 0,
+                  thumbnailPath: "",
+                },
+              ],
+            },
+          },
+          "env:typed-before-load": { text: "Saved before typing" },
           "env:stale": {
             text: "",
             context: { version: 1, records: [threadContextRecord(ref, "Build")] },
@@ -95,6 +138,8 @@ const {
 
 // Picked before the saved drafts are read, which must not cost the text saved with it.
 setComposerDraftRuntimeModePick("env:typing", "approval-required");
+setComposerDraftRuntimeModePick("env:pick-only", "full-access");
+setComposerDraftText("env:typed-before-load", "Typed before the saved drafts loaded");
 setComposerDraftRuntimeModePick("env:cleared", "approval-required");
 setComposerDraftText("env:cleared", "Typed and cleared");
 setComposerDraftText("env:cleared", "");
@@ -142,6 +187,27 @@ it("returns an edit left open at quit to its thread's composer only when that is
     text: "Unsent draft",
     runtimeModePick: "approval-required",
   });
+  expect(readComposerDraft("env:pick-only")).toMatchObject({
+    text: "Saved composer text",
+    records: [expect.objectContaining({ contextId: "saved-record" })],
+    newChat: {
+      threadId: "saved-thread",
+      environmentId: "saved-environment",
+      projectId: "saved-project",
+      workspaceMode: null,
+      baseBranch: null,
+      startFromOrigin: null,
+      repositories: null,
+    },
+    newChatPicks: {
+      modelSelection: { instanceId: "codex", model: "saved-model" },
+      attachments: [expect.objectContaining({ id: "saved-attachment" })],
+    },
+    runtimeModePick: "full-access",
+  });
+  expect(readComposerDraft("env:typed-before-load").text).toBe(
+    "Typed before the saved drafts loaded",
+  );
   expect(readComposerDraft("env:cleared")).toMatchObject({
     text: "",
     runtimeModePick: "approval-required",
