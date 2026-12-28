@@ -78,7 +78,8 @@ export function HorizontalChipList(props: {
         renderers={chipRenderers}
         estimatedItemSize={props.estimatedItemSize}
         contentPadding={props.contentPadding}
-        layout={props.layout}
+        // List's default flex: 1 would override a fixed height inside a column.
+        layout={{ flex: undefined, ...props.layout }}
       />
     </ChipNodesContext.Provider>
   );
