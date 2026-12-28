@@ -928,7 +928,8 @@ function querySpellings(query: string): ReadonlyArray<string> {
 
 /**
  * Joins one query's results in several spellings, the typed one first, keeping fff's order
- * within each: the best match of every spelling comes before the second best of any.
+ * within each: the best match of every spelling comes before the second best of any. Names
+ * that only resemble the typed spelling follow the ones that hold the query in any spelling.
  */
 function mergeSpellingResults(
   [typed, ...respelled]: ReadonlyArray<ProjectSearchEntriesResult>,
@@ -942,7 +943,7 @@ function mergeSpellingResults(
     const path = entry.path.normalize("NFC").toLowerCase();
     return words.every((word) => scoreSubsequenceMatch(path, word) !== null);
   };
-  const lists = [typed.entries, ...respelled.map((result) => result.entries.filter(holdsQuery))];
+  const lists = [typed, ...respelled].map((result) => result.entries.filter(holdsQuery));
   const entries = new Map<string, ProjectEntry>();
   const longest = Math.max(...lists.map((list) => list.length));
   for (let rank = 0; rank < longest && entries.size <= limit; rank += 1) {
@@ -950,6 +951,10 @@ function mergeSpellingResults(
       const entry = list[rank];
       if (entry !== undefined && !entries.has(entry.path)) entries.set(entry.path, entry);
     }
+  }
+  for (const entry of typed.entries) {
+    if (entries.size > limit) break;
+    if (!entries.has(entry.path)) entries.set(entry.path, entry);
   }
   return {
     entries: [...entries.values()].slice(0, limit),

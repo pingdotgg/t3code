@@ -53,6 +53,29 @@ describe("chat file links an agent shortened", () => {
   });
 });
 
+describe("chat file links to a name saved in the other Unicode spelling", () => {
+  const saved = "시안/결산서.md".normalize("NFD");
+  const entries = [{ path: saved, kind: "file" as const }];
+
+  it("opens the file as saved, whichever spelling the link uses", () => {
+    for (const form of ["NFC", "NFD"] as const) {
+      expect(pickWorkspaceLinkMatch("결산서.md".normalize(form), "/repo", entries)).toBe(saved);
+      expect(pickWorkspaceLinkMatch("시안/결산서.md".normalize(form), "/repo", entries)).toBe(
+        saved,
+      );
+      expect(pickProjectLinkMatch("결산서.md".normalize(form), [{ root: "/repo", entries }])).toBe(
+        `/repo/${saved}`,
+      );
+    }
+  });
+
+  it("prefers the file spelled as the link when both spellings exist", () => {
+    const other = "결산서.md".normalize("NFC");
+    const both = [...entries, { path: other, kind: "file" as const }];
+    expect(pickWorkspaceBasenameMatch(other, both)).toBe(other);
+  });
+});
+
 describe("chat file links into another project", () => {
   const appB = {
     root: "/home/user/app-b",
