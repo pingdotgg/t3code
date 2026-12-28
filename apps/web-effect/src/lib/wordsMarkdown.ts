@@ -1,4 +1,4 @@
-import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
+import { markdownWithWholeDisplayMath, mayContainMath } from "@t3tools/shared/markdownDisplayMath";
 import { splitMarkdownBlocks } from "@t3tools/shared/markdownStreamBlocks";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import * as Command from "effect/ui/Command";
@@ -264,16 +264,31 @@ function wordsHtml(text: string, options: WordsOptions): string {
   );
 }
 
-/** apps/web's markdownMathRanges: the formulas Words reads in `text`, as source offsets. */
-const MATH_CANDIDATE = /[$\\]|(?:(?<!`)`{3,}|(?<!~)~{3,})[ \t]*math\b/;
+const SVG_POSITION = /<svg [^>]*?data-sourcepos="(\d+)-(\d+)"/g;
+// Raw HTML can hide a formula in an open quote or comment, or write its own `<svg>`.
+const RAW_HTML = /<[a-z/!?]/i;
+// `literalFileLinks` turns formulas in a file link's label back into text.
+const DOLLAR_LINK = /<a [^>]*?href="[^"]*(?:\$|%24)/;
 
+/** apps/web's markdownMathRanges: the formulas Words reads in `text`, as source offsets. */
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
-  if (!MATH_CANDIDATE.test(text) || !ensureWordsInitialized()) return [];
-  const render = (source: string) =>
-    wordsHtml(source, { math: true, texDelimiters: true, sourcePositions: true });
+  // Most drafts hold none of these, and one scan settles that.
+  if (!/[$\\`~]/.test(text)) return [];
+  // Words also reads a `$` formula across a line that ends in a backslash.
+  if (!mayContainMath(text) && !(text.includes("$") && /\\[\r\n]/.test(text))) return [];
+  if (!ensureWordsInitialized()) return [];
   try {
+    const html = wordsHtml(text, { math: true, texDelimiters: true, sourcePositions: true });
+    if (!html.includes("<svg")) return [];
     const offsetOf = utf16Offsets(text);
-    return wordsMathRanges(literalFileLinks(render(text), text, offsetOf), offsetOf);
+    // The composer asks on every key press, and most of the HTML is glyph paths.
+    if (!RAW_HTML.test(text) && !DOLLAR_LINK.test(html)) {
+      return Array.from(html.matchAll(SVG_POSITION), (match) => ({
+        start: offsetOf(Number(match[1])),
+        end: offsetOf(Number(match[2])),
+      }));
+    }
+    return wordsMathRanges(literalFileLinks(html, text, offsetOf), offsetOf);
   } catch {
     return [];
   }
