@@ -923,6 +923,59 @@ describe("Regressions: Steering & Stop Safety", () => {
     },
   );
 
+  it.effect.each([{ read: true }, { read: false }])(
+    "an unread Codex reference steer retries once inline after turn end and settles (read: $read)",
+    ({ read }) => {
+      const t = Thread.ref("codex-reference-inline-retry");
+      const reference = /t3_thread_read .*"itemId":"turn-item:message:/;
+      const body = `FULL_ORDER_MARKER ${"long order ".repeat(200)}`;
+      const codexStory = Story.make({
+        name: "codex-reference-inline-retry",
+        providers: { codex: { prefersMessageReferences: true, reportsSteerAcceptance: true } },
+      });
+      return codexStory(
+        Story.runningTurn(t, "first"),
+        Story.when(
+          Thread.send(t, body, {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: Thread.ref("lead"),
+            deliveryIntent: "auto",
+          }),
+        ),
+        Story.call(Provider.steerTurn, { threadId: t, text: reference, reference: true }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(
+          Provider.steerUpdated(t, { status: "pending", atPromptStart: true, reference: true }),
+        ),
+        ...(read
+          ? [
+              Story.when(Thread.readSteer(t)),
+              // A late pending receipt must not undo the read acknowledgement.
+              Story.emit(
+                Provider.noWait(
+                  Provider.steerUpdated(t, {
+                    status: "pending",
+                    atPromptStart: true,
+                    reference: true,
+                  }),
+                ),
+              ),
+            ]
+          : []),
+        Story.emit(Provider.turnCompleted(t)),
+        ...(read
+          ? []
+          : [
+              // Delivered once more with the full text inline, NOT another pointer, then settled.
+              Story.turnStarts(t, /^(?![\s\S]*t3_thread_read)[\s\S]*FULL_ORDER_MARKER/),
+              Story.emit(Provider.turnCompleted(t)),
+            ]),
+        Story.runs(t, read ? ["completed"] : ["completed", "completed"]),
+      );
+    },
+  );
+
   it.effect("requeues an unread steer when the replacement drops its prompt", () => {
     const t = Thread.ref("dropped-restart");
     return story(

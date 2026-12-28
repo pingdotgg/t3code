@@ -198,6 +198,40 @@ describe("Spec: Delegated Completion Delivery", () => {
     },
   );
 
+  it.effect.each([{ read: true }, { read: false }])(
+    "a delegated result steered as a reference reopens once unless acknowledged (read: $read)",
+    ({ read }) => {
+      const parent = Thread.ref("reference-parent");
+      const child = Thread.ref("reference-child");
+      return referenceStory(
+        Story.runningTurn(parent, "delegate a review"),
+        Story.when(Thread.delegate(parent, "review", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.assistantMessage(child, "REVIEW_RESULT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.call(Provider.steerTurn, { threadId: parent, text: taskReference, reference: true }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(parent, { status: "pending", atPromptStart: true })),
+        ...(read ? [Story.when(Thread.acknowledgeDelegated(parent, child))] : []),
+        Story.emit(Provider.turnCompleted(parent)),
+        ...(read
+          ? []
+          : [Story.turnStarts(parent, taskReference), Story.emit(Provider.turnCompleted(parent))]),
+        Story.projection(parent, (p) => {
+          assert.lengthOf(p.runs, read ? 1 : 2);
+          assert.equal(
+            p.subagents[0]?.completionDelivery?.state,
+            read ? "acknowledged" : "delivered",
+          );
+          assert.deepEqual(
+            p.turnItems.flatMap((item) => (item.type === "notification" ? [item.status] : [])),
+            read ? ["completed"] : ["interrupted", "completed"],
+          );
+        }),
+      );
+    },
+  );
+
   it.effect.each(["before", "after"] as const)(
     "wakes the parent for a result that arrives %s a failed steer's result is read",
     (arrives) => {

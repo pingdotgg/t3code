@@ -928,11 +928,27 @@ export const layer: Layer.Layer<
                 input.event.status === "cancelled" && item !== null && isDelegatedResultItem(item)
                   ? "pending"
                   : input.event.status;
+              const reference =
+                item?.type === "user_message" &&
+                (item.reference === true || input.event.reference === true);
+              // A late pending receipt cannot reopen a reference steer the agent already read.
+              if (reference && item.status === "completed" && status === "pending") {
+                return [];
+              }
+              const setsReference =
+                item?.type === "user_message" &&
+                input.event.reference === true &&
+                item.reference !== true;
+              const movesToPromptStart =
+                reference &&
+                status === "pending" &&
+                input.event.atPromptStart === true &&
+                item.status === "pending";
               // A steered delegated completion or notification is shown as a notification item.
               if (
                 (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
-                item.status === status ||
+                (item.status === status && !setsReference && !movesToPromptStart) ||
                 (item.status !== "pending" && item.status !== "completed") ||
                 // A launch notice the provider dropped unread stays pending so it is requeued.
                 (status === "cancelled" && isLaunchNoticeItem(item))
@@ -946,6 +962,7 @@ export const layer: Layer.Layer<
                   threadId: item.threadId,
                   payload: {
                     ...item,
+                    ...(reference ? { reference: true as const } : {}),
                     status,
                     completedAt: status === "pending" ? null : occurredAt,
                     updatedAt: occurredAt,
@@ -1103,7 +1120,7 @@ export const layer: Layer.Layer<
                   guardPendingRequestCancellations,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
                   ...(input.event.type === "steer.updated" &&
-                  input.event.status === "completed" &&
+                  (input.event.status === "completed" || input.event.status === "pending") &&
                   input.event.atPromptStart &&
                   update?.type === "turn-item.updated" &&
                   update.payload.type === "user_message"

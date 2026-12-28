@@ -4624,6 +4624,43 @@ const make = Effect.gen(function* () {
           }
         }
       }
+      if (
+        scope.thread !== undefined &&
+        scope.thread.threadId === target.thread.id &&
+        !readPastEnd
+      ) {
+        for (const row of page) {
+          if (
+            row.sourceThreadId !== target.thread.id ||
+            row.item.type !== "user_message" ||
+            row.item.status !== "pending" ||
+            row.item.reference !== true ||
+            (row.item.inputIntent !== "steer" &&
+              row.item.inputIntent !== "promoted_queued_to_steer")
+          ) {
+            continue;
+          }
+          const { messageId } = row.item;
+          yield* threadManagement
+            .dispatch({
+              type: "notification.delivery.accept",
+              commandId: CommandId.make(
+                `command:thread-read-steer:${target.thread.id}:${messageId}`,
+              ),
+              threadId: target.thread.id,
+              messageId,
+            })
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("orchestrator-mcp.read-thread.steer-ack-failed", {
+                  threadId: target.thread.id,
+                  messageId,
+                  cause,
+                }),
+              ),
+            );
+        }
+      }
       const earlierPosition =
         timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null;
       if (!readPastEnd) observe?.(view === "messages" ? "agentMessages" : "agentActivity", page);

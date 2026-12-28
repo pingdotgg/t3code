@@ -624,6 +624,34 @@ export const Thread = {
       }),
     ),
 
+  readSteer: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "notification.delivery.accept (read reference steer)",
+    threadId,
+    build: (ctx, tid) =>
+      projectionOf(ctx.orchestrator, tid).pipe(
+        Effect.flatMap((projection) =>
+          orFail(
+            projection.turnItems
+              .flatMap((item) =>
+                item.type === "user_message" &&
+                (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+                  ? [item.messageId]
+                  : [],
+              )
+              .at(-1),
+            `Thread.readSteer: ${tid} has no user_message steer`,
+          ),
+        ),
+        Effect.map((messageId) => ({
+          type: "notification.delivery.accept" as const,
+          commandId: ctx.nextCommandId("read-steer"),
+          threadId: tid,
+          messageId,
+        })),
+      ),
+  }),
+
   respond: (
     threadId: ThreadId,
     requestId: string,

@@ -304,6 +304,7 @@ export const make = (input: {
               messageId: steer.message.messageId,
               text: steer.message.text,
               requeuedIfUnread: steer.requeuedIfUnread === true,
+              reference: steer.reference === true,
               delegatedCompletion: steer.message.delegatedCompletion !== undefined,
               raw: steer,
             })

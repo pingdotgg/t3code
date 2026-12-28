@@ -244,6 +244,7 @@ export interface TurnHandle {
     options?: {
       readonly messageId?: MessageId;
       readonly requeuedIfUnread?: boolean;
+      readonly reference?: boolean;
       readonly providerTurnId?: ProviderTurnId;
       readonly modelSelection?: ModelSelection;
       readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
@@ -881,6 +882,9 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
                     ...(steerOptions.requeuedIfUnread === undefined
                       ? {}
                       : { requeuedIfUnread: steerOptions.requeuedIfUnread }),
+                    ...(steerOptions.reference === undefined
+                      ? {}
+                      : { reference: steerOptions.reference }),
                     ...(steerOptions.modelSelection === undefined
                       ? {}
                       : { modelSelection: steerOptions.modelSelection }),

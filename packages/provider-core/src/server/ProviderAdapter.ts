@@ -234,6 +234,8 @@ export const ProviderAdapterEvent = Schema.Union([
     status: Schema.Literals(["pending", "completed", "cancelled"]),
     /** Acceptance arrived before the provider emitted the reply to the steer. */
     atPromptStart: Schema.optional(Schema.Literal(true)),
+    /** Delivered as a tool-read pointer steer; receipt alone does not settle it. */
+    reference: Schema.optional(Schema.Literal(true)),
   }),
   // Start before the root terminal; clear only after the final covered projection.
   // Consumer lifetime cannot depend on a producer probe that runs ahead of its queue.
@@ -758,6 +760,8 @@ export interface ProviderAdapterSteerInput {
    * that could not be submitted as `cancelled`, and tell nobody to resend one dropped unread.
    */
   readonly requeuedIfUnread?: boolean;
+  /** Delivered as a tool-read pointer, so the provider's prompt receipt does not settle it. */
+  readonly reference?: boolean;
 }
 
 export interface ProviderAdapterInterruptInput {

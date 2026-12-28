@@ -10664,10 +10664,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 runId: turnInput.runId,
                 messageId: turnInput.message.messageId,
                 status: "pending",
+                ...(turnInput.reference === true ? { reference: true as const } : {}),
               } satisfies CodexSteerUpdate;
               pendingSteers.set(clientUserMessageId, {
                 update: pendingSteer,
                 message: turnInput.message,
+                ...(turnInput.reference === true ? { reference: true as const } : {}),
               });
               yield* emitProviderEvent(pendingSteer);
               yield* client
@@ -10690,7 +10692,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     pendingSteers.delete(clientUserMessageId)
                       ? emitProviderEvent({
                           ...pendingSteer,
-                          status: turnInput.requeuedIfUnread === true ? "cancelled" : "completed",
+                          status:
+                            turnInput.requeuedIfUnread === true
+                              ? "cancelled"
+                              : turnInput.reference === true
+                                ? "pending"
+                                : "completed",
                         })
                       : Effect.void,
                   ),

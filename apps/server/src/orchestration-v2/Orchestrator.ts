@@ -233,6 +233,7 @@ import {
   isLaunchCompletion,
   isUnreadSteer,
   isUndeliveredMailboxSteer,
+  withMessageReferences,
 } from "./NotificationMailbox.ts";
 import { EventSinkV2, type ReactorEventStream } from "./EventSink.ts";
 import {
@@ -8254,6 +8255,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly linkedSender?: OrchestrationV2ConversationMessage["linkedSender"];
     readonly idleCompaction?: OrchestrationV2ConversationMessage["idleCompaction"];
     readonly delegatedCompletion?: OrchestrationV2ConversationMessage["delegatedCompletion"];
+    readonly deliverInline?: OrchestrationV2ConversationMessage["deliverInline"];
     readonly askingProviderThreadId?: OrchestrationV2ConversationMessage["askingProviderThreadId"];
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
     readonly forceRestart: boolean;
@@ -8406,6 +8408,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(input.delegatedCompletion === undefined
             ? {}
             : { delegatedCompletion: input.delegatedCompletion }),
+          ...(input.deliverInline === true ? { deliverInline: true as const } : {}),
           ...(input.askingProviderThreadId === undefined
             ? {}
             : { askingProviderThreadId: input.askingProviderThreadId }),
@@ -8432,6 +8435,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           messageInput.providerTurnId !== null &&
           session.reportsSteerAcceptance &&
           (message.notification === undefined || isLaunchCompletion(message));
+        const reference =
+          awaitingReceipt &&
+          message.delegatedCompletion === undefined &&
+          withMessageReferences(message, session, false) !== message;
         const turnItem: OrchestrationV2TurnItem = {
           createdBy: input.createdBy,
           creationSource: input.creationSource,
@@ -8461,6 +8468,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             input.command.type === "queued-message.promote-to-steer"
               ? "promoted_queued_to_steer"
               : "steer",
+          ...(reference ? { reference: true as const } : {}),
           text: input.text,
           attachments: input.attachments,
           ...(input.context ? { context: input.context } : {}),
@@ -10486,6 +10494,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         startedAt: null,
         completedAt: null,
       };
+      const deliverInline =
+        command.steerFollowUpOfRunId !== undefined &&
+        existingItem?.type === "user_message" &&
+        existingItem.reference === true;
       const message: OrchestrationV2ConversationMessage = {
         createdBy: command.createdBy,
         creationSource: command.creationSource,
@@ -10496,6 +10508,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
         ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
         ...(followsThreadSelection ? { followsThreadSelection: true as const } : {}),
+        ...(deliverInline ? { deliverInline: true as const } : {}),
         id: command.messageId,
         threadId: command.threadId,
         runId,
@@ -10570,6 +10583,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: message,
       });
       if (existingItem?.type === "user_message") {
+        const { reference: _clearedReference, ...baseItem } = existingItem;
         yield* emitEvent({
           type: "turn-item.updated",
           threadId: command.threadId,
@@ -10578,7 +10592,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: modelSelection.instanceId,
           occurredAt: now,
           payload: {
-            ...existingItem,
+            ...baseItem,
             runId,
             nodeId: rootNodeId,
             providerThreadId: queuedProviderThread.id,
@@ -15233,6 +15247,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(queuedMessage.idleCompaction === undefined
         ? {}
         : { idleCompaction: queuedMessage.idleCompaction }),
+      ...(queuedMessage.deliverInline === true ? { deliverInline: true as const } : {}),
       ...(askingSession === undefined ? {} : { askingProviderThreadId: askingSession.id }),
       forceRestart: false,
     });
@@ -19655,7 +19670,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       if (unread.length === 0) return;
       const now = yield* DateTime.now;
-      const settled = (entries: typeof unread, status: "interrupted" | "cancelled") =>
+      const settled = (entries: typeof unread, status: "completed" | "interrupted" | "cancelled") =>
         entries.map(({ item }) => ({
           type: "turn-item.updated" as const,
           threadId,
@@ -19708,11 +19723,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         // Interrupted marks a dropped wake as handed to a new one, so it is reopened only once.
         // It commits with the tasks' reset, so neither can land without the other.
-        const markers = settled(accepted, "interrupted");
         if (nextTaskStates.size === 0) {
-          yield* writeSystemEvents(markers);
+          const allAcknowledged = (entry: (typeof accepted)[number]) =>
+            entry.ownership.taskIds.every(
+              (id) =>
+                projection.subagents.find((task) => task.id === id)?.completionDelivery?.state ===
+                "acknowledged",
+            );
+          yield* writeSystemEvents([
+            ...settled(accepted.filter(allAcknowledged), "completed"),
+            ...settled(
+              accepted.filter((entry) => !allAcknowledged(entry)),
+              "interrupted",
+            ),
+          ]);
           continue;
         }
+        const markers = settled(accepted, "interrupted");
         yield* settleDelegatedCompletionTasks({
           projection,
           parentRun,
@@ -19775,6 +19802,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
         ),
       );
+    // Reading an unread reference steer settles only that user_message steer item.
+    if (projection.messages.length === 0) {
+      const item = yield* readHost(
+        projectionStore.getTurnItem({
+          threadId: command.threadId,
+          itemId: idAllocator.derive.userTurnItem({ messageId: command.messageId }),
+        }),
+      );
+      if (
+        item?.type === "user_message" &&
+        item.status === "pending" &&
+        item.reference === true &&
+        (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+      ) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "turn-item.updated",
+          threadId: command.threadId,
+          ...(item.runId === null ? {} : { runId: item.runId }),
+          ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+          occurredAt: now,
+          payload: { ...item, status: "completed", completedAt: now, updatedAt: now },
+        });
+        return undefined;
+      }
+    }
     const hostEnded =
       hostRunId !== null &&
       (yield* readHost(

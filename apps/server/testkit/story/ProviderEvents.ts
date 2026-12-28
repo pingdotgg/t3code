@@ -1094,6 +1094,7 @@ export const ProviderEvents = {
     input: {
       readonly status: "pending" | "completed" | "cancelled";
       readonly atPromptStart?: true;
+      readonly reference?: true;
     },
   ) =>
     builder(
@@ -1119,6 +1120,8 @@ export const ProviderEvents = {
             message: `Provider.steerUpdated: ${turn.threadId} has no steer`,
           });
         }
+        const setsReference =
+          input.reference === true && steer.type === "user_message" && steer.reference !== true;
         return {
           events: [
             {
@@ -1129,10 +1132,11 @@ export const ProviderEvents = {
               messageId,
               status: input.status,
               ...(input.atPromptStart === undefined ? {} : { atPromptStart: input.atPromptStart }),
+              ...(input.reference === undefined ? {} : { reference: input.reference }),
             },
           ],
-          // A repeated status, or a launch notice dropped unread, changes nothing.
-          ...(steer.status === input.status ||
+          // A repeated status (unless marking a reference), or a launch notice dropped unread, changes nothing.
+          ...((steer.status === input.status && !setsReference) ||
           (steer.type === "notification" && input.status === "cancelled")
             ? {}
             : {

@@ -1522,8 +1522,23 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
 
   it.effect.each([
     { codex: "records it", recorded: true, rejected: false, end: "completed" as const },
+    // A pointer steer stays pending when Codex records the pointer text without reading it.
+    {
+      codex: "records a reference",
+      recorded: true,
+      rejected: false,
+      reference: true,
+      end: "completed" as const,
+    },
     { codex: "drops it on Stop", recorded: false, rejected: false, end: "interrupted" as const },
     { codex: "rejects it", recorded: false, rejected: true, end: "completed" as const },
+    {
+      codex: "rejects a reference without settling it",
+      recorded: false,
+      rejected: true,
+      reference: true,
+      end: "completed" as const,
+    },
     // The orchestrator requeues this one, so it must see it as unread.
     {
       codex: "rejects a requeued notice",
@@ -1590,6 +1605,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         .steer("Use the smaller change.", {
           messageId: steerMessageId,
           ...("requeuedIfUnread" in scenario ? { requeuedIfUnread: true } : {}),
+          ...("reference" in scenario ? { reference: true } : {}),
         })
         .pipe(Effect.exit);
       assert.equal(Exit.isFailure(steered), scenario.rejected);
@@ -1603,15 +1619,30 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           messageId: event.messageId,
           status: event.status,
           runId: event.runId,
+          atPromptStart: event.atPromptStart,
+          ...(event.reference === undefined ? {} : { reference: event.reference }),
         })),
         [
-          { messageId: steerMessageId, status: "pending", runId: turn.runId },
+          {
+            messageId: steerMessageId,
+            status: "pending",
+            runId: turn.runId,
+            atPromptStart: undefined,
+            ...("reference" in scenario ? { reference: true as const } : {}),
+          },
           ...(scenario.rejected || scenario.recorded
             ? [
                 {
                   messageId: steerMessageId,
-                  status: "requeuedIfUnread" in scenario ? "cancelled" : "completed",
+                  status:
+                    "requeuedIfUnread" in scenario
+                      ? "cancelled"
+                      : "reference" in scenario
+                        ? "pending"
+                        : "completed",
                   runId: turn.runId,
+                  atPromptStart: scenario.recorded ? true : undefined,
+                  ...("reference" in scenario ? { reference: true as const } : {}),
                 },
               ]
             : []),

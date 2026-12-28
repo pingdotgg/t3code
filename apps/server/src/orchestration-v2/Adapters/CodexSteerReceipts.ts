@@ -13,6 +13,7 @@ export interface CodexSteerState {
     {
       readonly update: CodexSteerUpdate;
       readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
+      readonly reference?: true;
     }
   >;
   lastRecordedSteer?: ProviderAdapter.ProviderAdapterTurnMessage;
@@ -31,7 +32,13 @@ export function recordCodexSteers(
     context.pendingSteers?.delete(clientId);
     // Codex reads a finished task's notice mid-turn, but the user's prompt still drives Tab suggestions.
     if (steer.message.delegatedCompletion === undefined) context.lastRecordedSteer = steer.message;
-    return [{ ...steer.update, status: "completed", atPromptStart: true }];
+    return [
+      {
+        ...steer.update,
+        status: steer.reference === true ? "pending" : "completed",
+        atPromptStart: true,
+      },
+    ];
   }
   // Both item/started and item/completed can report this prompt. A subagent shares its parent's input.
   const { message, threadId, runId } = context.input;

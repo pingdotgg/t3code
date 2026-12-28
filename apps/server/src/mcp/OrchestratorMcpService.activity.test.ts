@@ -1090,6 +1090,89 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       }),
   );
 
+  it.effect("readThread acknowledges only the receiving thread's unread reference steer", () => {
+    const itemId = TurnItemId.make("turn-item:message:order");
+    const messageId = MessageId.make("order");
+    const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
+    const projection = makeProjection(shell);
+    const row = makeTimelineRow({
+      position: 0,
+      visibility: "local",
+      sourceThreadId: parentThreadId,
+      sourceItemId: itemId,
+      runId: activeRunId,
+      title: null,
+      content: { messageId, text: "Start the next review." },
+    });
+    let status: "pending" | "completed" = "pending";
+    let reference = false;
+    const dispatched: Array<OrchestrationV2ServerCommand> = [];
+    return Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const read = { threadId: parentThreadId, itemId };
+      // Another thread or external reader must not settle this thread's unread steer.
+      yield* service.readThread({ ...makeScope(), thread: undefined }, read);
+      yield* service.readThread(
+        { ...makeScope(), thread: { ...makeScope().thread!, threadId: childThreadId } },
+        read,
+      );
+      expect(dispatched).toEqual([]);
+      // A normal non-reference steer is not acknowledged by t3_thread_read.
+      yield* service.readThread(makeScope(), read);
+      expect(dispatched).toEqual([]);
+      // Reading past the end of the text shows nothing and must not acknowledge.
+      reference = true;
+      yield* service.readThread(makeScope(), { ...read, textOffset: 1000 });
+      expect(dispatched).toEqual([]);
+      // The receiving thread reading the referenced item settles it once.
+      yield* service.readThread(makeScope(), read);
+      expect(dispatched).toMatchObject([
+        { type: "notification.delivery.accept", threadId: parentThreadId, messageId },
+      ]);
+      status = "completed";
+      yield* service.readThread(makeScope(), read);
+      expect(dispatched).toHaveLength(1);
+      // Reading the thread page without itemId also acknowledges an unread reference steer.
+      status = "pending";
+      dispatched.length = 0;
+      yield* service.readThread(makeScope(), { threadId: parentThreadId });
+      expect(dispatched).toMatchObject([
+        { type: "notification.delivery.accept", threadId: parentThreadId, messageId },
+      ]);
+    }).pipe(
+      Effect.provide(
+        layerService({
+          getThreadRecords: () => Effect.succeed(projection),
+          getProjectThreadRecords: () => Effect.succeed(projection),
+          getThreadShell: () => Effect.succeed(shell),
+          getTimelinePage: () =>
+            Effect.succeed({
+              items: [
+                {
+                  ...row,
+                  item: {
+                    ...row.item,
+                    status,
+                    inputIntent: "steer",
+                    ...(reference ? { reference: true as const } : {}),
+                  } as OrchestrationV2TurnItem,
+                },
+              ],
+              totalItems: 1,
+              hasMore: false,
+              hasEarlier: false,
+            }),
+          getRunCount: () => Effect.succeed(0),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+              return emptyDispatchResult;
+            }),
+        }),
+      ),
+    );
+  });
+
   it.effect("readThread names where a moved thread continues", () => {
     const movedTo = {
       environmentId: EnvironmentId.make("environment-destination"),

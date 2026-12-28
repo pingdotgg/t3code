@@ -52,6 +52,7 @@ export function withMessageReferences<Message extends PromptMessage>(
   opensThread: boolean,
 ): Message {
   if (session.prefersMessageReferences !== true) return message;
+  if ("deliverInline" in message && message.deliverInline === true) return message;
   if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
     return { ...message, text: delegatedCompletionText(message.delegatedCompletion.taskIds) };
   }

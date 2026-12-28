@@ -432,6 +432,7 @@ export const layer: Layer.Layer<
             });
           }
           const message = withMessageReferences(storedMessage, loaded.session.value, false);
+          const reference = message !== storedMessage;
           const appContext = yield* McpAppModelContext.forProvider(
             mcpAppModelContext,
             input.threadId,
@@ -447,6 +448,7 @@ export const layer: Layer.Layer<
                 : { modelSelection: input.modelSelection }),
               ...(appContext.length === 0 ? {} : { appContext }),
               ...(isLaunchCompletion(storedMessage) ? { requeuedIfUnread: true } : {}),
+              ...(reference ? { reference: true as const } : {}),
               message: {
                 messageId: message.id,
                 text: withMessageSenderNote(
