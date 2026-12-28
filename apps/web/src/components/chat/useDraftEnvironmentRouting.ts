@@ -27,6 +27,7 @@ import { shallow } from "zustand/shallow";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   deriveLogicalProjectKeyFromSettings,
+  findSameRepositoryFolder,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
@@ -100,6 +101,33 @@ function changesProject(draft: DraftSessionState, projectRef: ScopedProjectRef) 
 }
 
 /**
+ * The project a draft lands on when it moves to `target`'s machine: its own folder of the
+ * repository, else the option's project. Resolved per move, so listing machines stays cheap.
+ */
+function resolveTargetProjectId(
+  target: DraftEnvironmentRoutingInput["logicalProjectEnvironments"][number],
+  draft: Pick<DraftSessionState, "environmentId" | "projectId"> | null,
+  projects: ReturnType<typeof readProjects>,
+  settings: DraftEnvironmentRoutingInput["projectGroupingSettings"],
+) {
+  const source = projects.find(
+    (project) => project.environmentId === draft?.environmentId && project.id === draft.projectId,
+  );
+  if (!source || target.projectId === null) return target.projectId;
+  if (source.environmentId === target.environmentId) return source.id;
+  const groupKey = deriveLogicalProjectKeyFromSettings(source, settings);
+  const sameFolder = findSameRepositoryFolder(
+    source,
+    projects.filter(
+      (project) =>
+        project.environmentId === target.environmentId &&
+        deriveLogicalProjectKeyFromSettings(project, settings) === groupKey,
+    ),
+  );
+  return sameFolder?.id ?? target.projectId;
+}
+
+/**
  * Which machine an unsent draft runs on: automatic load balancing across the
  * project's machines, or a manual switch, which may first open a scratch
  * project on the target machine. A triage draft takes its session along: the
@@ -148,6 +176,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     ? logicalProjectEnvironments
         .filter((candidate) => {
           const environment = environmentById.get(candidate.environmentId);
+          const settings = environment?.serverConfig?.settings;
+          // Only a project override makes the exact project matter here.
+          const projectId =
+            settings && Object.keys(settings.projectSettingsOverrides).length > 0
+              ? resolveTargetProjectId(candidate, draftThread, allProjects, projectGroupingSettings)
+              : candidate.projectId;
           return (
             environment?.connection.phase === "connected" &&
             (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) > 0 &&
@@ -158,12 +192,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
                   (activeProviderInstanceId === null ||
                     provider.instanceId === activeProviderInstanceId) &&
                   provider.driver === selectedProvider &&
-                  (environment.serverConfig?.settings
-                    ? resolveReportedProviderEnabled(
-                        environment.serverConfig.settings,
-                        candidate.projectId,
-                        provider,
-                      )
+                  (settings
+                    ? resolveReportedProviderEnabled(settings, projectId, provider)
                     : provider.enabled) &&
                   provider.installed &&
                   provider.status !== "error" &&
@@ -314,7 +344,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       const target = current.input.logicalProjectEnvironments.find(
         (candidate) => candidate.environmentId === environmentId,
       );
-      if (!target?.projectId) {
+      const targetProjectId =
+        target &&
+        resolveTargetProjectId(target, originalDraft, readProjects(), projectGroupingSettings);
+      if (!target || !targetProjectId) {
         toastManager.add({
           type: "warning",
           ...loadBalancingSendWarning(
@@ -330,7 +363,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         });
         return false;
       }
-      const projectRef = scopeProjectRef(target.environmentId, target.projectId);
+      const projectRef = scopeProjectRef(target.environmentId, targetProjectId);
       const moved = changesProject(originalDraft, projectRef);
       const workspace = moved ? await readDestinationWorkspace(originalDraft, projectRef) : {};
       const isWorktree = (workspace.envMode ?? originalDraft.envMode) === "worktree";
@@ -344,7 +377,13 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       if (
         !readCurrentRouting()?.input.logicalProjectEnvironments.some(
           (candidate) =>
-            candidate.environmentId === environmentId && candidate.projectId === target.projectId,
+            candidate.environmentId === environmentId &&
+            resolveTargetProjectId(
+              candidate,
+              originalDraft,
+              readProjects(),
+              projectGroupingSettings,
+            ) === targetProjectId,
         )
       )
         return "changed";
@@ -385,10 +424,17 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const target = logicalProjectEnvironments.find(
       (environment) => environment.environmentId === loadBalancing.environmentId,
     );
-    if (!target?.projectId) return;
+    if (!target) return;
     const draft = getDraftSession(draftId);
     if (!draft) return;
-    const projectRef = scopeProjectRef(target.environmentId, target.projectId);
+    const targetProjectId = resolveTargetProjectId(
+      target,
+      draft,
+      readProjects(),
+      projectGroupingSettings,
+    );
+    if (!targetProjectId) return;
+    const projectRef = scopeProjectRef(target.environmentId, targetProjectId);
     const base = worktreeBase(draft);
     carryFanoutSelections(draft, target.environmentId);
     setDraftThreadContext(draftId, {
@@ -436,6 +482,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     isEnvironmentChanging,
     draftId,
     logicalProjectEnvironments,
+    projectGroupingSettings,
     sendInFlightRef,
     getDraftSession,
     setDraftThreadContext,
@@ -638,13 +685,15 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       if (environmentChangeRef.current === request) environmentChangeRef.current = null;
       setBusyEnvironmentChange((busy) => (busy === request ? null : busy));
     };
+    const targetProjectId = activeProjectIsScratch
+      ? target.projectId
+      : resolveTargetProjectId(target, originalDraft, allProjects, projectGroupingSettings);
     const knownProject = allProjects.find(
-      (project) =>
-        project.environmentId === target.environmentId && project.id === target.projectId,
+      (project) => project.environmentId === target.environmentId && project.id === targetProjectId,
     );
     // The playbook and context files exist only on the machine that prepared them.
     const followsTriage = isTriagePrompt(getComposerDraft(draftId)?.prompt ?? "");
-    if (target.projectId !== null && !knownProject) {
+    if (targetProjectId !== null && !knownProject) {
       finish();
       return;
     }

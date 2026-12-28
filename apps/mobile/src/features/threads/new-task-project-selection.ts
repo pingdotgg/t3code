@@ -1,9 +1,9 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
 import {
+  findSameRepositoryFolder,
   isPickableProjectMember,
   isRepositoryRootProject,
-  sameRepositoryFolder,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -132,7 +132,7 @@ export function resolveEnvironmentProjectMatch(
     return repositoryKey !== null && projectKey !== null && projectKey !== repositoryKey;
   };
   return (
-    projectsOnTarget.find((project) => sameRepositoryFolder(selectedProject, project)) ??
+    findSameRepositoryFolder(selectedProject, projectsOnTarget) ??
     (repositoryKey !== null
       ? projectsOnTarget.find(
           (project) =>

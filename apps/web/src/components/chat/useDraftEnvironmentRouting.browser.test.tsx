@@ -584,6 +584,50 @@ it.each([
   },
 );
 
+it.each(["by hand", "before sending"] as const)(
+  "keeps the project's folder when the draft moves machine %s",
+  async (move) => {
+    const { a, b, draftId, input, store } = fanoutSetup();
+    const repository = (rootPath: string) => ({
+      canonicalKey: "github.com/t3tools/demo",
+      rootPath,
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/t3tools/demo.git",
+      },
+    });
+    const [local, remote] = resources.projects as [EnvironmentProject, EnvironmentProject];
+    const app = ProjectId.make("app");
+    resources.projects = [
+      { ...local, workspaceRoot: "/work/demo/app", repositoryIdentity: repository("/work/demo") },
+      { ...remote, workspaceRoot: "/srv/demo", repositoryIdentity: repository("/srv/demo") },
+      {
+        ...remote,
+        id: app,
+        workspaceRoot: "/srv/demo/app",
+        repositoryIdentity: repository("/srv/demo"),
+      },
+    ];
+    const automaticEnvironment = move === "before sending";
+    if (automaticEnvironment)
+      store.setDraftThreadContext(draftId, {
+        environmentSelection: "auto",
+        loadBalancedEnvironmentId: a,
+      });
+    await using screen = await render(
+      <Harness
+        input={{ ...input, automaticEnvironment, draftThread: store.getDraftSession(draftId) }}
+      />,
+    );
+    await screen
+      .getByRole("button", { name: automaticEnvironment ? "Send" : `Switch to ${b}` })
+      .click();
+    await expect.element(screen.getByText(b, { exact: true })).toBeInTheDocument();
+    expect(store.getDraftSession(draftId)).toMatchObject({ environmentId: b, projectId: app });
+  },
+);
+
 it("keeps the selected models when the draft switches machine by hand", async () => {
   const { a, b, draftId, input, store, selectionsOn, models } = fanoutSetup();
   await using screen = await render(

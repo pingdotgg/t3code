@@ -7,8 +7,9 @@ import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import type { EnvironmentProject } from "./models.ts";
 import {
   deriveLogicalProjectKeyFromSettings,
+  findSameRepositoryFolder,
   isPickableProjectMember,
-  sameRepositoryFolder,
+  isRepositoryRootProject,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
@@ -73,11 +74,12 @@ export function selectProjectWithProvider<TProject extends EnvironmentProject>(
       isPickableProjectMember(member) &&
       hasReadyProvider(member) === true,
   );
-  return (
-    ready.find((member) => sameRepositoryFolder(project, member)) ??
-    selectGroupDefaultProject(ready) ??
-    project
-  );
+  // The group's default is already a root's own folder.
+  const sameFolder =
+    ready.length > 1 && !isRepositoryRootProject(project)
+      ? findSameRepositoryFolder(project, ready)
+      : undefined;
+  return sameFolder ?? selectGroupDefaultProject(ready) ?? project;
 }
 
 /** `selectProjectWithProvider` over the checkouts `settings` group with `project`. */

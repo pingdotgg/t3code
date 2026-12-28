@@ -10,6 +10,7 @@ import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadProject.ts";
 import {
   buildProjectGroups,
+  findSameRepositoryFolder,
   derivePhysicalProjectKey,
   isRepositoryRootProject,
   isSubfolderOfRepositoryGroup,
@@ -327,27 +328,41 @@ describe("buildProjectGroups", () => {
     expect(opensOn(checked)).toBe("remote");
     expect(opensOn({ ...checked, models: [model] })).toBe("remote");
     expect(opensOn({ ...checked, models: [model], modelsRetained: true })).toBe("local");
+  });
 
-    // It stays in the same folder of the repository, whichever case Windows reports.
-    const identityAt = (rootPath: string) => ({ ...repositoryIdentity, rootPath });
-    const windows = {
-      environmentId: EnvironmentId.make("remote"),
-      repositoryIdentity: identityAt("C:/demo"),
-    };
-    const localApp = makeProject("local-app", "/work/demo/apps/Web", {
-      repositoryIdentity: identityAt("/work/demo"),
-    });
-    const remoteRoot = makeProject("remote-root", "C:\\demo", windows);
-    const remoteApp = makeProject("remote-app", "C:\\demo\\apps\\Web", windows);
+  it("keeps a new chat in its folder of the repository on another machine", () => {
+    const at = (rootPath: string, path: string, title: string, archivedAt?: string) =>
+      makeProject(`${rootPath}${path}:${title}`, `${rootPath}${path}`, {
+        title,
+        environmentId: EnvironmentId.make(rootPath),
+        repositoryIdentity: { ...repositoryIdentity, rootPath },
+        ...(archivedAt === undefined ? {} : { archivedAt }),
+      });
+    const root = at("/srv/demo", "", "demo");
+    const app = at("/srv/demo", "/apps/Web", "renamed");
+    const lowercase = at("/srv/demo", "/apps/web", "Web");
+    const source = at("/work/demo", "/apps/Web", "Web");
+    const windows = at("C:\\demo", "\\apps\\Web", "Web");
+
+    expect(findSameRepositoryFolder(source, [root, lowercase, app])).toBe(app);
+    expect(findSameRepositoryFolder(source, [root, lowercase])).toBeUndefined();
+    expect(findSameRepositoryFolder(windows, [root, lowercase, app])).toBe(app);
+    expect(findSameRepositoryFolder(windows, [root, lowercase])).toBe(lowercase);
+    const archived = at("/srv/demo", "/apps/Web", "Web", "2026-04-01T00:00:00.000Z");
+    expect(findSameRepositoryFolder(source, [root, archived])).toBeUndefined();
+    // Every clone's root is the same folder, so the title tells them apart.
+    const clone = at("/srv/demo-2", "", "demo-2");
+    expect(findSameRepositoryFolder(at("/work/demo", "", "demo"), [clone, root])).toBe(root);
+
     const movesTo = (...remotes: EnvironmentProject[]) =>
       resolveNewThreadProject({
-        project: localApp,
-        projects: [localApp, ...remotes],
+        project: source,
+        projects: [source, ...remotes],
         settings: settings("repository"),
-        hasReadyProvider: (project) => project !== localApp,
-      }).id;
-    expect(movesTo(remoteRoot, remoteApp)).toBe("remote-app");
-    expect(movesTo(remoteRoot)).toBe("remote-root");
+        hasReadyProvider: (project) => project !== source,
+      });
+    expect(movesTo(root, app)).toBe(app);
+    expect(movesTo(root)).toBe(root);
   });
 
   it("groups UNC checkouts against git's forward-slash UNC repository root", () => {

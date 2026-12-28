@@ -6,7 +6,11 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts/environment";
 import type { SidebarProjectGroupingMode, ClientSettings } from "@t3tools/contracts/settings";
-import { isUncPath, isWindowsAbsolutePath } from "@t3tools/shared/path";
+import {
+  isUncPath,
+  isWindowsAbsolutePath,
+  normalizeProjectPathForDispatch,
+} from "@t3tools/shared/path";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
@@ -81,24 +85,53 @@ function deriveRepositoryRelativeProjectPath(
   return separator === "\\" ? relativePath.replaceAll("\\", "/") : relativePath;
 }
 
-/** Both projects are the same folder of the same repository, on any machines. */
-export function sameRepositoryFolder(
+/** The folder as the machine spells it: comparison paths lowercase Windows folders. */
+function repositoryFolderSpelling(
+  { workspaceRoot }: Pick<EnvironmentProject, "workspaceRoot">,
+  folder: string,
+): string {
+  if (folder === "" || !isWindowsAbsolutePath(workspaceRoot)) return folder;
+  return normalizeProjectPathForDispatch(workspaceRoot).slice(-folder.length).replaceAll("\\", "/");
+}
+
+/**
+ * The open candidate at `source`'s folder of the same repository. Clones and Windows paths, which
+ * ignore letter case, can give several: the same spelling wins, then the same title.
+ */
+export function findSameRepositoryFolder<TProject extends EnvironmentProject>(
   source: EnvironmentProject | null,
-  target: EnvironmentProject,
-): boolean {
-  if (!source?.repositoryIdentity || !target.repositoryIdentity) return false;
-  if (
-    repositoryGroupingKeyOf(source.repositoryIdentity) !==
-    repositoryGroupingKeyOf(target.repositoryIdentity)
-  )
-    return false;
+  candidates: ReadonlyArray<TProject>,
+): TProject | undefined {
+  if (!source?.repositoryIdentity) return undefined;
   const folder = deriveRepositoryRelativeProjectPath(source);
-  const targetFolder = deriveRepositoryRelativeProjectPath(target);
-  if (folder === null || targetFolder === null) return false;
-  // Windows paths are already lowercased for comparison, so the other side has to match that.
-  return isWindowsAbsolutePath(source.workspaceRoot) || isWindowsAbsolutePath(target.workspaceRoot)
-    ? folder.toLowerCase() === targetFolder.toLowerCase()
-    : folder === targetFolder;
+  if (folder === null) return undefined;
+  const repositoryKey = repositoryGroupingKeyOf(source.repositoryIdentity);
+  const spelling = repositoryFolderSpelling(source, folder);
+  let best: TProject | undefined;
+  let bestRank = -1;
+  for (const candidate of candidates) {
+    if (
+      !isPickableProjectMember(candidate) ||
+      !candidate.repositoryIdentity ||
+      repositoryGroupingKeyOf(candidate.repositoryIdentity) !== repositoryKey
+    )
+      continue;
+    const candidateFolder = deriveRepositoryRelativeProjectPath(candidate);
+    if (candidateFolder?.toLowerCase() !== folder.toLowerCase()) continue;
+    const sameSpelling = repositoryFolderSpelling(candidate, candidateFolder) === spelling;
+    if (
+      !sameSpelling &&
+      !isWindowsAbsolutePath(source.workspaceRoot) &&
+      !isWindowsAbsolutePath(candidate.workspaceRoot)
+    )
+      continue;
+    const rank = (sameSpelling ? 2 : 0) + (candidate.title === source.title ? 1 : 0);
+    if (rank > bestRank) {
+      best = candidate;
+      bestRank = rank;
+    }
+  }
+  return best;
 }
 
 /** The project's workspace root is its repository's git top-level, not a sub-folder. */
