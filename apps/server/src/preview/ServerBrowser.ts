@@ -3072,9 +3072,15 @@ const make = Effect.gen(function* () {
     return tab;
   };
 
-  /** The broker remembers a returned tabId, so after a fallback the next action stays on the tab just read. */
+  /**
+   * The broker remembers a returned tabId, so after a fallback the next action stays on the tab just read.
+   * A tab the agent cannot act on is not returned: remembering it would make the next preview_open fail.
+   */
   const replacedTab = (request: PreviewAutomationRequest, tab: ServerTab) =>
-    request.tabId === undefined || request.tabIdExplicit || request.tabId === tab.tabId
+    request.tabId === undefined ||
+    request.tabIdExplicit ||
+    request.tabId === tab.tabId ||
+    !tab.control.agentCanActNow(request.agentSessionId!)
       ? undefined
       : { tabId: tab.tabId };
 
@@ -3156,10 +3162,15 @@ const make = Effect.gen(function* () {
                 ),
               )
             : undefined;
+        const remaining =
+          reuse && !request.tabIdExplicit && open.profileId === undefined
+            ? latestThreadTab(request.threadId, request.agentSessionId)
+            : undefined;
+        // A remaining tab that a person drives or a dialog blocks would fail this open.
         const found =
           remembered ??
-          (reuse && !request.tabIdExplicit && open.profileId === undefined
-            ? latestThreadTab(request.threadId, request.agentSessionId)
+          (remaining?.control.agentCanActNow(request.agentSessionId) && !remaining.dialog
+            ? remaining
             : undefined);
         if (reuse && request.tabIdExplicit && !found) {
           const { sessions } = await runPromise(

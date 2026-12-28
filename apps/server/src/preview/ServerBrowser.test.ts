@@ -4275,7 +4275,7 @@ it.effect("status falls back to the remaining tab when the remembered tab closed
 it.effect("reads and preview_open use the remaining tab when the remembered tab closed", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { broker, tabId: remainingTab } = yield* ready;
+      const { broker, browser, tabId: remainingTab } = yield* ready;
       const openSecond = Effect.fnUntraced(function* () {
         yield* broker.invoke<PreviewAutomationStatus>({
           scope,
@@ -4319,6 +4319,17 @@ it.effect("reads and preview_open use the remaining tab when the remembered tab 
         .pipe(Effect.flip);
       expect(pressed._tag).toBe("PreviewAutomationTabNotFoundError");
       expect((yield* reopen).tabId).toBe(remainingTab);
+
+      // A tab the user drives can be read, but preview_open must not get stuck on it.
+      const viewer = yield* browser.attachViewer(viewerInput(remainingTab, true));
+      yield* viewer.input({ type: "takeControl" });
+      yield* openSecond();
+      expect((yield* reopen).tabId).not.toBe(remainingTab);
+      contexts.at(-1)!.page.emit("close");
+      yield* broker.invoke<PreviewAutomationSnapshot>({ scope, operation: "snapshot", input: {} });
+      expect((yield* reopen).tabId).not.toBe(remainingTab);
+      contexts.at(-1)!.page.emit("close");
+      yield* viewer.input({ type: "releaseControl" });
 
       yield* openSecond();
       const incognito = yield* broker.invoke<PreviewAutomationStatus>({
