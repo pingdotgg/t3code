@@ -109,17 +109,46 @@ function isKeyClaimedInPath(event: KeyboardEvent): boolean {
     );
 }
 
-export function shouldRedirectInputToComposer(event: Event): boolean {
+const COMPOSER_AREA_SELECTOR = '[data-workspace-area="composer"]';
+const COMPOSER_FOOTER_SELECTOR = '[data-chat-composer-footer="true"]';
+
+function eventTargetElement(event: Event): Element | null {
+  for (const target of event.composedPath()) {
+    if (isElementOfAnyWindow(target)) return target;
+  }
+  return isElementOfAnyWindow(event.target) ? event.target : null;
+}
+
+// Clicking empty space in the composer footer focuses the composer wrapper, while Chromium snaps
+// the selection to an adjacent footer button's label and targets paste there instead.
+function isUnfocusedComposerFooterPaste(event: ClipboardEvent): boolean {
+  if (!event.isTrusted) return false;
+  const active = eventDocument(event).activeElement;
+  if (!isElementOfAnyWindow(active) || !active.matches(COMPOSER_AREA_SELECTOR)) return false;
+  const footer = eventTargetElement(event)?.closest(COMPOSER_FOOTER_SELECTOR) ?? null;
+  return footer !== null && active.contains(footer);
+}
+
+function shouldRedirectEventToComposer(event: Event, allowInteractiveTarget: boolean): boolean {
   if (event.defaultPrevented) return false;
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR)) return false;
   // Never persist or send secret-request typing through the composer.
   if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;
-  if (eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)) return false;
+  if (
+    !allowInteractiveTarget &&
+    eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)
+  ) {
+    return false;
+  }
   const doc = eventDocument(event);
   if (doc.fullscreenElement) return false;
   if (doc.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
   if (doc.querySelector('[data-chat-column-maximized-away="true"]')) return false;
   return true;
+}
+
+export function shouldRedirectInputToComposer(event: Event): boolean {
+  return shouldRedirectEventToComposer(event, false);
 }
 
 export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
@@ -148,7 +177,7 @@ export function wslImagePasteReader(data: DataTransfer, trusted: boolean) {
 export function shouldPasteToFocusComposer(event: ClipboardEvent): boolean {
   const clipboardData = event.clipboardData;
   if (!clipboardData) return false;
-  if (!shouldRedirectInputToComposer(event)) return false;
+  if (!shouldRedirectEventToComposer(event, isUnfocusedComposerFooterPaste(event))) return false;
   if (
     clipboardData.getData("text/plain").length > 0 ||
     wslImagePasteReader(clipboardData, event.isTrusted)

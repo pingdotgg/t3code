@@ -1999,3 +1999,79 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   // regression: #67468
   await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
 });
+
+it("pastes into the composer after clicking empty space in the composer footer", async () => {
+  await page.viewport(1280, 800);
+  const thread = threadWithHistory("footer-gap-paste", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+
+  // Seed the real Chromium clipboard so CDP paste dispatches a native ClipboardEvent.
+  {
+    const seed = document.createElement("input");
+    seed.value = " pasted";
+    document.body.append(seed);
+    using _seed = { [Symbol.dispose]: () => seed.remove() };
+    seed.focus();
+    seed.select();
+    await cdp().send("Input.dispatchKeyEvent", {
+      type: "rawKeyDown",
+      modifiers: 2,
+      key: "c",
+      code: "KeyC",
+      windowsVirtualKeyCode: 67,
+      commands: ["copy"],
+    });
+    await cdp().send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      modifiers: 2,
+      key: "c",
+      code: "KeyC",
+      windowsVirtualKeyCode: 67,
+    });
+  }
+
+  await userEvent.click(editor);
+  await insertText("Hello");
+  await expect.element(editor).toHaveFocus();
+
+  const composerArea = document.querySelector<HTMLElement>('[data-workspace-area="composer"]');
+  const footerControls = document.querySelector<HTMLElement>(
+    '[data-chat-composer-controls="footer"]',
+  );
+  expect(composerArea).not.toBeNull();
+  expect(footerControls).not.toBeNull();
+  const rect = footerControls!.getBoundingClientRect();
+  const clickOffset = {
+    x: Math.max(1, Math.round(rect.width / 2)),
+    y: Math.max(1, Math.round(rect.height / 2)),
+  };
+  expect(document.elementFromPoint(rect.left + clickOffset.x, rect.top + clickOffset.y)).toBe(
+    footerControls,
+  );
+
+  await userEvent.click(footerControls!, { position: clickOffset });
+  await expect.element(editor).not.toHaveFocus();
+  expect(document.activeElement).toBe(composerArea);
+
+  await cdp().send("Input.dispatchKeyEvent", {
+    type: "rawKeyDown",
+    modifiers: 2,
+    key: "v",
+    code: "KeyV",
+    windowsVirtualKeyCode: 86,
+    commands: ["paste"],
+  });
+  await cdp().send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    modifiers: 2,
+    key: "v",
+    code: "KeyV",
+    windowsVirtualKeyCode: 86,
+  });
+
+  await expect.element(editor).toHaveTextContent("Hello pasted");
+  await expect.element(editor).toHaveFocus();
+});
