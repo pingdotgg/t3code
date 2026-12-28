@@ -28,6 +28,7 @@ import * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "../../src/orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ProviderReplayHarness from "../ProviderReplayHarness.ts";
+import * as ServerSettings from "../../src/serverSettings.ts";
 import * as Calls from "./Calls.ts";
 import { isRecord } from "./Match.ts";
 import { makeProviderOps, type ProviderOps } from "./ProviderOps.ts";
@@ -138,6 +139,7 @@ const run = Effect.fn("Story.run")(function* (
     runtime,
     ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService,
   );
+  const serverSettings = Context.get(runtime, ServerSettings.ServerSettingsService);
   const sql = Context.get(runtime, SqlClient.SqlClient);
   const previewActivity = Context.get(runtime, PreviewAgentActivity.PreviewAgentActivity);
 
@@ -434,6 +436,12 @@ const run = Effect.fn("Story.run")(function* (
           Effect.mapError((cause) => new StepFailed({ message: cause.message })),
         );
         return yield* settle;
+      }
+      case "UpdateSettings": {
+        yield* serverSettings
+          .updateSettings(step.patch)
+          .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
+        return;
       }
       case "FailWrites": {
         if (step.failing === "refused") {

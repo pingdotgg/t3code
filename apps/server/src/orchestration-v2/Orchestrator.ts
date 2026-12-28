@@ -9265,21 +9265,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const destination =
       command.modelSelection ?? askingModelSelection ?? projection.thread.modelSelection;
-    // Refusing an answer keeps its question open.
-    if (
-      options !== undefined &&
-      !resolveProjectProviderInstanceEnabled(
-        yield* serverSettings.getSettings.pipe(Effect.orDie),
-        projection.thread.projectId,
-        destination.instanceId,
-      )
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: "The provider for this project is disabled.",
-      });
-    }
     const queuedDestination =
       command.modelSelection === undefined ? queueTailModelSelection(projection) : destination;
     // The client chose this /compact from its own copy of the thread, which can be behind while
@@ -14388,6 +14373,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const approvalTurnItem = context.item;
+      if (
+        runtimeRequest.responseCapability.type === "message" &&
+        approvalTurnItem?.type === "user_input_request"
+      ) {
+        const thread = yield* projectionStore
+          .getThread(command.threadId)
+          .pipe(mapDispatchError(command));
+        const providerThreadId =
+          approvalTurnItem.providerThreadId ?? context.node?.providerThreadId;
+        const askingProvider =
+          providerThreadId === undefined || providerThreadId === null
+            ? undefined
+            : (yield* projectionStore
+                .getThreadRecords(command.threadId, ["providerThreads"], {
+                  providerThreadIds: [providerThreadId],
+                })
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+                  ),
+                )).providerThreads[0];
+        if (
+          askingProvider !== undefined &&
+          !resolveProjectProviderInstanceEnabled(
+            yield* serverSettings.getSettings.pipe(Effect.orDie),
+            thread.projectId,
+            askingProvider.providerInstanceId,
+          )
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The provider for this project is disabled.",
+          });
+        }
+      }
       if (
         command.decision === "acceptAlways" &&
         approvalTurnItem?.type === "approval_request" &&

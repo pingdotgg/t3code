@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProjectId, ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
@@ -207,6 +207,52 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       );
     },
   );
+
+  it.effect("[#67719] a disabled asking provider keeps a scheduled question pending", () => {
+    const t = Thread.ref("scheduled-ask-disabled-provider");
+    return story(
+      Story.when(Thread.create(t, { modelSelection: claudeModel })),
+      Story.when(Thread.send(t, "plan the release", { modelSelection: codexModel })),
+      Story.turnStarts(t, /plan the release/, { provider: codex }),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(
+        Thread.send(t, "check the branches", {
+          ...daily,
+          modelSelection: codexModel,
+        }),
+      ),
+      Story.turnStarts(t, /check the branches/, { provider: codex }),
+      Story.emit(askToDelete(t)),
+      Story.emit(Provider.assistantMessage(t, "REPORT_1")),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.updateSettings({
+        projectSettingsOverrides: {
+          [ProjectId.make("project:provider-switch")]: {
+            providerInstances: { [ProviderInstanceId.make("codex")]: { enabled: false } },
+          },
+        },
+      }),
+      Story.when(
+        Thread.respond(t, "ask", {
+          answers: { q: "Yes" },
+          modelSelection: claudeModel,
+        }),
+      ),
+      Story.rejected("OrchestratorDispatchError", /provider for this project is disabled/i),
+      Story.projection(t, ({ runtimeRequests, turnItems, messages }) => {
+        const request = runtimeRequests.find((candidate) => candidate.id === "ask");
+        const question = turnItems.find(
+          (item) => item.type === "user_input_request" && item.requestId === "ask",
+        );
+        assert.equal(request?.status, "pending");
+        assert.equal(question?.status, "waiting");
+        assert.notInclude(
+          messages.map((message) => message.text),
+          "Delete these?\nYes",
+        );
+      }),
+    );
+  });
 
   it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
     const t = Thread.ref("scheduled-question");

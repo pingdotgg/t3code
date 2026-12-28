@@ -433,7 +433,7 @@ export function layerWithRegistry<Error>(
       ),
     ),
     Layer.provide(ProviderTurnStartServiceTestkit.layer),
-    Layer.provide(
+    Layer.provideMerge(
       Layer.mergeAll(
         options.providerInstances === undefined
           ? ProviderInstanceRegistry.layerEmpty
@@ -449,9 +449,9 @@ export function layerWithRegistry<Error>(
         layerMcpProviderSessions,
         McpSessionRegistryTestkit.layer,
         layerServerSettings,
-        layerServerConfig,
-      ),
+      ).pipe(Layer.provide(layerServerConfig)),
     ),
+    Layer.provide(layerServerConfig),
     Layer.provide(options.databaseLayer ?? SqlitePersistence.layerMemory),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
