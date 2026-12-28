@@ -8226,10 +8226,14 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       ),
   );
 
-  it.effect.each([
-    { how: "launched in", launched: true },
-    { how: "moved to", launched: false },
-  ])("streams a command $how the background until its task ends", ({ launched }) =>
+  it.effect.each(
+    process.getuid === undefined
+      ? []
+      : [
+          { how: "launched in", launched: true },
+          { how: "moved to", launched: false },
+        ],
+  )("streams a command $how the background until its task ends", ({ launched }) =>
     Effect.gen(function* () {
       const output = yield* makeTaskOutputFile(WAKE_TASK_ID, "session-live");
       const h = yield* makeClaudeHarness({ environment: output.environment });
@@ -8259,6 +8263,8 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       ]);
       yield* h.awaitTerminal(1);
       yield* output.write("step 1\nstep 2\n");
+      yield* TestClock.adjust("1 second");
+      yield* h.harness.awaitEventOf("command_output.delta", (e) => e.chunk === "step 2\n");
       yield* h.claude.emitAll([wakeNotification]);
       yield* h.harness.awaitEventOf("command_output.background", (e) => !e.running);
 
@@ -12386,40 +12392,42 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("streams a background agent's own command while no turn runs", () =>
-    Effect.gen(function* () {
-      const output = yield* makeTaskOutputFile("agent-shell", "session-live");
-      const h = yield* makeClaudeHarness({ environment: output.environment });
-      yield* h.startTurn("Launch a background agent.");
-      yield* h.claude.emitAll([
-        subagentStarted({ taskId: "agent", toolUseId: "toolu_agent" }),
-        F.result({ result: "LAUNCHED" }),
-      ]);
-      yield* h.awaitTerminal(1);
+  it.effect.skipIf(process.getuid === undefined)(
+    "streams a background agent's own command while no turn runs",
+    () =>
+      Effect.gen(function* () {
+        const output = yield* makeTaskOutputFile("agent-shell", "session-live");
+        const h = yield* makeClaudeHarness({ environment: output.environment });
+        yield* h.startTurn("Launch a background agent.");
+        yield* h.claude.emitAll([
+          subagentStarted({ taskId: "agent", toolUseId: "toolu_agent" }),
+          F.result({ result: "LAUNCHED" }),
+        ]);
+        yield* h.awaitTerminal(1);
 
-      yield* h.claude.emitAll([
-        ...subagentAssistant({ parentToolUseId: "toolu_agent", bashToolUseId: "toolu_shell" }),
-        F.taskStarted({
-          taskId: "agent-shell",
-          toolUseId: "toolu_shell",
-          taskType: "local_bash",
-          description: "Build",
-          isBackgrounded: true,
-          sessionId: "session-live",
-        }),
-      ]);
-      yield* h.harness.awaitEventOf("command_output.delta");
-      yield* h.claude.emitAndWait(subagentToolResult("toolu_agent", "toolu_shell"));
-      yield* output.write("step 1\nstep 2\n");
-      yield* h.claude.emitAll([
-        F.taskNotification({ taskId: "agent-shell", toolUseId: "toolu_shell" }),
-      ]);
-      yield* h.harness.awaitEventOf("command_output.background", (e) => !e.running);
-      assert.deepEqual(
-        h.harness.eventsOf("command_output.delta").map((e) => e.chunk),
-        ["step 1\n", "step 2\n"],
-      );
-    }).pipe(Effect.provide(layerAdapterTest)),
+        yield* h.claude.emitAll([
+          ...subagentAssistant({ parentToolUseId: "toolu_agent", bashToolUseId: "toolu_shell" }),
+          F.taskStarted({
+            taskId: "agent-shell",
+            toolUseId: "toolu_shell",
+            taskType: "local_bash",
+            description: "Build",
+            isBackgrounded: true,
+            sessionId: "session-live",
+          }),
+        ]);
+        yield* h.harness.awaitEventOf("command_output.delta");
+        yield* h.claude.emitAndWait(subagentToolResult("toolu_agent", "toolu_shell"));
+        yield* output.write("step 1\nstep 2\n");
+        yield* h.claude.emitAll([
+          F.taskNotification({ taskId: "agent-shell", toolUseId: "toolu_shell" }),
+        ]);
+        yield* h.harness.awaitEventOf("command_output.background", (e) => !e.running);
+        assert.deepEqual(
+          h.harness.eventsOf("command_output.delta").map((e) => e.chunk),
+          ["step 1\n", "step 2\n"],
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
@@ -14039,8 +14047,11 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         h.publishedRoster().find((t) => t.taskId === "member-build"),
         { command, itemId: item!.id, sourceThreadId: threadId! },
       );
-      const streamed = yield* h.harness.awaitEventOf("command_output.delta");
-      assert.deepInclude(streamed, { threadId: threadId!, itemId: item!.id, chunk: "step 1\n" });
+      // T3 finds no task output folder where there is no uid (Windows).
+      if (process.getuid !== undefined) {
+        const streamed = yield* h.harness.awaitEventOf("command_output.delta");
+        assert.deepInclude(streamed, { threadId: threadId!, itemId: item!.id, chunk: "step 1\n" });
+      }
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
