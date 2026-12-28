@@ -561,6 +561,41 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
     },
   );
 
+  it.effect("drops a first Android alert when the machine is relinked while the job reads", () => {
+    const alice = Story.User.ref("user_relinked");
+    const box = Story.Host.ref("env-relinked");
+    const phone = Story.Device.android("android-relinked", { pushToken: "fcm-relinked" });
+    return story(
+      Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+      Story.User.registerDevice(alice, phone),
+      Story.ok(),
+      Story.drainFcm(),
+      Story.do("forget the registration's delivery, as before a first one", ({ ctx }) =>
+        Effect.promise(() => ctx.db.delete(RelaySchema.relayLiveActivities)),
+      ),
+      Story.External.clearRecorded("fcm"),
+      Story.Host.publishActivity(box, "thread-a", { phase: "completed" }),
+      Story.ok(),
+      Story.do("give the link a new key after the job lists activity", ({ ctx }) =>
+        Effect.sync(() => {
+          const query = ctx.pg.query.bind(ctx.pg);
+          ctx.pg.query = async (text, ...rest) => {
+            const result = await query<never>(text, ...rest);
+            if (text.includes("relay_agent_activity_rows") && text.startsWith("select")) {
+              ctx.pg.query = query;
+              await query("update relay_environment_links set environment_public_key = 'new key'");
+            }
+            return result;
+          };
+        }),
+      ),
+      Story.drainFcm({ processed: 1, acked: 1, retried: 0 }),
+      Story.expect("no alert for the old key's thread", ({ ctx }) => {
+        expect(ctx.http.fcmRequests).toEqual([]);
+      }),
+    );
+  });
+
   it.effect(
     "prunes expired activity rows, abandoned Live Activities, 30-day tokenless devices, and 30-day revoked links on cron",
     () => {
