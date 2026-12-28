@@ -1311,9 +1311,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       !props.isActive &&
       "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
     props.isActive
-      ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+      ? cn(
+          "bg-sidebar-row-active text-sidebar-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
+          !isSelected && "light:ring-1 light:ring-inset light:ring-sidebar-border/70",
+        )
       : isSelected || props.sweepAction !== null
-        ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+        ? cn(
+            "bg-sidebar-row-selected text-sidebar-foreground",
+            !isSelected && "light:ring-1 light:ring-inset light:ring-sidebar-border/70",
+          )
         : hasUnsentDraft
           ? cn(
               groupTint ? groupedDraftSurfaceClassName : draftSurfaceClassName,
@@ -1326,9 +1332,22 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       (status === "preparing" || status === "working") &&
       "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
     isFileDragOver && "ring-1 ring-inset ring-primary/70",
+    isFileDragOver &&
+      "forced-colors:outline-2 forced-colors:outline-dotted forced-colors:-outline-offset-2",
     isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",
-    isSelected && "ring-1 ring-inset ring-primary/70 light:ring-primary/70",
-    isFileDragOver && isSelected && "ring-2 light:ring-2",
+    // Keep selection visible beside the keyboard-focus ring and in forced-colors mode.
+    isSelected &&
+      "ring-1 ring-inset ring-primary/70 focus-visible:outline-1 focus-visible:outline-solid focus-visible:-outline-offset-4 focus-visible:outline-primary/70 forced-colors:outline-2 forced-colors:outline-dashed forced-colors:-outline-offset-2 forced-colors:focus-visible:outline-4! forced-colors:focus-visible:outline-double! forced-colors:focus-visible:-outline-offset-4!",
+    props.isActive &&
+      isSelected &&
+      "outline-1 outline-dashed outline-primary/70 -outline-offset-1 forced-colors:outline-6 forced-colors:outline-double forced-colors:-outline-offset-6 forced-colors:focus-visible:outline-6! forced-colors:focus-visible:outline-double! forced-colors:focus-visible:-outline-offset-6!",
+    isFileDragOver &&
+      isSelected &&
+      "ring-2 focus-visible:ring-primary focus-visible:bg-sidebar-row-hover focus-visible:outline-2 focus-visible:outline-dotted focus-visible:-outline-offset-6 forced-colors:outline-4 forced-colors:outline-dotted forced-colors:-outline-offset-4 forced-colors:focus-visible:outline-4! forced-colors:focus-visible:outline-dotted! forced-colors:focus-visible:-outline-offset-4!",
+    props.isActive &&
+      isSelected &&
+      isFileDragOver &&
+      "forced-colors:outline-6 forced-colors:outline-dotted forced-colors:-outline-offset-6 forced-colors:focus-visible:outline-6! forced-colors:focus-visible:outline-dotted! forced-colors:focus-visible:-outline-offset-6!",
     props.sortable?.isDragging &&
       "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg",
   );
