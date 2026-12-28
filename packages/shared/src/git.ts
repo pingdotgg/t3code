@@ -20,6 +20,7 @@ const TEMP_WORKTREE_BRANCH_PATTERN = new RegExp(
   `^(?:${WORKTREE_BRANCH_PREFIX}[-/]${TEMP_WORKTREE_HEX_TOKEN}|t3code(?:[-/]${TEMP_WORKTREE_HEX_TOKEN}|\\/${TEMP_WORKTREE_UUID_V4_TOKEN}))$`,
 );
 
+// Fork pull request checkouts are found again by this name, so changing the mapping orphans existing ones.
 export function sanitizeBranchFragment(raw: string): string {
   const normalized = foldLatinDiacritics(raw).trim().toLowerCase().replace(/['"`]/g, "");
 
@@ -37,7 +38,7 @@ export function sanitizeBranchFragment(raw: string): string {
 
 export function formatGeneratedBranchName(raw: string, naming?: BranchNamingOptions): string {
   if (naming?.mode === "custom") return raw.trim();
-  const branch = sanitizeBranchFragment(raw);
+  const branch = sanitizeBranchFragment(raw.replace(/[‘’]/g, ""));
   if (naming?.mode !== "static") return branch;
   const prefix = naming.prefix
     .split("/")
@@ -58,7 +59,7 @@ const BRANCH_FROM_TITLE_MAX_LENGTH = 40;
 export function branchNameFromTitle(title: string): string | null {
   const letters = foldLatinDiacritics(title).toLowerCase().match(/\p{L}/gu);
   if (!letters?.every((letter) => /[a-z]/.test(letter))) return null;
-  const name = sanitizeBranchFragment(title).replaceAll("/", "-");
+  const name = formatGeneratedBranchName(title).replaceAll("/", "-");
   if (name.length <= BRANCH_FROM_TITLE_MAX_LENGTH) return name;
   return name
     .slice(0, BRANCH_FROM_TITLE_MAX_LENGTH + 1)
@@ -67,7 +68,7 @@ export function branchNameFromTitle(title: string): string | null {
 }
 
 export function sanitizeFeatureBranchName(raw: string): string {
-  const sanitized = sanitizeBranchFragment(raw);
+  const sanitized = formatGeneratedBranchName(raw);
   return sanitized.includes("/") ? sanitized : `feature/${sanitized}`;
 }
 
