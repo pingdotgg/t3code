@@ -131,6 +131,21 @@ describe("composer list normalization", () => {
     expect(editor.state.doc.textContent).toBe(text);
   });
 
+  it.each([
+    ["@@ -1,3 +1,3 @@\n fn\n\n-before\n+after", "@@ -1,3 +1,3 @@\n fn\n\n-  before\n+after"],
+    // Cut off before the hunk's last lines.
+    ["@@ -1,9 +1,9 @@\n fn\n\n-before", "@@ -1,9 +1,9 @@\n fn\n\n-  before"],
+  ])("keeps a line below an empty context line literal in %j", (value, expected) => {
+    const editor = createEditor(value);
+    let position = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.text === "-before") position = pos + 1;
+    });
+    editor.view.dispatch(editor.state.tr.insertText("  ", position));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(expected);
+    expectViewMatchesMarkdown(editor);
+  });
+
   it("keeps the dash gesture available until a task marker is complete", () => {
     const editor = createEditor("");
     for (const ch of "- [x]") {
