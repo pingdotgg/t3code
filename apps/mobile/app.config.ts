@@ -191,6 +191,10 @@ function brandNativeCopy<T>(value: T): T {
 function withTruCodeIdentity(upstream: ExpoConfig): ExpoConfig {
   const { owner: _upstreamOwner, ...rest } = upstream;
   const { projectId: _upstreamProjectId, ...eas } = upstream.extra?.eas ?? {};
+  // expo-observe's native side throws at import when `extra.eas.projectId` is missing, which stops
+  // the JS bundle before the app registers (a blank screen). Reports go to the relay, never to
+  // Expo, so a placeholder satisfies it without naming upstream's project.
+  const TRUCODE_OBSERVE_PLACEHOLDER_PROJECT_ID = "00000000-0000-4000-8000-000000000000";
   return brandNativeCopy({
     ...rest,
     version: TRUCODE_APP_VERSION ?? upstream.version,
@@ -204,7 +208,10 @@ function withTruCodeIdentity(upstream: ExpoConfig): ExpoConfig {
       ...upstream.android,
       ...(TRUCODE_BUILD_NUMBER ? { versionCode: Number(TRUCODE_BUILD_NUMBER) } : {}),
     },
-    extra: { ...upstream.extra, eas },
+    extra: {
+      ...upstream.extra,
+      eas: { ...eas, projectId: TRUCODE_OBSERVE_PLACEHOLDER_PROJECT_ID },
+    },
   });
 }
 // ── end The Hub identity ────────────────────────────────────────────────────────────────────
