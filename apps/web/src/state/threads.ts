@@ -100,6 +100,7 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
 export const threadOpeningHoldAtom = createThreadOpeningHoldAtom({
   stateAtom: environmentThreadDetails.stateAtom,
   threadShellAtom: environmentThreadShells.threadShellAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
 });
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,

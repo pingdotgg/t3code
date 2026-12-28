@@ -4,11 +4,12 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import type { EnvironmentThreadState } from "./threadState.ts";
 
-/** Only for a host that never says the thread is current. A cold open waits for it without a limit. */
+/** How long the hold waits for a connected host to start the catch-up; one under way has no limit. */
 export const OPENING_HOLD_LIMIT_MS = 3_000;
 
 /** Whether the thread went on since `projection` was kept. A rename or a settle adds no messages. */
@@ -29,6 +30,9 @@ function hasGainedMessages(
 export function createThreadOpeningHoldAtom(input: {
   readonly stateAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadState>;
   readonly threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadShell | null>;
+  readonly connectionPhaseAtom: (
+    environmentId: ScopedThreadRef["environmentId"],
+  ) => Atom.Atom<EnvironmentConnectionPhase | undefined>;
 }) {
   const family = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
@@ -60,7 +64,13 @@ export function createThreadOpeningHoldAtom(input: {
       const hold = (state: EnvironmentThreadState) => {
         heldSequence = state.sequence;
         // oxlint-disable-next-line effecttsgo/global-timers -- An atom's finalizer clears it.
-        timer = setTimeout(release, OPENING_HOLD_LIMIT_MS);
+        timer = setTimeout(() => {
+          // Connecting reads as synchronizing too, and can go on without a catch-up.
+          const catchingUp =
+            synchronizing &&
+            registry.get(input.connectionPhaseAtom(ref.environmentId)) === "connected";
+          if (!catchingUp) release();
+        }, OPENING_HOLD_LIMIT_MS);
       };
       const unsubscribe = registry.subscribe(stateAtom, (state) => {
         if (heldSequence !== null) {

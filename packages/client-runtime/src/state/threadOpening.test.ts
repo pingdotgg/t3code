@@ -5,6 +5,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { presentThreadShell } from "./models.ts";
 import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { createThreadOpeningHoldAtom, OPENING_HOLD_LIMIT_MS } from "./threadOpening.ts";
@@ -30,12 +31,17 @@ const KEPT: EnvironmentThreadState = {
   sequence: 1,
 };
 
-function reopen(shell: Partial<typeof v2ThreadShell>, kept = KEPT) {
+function reopen(
+  shell: Partial<typeof v2ThreadShell>,
+  kept = KEPT,
+  phase: EnvironmentConnectionPhase = "connected",
+) {
   const state = Atom.make(kept).pipe(Atom.keepAlive);
   const row = presentThreadShell(ref.environmentId, { ...v2ThreadShell, ...shell });
   const holdAtom = createThreadOpeningHoldAtom({
     stateAtom: () => state,
     threadShellAtom: () => Atom.make(row),
+    connectionPhaseAtom: () => Atom.make(phase),
   })(ref);
   const registry = AtomRegistry.make();
   registry.mount(holdAtom);
@@ -54,6 +60,7 @@ it("holds a reopened thread's old end until its catch-up lands, however slow", (
   thread.publish({});
   vi.advanceTimersByTime(OPENING_HOLD_LIMIT_MS - 1);
   thread.publish({ status: "synchronizing" });
+  vi.advanceTimersByTime(OPENING_HOLD_LIMIT_MS);
   expect(thread.held()).toBe(true);
   thread.publish({ sequence: 2 });
   expect(thread.held()).toBe(false);
@@ -78,6 +85,18 @@ it("never keeps a thread hidden without messages on their way", () => {
   using disconnected = reopen(GAINED_RUN);
   disconnected.publish({ status: "cached" });
   expect(disconnected.held()).toBe(false);
+
+  using failedLate = reopen(GAINED_RUN);
+  failedLate.publish({ status: "synchronizing" });
+  vi.advanceTimersByTime(OPENING_HOLD_LIMIT_MS);
+  failedLate.publish({ status: "cached" });
+  expect(failedLate.held()).toBe(false);
+
+  // Connecting reads as synchronizing too, before any catch-up has started.
+  using connecting = reopen(GAINED_RUN, KEPT, "connecting");
+  connecting.publish({ status: "synchronizing" });
+  vi.advanceTimersByTime(OPENING_HOLD_LIMIT_MS);
+  expect(connecting.held()).toBe(false);
 
   using silent = reopen(GAINED_RUN);
   vi.advanceTimersByTime(OPENING_HOLD_LIMIT_MS);

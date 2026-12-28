@@ -151,6 +151,7 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
 export const threadOpeningHoldAtom = createThreadOpeningHoldAtom({
   stateAtom: environmentThreadDetails.stateAtom,
   threadShellAtom: environmentThreadShells.threadShellAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
 });
 
 // Kept outside the atom, so a rebuild of it does not look like a return to the steady rows.

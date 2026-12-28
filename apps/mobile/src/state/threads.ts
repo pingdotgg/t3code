@@ -72,6 +72,7 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
 export const threadOpeningHoldAtom = createThreadOpeningHoldAtom({
   stateAtom: environmentThreadDetails.stateAtom,
   threadShellAtom: environmentThreadShells.threadShellAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
 });
 /** Counts the app's returns from the background; `App.tsx` adds them. */
 export const foregroundReturnsAtom = Atom.make(0).pipe(
