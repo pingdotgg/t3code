@@ -120,11 +120,6 @@ export function FontFamilyPicker({
   const scrollRef = useLegendListRef(listRef, handleMetricsChange);
   const enumeration = useFontEnumeration();
 
-  const handleOpenChange = (nextOpen: boolean) => {
-    setOpen(nextOpen);
-    if (nextOpen) setQuery("");
-  };
-
   const families = enumeration.status === "granted" ? enumeration.families : [];
 
   const defaultLabel = gt({ context: "marks the default font" })`default`;
@@ -188,7 +183,12 @@ export function FontFamilyPicker({
       autoHighlight
       virtualized
       open={open}
-      onOpenChange={handleOpenChange}
+      onOpenChange={setOpen}
+      // Clearing on open would leave the selection highlight matched against the stale filtered list;
+      // clearing on close-start would show the full list for a frame before the popup is gone.
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen) setQuery("");
+      }}
       value={selectedValue}
       onValueChange={(next) => {
         if (typeof next === "string") handlePick(next);
