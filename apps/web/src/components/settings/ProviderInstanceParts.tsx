@@ -227,12 +227,15 @@ export function ProviderEnableControl({
   instance,
   projectOverride,
   readOnly,
+  managedReason,
   onUpdate,
 }: {
   readonly environmentId: EnvironmentId;
   readonly instance: ProviderInstanceConfig;
   readonly projectOverride: ProjectOverrideControl | undefined;
   readonly readOnly: boolean;
+  /** Set when the policy pins this instance. A project's stored choice can still be cleared. */
+  readonly managedReason: string | undefined;
   readonly onUpdate: (next: ProviderInstanceConfig) => Promise<boolean>;
 }) {
   const gt = useGT();
@@ -259,7 +262,9 @@ export function ProviderEnableControl({
       ) : null}
       {/* The policy refuses switching it on; switching it off stays the user's call. */}
       <ManagedControl
-        reason={projectOverride?.denial ?? (switchedOn || mixed ? undefined : denial)}
+        reason={
+          managedReason ?? projectOverride?.denial ?? (switchedOn || mixed ? undefined : denial)
+        }
       >
         <Switch
           checked={switchedOn}

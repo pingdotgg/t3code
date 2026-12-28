@@ -12,6 +12,7 @@ import {
 import {
   canManageProviderAccount,
   managedInstanceLocks,
+  managedInstanceReason,
   managedProviderEnableDenial,
   withGenericProviderEnvironment,
   withProviderAccentColor,
@@ -25,7 +26,6 @@ import {
 import { providerModelsForDisplay } from "@t3tools/client-runtime/provider-models";
 import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
   isProviderDriverKind,
   type ProviderInstanceConfig,
@@ -228,6 +228,8 @@ export function ProviderInstanceDetail({
     readonly signInKey: SignInKeyChoice | undefined;
     /** Shown in place of the account while a key is used instead. */
     readonly keyRow: ReactNode;
+    /** View only, or pinned by the policy, which still allows signing in. */
+    readonly settingsLocked: boolean;
   }) => ReactNode;
   /** Replaces the launch fields where T3 Code manages the runtime itself. */
   readonly managedRuntime: ReactNode;
@@ -279,11 +281,8 @@ export function ProviderInstanceDetail({
   const managedPolicy = useManagedPolicy(environmentId);
   const instanceLocks = managedInstanceLocks(managedPolicy, instance.driver, m);
   const enableDenial = managedProviderEnableDenial(managedPolicy, instance.driver);
-  const removalDenial =
-    managedPolicy !== undefined &&
-    isManagedSettingPath(managedPolicy, `providerInstances.${instanceId}`)
-      ? gt`Managed by ${{ organization: managedPolicy.organization }}.`
-      : undefined;
+  const managedReason = managedInstanceReason(managedPolicy, instanceId, m);
+  const settingsLocked = readOnly || managedReason !== undefined;
 
   const [customModels, updateCustomModels] = useCustomModelSaves(
     readInstanceCustomModels(instance),
@@ -302,16 +301,22 @@ export function ProviderInstanceDetail({
   const nameSave = useSaveFeedback();
   const usageSave = useSaveFeedback();
   const accountRows = account({
-    signInKey: signInKey && { ...signInKey, onUse: () => setEnteringKey(true) },
+    settingsLocked,
+    signInKey: signInKey && {
+      ...signInKey,
+      disabled: settingsLocked,
+      onUse: () => setEnteringKey(true),
+    },
     keyRow:
       signInKey && (enteringKey || keyVariable) ? (
         <ProviderSignInKeyRow
           signInKey={signInKey}
           variable={keyVariable}
           managedReason={
-            instanceLocks?.wholeEnvironment || instanceLocks?.environmentNames.has(signInKey.name)
+            managedReason ??
+            (instanceLocks?.wholeEnvironment || instanceLocks?.environmentNames.has(signInKey.name)
               ? instanceLocks.reason
-              : undefined
+              : undefined)
           }
           readOnly={readOnly}
           secretSources={secretSources}
@@ -336,11 +341,17 @@ export function ProviderInstanceDetail({
         />
       ) : undefined,
   });
-  const inertWhenReadOnly = {
-    inert: readOnly,
-    "aria-disabled": readOnly || undefined,
-    className: readOnly ? "opacity-50 select-none" : undefined,
-  };
+  const inertWhen = (locked: boolean) => ({
+    inert: locked,
+    "aria-disabled": locked || undefined,
+    className: locked ? "opacity-50 select-none" : undefined,
+  });
+  const inertWhenLocked = inertWhen(settingsLocked);
+  // Without a form, the section holds text such as the managed runtime's paths, which stay copyable.
+  const hasLaunchForm = !managedRuntime && driverOption !== undefined;
+  const launchLocked = hasLaunchForm ? settingsLocked : readOnly;
+  const environmentLocked =
+    instanceLocks?.wholeEnvironment === true || (settingsLocked && !launchLocked);
 
   return (
     <>
@@ -381,7 +392,7 @@ export function ProviderInstanceDetail({
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {!readOnly && (onRemove || programActions.length > 0) ? (
-            <ManagedControl reason={programActions.length > 0 ? undefined : removalDenial}>
+            <ManagedControl reason={programActions.length > 0 ? undefined : managedReason}>
               <Menu>
                 <SharedTooltipTrigger
                   render={
@@ -414,7 +425,7 @@ export function ProviderInstanceDetail({
                   {onRemove ? (
                     <MenuItem
                       variant="destructive"
-                      disabled={removalDenial !== undefined}
+                      disabled={managedReason !== undefined}
                       onClick={onRemove.run}
                     >
                       {onRemove.kind === "remove" ? (
@@ -433,12 +444,14 @@ export function ProviderInstanceDetail({
             instance={instance}
             projectOverride={projectOverride}
             readOnly={readOnly}
+            managedReason={managedReason}
             onUpdate={onUpdate}
           />
         </div>
       </header>
 
       <div className="space-y-3 px-3 empty:hidden sm:px-4">
+        {managedReason ? <ManagedNotice>{managedReason}</ManagedNotice> : null}
         {projectOverride ? (
           <p className="text-xs text-muted-foreground">
             <T>
@@ -454,7 +467,7 @@ export function ProviderInstanceDetail({
               {gt`${{ provider: name }} is off for this environment. Turn it on there to install it or sign in.`}
             </AlertDescription>
             <AlertAction>
-              <ManagedControl reason={enableDenial}>
+              <ManagedControl reason={managedReason ?? enableDenial}>
                 <Button
                   size="xs"
                   variant="outline"
@@ -518,7 +531,7 @@ export function ProviderInstanceDetail({
                 ) : null}
               </AlertDescription>
             ) : null}
-            {missing && !readOnly ? (
+            {missing && !settingsLocked ? (
               <AlertAction>
                 <Button
                   size="xs"
@@ -596,7 +609,7 @@ export function ProviderInstanceDetail({
       >
         {accountRows}
         {driverOption ? (
-          <div {...inertWhenReadOnly} className={cn("empty:hidden", inertWhenReadOnly.className)}>
+          <div {...inertWhenLocked} className={cn("empty:hidden", inertWhenLocked.className)}>
             <ProviderSettingsForm
               definition={driverOption}
               part="signIn"
@@ -622,7 +635,7 @@ export function ProviderInstanceDetail({
             control={
               <Switch
                 checked={instance.usageAccess === "allowed"}
-                disabled={readOnly}
+                disabled={settingsLocked}
                 onCheckedChange={(checked) =>
                   usageSave.track(
                     onUpdate({ ...instance, usageAccess: checked ? "allowed" : "denied" }),
@@ -635,7 +648,7 @@ export function ProviderInstanceDetail({
         ) : null}
       </SettingsSection>
 
-      <SettingsSection title={gt`Launch settings`} {...inertWhenReadOnly}>
+      <SettingsSection title={gt`Launch settings`} {...inertWhen(launchLocked)}>
         {managedRuntime ??
           (driverOption ? (
             <ProviderSettingsForm
@@ -665,13 +678,13 @@ export function ProviderInstanceDetail({
               }
             />
           ))}
-        <div inert={instanceLocks?.wholeEnvironment}>
+        <div inert={environmentLocked}>
           {instanceLocks?.wholeEnvironment ? (
             <div className="px-3 pt-3 sm:px-4">
               <ManagedNotice>{instanceLocks.reason}</ManagedNotice>
             </div>
           ) : null}
-          <div className={instanceLocks?.wholeEnvironment ? "opacity-50" : undefined}>
+          <div className={environmentLocked ? "opacity-50" : undefined}>
             <ProviderEnvironmentSection
               environment={providerEnvironmentWithoutNames(
                 instance.environment,
@@ -706,10 +719,10 @@ export function ProviderInstanceDetail({
           description={gt`Shown in the model picker and in threads.`}
           control={
             <div
-              {...inertWhenReadOnly}
+              {...inertWhenLocked}
               className={cn(
                 "flex w-full min-w-0 items-center justify-end gap-2 @min-[32rem]/settings-row:w-auto",
-                inertWhenReadOnly.className,
+                inertWhenLocked.className,
               )}
             >
               <ProviderAccentColorPicker
@@ -749,7 +762,7 @@ export function ProviderInstanceDetail({
 
       {driverOption !== undefined ? (
         <ProviderModelsSection
-          canManageCustomModels={!readOnly}
+          canManageCustomModels={!settingsLocked}
           canWritePreferences={canWriteSettings}
           instanceId={instanceId}
           driverKind={isProviderDriverKind(instance.driver) ? instance.driver : null}

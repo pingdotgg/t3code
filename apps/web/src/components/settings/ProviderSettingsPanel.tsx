@@ -1084,6 +1084,7 @@ function ProviderInstanceEntry({
   const account: ComponentProps<typeof ProviderInstanceDetail>["account"] = ({
     signInKey,
     keyRow,
+    settingsLocked,
   }) =>
     driver === "antigravity" ? (
       <ProviderSetupSection {...setupProps} />
@@ -1095,7 +1096,11 @@ function ProviderInstanceEntry({
         mode={codexSetupMode}
         enabled={enabled}
         readOnly={readOnly}
-        onModeChange={(setupMode) => onUpdate(withCodexSetupMode(instance, setupMode))}
+        onModeChange={
+          settingsLocked
+            ? undefined
+            : (setupMode) => onUpdate(withCodexSetupMode(instance, setupMode))
+        }
       />
     ) : readOnly ? (
       keyRow
@@ -1125,7 +1130,12 @@ function ProviderInstanceEntry({
               : undefined
         }
         control={
-          <Button size="sm" variant="outline" onClick={signInKey.onUse}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={signInKey.disabled}
+            onClick={signInKey.onUse}
+          >
             {signInKey.action}
           </Button>
         }

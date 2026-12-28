@@ -1,5 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -18,6 +19,7 @@ const state = vi.hoisted(() => ({
   providerAuthQuery: null as unknown,
   providerAuth: null as ProviderAuthState | null,
   settings: null as unknown as UnifiedSettings,
+  managedPolicy: undefined as ManagedPolicySummary | undefined,
   canManageProviders: true,
   canWriteSettings: true,
   searchTargetId: null as string | null,
@@ -124,6 +126,10 @@ vi.mock(import("../../state/session"), async (original) => {
     readEnvironmentScope: scope as never,
   };
 });
+vi.mock(import("../../state/managedPolicy"), async (original) => ({
+  ...(await original()),
+  useManagedPolicy: () => state.managedPolicy,
+}));
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useProjects: (() => []) as never,
@@ -167,6 +173,7 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { providerManualRefreshStampAtom } from "../../state/server";
+import { ProviderEnableControl } from "./ProviderInstanceParts";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
 
 const environmentId = EnvironmentId.make("remote-device");
@@ -223,6 +230,7 @@ function panel(options?: {
 async function setup() {
   await page.viewport(1280, 900);
   state.settings = DEFAULT_UNIFIED_SETTINGS;
+  state.managedPolicy = undefined;
   state.canManageProviders = true;
   state.canWriteSettings = true;
   state.searchTargetId = null;
@@ -389,6 +397,97 @@ describe("EnvironmentProviderSettings routing", () => {
       },
       {},
     );
+  });
+});
+
+describe("EnvironmentProviderSettings managed policy", () => {
+  it("locks every control of a provider the policy locks as a whole", async () => {
+    await setup();
+    state.managedPolicy = {
+      organization: "Example Corp",
+      lockedSettings: ["providerInstances.codex"],
+    };
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+    };
+    await setProviders([provider()]);
+    await using _screen = await render(panel({ openInstanceId: codexId }));
+
+    await expect.element(page.getByRole("heading", { name: "Codex", exact: true })).toBeVisible();
+    const usable = [
+      page.getByRole("textbox", { name: "Display name" }),
+      page.getByRole("switch", { name: "Show Codex in Usage" }),
+      page.getByRole("button", { name: "Add variable" }),
+      page.getByRole("button", { name: "Add custom model" }),
+    ].flatMap((control) =>
+      control
+        .elements()
+        .filter(
+          (element) =>
+            element.closest("[inert]") === null &&
+            !element.matches(":disabled, [aria-disabled=true], [data-disabled]"),
+        )
+        .map((element) => element.getAttribute("aria-label") ?? element.textContent),
+    );
+    expect(usable).toEqual([]);
+    await expect.element(page.getByText("Managed by Example Corp.").first()).toBeVisible();
+  });
+
+  it("still clears a project's stored choice for a locked provider", async () => {
+    await setup();
+    const onReset = vi.fn();
+    await using _screen = await render(
+      <ProviderEnableControl
+        environmentId={environmentId}
+        instance={{ driver: ProviderDriverKind.make("codex"), enabled: true }}
+        projectOverride={{
+          overridden: true,
+          mixed: false,
+          effectiveEnabled: true,
+          disabled: false,
+          denial: undefined,
+          onChange: vi.fn(),
+          onReset,
+        }}
+        readOnly={false}
+        managedReason="Managed by Example Corp."
+        onUpdate={async () => true}
+      />,
+    );
+
+    await userEvent.click(page.getByRole("button", { name: "Reset Codex enablement to default" }));
+    expect(onReset).toHaveBeenCalledOnce();
+    expect(document.querySelector("[inert] [role=switch]")).not.toBeNull();
+  });
+
+  it("keeps the paths of a locked managed Codex selectable", async () => {
+    await setup();
+    state.managedPolicy = {
+      organization: "Example Corp",
+      lockedSettings: ["providerInstances.codex"],
+    };
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          config: { setupMode: "managed" },
+        },
+      },
+    };
+    await setProviders([
+      { ...provider(), runtimePaths: { homePath: "/home/me/.codex", shadowHomePath: null } },
+    ]);
+    await using _screen = await render(panel({ openInstanceId: codexId }));
+
+    const path = page.getByText("/home/me/.codex");
+    await expect.element(path).toBeVisible();
+    expect(path.element().closest("[inert]")).toBeNull();
+    expect(page.getByText("Add variable").element().closest("[inert]")).not.toBeNull();
   });
 });
 

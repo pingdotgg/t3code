@@ -191,6 +191,17 @@ export function managedInstanceLocks(
   };
 }
 
+/** Set when the policy pins this very instance, so nothing saved for it can change. */
+export function managedInstanceReason(
+  policy: ManagedPolicySummary | undefined,
+  instanceId: ProviderInstanceId,
+  resolve: M = mSource,
+): string | undefined {
+  return policy !== undefined && isManagedSettingPath(policy, `providerInstances.${instanceId}`)
+    ? resolve(msg`Managed by ${{ organization: policy.organization }}.`)
+    : undefined;
+}
+
 /** Why the policy refuses turning `driver` on; turning it off stays the user's call. */
 export function managedProviderEnableDenial(
   policy: ManagedPolicySummary | undefined,
@@ -703,12 +714,7 @@ export function describeProviderInstance(
     versionLabel: installedProviderVersion(provider),
     enableDenial: managedProviderEnableDenial(managedPolicy, driver),
     locks: managedInstanceLocks(managedPolicy, driver, resolve),
-    /** Set when the policy pins this very instance, so it can be neither deleted nor reset. */
-    removalDenial:
-      managedPolicy !== undefined &&
-      isManagedSettingPath(managedPolicy, `providerInstances.${instanceId}`)
-        ? resolve(msg`Managed by ${{ organization: managedPolicy.organization }}.`)
-        : undefined,
+    managedReason: managedInstanceReason(managedPolicy, instanceId, resolve),
     /** A managed Codex runtime takes its path and home from T3 Code, so it has no fields. */
     configFields:
       definition === undefined ||

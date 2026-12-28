@@ -262,12 +262,14 @@ function ProviderDetail(props: {
     { config: environment.serverConfig, providers, row, projectIds },
     m,
   );
-  const { instance, name, provider } = description;
+  const { instance, managedReason, name, provider } = description;
   const { projectScoped, projectDenial } = description.enablement;
   // Everything but the switch belongs to the environment, so a selected project locks it.
   const locked = readOnly || projectScoped;
-  const disabled = locked || pending;
-  const textLocked = locked || saving;
+  // A pinned instance can still sign in, install and update; only its settings are locked.
+  const settingsLocked = locked || managedReason !== undefined;
+  const disabled = settingsLocked || pending;
+  const textLocked = settingsLocked || saving;
   const problems = attempted
     ? providerDraftProblems(draft, description)
     : new Set<ProviderTextId>();
@@ -343,13 +345,14 @@ function ProviderDetail(props: {
     readOnly
       ? gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`
       : undefined,
-    denied
-      ? enableDenial
-      : (enablementNote ??
-        (projectScoped && project !== undefined
-          ? gt`Changes apply only to ${{ project: project.label }}.`
-          : undefined)),
-    projectScoped
+    managedReason ??
+      (denied
+        ? enableDenial
+        : (enablementNote ??
+          (projectScoped && project !== undefined
+            ? gt`Changes apply only to ${{ project: project.label }}.`
+            : undefined))),
+    projectScoped && managedReason === undefined
       ? gt`The settings below apply to the whole environment. Select All projects to change them.`
       : undefined,
   ]
@@ -364,7 +367,7 @@ function ProviderDetail(props: {
         guarded={changed}
         scroll={scroll}
         confirm={
-          changed && !locked
+          changed && !settingsLocked
             ? { label: gt`Save`, loading: pending, onPress: () => void saveDraft() }
             : undefined
         }
@@ -389,7 +392,12 @@ function ProviderDetail(props: {
           <SettingsSwitchRow
             label={gt({ context: "setting state" })`Enabled`}
             value={enablement.enabled}
-            disabled={enableLocked || denied || isProviderSwitchFixed(row.driver)}
+            disabled={
+              enableLocked ||
+              managedReason !== undefined ||
+              denied ||
+              isProviderSwitchFixed(row.driver)
+            }
             onValueChange={(enabled) =>
               projectScoped
                 ? setProjectEnabled(enabled && enableDenial === undefined)
@@ -525,12 +533,12 @@ function ProviderDetail(props: {
           />
         </SettingsSection>
         {row.isDefault && row.explicitInstance === undefined ? null : (
-          <SettingsSection footer={description.removalDenial}>
+          <SettingsSection footer={managedReason}>
             <ListActionRow
               icon={row.isDefault ? "arrow.uturn.backward" : "trash"}
               tone="danger"
               label={row.isDefault ? gt`Reset to defaults` : gt`Remove provider`}
-              disabled={disabled || description.removalDenial !== undefined}
+              disabled={disabled}
               onPress={confirmRemoval}
             />
           </SettingsSection>

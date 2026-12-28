@@ -90,7 +90,8 @@ interface CodexSetupSectionProps {
   readonly mode: "managed" | "existing";
   readonly enabled: boolean;
   readonly readOnly?: boolean;
-  readonly onModeChange: (mode: "managed" | "existing") => void;
+  /** Undefined where a policy holds the mode. */
+  readonly onModeChange: ((mode: "managed" | "existing") => void) | undefined;
   readonly autoStart?: boolean;
   readonly onAutoStartConsumed?: () => void;
   readonly onSignInCancelled?: (() => void) | undefined;
@@ -893,8 +894,8 @@ function ManagedCodexSetup({
                   <Button
                     size="sm"
                     variant="ghost"
-                    disabled={readOnly || busy}
-                    onClick={() => onModeChange("existing")}
+                    disabled={readOnly || busy || onModeChange === undefined}
+                    onClick={() => onModeChange?.("existing")}
                   >
                     <T>Use existing CLI</T>
                   </Button>
