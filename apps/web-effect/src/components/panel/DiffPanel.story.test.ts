@@ -70,6 +70,14 @@ it("the commit list and base refs load for the panel's environment while their m
   s.send(DiffPanelMessage.UpdatedRefQuery({ value: " rel " }));
   assert.deepStrictEqual(argsOf(s, "localRefs"), { ...refs, refKind: "local", query: "rel" });
   s.loaded("localRefs", []).loaded("remoteRefs", []);
+  // As the branch picker reads a search, "fix login" finds fix-login.
+  s.send(DiffPanelMessage.UpdatedRefQuery({ value: "fix login" }));
+  assert.deepStrictEqual(argsOf(s, "remoteRefs"), {
+    ...refs,
+    refKind: "remote",
+    query: "fix-login",
+  });
+  s.loaded("localRefs", []).loaded("remoteRefs", []);
 });
 
 const file = (path: string, diffStr = `@@ ${path}`): PatchFile => ({

@@ -1,5 +1,5 @@
 import { summarizeChangedFiles } from "@t3tools/shared/changedFileKind";
-import { refSearchMatches } from "@t3tools/shared/git";
+import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -520,7 +520,8 @@ export function filterBaseRefChoices(
   choices: ReadonlyArray<BaseRefChoice>,
   query: string,
 ): ReadonlyArray<BaseRefChoice> {
-  const trimmed = query.trim();
+  // As the branch picker reads it: "fix login" finds fix-login.
+  const trimmed = sanitizeNewRefName(query);
   if (trimmed.length === 0) return choices;
   return choices.filter((choice) =>
     [choice.label, choice.local ?? "", choice.remote ?? ""].some((name) =>

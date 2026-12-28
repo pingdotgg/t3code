@@ -12,6 +12,7 @@ import * as UiSchema from "effect/ui/UiSchema";
 import { FORCED_COLORS_SELECTED } from "../../ui/internal.ts";
 import * as Html from "effect/ui/html/Html";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
@@ -1110,7 +1111,12 @@ const refsArgs = (
   refKind: "local" | "remote",
 ) =>
   gitCwd !== null && gitCwd.length > 0 && model.basePickerOpen
-    ? { environmentId: props.environmentId, cwd: gitCwd, refKind, query: model.refQuery.trim() }
+    ? {
+        environmentId: props.environmentId,
+        cwd: gitCwd,
+        refKind,
+        query: sanitizeNewRefName(model.refQuery),
+      }
     : undefined;
 
 const commitsArgs = (
@@ -2441,7 +2447,19 @@ export const DiffPanelNoDeps = Html.component({
     const refRows = (result: typeof h.queries.localRefs) =>
       Option.getOrElse(AsyncResult.value(result), () => []);
     // apps/web leaves the compared head out of its own targets.
-    const refQuery = model.refQuery.trim();
+    const refQuery = sanitizeNewRefName(model.refQuery);
+    const refsLoading = [h.queries.localRefs, h.queries.remoteRefs].some(
+      (result) => !AsyncResult.isFailure(result) && Option.isNone(AsyncResult.value(result)),
+    );
+    const refsFailure = [h.queries.localRefs, h.queries.remoteRefs].find(
+      (result) => AsyncResult.isFailure(result) && !result.waiting,
+    );
+    const refsError =
+      refsFailure === undefined || !AsyncResult.isFailure(refsFailure)
+        ? null
+        : Option.getOrElse(AsyncResult.error(refsFailure), () =>
+            failureReason(Cause.squash(refsFailure.cause)),
+          );
     const refs = DiffQueries.filterBaseRefChoices(
       DiffQueries.buildBaseRefChoices(
         refRows(h.queries.localRefs).filter((ref) => ref.name !== headRef),
@@ -2599,13 +2617,27 @@ export const DiffPanelNoDeps = Html.component({
                           // apps/web hides Automatic while a search is typed.
                           refQuery.length === 0 ? refItem("", automatic) : null,
                           refQuery.length > 0 && refs.length === 0
-                            ? h.div
-                                .class("px-2 py-1.5 text-xs text-muted-foreground")
-                                .children(m(msg("No matching refs.")))
+                            ? refsLoading || refsError === null
+                              ? h.div
+                                  .class("px-2 py-1.5 text-xs text-muted-foreground")
+                                  .children(
+                                    refsLoading
+                                      ? m(msg("Loading refs..."))
+                                      : m(msg("No matching refs.")),
+                                  )
+                              : null
                             : refs.map((choice) =>
                                 refItem(choiceRef(choice), choice.label, choice),
                               ),
                         ),
+                        refsError === null
+                          ? null
+                          : h.div
+                              .attr("role", "status")
+                              .class(
+                                "border-t border-border/70 px-3 py-2 text-xs text-muted-foreground",
+                              )
+                              .children(refsError),
                       ],
                     }),
                   ),
