@@ -76,6 +76,9 @@ const HEADING_PROJECT_SLOT = "\uE000";
 // The hero sits a third of the way down the space above the composer, like apps/mobile; measured
 // against it, the composer's own top margin adds a little to the third.
 const HERO_RISE = 0.37;
+// What the hero needs below the top inset to stay clear of the bar: its padding, a project heading
+// with its environment row, and the slack HERO_RISE takes on a tall keyboard.
+const HERO_ROOM = 200;
 
 /** apps/mobile's ComposerInlineControl: a quiet icon-and-label control above the draft. */
 function InlineControl(props: {
@@ -148,12 +151,15 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const [submitting, setSubmitting] = useState(false);
   const [openingScratch, setOpeningScratch] = useState(false);
   // The Duo's keyboard (folded, or unfolded in landscape) leaves no room for the hero, so its pickers move above the draft
-  // like apps/mobile. Taller screens keep the hero; the keyboard's height is not known here.
+  // like apps/mobile. Anywhere else the native inset says when the keyboard and a growing draft
+  // leave too little room.
   const [focused, setFocused] = useState(false);
+  const [roomShort, setRoomShort] = useState(false);
   const posture = useIOSChromePosture();
   // A sent draft keeps this layout until the thread replaces it, so the hero never returns.
   const editing =
-    (focused || submitting) && (posture === "duo-folded" || posture === "duo-unfolded-landscape");
+    roomShort ||
+    ((focused || submitting) && (posture === "duo-folded" || posture === "duo-unfolded-landscape"));
   const pendingScratchRef = useRef<AbortController | null>(null);
   useEffect(() => {
     const cancel = () => {
@@ -540,6 +546,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   return (
     <KeyboardInset
       contentRise={HERO_RISE}
+      contentRoomNeeded={insets.top + HERO_ROOM}
+      onContentRoomShort={setRoomShort}
       layout={{ flex: 1 }}
       style={{ background: theme.screen }}
     >

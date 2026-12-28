@@ -17,6 +17,14 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
   var contentRise: Double = 0 {
     didSet { view.contentRise = CGFloat(contentRise) }
   }
+
+  var contentRoomNeeded: Double = 0 {
+    didSet { view.contentRoomNeeded = CGFloat(contentRoomNeeded) }
+  }
+
+  func setOnContentRoomShort(listener: (any Callback<(Bool), Void>)?) throws {
+    view.onContentRoomShort = listener
+  }
 }
 
 /// Follows `keyboardLayoutGuide` through a hidden tracker view. UIKit lays the tracker out inside the
@@ -53,6 +61,20 @@ final class KeyboardInsetHostView: UIView {
   var contentRise: CGFloat = 0 {
     didSet { if contentRise != oldValue { setNeedsLayout() } }
   }
+
+  var contentRoomNeeded: CGFloat = 0 {
+    didSet { if contentRoomNeeded != oldValue { setNeedsLayout() } }
+  }
+
+  var onContentRoomShort: (any Callback<(Bool), Void>)? {
+    didSet {
+      // A new listener has heard nothing yet.
+      contentRoomShort = false
+      setNeedsLayout()
+    }
+  }
+
+  private var contentRoomShort = false
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -153,6 +175,14 @@ final class KeyboardInsetHostView: UIView {
       totalInset = max(overlap, bounds.height - composer.frame.minY - safeAreaInsets.bottom)
     } else {
       totalInset = overlap
+    }
+    // Told to the listener only when the answer changes, so a moving keyboard says it once.
+    let short =
+      contentRoomNeeded > 0 && bounds.height > 0
+      && bounds.height - totalInset - safeAreaInsets.bottom < contentRoomNeeded
+    if short != contentRoomShort {
+      contentRoomShort = short
+      onContentRoomShort?.callAndForget(short)
     }
     // The list keeps its newest row above the composer, however tall the draft grows, while its
     // scroll indicator runs down behind the floating composer and only clears the keyboard. The

@@ -624,6 +624,9 @@ function createPromptHistoryReader(input: {
 const selectShellWorktreePath = (shell: EnvironmentThreadShell | null) =>
   shell?.worktreePath ?? null;
 
+// Above this much room the new-thread headline cannot reach the top bar, whatever its height.
+const DRAFT_HERO_TIGHT_ROOM_PX = 200;
+
 export default function ChatView(props: ChatViewProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -2806,10 +2809,15 @@ export default function ChatView(props: ChatViewProps) {
       '[data-chat-composer-stack="true"]',
     );
     const heroStackHeight = isDraftHeroState ? stack?.getBoundingClientRect().height : undefined;
-    const heroHeadlineHeight = isDraftHeroState
+    // Only a pane with little room around the composer can push the headline out, so only that
+    // one is measured. The second term is the spacer above the stack (50% - 5rem).
+    const heroTight =
+      heroStackHeight !== undefined &&
+      Math.min(nextHeight - heroStackHeight, nextHeight / 2 - 80) < DRAFT_HERO_TIGHT_ROOM_PX;
+    const heroHeadlineHeight = heroTight
       ? (stack?.querySelector("[data-draft-hero-headline]")?.getBoundingClientRect().height ?? 0)
       : 0;
-    const heroEditor = isDraftHeroState
+    const heroEditor = heroTight
       ? stack?.querySelector<HTMLElement>("[data-composer-rich-text]")
       : null;
     // The terminal drawer gives way to the composer, so the editor is held to the pane without it.

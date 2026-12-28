@@ -5,7 +5,12 @@ declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
     KeyboardInsetView: {
       view: KeyboardInsetView;
-      props: SharedViewProps & { anchorsToEnd?: boolean; contentRise?: number };
+      props: SharedViewProps & {
+        anchorsToEnd?: boolean;
+        contentRise?: number;
+        contentRoomNeeded?: number;
+        onContentRoomShort?: (short: boolean) => void;
+      };
     };
   }
 }
@@ -21,5 +26,11 @@ export const KeyboardInset = registerView("KeyboardInsetView", () => new Keyboar
   },
   contentRise: (view, value) => {
     view.contentRise = value ?? 0;
+  },
+  contentRoomNeeded: (view, value) => {
+    view.contentRoomNeeded = value ?? 0;
+  },
+  onContentRoomShort: (view, value) => {
+    view.setOnContentRoomShort(value);
   },
 });

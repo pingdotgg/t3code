@@ -22,4 +22,11 @@ export declare class KeyboardInsetView extends View {
    * content placed part-way down the full height keeps that place in the space left. 0 leaves them.
    */
   contentRise: number;
+  /**
+   * The height in points the other children need above the last child and the keyboard. 0 asks
+   * for nothing.
+   */
+  contentRoomNeeded: number;
+  /** Called when that room falls short of `contentRoomNeeded`, and again when it is back. */
+  setOnContentRoomShort(listener: ((short: boolean) => void) | undefined): void;
 }

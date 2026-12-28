@@ -12,6 +12,8 @@ import android.widget.ImageView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
+import com.margelo.nitro.core.Callback
+import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.EndAnchoredList
 import com.margelo.nitro.renderer.HybridListView
@@ -38,6 +40,16 @@ private constructor(
     set(value) {
       host.contentRise = value.toFloat()
     }
+
+  override var contentRoomNeeded: Double
+    get() = host.contentRoomNeeded.toDouble()
+    set(value) {
+      host.contentRoomNeeded = value.toFloat()
+    }
+
+  override fun setOnContentRoomShort(listener: Callback<(short: Boolean) -> Unit>?) {
+    host.onContentRoomShort = listener
+  }
 
   init {
     nativeState.bind(this)
@@ -80,6 +92,33 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       field = value
       applyInsetsToChildren()
     }
+
+  var contentRoomNeeded: Float = 0f
+    set(value) {
+      if (field == value) return
+      field = value
+      reportContentRoom()
+    }
+
+  var onContentRoomShort: Callback<(short: Boolean) -> Unit>? = null
+    set(value) {
+      field = value
+      // A new listener has heard nothing yet.
+      contentRoomShort = false
+      reportContentRoom()
+    }
+
+  private var contentRoomShort = false
+  private var lastCoveredPx = 0
+
+  // Compares what the last layout left; tells the listener only when the answer changes.
+  private fun reportContentRoom() {
+    val short =
+      contentRoomNeeded > 0f && height > 0 && height - lastCoveredPx < contentRoomNeeded * density
+    if (short == contentRoomShort) return
+    contentRoomShort = short
+    onContentRoomShort?.callAndForget(short)
+  }
 
   init {
     addView(scrollToEndButton)
@@ -238,6 +277,9 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     boundList?.setExtraBottomPaddingPx(listBottom)
 
     positionScrollToEndButton(listBottom)
+
+    lastCoveredPx = coveredPx
+    reportContentRoom()
   }
 
   private fun positionScrollToEndButton(listBottom: Int) {
