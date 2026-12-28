@@ -9,10 +9,10 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist } from "zustand/middleware";
 
 import { withNewFilesFolded } from "./lib/diffCollapse";
-import { resolveStorage } from "./lib/storage";
+import { createTabMergedStorage } from "./lib/storage";
 
 export interface ToolCallDiffTarget {
   readonly threadId: ThreadId;
@@ -111,6 +111,15 @@ function withScope(
         : state.branchBaseRefByThreadKey,
   };
 }
+
+// A commit or base ref means nothing in another repository, so a thread's picks stay together.
+const diffPanelStorage = createTabMergedStorage({
+  defaultValues: { defaultScope: "branch" satisfies DiffPanelDefaultScope },
+  pairedFields: [
+    ["byThreadKey", "branchBaseRefByThreadKey"],
+    ["byThreadKey", "gitRepositoryPathByThreadKey"],
+  ],
+});
 
 export const useDiffPanelStore = create<DiffPanelStoreState>()(
   persist(
@@ -227,9 +236,10 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
           },
         });
       },
-      removeThread: (ref) =>
+      removeThread: (ref) => {
+        const threadKey = scopedThreadKey(ref);
+        diffPanelStorage.forget(threadKey);
         set((state) => {
-          const threadKey = scopedThreadKey(ref);
           if (
             !(threadKey in state.byThreadKey) &&
             !(threadKey in state.branchBaseRefByThreadKey) &&
@@ -243,14 +253,13 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
           const { [threadKey]: _removedRepository, ...gitRepositoryPathByThreadKey } =
             state.gitRepositoryPathByThreadKey;
           return { byThreadKey, branchBaseRefByThreadKey, gitRepositoryPathByThreadKey };
-        }),
+        });
+      },
     }),
     {
       name: "t3code:diff-panel-state:v1",
       version: 2,
-      storage: createJSONStorage(() =>
-        resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
-      ),
+      storage: diffPanelStorage,
       partialize: (state) => ({
         byThreadKey: state.byThreadKey,
         defaultScope: state.defaultScope,
