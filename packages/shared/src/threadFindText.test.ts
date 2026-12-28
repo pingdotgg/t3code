@@ -9,8 +9,8 @@ it("skips the footnotes label that only screen readers get", () => {
   ]);
 });
 
-it("searches an alert marker that an insight callout shows as text", () => {
-  const text = "★ Insight ─────\n[!NOTE]\nCache keys include the theme.\n─────";
+it.each(["★", "✶"])("searches an alert marker that a %s insight callout shows as text", (star) => {
+  const text = star + " Insight ─────\n[!NOTE]\nCache keys include the theme.\n─────";
   expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
     "[!NOTE]",
     " Cache keys include the theme.",

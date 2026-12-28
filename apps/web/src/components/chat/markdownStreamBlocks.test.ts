@@ -2,6 +2,7 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 
 import { wordsHast } from "~/markdown/wordsHast";
+import { mayContainInsight } from "@t3tools/shared/assistantInsights";
 import {
   splitMarkdownBlocks,
   splitMarkdownStreamBlocks,
@@ -14,7 +15,7 @@ const renderMarkdown = (source: string, math = false) =>
       math,
       breaks: false,
       escapeHtml: false,
-      insights: source.includes("★ Insight"),
+      insights: mayContainInsight(source),
       extensions: {},
     }),
   )
@@ -46,7 +47,7 @@ describe("splitMarkdownBlocks", () => {
     "| a | b |\n| - | - |\n| 1 | 2 |\n\nAfter the table.",
     "para\n\n    indented code\n\nnext",
     "Setext\n===\n\nnext\n---\n\n- [ ] task\n- [x] done",
-    "intro\n\n★ Insight ─────\nfirst\n\n```\n─────\n```\n\n- point\n─────\n\nafter\n\n`★ Insight ─────`\nsecond\n`─────`\n\nend",
+    "intro\n\n★ Insight ─────\nfirst\n\n```\n─────\n```\n\n- point\n─────\n\nafter\n\n`✶ Insight ─────`\nsecond\n`─────`\n\nend",
     "\\[\nx\n\ny\n\\]",
     "> quote\n★ Insight ───\n\n  ★ Insight ───\n───\n\noutside",
     "Note: <details><summary>More</summary>\n\nBody</details>",

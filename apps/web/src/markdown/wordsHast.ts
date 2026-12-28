@@ -7,6 +7,7 @@ import {
 import wordsWasm from "@pierre/words/wasm";
 import { decodeHTML, decodeHTMLAttribute } from "entities";
 import { find, html as htmlSchema, svg as svgSchema } from "property-information";
+import { INSIGHT_OPENING, mayContainInsight } from "@t3tools/shared/assistantInsights";
 import { resolveCodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { resolveCodexFileCitationLink } from "@t3tools/shared/codexFileCitations";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
@@ -1638,7 +1639,6 @@ const preserveImageSourceMeta = rehypePreserveImageSourceMeta();
 const normalizeLocalFileLinks = rehypeNormalizeLocalFileLinks();
 const groupChipPunctuation = rehypeChipPunctuation();
 
-const INSIGHT_OPENING = /^( {0,3})(`?)★ Insight[ \t]+─{3,}\2[ \t]*$/u;
 const INSIGHT_CLOSING = /^( {0,3})(`?)─{3,}\2[ \t]*$/u;
 
 interface InsightSource {
@@ -1656,7 +1656,7 @@ interface InsightSource {
  * an HTML block or a quote's lazy line, stays text.
  */
 function insightSource(text: string, options: RenderOptions): InsightSource | null {
-  if (!text.includes("★ Insight")) return null;
+  if (!mayContainInsight(text)) return null;
   const code: Array<MarkdownRange> = [];
   const findCode = (node: Root | Element) => {
     for (const child of node.children) {

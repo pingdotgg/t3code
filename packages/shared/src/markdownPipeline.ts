@@ -18,6 +18,7 @@ import {
   remarkKeepLeadingWhitespace,
 } from "./markdownLeadingWhitespace.ts";
 import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
+import { INSIGHT_OPENING, mayContainInsight } from "./assistantInsights.ts";
 import { ascendingRangeLookup, type MarkdownRange } from "./markdownRanges.ts";
 import { absoluteFilePathMatches } from "./markdownLinks.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
@@ -406,7 +407,7 @@ export function remarkAssistantInsights(this: Processor) {
     // Positions skip the one leading BOM the parser consumes; the reparse keeps it for that.
     const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
     const source = text.slice(bom.length);
-    if (!source.includes("★ Insight")) return;
+    if (!mayContainInsight(source)) return;
     // A parent starts no later than its children, so both lists are sorted by start.
     const codeRanges: Array<MarkdownRange> = [];
     const codeAndQuoteRanges: Array<MarkdownRange> = [];
@@ -436,10 +437,7 @@ export function remarkAssistantInsights(this: Processor) {
       const blocked =
         value.includes("───") &&
         (indent === undefined ? blocksOpening(original) : blocksClosing(original));
-      const opening =
-        indent === undefined && !blocked
-          ? /^( {0,3})(`?)★ Insight[ \t]+─{3,}\2[ \t]*$/u.exec(value)
-          : null;
+      const opening = indent === undefined && !blocked ? INSIGHT_OPENING.exec(value) : null;
       const closing =
         indent !== undefined && !blocked ? /^( {0,3})(`?)─{3,}\2[ \t]*$/u.exec(value) : null;
       let prefix = 0;
