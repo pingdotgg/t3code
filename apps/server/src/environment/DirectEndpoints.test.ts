@@ -580,9 +580,13 @@ describe("DirectEndpoints over T3 Connect", () => {
     Effect.gen(function* () {
       yield* mockMetadata(() => false);
       let interfaces: ReturnType<typeof NodeOS.networkInterfaces> = { lo0: INTERFACES.lo0 };
+      let readable = true;
       let portFree = false;
       const { service, tunnelWanted, listened } = yield* makeLinked("darwin", undefined, {
-        getInterfaces: () => interfaces,
+        getInterfaces: () => {
+          if (!readable) throw new Error("EMFILE");
+          return interfaces;
+        },
         canListen: () => portFree,
       });
       const changes = yield* service.subscribeChanges;
@@ -593,9 +597,11 @@ describe("DirectEndpoints over T3 Connect", () => {
       );
       yield* Queue.offer(tunnelWanted, true);
       expect(yield* Queue.take(listened)).toEqual([]);
+      readable = false;
       yield* TestClock.adjust("10 seconds");
       expect(yield* Queue.poll(listened)).toEqual(Option.none());
 
+      readable = true;
       interfaces = { lo0: INTERFACES.lo0, en0: INTERFACES.en0 };
       yield* TestClock.adjust("10 seconds");
       expect(yield* Queue.poll(listened)).toEqual(Option.some(["192.168.1.10"]));

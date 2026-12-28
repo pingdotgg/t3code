@@ -319,16 +319,23 @@ export const make = Effect.gen(function* () {
     let allListening = true;
     let retryEvery = 1;
     let checksUntilRetry = 0;
-    while (true) {
+    const check = Effect.gen(function* () {
       const signature = interfacesSignature(networkInterfaces());
       const changed = signature !== synced;
       checksUntilRetry -= 1;
-      if (changed || (!allListening && checksUntilRetry <= 0)) {
-        retryEvery = changed ? 1 : Math.min(retryEvery * 2, MAX_CHECKS_BETWEEN_BIND_RETRIES);
-        checksUntilRetry = retryEvery;
-        synced = signature;
-        ({ allListening } = yield* syncListener);
-      }
+      if (!changed && (allListening || checksUntilRetry > 0)) return;
+      retryEvery = changed ? 1 : Math.min(retryEvery * 2, MAX_CHECKS_BETWEEN_BIND_RETRIES);
+      checksUntilRetry = retryEvery;
+      ({ allListening } = yield* syncListener);
+      synced = signature;
+    }).pipe(
+      // Reading the interfaces throws when the system is out of file descriptors.
+      Effect.catchDefect((cause) =>
+        Effect.logWarning("Could not check network interfaces for direct connections", { cause }),
+      ),
+    );
+    while (true) {
+      yield* check;
       yield* Effect.sleep(INTERFACE_CHECK_INTERVAL);
     }
   });
