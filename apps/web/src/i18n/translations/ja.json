@@ -12685,7 +12685,7 @@
   "67d8d81163c601bc": [["count", "plural", { "other": [["count"], " 件のメモ"] }]],
   "00e01016036ec853": "このストップのメモ",
   "21f01eabc7b5096e": "レビューツアー",
-  "16d94435a8c5fa70": [["total", "plural", { "other": [["total"], " 件中 ", ["reviewed"], " 件を確認済み"] }]],
+  "d22a13ba4fc16aaf": [["reviewed", "plural", { "other": [["total"], " 件中 ", ["reviewed"], " 件を確認済み"] }]],
   "a4d53f024fc1fa78": ["ストップ ", ["number"], "、既読"],
   "3c1b7cb5b0ae0669": "よく確認してください",
   "b4c1ea2f33787ddd": "検討すべきトレードオフ",
