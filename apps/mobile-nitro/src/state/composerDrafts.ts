@@ -75,6 +75,10 @@ const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
 
 const QUEUED_EDIT_MARKER = "~queued-edit~";
 
+// A clear can happen while the saved-drafts file is still being read. Keep that decision ahead of
+// hydration so a canceled attachment cannot come back from the old file.
+const clearedAttachmentDraftKeys = new Set<string>();
+
 /** A queued message is edited in a draft of its own, so the thread's unsent draft survives it. */
 export function queuedEditDraftKey(threadKey: string, runId: string): string {
   return `${threadKey}${QUEUED_EDIT_MARKER}${runId}`;
@@ -173,14 +177,25 @@ function load() {
         unreadableDrafts = read.unreadableDrafts;
         for (const [key, draft] of read.drafts) {
           const records = draft.context?.records ?? [];
-          savedFiles[key] = mergeSavedDraftAttachments(
-            savedFiles[key] ?? [],
-            draft.attachments ?? [],
-          );
-          files[key] = mergeSavedDraftAttachments(files[key] ?? [], draft.attachments ?? []);
+          const clearedAttachments = clearedAttachmentDraftKeys.has(key);
+          const savedAttachments = clearedAttachments ? [] : (draft.attachments ?? []);
+          const savedNewChatPicks =
+            clearedAttachments && draft.newChatPicks
+              ? { ...draft.newChatPicks, attachments: [] }
+              : draft.newChatPicks;
+          if (clearedAttachments) {
+            discardAttachmentFiles(
+              mergeSavedDraftAttachments(
+                draft.attachments ?? [],
+                draft.newChatPicks?.attachments ?? [],
+              ),
+            );
+          }
+          savedFiles[key] = mergeSavedDraftAttachments(savedFiles[key] ?? [], savedAttachments);
+          files[key] = mergeSavedDraftAttachments(files[key] ?? [], savedAttachments);
           const existing = saved[key];
           const newChat = existing?.newChat ?? draft.newChat;
-          const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
+          const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, savedNewChatPicks);
           saved[key] = {
             ...(existing ? putAhead(existing, draft.text, records) : { text: draft.text, records }),
             ...(newChat ? { newChat, newChatFromCache: true } : {}),
@@ -320,6 +335,22 @@ function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft)
 
 export function readComposerDraft(key: string): ComposerDraft {
   return appAtomRegistry.get(state).drafts[key] ?? EMPTY_DRAFT;
+}
+
+/** Prevents saved attachments from returning when a clear races the initial drafts read. */
+export function clearComposerDraftAttachments(key: string): void {
+  clearedAttachmentDraftKeys.add(key);
+  const current = appAtomRegistry.get(state);
+  if (!current.ready) return;
+  const draft = current.drafts[key];
+  if (!draft?.newChatPicks || draft.newChatPicks.attachments.length === 0) return;
+  appAtomRegistry.set(state, {
+    ...current,
+    drafts: {
+      ...current.drafts,
+      [key]: { ...draft, newChatPicks: { ...draft.newChatPicks, attachments: [] } },
+    },
+  });
 }
 
 /** Resolves once the saved drafts file has been read into memory. */

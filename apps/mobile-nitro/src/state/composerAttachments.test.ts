@@ -146,11 +146,29 @@ it("restores files with an unsent draft after relaunch", async () => {
   });
   const photo = savedPhoto("saved-photo");
   const photoOnly = savedPhoto("photo-only");
+  const canceled = savedPhoto("canceled");
+  const canceledNewChat = savedPhoto("canceled-new-chat");
   const liveThreadPhoto = savedPhoto("live-thread-photo");
   const livePhotoOnly = savedPhoto("live-photo-only");
+  const canceledNewChatTarget = {
+    threadId: ThreadId.make("canceled-new-chat"),
+    environmentId,
+    projectId: ProjectId.make("project"),
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  const canceledNewChatKey = `${environmentId}:${canceledNewChatTarget.threadId}`;
   const savedDrafts = {
     "relaunch:thread": { text: "Keep this", attachments: [photo] },
     "relaunch:photo-only": { text: "", attachments: [photoOnly] },
+    "relaunch:canceled": { text: "", attachments: [canceled] },
+    [canceledNewChatKey]: {
+      text: "",
+      newChat: canceledNewChatTarget,
+      newChatPicks: { attachments: [canceledNewChat] },
+    },
     "relaunch:before-files-were-saved": { text: "Older draft" },
   };
   disk.set(
@@ -176,7 +194,10 @@ it("restores files with an unsent draft after relaunch", async () => {
   runAttachmentUploadCycle.mockReturnValue(
     Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
   );
-  await waitForComposerDraftsLoaded();
+  const draftsLoaded = waitForComposerDraftsLoaded();
+  clearDraftAttachments("relaunch:canceled", environmentId);
+  clearDraftAttachments(canceledNewChatKey, environmentId);
+  await draftsLoaded;
 
   const ids = (thread: string) =>
     readDraftAttachments(`relaunch:${thread}`).map((attachment) => attachment.id);
@@ -185,8 +206,15 @@ it("restores files with an unsent draft after relaunch", async () => {
     ["live-photo-only", "photo-only"],
   ]);
   expect(readComposerDraft("relaunch:photo-only").text).toBe("");
+  expect(readDraftAttachments("relaunch:canceled")).toEqual([]);
+  expect(readDraftAttachments(canceledNewChatKey)).toEqual([]);
+  expect(readComposerDraft(canceledNewChatKey).newChatPicks?.attachments).toEqual([]);
   expect(readComposerDraft("relaunch:before-files-were-saved").text).toBe("Older draft");
-  expect(removeCacheFiles.mock.calls).toEqual([["composer-attachments/queued-edit.png"]]);
+  expect(removeCacheFiles.mock.calls).toEqual([
+    ["composer-attachments/canceled.png"],
+    ["composer-attachments/canceled-new-chat.png"],
+    ["composer-attachments/queued-edit.png"],
+  ]);
   await flushComposerDrafts();
   expect(JSON.parse(disk.get("composer-drafts.json")!).drafts).toEqual({
     "relaunch:thread": { text: "Keep this", attachments: [liveThreadPhoto, photo] },

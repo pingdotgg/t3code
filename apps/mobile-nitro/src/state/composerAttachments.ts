@@ -61,6 +61,7 @@ import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
 import {
+  clearComposerDraftAttachments,
   readComposerDraft,
   registerDraftFiles,
   scheduleSave,
@@ -512,6 +513,7 @@ export function removeDraftAttachment(key: string, environmentId: EnvironmentId,
 
 export function clearDraftAttachments(key: string, environmentId: EnvironmentId): void {
   cancelDraftImports(key);
+  clearComposerDraftAttachments(key);
   const attachments = readDraftAttachments(key);
   setDraft(key, environmentId, EMPTY);
   discardAttachmentFiles(attachments);
