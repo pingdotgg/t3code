@@ -3240,8 +3240,6 @@ it("captures rendered opening text when replying to a formatted response in a th
 });
 
 it("focuses the secret input and respects owning-window text selection in a thread pop-out", async () => {
-  // On macOS the field holds bullets instead of the value.
-  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   const popoutWindow = window.open("about:blank", "", "popup,width=640,height=480");
   if (popoutWindow === null) throw new Error("expected pop-out window to open");
   using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
@@ -3325,8 +3323,6 @@ it("focuses the secret input and respects owning-window text selection in a thre
 });
 
 it("fills a secret request field that holds only whitespace from a composer paste", async () => {
-  // On macOS the field holds bullets instead of the value.
-  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   const at = DateTime.makeUnsafe(CREATED_AT);
   const threadId = ThreadId.make("thread-secret-whitespace");
   const item = {
