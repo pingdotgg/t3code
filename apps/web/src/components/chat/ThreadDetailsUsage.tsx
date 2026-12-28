@@ -149,6 +149,7 @@ export function ThreadDetailsUsage({
       key: `${window.kind}:${window.id}`,
       window,
       accountLabel: undefined,
+      limits: undefined,
       driver: "members" in window ? window.members[0]?.account.driver : provider?.driver,
     })),
     ...quotas.map((quota) => ({ ...quota, driver: provider?.driver })),
@@ -169,7 +170,13 @@ export function ThreadDetailsUsage({
           driver !== "claudeAgent" ||
           reading.window.id === "seven_day"),
     );
-    return { key, group, limits, weeklyLimits };
+    const quotaNotice = group[0].limits && formatStaleLimitsNotice(group[0].limits, now, m);
+    const notices = quotaNotice
+      ? [{ key: "quota", text: quotaNotice, failed: false }]
+      : accountLabel === undefined
+        ? staleNotices
+        : [];
+    return { key, group, limits, weeklyLimits, notices };
   });
   const [saved, setCollapsed] = useLocalStorage(
     `t3code:thread-details:collapsed-limits:${JSON.stringify([environmentId, providerInstanceId])}`,
@@ -217,7 +224,7 @@ export function ThreadDetailsUsage({
             opensUsage
           />
         ) : null}
-        {groups.map(({ key, group, limits, weeklyLimits }) => {
+        {groups.map(({ key, group, limits, weeklyLimits, notices }) => {
           const { driver, accountLabel, window: first } = group[0];
           const pool = "members" in first ? first : null;
           const label =
@@ -317,19 +324,17 @@ export function ThreadDetailsUsage({
                       />
                     ));
                   })}
-                  {accountLabel === undefined
-                    ? staleNotices.map(({ key, text, failed }) => (
-                        <p
-                          key={key}
-                          className={cn(
-                            "w-full text-2xs",
-                            failed ? "text-warning-foreground" : "text-muted-foreground",
-                          )}
-                        >
-                          {text}
-                        </p>
-                      ))
-                    : null}
+                  {notices.map(({ key, text, failed }) => (
+                    <p
+                      key={key}
+                      className={cn(
+                        "w-full text-2xs",
+                        failed ? "text-warning-foreground" : "text-muted-foreground",
+                      )}
+                    >
+                      {text}
+                    </p>
+                  ))}
                 </div>
               </CollapsiblePanel>
             </Collapsible>

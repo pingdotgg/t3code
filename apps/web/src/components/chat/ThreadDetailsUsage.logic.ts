@@ -65,6 +65,7 @@ export function resolveThreadHttpQuotas(
                 key: JSON.stringify([source.id, account.id, window.id]),
                 accountLabel: account.label,
                 window,
+                limits: { checkedAt: source.checkedAt, windows: account.windows },
               }))
             : [],
         )

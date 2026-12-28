@@ -1,3 +1,4 @@
+import { nextPendingWindowResetMs } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -152,27 +153,33 @@ describe("resolveUsageLimitsAfterProbe", () => {
   });
 });
 
-it("keeps an expired window due for a refresh when an update only names another window", () => {
-  const previous = {
-    checkedAt,
-    windows: [{ ...session, resetsAt: "2026-09-03T12:30:00.000Z" }, weekly],
-  };
-  const update = { windows: [{ ...weekly, usedPercent: 77 }] };
-  const before = applyUsageLimitsUpdate({
-    previous,
-    update,
-    checkedAt: "2026-09-03T12:20:00.000Z",
+it("keeps an unread window's age and failure when a later update only names another window", () => {
+  const resetsAt = "2026-09-03T12:30:00.000Z";
+  const failedAt = "2026-09-03T12:31:00.000Z";
+  const updatedAt = "2026-09-03T12:32:00.000Z";
+  const published = { checkedAt, windows: [{ ...session, resetsAt }, weekly] };
+  const failed = resolveUsageLimitsAfterProbe({
+    published,
+    probed: { checkedAt: failedAt, windows: [], unavailable: { reason: "probeFailed" } },
   });
-  expect(before?.checkedAt).toBe("2026-09-03T12:20:00.000Z");
-  const after = applyUsageLimitsUpdate({
-    previous,
-    update,
-    checkedAt: "2026-09-03T12:31:00.000Z",
+  const updated = applyUsageLimitsUpdate({
+    previous: failed,
+    update: { windows: [{ ...weekly, usedPercent: 77 }] },
+    checkedAt: updatedAt,
   });
-  expect(after?.checkedAt).toBe(checkedAt);
-  const merged = resolveUsageLimitsAfterProbe({
-    published: after,
-    probed: { checkedAt: "2026-09-03T12:30:30.000Z", windows: [session, weekly] },
+  // `checkedAt` picks the freshest environment for an account, so it must follow the update.
+  expect(updated).toMatchObject({
+    checkedAt: updatedAt,
+    unreadSince: checkedAt,
+    lastRefreshFailedAt: failedAt,
   });
-  expect(merged?.windows.find((window) => window.id === weekly.id)?.usedPercent).toBe(77);
+  expect(nextPendingWindowResetMs(updated)).toBe(Date.parse(resetsAt));
+
+  const settled = applyUsageLimitsUpdate({
+    previous: updated,
+    update: { windows: [{ ...session, usedPercent: 1, resetsAt: "2026-09-03T17:30:00.000Z" }] },
+    checkedAt: "2026-09-03T12:33:00.000Z",
+  });
+  expect(settled).not.toHaveProperty("unreadSince");
+  expect(settled).not.toHaveProperty("lastRefreshFailedAt");
 });

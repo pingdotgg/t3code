@@ -129,20 +129,7 @@ export function applyUsageLimitsUpdate(input: {
   }
   const unavailable =
     previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
-  // An untouched window that expired since the last full read is still unread, so the snapshot
-  // keeps that read's time and the expired window stays due for a refresh.
-  const updatedAtMs = Date.parse(input.checkedAt);
-  const leavesExpiredWindow =
-    previous !== undefined &&
-    previous.windows.some((window) => {
-      if (window.resetsAt === undefined || merged.get(window.id) !== window) return false;
-      const resetsAtMs = Date.parse(window.resetsAt);
-      return resetsAtMs > Date.parse(previous.checkedAt) && resetsAtMs <= updatedAtMs;
-    });
-  const limits = makeUsageLimits({
-    checkedAt: leavesExpiredWindow ? previous.checkedAt : input.checkedAt,
-    windows: merged.values(),
-  });
+  const limits = makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() });
   const probe = previous && probes.get(previous.windows);
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
   return {
@@ -150,6 +137,32 @@ export function applyUsageLimitsUpdate(input: {
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
+    ...(previous !== undefined ? unreadAfterUpdate(previous, input) : {}),
+  };
+}
+
+/** What is still outstanding for the windows an update did not name. */
+function unreadAfterUpdate(
+  previous: ServerProviderUsageLimits,
+  { update, checkedAt }: { readonly update: ProviderUsageLimitsUpdate; readonly checkedAt: string },
+): Pick<ServerProviderUsageLimits, "unreadSince" | "lastRefreshFailedAt"> {
+  const named = new Set(update.windows.map((window) => window.id));
+  const failedAt = previous.lastRefreshFailedAt;
+  let unreadSince: string | undefined;
+  let failed = false;
+  for (const window of previous.windows) {
+    if (named.has(window.id)) continue;
+    const readAt = updateTimes.get(window) ?? previous.unreadSince ?? previous.checkedAt;
+    const missedRefresh = failedAt !== undefined && readAt < failedAt;
+    const resetsAtMs = window.resetsAt === undefined ? Number.NaN : Date.parse(window.resetsAt);
+    const expired = resetsAtMs > Date.parse(readAt) && resetsAtMs <= Date.parse(checkedAt);
+    if (!missedRefresh && !expired) continue;
+    failed ||= missedRefresh;
+    if (unreadSince === undefined || readAt < unreadSince) unreadSince = readAt;
+  }
+  return {
+    ...(unreadSince !== undefined ? { unreadSince } : {}),
+    ...(failed && failedAt !== undefined ? { lastRefreshFailedAt: failedAt } : {}),
   };
 }
 
@@ -210,13 +223,8 @@ export function resolveUsageLimitsAfterProbe(input: {
     probed &&
     !probed.unavailable &&
     !probed.needsUsageAccess &&
-    (Date.parse(published.checkedAt) > Date.parse(probed.checkedAt) ||
-      published.windows.some((window) => (updateTimes.get(window) ?? "") > probed.checkedAt))
+    Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
   ) {
-    const checkedAt =
-      Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
-        ? published.checkedAt
-        : probed.checkedAt;
     // A tick during a probe only supersedes the windows it updated.
     if (
       previous !== undefined &&
@@ -228,9 +236,17 @@ export function resolveUsageLimitsAfterProbe(input: {
       }
       const windows = sortWindows(merged.values());
       probes.set(windows, probed);
-      return { ...probed, checkedAt, windows };
+      return { ...probed, checkedAt: published.checkedAt, windows };
     }
-    return { ...probed, checkedAt, windows: published.windows };
+    return {
+      ...probed,
+      checkedAt: published.checkedAt,
+      windows: published.windows,
+      ...(published.unreadSince !== undefined ? { unreadSince: published.unreadSince } : {}),
+      ...(published.lastRefreshFailedAt !== undefined
+        ? { lastRefreshFailedAt: published.lastRefreshFailedAt }
+        : {}),
+    };
   }
   return probed;
 }

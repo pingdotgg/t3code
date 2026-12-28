@@ -117,6 +117,7 @@ import {
   serverProviderCheckStamps,
   serverProviderDeltas,
   serverProviderUsageLimitsDeltas,
+  type ServerProviderUsageLimitsDelta,
   usageLimitSourceCheckStamps,
   usageLimitSourceDeltas,
 } from "@t3tools/contracts/server";
@@ -774,9 +775,14 @@ const withConfigDeltas = (
           return [{ ...state, providers: event.config.providers }, [event]];
         case "providerStatuses": {
           const { providers } = event.payload;
+          const limitDeltas = options.usageLimitDeltas
+            ? serverProviderUsageLimitsDeltas(state.providers, providers)
+            : null;
           if (
             options.checkStampDeltas &&
-            sameProvidersIgnoringCheckedAt(state.providers, providers)
+            (limitDeltas === null
+              ? sameProvidersIgnoringCheckedAt(state.providers, providers)
+              : !changesUsageReading(state.providers, limitDeltas))
           ) {
             const stamps = serverProviderCheckStamps(state.providers, providers);
             return [
@@ -786,16 +792,13 @@ const withConfigDeltas = (
                 : [{ version: 1, type: "checkStampsUpdated", payload: { providers: stamps } }],
             ];
           }
-          if (options.usageLimitDeltas) {
-            const deltas = serverProviderUsageLimitsDeltas(state.providers, providers);
-            if (deltas !== null) {
-              return [
-                { ...state, providers },
-                deltas.length === 0
-                  ? []
-                  : [{ version: 1, type: "usageLimitsUpdated", payload: { providers: deltas } }],
-              ];
-            }
+          if (limitDeltas !== null) {
+            return [
+              { ...state, providers },
+              limitDeltas.length === 0
+                ? []
+                : [{ version: 1, type: "usageLimitsUpdated", payload: { providers: limitDeltas } }],
+            ];
           }
           if (options.providerStatusDeltas) {
             if (!options.checkStampDeltas && onlyCheckedAtChanged(state.providers, providers)) {
@@ -1302,14 +1305,12 @@ function projectFileFailureContext(
 
 const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 
-const onlyUsageLimitsChanged = (
+/** False when the checks behind `deltas` only confirmed the readings `previous` has. */
+const changesUsageReading = (
   previous: ReadonlyArray<ServerProvider>,
-  next: ReadonlyArray<ServerProvider>,
+  deltas: ReadonlyArray<ServerProviderUsageLimitsDelta>,
 ): boolean => {
-  const deltas = serverProviderUsageLimitsDeltas(previous, next);
-  if (deltas === null) return false;
   const before = new Map(previous.map((provider) => [provider.instanceId, provider.usageLimits]));
-  // A check that only confirmed the reading can wait with the other status updates.
   return deltas.some(
     ({ instanceId, usageLimits }) =>
       !sameJsonValue(before.get(instanceId) ?? null, usageLimits, true),
@@ -1327,12 +1328,14 @@ const debounceExceptUsageLimits = <E, R>(
   updates.pipe(
     Stream.mapAccum(
       (): ReadonlyArray<ServerProvider> | null => null,
-      (previous, providers) => [
-        providers,
-        previous === null
-          ? []
-          : [{ providers, immediate: onlyUsageLimitsChanged(previous, providers) }],
-      ],
+      (previous, providers) => {
+        if (previous === null) return [providers, []];
+        // Also drops an unchanged element, so no comparison runs before this one.
+        const deltas = serverProviderUsageLimitsDeltas(previous, providers);
+        if (deltas?.length === 0) return [previous, []];
+        const immediate = deltas !== null && changesUsageReading(previous, deltas);
+        return [providers, [{ providers, immediate }]];
+      },
     ),
     Stream.switchMap(({ providers, immediate }) =>
       immediate
@@ -2866,11 +2869,11 @@ export const layerServerConfigWsRpc = (options: {
                 ),
                 // Compare initial paired values with the snapshot; blindly dropping them loses changes between snapshot and subscription.
                 (updates) => Stream.concat(rpcInitialItems([serverConfig.providers]), updates),
-                Stream.changesWith((previous, next) => sameJsonValue(previous, next)),
                 (updates) =>
                   input.usageLimitDeltas === true
                     ? debounceExceptUsageLimits(updates)
                     : updates.pipe(
+                        Stream.changesWith((previous, next) => sameJsonValue(previous, next)),
                         Stream.drop(1),
                         Stream.debounce(Duration.millis(PROVIDER_STATUS_DEBOUNCE_MS)),
                       ),

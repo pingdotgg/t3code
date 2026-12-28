@@ -4,6 +4,7 @@ import {
   type ProviderConsumeResetCreditOutcome,
   ProviderConsumeResetCreditInput,
   ServerProviderResetCredits,
+  type ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts/providerUsageLimits";
 import { ServerProvider } from "@t3tools/contracts/server";
@@ -42,7 +43,11 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
-import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatResetsIn,
+  formatStaleLimitsNotice,
+  resetCreditChoices,
+} from "@t3tools/shared/usageLimitsCopy";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -411,15 +416,35 @@ export function ResetCredits({
   );
 }
 
+/** Ticks by itself, so a reading's age stays true without redrawing the bars around it. */
+export function StaleLimitsNotice({ limits }: { readonly limits: ServerProviderUsageLimits }) {
+  const m = useMessages();
+  const nowMinute = useNowMinute();
+  const notice = formatStaleLimitsNotice(limits, Date.parse(`${nowMinute}:00Z`), m);
+  if (notice === null) return null;
+  return (
+    <p
+      className={
+        limits.lastRefreshFailedAt === undefined
+          ? "text-xs text-muted-foreground"
+          : "text-xs text-warning-foreground"
+      }
+    >
+      {notice}
+    </p>
+  );
+}
+
+/** Advance now only on explicit refresh to avoid page repaints from ticking. */
 export function UsageLimitsSection({
   selectedEnvironmentIds,
   hiddenProviders,
+  now,
 }: {
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
+  readonly now: number;
 }) {
-  const nowMinute = useNowMinute();
-  const now = Date.parse(`${nowMinute}:00Z`);
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const hiddenDrivers = new Set<ServerProvider["driver"]>(
     [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),

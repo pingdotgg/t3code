@@ -1028,8 +1028,8 @@ function resetMillis(window: ServerProviderUsageWindow): number | null {
 }
 
 /**
- * Earliest finite window `resetsAt` strictly after `limits.checkedAt`.
- * Requiring `resetsAt > checkedAt` prevents repeated refreshes once a post-reset check completes,
+ * Earliest finite window `resetsAt` strictly after the limits were last fully read.
+ * Requiring a reset after that read prevents repeated refreshes once a post-reset check completes,
  * even if a provider lags updating or omits a new `resetsAt`.
  */
 export function nextPendingWindowResetMs(
@@ -1038,12 +1038,12 @@ export function nextPendingWindowResetMs(
   if (!limits || limits.unavailable || limits.needsUsageAccess || limits.windows.length === 0) {
     return null;
   }
-  const checkedAtMs = Date.parse(limits.checkedAt);
-  if (!Number.isFinite(checkedAtMs)) return null;
+  const readAtMs = Date.parse(limits.unreadSince ?? limits.checkedAt);
+  if (!Number.isFinite(readAtMs)) return null;
   let earliest: number | null = null;
   for (const window of limits.windows) {
     const resetsAtMs = resetMillis(window);
-    if (resetsAtMs === null || resetsAtMs <= checkedAtMs) continue;
+    if (resetsAtMs === null || resetsAtMs <= readAtMs) continue;
     if (earliest === null || resetsAtMs < earliest) {
       earliest = resetsAtMs;
     }

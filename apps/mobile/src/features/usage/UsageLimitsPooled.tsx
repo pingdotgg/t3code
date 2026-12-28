@@ -39,7 +39,7 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
-import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
+import { refillLabel, ResetCredits, resetLabels, StaleLimitsNotice } from "./UsageLimitsSection";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
 const PACE_LABEL = {
@@ -623,6 +623,9 @@ export function UsageLimitsSection({
                   </View>
                 );
               })}
+              <StaleLimitsNotice
+                limits={{ checkedAt: source.checkedAt, windows: account.windows }}
+              />
             </View>
           ))}
         </View>

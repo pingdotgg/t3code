@@ -9,6 +9,7 @@ import type {
   ProviderConsumeResetCreditOutcome,
   ProviderConsumeResetCreditInput,
   ServerProviderResetCredits,
+  ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -187,6 +188,24 @@ function AccountInstanceLabel({ value }: { readonly value: string }) {
   );
 }
 
+/** Ticks by itself, so a reading's age stays true without redrawing the bars around it. */
+export function StaleLimitsNotice({ limits }: { readonly limits: ServerProviderUsageLimits }) {
+  const m = useMessages();
+  const notice = formatStaleLimitsNotice(limits, useNowMinuteMs(), m);
+  if (notice === null) return null;
+  return (
+    <Text
+      className={
+        limits.lastRefreshFailedAt === undefined
+          ? "text-xs text-foreground-muted"
+          : "text-xs text-warning-foreground"
+      }
+    >
+      {notice}
+    </Text>
+  );
+}
+
 export function AccountLimits(props: {
   readonly driver: Driver;
   readonly accentColor?: string | undefined;
@@ -206,7 +225,6 @@ export function AccountLimits(props: {
   const m = useMessages();
   if (!limits) return null;
   const notice = limitsNotice(limits, m);
-  const staleNotice = formatStaleLimitsNotice(limits, now, m);
   const externalUsage = limits.externalUsage;
   const padding = dense ? "px-4 py-3" : "p-4";
   return (
@@ -237,17 +255,7 @@ export function AccountLimits(props: {
           {limits.windows.map((window) => (
             <WindowRow key={window.id} window={window} color={color} now={now} />
           ))}
-          {staleNotice ? (
-            <Text
-              className={
-                limits.lastRefreshFailedAt === undefined
-                  ? "text-xs text-foreground-muted"
-                  : "text-xs text-warning-foreground"
-              }
-            >
-              {staleNotice}
-            </Text>
-          ) : null}
+          <StaleLimitsNotice limits={limits} />
         </View>
       )}
       {externalUsage ? (

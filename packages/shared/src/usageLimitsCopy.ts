@@ -208,8 +208,8 @@ export function formatStaleLimitsNotice(
   if (!failed && !expiredPastGrace) {
     return null;
   }
-  const checkedAtMs = Date.parse(limits.checkedAt);
-  const ageMs = Number.isFinite(checkedAtMs) ? Math.max(0, now - checkedAtMs) : null;
+  const readAtMs = Date.parse(limits.unreadSince ?? limits.checkedAt);
+  const ageMs = Number.isFinite(readAtMs) ? Math.max(0, now - readAtMs) : null;
   const age =
     ageMs === null
       ? null

@@ -13,7 +13,7 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
-import { formatStaleLimitsNotice, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -28,7 +28,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { paceTickFraction, resetLabels } from "../usage/limitLabels.ts";
 import { ResetCredits } from "../usage/UsageAccountScreen.tsx";
-import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
+import { StaleLimitsNotice } from "../usage/UsageLimits.tsx";
 import { useProviderColors } from "../usage/usageColors.ts";
 import { usageProviderKind } from "../usage/usageProviders.ts";
 
@@ -63,7 +63,7 @@ export function ComposerUsageLimits(props: {
           picks.selection.model,
         )
       : null;
-  const now = Math.max(props.openedAt, useNowMinuteMs());
+  const now = report ? Date.parse(report.createdAt) : props.openedAt;
   const close = (
     <Pressable
       onPress={props.onClose}
@@ -153,7 +153,6 @@ function AccountLimits(props: {
       (String(account.instanceId) !== String(account.driver) ? account.instanceId : driverLabel)
     : account.label;
   const notice = limitsNotice(account.limits, m);
-  const staleNotice = formatStaleLimitsNotice(account.limits, now, m);
   const resetCreditInput =
     account.resetCreditInput ??
     (account.instanceId ? { instanceId: account.instanceId } : undefined);
@@ -188,19 +187,7 @@ function AccountLimits(props: {
           <WindowRow key={window.id} window={window} color={color} now={now} />
         ))
       )}
-      {staleNotice ? (
-        <Text
-          fontSize={12}
-          color={
-            account.limits.lastRefreshFailedAt === undefined
-              ? theme.secondary
-              : theme.warningForeground
-          }
-          numberOfLines={0}
-        >
-          {staleNotice}
-        </Text>
-      ) : null}
+      <StaleLimitsNotice limits={account.limits} />
       {account.limits.externalUsage ? (
         <OpenLink url={account.limits.externalUsage.url} label={m(msg("Manage usage"))} />
       ) : null}
