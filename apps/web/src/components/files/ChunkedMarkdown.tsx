@@ -97,9 +97,9 @@ export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string
   return blocks.join("\0");
 }
 
-// A piece's shown text for find, collected once. Parsing a file again makes new trees, so entries
-// for old text are dropped with them.
-const findTextByTree = new WeakMap<Root, string>();
+// A piece's shown text for find, collected once per link base. Parsing a file again makes new
+// trees, so entries for old text are dropped with them.
+const findTextByTree = new WeakMap<Root, { readonly key: string; readonly text: string }>();
 
 const savedPositions = createPositionMemory<{
   readonly index: number;
@@ -243,6 +243,23 @@ export function ChunkedMarkdown(props: {
     configAtom,
     (config) => config?.environment.capabilities.windowsDrivePaths,
   );
+  // Mirrors what renderItem shows for the piece; links resolve as FileMarkdownPreview's do.
+  const linkBase: MarkdownLinkBase = {
+    cwd: props.cwd,
+    dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
+    homeDirectory,
+    windowsDrivePaths,
+  };
+  const linkBaseKey = JSON.stringify([
+    linkBase.cwd ?? null,
+    linkBase.dir ?? null,
+    linkBase.homeDirectory ?? null,
+    linkBase.windowsDrivePaths ?? null,
+  ]);
+  const [findContent, setFindContent] = useState(() => ({ pieces, linkBaseKey }));
+  if (findContent.pieces !== pieces || findContent.linkBaseKey !== linkBaseKey) {
+    setFindContent({ pieces, linkBaseKey });
+  }
   const positionKey = previewPositionKey(
     props.threadRef.environmentId,
     props.threadRef.threadId,
@@ -259,22 +276,14 @@ export function ChunkedMarkdown(props: {
   );
   if (awaitingSaved) return spinner;
 
-  // Mirrors what renderItem shows for the piece; links resolve as FileMarkdownPreview's do.
-  const linkBase: MarkdownLinkBase = {
-    cwd: props.cwd,
-    dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
-    homeDirectory,
-    windowsDrivePaths,
-  };
   const findText = (row: number) => {
     const piece = pieces[row];
     if (!piece) return "";
     if (piece.plainText !== undefined) return piece.plainText;
-    let shown = findTextByTree.get(piece.tree);
-    if (shown === undefined) {
-      shown = renderedMarkdownText(piece.tree, linkBase);
-      findTextByTree.set(piece.tree, shown);
-    }
+    const cached = findTextByTree.get(piece.tree);
+    if (cached?.key === linkBaseKey) return cached.text;
+    const shown = renderedMarkdownText(piece.tree, linkBase);
+    findTextByTree.set(piece.tree, { key: linkBaseKey, text: shown });
     return shown;
   };
 
@@ -395,7 +404,7 @@ export function ChunkedMarkdown(props: {
   return (
     <RenderedMarkdownFind
       fileKey={positionKey}
-      content={pieces}
+      content={findContent}
       rowCount={pieces.length}
       rowText={findText}
       loading={props.loading === true}
