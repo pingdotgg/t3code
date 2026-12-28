@@ -229,3 +229,22 @@ it.effect("says it doesn't know when the database is down", () =>
     ),
   ),
 );
+
+it.effect("browsers never keep a cached page", () =>
+  Effect.gen(function* () {
+    // What Cloudflare returns for a page stored with `max-age=0`.
+    const stored = new Response("stored", {
+      headers: { "cache-control": "public, max-age=14400, s-maxage=15" },
+    });
+    const response = yield* PublicSite.handle({ adminUrl: `${ADMIN}/` }).pipe(
+      Effect.provideService(HttpServerRequest.HttpServerRequest, get(`${PUBLIC}/`)),
+      Effect.provideService(PageCache.PageCache, {
+        get: () => Effect.succeedSome(HttpServerResponse.fromWeb(stored)),
+        set: () => Effect.void,
+      }),
+      Effect.map((served) => HttpServerResponse.toWeb(served)),
+    );
+    expect(response.headers.get("cache-control")).toBe("public, max-age=0, s-maxage=15");
+    expect(yield* Effect.promise(() => response.text())).toBe("stored");
+  }).pipe(Effect.provide(layerWith(database()))),
+);

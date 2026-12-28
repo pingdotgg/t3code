@@ -65,7 +65,10 @@ export const handle = Effect.fn("StatusPage.handle")(function* (options: {
   // One key per path: a query string must not reach the database.
   const key = origin + pathname;
   const cached = yield* cache.get(key);
-  if (Option.isSome(cached)) return cached.value;
+  if (Option.isSome(cached)) {
+    // Cloudflare raises a stored `max-age` to the zone's browser TTL, which is four hours.
+    return HttpServerResponse.setHeader(cached.value, "cache-control", CACHE_CONTROL);
+  }
   const response = yield* answer(pathname);
   yield* cache.set(key, response);
   return response;
