@@ -184,6 +184,8 @@ export interface McpInvocationScope {
   readonly tandemMemory?: boolean;
   /** True while the Tandem task ledger is on here; `/mcp` reads it per request. Unset is off. */
   readonly tandemTaskLedger?: boolean;
+  /** True while Settings → Tandem → Extended tools is on here; `/mcp` reads it per request. */
+  readonly tandemExtendedTools?: boolean;
   /** True while Settings → Tandem has an actor model here; `/mcp` reads it per request. Unset is off. */
   readonly tandemActor?: boolean;
   /** True while Studio is on here; `/mcp` reads it per request. Unset is off. */
@@ -292,6 +294,13 @@ export const ownerThreadsWhileTandemTaskLedgerOn = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope === undefined || (ownerThreadsOnly() && scope.tandemTaskLedger === true);
+};
+
+/** `ownerThreadsOnly`, while Tandem's extended tools are on. Discovery only: TandemCoreTools refuses too. */
+export const ownerThreadsWhileTandemExtendedToolsOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (ownerThreadsOnly() && scope.tandemExtendedTools === true);
 };
 
 /** `ownerThreadsOnly`, and hidden while Tandem has no actor model. Discovery only. */

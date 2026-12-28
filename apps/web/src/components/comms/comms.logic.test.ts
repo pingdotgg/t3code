@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   messagingPathForLegacyCommsPath,
+  orgBotAccess,
   routinePauseText,
   spendText,
   visibleCommsTabs,
@@ -24,6 +25,26 @@ const connected = (
   },
   googleNonces: null,
   complianceSession: null,
+});
+
+describe("orgBotAccess", () => {
+  const service = (answer: boolean | null) => ({
+    mode: true,
+    command: () => true,
+    hostPage: () => answer,
+  });
+
+  it("needs both the relay role and the service's permission", () => {
+    expect(orgBotAccess(service(true), "admin")).toEqual({ fleetTools: true, approvals: true });
+    expect(orgBotAccess(service(false), "admin")).toEqual({ fleetTools: false, approvals: false });
+    expect(orgBotAccess(service(true), "member").approvals).toBe(false);
+  });
+
+  it("keeps the relay's rule when the service has no answer or isn't there", () => {
+    expect(orgBotAccess(service(null), "admin")).toEqual({ fleetTools: true, approvals: true });
+    expect(orgBotAccess(null, "admin")).toEqual({ fleetTools: true, approvals: true });
+    expect(orgBotAccess(null, null).approvals).toBe(false);
+  });
 });
 
 describe("visibleCommsTabs", () => {

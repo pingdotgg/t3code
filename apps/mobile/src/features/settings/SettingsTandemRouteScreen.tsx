@@ -238,6 +238,16 @@ function TandemMacSettings({
           </View>
         ) : null}
       </SettingsSection>
+      <SettingsSection title={title(gt`Tools`)} footer={footer(null, "tandemExtendedToolsEnabled")}>
+        <SettingsSwitchRow
+          icon="desktopcomputer"
+          label={gt`Extended tools`}
+          subtitle={gt`Agents read the screen as text and arrange windows and browser tabs by name.`}
+          value={settings.tandemExtendedToolsEnabled}
+          disabled={locked("tandemExtendedToolsEnabled")}
+          onValueChange={(value) => void save({ tandemExtendedToolsEnabled: value })}
+        />
+      </SettingsSection>
       <SettingsSection
         title={title(gt`Task ledger`)}
         footer={footer(

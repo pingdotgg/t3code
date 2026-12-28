@@ -5,20 +5,23 @@ import { PuzzleIcon } from "lucide-react";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "../components/CommandPalette.logic";
 import { openTargetBeside } from "../components/split/openInSplit";
 import { hrefToPaneTarget } from "../components/split/paneTargets";
-import { SIGN_IN_PATH, useExtensionAvailable } from "./ExtensionHostProvider";
-import { translateExtensionMessage, useWebExtension } from "./webExtension";
+import { SIGN_IN_PATH, useExtensionVisibility } from "./ExtensionHostProvider";
+import {
+  translateExtensionMessage,
+  useWebExtension,
+  visibleExtensionCommands,
+} from "./webExtension";
 
 const NO_ITEMS: ReadonlyArray<CommandPaletteActionItem> = [];
 
-/** The extension's commands as palette rows, while its server runs it. */
+/** The extension's commands the person may use, as palette rows, while its server runs it. */
 export function useExtensionCommandItems(): ReadonlyArray<CommandPaletteActionItem> {
   const router = useRouter();
   const locale = useLocale();
-  const available = useExtensionAvailable();
+  const visible = useExtensionVisibility();
   const extension = useWebExtension();
-  if (!available || extension === null || extension.commands.length === 0) {
-    return NO_ITEMS;
-  }
+  const allowed = visibleExtensionCommands(extension, visible);
+  if (extension === null || allowed.length === 0) return NO_ITEMS;
   const { catalogs, id } = extension;
   const navigate = (path: string) => router.history.push(path);
   const navigation = {
@@ -29,7 +32,7 @@ export function useExtensionCommandItems(): ReadonlyArray<CommandPaletteActionIt
     },
     openSignIn: () => navigate(SIGN_IN_PATH),
   };
-  return extension.commands.map((command) => {
+  return allowed.map((command) => {
     const title = translateExtensionMessage(catalogs, locale, command.label);
     const Icon = command.icon ?? PuzzleIcon;
     return {

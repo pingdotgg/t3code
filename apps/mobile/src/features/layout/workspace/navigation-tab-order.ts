@@ -28,26 +28,28 @@ export function isSharedSlotTab(value: unknown): value is SharedSlotTab {
 }
 
 /**
- * Pull requests and issues share one slot in the tab bar. The open one holds it, or else the one
- * opened last; this returns the other, which the bar leaves out.
+ * The destinations that get a labeled slot in the bottom row. Everything else (pull requests,
+ * issues, usage) lives on the More page, so the row stays a few clear places that never shift
+ * under the thumb. Work joins this list when its screen ships.
  */
-export function sharedSlotAbsentee(
-  selected: NavigationTab,
-  last: unknown,
-  hidden: readonly unknown[] = [],
-): SharedSlotTab {
-  let holder = isSharedSlotTab(selected) ? selected : last === "issues" ? last : "pullRequests";
-  if (hidden.includes(holder)) holder = holder === "issues" ? "pullRequests" : "issues";
-  return holder === "issues" ? "pullRequests" : "issues";
-}
+export const BOTTOM_ROW_TABS = ["threads", "messaging", "bots"] as const;
+export type BottomRowTab = (typeof BOTTOM_ROW_TABS)[number];
 
-export function effectiveHiddenNavigationTabs(
-  saved: readonly unknown[] | undefined,
-  selected: NavigationTab,
-  last: unknown,
-) {
-  const hidden = resolveHiddenNavigationTabs(saved);
-  return [...hidden, sharedSlotAbsentee(selected, last, hidden)];
+/**
+ * One switch per bottom-row destination. Sign-in turns a destination off for a person who has no
+ * access to it, instead of leaving a tab that opens an empty page.
+ */
+export const BOTTOM_ROW_ENABLED: Readonly<Record<BottomRowTab, boolean>> = {
+  threads: true,
+  messaging: true,
+  bots: true,
+};
+
+function inBottomRow(tab: NavigationTab): tab is BottomRowTab {
+  return (
+    BOTTOM_ROW_TABS.some((candidate) => candidate === tab) &&
+    BOTTOM_ROW_ENABLED[tab as BottomRowTab]
+  );
 }
 
 export function navigationCustomizationAvailable(
@@ -110,12 +112,13 @@ export function visibleNavigationTabs(
   saved?: readonly unknown[],
   hidden?: readonly unknown[],
   capacity = 4,
-) {
-  return enabledNavigationTabs(saved, hidden).slice(0, capacity);
+): readonly NavigationTab[] {
+  return enabledNavigationTabs(saved, hidden).filter(inBottomRow).slice(0, capacity);
 }
 
+/** Enabled destinations that are not in the bottom row; the More page lists them. */
 export function overflowNavigationTabs(saved?: readonly unknown[], hidden?: readonly unknown[]) {
-  return enabledNavigationTabs(saved, hidden).slice(4);
+  return enabledNavigationTabs(saved, hidden).filter((tab) => !inBottomRow(tab));
 }
 
 export function selectedNavigationTab(

@@ -64,9 +64,9 @@ export const DesktopObserveResult = Schema.Struct({
   heldModifiers: Schema.optional(Schema.Array(Schema.String)),
   /** Monotonic uptime in seconds when this frame was captured. */
   monotonicSeconds: Schema.optional(Schema.Number),
-  /** Tandem memory, when this is the turn's first desktop call. */
+  /** Tandem memory, when the thread has not been sent it as it stands. */
   memory: Schema.optional(Schema.String),
-  /** How to work for the Tandem pill, on a pill thread's first desktop call of each turn. */
+  /** How to work for the Tandem pill, when a pill thread's context may not have them. */
   tandemRules: Schema.optional(Schema.String),
   screenshot: Schema.Struct({
     mimeType: Schema.Literal("image/jpeg"),
@@ -101,9 +101,9 @@ export const DesktopActResult = Schema.Struct({
   results: Schema.Array(DesktopActLineResult),
   /** Why the batch ended early: the user stopped desktop control. */
   stopped: Schema.optional(Schema.String),
-  /** Tandem memory, when this is the turn's first desktop call. */
+  /** Tandem memory, when the thread has not been sent it as it stands. */
   memory: Schema.optional(Schema.String),
-  /** How to work for the Tandem pill, on a pill thread's first desktop call of each turn. */
+  /** How to work for the Tandem pill, when a pill thread's context may not have them. */
   tandemRules: Schema.optional(Schema.String),
 });
 export type DesktopActResult = typeof DesktopActResult.Type;
@@ -175,8 +175,39 @@ export const DesktopStepResult = Schema.Struct({
   /** Why the batch ended early: the user stopped, steered or took the mouse. */
   stopped: Schema.optional(Schema.String),
   memory: Schema.optional(Schema.String),
+  /** As on desktop_act, when a step's call was due them. */
+  tandemRules: Schema.optional(Schema.String),
 });
 export type DesktopStepResult = typeof DesktopStepResult.Type;
+
+export const TandemSpeakReplyInput = Schema.Struct({
+  text: Schema.String.annotate({
+    description:
+      "A short reply of 1 to 240 characters, shown in the Tandem pill's bubble on the user's active display.",
+  }),
+  aloud: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Also read the text aloud on this Mac. Defaults to false.",
+    }),
+  ),
+  idempotencyKey: Schema.optional(
+    Schema.String.annotate({
+      description: "Your key for this reply, so a retry does not show or speak it again.",
+    }),
+  ),
+});
+export type TandemSpeakReplyInput = typeof TandemSpeakReplyInput.Type;
+
+export const TandemSpeakReplyResult = Schema.Struct({
+  spoken: Schema.Boolean.annotate({ description: "Whether the text was read aloud." }),
+  shown: Schema.Boolean.annotate({ description: "Whether the text was shown in the pill." }),
+  deduplicated: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "True when this idempotencyKey was already used, so nothing was repeated.",
+    }),
+  ),
+});
+export type TandemSpeakReplyResult = typeof TandemSpeakReplyResult.Type;
 
 export class DesktopControlUnavailableError extends Schema.TaggedError<DesktopControlUnavailableError>()(
   "DesktopControlUnavailableError",

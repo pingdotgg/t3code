@@ -155,6 +155,7 @@ describe("searchSettings", () => {
         "background-activity",
         "keep-awake-while-agents-work",
         "memory-monitor",
+        "heavy-run-queue",
         "git-fetch-interval",
       ]);
     }

@@ -638,9 +638,14 @@ const make = Effect.fn("makeMemoryMonitor")(function* (
         .toSorted((a, b) => b.memoryBytes - a.memoryBytes);
       const topCommands = allCommands.slice(0, limit);
 
+      const queueEnabled = yield* settings.getSettings.pipe(
+        Effect.map((value) => value.heavyRunQueueEnabled),
+        Effect.orElseSucceed(() => false),
+      );
       const recommendations = buildRecommendations({
         host: state.host,
         topCommands,
+        heavyRunQueueEnabled: queueEnabled,
       });
 
       return {

@@ -13,6 +13,8 @@ import {
   type TandemCursorStyle,
   type TandemShowInput,
   type TandemShowResult,
+  type TandemSpeakReplyInput,
+  type TandemSpeakReplyResult,
 } from "@t3tools/contracts/desktopControl";
 import {
   type OrchestrationV2DomainEvent,
@@ -47,7 +49,14 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import * as ClickFinder from "./ClickFinder.ts";
-import { ANSWER_CALLOUT, capPillReply, PILL_REPLY_MAX_CHARS, pillTitle } from "./PillAnswer.ts";
+import { contextEpoch } from "./ContextEpoch.ts";
+import {
+  ANSWER_CALLOUT,
+  capPillReply,
+  classifyPillRequest,
+  PILL_REPLY_MAX_CHARS,
+  pillTitle,
+} from "./PillAnswer.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -100,6 +109,7 @@ const HelperPrompt = Schema.Struct({
   text: Schema.String,
   generation: Schema.optional(Schema.Int),
   revises: Schema.optional(Schema.Boolean),
+  interrupt: Schema.optional(Schema.Boolean),
   // For the timing log, on the helper's monotonic clock.
   voiceStart: Schema.optional(Schema.Number),
   voiceEnd: Schema.optional(Schema.Number),
@@ -111,6 +121,7 @@ const HelperUtterance = Schema.Struct({
   rev: Schema.Int,
   final: Schema.Boolean,
   continuation: Schema.optional(Schema.Boolean),
+  interrupt: Schema.optional(Schema.Boolean),
   text: Schema.String,
   generation: Schema.optional(Schema.Int),
   voiceStart: Schema.optional(Schema.Number),
@@ -136,6 +147,8 @@ export type PillEvent =
       /** Which of the helper's pill requests this is, counted from 1. */
       readonly generation: number;
       readonly revises?: boolean;
+      /** False for a follow-up, which leaves the running batch alone. Defaults to true. */
+      readonly interrupt?: boolean;
       readonly timing?: VoiceTiming.PromptTiming;
     }
   | {
@@ -144,6 +157,8 @@ export type PillEvent =
       readonly rev: number;
       readonly final: boolean;
       readonly continuation: boolean;
+      /** Whether it ends the running batch. Defaults to not being a continuation. */
+      readonly interrupt?: boolean;
       readonly text: string;
       readonly generation: number;
       readonly timing?: VoiceTiming.PromptTiming;
@@ -259,6 +274,20 @@ export type HelperStep =
       readonly corner?: number;
     };
 
+/** Tandem's core tools as the helper names them (docs/internals/23_tandem-core-tools.md). */
+export type TandemOp =
+  | "read_screen"
+  | "act_element"
+  | "list_windows"
+  | "manage_window"
+  | "list_tabs"
+  | "manage_tab";
+const TANDEM_WRITES: ReadonlySet<TandemOp> = new Set([
+  "act_element",
+  "manage_window",
+  "manage_tab",
+]);
+
 export interface Capture {
   /** A JPEG, base64. */
   readonly data: string;
@@ -296,6 +325,11 @@ export class MacHelper extends Context.Service<
       steps: ReadonlyArray<HelperStep>,
       generation: number,
     ) => Effect.Effect<HelperActOutput, DesktopControlUnavailableError>;
+    /** A core tool request; the reply holds `result` or `failure`. */
+    readonly extended: (
+      op: TandemOp,
+      params: Readonly<Record<string, unknown>>,
+    ) => Effect.Effect<unknown, DesktopControlUnavailableError>;
     /** Ends the helper, which takes its cursor and ink off the screen. */
     readonly stop: Effect.Effect<void>;
     /** The user stopping the agent from the Mac: Escape twice, the pill's Stop, or the shortcut. */
@@ -313,10 +347,12 @@ export class MacHelper extends Context.Service<
     /** The answer card under the pill, which Tandem now only clears (empty), as Skydive has none. */
     readonly reply: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
     /**
-     * The agent's reply in words: into its open `answer` callout, else a white bubble below the
-     * pill, grown in place as words arrive. Empty takes it away.
+     * A reply in words from tandem_speak_reply: into the agent's open `answer` callout, else a white
+     * bubble below the pill. Empty takes it away.
      */
     readonly answer: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** Reads `text` aloud on the Mac, cutting off what it was saying. */
+    readonly speak: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** The scrollable reader card on the active display; empty text takes it away. */
     readonly reader: (input: {
       readonly id: string;
@@ -432,6 +468,8 @@ export class Turns extends Context.Service<
     readonly unread: (threadId: ThreadId, messageId: MessageId) => Effect.Effect<boolean>;
     /** Whether the thread's provider supports steering an active run without interrupting tools. */
     readonly canSteer: (threadId: ThreadId) => Effect.Effect<boolean>;
+    /** Changes when the thread's agent may have forgotten a tool result; see ContextEpoch. */
+    readonly contextEpoch: (threadId: ThreadId) => Effect.Effect<string>;
     /** A new thread in the scratch project for the user's request, with `like`'s model if set. */
     readonly launch: (
       text: string,
@@ -463,11 +501,11 @@ const isWaiting = (text: string) => ["…", "..."].includes(text.trim());
 /** The start of a streaming reply that can still become "...". */
 const mayWait = (text: string) => ["", ".", ".."].includes(text.trim());
 
-// The rules open a pill thread and return with each turn's first desktop call (so a compacted
-// context gets them back), never with every utterance: copies grow the conversation and blur with speech.
-const ON_SCREEN = ` To answer about one thing in words, you can first draw \`callout X Y W H "…" id ${ANSWER_CALLOUT}\` beside it (X Y W H: the box around it, in screenshot pixels), then reply: your reply streams into that card.`;
+// The rules open a pill thread and return with a desktop call only when they changed or the context
+// may have lost them, never with every utterance or turn: copies grow the conversation.
+const ON_SCREEN = ` To answer about one thing in words, you can first draw \`callout X Y W H "…" id ${ANSWER_CALLOUT}\` beside it (X Y W H: the box around it, in screenshot pixels), then call tandem_speak_reply: its text fills that card.`;
 
-const LEDGER_RULES = ` Keep pill replies under ${PILL_REPLY_MAX_CHARS} characters ("Done." or a short title). Send any longer answer through tandem_show_answer(title, text), and track multi-step work with tandem_create_task, tandem_update_task and tandem_list_tasks.`;
+const LEDGER_RULES = ` Keep tandem_speak_reply under ${PILL_REPLY_MAX_CHARS} characters. Send any longer answer through tandem_show_answer(title, text), and track multi-step work with tandem_create_task, tandem_update_task and tandem_list_tasks.`;
 
 const openTasks = (summary: string) => `[Open Tandem tasks:\n${summary}]`;
 
@@ -480,16 +518,22 @@ const pillRules = (
 ) =>
   `[Tandem rules for messages from the Tandem pill on my Mac, about what's on my screen. Use desktop_observe and desktop_act when needed.${
     realtime
-      ? ` I speak into the pill live: read past likely transcription errors and fillers. Speech arrives as drafts ([Tandem <id> · draft N]) until a message with the same id says finished. Start reads, looks, and reversible navigation or prep right away on drafts, and adjust if the finished words change. Never send messages, delete, buy, or change roles until the finished message arrives. Keep replies quiet: reply "Done." or a title of at most 5 words; never narrate.`
+      ? ` I speak into the pill live: read past likely transcription errors and fillers. Speech arrives as drafts ([Tandem <id> · draft N]) until a message with the same id says finished. Start reads, looks, and reversible navigation or prep right away on drafts, and adjust if the finished words change. Never send messages, delete, buy, or change roles until the finished message arrives.`
       : patient
         ? ` I speak into the pill: read past likely transcription errors and fillers. A request can reach you in several messages while I'm still talking; start safe work as soon as my intent is clear and adjust when more arrives. If my intent isn't clear yet, reply only "${WAITING_REPLY}".`
         : ""
-  } Ask if my intent stays unclear. For actions, reply "Done." only after it worked; otherwise say briefly what remains. For a question about something on screen, call out the area (a callout, label or highlight near it, not covering controls) and answer in one or two sentences. The pill shows what you are working on; your reply in words shows in a white bubble below it. Leave useful results on screen, update or clear your marks when the subject changes, and never message anyone unless I asked.${answerOnScreen ? ON_SCREEN : ""}${
+  } The action is the response: finish visible actions silently, with no reply, no "Done." and no tandem_speak_reply. Your chat text never appears in the pill. Call tandem_speak_reply only when I asked a question, something failed, you need a decision (including when my intent stays unclear), or the result isn't visible on screen. For a question about something on screen, call out the area (a callout, label or highlight near it, not covering controls) and answer in one or two sentences with tandem_speak_reply.${
+    realtime
+      ? ""
+      : " Each message is marked [Tandem · quick] or [Tandem · research]; for research the one or two sentence limit is off: answer in full, as it goes in a long-form card on screen, not a short pill bubble."
+  } Leave useful results on screen, update or clear your marks when the subject changes, and never message anyone unless I asked.${answerOnScreen ? ON_SCREEN : ""}${
     ledger === undefined ? "" : LEDGER_RULES
   }]${ledger?.summary === undefined ? "" : `\n\n${openTasks(ledger.summary)}`}`;
 
-const fromPill = (text: string, rules: string | undefined) =>
-  `${rules ?? "[From the Tandem pill.]"}\n\n${text}`;
+const requestMarker = (request: string) => `[Tandem · ${classifyPillRequest(request)}]`;
+
+const fromPill = (text: string, rules: string | undefined, preface = "") =>
+  `${rules ?? "[From the Tandem pill.]"}\n\n${requestMarker(text)}\n\n${preface}${text}`;
 
 const utteranceFromPill = (
   text: string,
@@ -499,7 +543,8 @@ const utteranceFromPill = (
   const marker = utterance.final
     ? `[Tandem ${utterance.id} · finished: you may now send, delete, buy or change roles]`
     : `[Tandem ${utterance.id} · draft ${utterance.rev}]`;
-  return `${rules === undefined ? marker : `${rules}\n\n${marker}`}\n\n${text}`;
+  const header = `${marker} ${requestMarker(text)}`;
+  return `${rules === undefined ? header : `${rules}\n\n${header}`}\n\n${text}`;
 };
 
 const utteranceMessageId = (utterance: UtteranceRevision) =>
@@ -515,12 +560,13 @@ const utteranceCommandId = (utterance: UtteranceRevision) =>
 // Orchestration cannot take back a sent message, so the agent is told which request this replaces.
 const revisedFromPill = (text: string, rules: string | undefined) =>
   fromPill(
-    `[This replaces my last message from the pill, which was sent before I finished. Act on this one.]\n\n${text}`,
+    text,
     rules,
+    "[This replaces my last message from the pill, which was sent before I finished. Act on this one.]\n\n",
   );
 
 const CLARIFY =
-  "[Nothing more came from the Tandem pill. If you still can't act on what I said, ask me in one short sentence for what you need; your question shows below the pill. If you can act now, do.]";
+  "[Nothing more came from the Tandem pill. If you still can't act on what I said, call tandem_speak_reply to ask me in one short sentence for what you need. If you can act now, do.]";
 
 const makeTurns = Effect.fn("Turns.make")(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
@@ -643,6 +689,9 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
       if (latestSession === undefined) return true;
       const turns = latestSession.capabilities.turns;
       return turns.supportsActiveSteering === true && turns.activeSteeringInterruptsTools !== true;
+    }),
+    contextEpoch: Effect.fn("Turns.contextEpoch")(function* (threadId) {
+      return yield* contextEpoch(threads, threadId);
     }),
     unread: Effect.fn("Turns.unread")(function* (threadId, messageId) {
       if (
@@ -805,6 +854,21 @@ export class DesktopControl extends Context.Service<
       input: { readonly display?: number | undefined; readonly commands: string },
       caller: Caller,
     ) => Effect.Effect<DesktopActResult, DesktopControlError>;
+    /**
+     * A core tool request under the same rules as observe and act: Tandem on, the user has not
+     * stopped this turn. `screenshot` adds a frame of the result's `activeDisplay`.
+     */
+    readonly extended: (
+      op: TandemOp,
+      params: Readonly<Record<string, unknown>>,
+      caller: Caller,
+      options?: { readonly screenshot?: boolean },
+    ) => Effect.Effect<unknown, DesktopControlError>;
+    /** A short reply in the pill, read aloud when asked; the only words the pill ever shows. */
+    readonly speakReply: (
+      input: TandemSpeakReplyInput,
+      caller: Caller,
+    ) => Effect.Effect<TandemSpeakReplyResult, DesktopControlError>;
     /** Opens the pill's composer on the Mac, for The Hub's own button. */
     readonly openLauncher: Effect.Effect<void, DesktopControlError>;
     /** Puts a long answer in the reader card; empty text dismisses it. */
@@ -882,9 +946,9 @@ const STEERED =
 const USER_INTERRUPTED =
   "Blocked or interrupted by user input. Earlier commands may already have taken effect; check a fresh screenshot before continuing.";
 
-/** The pill's last word for a run that ended. */
+/** The pill's last word for a run that ended; the work ending says enough when it completed. */
 const FINISHED: Partial<Record<OrchestrationV2RunStatus, string>> = {
-  completed: "Done",
+  completed: "",
   interrupted: "Stopped",
   cancelled: "Stopped",
   rolled_back: "Stopped",
@@ -892,28 +956,15 @@ const FINISHED: Partial<Record<OrchestrationV2RunStatus, string>> = {
 };
 /** Restart a helper that ended on its own after this long. */
 const HELPER_RESTART = Duration.seconds(1);
-const ANSWER_BATCH = Duration.millis(120);
-const QUIET_REPLY_WORDS = 3;
-const REALTIME_QUIET_MAX_WORDS = 8;
 /** Quiet from the pill, after a turn that waited for more, before the agent is asked to clarify. */
 const CLARIFY_AFTER = Duration.seconds(4);
-const wordCount = (text: string) => text.split(/\s+/).filter((word) => word !== "").length;
-const truncateWords = (text: string, max: number) => {
-  const words = text.split(/\s+/).filter((word) => word !== "");
-  return words.length <= max ? text : `${words.slice(0, max).join(" ")}…`;
-};
+const SPOKEN_REPLY_MAX_LENGTH = 240;
 
-/** An answer as the pill shows it: plain text, without Markdown's marks. */
-const plainAnswer = (markdown: string) =>
-  markdown
-    .replace(/^ {0,3}(```|~~~).*$/gm, "")
-    .replace(/^ {0,3}#{1,6}\s+/gm, "")
-    .replace(/^(\s*)[-*+]\s+/gm, "$1• ")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/(\*\*|__)(.+?)\1/g, "$2")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+const decodeActiveDisplay = Schema.decodeUnknownOption(
+  Schema.Struct({
+    result: Schema.Struct({ activeDisplay: Schema.Struct({ id: Schema.Number }) }),
+  }),
+);
 
 export const make = Effect.fn("DesktopControl.make")(function* () {
   const helper = yield* MacHelper;
@@ -961,15 +1012,15 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   );
   const pendingUtterances = yield* Ref.make(new Map<string, UtteranceEvent>());
   const inFlightUtterances = yield* Ref.make(new Set<string>());
-  const latestAnswers = yield* Ref.make(
-    new Map<ThreadId, { readonly runId: RunId | null; readonly text: string }>(),
-  );
+  // What tandem_speak_reply already answered for a caller's key, until the pill's session ends.
+  const spokenReplies = yield* Ref.make(new Map<string, TandemSpeakReplyResult>());
   const resetGenerations = Ref.set(routed, 0).pipe(
     Effect.andThen(Ref.set(requests, new Map())),
     Effect.andThen(Ref.set(utterances, new Map())),
     Effect.andThen(Ref.set(delivered, new Map())),
     Effect.andThen(Ref.set(pendingUtterances, new Map())),
     Effect.andThen(Ref.set(inFlightUtterances, new Set())),
+    Effect.andThen(Ref.set(spokenReplies, new Map())),
   );
 
   // A stop ends the agent's turn. Its later calls in that turn are refused, so a model that keeps
@@ -1050,30 +1101,40 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const session = yield* Ref.make<ThreadId | undefined>(undefined);
   // What the pill says it is working on: the latest request, so a revision visibly replaces it.
   const title = yield* Ref.make("");
-  // Threads the pill has spoken to, and the run each last had the Tandem rules in.
-  // "launched": the thread's first message carried the rules, so its first run has them already.
-  const pillThreads = yield* Ref.make(new Map<ThreadId, RunId | null | "launched" | undefined>());
+  // Threads the pill has spoken to, and the rules each was last sent, in which epoch of its context.
+  // No epoch: the thread's first message carried them, before there was one to name.
+  const pillThreads = yield* Ref.make(
+    new Map<ThreadId, { readonly rules: string; readonly epoch?: string } | undefined>(),
+  );
+  const currentRules = Effect.gen(function* () {
+    const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    const summary =
+      current?.tandemTaskLedgerEnabled === true ? yield* ledger.summaryForPrompt : undefined;
+    return pillRules(
+      current?.desktopControlCarefulVoice === true,
+      current?.tandemAnswerOnScreen === true,
+      current?.desktopControlRealtimeVoice === true,
+      current?.tandemTaskLedgerEnabled === true ? { summary } : undefined,
+    );
+  });
+  const joinPill = Effect.fn("DesktopControl.joinPill")(function* (
+    threadId: ThreadId,
+    launched: boolean,
+  ) {
+    if ((yield* Ref.get(pillThreads)).has(threadId)) return;
+    const state = launched ? { rules: yield* currentRules } : undefined;
+    yield* Ref.update(pillThreads, (all) => new Map(all).set(threadId, state));
+  });
   const rulesFor = Effect.fn("DesktopControl.rulesFor")(function* (caller: Caller) {
     const threadId = caller.threadId;
     if (threadId === undefined) return {};
     const seen = yield* Ref.get(pillThreads);
     if (!seen.has(threadId)) return {};
-    const run = (yield* turns.current(threadId))?.run ?? null;
+    const rules = yield* currentRules;
+    const epoch = yield* turns.contextEpoch(threadId);
     const last = seen.get(threadId);
-    if (last === run) return {};
-    yield* Ref.update(pillThreads, (all) => new Map(all).set(threadId, run));
-    if (last === "launched") return {};
-    const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
-    return {
-      tandemRules: pillRules(
-        current?.desktopControlCarefulVoice === true,
-        current?.tandemAnswerOnScreen === true,
-        current?.desktopControlRealtimeVoice === true,
-        current?.tandemTaskLedgerEnabled === true
-          ? { summary: yield* ledger.summaryForPrompt }
-          : undefined,
-      ),
-    };
+    yield* Ref.update(pillThreads, (all) => new Map(all).set(threadId, { rules, epoch }));
+    return last?.rules === rules && (last.epoch ?? epoch) === epoch ? {} : { tandemRules: rules };
   });
   // A turn that only waited for the rest of the request ends with nothing on the pill, not "Done".
   // If the rest doesn't come and the user has stopped talking, the agent is asked to clarify, once
@@ -1111,25 +1172,6 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.map((current) => current.desktopControlRealtimeVoice === true),
     Effect.orElseSucceed(() => false),
   );
-  // A final reply too long for the bubble, not already in the reader card, opens there.
-  const readLongReply = Effect.fn("DesktopControl.readLongReply")(function* (
-    threadId: ThreadId,
-    runId: RunId,
-  ) {
-    if (threadId !== (yield* Ref.get(session)) || !(yield* ledgerOn) || !(yield* wanted)) return;
-    // Real-time runs that only saw drafts stay quiet.
-    if ((yield* isRealtime) && (yield* Ref.get(delivered)).get(threadId)?.final === false) return;
-    const reply = (yield* Ref.get(latestAnswers)).get(threadId);
-    if (reply?.runId !== runId || reply.text.length <= PILL_REPLY_MAX_CHARS) return;
-    if ((yield* Ref.get(readerRuns)).get(threadId) === runId) return;
-    yield* helper
-      .reader({
-        id: "reply",
-        title: (yield* Ref.get(title)) || "Tandem",
-        text: reply.text.slice(0, READER_MAX_CHARS),
-      })
-      .pipe(Effect.ignore);
-  });
   yield* turns.runs.pipe(
     Stream.runForEach(({ threadId, runId, status }) =>
       Effect.gen(function* () {
@@ -1138,33 +1180,19 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         if (word !== undefined) {
           yield* setWait(threadId, (wait) => (wait?.run === runId ? wait : undefined));
         }
-        if (status === "completed") yield* readLongReply(threadId, runId);
         if (threadId !== (yield* Ref.get(owner))) return;
         const realtime = yield* isRealtime;
         if (word === undefined) return yield* show(true, (yield* Ref.get(title)) || "Thinking");
         if (realtime) {
           const state = (yield* Ref.get(delivered)).get(threadId);
-          // Runs that only saw drafts stay quiet; final runs emit at most one short reply on finish.
-          if (state !== undefined && !state.final) {
-            yield* show(false, "");
-            return;
-          }
+          // A run that only saw drafts is not the end of the request.
+          if (state !== undefined && !state.final) return yield* show(false, "");
           yield* show(false, word);
-          if (word === "Done") {
-            const replyText = (yield* Ref.get(latestAnswers)).get(threadId)?.text ?? "";
-            if (wordCount(replyText) > QUIET_REPLY_WORDS) {
-              const words = truncateWords(replyText, REALTIME_QUIET_MAX_WORDS);
-              const short = (yield* ledgerOn) ? capPillReply(words) : words;
-              if ((yield* Ref.getAndSet(answered, short)) !== short) {
-                yield* helper.answer(short).pipe(Effect.ignore);
-              }
-            }
-          }
           yield* voiceTiming.flushThread(threadId);
           return;
         }
-        const quiet = word === "Done" && (yield* Ref.get(waiting)).has(threadId);
-        yield* show(false, quiet ? "" : word);
+        const quiet = status === "completed" && (yield* Ref.get(waiting)).has(threadId);
+        yield* show(false, word);
         if (quiet) yield* askLater(threadId);
         else yield* voiceTiming.flushThread(threadId);
       }),
@@ -1172,16 +1200,11 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.forkScoped,
   );
 
-  // As in Skydive there is no answer card: the session's reply in words streams into its open answer
-  // callout, else a bubble below the pill. Only the latest of each short window reaches the helper.
-  const answered = yield* Ref.make("");
+  // The agent's chat text stays in its thread; only tandem_speak_reply reaches the pill. It is read
+  // here for "…", which says the agent waits for the rest of the request.
   yield* turns.answers.pipe(
-    Stream.tap(({ threadId, runId, text }) =>
+    Stream.runForEach(({ threadId, runId, text }) =>
       Effect.gen(function* () {
-        const plain = plainAnswer(text);
-        yield* Ref.update(latestAnswers, (all) =>
-          new Map(all).set(threadId, { runId, text: plain }),
-        );
         if (yield* isRealtime) return;
         yield* setWait(threadId, (wait) =>
           mayWait(text) || (isWaiting(text) && wait?.run === runId)
@@ -1190,21 +1213,6 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
               ? { run: runId, asked: wait?.asked ?? false }
               : undefined,
         );
-      }),
-    ),
-    Stream.filterEffect(({ threadId }) =>
-      Ref.get(session).pipe(Effect.map((current) => current === threadId)),
-    ),
-    Stream.groupedWithin(256, ANSWER_BATCH),
-    Stream.runForEach((batch) =>
-      Effect.gen(function* () {
-        if (yield* isRealtime) return;
-        const text = plainAnswer(batch.at(-1)?.text ?? "");
-        // "Done." and the like say nothing the action and the pill's status don't already.
-        if (isWaiting(text) || wordCount(text) <= QUIET_REPLY_WORDS) return;
-        const bubble = (yield* ledgerOn) ? capPillReply(text) : text;
-        if ((yield* Ref.getAndSet(answered, bubble)) === bubble) return;
-        yield* helper.answer(bubble).pipe(Effect.ignore);
       }),
     ),
     Effect.forkScoped,
@@ -1302,11 +1310,11 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     text,
     generation,
     revises,
+    interrupt,
     timing,
   }: Extract<PillEvent, { readonly kind: "prompt" }>) {
     const receivedAt = timing?.receivedAt ?? (yield* Clock.currentTimeMillis);
     // The pill names the request it works on, so a revision visibly replaces the one before.
-    yield* Ref.set(answered, "");
     yield* Ref.set(title, pillTitle(text));
     const using = yield* Ref.get(owner);
     const running = using !== undefined && (yield* turns.current(using))?.running === true;
@@ -1321,7 +1329,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
             Effect.map((delivery) => ({ ...delivery, threadId: target })),
             Effect.orElseSucceed(() => undefined),
           );
-    if (target !== undefined && sent !== undefined) {
+    // A follow-up that doesn't interrupt never holds back the batch chosen before it.
+    if (target !== undefined && sent !== undefined && interrupt !== false) {
       yield* Ref.update(requests, (all) =>
         new Map(all).set(target, { messageId: sent.messageId, generation }),
       );
@@ -1348,17 +1357,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       next.delete(threadId);
       return next;
     });
-    yield* Ref.update(latestAnswers, (all) => {
-      if (!all.has(threadId)) return all;
-      const next = new Map(all);
-      next.delete(threadId);
-      return next;
-    });
-    yield* Ref.update(pillThreads, (all) =>
-      all.has(threadId)
-        ? all
-        : new Map(all).set(threadId, sent === undefined ? "launched" : undefined),
-    );
+    yield* joinPill(threadId, sent === undefined);
     yield* Ref.set(owner, threadId);
     yield* show(true, (yield* Ref.get(title)) || "Thinking");
   });
@@ -1385,7 +1384,6 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       yield* ackUtterance(event.id, event.rev, "dropped");
       return;
     }
-    if (!event.continuation) yield* Ref.set(answered, "");
     yield* Ref.set(title, pillTitle(event.text));
     if (target !== undefined) yield* setWait(target, () => undefined);
     const revision: UtteranceRevision = { id: event.id, rev: event.rev, final: event.final };
@@ -1396,7 +1394,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
             Effect.map((delivery) => ({ ...delivery, threadId: target })),
             Effect.orElseSucceed(() => undefined),
           );
-    if (target !== undefined && sent !== undefined && !event.continuation) {
+    if (target !== undefined && sent !== undefined && (event.interrupt ?? !event.continuation)) {
       yield* Ref.update(requests, (all) =>
         new Map(all).set(target, { messageId: sent.messageId, generation: event.generation }),
       );
@@ -1413,12 +1411,6 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     yield* Ref.update(delivered, (all) =>
       new Map(all).set(threadId, { utteranceId: event.id, rev: event.rev, final: event.final }),
     );
-    yield* Ref.update(latestAnswers, (all) => {
-      if (!all.has(threadId)) return all;
-      const next = new Map(all);
-      next.delete(threadId);
-      return next;
-    });
     yield* voiceTiming.dispatched({
       ...deliveredResult,
       revises: event.rev > 1,
@@ -1431,11 +1423,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       },
     });
     yield* Ref.set(session, threadId);
-    yield* Ref.update(pillThreads, (all) =>
-      all.has(threadId)
-        ? all
-        : new Map(all).set(threadId, sent === undefined ? "launched" : undefined),
-    );
+    yield* joinPill(threadId, sent === undefined);
     yield* Ref.set(owner, threadId);
     yield* show(true, (yield* Ref.get(title)) || "Listening");
     yield* ackUtterance(event.id, event.rev, "dispatched");
@@ -1709,7 +1697,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
                     ),
                   ),
                 ),
-                Effect.andThen(Ref.set(answered, "")),
+                Effect.andThen(Ref.set(spokenReplies, new Map())),
                 Effect.andThen(heard),
                 Effect.andThen(voiceTiming.flush),
               )
@@ -2038,6 +2026,100 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         };
   });
 
+  const extended = Effect.fn("DesktopControl.extended")(function* (
+    op: TandemOp,
+    params: Readonly<Record<string, unknown>>,
+    caller: Caller,
+    options?: { readonly screenshot?: boolean },
+  ) {
+    yield* admit(caller);
+    const generation = yield* generationOf(caller);
+    const info = yield* ready;
+    // Tab listing goes through Automation, not Accessibility.
+    if (!info.accessibility && op !== "list_tabs" && op !== "manage_tab") {
+      return yield* unavailable(
+        `macOS has not given ${permissionHolder} Accessibility access. Ask the user to allow it in System Settings > Privacy & Security > Accessibility, then restart it.`,
+      );
+    }
+    if (options?.screenshot && !info.screenRecording) return yield* noScreenRecording();
+    const reply = yield* helper.extended(op, {
+      ...params,
+      generation,
+      hubApp: INSTALL_IDENTITY.productName,
+    });
+    if (TANDEM_WRITES.has(op)) yield* Ref.set(lastAction, yield* Clock.currentTimeMillis);
+    if (!options?.screenshot) return reply;
+    const read = Option.getOrUndefined(decodeActiveDisplay(reply));
+    const display = info.displays.find((d) => d.id === read?.result.activeDisplay.id);
+    if (read === undefined || display === undefined) return reply;
+    yield* touch(display);
+    const shot = yield* frameOf(display);
+    return {
+      result: {
+        ...(reply as { readonly result: object }).result,
+        screenshot: {
+          mimeType: "image/jpeg",
+          data: shot.data,
+          width: shot.width,
+          height: shot.height,
+        },
+      },
+    };
+  });
+
+  const speakReply = Effect.fn("DesktopControl.speakReply")(function* (
+    input: TandemSpeakReplyInput,
+    caller: Caller,
+  ) {
+    const text = input.text.trim();
+    if (text === "" || text.length > SPOKEN_REPLY_MAX_LENGTH) {
+      return yield* unavailable(
+        `Give text of 1 to ${SPOKEN_REPLY_MAX_LENGTH} characters; this one has ${text.length}. Say it in one or two short sentences and call again.`,
+      );
+    }
+    yield* ready;
+    const key =
+      input.idempotencyKey === undefined
+        ? undefined
+        : `${caller.threadId}\n${input.idempotencyKey}`;
+    const before = key === undefined ? undefined : (yield* Ref.get(spokenReplies)).get(key);
+    const aloud = input.aloud === true;
+    if (before === undefined) {
+      const ledgerEnabled = yield* ledgerOn;
+      yield* helper.answer(ledgerEnabled ? capPillReply(text) : text);
+      if (ledgerEnabled && text.length > PILL_REPLY_MAX_CHARS) {
+        const threadId = caller.threadId;
+        const run =
+          threadId === undefined ? undefined : ((yield* turns.current(threadId))?.run ?? null);
+        const alreadyShown =
+          threadId !== undefined && (yield* Ref.get(readerRuns)).get(threadId) === run;
+        if (!alreadyShown) {
+          yield* helper
+            .reader({
+              id: "reply",
+              title: (yield* Ref.get(title)) || "Tandem",
+              text,
+            })
+            .pipe(Effect.ignore);
+        }
+      }
+      if (aloud) yield* helper.speak(text);
+      // Words the user can read end any wait for the rest of their request.
+      if (caller.threadId !== undefined) yield* setWait(caller.threadId, () => undefined);
+    }
+    const result = before ?? { spoken: aloud, shown: true };
+    if (key !== undefined) {
+      yield* Ref.update(spokenReplies, (all) => new Map(all).set(key, result));
+    }
+    yield* Effect.logInfo("tandem_speak_reply", {
+      threadId: caller.threadId,
+      characters: text.length,
+      aloud,
+      deduplicated: before !== undefined,
+    });
+    return before === undefined ? result : { ...result, deduplicated: true };
+  });
+
   const openLauncher = ready.pipe(Effect.andThen(helper.openLauncher));
 
   const pingPill = Effect.fn("DesktopControl.pingPill")(function* (text: string) {
@@ -2049,6 +2131,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   return DesktopControl.of({
     observe,
     act,
+    extended,
+    speakReply,
     openLauncher,
     show: showAnswer,
     pingPill,
@@ -2153,6 +2237,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                     text: value.text,
                     generation: value.generation ?? 0,
                     ...(value.revises === true ? { revises: true } : {}),
+                    ...(value.interrupt === undefined ? {} : { interrupt: value.interrupt }),
                     timing: {
                       receivedAt,
                       ...(value.voiceStart === undefined ? {} : { voiceStart: value.voiceStart }),
@@ -2171,6 +2256,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                       rev: value.rev,
                       final: value.final,
                       continuation: value.continuation === true,
+                      ...(value.interrupt === undefined ? {} : { interrupt: value.interrupt }),
                       text: value.text,
                       generation: value.generation ?? 0,
                       timing: {
@@ -2286,6 +2372,10 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
       Effect.flatMap((value) => decodeAct(value).pipe(Effect.mapError(unreadable))),
     );
 
+  // Longer than the helper's own limits: a waitFor of 10s, and a browser script of 8s.
+  const extended = (op: TandemOp, params: Readonly<Record<string, unknown>>) =>
+    request({ ...params, op }, Duration.seconds(40));
+
   const stop = lock.withPermits(1)(
     Ref.get(current).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: end }))),
   );
@@ -2299,6 +2389,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     request({ op: "reply", text }, undefined).pipe(Effect.flatMap(done));
   const answer = (text: string) =>
     request({ op: "answer", name: ANSWER_CALLOUT, text }, undefined).pipe(Effect.flatMap(done));
+  const speak = (text: string) =>
+    request({ op: "speak", text }, Duration.seconds(5)).pipe(Effect.flatMap(done));
   // `card`, not `id`: a request's `id` numbers the helper's replies.
   const reader = (input: { readonly id: string; readonly title: string; readonly text: string }) =>
     request(
@@ -2316,6 +2408,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     info,
     capture,
     act,
+    extended,
     stop,
     stops: Stream.fromPubSub(stops),
     prompts: Stream.fromPubSub(prompts),
@@ -2324,6 +2417,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     status,
     reply,
     answer,
+    speak,
     reader,
     voice,
     cursor,

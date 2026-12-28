@@ -659,6 +659,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.keepAwakeWhileAgentsWork !== DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork
       ? [gt`Keep awake while agents work`]
       : []),
+    ...(settings.heavyRunQueueEnabled !== DEFAULT_UNIFIED_SETTINGS.heavyRunQueueEnabled
+      ? [gt`Queue heavy runs`]
+      : []),
     ...(settings.defaultThreadEnvMode !== DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode
       ? [gt`New thread mode`]
       : []),
@@ -797,6 +800,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
       memoryMonitorMode: DEFAULT_UNIFIED_SETTINGS.memoryMonitorMode,
       keepAwakeWhileAgentsWork: DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork,
+      heavyRunQueueEnabled: DEFAULT_UNIFIED_SETTINGS.heavyRunQueueEnabled,
       backgroundActivityProfile: DEFAULT_UNIFIED_SETTINGS.backgroundActivityProfile,
       automaticGitFetchInterval: DEFAULT_UNIFIED_SETTINGS.automaticGitFetchInterval,
       providerHealthRefreshInterval: DEFAULT_UNIFIED_SETTINGS.providerHealthRefreshInterval,
@@ -2793,6 +2797,34 @@ export function MaintenanceSettingsPanel() {
                 updateSettings({ keepAwakeWhileAgentsWork: Boolean(checked) })
               }
               aria-label={gt`Keep awake while agents work`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["heavyRunQueueEnabled"]}
+          {...setting("heavy-run-queue")}
+          description={gt`Agents' tests, checks, builds, and installs take turns across all threads, as many at once as free memory allows. The rest pause and continue by themselves. Only on Macs, and never for commands you run yourself.`}
+          resetAction={
+            settings.heavyRunQueueEnabled !== DEFAULT_UNIFIED_SETTINGS.heavyRunQueueEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset queue heavy runs to default`}
+                onClick={() =>
+                  updateSettings({
+                    heavyRunQueueEnabled: DEFAULT_UNIFIED_SETTINGS.heavyRunQueueEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["heavyRunQueueEnabled"]}
+              checked={settings.heavyRunQueueEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ heavyRunQueueEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Queue heavy runs`}
             />
           }
         />

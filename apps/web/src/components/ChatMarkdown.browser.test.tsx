@@ -179,6 +179,13 @@ vi.mock(import("./chat/MermaidDiagram"), async (original) => {
   };
 });
 
+const openUi = vi.hoisted(() => ({ enabled: false, blockLoads: 0 }));
+vi.mock(import("./openui/useOpenUiEnabled"), () => ({ useOpenUiEnabled: () => openUi.enabled }));
+vi.mock(import("./openui/OpenUiBlock"), async (original) => {
+  openUi.blockLoads += 1;
+  return original();
+});
+
 const appearance = vi.hoisted(() => ({
   value: "light" as "light" | "dark",
   listeners: new Set<() => void>(),
@@ -585,6 +592,7 @@ function setup() {
   nativeFileDrag.enabled = false;
   renderDiagram.mockReset();
   threadWorktrees.clear();
+  openUi.enabled = false;
   contextMenuChoice.value = null;
   workspaceSearch.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   filesystemMetadata.mockReset().mockResolvedValue(AsyncResult.success({ entries: [null] }));
@@ -657,6 +665,27 @@ it("keeps a relative workflow run link in the app instead of opening a new windo
     expect(screen.router?.state.location.pathname).toBe("/workflows");
     expect(screen.router?.state.location.search).toMatchObject({ env: "env-1", run: "run-1" });
   });
+});
+
+const OPENUI_FENCE = '```openui-lang\nroot = Card([a], "Status")\na = Text("All green")\n```';
+
+// Runs before any test that turns the flag on: the mocked module loads once per file.
+it("leaves an openui fence as its code block, and never loads the block, while the flag is off", async () => {
+  setup();
+  await using screen = await renderText(OPENUI_FENCE);
+  await vi.waitFor(() =>
+    expect(screen.container.textContent).toContain('root = Card([a], "Status")'),
+  );
+  expect(screen.container.querySelector("[data-openui]")).toBeNull();
+  expect(openUi.blockLoads).toBe(0);
+});
+
+it("draws an openui fence as a card when the flag is on", async () => {
+  setup();
+  openUi.enabled = true;
+  await using screen = await renderText(OPENUI_FENCE);
+  await expect.element(screen.getByRole("region", { name: "Status" })).toBeVisible();
+  await expect.element(screen.getByText("All green")).toBeVisible();
 });
 
 it("reuses the parse of a remounted message that has stable extensions", async () => {

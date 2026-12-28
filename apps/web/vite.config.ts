@@ -513,6 +513,14 @@ export default defineConfig(({ command, mode }) => {
     resolve: {
       tsconfigPaths: true,
       dedupe: ["react", "react-dom"],
+      alias: [
+        // react-lang opens an Inspect widget in development that loads @openuidev/devtools, which
+        // fetches its build from a CDN. Nothing may reach it, in dev, tests or the build.
+        {
+          find: /^@openuidev\/devtools$/,
+          replacement: `${import.meta.dirname}/src/components/openui/devtoolsStub.ts`,
+        },
+      ],
     },
     // Dev transforms default to esnext, so Safari gets `using` it cannot parse.
     // Mirror the build's baseline-widely-available list; Oxc lowers `using` for

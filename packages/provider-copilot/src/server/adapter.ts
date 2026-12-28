@@ -2299,9 +2299,12 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           yield* mcpSessions.read(state.appThreadId),
           { agent: "copilot", cwd: threadCwd, environment },
         );
-        const agentFeedback = yield* host.settings.get.pipe(
-          Effect.map((settings) => settings.agentFeedback.mode),
-          Effect.orElseSucceed(() => "off" as const),
+        const { agentFeedback, openUi } = yield* host.settings.get.pipe(
+          Effect.map((settings) => ({
+            agentFeedback: settings.agentFeedback.mode,
+            openUi: settings.openUiEnabled,
+          })),
+          Effect.orElseSucceed(() => ({ agentFeedback: "off" as const, openUi: false })),
         );
         const config: SessionConfig = {
           cwd: threadCwd,
@@ -2316,6 +2319,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               mcp !== undefined,
               mcp?.capabilities?.has("device") === true,
               mcp?.capabilities?.has("preview") === true,
+              openUi,
             ),
             mcp === undefined ? undefined : BACKGROUND_WAIT_INSTRUCTIONS,
             buildRuntimeInstructions({

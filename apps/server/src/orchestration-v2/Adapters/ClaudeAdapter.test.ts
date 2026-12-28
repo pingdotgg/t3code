@@ -1080,6 +1080,29 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.notInclude(encodeJsonString(logged), "secret-settings-key");
   });
 
+  it("adds the rich-answer guidance to Claude's system prompt only when the setting is on", () => {
+    const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
+      mcpSession: makeMcpSession(ThreadId.make("thread-claude-openui")),
+      readOnlySandbox: false,
+      allowedTools: ["Read"],
+    });
+    const appended = (openUiAvailable: boolean | undefined) => {
+      const { systemPrompt } = ClaudeAdapter.makeClaudeQueryOptions({
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        nativeThreadId: "native-thread-claude-openui",
+        resume: false,
+        cwd: "/workspace",
+        mcpServers: overrides.mcpServers ?? {},
+        environment: {},
+        ...(openUiAvailable === undefined ? {} : { openUiAvailable }),
+      });
+      return (systemPrompt as { readonly append?: string }).append ?? "";
+    };
+    assert.include(appended(true), "## Rich answers (OpenUI)");
+    assert.notInclude(appended(false), "openui-lang");
+    assert.equal(appended(false), appended(undefined));
+  });
+
   it("gives native subagents browser and device blocks only with the corresponding access", async () => {
     const NOT_INSTALLED_BROWSER_RULE =
       "A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.";

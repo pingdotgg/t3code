@@ -72,6 +72,7 @@ export function LabsSettingsPanel() {
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <StudioRow />
+        <OpenUiRow />
         <BotsRow />
         <BotsProactiveGateRows />
         <BackgroundCompactionRow />
@@ -423,6 +424,29 @@ function StudioRow() {
           checked={settings.studioEnabled}
           onCheckedChange={(checked) => updateSettings({ studioEnabled: Boolean(checked) })}
           aria-label={gt`Studio`}
+        />
+      }
+    />
+  );
+}
+
+function OpenUiRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("openui")}
+      settingKeys={["openUiEnabled"]}
+      description={gt`Agents answer with cards, tables, steps and forms instead of long text, and chat draws them. Short replies stay plain. Off by default. A reply that needs your input, such as a form or a button, is drafted into the composer for you to review and send.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["openUiEnabled"]}
+          checked={settings.openUiEnabled}
+          onCheckedChange={(checked) => updateSettings({ openUiEnabled: Boolean(checked) })}
+          aria-label={gt`Rich answers`}
         />
       }
     />

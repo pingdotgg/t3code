@@ -239,6 +239,8 @@ import {
   type MarkdownStreamBlocks,
 } from "@t3tools/shared/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
+import { isOpenUiFenceLanguage } from "@t3tools/openui/blocks";
+import { OpenUiFence } from "./openui/OpenUiFence";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
 import {
@@ -2292,6 +2294,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
       isStreaming,
       onRunShellCommand,
       previewMarkdownFences,
+      environmentId,
+      threadRef,
+      canOperatePreview,
+      linkTargetPreference,
+      openExternalLink,
+      openExternalLinkInPreview,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
     const codeBlock = extractCodeBlock(children);
@@ -2353,7 +2361,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </PreviewableMarkdownFence>
       );
     }
-    return (
+    const codeBlockElement = (
       <MarkdownCodeBlock
         code={codeBlock.code}
         language={language}
@@ -2368,6 +2376,24 @@ const CHAT_MARKDOWN_COMPONENTS = {
       >
         {highlightedCode}
       </MarkdownCodeBlock>
+    );
+    if (!isOpenUiFenceLanguage(language)) return codeBlockElement;
+    return (
+      <OpenUiFence
+        code={codeBlock.code}
+        streaming={isStreaming && !isClosedCodeFence(node, text, codeBlock.code)}
+        environmentId={environmentId}
+        links={{
+          preference: linkTargetPreference,
+          canOpenInPreview:
+            canOperatePreview &&
+            Boolean(threadRef && isPreviewAvailableFor(threadRef.environmentId)),
+          openExternal: openExternalLink,
+          openInPreview: openExternalLinkInPreview,
+        }}
+      >
+        {codeBlockElement}
+      </OpenUiFence>
     );
   },
 } satisfies MarkdownComponents;

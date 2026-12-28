@@ -5,6 +5,46 @@ func isMeaningfulUtterance(_ text: String) -> Bool {
   text.contains { !$0.isWhitespace && !$0.isPunctuation }
 }
 
+/// What the words said into the pill are worth: whether to stop the running actions for them, and
+/// whether there is enough of them to send.
+enum VoiceIntent {
+  private static let stopPhrases = [
+    "stop", "cancel", "wait", "hold on", "never mind", "nevermind", "abort", "don't", "do not",
+  ]
+
+  /// Openers and fillers that say nothing to act on by themselves.
+  private static let openers: Set<String> = [
+    "um", "uh", "er", "erm", "hmm", "mm", "hey", "hi", "ok", "okay", "so", "well", "and", "then", "now",
+    "just", "actually", "tandem", "can", "could", "would", "will", "you", "please", "i", "i'd", "want",
+    "need", "like", "to", "the", "a", "an", "let's", "lets", "open", "go", "me", "my",
+  ]
+
+  private static func words(_ text: String) -> [String] {
+    text.lowercased().replacingOccurrences(of: "’", with: "'")
+      .split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }).map(String.init)
+  }
+
+  /// How many times the words tell Tandem to stop.
+  static func stopCount(_ text: String) -> Int {
+    let padded = " \(words(text).joined(separator: " ")) "
+    return stopPhrases.reduce(0) { $0 + padded.components(separatedBy: " \($1) ").count - 1 }
+  }
+
+  /// New speech ends the running batch only when it says to stop or replaces what was said before;
+  /// anything else waits its turn.
+  static func interrupts(_ text: String, revises: Bool) -> Bool { revises || stopCount(text) > 0 }
+
+  /// Punctuation alone, such as "…", is never a request.
+  static func hasContent(_ text: String) -> Bool {
+    isMeaningfulUtterance(text) && !words(text).isEmpty
+  }
+
+  /// More than openers and fillers, or a word that stops.
+  static func actionable(_ text: String) -> Bool {
+    stopCount(text) > 0 || words(text).contains { !openers.contains($0) }
+  }
+}
+
 /// Decides when something said into the pill is over and should go to the agent. It has no clock
 /// and no AppKit: the launcher feeds it the microphone level and the speech engine's results with
 /// their times, calls `tick` often, and does what it returns.
@@ -142,16 +182,22 @@ struct VoiceEndpointer {
   /// Everything heard so far, now: Return, the send button, or the microphone turned off. The
   /// person chose to send it, so what they say next is a new request, never a revision of it.
   mutating func flush(at now: TimeInterval) -> Action? {
-    let action = send(at: now)
+    let action = send(at: now, asked: true)
     lastSent = nil
     resumed = nil
     return action
   }
 
-  private mutating func send(at now: TimeInterval) -> Action? {
+  /// `asked`: the person chose to send, so a bare opener goes too.
+  private mutating func send(at now: TimeInterval, asked: Bool = false) -> Action? {
     let combined = (finals + (volatile.isEmpty ? [] : [volatile]))
       .joined(separator: " ")
       .trimmingCharacters(in: .whitespacesAndNewlines)
+    // "Um", "can you", "open": kept, so it goes out together with what follows.
+    if !asked, VoiceIntent.hasContent(combined), !VoiceIntent.actionable(combined) {
+      deadline = nil
+      return nil
+    }
     let began = started ?? now
     let voiceEnd = lastLoudInUtterance ?? (lastVoice > 0 ? lastVoice : firstVoice)
     sentVoice = firstVoice.flatMap { start in voiceEnd.map { (start, max(start, $0)) } }
@@ -214,6 +260,8 @@ struct RealtimeVoiceEndpointer {
     let final: Bool
     let continuation: Bool
     let text: String
+    /// Ends the running batch: it revises what was sent, or newly says to stop.
+    let interrupt: Bool
     let voiceStart: TimeInterval?
     let voiceEnd: TimeInterval?
   }
@@ -227,7 +275,6 @@ struct RealtimeVoiceEndpointer {
   static let wordStableAfter: TimeInterval = 0.3
   static let lastWordStableAfter: TimeInterval = 0.5
   static let firstDraftMinWords = 4
-  static let firstDraftClauseMinWords = 3
   static let secondDraftMinNewWords = 4
   static let secondDraftMinGap: TimeInterval = 1.0
   static let maxDrafts = 2
@@ -331,6 +378,8 @@ struct RealtimeVoiceEndpointer {
     let quiet = now - lastVoice
     let hitCap = lastLoud.map { now - $0 >= Self.maxQuietCap } ?? false
     let hitEnd = quiet >= Self.endPause(after: current) || hitCap
+    // A bare opener is kept, so it goes out together with what follows.
+    if hitEnd, !VoiceIntent.actionable(current) { return nil }
 
     if let startedFinalize = finalizingSince {
       if volatileRaw.isEmpty || now - startedFinalize >= Self.finalizeTimeout {
@@ -352,9 +401,12 @@ struct RealtimeVoiceEndpointer {
     guard !stable.isEmpty, Self.normalize(stable) != Self.normalize(lastSentText) else { return nil }
     let words = stable.split(whereSeparator: \.isWhitespace).map(String.init)
 
+    if VoiceIntent.stopCount(stable) > VoiceIntent.stopCount(lastSentText) {
+      return emit(text: stable, final: false, at: now)
+    }
+
     if draftsSent == 0 {
-      let hasClause = words.count >= Self.firstDraftClauseMinWords && Self.endsAtClause(stable)
-      guard words.count >= Self.firstDraftMinWords || hasClause else { return nil }
+      guard words.count >= Self.firstDraftMinWords, VoiceIntent.actionable(stable) else { return nil }
       return emit(text: stable, final: false, at: now)
     }
 
@@ -390,6 +442,8 @@ struct RealtimeVoiceEndpointer {
       final: final,
       continuation: isContinuation,
       text: text,
+      interrupt: (rev > 1 && !isContinuation)
+        || VoiceIntent.stopCount(text) > VoiceIntent.stopCount(lastSentText),
       voiceStart: start,
       voiceEnd: end)
     if final {

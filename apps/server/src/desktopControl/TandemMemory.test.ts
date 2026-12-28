@@ -1,4 +1,4 @@
-import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { TANDEM_MEMORY_DEFAULT } from "@t3tools/contracts/desktopControl";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -81,27 +81,31 @@ describe("TandemMemory", () => {
   const memoryLayer = (enabled: boolean) =>
     layer.pipe(Layer.provide(ServerSettingsService.layerTest({ tandemMemoryEnabled: enabled })));
 
-  it.effect("hands the note to a run's first desktop call and keeps what agents write", () =>
+  it.effect("sends a thread the note once, again only when it changes or may be lost", () =>
     Effect.gen(function* () {
       const memory = yield* TandemMemory;
-      const first = RunId.make("run-1");
-      expect(yield* memory.forTurn(thread, first)).toContain("## Techniques");
-      expect(yield* memory.forTurn(thread, first)).toBeUndefined();
+      expect(yield* memory.forThread(thread, "session:0")).toContain("## Techniques");
+      // Later turns of the same context don't repeat it.
+      expect(yield* memory.forThread(thread, "session:0")).toBeUndefined();
+      expect(yield* memory.forThread(thread, "session:0")).toBeUndefined();
       yield* memory.remember({
         key: "browser",
         about: "this-mac",
         fact: 'Open "Brave Browser Beta"; "Brave Browser" is stable Brave.',
       });
-      expect(yield* memory.forTurn(thread, RunId.make("run-2"))).toContain(
+      expect(yield* memory.forThread(thread, "session:0")).toContain(
         '- browser: Open "Brave Browser Beta"',
       );
+      expect(yield* memory.forThread(thread, "session:0")).toBeUndefined();
+      // After a compaction.
+      expect(yield* memory.forThread(thread, "session:1")).toContain("## Techniques");
     }).pipe(Effect.provide(memoryLayer(true))),
   );
 
   it.effect("stays silent and refuses writes while off", () =>
     Effect.gen(function* () {
       const memory = yield* TandemMemory;
-      expect(yield* memory.forTurn(thread, RunId.make("run-1"))).toBeUndefined();
+      expect(yield* memory.forThread(thread, "session:0")).toBeUndefined();
       const refused = yield* memory.remember({ key: "x", fact: "y" }).pipe(Effect.flip);
       expect(refused.message).toContain("turned off");
     }).pipe(Effect.provide(memoryLayer(false))),

@@ -8,6 +8,8 @@
   <string>TruHub Desktop Control</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>TruHub listens while you turn on listening in its pill, so you can talk to your agent.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>TruHub lists and switches browser tabs when your agent asks.</string>
   <key>LSUIElement</key>
   <true/>
 </dict>

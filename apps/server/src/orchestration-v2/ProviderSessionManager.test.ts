@@ -477,6 +477,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly feedbackModes?: Array<string | undefined>;
+    readonly openUiFlags?: Array<boolean | undefined>;
     readonly prepareCompaction?: ProviderAdapter.ProviderAdapterSessionRuntime["prepareCompaction"];
     readonly interruptTurn?: Effect.Effect<void>;
     readonly beforeUnload?: Effect.Effect<void>;
@@ -632,17 +633,20 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
               Effect.as(threadInput.providerThread),
             ),
           startTurn: (input) =>
-            Effect.sync(() => options.feedbackModes?.push(input.agentFeedback)).pipe(
-              Effect.andThen(options.startTurn ?? Effect.void),
-            ),
+            Effect.sync(() => {
+              options.feedbackModes?.push(input.agentFeedback);
+              options.openUiFlags?.push(input.openUi);
+            }).pipe(Effect.andThen(options.startTurn ?? Effect.void)),
           resumeTurn: (input) =>
-            Effect.sync(() => options.feedbackModes?.push(input.agentFeedback)).pipe(
-              Effect.andThen(options.startTurn ?? Effect.void),
-            ),
+            Effect.sync(() => {
+              options.feedbackModes?.push(input.agentFeedback);
+              options.openUiFlags?.push(input.openUi);
+            }).pipe(Effect.andThen(options.startTurn ?? Effect.void)),
           compactThread: (input) =>
-            Effect.sync(() => options.feedbackModes?.push(input.agentFeedback)).pipe(
-              Effect.andThen(options.startTurn ?? Effect.void),
-            ),
+            Effect.sync(() => {
+              options.feedbackModes?.push(input.agentFeedback);
+              options.openUiFlags?.push(input.openUi);
+            }).pipe(Effect.andThen(options.startTurn ?? Effect.void)),
           ...(options.prepareCompaction === undefined
             ? {}
             : {
@@ -738,6 +742,7 @@ function layerTest(input: {
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly feedbackModes?: Array<string | undefined>;
+  readonly openUiFlags?: Array<boolean | undefined>;
   readonly prepareCompaction?: ProviderAdapter.ProviderAdapterSessionRuntime["prepareCompaction"];
   readonly interruptTurn?: Effect.Effect<void>;
   readonly beforeUnload?: Effect.Effect<void>;
@@ -812,6 +817,7 @@ function layerTest(input: {
         : { hangSessionScopeClose: input.hangSessionScopeClose }),
       ...(input.startTurn === undefined ? {} : { startTurn: input.startTurn }),
       ...(input.feedbackModes === undefined ? {} : { feedbackModes: input.feedbackModes }),
+      ...(input.openUiFlags === undefined ? {} : { openUiFlags: input.openUiFlags }),
       ...(input.prepareCompaction === undefined
         ? {}
         : { prepareCompaction: input.prepareCompaction }),
@@ -3927,65 +3933,73 @@ it.effect(
     }),
 );
 
-it.effect("ProviderSessionManagerV2 sends the feedback mode with every turn it submits", () =>
-  Effect.gen(function* () {
-    const state = yield* Ref.make(emptyState);
-    const feedbackModes: Array<string | undefined> = [];
-    yield* Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("thread-provider-session-manager-feedback-mode");
-      const providerSessionId = idAllocator.derive.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-      });
-      yield* eventSink.write({
-        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
-      });
-      const runtime = yield* manager.open({
-        threadId,
-        providerSessionId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
-      const messageId = yield* idAllocator.allocate.message({ threadId, ordinal: 1 });
-      const turn = {
-        appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
-        threadId,
-        runId,
-        runOrdinal: 1,
-        providerTurnOrdinal: 1,
-        attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
-        rootNodeId: idAllocator.derive.rootNode({ runId }),
-        providerThread: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
-        modelSelection,
-        runtimePolicy,
-      };
-      const message = {
-        createdBy: "user",
-        creationSource: "web",
-        messageId,
-        text: "start",
-        attachments: [],
-      } as const;
-      yield* runtime.startTurn({ ...turn, message });
-      yield* runtime.resumeTurn!({ ...turn, messageId });
-      yield* runtime.compactThread!({ ...turn, message });
-      assert.deepEqual(feedbackModes, ["auto", "auto", "auto"]);
-    }).pipe(
-      Effect.provide(
-        layerTest({
-          state,
-          feedbackModes,
-          serverSettingsLayer: ServerSettings.layerTest({ agentFeedback: { mode: "auto" } }),
-        }),
-      ),
-      Effect.scoped,
-    );
-  }),
+it.effect(
+  "ProviderSessionManagerV2 sends the feedback mode and rich-answer setting with every turn it submits",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const feedbackModes: Array<string | undefined> = [];
+      const openUiFlags: Array<boolean | undefined> = [];
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-feedback-mode");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const messageId = yield* idAllocator.allocate.message({ threadId, ordinal: 1 });
+        const turn = {
+          appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+          threadId,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+          modelSelection,
+          runtimePolicy,
+        };
+        const message = {
+          createdBy: "user",
+          creationSource: "web",
+          messageId,
+          text: "start",
+          attachments: [],
+        } as const;
+        yield* runtime.startTurn({ ...turn, message });
+        yield* runtime.resumeTurn!({ ...turn, messageId });
+        yield* runtime.compactThread!({ ...turn, message });
+        assert.deepEqual(feedbackModes, ["auto", "auto", "auto"]);
+        assert.deepEqual(openUiFlags, [true, true, true]);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            feedbackModes,
+            openUiFlags,
+            serverSettingsLayer: ServerSettings.layerTest({
+              agentFeedback: { mode: "auto" },
+              openUiEnabled: true,
+            }),
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
 );
 
 it.effect("ProviderSessionManagerV2 keeps a bot's gateway server out of T3's MCP gateway", () =>

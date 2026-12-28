@@ -982,7 +982,8 @@ function MaintenanceSections(props: {
     key:
       | "enableProviderUpdateChecks"
       | "continueThreadsAfterServerUpdate"
-      | "keepAwakeWhileAgentsWork",
+      | "keepAwakeWhileAgentsWork"
+      | "heavyRunQueueEnabled",
     title: string,
     description: string,
   ) => ReactNode;
@@ -1040,6 +1041,15 @@ function MaintenanceSections(props: {
           m(
             msg(
               "Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.",
+            ),
+          ),
+        )}
+        {props.toggle(
+          "heavyRunQueueEnabled",
+          m(msg("Queue heavy runs")),
+          m(
+            msg(
+              "Agents' tests, checks, builds, and installs take turns when memory is short. Only on Macs.",
             ),
           ),
         )}

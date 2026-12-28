@@ -716,6 +716,17 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "openui",
+    title: msg("Rich answers"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg(
+        "beta openui rich answers generative ui cards tables steps forms charts buttons agent reply chat",
+      ),
+    ],
+  },
+  {
     id: "bots-beta",
     title: msg("Bots"),
     to: "/settings/labs",
@@ -823,6 +834,14 @@ const SETTINGS_ROWS = [
         "tandem task ledger todo completion pings threads reader card long answer tandem_show_answer",
       ),
     ],
+  },
+  {
+    id: "tandem-extended-tools",
+    title: msg("Extended tools"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem extended tools read screen windows tabs browser elements")],
   },
   {
     id: "tandem-actor-model",
@@ -1267,6 +1286,13 @@ const SETTINGS_ROWS = [
     to: "/settings/maintenance",
     scope: "environment-defaults",
     searchTerms: [msg("ram out of memory oom warn limit stop agents test build dev server")],
+  },
+  {
+    id: "heavy-run-queue",
+    title: msg("Queue heavy runs"),
+    to: "/settings/maintenance",
+    scope: "environment-defaults",
+    searchTerms: [msg("memory ram test build check install typecheck limit parallel agents pause")],
   },
   {
     id: "background-activity",
@@ -2061,6 +2087,10 @@ const SETTINGS_SUBSECTIONS = {
     title: msg("Answers & memory"),
     rows: ["tandem-answer-on-screen", "tandem-memory", "tandem-task-ledger"],
   },
+  "tandem-tools": {
+    title: msg("Tools"),
+    rows: ["tandem-extended-tools"],
+  },
   "tandem-models": {
     title: msg("Models"),
     rows: ["tandem-actor-model", "tandem-planner-model"],
@@ -2143,8 +2173,9 @@ const SETTINGS_SUBSECTIONS = {
     title: msg("Background activity"),
     rows: [
       "background-activity",
-      "memory-monitor",
       "keep-awake-while-agents-work",
+      "memory-monitor",
+      "heavy-run-queue",
       "git-fetch-interval",
     ],
   },

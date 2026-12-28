@@ -10,6 +10,8 @@ import {
   DesktopStepResult,
   TandemShowInput,
   TandemShowResult,
+  TandemSpeakReplyInput,
+  TandemSpeakReplyResult,
   TandemTaskAddInput,
   TandemTaskAddResult,
   TandemTaskListInput,
@@ -84,6 +86,21 @@ const DesktopRememberTool = Tool.make("desktop_remember", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhileTandemMemoryOn);
 
+const TandemSpeakReplyTool = Tool.make("tandem_speak_reply", {
+  description:
+    "Show one short reply in the Tandem pill on the user's Mac, and read it aloud with aloud: true; ordinary chat text stays in the thread and never appears in the pill. Use it only when the user asked a question, something failed, you need a decision, or the result is not visible on screen, such as a sent message or a started background thread. Do not call it after visible actions such as opening, clicking, scrolling or showing something: the action is the response.",
+  parameters: TandemSpeakReplyInput,
+  success: TandemSpeakReplyResult,
+  failure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Speak or show a short Tandem reply")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
+
 const DesktopStepTool = Tool.make("desktop_step", {
   description:
     "Hand routine desktop steps to Tandem's actor, a fast vision model: for each step it finds the target on screen, clicks or types, and checks the expected result, without sending you screenshots. Use it for steps like opening an app, clicking a sidebar item or typing in a composer; describe targets in words, not pixels. It hands back with a reason when a target is missing or ambiguous, or when the screen doesn't show what you expected; then look with desktop_observe and decide. A user stop works as in desktop_act.",
@@ -101,7 +118,11 @@ const DesktopStepTool = Tool.make("desktop_step", {
 
 export const DesktopObserveToolkit = Toolkit.make(DesktopObserveTool);
 export const DesktopStepToolkit = Toolkit.make(DesktopStepTool);
-export const DesktopActToolkit = Toolkit.make(DesktopActTool, DesktopRememberTool);
+export const DesktopActToolkit = Toolkit.make(
+  DesktopActTool,
+  DesktopRememberTool,
+  TandemSpeakReplyTool,
+);
 
 const ledgerDependencies = [
   McpInvocationContext.McpInvocationContext,

@@ -1,5 +1,6 @@
 import type { RoutinePauseRecord, RoutineSystemPauseReason } from "@t3tools/contracts/bots";
 import type { TeamRelayOrgRole, TeamRelayStatus } from "@t3tools/contracts/teamRelay";
+import type { ExtensionVisibility } from "@t3tools/extension-api/web";
 import { mSource, msg, type M } from "gt-react";
 
 export type CommsTab = "chat" | "bots" | "people" | "org" | "compliance";
@@ -25,6 +26,17 @@ const isCommsTab = (value: string): value is CommsTab => Object.hasOwn(COMMS_TAB
 
 export const isRelayAdminRole = (role: TeamRelayOrgRole | null) =>
   role === "super_admin" || role === "admin";
+
+/**
+ * The org bot tools this person sees. The relay enforces them; where the extension's service also
+ * holds the permission, both must allow it.
+ */
+export function orgBotAccess(visible: ExtensionVisibility | null, role: TeamRelayOrgRole | null) {
+  return {
+    fleetTools: visible?.hostPage("bots.fleet") !== false,
+    approvals: isRelayAdminRole(role) && visible?.hostPage("bots.approvals") !== false,
+  };
+}
 
 /**
  * The Messaging tabs this person sees. The relay decides every call; tabs only hide what it would

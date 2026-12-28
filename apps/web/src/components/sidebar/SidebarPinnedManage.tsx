@@ -125,7 +125,7 @@ function BotsPinnedManageConnected({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const { status, tabs } = useCommsTabs(environmentId);
+  const { status, tabs, fleetTools, botApprovals } = useCommsTabs(environmentId);
   const pathname = useLocation({ select: (location) => location.pathname });
   const search = useSearch({ strict: false }) as { readonly tab?: string };
   const isConnected = status?.state === "connected";
@@ -135,16 +135,15 @@ function BotsPinnedManageConnected({
   );
 
   if (!isConnected) return null;
-  const isAdmin = isRelayAdminRole(status.identity?.orgRole ?? null);
   const bots = relayBots.data ?? [];
   const pendingApprovals = bots.filter(
     (bot) => bot.kind === "team" && teamRelayBotState(bot) === "pending",
   ).length;
-  const hasFleetTools = tabs.includes("bots") || bots.length > 0;
+  const hasFleetTools = fleetTools && (tabs.includes("bots") || bots.length > 0);
   const onBotsOrg = pathname === COMMS_TAB_PATHS.bots;
 
   const entries: PinnedManageEntry[] = [];
-  if (isAdmin) {
+  if (botApprovals) {
     entries.push({
       key: "approvals",
       label: gt({ context: "Bots sidebar entry" })`Team bot approvals`,

@@ -195,6 +195,23 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
           onSave={(tandemMemory) => save({ tandemMemory })}
         />
       ) : null}
+      <GroupedSection
+        key="tools"
+        title={m(msg`Tandem tools on ${{ machine: label }}`)}
+        footer={m(
+          msg(
+            "Gives agents tools that read the screen as text and work with controls, windows and browser tabs by name, instead of working from screenshots.",
+          ),
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Extended tools"))}
+          {...note("tandemExtendedToolsEnabled")}
+          value={settings.tandemExtendedToolsEnabled}
+          disabled={locked("tandemExtendedToolsEnabled")}
+          onChange={(value) => save({ tandemExtendedToolsEnabled: value })}
+        />
+      </GroupedSection>
       {liveConfig === null ? null : (
         <GroupedSection
           key="models"
