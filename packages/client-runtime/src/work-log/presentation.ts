@@ -22,6 +22,7 @@ import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-im
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { truncate } from "@t3tools/shared/String";
 import { viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
@@ -390,10 +391,98 @@ export function commandlessCommandLabel(
     : null;
 }
 
+function toolSubject(value: unknown) {
+  if (typeof value !== "string") return undefined;
+  const text = value.trim();
+  if (!text || text.startsWith("{") || text.startsWith("[")) return undefined;
+  return text.replace(/\s+/gu, " ");
+}
+
+function integrationToolPresentation(
+  entry: Pick<
+    WorkLogPresentationEntry,
+    "label" | "toolTitle" | "toolData" | "structuredPayload" | "itemType"
+  >,
+  resolve: M,
+) {
+  const item = entry.structuredPayload;
+  const action = <
+    Icon extends
+      | "repository"
+      | "file-text"
+      | "search"
+      | "code-search"
+      | "issue"
+      | "comments"
+      | "pull-request"
+      | "globe"
+      | "wrench",
+  >(
+    icon: Icon,
+    title: string,
+    subject?: string,
+  ) => ({
+    icon,
+    displayName: truncate(subject ? `${title} · ${subject}` : title, 200),
+    action: undefined,
+  });
+  if (item?.type === "web_search" && item.patterns?.length) {
+    return action("globe", resolve(msg("Web search")), toolSubject(item.patterns[0]));
+  }
+  if (item?.type !== "dynamic_tool" && entry.itemType !== "dynamic_tool") return null;
+  const raw = workEntryToolName(entry) ?? entry.toolTitle;
+  const name = raw
+    ?.split(/__|[.:/]/u)
+    .at(-1)
+    ?.replace(/^github_/iu, "")
+    .toLowerCase();
+  if (!name) return null;
+  const input = asRecord(workEntryToolInput(entry));
+  const query = toolSubject(input?.query ?? input?.q ?? input?.search_query ?? input?.pattern);
+  const repo = toolSubject(input?.repository_full_name ?? input?.repository ?? input?.repo);
+  const number = input?.issue_number ?? input?.pull_number ?? input?.pr_number ?? input?.number;
+  const target =
+    (typeof number === "number" || typeof number === "string") && /^\d+$/u.test(String(number))
+      ? `${repo ?? ""}#${number}`
+      : repo;
+  switch (name) {
+    case "search_repositories":
+    case "search_repos":
+      return action("repository", resolve(msg("Search repositories")), query);
+    case "search_code":
+      return action("code-search", resolve(msg("Search code")), query);
+    case "search_issues":
+      return action("issue", resolve(msg("Search issues")), query);
+    case "search":
+      return action("search", resolve(msg("Search")), query);
+    case "fetch_file":
+    case "get_file_contents": {
+      const path = toolSubject(input?.path ?? input?.file_path ?? input?.filePath);
+      return action("file-text", resolve(msg("Read file")), path ?? repo);
+    }
+    case "fetch_issue":
+    case "get_issue":
+      return action("issue", resolve(msg("Issue")), target);
+    case "fetch_issue_comments":
+    case "list_issue_comments":
+      return action("comments", resolve(msg("Issue comments")), target);
+    case "fetch_pull_request":
+    case "get_pull_request":
+    case "fetch_pr":
+      return action("pull-request", resolve(msg("Pull request")), target);
+    default: {
+      const label = normalizeCompactToolLabel(entry.label).toLowerCase();
+      if (label !== name && label !== raw?.toLowerCase()) return null;
+      if (!/^[a-z]+(?:_[a-z0-9]+)+$/u.test(name)) return null;
+      return action("wrench", name[0]!.toUpperCase() + name.slice(1).replaceAll("_", " "));
+    }
+  }
+}
+
 export function resolveWorkEntryToolPresentation(
   entry: Pick<
     WorkLogPresentationEntry,
-    "label" | "toolTitle" | "toolData" | "toolLifecycleStatus" | "structuredPayload"
+    "label" | "toolTitle" | "toolData" | "toolLifecycleStatus" | "structuredPayload" | "itemType"
   >,
   fallbackStatus?: "inProgress" | "completed",
   resolve: M = mSource,
@@ -402,8 +491,9 @@ export function resolveWorkEntryToolPresentation(
     workEntryToolName(entry),
     workEntryToolInput(entry),
   );
+  if (!definition) return integrationToolPresentation(entry, resolve);
   const output = workEntryToolOutput(entry);
-  const failed = definition !== null && t3ToolResultIndicatesFailure(output);
+  const failed = t3ToolResultIndicatesFailure(output);
   const status = entry.toolLifecycleStatus ?? fallbackStatus;
   return resolveT3McpToolPresentation(
     definition,

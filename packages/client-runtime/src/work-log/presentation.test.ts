@@ -162,6 +162,33 @@ describe("workEntryIndicatesToolFailure", () => {
 });
 
 describe("resolveWorkEntryToolPresentation", () => {
+  it("distinguishes namespaced GitHub actions without printing tool envelopes", () => {
+    const entry = {
+      itemType: "dynamic_tool" as const,
+      label: "Search_repositories",
+      toolData: {
+        toolName: "mcp__codex_apps__github__search_repositories",
+        input: { query: "audio client", cursor: "internal" },
+      },
+    };
+    expect(resolveWorkEntryToolPresentation(entry)).toMatchObject({
+      icon: "repository",
+      displayName: "Search repositories · audio client",
+    });
+    expect(
+      resolveWorkEntryToolPresentation({
+        ...entry,
+        toolData: { server: "github", tool: "fetch_file", arguments: { path: "src/client.ts" } },
+      }),
+    ).toMatchObject({ icon: "file-text", displayName: "Read file · src/client.ts" });
+    expect(
+      resolveWorkEntryToolPresentation({
+        ...entry,
+        toolData: { input: { query: '{"cursor":"internal"}' } },
+      })?.displayName,
+    ).toBe("Search repositories");
+  });
+
   it("shows returned MCP errors as failures even in the live activity row", () => {
     const entry: WorkLogPresentationEntry = {
       id: "clone",

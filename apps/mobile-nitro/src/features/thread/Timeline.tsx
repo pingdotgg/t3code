@@ -231,6 +231,14 @@ const ACTIVITY_SYMBOL: Record<ThreadFeedActivity["icon"], string> = {
 };
 
 const SUMMARY_TOOL_SYMBOL = {
+  repository: "arrow.triangle.branch",
+  "file-text": "doc.text",
+  "code-search": "chevron.left.forwardslash.chevron.right",
+  issue: "git.issue",
+  comments: "bubble.left.and.bubble.right",
+  search: "magnifyingglass",
+  globe: "globe",
+  wrench: "wrench",
   browser: "safari",
   device: "iphone",
   "pull-request": "arrow.triangle.pull",
@@ -1607,7 +1615,7 @@ const WorkRow = memo(function WorkRow(props: {
     !usageLimit &&
     (row.icon === "alert" || row.icon === "warning");
   const failed = row.status === "failure";
-  const toolIcon = tool?.icon;
+  const toolIcon = tool && SUMMARY_TOOL_SYMBOL[tool.icon];
   const icon = item.type === "reasoning" ? "brain" : (toolIcon ?? ACTIVITY_SYMBOL[row.icon]);
   const tone = usageLimit ? theme.warningForeground : destructive ? theme.closed : undefined;
   // A sign-in notice opens its sheet instead; signed in or turned off, it is an ordinary row again.

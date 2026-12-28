@@ -318,6 +318,10 @@ Open **Settings → Appearance** and enable **Summarize running commands** to re
 
 ![Earlier calls and live output after expanding the current command](./docs/screenshots/ak-command-history.png)
 
+Tool history shows the action alongside its search query, file path or issue number when available. Select a row to inspect its output.
+
+![Repository searches, files and issue activity](./docs/screenshots/ak-tool-actions.png)
+
 ### CLI sessions and AI memory
 
 Choose **New thread**, open the project picker and select **Import CLI Session**. You can also find it in the command palette.

@@ -56,6 +56,8 @@ import { ProviderStartingIcon } from "./ProviderStartingIcon";
 import { TimelineRowTimestamp, LiveActivityLabel } from "./TimelineRowParts";
 import {
   failedToolIconClassName,
+  toolActionTint,
+  ToolActionLabel,
   toolIconAcceptsTint,
   ToolActivityIconView,
 } from "./TimelineToolActivityIcon";
@@ -629,7 +631,7 @@ function LiveActivityRow({
                 ? failedToolIconClassName
                 : highlighted
                   ? "text-foreground"
-                  : "text-icon-muted",
+                  : toolActionTint(iconName),
             )}
             role={failed ? "img" : undefined}
             aria-label={failed ? gt`Tool call failed` : undefined}
@@ -641,7 +643,7 @@ function LiveActivityRow({
                 icon={toolIcon}
                 fallbackName={iconName}
                 className="block size-4 shrink-0 stroke-2"
-                muted={!highlighted}
+                muted={!highlighted && !failed}
               />
             )}
           </span>
@@ -812,6 +814,8 @@ export function LiveWorkEntryTimelineRow({
             />
           ) : threadLabel ? (
             <ThreadReadLabel label={threadLabel} linked={false} />
+          ) : row.entry.itemType === "dynamic_tool" || row.entry.itemType === "web_search" ? (
+            <ToolActionLabel label={label} />
           ) : (
             label
           )

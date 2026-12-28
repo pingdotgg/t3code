@@ -145,6 +145,29 @@ export const THREAD_DISCLOSURE_TRANSITION_MS = 180;
 const WORK_LOG_LAYOUT_TRANSITION = LinearTransition.duration(THREAD_DISCLOSURE_TRANSITION_MS);
 const WORK_LOG_DETAIL_ENTER_TRANSITION = FadeIn.duration(140);
 const WORK_LOG_DETAIL_EXIT_TRANSITION = FadeOut.duration(120);
+type ToolIcon = NonNullable<ReturnType<typeof resolveWorkEntryToolPresentation>>["icon"];
+
+function toolSymbol(icon: ToolIcon | "brain"): WorkContentIcon {
+  switch (icon) {
+    case "repository":
+      return "arrow.triangle.branch";
+    case "file-text":
+      return "doc.text";
+    case "code-search":
+      return "chevron.left.forwardslash.chevron.right";
+    case "issue":
+      return "git.issue";
+    case "comments":
+      return "bubble.left.and.bubble.right";
+    case "search":
+    case "globe":
+    case "wrench":
+      return workRowSymbolName(icon);
+    default:
+      return icon;
+  }
+}
+
 type WorkContentIcon =
   | AppSymbolName
   | "browser"
@@ -1445,7 +1468,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     !isSystemNotice && !isUsageLimit && (row.icon === "alert" || row.icon === "warning");
   const failed = row.status === "failure";
   const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon ?? serverIcon;
-  const icon = reasoning ? "brain" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
+  const icon = reasoning
+    ? "brain"
+    : toolPresentation
+      ? toolSymbol(toolPresentation.icon)
+      : workRowSymbolName(row.icon);
 
   // The nested list repositions its siblings as soon as the row changes size.
   const layout = row.groupedToolDetail ? undefined : WORK_LOG_LAYOUT_TRANSITION;
@@ -1842,7 +1869,7 @@ export function ThreadWorkGroupToggle(props: {
   readonly iconSubtleColor: import("react-native").ColorValue;
   readonly summary: string;
   readonly summaryKind: ToolGroupSummaryKind;
-  readonly summaryToolIcon?: "browser" | "device" | "t3-code" | "pull-request" | "brain";
+  readonly summaryToolIcon?: ToolIcon | "brain";
   readonly themeAppearance: "light" | "dark";
   readonly toolSurface?: import("@t3tools/contracts/providerRuntime").ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;
@@ -1870,11 +1897,11 @@ export function ThreadWorkGroupToggle(props: {
     ? gt`${{ preview: props.summary }}, tool call failed`
     : props.summary;
   const accessibilityLabel = thought ? `${thought} ${statusLabel}` : statusLabel;
-  const icon =
-    props.summaryToolIcon ??
-    (props.toolSurface
+  const icon = props.summaryToolIcon
+    ? toolSymbol(props.summaryToolIcon)
+    : props.toolSurface
       ? workRowSymbolName(props.toolSurface)
-      : toolGroupSummarySymbolName(props.summaryKind));
+      : toolGroupSummarySymbolName(props.summaryKind);
 
   return (
     <WorkLogBlock layout="group-header">

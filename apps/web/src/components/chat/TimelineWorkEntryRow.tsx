@@ -102,6 +102,8 @@ import {
 import { MESSAGE_HEADING_LEVEL, TimelineRowTimestamp, LiveActivityLabel } from "./TimelineRowParts";
 import {
   failedToolIconClassName,
+  toolActionTint,
+  ToolActionLabel,
   toolIconAcceptsTint,
   ToolActivityIconView,
 } from "./TimelineToolActivityIcon";
@@ -852,7 +854,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         : showFailedIndicator
           ? failedToolIconClassName
           : workEntry.tone === "tool"
-            ? "text-icon-muted"
+            ? toolActionTint(entryIconName)
             : toneIconClassName,
   );
   const headingClass = showWarningIndicator
@@ -930,7 +932,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             icon={entryToolIcon}
             fallbackName={entryIconName}
             className="block size-4 shrink-0 stroke-2"
-            muted
+            muted={!showFailedIndicator}
           />
         </span>
       }
@@ -973,7 +975,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   }
                   wrap={wrapLabel}
                 >
-                  {previewText}
+                  {workEntry.itemType === "dynamic_tool" || workEntry.itemType === "web_search" ? (
+                    <ToolActionLabel label={previewText} />
+                  ) : (
+                    previewText
+                  )}
                 </LiveActivityLabel>
               )}
             </span>

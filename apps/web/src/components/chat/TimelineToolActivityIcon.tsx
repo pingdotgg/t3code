@@ -6,6 +6,11 @@ import { getProjectFaviconCacheKey } from "@t3tools/shared/projectFavicon";
 import { use, useState } from "react";
 import { T3Wordmark } from "../T3Wordmark";
 import {
+  BookMarkedIcon,
+  FileTextIcon,
+  FileCode2Icon,
+  CircleDotIcon,
+  MessagesSquareIcon,
   BotIcon,
   BrainIcon,
   CheckIcon,
@@ -28,7 +33,34 @@ import { useAssetUrlState } from "../../assets/assetUrls";
 import { cn } from "~/lib/utils";
 import { TimelineRowCtx } from "./timelineRowContext";
 
-export const failedToolIconClassName = "text-tool-error-icon/40";
+export const failedToolIconClassName = "text-tool-error-icon";
+
+export function toolActionTint(name: WorkEntryIconName) {
+  switch (name) {
+    case "repository":
+    case "code-search":
+      return "text-info";
+    case "file-text":
+      return "text-success";
+    case "comments":
+    case "issue":
+      return "text-violet-500 dark:text-violet-400";
+    default:
+      return "text-icon-muted";
+  }
+}
+
+export function ToolActionLabel({ label }: { label: string }) {
+  const separator = label.indexOf(" · ");
+  if (separator < 0) return label;
+  return (
+    <>
+      <span className="font-medium">{label.slice(0, separator)}</span>
+      <span className="mx-1.5 opacity-50">·</span>
+      <bdi className="opacity-80">{label.slice(separator + 3)}</bdi>
+    </>
+  );
+}
 
 export function toolIconAcceptsTint(toolIcon: ToolActivityIcon | undefined): boolean {
   return toolIcon === undefined;
@@ -237,6 +269,16 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
       return <GlobeIcon className={className} aria-hidden />;
     case "hammer":
       return <HammerIcon className={className} aria-hidden />;
+    case "repository":
+      return <BookMarkedIcon className={className} aria-hidden />;
+    case "file-text":
+      return <FileTextIcon className={className} aria-hidden />;
+    case "code-search":
+      return <FileCode2Icon className={className} aria-hidden />;
+    case "issue":
+      return <CircleDotIcon className={className} aria-hidden />;
+    case "comments":
+      return <MessagesSquareIcon className={className} aria-hidden />;
     case "search":
       return <SearchIcon className={className} aria-hidden />;
     case "message-circle":
