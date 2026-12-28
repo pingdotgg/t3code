@@ -12,19 +12,18 @@ export const CLIENT_SETTINGS_FILE_NAME = "client-settings.json";
 const decodeClientSettingsDocument = Schema.decodeEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
 );
-// A value this build cannot read uses its default, so one bad key does not reject the whole file.
-const decodeClientSettingsValue = Schema.decodeUnknownEffect(
-  ClientSettingsSchema.mapFields(
-    (fields) =>
-      Record.map(fields, (field: Schema.Top, key) =>
-        field.pipe(
-          Schema.catchDecoding(() =>
-            Effect.succeed(Option.fromUndefinedOr(DEFAULT_CLIENT_SETTINGS[key])),
-          ),
+/** Reads saved client settings. A value this build cannot read uses its default; the rest load. */
+export const SavedClientSettings = ClientSettingsSchema.mapFields(
+  (fields) =>
+    Record.map(fields, (field: Schema.Top, key) =>
+      field.pipe(
+        Schema.catchDecoding(() =>
+          Effect.succeed(Option.fromUndefinedOr(DEFAULT_CLIENT_SETTINGS[key])),
         ),
-      ) as unknown as typeof fields,
-  ),
+      ),
+    ) as unknown as typeof fields,
 );
+const decodeClientSettingsValue = Schema.decodeUnknownEffect(SavedClientSettings);
 
 /** Decodes the file's `{ settings: {...} }` document or its flat legacy shape. */
 export const decodeClientSettingsJson = Effect.fnUntraced(function* (raw: string) {
