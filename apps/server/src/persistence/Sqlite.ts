@@ -19,6 +19,10 @@ import {
 } from "./Migrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
+import {
+  convertPendingNoCopyOnWrite,
+  noteNoCopyOnWriteConversion,
+} from "./noCopyOnWriteConversion.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
@@ -222,6 +226,19 @@ const makeLayerConfig = <E, R>(
   );
 
 export const layerConfig = makeLayerConfig(layerFromPath);
+
+/** For the server that owns the T3 home: it alone may replace the database file. */
+export const layerServerConfig = Layer.unwrap(
+  Effect.gen(function* () {
+    const { dbPath } = yield* ServerConfig.ServerConfig;
+    yield* initializeV2Database(dbPath);
+    yield* convertPendingNoCopyOnWrite(dbPath);
+    return Layer.merge(
+      layerFromPath(dbPath),
+      Layer.effectDiscard(Effect.forkScoped(noteNoCopyOnWriteConversion(dbPath))),
+    );
+  }),
+);
 
 /** For CLI commands: pending migrations run only while no server owns the T3 home. */
 export const layerCliConfig = makeLayerConfig(
