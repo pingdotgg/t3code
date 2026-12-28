@@ -70,6 +70,7 @@ export function remarkGithubAlerts() {
   return (tree: MarkdownAstNode, file?: unknown) => {
     const source = alertSource(file);
     const visit = (node: MarkdownAstNode) => {
+      if (node.type === "paragraph" || node.type === "heading" || node.type === "table") return;
       node.children?.forEach(visit);
       readGithubAlert(node, source);
     };

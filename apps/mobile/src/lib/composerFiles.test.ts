@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
 import type { ImagePickerAsset } from "expo-image-picker";
 
 // Bytes of image files the tests create, so stored attachments can be read back and measured.
@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   pickFile: vi.fn(),
   pickMedia: vi.fn(),
   copy: vi.fn(),
+  copyContentWithinLimit: vi.fn(),
   delete: vi.fn(),
   open: vi.fn(),
   size: vi.fn(),
@@ -89,6 +90,9 @@ vi.mock("expo-file-system", () => {
   };
 });
 
+vi.mock("expo", () => ({
+  requireNativeModule: () => ({ copyContentWithinLimit: mocks.copyContentWithinLimit }),
+}));
 vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: mocks.pickMedia }));
 vi.mock("expo-document-picker", () => ({ getDocumentAsync: mocks.pickFile }));
 vi.mock("expo-image-manipulator", () => ({
@@ -98,7 +102,9 @@ vi.mock("expo-image-manipulator", () => ({
 vi.mock("./uuid", () => ({ uuidv4: () => "attachment-id" }));
 
 import {
+  convertPastedFilesToAttachments,
   isComposerImageAttachment,
+  isPastedFileUri,
   pickComposerFiles,
   pickComposerImages,
   pickComposerMedia,
@@ -120,11 +126,13 @@ function sizeOtherFilesAs(bytes: number): void {
 
 describe("composer file attachments", () => {
   beforeEach(() => {
+    vi.unstubAllEnvs();
     mocks.documentUri = "file:///documents";
     mocks.cacheUri = "file:///caches";
     mocks.pickFile.mockReset();
     mocks.pickMedia.mockReset();
     mocks.copy.mockReset();
+    mocks.copyContentWithinLimit.mockReset();
     mocks.delete.mockReset();
     mocks.open.mockReset();
     mocks.size.mockReset();
@@ -177,6 +185,7 @@ describe("composer file attachments", () => {
       mocks.manipulate.mockImplementation((source: string | Size) => {
         let size = typeof source === "string" ? native.size : source;
         const context = {
+          release: vi.fn(),
           resize(next: Size) {
             native.resizes.push(next);
             size = next;
@@ -208,7 +217,10 @@ describe("composer file attachments", () => {
         const result = await pickComposerImages({ existingCount: 0 });
 
         expect(mocks.pickMedia).toHaveBeenCalledWith(expect.objectContaining({ base64: false }));
-        expect(mocks.manipulate).toHaveBeenCalledWith(photo.uri);
+        expect(mocks.manipulate).toHaveBeenCalledWith(photo.uri, {
+          maxWidth: 2000,
+          maxHeight: 2000,
+        });
         expect(mocks.readBase64).not.toHaveBeenCalled();
         expect(result).toEqual({
           images: [
@@ -410,6 +422,7 @@ describe("composer file attachments", () => {
         Buffer.from("<!doctype html><title>404</title>").toString("base64"),
       );
       mocks.manipulate.mockReturnValue({
+        release: vi.fn(),
         renderAsync: async () => {
           throw new Error("Could not decode image");
         },
@@ -525,6 +538,7 @@ describe("composer file attachments", () => {
       }));
       mocks.manipulate.mockImplementation(() => {
         const context = {
+          release: vi.fn(),
           resize: (size: unknown) => {
             resize(size);
             return context;
@@ -603,6 +617,7 @@ describe("composer file attachments", () => {
       ],
     });
     mocks.size.mockReturnValue(620_992);
+    mocks.copyContentWithinLimit.mockResolvedValue(true);
 
     await expect(pickComposerFiles({ existingCount: 0 })).resolves.toEqual({
       files: [
@@ -617,10 +632,10 @@ describe("composer file attachments", () => {
       ],
       error: null,
     });
-    expect(mocks.pickFile).toHaveBeenCalledWith({ multiple: true, copyToCacheDirectory: true });
-    expect(mocks.copy).toHaveBeenCalledWith(
+    expect(mocks.copyContentWithinLimit).toHaveBeenCalledWith(
       uri,
       "file:///documents/t3-composer-attachments/attachment-id-preview-h264.mp4",
+      50 * 1024 * 1024,
     );
     expect(mocks.delete).not.toHaveBeenCalled();
   });
@@ -661,17 +676,9 @@ describe("composer file attachments", () => {
     expect(mocks.copy).not.toHaveBeenCalled();
   });
 
-  it.each([0])("copies an Android SAF file when the picker size is %s", async (size) => {
-    const reader = {
-      readBytes: vi
-        .fn()
-        .mockReturnValueOnce(new Uint8Array(42))
-        .mockReturnValueOnce(new Uint8Array()),
-      close: vi.fn(),
-    };
-    const writer = { writeBytes: vi.fn(), close: vi.fn() };
+  it("copies an Android file whose provider reports no size and only streams", async () => {
     mocks.size.mockImplementation((uri: string) => (uri.startsWith("content:") ? 0 : 42));
-    mocks.open.mockImplementation((uri: string) => (uri.startsWith("content:") ? reader : writer));
+    mocks.copyContentWithinLimit.mockResolvedValue(true);
     mocks.pickFile.mockResolvedValue({
       canceled: false,
       assets: [
@@ -679,7 +686,7 @@ describe("composer file attachments", () => {
           uri: "content://shared/report",
           name: "report.pdf",
           mimeType: "application/pdf",
-          size,
+          size: 0,
         },
       ],
     });
@@ -697,6 +704,24 @@ describe("composer file attachments", () => {
       ],
       error: null,
     });
+  });
+
+  it("stops at the limit when an Android pick of unknown size is too large to store", async () => {
+    vi.stubEnv("EXPO_OS", "android");
+    mocks.pickFile.mockImplementation(async (options: { copyToCacheDirectory: boolean }) => {
+      if (options.copyToCacheDirectory) throw new Error("No space left on device");
+      return {
+        canceled: false,
+        assets: [{ uri: "content://shared/archive", name: "archive.zip", size: null }],
+      };
+    });
+    mocks.copyContentWithinLimit.mockResolvedValue(false);
+
+    await expect(pickComposerFiles({ existingCount: 0 })).resolves.toEqual({
+      files: [],
+      error: "'archive.zip' exceeds the 50 MB attachment limit.",
+    });
+    expect(mocks.copy).not.toHaveBeenCalled();
   });
 
   it("deletes app-owned attachments without touching user-owned files", async () => {
@@ -728,5 +753,23 @@ describe("composer file attachments", () => {
     expect(mocks.delete.mock.calls).toEqual([
       [`${mocks.documentUri}/t3-composer-attachments/${fileName}`],
     ]);
+  });
+});
+
+describe("pasted files", () => {
+  it("attaches a file staged by the iOS composer under its original name", async () => {
+    sizeOtherFilesAs(5);
+    const directory = "file:///tmp/t3-composer-paste";
+    const id = "0F4C2A52-9A31-4F0E-8C55-1B2D3E4F5A6B";
+    const uri = `${directory}/${id}-Q3%20report%20100%25.pdf`;
+    expect([uri, `${directory}/${id}.png`].map(isPastedFileUri)).toEqual([true, false]);
+
+    const result = await convertPastedFilesToAttachments({ uris: [uri], maxBytes: 10 });
+
+    expect(result).toMatchObject({
+      attachments: [{ type: "file", name: "Q3 report 100%.pdf", sizeBytes: 5 }],
+      error: null,
+    });
+    expect(mocks.delete).toHaveBeenCalledWith(uri);
   });
 });

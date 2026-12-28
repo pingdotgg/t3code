@@ -24,10 +24,12 @@ import {
   isEnvironmentShellPending,
   projectWorkspaceState,
 } from "@t3tools/client-runtime/state/workspace";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -59,6 +61,22 @@ export const environmentOperateScopesAtom = Atom.make((get) => {
 export const environmentServerConfigsAtom = createEnvironmentServerConfigsAtom({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
+});
+
+let previousThreadGroupEnvironmentIds: ReadonlySet<EnvironmentId> = new Set();
+/**
+ * The environments whose Thread groups setting is on. The whole config map is replaced when any
+ * environment's config is, so the list reads this, which stays the same set until an answer changes.
+ */
+export const threadGroupEnvironmentIdsAtom = Atom.make((get) => {
+  const next = new Set<EnvironmentId>();
+  for (const environmentId of enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))) {
+    if (get(serverEnvironment.threadGroupsEnabledAtom(environmentId))) next.add(environmentId);
+  }
+  const previous = previousThreadGroupEnvironmentIds;
+  if (next.size === previous.size && [...next].every((id) => previous.has(id))) return previous;
+  previousThreadGroupEnvironmentIds = next;
+  return next;
 });
 
 export const { connectedEnvironmentIdsAtom } = createEnvironmentSummaryAtoms({

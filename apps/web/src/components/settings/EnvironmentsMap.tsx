@@ -14,7 +14,8 @@ import {
 } from "@t3tools/client-runtime/link-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
-import { AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { useGT, useMessages, plural, part, n } from "gt-react";
@@ -1910,7 +1911,10 @@ const FleetScene = memo(function FleetScene({
             >
               <span className="flex min-h-0 min-w-0 flex-1 flex-col justify-center px-2.5 pr-8">
                 <span className="flex items-center gap-1.5">
-                  <span className="truncate text-xs leading-4 font-semibold text-foreground">
+                  <span
+                    dir="auto"
+                    className="truncate text-xs leading-4 font-semibold text-foreground"
+                  >
                     {group ?? rangeLabel}
                   </span>
                   {group === null ? null : (

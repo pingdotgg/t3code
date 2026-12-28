@@ -2,7 +2,7 @@ import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import {
-  expandGithubEmojiAliases,
+  expandGithubEmojiAliasesInMarkdown,
   makePullRequestMediaKindAtom,
   splitPullRequestBody,
   type PullRequestBodySegment,
@@ -12,7 +12,7 @@ import {
   resolveRelativeArtifactLink,
 } from "@t3tools/client-runtime/pull-request-references";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
 import { msg } from "gt-i18n";
 import {
@@ -241,7 +241,7 @@ function ForgeMediaAttachment(props: {
   if (kind === null) {
     return (
       <Pressable onPress={() => openUrl(props.url)} layout={{ paddingTop: 2, paddingBottom: 2 }}>
-        <Text fontSize={14} color={theme.primary} numberOfLines={1} iosRenderer="label">
+        <Text fontSize={14} color={theme.primaryText} numberOfLines={1} iosRenderer="label">
           {name}
         </Text>
       </Pressable>
@@ -342,7 +342,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
 
   const imageAttributes = sourceControlClients.find(changeRequest?.provider ?? "")?.imageAttributes;
   const expanded = useMemo(() => {
-    const text = expandGithubEmojiAliases(props.text);
+    const text = expandGithubEmojiAliasesInMarkdown(props.text);
     return imageAttributes ? markdownWithoutImageAttributes(text, imageAttributes) : text;
   }, [props.text, imageAttributes]);
   const segments = useMemo(
@@ -373,6 +373,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
         return (
           <Markdown
             key={segment.id}
+            variant="forge"
             text={segment.text}
             onLinkPress={onLinkPress}
             onTaskListItemPress={props.onTaskListItemPress}
@@ -418,6 +419,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
   if (segments.length === 1 && segments[0]?.kind === "markdown") {
     return (
       <Markdown
+        variant="forge"
         text={segments[0].text}
         onLinkPress={onLinkPress}
         onTaskListItemPress={props.onTaskListItemPress}

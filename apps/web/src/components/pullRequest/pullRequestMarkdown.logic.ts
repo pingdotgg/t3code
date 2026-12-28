@@ -13,7 +13,7 @@ import {
   wordsHast,
   type MarkdownExtensions,
 } from "~/markdown/wordsHast";
-import { scriptNumber } from "@t3tools/shared/markdownClipboard";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 
 type FootnoteMode = NonNullable<MarkdownExtensions["footnotes"]>;
 
@@ -30,7 +30,8 @@ const FOOTNOTE_PREFIX_MAX_ADDED_LENGTH = 256 * 1024;
  */
 export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBodySegment> {
   const segments = splitBody(body, markdownReferenceDefinitions);
-  if (segments.length < 2 || !body.includes("[^")) return segments;
+  if ((segments.length < 2 && segments[0]?.kind !== "table") || !body.includes("[^"))
+    return segments;
   const labels = markdownFootnoteLabels(body);
   if (labels.length === 0) return segments;
   const stubs = labels.map((label) => `[^${label}]: .`).join("\n");
@@ -153,28 +154,18 @@ export function pullRequestMarkdownExtensions(
   const key = `${changeRequest.provider}\u0000${repositoryUrl}`;
   let extensions = markdownExtensions.get(key);
   if (extensions === undefined) {
+    const definition = sourceControlClients.get(changeRequest.provider);
     extensions = {
       changeRequest: {
         provider: changeRequest.provider,
         url: changeRequest.url,
         autolinks: changeRequestReferenceAutolinker(changeRequest),
       },
-      imageAttributes: sourceControlClients.find(changeRequest.provider)?.imageAttributes,
-      githubEmoji: changeRequest.provider === "github",
+      imageAttributes: definition.imageAttributes,
+      githubEmoji: definition.githubEmoji ?? false,
     };
     markdownExtensions.set(key, extensions);
   }
-  return extensions;
-}
-
-const issueExtensions = new Map<string, MarkdownExtensions>();
-
-/** What an issue body takes from its tracker: its image attribute lists. One object per tracker. */
-export function issueMarkdownExtensions(tracker: string): MarkdownExtensions {
-  const imageAttributes = sourceControlClients.find(tracker)?.imageAttributes;
-  if (imageAttributes === undefined) return NO_EXTENSIONS;
-  let extensions = issueExtensions.get(tracker);
-  if (extensions === undefined) issueExtensions.set(tracker, (extensions = { imageAttributes }));
   return extensions;
 }
 
@@ -240,12 +231,10 @@ function commentPreviewText(node: Nodes): string {
 }
 
 export function pullRequestCommentPreview(body: string, provider: string): string {
+  const { imageAttributes, githubEmoji } = sourceControlClients.get(provider);
   const options = {
     ...PREVIEW_MARKDOWN,
-    extensions: {
-      imageAttributes: sourceControlClients.find(provider)?.imageAttributes,
-      githubEmoji: provider === "github",
-    },
+    extensions: { imageAttributes, githubEmoji: githubEmoji ?? false },
   };
   return commentPreviewText(wordsHast(body, options)).replace(/\s+/gu, " ").trim();
 }

@@ -5,7 +5,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as AutomaticPort from "./automaticPort.ts";
@@ -13,10 +12,10 @@ import * as AutomaticPort from "./automaticPort.ts";
 const WSL_KERNEL = "6.6.87.2-microsoft-standard-WSL2\n";
 const NETSTAT_PATH = "/windows/c/Windows/System32/netstat.exe";
 
-const output = (stdout: string, code: number | null = null): ProcessRunner.ProcessRunOutput => ({
+const output = (stdout: string): ProcessRunner.ProcessRunOutput => ({
   stdout,
   stderr: "",
-  code: code === null ? null : ChildProcessSpawner.ExitCode(code),
+  code: null,
   timedOut: false,
   stdoutTruncated: false,
   stderrTruncated: false,
@@ -24,62 +23,29 @@ const output = (stdout: string, code: number | null = null): ProcessRunner.Proce
   stderrInvalidUtf8: false,
 });
 
-const listening = (ports: ReadonlyArray<number>, host = "127.0.0.1", foreign = "0.0.0.0:0") =>
-  ports.map((port) => `  TCP    ${host}:${port}    ${foreign}    ABHÖREN    4242`).join("\r\n");
+const listening = (ports: ReadonlyArray<number>) =>
+  ports.map((port) => `  TCP    127.0.0.1:${port}    0.0.0.0:0    ABHÖREN    4242`).join("\r\n");
 
 interface Scenario {
   readonly kernelRelease?: string;
   readonly windowsPorts?: ReadonlyArray<number>;
-  readonly windowsPortsV6?: ReadonlyArray<number>;
-  readonly tcpv6ExitCode?: number;
-  readonly wslpathMissing?: boolean;
-  readonly reservedPorts?: ReadonlyArray<number>;
   readonly host?: string;
-  readonly preferredOccupiedOnLan?: boolean;
 }
 
 const select = (scenario: Scenario) => {
   const commands: string[] = [];
-  const reserved = [...(scenario.reservedPorts ?? [50_001])];
   const net: NetService.NetServiceShape = {
     canListenOnHost: () => Effect.succeed(true),
     probeListenOnHost: () => Effect.succeed(true),
     hasListenerOnHost: () => Effect.succeed(false),
     isPortAvailableOnLoopback: () => Effect.succeed(true),
-    reserveLoopbackPort: () => Effect.sync(() => reserved.shift() ?? 60_000),
-    findAvailablePort: (preferred, host) =>
-      Effect.sync(() =>
-        preferred === 0 || (host === "0.0.0.0" && scenario.preferredOccupiedOnLan)
-          ? (reserved.shift() ?? 60_000)
-          : preferred,
-      ),
+    reserveLoopbackPort: () => Effect.succeed(50_001),
+    findAvailablePort: (preferred) => Effect.succeed(preferred === 0 ? 50_001 : preferred),
   };
   const run: ProcessRunner.ProcessRunner["Service"]["run"] = (input) => {
     commands.push(input.command);
-    if (input.command === "wslpath") {
-      if (scenario.wslpathMissing) {
-        return Effect.fail(
-          new ProcessRunner.ProcessSpawnError({
-            command: input.command,
-            argumentCount: input.args.length,
-            cause: PlatformError.systemError({
-              _tag: "NotFound",
-              module: "ChildProcess",
-              method: "spawn",
-            }),
-          }),
-        );
-      }
-      return Effect.succeed(output(`${NETSTAT_PATH}\n`));
-    }
-    if (input.args.includes("tcpv6")) {
-      return Effect.succeed(
-        output(
-          listening(scenario.windowsPortsV6 ?? [], "[::1]", "[::]:0"),
-          scenario.tcpv6ExitCode ?? null,
-        ),
-      );
-    }
+    if (input.command === "wslpath") return Effect.succeed(output(`${NETSTAT_PATH}\n`));
+    if (input.args.includes("tcpv6")) return Effect.succeed(output(""));
     return Effect.succeed(output(listening(scenario.windowsPorts ?? [])));
   };
   const layer = Layer.mergeAll(
