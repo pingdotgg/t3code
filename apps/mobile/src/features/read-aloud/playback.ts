@@ -37,6 +37,11 @@ function watchForeground(settings: ReadAloudSettings) {
   return () => subscription.remove();
 }
 
+/** Under a hold speech is already paused, and its session ending is not the user's pause. */
+function pauseWithSession() {
+  if (!readAloudController.getSnapshot().held) readAloudController.pause();
+}
+
 function systemPlayback(text: string, settings: ReadAloudSettings): SpeechPlayback {
   const speech = createSystemSpeech({
     text,
@@ -76,7 +81,7 @@ function systemPlayback(text: string, settings: ReadAloudSettings): SpeechPlayba
     player,
     false,
     (requested) => {
-      if (!requested) readAloudController.pause();
+      if (!requested) pauseWithSession();
     },
     settings.backgroundPlayback,
   );
@@ -181,7 +186,7 @@ export const readAloudController = createReadAloudController(
       (requested, reason) => {
         if (!requested) {
           if (reason !== "pause") player.setActiveForLockScreen(false);
-          readAloudController.pause();
+          pauseWithSession();
         }
       },
       settings.backgroundPlayback,

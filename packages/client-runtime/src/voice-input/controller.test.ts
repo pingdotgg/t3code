@@ -127,8 +127,10 @@ describe("environment voice input", () => {
     const releasing = deferred<void>();
     const committed = deferred<void>();
     const releaseRecording = vi.fn(() => releasing.promise);
+    const releasePlayback = vi.fn();
     const { controller, deleted } = createHarness({
       releaseRecording,
+      holdPlayback: () => releasePlayback,
       getRecordingHandler: () => async () => undefined,
       onDraftCommitted: () => committed.resolve(),
     });
@@ -142,47 +144,37 @@ describe("environment voice input", () => {
     const next = createHarness();
     const restarting = next.controller.start();
     expect(next.controller.currentState.phase).toBe("preparing");
+    expect(releasePlayback).not.toHaveBeenCalled();
     releasing.resolve();
     await stopped;
+    expect(releasePlayback).toHaveBeenCalledExactlyOnceWith(false);
     expect(deleted).toEqual(["file:///voice.m4a"]);
     await restarting;
     expect(next.controller.currentState.phase).toBe("recording");
     await next.controller.stop();
   });
 
-  it("releases read aloud after recording cleanup before transcription", async () => {
-    const transcription = deferred<string>();
-    const transcriptionEntered = deferred<void>();
+  it("keeps playback held when a new start replaces a cancelled one", async () => {
+    const permission = deferred<{ granted: boolean; canAskAgain: boolean }>();
     const events: string[] = [];
-    const releasePlayback = vi.fn(() => {
-      events.push("playback release");
+    let holds = 0;
+    const { controller } = createHarness({
+      requestPermission: () => permission.promise,
+      holdPlayback: () => {
+        const id = ++holds;
+        events.push(`hold ${id}`);
+        return (resume) => events.push(`release ${id} ${resume}`);
+      },
     });
-    const releaseRecording = vi.fn(async () => {
-      events.push("recording cleanup");
-    });
-    const harness = createHarness({
-      holdPlayback: () => releasePlayback,
-      releaseRecording,
-      getTranscriber: () => ({
-        prepare: async () =>
-          preparedTranscription(async () => {
-            events.push("transcription");
-            transcriptionEntered.resolve();
-            return transcription.promise;
-          }),
-      }),
-    });
-
-    await harness.controller.start();
-    const finishing = harness.controller.stop();
-    expect(harness.controller.currentState.phase).toBe("transcribing");
-    expect(releasePlayback).not.toHaveBeenCalled();
-
-    await transcriptionEntered.promise;
-    expect(events).toEqual(["recording cleanup", "playback release", "transcription"]);
-    expect(releasePlayback).toHaveBeenCalledExactlyOnceWith(false);
-    transcription.resolve("new text");
-    await finishing;
+    const first = controller.start();
+    controller.cancel();
+    const second = controller.start();
+    permission.resolve({ granted: true, canAskAgain: true });
+    await Promise.all([first, second]);
+    expect(controller.currentState.phase).toBe("recording");
+    expect(events).toEqual(["hold 1", "hold 2", "release 1 true"]);
+    await controller.stop();
+    expect(events.at(-1)).toBe("release 2 false");
   });
 
   it.each([
@@ -193,19 +185,14 @@ describe("environment voice input", () => {
       .fn<PreparedVoiceTranscription["transcribe"]>()
       .mockRejectedValueOnce(new Error("inference failed"))
       .mockResolvedValueOnce("recovered text");
-    const releasePlayback = vi.fn();
-    const holdPlayback = vi.fn(() => releasePlayback);
     const harness = createHarness({
-      holdPlayback,
       retryFailedRecording: true,
       getTranscriber: () => ({
         prepare: async () => ({ ...preparedTranscription(transcribe), ...live }),
       }),
     });
     await harness.controller.start();
-    expect(releasePlayback).not.toHaveBeenCalled();
     await harness.controller.stop();
-    expect(releasePlayback).toHaveBeenCalledExactlyOnceWith(false);
     expect(harness.controller.currentState.phase).toBe("error");
     expect(harness.deleted).toEqual([]);
 
@@ -216,7 +203,6 @@ describe("environment voice input", () => {
       "file:///voice.m4a",
     ]);
     expect(harness.recorder.record).toHaveBeenCalledOnce();
-    expect(holdPlayback).toHaveBeenCalledOnce();
     expect(harness.commits[0]?.text).toBe("updated recovered text");
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });

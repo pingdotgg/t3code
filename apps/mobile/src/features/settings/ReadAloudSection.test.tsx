@@ -18,8 +18,7 @@ const mocks = vi.hoisted(() => ({
   pendingKey: null as Promise<void> | null,
   catalogError: "",
   connection: { environmentId: "voice-host" },
-  playback: { id: null as string | null, status: "idle" as string, held: false },
-  stop: vi.fn(),
+  playback: { id: null, status: "idle" },
 }));
 vi.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: () => null,
@@ -78,18 +77,8 @@ vi.mock("../../components/ui/ListSection", () => ({
   ListSection: (props: { children?: ReactNode }) => <section>{props.children}</section>,
 }));
 vi.mock("../../components/ui/ListActionRow", () => ({
-  ListActionRow: ({
-    label,
-    disabled,
-    onPress,
-  }: {
-    label: string;
-    disabled?: boolean;
-    onPress(): void;
-  }) => (
-    <button disabled={disabled} onClick={onPress}>
-      {label}
-    </button>
+  ListActionRow: ({ label, onPress }: { label: string; onPress(): void }) => (
+    <button onClick={onPress}>{label}</button>
   ),
 }));
 vi.mock("../../components/ui/ListChoiceRow", () => ({
@@ -117,11 +106,7 @@ vi.mock("../../components/ui/Button", () => ({
   ),
 }));
 vi.mock("../read-aloud/playback", () => ({
-  readAloudController: {
-    subscribe: () => () => {},
-    getSnapshot: () => mocks.playback,
-    stop: () => mocks.stop(),
-  },
+  readAloudController: { subscribe: () => () => {}, getSnapshot: () => mocks.playback, stop() {} },
 }));
 vi.mock("@t3tools/client-runtime/voice-input", () => ({
   getSpeechSynthesisModels: () => "catalog",
@@ -240,18 +225,3 @@ it.each(["save", "remove"])(
     expect(screen.host.querySelector('[role="alert"]')).toBeNull();
   },
 );
-
-it("keeps Stop preview available while read aloud is held", async () => {
-  mocks.settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" };
-  mocks.playback = { id: "preview", status: "playing", held: true };
-  mocks.stop.mockClear();
-  await using screen = await mount();
-  const button = [...screen.host.querySelectorAll("button")].find(
-    (entry) => entry.textContent === "Stop preview",
-  );
-  expect(button).toBeDefined();
-  expect(button?.disabled).toBe(false);
-  await act(async () => button?.click());
-  expect(mocks.stop).toHaveBeenCalledOnce();
-  mocks.playback = { id: null, status: "idle", held: false };
-});

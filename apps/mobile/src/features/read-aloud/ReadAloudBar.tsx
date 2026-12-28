@@ -60,7 +60,7 @@ export function ReadAloudBar(props: {
       entering={FadeInDown.duration(180)}
       exiting={FadeOut.duration(120)}
     >
-      <ReadAloudBarControls id={id} status={state.status} held={state.held === true} />
+      <ReadAloudBarControls id={id} status={state.status} held={state.held} />
     </Animated.View>
   );
 }

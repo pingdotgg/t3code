@@ -53,7 +53,7 @@ function EnabledReadAloudButton({
   );
   const held = useSyncExternalStore(
     readAloudController.subscribe,
-    () => readAloudController.getSnapshot().held === true,
+    () => readAloudController.getSnapshot().held,
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loading the environment's local model while replies are on screen hides its startup from the first click.
   useEffect(() => warmReadAloud(settings), [settings]);

@@ -1019,8 +1019,7 @@ export function ReadAloudSettingsSection() {
                 size="sm"
                 variant="outline"
                 disabled={
-                  state.held === true &&
-                  !(state.id === "read-aloud-preview" && state.status !== "error")
+                  state.held && !(state.id === "read-aloud-preview" && state.status !== "error")
                 }
                 onClick={() =>
                   state.id === "read-aloud-preview" && state.status !== "error"

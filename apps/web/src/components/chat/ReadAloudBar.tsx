@@ -53,7 +53,7 @@ export function ReadAloudBar() {
           <ComposerBanner.Content className="gap-1.5">
             <BarButton
               label={toggle}
-              disabled={state.held === true}
+              disabled={state.held}
               onClick={() =>
                 paused ? void readAloudController.resume() : readAloudController.pause()
               }

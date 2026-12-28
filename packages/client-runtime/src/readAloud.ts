@@ -80,7 +80,7 @@ export type SpokenWord = { readonly start: number; readonly end: number };
 
 export type SpeechPlayback = {
   play: () => Promise<void>;
-  /** Pauses speech. `deactivateSession` is used while a dictation hold owns audio focus. */
+  /** `deactivateSession` also removes system controls, which could play during dictation. */
   pause: (deactivateSession?: boolean) => void;
   stop: () => void;
   finished: Promise<void>;
@@ -470,8 +470,8 @@ export type ReadAloudState = {
   readonly id: string | null;
   readonly status: "idle" | "loading" | "playing" | "paused" | "error";
   readonly error?: string;
-  /** A hold keeps this reading paused, so it cannot be resumed yet. */
-  readonly held?: boolean;
+  /** A hold keeps speech silent, so nothing can be read or resumed yet. */
+  readonly held: boolean;
 };
 
 /**
@@ -507,7 +507,7 @@ export function createReadAloudController(
     ) => Promise<number | undefined>;
   } = {},
 ) {
-  let state: ReadAloudState = { id: null, status: "idle" };
+  let state: ReadAloudState = { id: null, status: "idle", held: false };
   let active: AbortController | null = null;
   let playback: SpeechPlayback | null = null;
   let disposing = false;
@@ -542,7 +542,7 @@ export function createReadAloudController(
       });
   };
   const listeners = new Set<() => void>();
-  const publish = (next: ReadAloudState) => {
+  const publish = (next: Omit<ReadAloudState, "held">) => {
     state = { ...next, held: holds > 0 };
     // An environment makes the next part of a long reply only while it is connected.
     const speaker =
@@ -718,7 +718,7 @@ export function createReadAloudController(
           if (active !== owner) return;
           starting = false;
           if (paused) {
-            next.pause();
+            next.pause(holds > 0);
             await waitForResume();
             if (active !== owner) return;
           } else break;
@@ -806,7 +806,7 @@ export function createReadAloudController(
         await playback.play();
         if (active === owner) {
           starting = false;
-          if (paused) playback.pause();
+          if (paused) playback.pause(holds > 0);
           else publish({ ...state, status: "playing" });
         }
       } catch {
@@ -827,10 +827,12 @@ export function createReadAloudController(
     hold() {
       holds++;
       if (state.status === "playing" || state.status === "loading") {
-        controller.pause();
-        playback?.pause(true);
+        paused = true;
         pausedByHold = true;
+        publish({ ...state, status: "paused" });
       } else publish(state);
+      // Interrupting a pending `play` can reject it, so a start still activating pauses after it.
+      if (!starting) playback?.pause(true);
       let released = false;
       return (resume: boolean) => {
         if (released) return;

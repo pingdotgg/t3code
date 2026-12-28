@@ -222,7 +222,7 @@ it.each(["ios", "android"] as const)("syncs system controls on %s", async (os) =
   }
 });
 
-it("disables native play while a read-aloud hold is active", async () => {
+it("removes system controls during a hold and resumes only what the hold paused", async () => {
   using _os = vi.spyOn(Platform, "OS", "get").mockReturnValue("ios");
   const player = {
     play: vi.fn(),
@@ -237,13 +237,10 @@ it("disables native play while a read-aloud hold is active", async () => {
   );
   const playing = Promise.withResolvers<void>();
   const resumed = Promise.withResolvers<void>();
-  const resumedAgain = Promise.withResolvers<void>();
   const unsubscribe = readAloudController.subscribe(() => {
-    if (readAloudController.getSnapshot().status === "playing") {
-      if (player.play.mock.calls.length === 1) playing.resolve();
-      else if (player.play.mock.calls.length === 2) resumed.resolve();
-      else resumedAgain.resolve();
-    }
+    if (readAloudController.getSnapshot().status !== "playing") return;
+    playing.resolve();
+    if (player.play.mock.calls.length === 3) resumed.resolve();
   });
   const run = readAloudController.start("hold", "reply", {
     ...DEFAULT_READ_ALOUD_SETTINGS,
@@ -255,13 +252,15 @@ it("disables native play while a read-aloud hold is active", async () => {
     await playing.promise;
     readAloudController.pause();
     expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(true, expect.anything());
-    await readAloudController.resume();
-    await resumed.promise;
+    readAloudController.hold()(true);
+    expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(false);
+    expect(readAloudController.getSnapshot().status).toBe("paused");
 
+    await readAloudController.resume();
     const release = readAloudController.hold();
     expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(false);
     release(true);
-    await resumedAgain.promise;
+    await resumed.promise;
     expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(true, expect.anything());
   } finally {
     readAloudController.stop();

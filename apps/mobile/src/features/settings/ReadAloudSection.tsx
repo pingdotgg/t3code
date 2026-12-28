@@ -333,9 +333,7 @@ export function ReadAloudSection() {
                   ? gt`Stop preview`
                   : gt`Play preview`
               }
-              disabled={
-                state.held === true && !(state.id === "preview" && state.status !== "error")
-              }
+              disabled={state.held && !(state.id === "preview" && state.status !== "error")}
               onPress={() =>
                 state.id === "preview" && state.status !== "error"
                   ? readAloudController.stop()

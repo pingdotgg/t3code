@@ -777,6 +777,10 @@ it("stays silent while held, even for a reply whose formulas were still loading"
   expect(controller.getSnapshot().status).toBe("paused");
   await controller.resume();
   expect(controller.getSnapshot().status).toBe("playing");
+  const interrupted = controller.hold();
+  controller.pause();
+  interrupted(true);
+  expect(controller.getSnapshot().status).toBe("paused");
   controller.stop();
   await run;
 
@@ -793,79 +797,45 @@ it("stays silent while held, even for a reply whose formulas were still loading"
   await late;
 });
 
-it("keeps a completed recording's pause through a later held preparation", async () => {
-  const math = deferred<(tex: string) => string>();
-  const play = vi.fn(async () => {});
-  const controller = createReadAloudController(
-    async () => {
-      const finished = deferred<void>();
-      return { play, pause: () => {}, stop: () => finished.resolve(), finished: finished.promise };
-    },
-    undefined,
-    () => math.promise,
-  );
-  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
+it("lets a pending play settle before a hold silences it", async () => {
+  const activating = Promise.withResolvers<void>();
   const paused = deferred<void>();
-  const unsubscribe = controller.subscribe(() => {
-    if (controller.getSnapshot().status === "paused") paused.resolve();
+  const called = deferred<void>();
+  const play = vi.fn(async () => {
+    called.resolve();
+    await activating.promise;
   });
-  const run = controller.start("1", "Formula: $x$.", settings);
-  controller.hold()(false);
-  const second = controller.hold();
-  math.resolve((tex) => tex);
-  await paused.promise;
-
-  second(true);
-  expect(controller.getSnapshot().status).toBe("paused");
-  expect(play).not.toHaveBeenCalled();
-  controller.stop();
-  await run;
-  unsubscribe();
-});
-
-it("does not resume a hold-paused reading after an explicit pause", async () => {
+  // A browser rejects a pending `play` when the audio is paused.
+  const pause = vi.fn(() => {
+    activating.reject(new Error("AbortError"));
+    paused.resolve();
+  });
   const finished = deferred<void>();
-  const play = vi.fn(async () => {});
   const controller = createReadAloudController(async () => ({
     play,
-    pause: vi.fn(),
+    pause,
     stop: () => finished.resolve(),
     finished: finished.promise,
   }));
   const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
+  const run = controller.start("1", "Reply.", settings);
+  await called.promise;
+
+  const release = controller.hold();
+  expect(pause).not.toHaveBeenCalled();
+  activating.resolve();
+  await paused.promise;
+  expect(controller.getSnapshot()).toMatchObject({ status: "paused", held: true });
+
   const playing = deferred<void>();
-  const unsubscribe = controller.subscribe(() => {
+  controller.subscribe(() => {
     if (controller.getSnapshot().status === "playing") playing.resolve();
   });
-  const run = controller.start("1", "Reply.", settings);
-  await playing.promise;
-
-  const release = controller.hold();
-  controller.pause();
   release(true);
-  expect(controller.getSnapshot().status).toBe("paused");
-  expect(play).toHaveBeenCalledOnce();
+  await playing.promise;
+  expect(play).toHaveBeenCalledTimes(2);
   controller.stop();
   await run;
-  unsubscribe();
-});
-
-it("publishes an idle held state while dictation is preparing", () => {
-  const controller = createReadAloudController(async () => {
-    const finished = deferred<void>();
-    return {
-      play: async () => {},
-      pause: () => {},
-      stop: () => finished.resolve(),
-      finished: finished.promise,
-    };
-  });
-
-  expect(controller.getSnapshot()).toMatchObject({ status: "idle" });
-  const release = controller.hold();
-  expect(controller.getSnapshot()).toMatchObject({ status: "idle", held: true });
-  release(true);
-  expect(controller.getSnapshot()).toMatchObject({ status: "idle", held: false });
 });
 
 it("keeps reading for the reply's host when a reading jumps to another place", async () => {

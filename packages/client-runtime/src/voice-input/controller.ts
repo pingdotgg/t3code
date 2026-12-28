@@ -681,7 +681,6 @@ export class VoiceInputController {
       if (!alreadyStopped) await this.dependencies.recorder.stop();
       if (this.recordingHandler) pendingRelease = this.releaseAudioSession();
       else await this.releaseAudioSession();
-      this.releasePlaybackHold(false);
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
       this.rememberRecordingUri(this.recordingUri);
       if (!this.isCurrent(operationToken)) return;
@@ -851,7 +850,6 @@ export class VoiceInputController {
     this.recordingUri = null;
     this.deleteOwnedRecordings();
     await this.releaseAudioSession();
-    this.releasePlaybackHold(false);
     releaseSession(this.sessionToken);
     this.sessionToken = null;
     this.capturedDraft = null;
@@ -883,12 +881,8 @@ export class VoiceInputController {
       await this.dependencies.releaseRecording();
       this.recordingConfigured = false;
     } catch {}
-  }
-
-  private releasePlaybackHold(resume: boolean): void {
-    const release = this.releasePlayback;
+    this.releasePlayback?.(false);
     this.releasePlayback = undefined;
-    release?.(resume);
   }
 
   private invalidateOperation(): void {
