@@ -927,23 +927,14 @@ function taskResultTransfer(
 }
 
 function pageIncludesTerminalTaskResult(input: {
-  readonly parentThreadId: ThreadId;
   readonly items: ReadonlyArray<OrchestratorMcpThreadTimelineItem>;
-  readonly task: OrchestrationV2Subagent;
+  readonly run: OrchestrationV2Run;
   readonly target: Pick<
     OrchestrationV2ThreadProjection,
-    "thread" | "runs" | "contextTransfers" | "messages" | "turnItems" | "providerTurns"
+    "thread" | "runs" | "messages" | "turnItems" | "providerTurns"
   >;
 }): boolean {
-  const transfer = taskResultTransfer(input.parentThreadId, input.target, input.task);
-  if (transfer === undefined) return false;
-  const run =
-    transfer.sourcePoint.runId === undefined
-      ? delegatedTaskRun(input.target, input.task)
-      : input.target.runs.find((run) => run.id === transfer.sourcePoint.runId);
-  if (run === undefined || !isTerminalTaskStatus(taskStatusForRun(run))) return false;
-
-  const result = subagentResultForRun(input.target, run);
+  const result = subagentResultForRun(input.target, input.run);
   if (result.messageId === null && result.turnItemId === null) return false;
 
   const onPage = (matches: (item: OrchestratorMcpThreadTimelineItem) => boolean) =>
@@ -955,7 +946,7 @@ function pageIncludesTerminalTaskResult(input: {
         !item.textTruncated,
     );
   // The result ends with the stop reason, so the page shows it only when it has both.
-  const notice = subagentStopNotice(input.target, run);
+  const notice = subagentStopNotice(input.target, input.run);
   return (
     onPage(
       (item) =>
@@ -2081,12 +2072,11 @@ const make = Effect.gen(function* () {
       shell.lineage.relationshipToParent === "subagent"
     ) {
       const target = yield* threadManagement
-        .getProjectThreadRecords(input, [
-          "runs",
-          "providerTurns",
-          "runtimeRequests",
-          "contextTransfers",
-        ])
+        .getProjectThreadRecords(
+          input,
+          ["runs", "providerTurns", "runtimeRequests", "contextTransfers"],
+          { runtimeRequestStatuses: ["pending"] },
+        )
         .pipe(Effect.mapError(threadManagementFailure));
       return { parent, target, shell, runCount: target.runs.length } as const;
     }
@@ -2471,7 +2461,12 @@ const make = Effect.gen(function* () {
           "nodes",
         ],
         // Progress reads only active or undelivered tasks under the child.
-        { messageRoles: ["user"], omitSettledLeafNodes: true, omitSettledSubagents: true },
+        {
+          messageRoles: ["user"],
+          omitSettledLeafNodes: true,
+          omitSettledSubagents: true,
+          providerThreadsWithPendingBackgroundTasksOnly: true,
+        },
       )
       .pipe(Effect.mapError(threadManagementFailure));
     const { childRun, progress, followupRuns, taskResultRun } = delegatedTaskWork(
@@ -4321,8 +4316,8 @@ const make = Effect.gen(function* () {
         [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status));
       const cursor = input.cursor ?? 0;
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
-      const unfiltered =
-        !archived &&
+      const excludeLocalSubagents = input.excludeLocalSubagents === true;
+      const canPageFromIndex =
         threadId === undefined &&
         input.includeSubagents !== false &&
         input.titleContains === undefined &&
@@ -4347,11 +4342,13 @@ const make = Effect.gen(function* () {
                 ),
               );
       const readPage = Effect.gen(function* () {
-        if (unfiltered) {
+        if (canPageFromIndex) {
           const listing = yield* threadManagement.listActiveThreadPage({
             projectId,
+            archived,
             cursor,
             limit,
+            excludeLocalSubagents,
           });
           return {
             total: listing.total,
@@ -4364,6 +4361,7 @@ const make = Effect.gen(function* () {
           threadId,
           projectId: projectId ?? undefined,
           includeSubagents: input.includeSubagents !== false,
+          excludeLocalSubagents,
           archived,
           // The index can rule out inactive threads. Shells still determine the exact status.
           liveCandidatesOnly,
@@ -4595,21 +4593,24 @@ const make = Effect.gen(function* () {
       if (parent !== undefined && scope.thread !== undefined && tasks.length > 0 && !readPastEnd) {
         for (const task of tasks) {
           const transfer = taskResultTransfer(parent.thread.id, target, task);
-          const resultRunId = transfer?.sourcePoint.runId ?? delegatedTaskRun(target, task)?.id;
-          const resultRunIds = resultRunId === undefined ? [] : [resultRunId];
+          if (transfer === undefined) continue;
+          const run =
+            transfer.sourcePoint.runId === undefined
+              ? delegatedTaskRun(target, task)
+              : target.runs.find((run) => run.id === transfer.sourcePoint.runId);
+          if (run === undefined || !isTerminalTaskStatus(taskStatusForRun(run))) continue;
           const resultRecords = yield* threadManagement
             .getThreadRecords(target.thread.id, ["messages", "turnItems"], {
               messageRoles: ["assistant"],
-              messageRunIds: resultRunIds,
-              turnItemRunIds: resultRunIds,
+              messageRunIds: [run.id],
+              turnItemRunIds: [run.id],
               turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
             })
             .pipe(Effect.mapError(threadManagementFailure));
           if (
             pageIncludesTerminalTaskResult({
-              parentThreadId: parent.thread.id,
               items,
-              task,
+              run,
               target: { ...target, ...resultRecords },
             })
           ) {
@@ -4798,7 +4799,11 @@ const make = Effect.gen(function* () {
           .getThreadRecords(
             input.threadId,
             ["runs", "messages", "contextTransfers", "subagents", "providerThreads"],
-            { messageRoles: ["user"], omitSettledSubagents: true },
+            {
+              messageRoles: ["user"],
+              omitSettledSubagents: true,
+              providerThreadsWithPendingBackgroundTasksOnly: true,
+            },
           )
           .pipe(Effect.mapError(threadManagementFailure));
         const { taskResultRun } = delegatedTaskWork(child, ownedTask);
