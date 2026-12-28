@@ -27,8 +27,15 @@
     pressed = active?.tagName === "WEBVIEW" && state.presses.includes(active.getWebContentsId());
   } catch {}
   if (!pressed) {
+    const previous = state.saved;
     state.saved =
       active && active !== document.body && active.tagName !== "WEBVIEW" ? active : null;
+    // The person left the field while an earlier press was still hiding its blur.
+    if (state.hidden && state.saved !== previous) {
+      state.hidden = false;
+      previous.dispatchEvent(new FocusEvent("blur"));
+      previous.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    }
   }
   state.presses.push(guestId);
   if (state.stopHiding) return;
