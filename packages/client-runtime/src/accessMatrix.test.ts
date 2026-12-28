@@ -20,6 +20,8 @@ import {
   createAccessEnvironmentsAtom,
   deviceRevocation,
   deviceRevocationFailure,
+  otherClientsRevocationCopy,
+  otherClientsTargets,
   revokeDevice,
   withUnansweredPlaces,
 } from "./accessMatrix.ts";
@@ -65,6 +67,7 @@ const environment = (
   canWrite: true,
   canCreateLink: true,
   approvalRequired: true,
+  scopes: [],
   lists: environmentAccessLists({
     pairingLinks: [],
     clientSessions,
@@ -127,6 +130,33 @@ describe("access clients", () => {
     ]);
   });
 
+  it("shows a linked machine as one only for a session from that sign-in, and never joins them", () => {
+    const client = { label: "T3 Code · cups", deviceType: "bot" as const };
+    const environments = [
+      environment("mac", [
+        session("mine", OWN, { current: true }),
+        session("link-1", undefined, { subject: "mcp-client", client }),
+        session("phone-with-that-name", undefined, { client }),
+      ]),
+      environment("vps", [session("link-2", undefined, { subject: "mcp-client", client })]),
+      environment("cups", [], { machine: "laptop" }),
+    ];
+    const rows = rowsOf(environments).filter(({ kind }) => kind === "sessions");
+    expect(
+      rows.map(({ name, machine, places }) => [
+        name,
+        machine,
+        places.map((p) => p.sessions.length),
+      ]),
+    ).toEqual([
+      ["cups", "laptop", [1, 1]],
+      ["T3 Code · cups", null, [1]],
+    ]);
+    expect(otherClientsRevocationCopy(environments, mSource).message).toContain(
+      "Links from other machines stop working: cups.",
+    );
+  });
+
   it("revokes a device only where it is listed and may be revoked, and never this device", async () => {
     const environments = [
       environment("mac", [session("mine", OWN, { current: true }), session("a", "ipad")]),
@@ -157,6 +187,25 @@ describe("access clients", () => {
     // Until this device knows its own key, any key could be its own.
     const unsure = rowsOf(environments, null).filter(({ kind }) => kind === "device");
     expect(unsure.map((row) => deviceRevocation(row, environments, null))).toEqual([null, null]);
+  });
+
+  it("revokes others where only an unused pairing link is left, not where nothing is", () => {
+    const own = [session("mine", OWN, { current: true })];
+    const link = {
+      id: "link",
+      scopes: [],
+      subject: "one-time-token",
+      createdAt: "",
+      expiresAt: "",
+    };
+    const empty = environment("empty", own);
+    const linked = environment("linked", own);
+    const environments = [
+      empty,
+      { ...linked, lists: { ...linked.lists!, pairingLinks: [link] } },
+      environment("locked", [...own, session("a", "ipad")], { canWrite: false }),
+    ];
+    expect(otherClientsTargets(environments, OWN).map(({ label }) => label)).toEqual(["linked"]);
   });
 
   it("keeps a device where a revoke got no answer until that environment answers", async () => {

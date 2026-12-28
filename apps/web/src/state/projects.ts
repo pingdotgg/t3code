@@ -64,7 +64,7 @@ const EMPTY_ICON_FALLBACKS_BY_KEY_ATOM = Atom.make<
 >(new Map()).pipe(Atom.withLabel("web-project-icon-fallbacks:empty"));
 
 export function useProjectIconFallbacks(
-  project: EnvironmentProject | null,
+  project: Pick<EnvironmentProject, "environmentId" | "id"> | null,
   settings: ProjectGroupingSettings,
 ) {
   const key = project ? `${project.environmentId}:${project.id}` : null;
