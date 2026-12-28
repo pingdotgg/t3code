@@ -548,7 +548,11 @@ describe("createSteadyShellAtoms", () => {
     retryAt: phase === "backoff" ? retryAt : null,
   });
   /** A catches up while B retries. */
-  const setup = (connectionB: SupervisorConnectionState, alwaysOnB = true) => {
+  const setup = (
+    connectionB: SupervisorConnectionState,
+    alwaysOnB = true,
+    savedB: OrchestrationV2ShellSnapshot | null = snapshot(2),
+  ) => {
     const catalog = Atom.make<EnvironmentCatalogState>({
       isReady: true,
       entries: new Map([
@@ -558,7 +562,7 @@ describe("createSteadyShellAtoms", () => {
     });
     const cached = new Map([
       [A, snapshot(1)],
-      [B, snapshot(2)],
+      [B, savedB],
     ]);
     const snapshots = Atom.family((environmentId: EnvironmentId) =>
       Atom.make<OrchestrationV2ShellSnapshot | null>(cached.get(environmentId) ?? null),
@@ -821,5 +825,24 @@ describe("createSteadyShellAtoms", () => {
     expect(shown()).toEqual([[A, B], [B]]);
     releaseRows();
     releaseHeader();
+  });
+
+  it.each([
+    ["no saved list", null],
+    ["an empty saved list", rows(2, [])],
+  ])("keeps the header on while a machine with %s syncs", (_, savedB) => {
+    const { registry, steady, connections, release } = setup(
+      { ...AVAILABLE_CONNECTION_STATE, desired: true, phase: "connecting", attempt: 1 },
+      true,
+      savedB,
+    );
+    const releaseRows = registry.mount(steady.staleRowEnvironmentIdsAtom);
+    registry.set(connections(B), connected);
+    vi.advanceTimersByTime(SYNC);
+    // Nothing of B is listed, so nothing can be dimmed: only the header can tell.
+    expect([...registry.get(steady.staleRowEnvironmentIdsAtom)]).toEqual([]);
+    expect(registry.get(steady.quietSyncAtom)).toBe(false);
+    releaseRows();
+    release();
   });
 });

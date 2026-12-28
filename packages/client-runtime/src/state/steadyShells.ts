@@ -690,15 +690,18 @@ export function createSteadyShellAtoms<E>(input: {
   // Quiet returns change `settled` but not this, so headers that read it do not redraw.
   const quietSyncAtom = Atom.make((get) => {
     if (!get(settledAtom)) return false;
+    let quiet = false;
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       if (
         get(connectionAtom(environmentId)).phase === "connected" &&
         isEnvironmentShellPending(get(input.shellStateAtom(environmentId)))
       ) {
-        return true;
+        // Without a listed row to dim, only the header can say that threads are on the way.
+        if (!get(snapshotAtom(environmentId))?.threads.length) return false;
+        quiet = true;
       }
     }
-    return false;
+    return quiet;
   }).pipe(Atom.withLabel("steady-shells-quiet-sync"));
 
   const unconfirmedAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -731,7 +734,10 @@ export function createSteadyShellAtoms<E>(input: {
      * host is current.
      */
     syncingEnvironmentIdsAtom,
-    /** A connected host still syncs while the above stays empty, so a header reports no sync. */
+    /**
+     * Connected hosts still sync while the above stays empty, and each has listed rows that show
+     * it, so a header reports no sync.
+     */
     quietSyncAtom,
     /**
      * The environment's socket read live when the app came back and has not answered since, so
