@@ -4,7 +4,6 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
 import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
-import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import {
   markdownForNativeRendering,
@@ -74,77 +73,30 @@ describe("inline code that names a file", () => {
     [
       "file links",
       "See `src/math.ts:2`, `C:\\repo\\a.ts`, `./src/a&copy;.ts`, and [`./README.md`](readme).",
-      undefined,
     ],
     [
       "tables",
       "Intro `src/math.ts:2`\n| `./README.md` | Fit |\n|---|---|\n| `./a.ts` | A |\n\nMore\n| a |\n|---|\n| b |",
-      undefined,
     ],
     [
       "HTML",
       '<details>\n<summary>Files</summary>\n\nSee `src/math.ts:2`\n| `./README.md` |\n|---|\n| ok |\n<img alt="A &amp; B" src="https://example.com/a.png?a=1&amp;b=2">\n</details>',
-      undefined,
     ],
-    [
-      "summary file link",
-      "<details>\n<summary> /tmp/a.ts </summary>\n\nText\n</details>",
-      "**[/tmp/a.ts](</tmp/a.ts>)**",
-    ],
-    [
-      "summary file link with surrounding text",
-      "<details>\n<summary>Before /tmp/a.ts after</summary>\n\nText\n</details>",
-      "**Before [/tmp/a.ts](</tmp/a.ts>) after**",
-    ],
-    [
-      "summary file link across phrasing children",
-      "Before <summary> /tmp/a.ts </summary> after",
-      "**[/tmp/a.ts](</tmp/a.ts>)**",
-    ],
-    [
-      "summary file link with padded line endings",
-      "<details>\n<summary>\n /tmp/a.ts \n</summary>\n\nText\n</details>",
-      "**[/tmp/a.ts](</tmp/a.ts>)**",
-    ],
-    [
-      "summary file link preserves underscores",
-      "<details>\n<summary> /tmp/foo_bar.md </summary>\n\nText\n</details>",
-      "**[/tmp/foo_bar.md](</tmp/foo_bar.md>)**",
-    ],
-    [
-      "summary file link inside stripped nested HTML",
-      "<details><summary><span> /tmp/a.ts </span></summary>Text</details>",
-      "**[/tmp/a.ts](</tmp/a.ts>)**",
-    ],
-    [
-      "summary file link split across HTML children",
-      "Before <summary><span> /tmp/a.ts </span></summary> after",
-      "**[/tmp/a.ts](</tmp/a.ts>)**",
-    ],
-    [
-      "summary inside an HTML link",
-      '<a href="https://example.com"><summary> [title] </summary></a>',
-      undefined,
-    ],
-  ])(
-    "preserves the two-pass output for every streamed prefix: %s",
-    (_name, fixture, expectedLink) => {
-      for (const ending of ["\n", "\r\n", "\r"]) {
-        const document = fixture.replaceAll("\n", ending);
-        for (let length = 0; length <= document.length; length++) {
-          const prefix = document.slice(0, length);
-          const expected = previousTableBreaks(
-            markdownWithProseFileLinks(
-              previousFileLinks(markdownWithHtml(prefix), ENRICHED_INLINE_FILE_LINK_REGEX),
-            ),
-          );
-          const rendered = markdownForNativeRendering(prefix, ENRICHED_INLINE_FILE_LINK_REGEX);
-          expect(rendered, JSON.stringify(prefix)).toBe(expected);
-          if (expectedLink && prefix === document) expect(rendered).toContain(expectedLink);
-        }
+  ])("preserves the two-pass output for every streamed prefix: %s", (_name, fixture) => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      const document = fixture.replaceAll("\n", ending);
+      for (let length = 0; length <= document.length; length++) {
+        const prefix = document.slice(0, length);
+        const expected = previousTableBreaks(
+          previousFileLinks(markdownWithHtml(prefix), ENRICHED_INLINE_FILE_LINK_REGEX),
+        );
+        expect(
+          markdownForNativeRendering(prefix, ENRICHED_INLINE_FILE_LINK_REGEX),
+          JSON.stringify(prefix),
+        ).toBe(expected);
       }
-    },
-  );
+    }
+  });
 
   it("becomes a link to the same path", () => {
     expect(rewrite("See `/tmp/claude-1000/...`.")).toBe("See `/tmp/claude-1000/...`.");
@@ -165,9 +117,9 @@ describe("inline code that names a file", () => {
     }
   });
 
-  it("preserves the base summary label inside an HTML link", () => {
-    expect(markdownWithHtml('<a href="https://example.com"><summary> [title] </summary></a>')).toBe(
-      "[ ** \\[title\\] ** ](<https://example.com>)",
+  it("links a path that fills a collapsible title", () => {
+    expect(rewrite(markdownWithHtml("<summary> /tmp/foo_bar.md </summary>"))).toBe(
+      "\n\n**[/tmp/foo_bar.md](</tmp/foo_bar.md>)**\n\n",
     );
   });
 

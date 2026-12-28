@@ -212,9 +212,7 @@ function readingEnd(text: string, index: number, following?: { text: string; ind
   RUBY_TAGS.test(text);
   if (RUBY_TAGS.lastIndex >= text.length && following)
     return readingEnd(following.text, following.index);
-  const remaining = text.slice(RUBY_TAGS.lastIndex);
-  if (/^<\/summary\s*>/i.test(remaining)) return ")";
-  const next = remaining[0];
+  const next = text[RUBY_TAGS.lastIndex];
   if (next === undefined || /\s/.test(next)) return ")";
   return /[*_~]/.test(next) ? ")\u200B" : ") ";
 }
@@ -303,33 +301,6 @@ export function markdownHtmlTags(content: string): RegExpExecArray[] {
 // a picture, which would be drawn large as the first thing in its paragraph.
 const TITLE_LINE =
   /^[^\S\r\n]*(?:(?:\r\n?|\n)[^\S\r\n]*)?(?=\S)(?![[_~|]*!\[)([^*\r\n]*[^\s\\*])[^\S\r\n]*(?:(?:\r\n?|\n)[^\S\r\n]*)?$/;
-
-function summaryPaddingEdits(content: string, start: number): MarkdownEdit[] {
-  if (!TITLE_LINE.test(markdownHtmlContent(content))) return [];
-  const ranges: Array<{ start: number; end: number }> = [];
-  let end = 0;
-  for (const tag of markdownHtmlTags(content)) {
-    if (tag.index > end) ranges.push({ start: end, end: tag.index });
-    end = tag.index + tag[0].length;
-  }
-  if (end < content.length) ranges.push({ start: end, end: content.length });
-  const edits: MarkdownEdit[] = [];
-  for (const range of ranges) {
-    let index = range.start;
-    while (index < range.end && /\s/.test(content[index]!)) index += 1;
-    if (index > range.start)
-      edits.push({ start: start + range.start, end: start + index, content: "" });
-    if (index < range.end) break;
-  }
-  for (const range of [...ranges].reverse()) {
-    let index = range.end;
-    while (index > range.start && /\s/.test(content[index - 1]!)) index -= 1;
-    if (index < range.end)
-      edits.push({ start: start + index, end: start + range.end, content: "" });
-    if (index > range.start) break;
-  }
-  return edits;
-}
 
 /**
  * Called only for parsed HTML nodes, so Markdown code examples keep their literal tags.
@@ -454,8 +425,6 @@ export function markdownWithHtml(markdown: string): string {
   if (!MAY_HOLD_HTML.test(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: Array<{ start: number; end: number; content: string }> = [];
-  const summaryEdits: MarkdownEdit[] = [];
-  const linkLabelEdits: MarkdownEdit[] = [];
   const visit = (node: MarkdownNode, inTableCell: boolean, inLink: boolean) => {
     if (!("children" in node)) return;
     inTableCell ||= node.type === "tableCell";
@@ -481,9 +450,6 @@ export function markdownWithHtml(markdown: string): string {
     const ruby = phrasing
       ? rubyMarkdown(siblingTags.filter((tag) => RUBY_TAG.test(tag)))
       : undefined;
-    let summaryOpenEnd: number | undefined;
-    let summaryOpenChild: MarkdownNode | undefined;
-    let summaryOpenInLink = false;
     for (const child of children) {
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
@@ -492,11 +458,7 @@ export function markdownWithHtml(markdown: string): string {
         if (linkLabel && start !== undefined && end !== undefined) {
           const escaped = escapeLinkLabel(source.slice(start, end));
           const content = anchors?.open ? labelOutput(escaped, anchors) : escaped;
-          if (content !== source.slice(start, end)) {
-            const edit = { start, end, content };
-            edits.push(edit);
-            linkLabelEdits.push(edit);
-          }
+          if (content !== source.slice(start, end)) edits.push({ start, end, content });
         }
         continue;
       }
@@ -504,31 +466,6 @@ export function markdownWithHtml(markdown: string): string {
         if (anchors) anchors.lineEnd = child.type === "break";
         visit(child, inTableCell, linkLabel);
         continue;
-      }
-      const tags = phrasing ? (childTags.get(child) ?? markdownHtmlTags(child.value)) : [];
-      const openingSummary = tags.find((tag) => /^<summary\b/i.test(tag[0]));
-      const closingSummary = tags.find((tag) => /^<\/summary\s*>/i.test(tag[0]));
-      if (openingSummary && closingSummary === undefined && summaryOpenEnd === undefined) {
-        summaryOpenEnd =
-          start === undefined ? undefined : start + openingSummary.index + openingSummary[0].length;
-        summaryOpenChild = child;
-        summaryOpenInLink = linkLabel;
-      } else if (
-        closingSummary &&
-        summaryOpenEnd !== undefined &&
-        summaryOpenChild !== child &&
-        start !== undefined
-      ) {
-        if (!summaryOpenInLink && !inTableCell)
-          summaryEdits.push(
-            ...summaryPaddingEdits(
-              source.slice(summaryOpenEnd, start + closingSummary.index),
-              summaryOpenEnd,
-            ),
-          );
-        summaryOpenEnd = undefined;
-        summaryOpenChild = undefined;
-        summaryOpenInLink = false;
       }
       const following = end === undefined ? undefined : { text: source, index: end };
       const content = markdownHtmlContent(child.value, {
@@ -546,16 +483,7 @@ export function markdownWithHtml(markdown: string): string {
     }
   };
   visit(parse(markdown), false, false);
-  const nonOverlappingSummaryEdits = summaryEdits.filter(
-    (summaryEdit) =>
-      !linkLabelEdits.some(
-        (linkEdit) => summaryEdit.start < linkEdit.end && linkEdit.start < summaryEdit.end,
-      ),
-  );
-  return applyMarkdownEdits(
-    markdown,
-    [...edits, ...nonOverlappingSummaryEdits].sort((a, b) => a.start - b.start),
-  );
+  return applyMarkdownEdits(markdown, edits);
 }
 
 /** Reference definitions as authored, one line each, so a Windows destination keeps its backslashes. */
@@ -608,6 +536,8 @@ export interface FileLinkChecks {
   readonly prose: boolean;
 }
 
+const BOLD_PATH_START = /\*\*(?:\/|file:\/|[a-z]:[\\/])/i;
+
 /** `markdown` is as `markdownForNativeParsing` returns it. */
 export function fileLinkChecks(markdown: string, fileLink: RegExp): FileLinkChecks {
   let inlineCode = false;
@@ -621,10 +551,11 @@ export function fileLinkChecks(markdown: string, fileLink: RegExp): FileLinkChec
   }
   // The host's drive path capability is in which inline code pattern the caller chose.
   const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
-  // `markdownWithHtml` wraps summary titles in `**`; keep underscores and tildes in paths intact.
   const prose =
     absoluteFilePathMatches(markdown, drivePaths, true).length > 0 ||
-    absoluteFilePathMatches(markdown.replace(/\*{2,}/g, " "), drivePaths).length > 0;
+    // `**` right before a path, as `markdownWithHtml` writes a `<summary>`, hides where it starts.
+    (BOLD_PATH_START.test(markdown) &&
+      absoluteFilePathMatches(markdown.replace(/\*+/g, " "), drivePaths).length > 0);
   return { inlineCode, prose };
 }
 

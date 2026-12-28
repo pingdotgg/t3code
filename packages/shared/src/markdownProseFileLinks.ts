@@ -19,10 +19,9 @@ const escaped = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
 export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?: boolean): string {
   // Emphasis marks around a path (`**/tmp/a.md**`) are not path boundaries in the source; the
   // text nodes below no longer hold them.
-  // HTML summaries become `**` wrappers; do not replace underscores or tildes in paths.
   if (
     absoluteFilePathMatches(markdown, windowsDrivePaths, true).length === 0 &&
-    absoluteFilePathMatches(markdown.replace(/\*{2,}/g, " "), windowsDrivePaths).length === 0
+    absoluteFilePathMatches(markdown.replace(/[*_~]+/g, " "), windowsDrivePaths).length === 0
   )
     return markdown;
   // remark-parse leaves one leading BOM out of its offsets.
