@@ -1,7 +1,7 @@
 import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
-import { msg, plural, part } from "gt-react-native";
+import { mSource, msg, plural, part } from "gt-react-native";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 import type { AgentActivityProps, AgentActivityText } from "./AgentActivity";
 
@@ -24,7 +24,7 @@ function countTable(maxCount: number, format: (count: number) => string) {
 /** Translated widget copy, with count tables for counts up to `maxCount`. */
 export function agentActivityText(
   maxCount: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): AgentActivityText {
   return {
     outOfDate: resolve(msg("Out of date")),
@@ -86,7 +86,7 @@ export function agentActivityText(
 export function agentActivityWidgetTimeline(
   source: AgentActivityWidgetSource,
   now: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const updatedAt = new Date(now).toISOString();
   if (source.kind !== "snapshot" || !source.aggregate) {

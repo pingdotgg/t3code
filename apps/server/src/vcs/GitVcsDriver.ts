@@ -1,37 +1,32 @@
 import * as NodeBuffer from "node:buffer";
 
 import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { ChildProcessSpawner } from "effect/process";
+import type * as Scope from "effect/Scope";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
 import {
   GitCommandError,
-  VcsCheckpointStorageError,
-  VcsProcessExitError,
-  VcsRepositoryDetectionError,
-  VcsUnsupportedOperationError,
   type VcsSwitchRefInput,
   type VcsSwitchRefResult,
   type VcsCreateRefInput,
   type VcsCreateRefResult,
-  type VcsError,
   type VcsCreateWorktreeInput,
   type VcsCreateWorktreeResult,
-  type ReviewBranchCommitsInput,
-  type ReviewBranchCommitsResult,
-  type ReviewDiffPreviewInput,
-  type ReviewDiffPreviewResult,
-  type ReviewDiffFileContentsInput,
-  type ReviewDiffFileContentsResult,
   type VcsInitInput,
   type VcsListRefsInput,
   type VcsListRefsResult,
@@ -39,11 +34,28 @@ import {
   type VcsRemoveWorktreeInput,
   type VcsStatusInput,
   type VcsStatusResult,
-  type WorktreeSubmodules,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/git";
+import type {
+  ReviewBranchCommitsInput,
+  ReviewBranchCommitsResult,
+  ReviewDiffPreviewInput,
+  ReviewDiffPreviewResult,
+  ReviewDiffFileContentsInput,
+  ReviewDiffFileContentsResult,
+} from "@t3tools/contracts/review";
+import {
+  VcsCheckpointLinkRemovalError,
+  VcsCheckpointSizeLimitError,
+  VcsCheckpointStorageError,
+  VcsProcessExitError,
+  VcsRepositoryDetectionError,
+  VcsUnsupportedOperationError,
+  type VcsError,
+} from "@t3tools/contracts/vcs";
 import { isMissingExecutable } from "@t3tools/source-control-core/server/discovery";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import { quoteGitPatchPath, unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import {
   makeGitVcsDriverCore,
   PATCH_RENDER_PREFIX_ARGS,
@@ -51,8 +63,20 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
+import {
+  IN_PROCESS_INDEX_DIFF_MAX_BYTES,
+  IN_PROCESS_INDEX_MAX_BYTES,
+  indexHasAdditionalEntries,
+  type IndexMetadata,
+  inspectIndex,
+} from "./gitIndexStat.ts";
+import * as CheckpointTargetedRestore from "./checkpointTargetedRestore.ts";
+import { releaseIndexLock } from "./gitIndexLock.ts";
+import { indexRefreshCreatedAt } from "./gitIndexRefreshCopy.ts";
+import { EXCLUDE_NUL_FILES, isNulFileFailure } from "./gitNulFiles.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
+import type { PreparedCheckout } from "./worktreeCheckoutCache.ts";
 
 export interface ExecuteGitInput {
   readonly operation: string;
@@ -63,6 +87,7 @@ export interface ExecuteGitInput {
   readonly allowNonZeroExit?: boolean;
   readonly timeoutMs?: number | null;
   readonly maxOutputBytes?: number;
+  readonly decodeStdout?: (bytes: Uint8Array) => string;
   readonly appendTruncationMarker?: boolean;
   /** With appendTruncationMarker, line callbacks continue beyond the buffer cap for progress-only consumers. */
   readonly keepLineCallbacksAfterTruncation?: boolean;
@@ -73,6 +98,8 @@ export interface ExecuteGitInput {
   readonly writesSharedConfig?: boolean;
   /** A push: the one command `RepositoryHooks` "approved-push" lets run the repository's hooks. */
   readonly pushes?: boolean;
+  /** Background work the server could skip: on Linux the OOM killer takes it before agents. */
+  readonly raisesOomScore?: boolean;
 }
 
 export interface ExecuteGitResult {
@@ -102,6 +129,7 @@ export interface GitStatusDetails {
   hasOriginRemote: boolean;
   isDefaultBranch: boolean;
   branch: string | null;
+  headSha?: string;
   upstreamRef: string | null;
   hasWorkingTreeChanges: boolean;
   workingTree: VcsStatusResult["workingTree"];
@@ -115,6 +143,10 @@ export interface GitStatusDetails {
 export interface GitLocalStatusOptions {
   readonly includeDivergence?: boolean;
   readonly includeBranchChanges?: boolean;
+  /** Git actions can skip line counts. Branch totals still need the shared diff. */
+  readonly includeNumstat?: boolean;
+  /** Guards that act on a clean tree must not use the relaxed drive-mount check. */
+  readonly fullStatCheck?: boolean;
 }
 
 export interface GitRemoteStatusDetails {
@@ -143,6 +175,8 @@ export interface ExecuteGitProgress {
     hookName: string;
     exitCode: number | null;
     durationMs: number | null;
+    /** Run by a Git that one of this command's hooks started, not by the command itself. */
+    nested: boolean;
   }) => Effect.Effect<void, never>;
 }
 
@@ -177,6 +211,8 @@ export interface CreateWorktreeOptions {
   readonly worktreesDirectory?: string;
   /** Clone the checkout from the macOS worktree checkout cache. */
   readonly fastCheckout?: boolean;
+  /** From `prepareWorktreeCheckout`; its scope must stay open until the worktree exists. */
+  readonly preparedCheckout?: PreparedCheckout | undefined;
   /**
    * The caller writes the index right away, so finish the index refresh before returning instead
    * of swapping it in later under index.lock.
@@ -355,8 +391,10 @@ export interface GitSetBranchUpstreamInput {
 
 export interface GitRemoteStatusOptions {
   readonly refreshUpstream?: boolean;
-  /** False skips the base-branch lookup and reports `aheadOfDefaultCount` as 0. */
+  /** False skips the base-branch lookups and reports `aheadOfDefaultCount`, and `aheadCount` without an upstream, as 0. */
   readonly includeAheadOfDefault?: boolean;
+  /** Fail if Git cannot compare a tracked branch, so a failed read cannot suppress a push. */
+  readonly requireUpstreamDivergence?: boolean;
 }
 
 /**
@@ -416,18 +454,19 @@ export const RepositoryHooks = Context.Reference<RepositoryHooksPolicy>("t3/vcs/
   defaultValue: () => ({ _tag: "all" }),
 });
 
-/** Set by background discovery so its Git commands run in their own small lane, not the user's. */
-export const BackgroundGitWork = Context.Reference<boolean>("t3/vcs/BackgroundGitWork", {
-  defaultValue: () => false,
-});
+export const BackgroundGitWork = VcsProcess.BackgroundGitWork;
 
 export class GitVcsDriver extends Context.Service<
   GitVcsDriver,
   {
     readonly execute: (input: ExecuteGitInput) => Effect.Effect<ExecuteGitResult, GitCommandError>;
     readonly status: (input: VcsStatusInput) => Effect.Effect<VcsStatusResult, GitCommandError>;
+    readonly readNonDefaultBranch: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
     readonly readCurrentBranch: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
-    readonly statusDetails: (cwd: string) => Effect.Effect<GitStatusDetails, GitCommandError>;
+    readonly statusDetails: (
+      cwd: string,
+      options?: Pick<GitLocalStatusOptions, "includeNumstat">,
+    ) => Effect.Effect<GitStatusDetails, GitCommandError>;
     readonly statusDetailsLocal: (
       cwd: string,
       options?: GitLocalStatusOptions,
@@ -523,6 +562,15 @@ export class GitVcsDriver extends Context.Service<
       options?: CreateWorktreeOptions,
     ) => Effect.Effect<VcsCreateWorktreeResult, GitCommandError>;
     /**
+     * Starts cloning the cached checkout nearest `refName`, so a caller that must first fetch the
+     * worktree's commit has the files by then. Returns at once, and closing the scope deletes a
+     * clone no worktree took. The commit itself is still only read by `createWorktree`.
+     */
+    readonly prepareWorktreeCheckout: (
+      cwd: string,
+      refName: string,
+    ) => Effect.Effect<PreparedCheckout, never, Scope.Scope>;
+    /**
      * Checks out a worktree's submodules as worktree creation does, honoring the same setting.
      * Best effort: a failure is logged and leaves them incomplete.
      */
@@ -590,10 +638,25 @@ export class GitVcsDriver extends Context.Service<
     readonly removeWorktree: (
       input: VcsRemoveWorktreeInput & { readonly allowUntracked?: boolean },
     ) => Effect.Effect<void, GitCommandError>;
+    /**
+     * Forgets the worktree at `path` when its folder is missing or empty, and the one on `branch`
+     * when its folder is missing.
+     */
     readonly pruneWorktrees: (input: {
       readonly cwd: string;
+      readonly path: string;
+      readonly branch?: string;
     }) => Effect.Effect<void, GitCommandError>;
-    readonly listWorktreePaths: (cwd: string) => Effect.Effect<string[], GitCommandError>;
+    /** `include` skips registrations before their per-worktree Git probe. */
+    readonly listWorktreePaths: (
+      cwd: string,
+      include?: (worktree: string) => boolean,
+    ) => Effect.Effect<string[], GitCommandError>;
+    /** The path Git registered for the repository's worktree at `worktree`, or null. */
+    readonly findWorktreePath: (
+      cwd: string,
+      worktree: string,
+    ) => Effect.Effect<string | null, GitCommandError>;
     readonly deleteLocalBranch: (
       input: GitDeleteLocalBranchInput,
     ) => Effect.Effect<void, GitCommandError>;
@@ -615,9 +678,27 @@ export class GitVcsDriver extends Context.Service<
 
 const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const FLAGGED_INDEX_ENTRIES_MAX_BYTES = 1024 * 1024;
+const CHECKPOINT_NEW_OBJECTS_MAX_BYTES = 256 * 1024 * 1024;
 const CHECKPOINT_RECOVERY_MAX_CANDIDATES = 64;
 const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
+const CHECKPOINT_PREPARATION_TIMEOUT_MS = 5 * 60_000;
+const STALE_CHECKPOINT_SCRATCH_MAX_AGE_MS = 60 * 60_000;
+const CHECKPOINT_INDEX_PREFIX = "t3-checkpoint-index-t";
+const parseCheckpointIndexCreatedAt = (name: string): number | null => {
+  if (!name.startsWith(CHECKPOINT_INDEX_PREFIX)) return null;
+  const rest = name.slice(CHECKPOINT_INDEX_PREFIX.length);
+  const dash = rest.indexOf("-");
+  if (dash <= 0) return null;
+  const raw = rest.slice(0, dash);
+  if (!/^\d+$/.test(raw)) return null;
+  const ms = Number(raw);
+  return Number.isSafeInteger(ms) ? ms : null;
+};
 const GIT_CHECK_IGNORE_MAX_STDIN_BYTES = 256 * 1024;
+const isTransientRemovalError = (error: PlatformError.PlatformError) =>
+  error.reason._tag === "Busy" ||
+  error.reason._tag === "PermissionDenied" ||
+  error.reason._tag === "DirectoryNotEmpty";
 // Reflog subjects that only point a ref at an existing commit. Anything else counts as creating
 // one, so an unknown subject keeps its commit attributed.
 const REF_MOVE_REFLOG_SUBJECT =
@@ -720,12 +801,14 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
     options?: {
       readonly stdin?: string;
       readonly onSpawn?: () => void;
+      readonly onStdoutChunk?: (chunk: Uint8Array) => void;
       readonly env?: NodeJS.ProcessEnv;
       readonly allowNonZeroExit?: boolean;
       readonly timeoutMs?: number;
       readonly maxOutputBytes?: number;
       readonly outputMode?: VcsProcess.VcsProcessInput["outputMode"];
       readonly appendTruncationMarker?: boolean;
+      readonly classifyFailure?: VcsProcess.VcsProcessInput["classifyFailure"];
     },
   ) =>
     process.run({
@@ -736,6 +819,7 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
       spawnCwd: globalThis.process.cwd(),
       ...(options?.stdin !== undefined ? { stdin: options.stdin } : {}),
       ...(options?.onSpawn !== undefined ? { onSpawn: options.onSpawn } : {}),
+      ...(options?.onStdoutChunk !== undefined ? { onStdoutChunk: options.onStdoutChunk } : {}),
       ...(options?.env !== undefined ? { env: options.env } : {}),
       ...(options?.allowNonZeroExit !== undefined
         ? { allowNonZeroExit: options.allowNonZeroExit }
@@ -746,12 +830,19 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
       ...(options?.appendTruncationMarker !== undefined
         ? { appendTruncationMarker: options.appendTruncationMarker }
         : {}),
+      ...(options?.classifyFailure !== undefined
+        ? { classifyFailure: options.classifyFailure }
+        : {}),
     }),
 );
 
 const HEAD_MOVES_SCAN_LIMIT = 512;
 const HEAD_MARK_TRAILER = "T3-Head-Moved-At";
 const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d+)$`, "m");
+// Epoch milliseconds. The commit's own date has only seconds, and links made just before and just
+// after a snapshot have to be told apart.
+const CAPTURED_AT_TRAILER = "T3-Captured-At";
+const CAPTURED_AT_TRAILER_PATTERN = new RegExp(`^${CAPTURED_AT_TRAILER}: (\\d+)$`, "m");
 
 // Parses "git version 2.34.1" or "git version 2.45.1.windows.1".
 const gitSupportsRemergeDiff = (versionOutput: string): boolean => {
@@ -761,7 +852,11 @@ const gitSupportsRemergeDiff = (versionOutput: string): boolean => {
   return major > 2 || (major === 2 && Number(match[2]) >= 36);
 };
 
-export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* () {
+export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (options?: {
+  readonly checkpointNewObjectsMaxBytes?: number;
+}) {
+  const checkpointNewObjectsMaxBytes =
+    options?.checkpointNewObjectsMaxBytes ?? CHECKPOINT_NEW_OBJECTS_MAX_BYTES;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const vcsProcess = yield* VcsProcess.VcsProcess;
@@ -778,7 +873,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     const result = yield* gitCommand(vcsProcess, operation, cwd, args, {
       env: { LC_ALL: "C" },
       allowNonZeroExit: true,
-      timeoutMs: 5_000,
       maxOutputBytes,
     }).pipe(Effect.catchIf(isMissingExecutable, () => Effect.succeed(null)));
     if (result === null) return null;
@@ -812,6 +906,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     gitCommand(vcsProcess, input.operation, input.cwd, input.args, {
       ...(input.stdin !== undefined ? { stdin: input.stdin } : {}),
       ...(input.onSpawn !== undefined ? { onSpawn: input.onSpawn } : {}),
+      ...(input.onStdoutChunk !== undefined ? { onStdoutChunk: input.onStdoutChunk } : {}),
       ...(input.env !== undefined ? { env: input.env } : {}),
       ...(input.allowNonZeroExit !== undefined ? { allowNonZeroExit: input.allowNonZeroExit } : {}),
       ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
@@ -1124,9 +1219,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   // --verify prints HEAD after the paths; --quiet leaves only paths for an unborn HEAD.
   const resolveCaptureRepository = Effect.fn("GitVcsDriver.resolveCaptureRepository")(function* (
     cwd: string,
+    operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
   ) {
     const result = yield* execute({
-      operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+      operation,
       cwd,
       args: [
         "rev-parse",
@@ -1160,7 +1256,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     // Separate commands read the paths as before and report a failure the same way.
     const fallbackCommonDir = yield* resolveGitCommonDir(cwd);
     const prefixResult = yield* execute({
-      operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+      operation,
       cwd,
       args: ["rev-parse", "--show-prefix"],
     });
@@ -1173,6 +1269,25 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       head: undefined,
     };
   });
+
+  const REMOVED_GITIGNORE_LINE =
+    /^Removing (?:".*[\\/]|"|.*[\\/])?\.[gG][iI][tT][iI][gG][nN][oO][rR][eE]"?$/m;
+  const TARGETED_RESTORE_MAX_OUTPUT_BYTES = 256 * 1024;
+  const WORKSPACE_CACHE_CAPACITY = 256;
+
+  // Git can still find populated submodules in the index when .gitmodules is missing on disk.
+  const scanGitlinks = (cwd: string) =>
+    execute({
+      operation: "GitVcsDriver.checkpoints.hasGitlinks",
+      cwd,
+      args: ["ls-files", "--format=%(objectmode)", "-z"],
+      outputMode: "truncate",
+    }).pipe(
+      Effect.match({
+        onFailure: () => true,
+        onSuccess: (result) => result.stdoutTruncated || result.stdout.includes("160000\0"),
+      }),
+    );
 
   // $displaypath is relative to cwd, so "../" marks submodules outside a nested workspace.
   const listSubmodules = Effect.fn("GitVcsDriver.listSubmodules")(function* (cwd: string) {
@@ -1201,9 +1316,72 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       : []),
   ] as const;
 
+  // A checkpoint is not the user's Git command, so its ref writes don't run their hooks.
+  const updateRef = ["-c", "core.hooksPath=/dev/null", "update-ref"] as const;
+
   // Checkpoints must handle existing paths beyond Windows MAX_PATH, even when
   // core.longpaths is disabled in the user's Git configuration.
   const longPaths = hostPlatform === "win32" ? ["-c", "core.longpaths=true"] : [];
+  // Folders where staging has failed on a file named NUL; only they pay for its exclusion.
+  const nulFileFolders = new Set<string>();
+  // As an ignore rule, clean also passes over the file inside a folder it would otherwise remove.
+  const keepDeviceFiles = hostPlatform === "win32" ? ["-e", "[nN][uU][lL]"] : [];
+
+  // Callers set core.quotePath: it keeps paths ASCII, so a chunk boundary cannot split a character.
+  const streamLines = (
+    operation: string,
+    cwd: string,
+    args: ReadonlyArray<string>,
+    onLine: (line: string) => void,
+  ) => {
+    let pending = "";
+    return vcsProcess
+      .run({
+        operation,
+        command: "git",
+        cwd,
+        args,
+        env: { GIT_OPTIONAL_LOCKS: "0" },
+        maxOutputBytes: 1,
+        outputMode: "truncate",
+        onStdoutChunk: (chunk) => {
+          const lines = (pending + Buffer.from(chunk).toString("latin1")).split("\n");
+          pending = lines.pop() ?? "";
+          lines.forEach(onLine);
+        },
+      })
+      .pipe(Effect.andThen(Effect.sync(() => onLine(pending))));
+  };
+
+  // Quoted, from the repository root. Lists committed ignored paths too, so it streams rather than
+  // buffering.
+  const listIgnoredIndexPaths = Effect.fnUntraced(function* (
+    operation: string,
+    cwd: string,
+    excludePaths: ReadonlyArray<string> | undefined,
+  ) {
+    const paths = new Set<string>();
+    yield* streamLines(
+      operation,
+      cwd,
+      [
+        "-c",
+        "core.quotePath=true",
+        "ls-files",
+        "--cached",
+        "--ignored",
+        "--exclude-standard",
+        "--full-name",
+        "--",
+        ".",
+        ...excludedPathspecs(excludePaths),
+      ],
+      (line) => {
+        if (line.length > 0) paths.add(line);
+      },
+    );
+    return paths;
+  });
 
   // Newest first: the commit each HEAD move landed on, when, and Git's reason for it.
   const readHeadMoves = (cwd: string) =>
@@ -1274,29 +1452,97 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     GIT_COMMITTER_EMAIL: "t3code@users.noreply.github.com",
   };
 
-  // Index files known to hold no assume-unchanged or skip-worktree entry, by their stat. Setting
-  // either flag rewrites the index, so a matching stat spares the scan that looks for them.
-  const unflaggedIndexes = new Map<string, string>();
+  const captureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path);
+
+  // Index metadata (assume-unchanged / skip-worktree flags, gitlinks) keyed by cwd and the
+  // checksum Git writes at the end of the index over its whole content. A stat can match a
+  // rewritten index (recycled inode, coarse mtime); the checksum cannot.
+  const indexMetadataCache = new Map<string, IndexMetadata & { readonly checksum: string }>();
+  // Trees of recent exact captures, so a restore right after one can diff against it.
+  const capturedRefTrees = new Map<string, string>();
+  const refTreeKey = (cwd: string, checkpointRef: string) => `${cwd}\0${checkpointRef}`;
+  const forgetCapturedRefTree = (cwd: string, checkpointRef: string) => {
+    capturedRefTrees.delete(refTreeKey(cwd, checkpointRef));
+  };
+  const setBounded = <A>(cache: Map<string, A>, key: string, value: A) => {
+    cache.delete(key);
+    cache.set(key, value);
+    if (cache.size > WORKSPACE_CACHE_CAPACITY) cache.delete(cache.keys().next().value!);
+  };
+
+  // A linked worktree keeps `.git` as a file naming its git directory; its index is there, not
+  // beside the gitfile. Reading the gitfile costs no Git process, so worktrees cache like checkouts.
+  const resolveDirectIndexPath = Effect.fnUntraced(function* (cwd: string) {
+    const gitEntry = path.join(cwd, ".git");
+    const gitEntryInfo = yield* fileSystem.stat(gitEntry).pipe(Effect.option);
+    if (Option.isNone(gitEntryInfo)) return null;
+    if (gitEntryInfo.value.type === "Directory") {
+      return path.join(gitEntry, "index");
+    }
+    const target = yield* fileSystem.readFileString(gitEntry).pipe(
+      Effect.map(parseGitfileTarget),
+      Effect.orElseSucceed(() => undefined),
+    );
+    return target === undefined ? null : path.join(path.resolve(cwd, target), "index");
+  });
+
+  // Null when the index is too large or in a format only Git reads.
+  const readIndexMetadata = Effect.fnUntraced(
+    function* (indexPath: string) {
+      const { size } = yield* fileSystem.stat(indexPath);
+      if (size > IN_PROCESS_INDEX_MAX_BYTES) return null;
+      return inspectIndex(yield* fileSystem.readFile(indexPath));
+    },
+    (effect) => effect.pipe(Effect.orElseSucceed(() => null)),
+  );
+
+  const readIndexFlags = (indexPath: string) =>
+    readIndexMetadata(indexPath).pipe(Effect.map((meta) => meta?.flagged ?? null));
+
+  const inspectWorkspaceIndex = Effect.fnUntraced(function* (cwd: string) {
+    const indexPath = yield* resolveDirectIndexPath(cwd);
+    if (indexPath === null) return null;
+    const indexKey = yield* captureIndexes.checksum(indexPath);
+    if (indexKey !== null) {
+      const cached = indexMetadataCache.get(cwd);
+      if (cached?.checksum === indexKey) return cached;
+    }
+    const meta = yield* readIndexMetadata(indexPath);
+    if (meta === null) return null;
+    if (indexKey !== null) {
+      setBounded(indexMetadataCache, cwd, { checksum: indexKey, ...meta });
+    }
+    return meta;
+  });
+
+  const hasGitlinks = Effect.fnUntraced(function* (cwd: string) {
+    const meta = yield* inspectWorkspaceIndex(cwd);
+    if (meta !== null) return meta.hasGitlinks;
+    return yield* scanGitlinks(cwd);
+  });
 
   // Status hides edits to assume-unchanged and skip-worktree entries; a capture reads them.
   const hasFlaggedIndexEntries = Effect.fn("GitVcsDriver.hasFlaggedIndexEntries")(function* (
     cwd: string,
   ) {
-    // A linked worktree keeps its index elsewhere; it is scanned every time.
-    const indexStat = yield* fileSystem.stat(path.join(cwd, ".git", "index")).pipe(
-      Effect.map((info) =>
-        Option.isSome(info.mtime) ? `${info.mtime.value.getTime()}:${info.size}` : null,
-      ),
-      Effect.orElseSucceed(() => null),
-    );
-    if (indexStat !== null && unflaggedIndexes.get(cwd) === indexStat) return false;
+    const meta = yield* inspectWorkspaceIndex(cwd);
+    if (meta !== null) return meta.flagged;
+    return yield* scanIndexFlags(cwd);
+  });
+
+  const prepareOperation = "GitVcsDriver.checkpoints.prepareCheckpoint";
+  const scanIndexFlags = Effect.fn("GitVcsDriver.scanIndexFlags")(function* (
+    cwd: string,
+    scratch?: { args: readonly string[]; env: NodeJS.ProcessEnv },
+  ) {
     let flagged = false;
     let recordStart = true;
     yield* vcsProcess.run({
-      operation: "GitVcsDriver.checkpoints.resolveCleanHead",
+      operation: scratch ? prepareOperation : "GitVcsDriver.checkpoints.resolveCleanHead",
       command: "git",
       cwd,
-      args: ["ls-files", "-v", "-z"],
+      args: [...(scratch?.args ?? []), "ls-files", "-v", "-z"],
+      ...(scratch ? { env: scratch.env } : {}),
       maxOutputBytes: 1,
       outputMode: "truncate",
       // Only each record's leading tag matters; scan NUL-delimited records.
@@ -1314,11 +1560,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         }
       },
     });
-    if (flagged) unflaggedIndexes.delete(cwd);
-    else if (indexStat !== null) unflaggedIndexes.set(cwd, indexStat);
     return flagged;
   });
-  const captureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path);
 
   // Scratch split-index writes can expire sharedindex files still used by the real index.
   const indexConfig = [
@@ -1337,9 +1580,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   ];
 
   // One read for sparse checkout and the config deciding the blobs of unchanged files.
-  const readCaptureConfig = (cwd: string) =>
+  const readCaptureConfig = (cwd: string, operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION) =>
     execute({
-      operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+      operation,
       cwd,
       args: [
         "config",
@@ -1359,7 +1602,259 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     );
   });
 
-  type CaptureInput = VcsDriver.VcsCaptureCheckpointInput & { readonly rebuildIndex?: true };
+  // One bounded, disposable index per server. Only its HEAD entries and stat cache are reusable.
+  // A composer can disappear or submit immediately, so captures never wait for this work.
+  let prepared:
+    | {
+        cwd: string;
+        indexPath: string;
+        head: string;
+        config: string;
+        checksum: string;
+        indexTime: number;
+        bytes: Uint8Array;
+      }
+    | undefined;
+  const prepareCheckpoint = Effect.fn(prepareOperation)(
+    function* (cwd: string) {
+      const { head, indexPath, gitCommonDir, prefix } = yield* resolveCaptureRepository(
+        cwd,
+        prepareOperation,
+      );
+      if (!head || !indexPath || prefix !== "") return;
+      const source = yield* fileSystem.open(indexPath, { flag: "r" });
+      const { size, mtime } = yield* source.stat;
+      if (size < 44n || size > IN_PROCESS_INDEX_MAX_BYTES || Option.isNone(mtime)) return;
+      const indexTime = Math.floor((mtime.value.getTime() - 1) / 1000);
+      if (indexTime <= 0) return;
+      const config = yield* readCaptureConfig(cwd, prepareOperation);
+      if (
+        config.exitCode > 1 ||
+        CheckpointCaptureIndex.lastConfigValue(config.stdout, "core.sparsecheckout") !== undefined
+      )
+        return;
+
+      // Even a Git index rewrite can run a hook or inspect racy files. Keep it away from
+      // the working tree and never fetch missing objects on behalf of an unsent prompt.
+      const directory = yield* fileSystem.makeTempDirectoryScoped({
+        // TMPDIR can be inside the project and get staged by a concurrent capture.
+        directory: gitCommonDir,
+        prefix: "t3-checkpoint-prep-",
+      });
+      const workTree = path.join(directory, "worktree");
+      yield* fileSystem.makeDirectory(workTree);
+      const scratch = path.join(directory, "index");
+      const contents = yield* source.readAlloc(Number(size));
+      if (Option.isNone(contents) || contents.value.length !== Number(size)) return;
+      yield* fileSystem.writeFile(scratch, contents.value);
+      const checksum = yield* captureIndexes.checksum(scratch);
+      if (checksum === null) return;
+      // Git 2.54 can run configured hooks independently of hooksPath. Only git config
+      // honors GIT_CONFIG, so clear it to see the same settings as read-tree.
+      const hooks = yield* execute({
+        operation: prepareOperation,
+        cwd,
+        args: ["config", "--name-only", "--get-regexp", "^hook\\."],
+        env: { GIT_CONFIG: undefined },
+        allowNonZeroExit: true,
+      });
+      if (hooks.exitCode !== 1 || hooks.stdout !== "") return;
+      const args = [
+        ...indexConfig,
+        "-c",
+        "core.hooksPath=" + workTree,
+        "-c",
+        "hook.post-index-change.enabled=false",
+      ];
+      const env = {
+        GIT_INDEX_FILE: scratch,
+        GIT_WORK_TREE: workTree,
+        GIT_NO_LAZY_FETCH: "1",
+        GIT_ALLOW_PROTOCOL: "",
+      };
+      yield* execute({
+        operation: prepareOperation,
+        cwd,
+        args: [...args, "read-tree", "--reset", head],
+        env,
+      });
+      if ((yield* fileSystem.stat(scratch)).size > IN_PROCESS_INDEX_MAX_BYTES) return;
+      const bytes = yield* fileSystem.readFile(scratch);
+      const directFlagged = inspectIndex(bytes)?.flagged ?? null;
+      if (directFlagged === true) return;
+      if (directFlagged === null && (yield* scanIndexFlags(cwd, { args, env }))) return;
+      prepared = { cwd, indexPath, head, config: config.stdout, checksum, indexTime, bytes };
+    },
+    (effect) => effect.pipe(Effect.scoped, Effect.ignore),
+  );
+
+  const activeScratch = new Set<string>();
+  const abandonedScratch = new Set<string>();
+  const lastScratchSweepAt = new Map<string, number>();
+  const removeScratch = (target: string, recursive: boolean, warn?: boolean, defer = true) =>
+    Effect.suspend(() => fileSystem.remove(target, { recursive, force: true })).pipe(
+      Effect.retry({
+        times: 5,
+        while: isTransientRemovalError,
+        schedule: Schedule.exponential("50 millis"),
+      }),
+      Effect.tap(() => Effect.sync(() => abandonedScratch.delete(target))),
+      Effect.catch((cause) => {
+        if (isTransientRemovalError(cause)) {
+          if (defer && abandonedScratch.size < 64) abandonedScratch.add(target);
+        } else {
+          abandonedScratch.delete(target);
+        }
+        return warn
+          ? Effect.logWarning("Could not remove private checkpoint objects", {
+              reason: cause.reason._tag,
+            })
+          : Effect.void;
+      }),
+    );
+  const claimScratchSweep = (key: string, now: number) => {
+    const lastSweep = lastScratchSweepAt.get(key);
+    if (lastSweep !== undefined && now - lastSweep < STALE_CHECKPOINT_SCRATCH_MAX_AGE_MS) {
+      return false;
+    }
+    if (lastScratchSweepAt.size >= 128) lastScratchSweepAt.clear();
+    lastScratchSweepAt.set(key, now);
+    return true;
+  };
+  const isOldScratch = (now: number, entry: string, fileOnly = false) =>
+    fileSystem.stat(entry).pipe(
+      Effect.map(
+        (s) =>
+          (!fileOnly || s.type === "File") &&
+          Option.isSome(s.mtime) &&
+          now - s.mtime.value.getTime() > STALE_CHECKPOINT_SCRATCH_MAX_AGE_MS,
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+  // A server that crashed during an index refresh leaves its copy and Git's lock beside the index.
+  // Untraced: runs inside captureCheckpoint's span.
+  const reclaimIndexRefreshCopies = Effect.fnUntraced(function* (indexDirectory: string) {
+    const now = yield* Clock.currentTimeMillis;
+    if (!claimScratchSweep(path.join(indexDirectory, "index"), now)) return;
+    const entries = yield* fileSystem
+      .readDirectory(indexDirectory)
+      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+    for (const name of entries) {
+      const createdAt = indexRefreshCreatedAt(name);
+      if (createdAt === null || now - createdAt <= STALE_CHECKPOINT_SCRATCH_MAX_AGE_MS) continue;
+      const target = path.join(indexDirectory, name);
+      if (!(yield* isOldScratch(now, target, true))) continue;
+      yield* fileSystem.remove(target, { force: true }).pipe(Effect.ignore);
+    }
+  });
+  // Untraced: runs inside captureCheckpoint's span before acquiring new scratch paths.
+  const reclaimCheckpointScratch = Effect.fnUntraced(function* (
+    gitCommonDir: string,
+    sharedObjects: string,
+  ) {
+    for (const target of abandonedScratch) {
+      if (activeScratch.has(target)) continue;
+      const done = yield* fileSystem.remove(target, { recursive: true, force: true }).pipe(
+        Effect.as(true),
+        Effect.catch((cause) => Effect.succeed(!isTransientRemovalError(cause))),
+      );
+      if (done) abandonedScratch.delete(target);
+    }
+    const now = yield* Clock.currentTimeMillis;
+    if (!claimScratchSweep(gitCommonDir, now)) return;
+    for (const [dir, prefix, recursive] of [
+      [sharedObjects, "tmp_objdir-t3-checkpoint-", true],
+      [gitCommonDir, CHECKPOINT_INDEX_PREFIX, false],
+    ] as const) {
+      const entries = yield* fileSystem
+        .readDirectory(dir)
+        .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+      for (const name of entries) {
+        const target = path.join(dir, name);
+        if (!name.startsWith(prefix) || activeScratch.has(target)) continue;
+        if (!recursive) {
+          const createdAt = parseCheckpointIndexCreatedAt(name);
+          if (createdAt === null || now - createdAt <= STALE_CHECKPOINT_SCRATCH_MAX_AGE_MS)
+            continue;
+        }
+        if (!(yield* isOldScratch(now, target, !recursive))) continue;
+        if (recursive) {
+          const kids = yield* fileSystem
+            .readDirectory(target, { recursive: true })
+            .pipe(Effect.orElseSucceed(() => null));
+          if (
+            kids === null ||
+            (yield* Effect.forEach(kids, (c) => isOldScratch(now, path.join(target, c)), {
+              concurrency: 16,
+            })).includes(false)
+          )
+            continue;
+        }
+        yield* fileSystem.remove(target, { recursive, force: true }).pipe(Effect.ignore);
+      }
+    }
+  });
+
+  const findSavedRef = (cwd: string, checkpointRef: string) =>
+    execute({
+      operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+      cwd,
+      args: [
+        "for-each-ref",
+        "--count=1",
+        "--format=%(refname)",
+        checkpointRef.slice(0, checkpointRef.lastIndexOf("/")),
+      ],
+    }).pipe(Effect.map((refs) => refs.stdout.trim() || null));
+
+  // Git skips objects the repository already has, so this measures only content no checkpoint holds.
+  const checkNewObjectsBudget = Effect.fn("GitVcsDriver.checkpoints.checkNewObjectsBudget")(
+    function* (input: {
+      readonly cwd: string;
+      readonly privateObjects: string;
+      readonly checkpointRef: string;
+    }) {
+      const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+      const totalBytes = yield* Effect.gen(function* () {
+        const directories = (yield* fileSystem.readDirectory(input.privateObjects)).filter(
+          (directory) => directory === "pack" || /^[0-9a-f]{2}$/.test(directory),
+        );
+        let bytes = 0;
+        for (const directory of directories) {
+          const source = path.join(input.privateObjects, directory);
+          const stats = yield* Effect.forEach(
+            yield* fileSystem.readDirectory(source),
+            (name) => fileSystem.lstat(path.join(source, name)),
+            { concurrency: 16 },
+          );
+          for (const stat of stats) if (stat.type === "File") bytes += Number(stat.size);
+          if (bytes > checkpointNewObjectsMaxBytes) break;
+        }
+        return bytes;
+      }).pipe(
+        // An object that cannot be measured must not slip past the limit.
+        Effect.mapError(
+          (cause) =>
+            new VcsCheckpointStorageError({ operation, cwd: input.cwd, stage: "publish", cause }),
+        ),
+      );
+      if (totalBytes <= checkpointNewObjectsMaxBytes) return;
+      // A scope's first checkpoint records the workspace as it is, so a large but stable file
+      // costs one copy instead of disabling checkpoints; later captures are budgeted.
+      if ((yield* findSavedRef(input.cwd, input.checkpointRef)) === null) return;
+      return yield* new VcsCheckpointSizeLimitError({
+        operation,
+        cwd: input.cwd,
+        limit: checkpointNewObjectsMaxBytes,
+        observed: totalBytes,
+      });
+    },
+  );
+
+  type CaptureInput = VcsDriver.VcsCaptureCheckpointInput & {
+    readonly rebuildIndex?: true;
+    readonly prepareObjectsIn?: string;
+  };
   // Annotated: the body captures submodules through `checkpoints`, which closes the inference loop.
   const capture: {
     readonly once: (
@@ -1379,33 +1874,48 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       );
       const { gitCommonDir, indexPath, topLevel, prefix, headExists, head } =
         yield* resolveCaptureRepository(input.cwd);
-      // Read before the snapshot and pinned to the same HEAD: a switch that lands while files are
-      // being staged then belongs to the next checkpoint instead of being applied to this one.
-      const { headMoves, config, workspaceIgnored } = yield* Effect.all(
+      const preparing = input.prepareObjectsIn !== undefined;
+      if (preparing && input.prepareObjectsIn !== gitCommonDir) return null;
+      // Read the reflog alongside scratch index preparation, but finish before staging so a
+      // branch switch during staging still belongs to the next checkpoint.
+      const moves = yield* Effect.forkScoped(
+        preparing || head === undefined ? Effect.succeed([]) : readHeadMoves(input.cwd),
+        { startImmediately: true },
+      );
+      const { config, workspaceIgnored } = yield* Effect.all(
         {
-          headMoves: head === undefined ? Effect.succeed([]) : readHeadMoves(input.cwd),
           config: readCaptureConfig(input.cwd),
           workspaceIgnored: isWorkspaceIgnored(input.cwd, prefix),
         },
         { concurrency: "unbounded" },
       );
-      const lastMove = headMoves.at(0);
-      // Moves share a second, so the mark also counts how many of that second it has seen.
-      const headMark =
-        lastMove !== undefined && lastMove.to === head
-          ? `${lastMove.at} ${headMoves.filter((move) => move.at === lastMove.at).length}`
-          : undefined;
-      const indexId = yield* random.uuidV4();
-      const tempIndexPath = path.join(gitCommonDir, `t3-checkpoint-index-${indexId}`);
       const hostEnv = yield* HostProcess.Environment;
       // VcsProcess clears inherited object selectors, so every other command uses this store.
       const sharedObjects = path.join(gitCommonDir, "objects");
       const quotedObjects = quoteGitPatchPath(sharedObjects);
+      yield* reclaimCheckpointScratch(gitCommonDir, sharedObjects);
+      // A linked worktree's index is outside the common directory. Forked so staging does not wait;
+      // uninterruptible so a started sweep finishes, as the next one is an hour away.
+      yield* reclaimIndexRefreshCopies(
+        indexPath === undefined ? gitCommonDir : path.dirname(indexPath),
+      ).pipe(Effect.uninterruptible, Effect.forkScoped({ startImmediately: true }));
+      const indexId = yield* random.uuidV4();
+      const indexCreatedAt = yield* Clock.currentTimeMillis;
+      const tempIndexPath = path.join(
+        gitCommonDir,
+        `${CHECKPOINT_INDEX_PREFIX}${indexCreatedAt}-${indexId}`,
+      );
       // Isolate bulk-checkin packs so cleanup cannot remove another Git writer's objects.
       const privateObjects = yield* Effect.acquireRelease(
         fileSystem
           .makeTempDirectory({ directory: sharedObjects, prefix: "tmp_objdir-t3-checkpoint-" })
           .pipe(
+            Effect.tap((directory) =>
+              Effect.sync(() => {
+                abandonedScratch.delete(directory);
+                activeScratch.add(directory);
+              }),
+            ),
             Effect.mapError(
               (cause) =>
                 new VcsCheckpointStorageError({
@@ -1417,12 +1927,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ),
           ),
         (directory) =>
-          fileSystem.remove(directory, { recursive: true, force: true }).pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("Could not remove private checkpoint objects", {
-                reason: cause.reason._tag,
-              }),
-            ),
+          removeScratch(directory, true, true).pipe(
+            Effect.ensuring(Effect.sync(() => activeScratch.delete(directory))),
           ),
       );
       // git-lfs's clean filter copies each file into <lfs.storage>/tmp while hashing it and strands
@@ -1510,11 +2016,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       };
 
       const keptIndexPath = `${tempIndexPath}.keep`;
-      const cleanupTempIndex = Effect.forEach(
-        [tempIndexPath, `${tempIndexPath}.lock`, keptIndexPath],
-        (indexFile) => fileSystem.remove(indexFile, { force: true }).pipe(Effect.ignore),
-        { discard: true },
+      const tempIndexFiles = [tempIndexPath, `${tempIndexPath}.lock`, keptIndexPath] as const;
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          tempIndexFiles.forEach((f) => {
+            abandonedScratch.delete(f);
+            activeScratch.add(f);
+          }),
+        ),
+        () => Effect.sync(() => tempIndexFiles.forEach((f) => activeScratch.delete(f))),
       );
+      const cleanupTempIndex = (defer: boolean) =>
+        Effect.forEach(tempIndexFiles, (f) => removeScratch(f, false, false, defer), {
+          discard: true,
+        });
 
       const range = yield* Effect.gen(function* () {
         const sparseValue = CheckpointCaptureIndex.lastConfigValue(
@@ -1550,7 +2065,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   hostEnv,
                 }),
               };
-        const previousTree =
+        const claimed =
           captureIndex === undefined || input.rebuildIndex === true
             ? undefined
             : yield* captureIndexes.claim({
@@ -1563,6 +2078,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 env: commitEnv,
                 indexConfig,
               });
+        const previousTree = claimed?.tree;
         if (headExists && previousTree === undefined) {
           const reusedIndex = yield* Effect.gen(function* () {
             const userIndexPath =
@@ -1577,6 +2093,23 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             // Stay below the source timestamp even if Date rounded up, preserving Git's racy check.
             const indexTime = Math.floor((mtime.value.getTime() - 1) / 1000);
             if (indexTime <= 0) return false;
+            const ready = prepared;
+            if (
+              ready &&
+              ready.cwd === input.cwd &&
+              ready.indexPath === userIndexPath &&
+              ready.head === head &&
+              ready.config === config.stdout &&
+              captureIndex !== undefined &&
+              !input.rebuildIndex &&
+              ready.checksum === (yield* captureIndexes.checksum(userIndexPath))
+            ) {
+              yield* fileSystem.writeFile(tempIndexPath, ready.bytes);
+              const at = Math.min(indexTime, ready.indexTime);
+              yield* fileSystem.utimes(tempIndexPath, at, at);
+              yield* Effect.annotateCurrentSpan("checkpoint.prepared", true);
+              return true;
+            }
             yield* fileSystem.copyFile(userIndexPath, tempIndexPath);
             yield* execute({
               operation,
@@ -1586,6 +2119,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             });
             // read-tree can rewrite the index, so restore its racy timestamp afterward.
             yield* fileSystem.utimes(tempIndexPath, indexTime, indexTime);
+            if (!sparseCheckout && (yield* readIndexFlags(tempIndexPath)) === false) return true;
             // Manually flagged entries hide edits from add -A, so they are re-added below
             // with no stat cache. Every other entry keeps its stat data and is not rehashed.
             let fallback = false;
@@ -1700,7 +2234,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 });
               }
             }
-            yield* cleanupTempIndex;
+            yield* cleanupTempIndex(false);
             yield* execute({
               operation,
               cwd: input.cwd,
@@ -1712,46 +2246,189 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }
         }
 
-        if (workspaceIgnored) {
-          // HEAD omits staged-only paths. Seed just this workspace's additions, keeping
-          // unrelated staged changes and the scratch index's sparse flags untouched.
-          const additions = yield* execute({
-            operation,
-            cwd: input.cwd,
-            args: [
-              "-c",
-              "core.quotePath=true",
-              "diff",
-              "--cached",
-              "--raw",
-              "--no-abbrev",
-              "--no-renames",
-              "--no-relative",
-              "--ignore-submodules=none",
-              "--no-color",
-              "--no-ext-diff",
-              "--no-textconv",
-              "--ita-visible-in-index",
-              "--diff-filter=A",
-              "--",
-              ".",
-            ],
-            maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
-            outputMode: "error",
-          });
-          if (additions.stdout.length > 0) {
-            // Git's quoted paths round-trip through index-info, including non-UTF-8 names.
-            yield* execute({
-              operation,
-              cwd: input.cwd,
-              args: [...indexConfig, "-c", "index.sparse=false", "update-index", "--index-info"],
-              stdin: additions.stdout.replace(
-                /^:000000 ([0-7]{6}) 0+ ([0-9a-f]+) A\t/gm,
-                "$1 $2\t",
+        const ignoreCaseValue = CheckpointCaptureIndex.lastConfigValue(
+          config.stdout,
+          "core.ignorecase",
+        );
+        const ignoreCase =
+          ignoreCaseValue !== undefined && CheckpointCaptureIndex.gitBool(ignoreCaseValue);
+        const stagedDiffArgs = (filter: string) => [
+          "-c",
+          "core.quotePath=true",
+          // Not --no-relative, which Git before 2.28 rejects.
+          "-c",
+          "diff.relative=false",
+          "diff",
+          "--cached",
+          "--raw",
+          "--no-abbrev",
+          "--no-renames",
+          "--ignore-submodules=none",
+          "--no-color",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--ita-visible-in-index",
+          `--diff-filter=${filter}`,
+          "--",
+          ".",
+          ...excludedPathspecs(input.excludePaths),
+        ];
+        // Rebuilding or claiming can omit staged-only additions (e.g. git add -f on an ignored
+        // file) that git add -A would skip and git restore --staged would then delete.
+        const needsStagedAdditions = workspaceIgnored
+          ? true
+          : yield* Effect.gen(function* () {
+              const userIndex = indexPath ?? (yield* resolveDirectIndexPath(input.cwd));
+              if (userIndex === null) return null;
+              const userSize = yield* fileSystem.stat(userIndex).pipe(
+                Effect.map((info): bigint | null => info.size),
+                Effect.catchIf(
+                  (cause) => cause.reason._tag === "NotFound",
+                  () => Effect.succeed(null),
+                ),
+              );
+              if (userSize === null) return false;
+              if (userSize > IN_PROCESS_INDEX_DIFF_MAX_BYTES) return null;
+              const userBytes = yield* fileSystem.readFile(userIndex);
+              if (!headExists && previousTree === undefined) {
+                return indexHasAdditionalEntries(userBytes, null, { prefix, ignoreCase });
+              }
+              const baseSize = (yield* fileSystem.stat(tempIndexPath)).size;
+              if (baseSize > IN_PROCESS_INDEX_DIFF_MAX_BYTES) return null;
+              const baseBytes = yield* fileSystem.readFile(tempIndexPath);
+              return indexHasAdditionalEntries(userBytes, baseBytes, { prefix, ignoreCase });
+            }).pipe(
+              Effect.orElseSucceed(() => null),
+              // Git answers for an index this process cannot compare. Usually nothing is staged that
+              // HEAD lacks, and listing a large repository's ignored paths costs ten times as much.
+              Effect.filterOrElse(
+                (needed) => needed !== null,
+                () =>
+                  execute({
+                    operation,
+                    cwd: input.cwd,
+                    args: stagedDiffArgs("A"),
+                    env: { GIT_OPTIONAL_LOCKS: "0" },
+                    maxOutputBytes: 1,
+                    outputMode: "truncate",
+                  }).pipe(Effect.map((staged) => staged.stdout.length > 0)),
               ),
-              env: commitEnv,
-            });
+              Effect.orElseSucceed(() => true),
+            );
+
+        if (needsStagedAdditions) {
+          // HEAD omits staged-only paths. Seed just this workspace's additions—only ignored ones
+          // outside ignored workspaces so case-only renames do not collide and sparse indexes
+          // stay collapsed.
+          let ignoredPaths: Set<string> | undefined;
+          if (!workspaceIgnored) {
+            ignoredPaths = yield* listIgnoredIndexPaths(operation, input.cwd, input.excludePaths);
           }
+          if (ignoredPaths === undefined || ignoredPaths.size > 0) {
+            // Git's core.ignorecase folds ASCII letters only.
+            const fold = (value: string) => value.replace(/[A-Z]/g, (c) => c.toLowerCase());
+            const decodePath = (quoted: string) => {
+              if (!quoted.startsWith('"')) return quoted;
+              const decoded = unquoteGitPatchPath(quoted);
+              return decoded.includes("\uFFFD") ? null : decoded;
+            };
+            const ignoredFolded =
+              ignoreCase && ignoredPaths !== undefined
+                ? new Set(
+                    [...ignoredPaths].flatMap((quoted) => {
+                      const decoded = decodePath(quoted);
+                      return decoded === null ? [] : [fold(decoded)];
+                    }),
+                  )
+                : undefined;
+            const additions: Array<{
+              readonly mode: string;
+              readonly oid: string;
+              readonly quoted: string;
+              readonly decoded: string | null;
+            }> = [];
+            const deletions: Array<{
+              readonly oid: string;
+              readonly quoted: string;
+              readonly decoded: string | null;
+            }> = [];
+            const collect = (line: string) => {
+              const added = /^:000000 ([0-7]{6}) 0+ ([0-9a-f]+) A\t(.*)$/.exec(line);
+              if (added !== null) {
+                const [, mode = "", oid = "", quoted = ""] = added;
+                if (ignoredPaths !== undefined && !ignoredPaths.has(quoted)) return;
+                additions.push({ mode, oid, quoted, decoded: decodePath(quoted) });
+                return;
+              }
+              if (!ignoreCase) return;
+              const deleted = /^:[0-7]{6} 000000 ([0-9a-f]+) 0+ D\t(.*)$/.exec(line);
+              if (deleted === null) return;
+              const [, oid = "", quoted = ""] = deleted;
+              const decoded = decodePath(quoted);
+              if (
+                ignoredFolded !== undefined &&
+                (decoded === null || !ignoredFolded.has(fold(decoded)))
+              )
+                return;
+              deletions.push({ oid, quoted, decoded });
+            };
+            const diffArgs = stagedDiffArgs(ignoreCase ? "AD" : "A");
+            if (ignoredPaths === undefined) {
+              const diff = yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: diffArgs,
+                env: { GIT_OPTIONAL_LOCKS: "0" },
+                maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+                outputMode: "error",
+              });
+              diff.stdout.split("\n").forEach(collect);
+            } else {
+              // Stream so a large import of ordinary files is never buffered; only ignored ones are kept.
+              yield* streamLines(operation, input.cwd, diffArgs, collect);
+            }
+            if (additions.length > 0) {
+              const updates: Array<string> = [];
+              if (deletions.length > 0) {
+                const seededFolded = new Set(
+                  additions.flatMap((entry) =>
+                    entry.decoded === null ? [] : [fold(entry.decoded)],
+                  ),
+                );
+                for (const entry of deletions) {
+                  if (entry.decoded !== null && seededFolded.has(fold(entry.decoded))) {
+                    updates.push(`0 ${entry.oid}\t${entry.quoted}`);
+                  }
+                }
+              }
+              for (const entry of additions) {
+                updates.push(`${entry.mode} ${entry.oid}\t${entry.quoted}`);
+              }
+              // Restore the scratch index's mtime after update-index so Git's racy check stays intact.
+              const indexTime = yield* fileSystem.stat(tempIndexPath).pipe(
+                Effect.map((info) =>
+                  Option.match(info.mtime, {
+                    onNone: () => 0,
+                    onSome: (mtime) => Math.floor(mtime.getTime() / 1000),
+                  }),
+                ),
+                Effect.orElseSucceed(() => 0),
+              );
+              // Git's quoted paths round-trip through index-info, including non-UTF-8 names.
+              yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: [...indexConfig, "-c", "index.sparse=false", "update-index", "--index-info"],
+                stdin: `${updates.join("\n")}\n`,
+                env: commitEnv,
+              });
+              if (indexTime > 0) {
+                yield* fileSystem.utimes(tempIndexPath, indexTime, indexTime).pipe(Effect.ignore);
+              }
+            }
+          }
+        }
+        if (workspaceIgnored) {
           const tracked = yield* execute({
             operation,
             cwd: input.cwd,
@@ -1760,7 +2437,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             maxOutputBytes: 1,
             outputMode: "truncate",
           });
-          if (tracked.stdout.length === 0) {
+          if (!tracked.stdoutTruncated) {
             return yield* new VcsUnsupportedOperationError({
               operation,
               kind: "git",
@@ -1769,11 +2446,100 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }
         }
 
-        const stageFiles = (exclusions: ReadonlyArray<string>, ignoreErrors = false) =>
-          execute({
+        // Git writers have exited; bound publication by fanout directory.
+        const publishObjects = fileSystem.readDirectory(privateObjects).pipe(
+          Effect.flatMap((directories) =>
+            Effect.forEach(
+              directories.filter(
+                (directory) => directory === "pack" || /^[0-9a-f]{2}$/.test(directory),
+              ),
+              (directory) =>
+                Effect.gen(function* () {
+                  const source = path.join(privateObjects, directory);
+                  const destination = path.join(sharedObjects, directory);
+                  // Most fanouts already exist; avoid constructing an EEXIST error
+                  // for each of them on every capture. mkdir still handles the race.
+                  if (!(yield* fileSystem.exists(destination)))
+                    yield* fileSystem.makeDirectory(destination).pipe(
+                      Effect.andThen(
+                        Effect.gen(function* () {
+                          // Git has already applied core.sharedRepository to the source.
+                          // chmod bypasses umask, but never changes a pre-existing bucket.
+                          const { mode } = yield* fileSystem.stat(source);
+                          yield* fileSystem.chmod(destination, mode & 0o7777);
+                        }),
+                      ),
+                      Effect.catchIf(
+                        (cause) => cause.reason._tag === "AlreadyExists",
+                        () => Effect.void,
+                      ),
+                      Effect.uninterruptible,
+                    );
+                  const names = yield* fileSystem.readDirectory(source);
+                  // Per-object spans would swamp the capture span for large workspaces.
+                  const linkObject = Effect.fnUntraced(function* (name: string) {
+                    const from = path.join(source, name);
+                    const to = path.join(destination, name);
+                    yield* fileSystem.link(from, to).pipe(
+                      Effect.catchIf(
+                        (cause) =>
+                          cause.reason._tag === "PermissionDenied" ||
+                          cause.reason._tag === "Unknown",
+                        () =>
+                          Effect.gen(function* () {
+                            if (yield* fileSystem.exists(to)) return;
+                            // Git also falls back to rename without hardlinks; identical object names are interchangeable.
+                            yield* fileSystem.rename(from, to);
+                          }),
+                      ),
+                      Effect.catchIf(
+                        (cause) => cause.reason._tag === "AlreadyExists",
+                        () => Effect.void,
+                      ),
+                    );
+                  });
+                  if (directory !== "pack") {
+                    yield* Effect.forEach(
+                      names.filter((name) => /^(?:[0-9a-f]{38}|[0-9a-f]{62})$/.test(name)),
+                      linkObject,
+                      { discard: true },
+                    );
+                    return;
+                  }
+                  const files = new Set(names);
+                  for (const name of names) {
+                    if (!/^pack-(?:[0-9a-f]{40}|[0-9a-f]{64})\.pack$/.test(name)) continue;
+                    const base = name.slice(0, -5);
+                    if (!files.has(`${base}.idx`)) continue;
+                    // Link metadata before the pack so an I/O error cannot strand a
+                    // large unindexed pack. Defer cancellation across this short group
+                    // of links. Never roll back shared links: a concurrent writer may
+                    // already depend on them. Ref publication still happens last.
+                    yield* Effect.forEach(
+                      [".keep", ".promisor", ".rev", ".idx", ".pack"]
+                        .map((extension) => `${base}${extension}`)
+                        .filter((file) => files.has(file)),
+                      linkObject,
+                      { discard: true },
+                    ).pipe(Effect.uninterruptible);
+                  }
+                }),
+              { concurrency: 16, discard: true },
+            ),
+          ),
+          Effect.mapError(
+            (cause) =>
+              new VcsCheckpointStorageError({ operation, cwd: input.cwd, stage: "publish", cause }),
+          ),
+        );
+
+        let captureIncomplete = false;
+        const addFiles = (exclusions: ReadonlyArray<string>, ignoreErrors: boolean) =>
+          gitCommand(
+            vcsProcess,
             operation,
-            cwd: input.cwd,
-            args: [
+            input.cwd,
+            [
               ...indexConfig,
               ...durableWrite,
               ...longPaths,
@@ -1789,17 +2555,68 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               "--",
               ".",
               ...exclusionPathspecs,
+              ...(nulFileFolders.has(input.cwd) ? [EXCLUDE_NUL_FILES] : []),
               ...exclusions,
             ],
-            env: commitEnv,
+            {
+              env: commitEnv,
+              ...(preparing ? { timeoutMs: CHECKPOINT_PREPARATION_TIMEOUT_MS } : {}),
+              classifyFailure: (stderr) => {
+                if (isNulFileFailure(stderr, hostPlatform)) nulFileFolders.add(input.cwd);
+                return null;
+              },
+            },
+          );
+        const stageFiles = (exclusions: ReadonlyArray<string>, ignoreErrors = false) =>
+          Effect.suspend(() => {
+            const excluded = nulFileFolders.has(input.cwd);
+            return addFiles(exclusions, ignoreErrors).pipe(
+              Effect.catchIf(
+                (error) =>
+                  error._tag === "VcsProcessExitError" &&
+                  !excluded &&
+                  nulFileFolders.has(input.cwd),
+                () => addFiles(exclusions, ignoreErrors),
+              ),
+            );
           }).pipe(
+            Effect.tapErrorTag("VcsProcessTimeoutError", () =>
+              Effect.sync(() => {
+                input.onStagingTimeout?.(
+                  capture
+                    .once({
+                      cwd: input.cwd,
+                      checkpointRef: input.checkpointRef,
+                      ...(input.excludePaths ? { excludePaths: input.excludePaths } : {}),
+                      prepareObjectsIn: gitCommonDir,
+                      // The kept index is what staging just timed out on.
+                      rebuildIndex: true,
+                    })
+                    .pipe(
+                      Effect.catchTags({ StaleCaptureIndex: (error) => Effect.die(error) }),
+                      Effect.asVoid,
+                    ),
+                );
+              }),
+            ),
             // With --ignore-errors, exit 1 only reports the files it skipped.
             Effect.catchIf(
               (error) =>
                 ignoreErrors && error._tag === "VcsProcessExitError" && error.exitCode === 1,
-              () => Effect.void,
+              () =>
+                Effect.sync(() => {
+                  captureIncomplete = true;
+                }),
             ),
           );
+        const headMoves = yield* Fiber.join(moves);
+        const lastMove = headMoves.at(0);
+        // Moves share a second, so the mark also counts how many of that second it has seen.
+        const headMark =
+          lastMove !== undefined && lastMove.to === head
+            ? `${lastMove.at} ${headMoves.filter((move) => move.at === lastMove.at).length}`
+            : undefined;
+
         yield* stageFiles([]).pipe(
           Effect.catchTags({
             VcsProcessExitError: (error) =>
@@ -1808,6 +2625,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 if (previousTree !== undefined) {
                   return yield* new CheckpointCaptureIndex.StaleCaptureIndex();
                 }
+                captureIncomplete = true;
                 // Git cannot stage uncommitted embedded repos; scan for them only after staging fails.
                 const untracked = yield* execute({
                   operation,
@@ -1854,20 +2672,61 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 return yield* stageFiles(exclusions, true);
               }).pipe(
                 Effect.timeoutOrElse({
-                  duration: CHECKPOINT_RECOVERY_TIMEOUT,
+                  duration: preparing
+                    ? CHECKPOINT_PREPARATION_TIMEOUT_MS
+                    : CHECKPOINT_RECOVERY_TIMEOUT,
                   orElse: () => Effect.fail(error),
                 }),
               ),
           }),
         );
 
-        const writeTreeResult = yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: [...indexConfig, ...durableWrite, "write-tree"],
-          env: commitEnv,
-        });
-        const treeOid = writeTreeResult.stdout.trim();
+        // Also before preparing publishes: a later capture finds those stored and measures nothing.
+        if (!input.anySize) {
+          yield* checkNewObjectsBudget({
+            cwd: input.cwd,
+            privateObjects,
+            checkpointRef: input.checkpointRef,
+          });
+        }
+
+        // Files can change while preparing, so only a new capture at a turn boundary may write a
+        // ref. The index is safe to keep: that capture checks its stat data against the files.
+        if (preparing) {
+          if (captureIndex === undefined) {
+            yield* publishObjects;
+            return null;
+          }
+          const tree = (yield* execute({
+            operation,
+            cwd: input.cwd,
+            args: [...indexConfig, ...durableWrite, "write-tree"],
+            env: commitEnv,
+          })).stdout.trim();
+          // A capture trusting this index does not filter its files again, so their Git LFS
+          // objects have to be stored now.
+          yield* publishLfsObjects;
+          yield* publishObjects;
+          yield* captureIndexes.save({
+            ...captureIndex,
+            indexFile: tempIndexPath,
+            tree,
+            excludePaths: input.excludePaths ?? [],
+          });
+          return null;
+        }
+
+        // A claim can repair entries and add always rescans the workspace. Only the exact
+        // index that wrote the saved tree can still use it, including after those repairs.
+        const treeOid =
+          claimed?.checksum && claimed.checksum === (yield* captureIndexes.checksum(tempIndexPath))
+            ? claimed.tree
+            : (yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: [...indexConfig, ...durableWrite, "write-tree"],
+                env: commitEnv,
+              })).stdout.trim();
         if (treeOid.length === 0) {
           return yield* new VcsProcessExitError({
             operation,
@@ -1877,9 +2736,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             detail: "git write-tree returned an empty tree oid.",
           });
         }
+        const treeWrittenAt = yield* Clock.currentTimeMillis;
         // Git converts a file whose stat is unchanged by the rules it was first hashed under.
         if (
           previousTree !== undefined &&
+          previousTree !== treeOid &&
           (yield* captureIndexes.attributesChanged({
             cwd: input.cwd,
             previousTree,
@@ -2046,8 +2907,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ),
               );
 
-        const message = `t3 checkpoint ref=${input.checkpointRef}${
-          headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
+        const message = `t3 checkpoint ref=${input.checkpointRef}\n\n${CAPTURED_AT_TRAILER}: ${treeWrittenAt}${
+          headMark === undefined ? "" : `\n${HEAD_MARK_TRAILER}: ${headMark}`
         }`;
         // Git before 2.31 leaves `head` unread; a range names the parent the commit got.
         const parentHead =
@@ -2083,103 +2944,25 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         }
 
         yield* publishLfsObjects;
-        // Git writers have exited; bound publication by fanout directory.
-        yield* fileSystem.readDirectory(privateObjects).pipe(
-          Effect.flatMap((directories) =>
-            Effect.forEach(
-              directories.filter(
-                (directory) => directory === "pack" || /^[0-9a-f]{2}$/.test(directory),
-              ),
-              (directory) =>
-                Effect.gen(function* () {
-                  const source = path.join(privateObjects, directory);
-                  const destination = path.join(sharedObjects, directory);
-                  // Most fanouts already exist; avoid constructing an EEXIST error
-                  // for each of them on every capture. mkdir still handles the race.
-                  if (!(yield* fileSystem.exists(destination)))
-                    yield* fileSystem.makeDirectory(destination).pipe(
-                      Effect.andThen(
-                        Effect.gen(function* () {
-                          // Git has already applied core.sharedRepository to the source.
-                          // chmod bypasses umask, but never changes a pre-existing bucket.
-                          const { mode } = yield* fileSystem.stat(source);
-                          yield* fileSystem.chmod(destination, mode & 0o7777);
-                        }),
-                      ),
-                      Effect.catchIf(
-                        (cause) => cause.reason._tag === "AlreadyExists",
-                        () => Effect.void,
-                      ),
-                      Effect.uninterruptible,
-                    );
-                  const names = yield* fileSystem.readDirectory(source);
-                  // Per-object spans would swamp the capture span for large workspaces.
-                  const linkObject = Effect.fnUntraced(function* (name: string) {
-                    const from = path.join(source, name);
-                    const to = path.join(destination, name);
-                    yield* fileSystem.link(from, to).pipe(
-                      Effect.catchIf(
-                        (cause) =>
-                          cause.reason._tag === "PermissionDenied" ||
-                          cause.reason._tag === "Unknown",
-                        () =>
-                          Effect.gen(function* () {
-                            if (yield* fileSystem.exists(to)) return;
-                            // Git also falls back to rename without hardlinks; identical object names are interchangeable.
-                            yield* fileSystem.rename(from, to);
-                          }),
-                      ),
-                      Effect.catchIf(
-                        (cause) => cause.reason._tag === "AlreadyExists",
-                        () => Effect.void,
-                      ),
-                    );
-                  });
-                  if (directory !== "pack") {
-                    yield* Effect.forEach(
-                      names.filter((name) => /^(?:[0-9a-f]{38}|[0-9a-f]{62})$/.test(name)),
-                      linkObject,
-                      { discard: true },
-                    );
-                    return;
-                  }
-                  const files = new Set(names);
-                  for (const name of names) {
-                    if (!/^pack-(?:[0-9a-f]{40}|[0-9a-f]{64})\.pack$/.test(name)) continue;
-                    const base = name.slice(0, -5);
-                    if (!files.has(`${base}.idx`)) continue;
-                    // Link metadata before the pack so an I/O error cannot strand a
-                    // large unindexed pack. Defer cancellation across this short group
-                    // of links. Never roll back shared links: a concurrent writer may
-                    // already depend on them. Ref publication still happens last.
-                    yield* Effect.forEach(
-                      [".keep", ".promisor", ".rev", ".idx", ".pack"]
-                        .map((extension) => `${base}${extension}`)
-                        .filter((file) => files.has(file)),
-                      linkObject,
-                      { discard: true },
-                    ).pipe(Effect.uninterruptible);
-                  }
-                }),
-              { concurrency: 16, discard: true },
-            ),
-          ),
-          Effect.mapError(
-            (cause) =>
-              new VcsCheckpointStorageError({ operation, cwd: input.cwd, stage: "publish", cause }),
-          ),
-        );
+        yield* publishObjects;
 
         yield* execute({
           operation,
           cwd: input.cwd,
-          args: [...durableWrite, "update-ref", input.checkpointRef, commitOid],
+          args: [...durableWrite, ...updateRef, input.checkpointRef, commitOid],
         });
+        // A skipped NUL file is in the folder but not in the tree.
+        if (captureIncomplete || nulFileFolders.has(input.cwd)) {
+          forgetCapturedRefTree(input.cwd, input.checkpointRef);
+        } else {
+          setBounded(capturedRefTrees, refTreeKey(input.cwd, input.checkpointRef), treeOid);
+        }
         if (captureIndex !== undefined && keptIndex) {
           yield* captureIndexes.save({
             ...captureIndex,
             indexFile: keptIndexPath,
             tree: treeOid,
+            excludePaths: input.excludePaths ?? [],
           });
         }
         if (previous === null) return null;
@@ -2192,7 +2975,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           endHead: parentHead,
           unchanged: treeOid === (turnStart?.tree ?? previous.tree),
         } satisfies VcsDriver.VcsCheckpointRange;
-      }).pipe(Effect.ensuring(cleanupTempIndex));
+      }).pipe(
+        Effect.ensuring(
+          cleanupTempIndex(true).pipe(
+            Effect.ensuring(
+              Effect.sync(() => tempIndexFiles.forEach((f) => activeScratch.delete(f))),
+            ),
+          ),
+        ),
+      );
+
+      if (preparing) return null;
 
       // The tree records only each submodule's HEAD, so submodules keep their own ref.
       const hasSubmodules =
@@ -2208,7 +3001,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             submodules,
             (cwd) =>
               checkpoints
-                .captureCheckpoint({ cwd, checkpointRef: input.checkpointRef })
+                .captureCheckpoint({
+                  cwd,
+                  checkpointRef: input.checkpointRef,
+                  ...(input.anySize ? { anySize: true } : {}),
+                })
                 .pipe(
                   Effect.catch((cause) =>
                     Effect.logWarning("submodule checkpoint capture failed", { cwd, cause }).pipe(
@@ -2231,7 +3028,216 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     }, Effect.scoped),
   };
 
+  interface GitPreparedRestore {
+    readonly cwd: string;
+    readonly checkpointRef: string;
+    readonly excludeKey: string;
+    readonly topLevel: string;
+    readonly prefix: string;
+    readonly targetCommitOid: string;
+    readonly targetTreeOid: string;
+    readonly sparseCheckout: boolean;
+    readonly ignoreCase: boolean;
+    readonly indexLockPath: string;
+    readonly ignoreRulesInWorkspace: boolean;
+    readonly cleanDryRunDirs: ReadonlyArray<string> | undefined;
+    readonly rewritePaths: ReadonlyArray<string>;
+  }
+
+  const preparedRestores = new WeakMap<VcsDriver.VcsPreparedRestore, GitPreparedRestore>();
+
+  const readRestoreConfig = (operation: string, cwd: string) =>
+    execute({
+      operation,
+      cwd,
+      args: [
+        "config",
+        "--null",
+        "--get-regexp",
+        "^core\\.(sparsecheckout|ignorecase|excludesfile)$",
+      ],
+      allowNonZeroExit: true,
+    }).pipe(
+      Effect.map(({ stdout }) => {
+        const enabled = (key: string) => {
+          const value = CheckpointCaptureIndex.lastConfigValue(stdout, key);
+          return value !== undefined && CheckpointCaptureIndex.gitBool(value);
+        };
+        return {
+          sparseCheckout: enabled("core.sparsecheckout"),
+          ignoreCase: enabled("core.ignorecase"),
+          excludesFile: CheckpointCaptureIndex.lastConfigValue(stdout, "core.excludesfile"),
+        };
+      }),
+    );
+
+  const listRewritePaths = (operation: string, cwd: string, args: ReadonlyArray<string>) =>
+    execute({
+      operation,
+      cwd,
+      args: [...longPaths, "-c", "diff.relative=false", ...args],
+      env: { GIT_OPTIONAL_LOCKS: "0" },
+      allowNonZeroExit: true,
+      maxOutputBytes: TARGETED_RESTORE_MAX_OUTPUT_BYTES,
+      outputMode: "truncate",
+    }).pipe(
+      Effect.map((listed) =>
+        listed.exitCode === 0 && !listed.stdoutTruncated
+          ? listed.stdout.split("\0").filter((entry) => entry !== "")
+          : undefined,
+      ),
+    );
+
+  // A restore can change or remove a global ignore file kept inside the workspace, which exposes
+  // the files it hid. Errs towards true.
+  const hasIgnoreRulesInWorkspace = Effect.fnUntraced(function* (
+    cwd: string,
+    excludesFile: string | null | undefined,
+  ) {
+    const hostEnv = yield* HostProcess.Environment;
+    const home = hostEnv.HOME ?? hostEnv.USERPROFILE;
+    const configHome = hostEnv.XDG_CONFIG_HOME || (home && path.join(home, ".config"));
+    const file =
+      excludesFile == null
+        ? configHome && path.join(configHome, "git", "ignore")
+        : excludesFile.startsWith("~/") && home
+          ? path.join(home, excludesFile.slice(2))
+          : excludesFile;
+    if (!file) return false;
+    if (!path.isAbsolute(file)) return true;
+    const [realCwd, realFile] = yield* Effect.all([
+      fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => path.resolve(cwd))),
+      fileSystem.realPath(file).pipe(Effect.orElseSucceed(() => file)),
+    ]);
+    const inside = (root: string, target: string) => {
+      const relative = path.relative(root, target);
+      return (
+        relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+      );
+    };
+    return inside(realCwd, realFile) || inside(path.resolve(cwd), file);
+  });
+
+  // Bottom-up removal of empty directories; never removes files or follows symlinks.
+  // Untraced: it recurses per directory inside the restore's span.
+  const removeEmptyDirs: (directory: string) => Effect.Effect<void> = Effect.fnUntraced(
+    function* (directory: string) {
+      const info = yield* fileSystem.lstat(directory);
+      if (info.type !== "Directory") return;
+      for (const entry of yield* fileSystem.readDirectory(directory)) {
+        yield* removeEmptyDirs(path.join(directory, entry));
+      }
+      yield* fileSystem.remove(directory);
+    },
+    (effect) => Effect.ignore(effect),
+  );
+
+  const realPathOrSelf = (directory: string) =>
+    fileSystem.realPath(directory).pipe(Effect.orElseSucceed(() => path.resolve(directory)));
+
+  /** `folders` and every folder above them, below `cwd` only, outermost first. */
+  const withParents = (cwd: string, topLevel: string, folders: Iterable<string>) => {
+    const directories = new Set<string>();
+    for (const folder of folders) {
+      let directory = path.join(topLevel, folder);
+      while (directory.startsWith(`${cwd}${path.sep}`) && !directories.has(directory)) {
+        directories.add(directory);
+        directory = path.dirname(directory);
+      }
+    }
+    return [...directories].toSorted((a, b) => a.length - b.length);
+  };
+
+  /**
+   * Git for Windows lists the files behind a junction as the repository's own, so deleting or
+   * writing them changes the originals. Removes the links among `folders` and above that were made
+   * since the checkpoint. True if there was any: only the full restore puts back what one replaced.
+   */
+  const removeNewLinks = Effect.fnUntraced(function* (
+    operation: string,
+    cwd: string,
+    { topLevel, targetCommitOid }: { readonly topLevel: string; readonly targetCommitOid: string },
+    folders: Iterable<string>,
+  ) {
+    const roots = yield* Effect.all([realPathOrSelf(cwd), realPathOrSelf(topLevel)]);
+    const links = (yield* Effect.forEach(
+      withParents(...roots, folders),
+      (folder) =>
+        fileSystem.lstat(folder).pipe(
+          Effect.map(({ type, birthtime }) =>
+            type === "SymbolicLink" ? [{ folder, birthtime }] : [],
+          ),
+          Effect.orElseSucceed(() => []),
+        ),
+      { concurrency: 32 },
+    )).flat();
+    if (links.length === 0) return false;
+    const { stdout: commit } = yield* execute({
+      operation,
+      cwd,
+      args: [
+        "-c",
+        "log.showSignature=false",
+        "log",
+        "--no-walk",
+        "--format=%ct%n%B",
+        targetCommitOid,
+      ],
+    });
+    // Without the exact time, the start of the second: a link kept by mistake loses its files.
+    const since = Number(
+      CAPTURED_AT_TRAILER_PATTERN.exec(commit)?.[1] ?? `${commit.split("\n", 1)[0]}000`,
+    );
+    // Inside an older link too: the full restore goes through that one to undo the turn's edits.
+    for (const { folder, birthtime } of links) {
+      if (Option.exists(birthtime, (madeAt) => madeAt.getTime() >= since)) {
+        // Forced: a link inside one already removed is no longer there.
+        yield* fileSystem
+          .remove(folder, { force: true })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new VcsCheckpointLinkRemovalError({ operation, cwd, linkPath: folder, cause }),
+            ),
+          );
+      }
+    }
+    return true;
+  });
+
+  /** Deletes what the checkpoint lacks. False when a file could not be removed. */
+  const removeTargeted = Effect.fnUntraced(function* (
+    cwd: string,
+    topLevel: string,
+    toDelete: ReadonlyArray<string>,
+    cleanDirs: ReadonlyArray<string>,
+  ) {
+    const [realCwd, realTopLevel] = yield* Effect.all([
+      realPathOrSelf(cwd),
+      realPathOrSelf(topLevel),
+    ]);
+    const removed = yield* Effect.forEach(
+      toDelete,
+      (entryPath) => fileSystem.remove(path.join(realTopLevel, entryPath), { force: true }),
+      { concurrency: 32, discard: true },
+    ).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+    if (!removed) return false;
+    // Removing a directory fails unless it is empty.
+    const parents = toDelete.map((entryPath) => path.dirname(entryPath));
+    for (const directory of withParents(realCwd, realTopLevel, parents).toReversed()) {
+      yield* fileSystem.remove(directory).pipe(Effect.ignore);
+    }
+    yield* Effect.forEach(cleanDirs, (dir) => removeEmptyDirs(path.join(realCwd, dir)), {
+      discard: true,
+    });
+    return true;
+  });
+
   const checkpoints: VcsDriver.VcsCheckpointOps = {
+    prepareCheckpoint,
     // A kept index that turns out stale costs one more capture, rebuilt as before.
     captureCheckpoint: (input) =>
       capture.once(input).pipe(
@@ -2253,6 +3259,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           "status",
           "--porcelain=v2",
           "--branch",
+          "--no-ahead-behind",
           "--untracked-files=normal",
           "--ignore-submodules=none",
         ],
@@ -2305,7 +3312,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         yield* execute({
           operation,
           cwd: input.cwd,
-          args: [...durableWrite, "update-ref", input.checkpointRef, commit.stdout.trim()],
+          args: [...durableWrite, ...updateRef, input.checkpointRef, commit.stdout.trim()],
+        });
+        forgetCapturedRefTree(input.cwd, input.checkpointRef);
+      },
+    ),
+
+    markCheckpointScope: Effect.fn("GitVcsDriver.checkpoints.markCheckpointScope")(
+      function* (input) {
+        const savedRef = yield* findSavedRef(input.cwd, input.checkpointRef);
+        if (savedRef === null) return;
+        yield* execute({
+          operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+          cwd: input.cwd,
+          args: [...durableWrite, ...updateRef, input.markRef, savedRef],
         });
       },
     ),
@@ -2318,11 +3338,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     copyCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRef")(function* (input) {
       const commit = yield* resolveCheckpointCommit(input.cwd, input.fromCheckpointRef);
       if (commit === null || (yield* listSubmodules(input.cwd)).length > 0) return false;
+      forgetCapturedRefTree(input.cwd, input.toCheckpointRef);
       return yield* execute({
         operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
         cwd: input.cwd,
         // An empty old value creates the ref only if it is absent.
-        args: [...durableWrite, "update-ref", input.toCheckpointRef, commit, ""],
+        args: [...durableWrite, ...updateRef, input.toCheckpointRef, commit, ""],
       }).pipe(
         Effect.as(true),
         Effect.catch((error) =>
@@ -2346,6 +3367,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           "rev-parse",
           "--path-format=absolute",
           "--git-common-dir",
+          "--git-path",
+          "index",
           "--show-toplevel",
           "--show-prefix",
           `${from}^{commit}`,
@@ -2356,9 +3379,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       });
       // Git before 2.31 echoes --path-format, and a path containing a newline spans lines.
       const lines = resolved.stdout.split("\n");
-      if (resolved.exitCode !== 0 || lines.length !== 7) return false;
-      const [gitCommonDir = "", topLevel = "", prefix = "", commit = "", tree = "", head = ""] =
-        lines;
+      if (resolved.exitCode !== 0 || lines.length !== 8) return false;
+      const [
+        gitCommonDir = "",
+        userIndexPath = "",
+        topLevel = "",
+        prefix = "",
+        commit = "",
+        tree = "",
+        head = "",
+      ] = lines;
       // A capture keeps no index for an ignored folder; one left from before must not be read.
       if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
       const unchanged = yield* captureIndexes.unchanged({
@@ -2383,6 +3413,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         excludePaths: input.excludePaths ?? [],
         head,
         tree,
+        userIndexPath,
         indexConfig,
       });
       if (!unchanged) return false;
@@ -2403,16 +3434,145 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       yield* execute({
         operation,
         cwd: input.cwd,
-        args: [...durableWrite, "update-ref", input.toCheckpointRef, commit],
+        args: [...durableWrite, ...updateRef, input.toCheckpointRef, commit],
       });
+      forgetCapturedRefTree(input.cwd, input.toCheckpointRef);
       return true;
     }),
 
+    prepareRestore: Effect.fn("GitVcsDriver.checkpoints.prepareRestore")(
+      function* (input) {
+        const operation = "GitVcsDriver.checkpoints.prepareRestore";
+        const scope = [".", ...excludedPathspecs(input.excludePaths)];
+        const { resolved, config, cleanDryRun, touched, untracked, flagged } = yield* Effect.all(
+          {
+            resolved: execute({
+              operation,
+              cwd: input.cwd,
+              args: [
+                "rev-parse",
+                "--path-format=absolute",
+                "--show-toplevel",
+                "--show-prefix",
+                "--git-path",
+                "index",
+                `${input.checkpointRef}^{commit}`,
+                `${input.checkpointRef}^{tree}`,
+              ],
+              allowNonZeroExit: true,
+            }),
+            config: readRestoreConfig(operation, input.cwd),
+            // Trees hold content after clean filters and line-ending conversion, so a file can
+            // change on disk and keep its blob. Like a full restore, rewrite every tracked file
+            // whose stat left the index and every checkpoint file the index does not track.
+            touched: listRewritePaths(operation, input.cwd, [
+              "diff-files",
+              "--ignore-submodules=all",
+              "--diff-filter=AMT",
+              "-z",
+              "--name-only",
+              "--",
+              ...scope,
+            ]),
+            untracked: listRewritePaths(operation, input.cwd, [
+              "diff-index",
+              "--cached",
+              "--diff-filter=D",
+              "-z",
+              "--name-only",
+              input.checkpointRef,
+              "--",
+              ...scope,
+            ]),
+            // diff-files passes over assume-unchanged and skip-worktree files.
+            flagged: hasFlaggedIndexEntries(input.cwd),
+            cleanDryRun: execute({
+              operation,
+              cwd: input.cwd,
+              args: [
+                ...longPaths,
+                "-c",
+                "core.quotePath=true",
+                "clean",
+                "-dn",
+                ...keepDeviceFiles,
+                "--",
+                ...scope,
+              ],
+              env: { LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0" },
+              allowNonZeroExit: true,
+              maxOutputBytes: TARGETED_RESTORE_MAX_OUTPUT_BYTES,
+              outputMode: "truncate",
+            }),
+          },
+          { concurrency: "unbounded" },
+        );
+        const lines = resolved.stdout.split("\n");
+        if (resolved.exitCode !== 0 || lines.length !== 6 || lines[5] !== "") {
+          return undefined;
+        }
+        const [
+          topLevel = "",
+          prefix = "",
+          indexPath = "",
+          targetCommitOid = "",
+          targetTreeOid = "",
+        ] = lines;
+        const ignoreRulesInWorkspace = yield* hasIgnoreRulesInWorkspace(
+          input.cwd,
+          config.excludesFile,
+        );
+        const workspaceIgnored = prefix !== "" && (yield* isWorkspaceIgnored(input.cwd, prefix));
+        const cleanDryRunDirs =
+          config.sparseCheckout ||
+          ignoreRulesInWorkspace ||
+          workspaceIgnored ||
+          flagged ||
+          touched === undefined ||
+          untracked === undefined ||
+          cleanDryRun.exitCode !== 0 ||
+          cleanDryRun.stdoutTruncated
+            ? undefined
+            : CheckpointTargetedRestore.parseCleanDryRunDirs(cleanDryRun.stdout);
+        const token: VcsDriver.VcsPreparedRestore = { _brand: "VcsPreparedRestore" };
+        preparedRestores.set(token, {
+          cwd: input.cwd,
+          checkpointRef: input.checkpointRef,
+          excludeKey: (input.excludePaths ?? []).join("\0"),
+          topLevel,
+          prefix,
+          targetCommitOid,
+          targetTreeOid,
+          sparseCheckout: config.sparseCheckout,
+          ignoreCase: config.ignoreCase,
+          ignoreRulesInWorkspace,
+          indexLockPath: `${indexPath}.lock`,
+          cleanDryRunDirs,
+          rewritePaths: [...(touched ?? []), ...(untracked ?? [])],
+        });
+        return token;
+      },
+      (effect) => effect.pipe(Effect.orElseSucceed(() => undefined)),
+    ),
+
     restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.restoreCheckpoint";
+      const excludeKey = (input.excludePaths ?? []).join("\0");
+      const rawPrepared =
+        input.prepared === undefined ? undefined : preparedRestores.get(input.prepared);
+      const prepared =
+        rawPrepared !== undefined &&
+        rawPrepared.cwd === input.cwd &&
+        rawPrepared.checkpointRef === input.checkpointRef &&
+        rawPrepared.excludeKey === excludeKey
+          ? rawPrepared
+          : undefined;
 
-      let commitOid = yield* resolveCheckpointCommit(input.cwd, input.checkpointRef);
+      let commitOid =
+        prepared?.targetCommitOid ??
+        (yield* resolveCheckpointCommit(input.cwd, input.checkpointRef));
 
+      const isCheckpoint = Boolean(commitOid);
       if (!commitOid && input.fallbackToHead === true) {
         commitOid = yield* resolveHeadCommit(input.cwd);
       }
@@ -2423,27 +3583,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // Folders with checkpoints of their own are another restore's to change.
       const scope = [".", ...excludedPathspecs(input.excludePaths)];
 
-      const tracked = yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...scope],
-      });
-      const config =
-        tracked.stdout.length > 0
-          ? yield* execute({
-              operation,
-              cwd: input.cwd,
-              args: ["config", "--null", "--get-regexp", "^core\\.(sparsecheckout|ignorecase)$"],
-              allowNonZeroExit: true,
-            })
-          : null;
-      const configEnabled = (key: string) => {
-        const value =
-          config === null ? undefined : CheckpointCaptureIndex.lastConfigValue(config.stdout, key);
-        return value !== undefined && CheckpointCaptureIndex.gitBool(value);
-      };
-      const sparseCheckout = configEnabled("core.sparsecheckout");
-      const ignoreCase = configEnabled("core.ignorecase");
       // Restoring away the last tracked file can remove a nested workspace directory.
       const recreateWorkspace = fileSystem.makeDirectory(input.cwd, { recursive: true }).pipe(
         Effect.mapError(
@@ -2474,8 +3613,229 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       yield* Effect.addFinalizer((exit) =>
         mutationStarted && Exit.hasInterrupts(exit) ? resetIndex.pipe(Effect.ignore) : Effect.void,
       );
-      // An empty index and checkpoint have nothing for git restore's pathspec to match.
-      if (tracked.stdout.length > 0) {
+
+      const restoreSubmodules = Effect.gen(function* () {
+        if (!(yield* hasGitlinks(input.cwd))) return;
+        // A submodule without this ref was not captured, and restoring it to HEAD would lose edits.
+        // The root is already restored, so a failing submodule must not hide that from the caller.
+        yield* listSubmodules(input.cwd).pipe(
+          Effect.flatMap((submodules) =>
+            Effect.forEach(
+              submodules,
+              (cwd) =>
+                checkpoints
+                  .restoreCheckpoint({
+                    cwd,
+                    checkpointRef: input.checkpointRef,
+                    fallbackToHead: false,
+                  })
+                  .pipe(
+                    Effect.catch((cause) =>
+                      Effect.logWarning("submodule checkpoint restore failed", { cwd, cause }),
+                    ),
+                  ),
+              { discard: true },
+            ),
+          ),
+          Effect.catch((cause) =>
+            Effect.logWarning("submodule checkpoint restore failed", { cwd: input.cwd, cause }),
+          ),
+        );
+      });
+
+      // Right after an exact capture, the two trees and the prepared rewrites name every path to
+      // change, so the restore need not scan the whole repository.
+      const currentTree =
+        input.currentCheckpointRef === undefined
+          ? undefined
+          : capturedRefTrees.get(refTreeKey(input.cwd, input.currentCheckpointRef));
+      if (
+        prepared !== undefined &&
+        currentTree !== undefined &&
+        // Git reports a held lock before it changes anything; the full restore leaves that to it.
+        !(yield* fileSystem.exists(prepared.indexLockPath).pipe(Effect.orElseSucceed(() => true)))
+      ) {
+        const diffTree = (...format: ReadonlyArray<string>) => [
+          "-c",
+          "core.quotePath=true",
+          "-c",
+          "diff.relative=false",
+          "diff-tree",
+          "-r",
+          "--raw",
+          "--no-renames",
+          ...format,
+          currentTree,
+          prepared.targetTreeOid,
+          "--",
+          ...scope,
+        ];
+        const diff =
+          currentTree === prepared.targetTreeOid
+            ? undefined
+            : yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: diffTree("-z"),
+                maxOutputBytes: TARGETED_RESTORE_MAX_OUTPUT_BYTES,
+                outputMode: "truncate",
+              });
+        const changedFolders = new Set(prepared.rewritePaths.map((entry) => path.dirname(entry)));
+        // Git sees no file at a link to another repository, or to a folder of ignored files.
+        const noteChange = (header: string, entry: string) =>
+          changedFolders.add(/^:(?:000000|160000) /.test(header) ? entry : path.dirname(entry));
+        if (diff?.stdoutTruncated) {
+          // Too long to plan with, but the full restore must not go through a link either.
+          yield* streamLines(operation, input.cwd, diffTree(), (line) => {
+            const tab = line.indexOf("\t");
+            if (tab !== -1) noteChange(line, unquoteGitPatchPath(line.slice(tab + 1)));
+          });
+        } else {
+          const fields = (diff?.stdout ?? "").split("\0");
+          for (let index = 0; index + 1 < fields.length; index += 2) {
+            noteChange(fields[index]!, fields[index + 1]!);
+          }
+        }
+        const linked = yield* removeNewLinks(operation, input.cwd, prepared, changedFolders);
+        const cleanDirs = prepared.cleanDryRunDirs ?? [];
+        const plan =
+          prepared.cleanDryRunDirs === undefined || linked || diff?.stdoutTruncated
+            ? undefined
+            : CheckpointTargetedRestore.planTargetedRestore({
+                diff: diff?.stdout ?? "",
+                rewritePaths: prepared.rewritePaths,
+                prefix: prepared.prefix,
+                ignoreCase: prepared.ignoreCase,
+                cleanDirs,
+              });
+        // The full restore below keeps ignored files.
+        const deletions = plan?.toDelete.map((entry) => entry.slice(prepared.prefix.length)) ?? [];
+        const deletesIgnored =
+          (yield* filterIgnoredPaths(input.cwd, deletions).pipe(Effect.orElseSucceed(() => [])))
+            .length < deletions.length;
+        if (plan !== undefined && !deletesIgnored) {
+          mutationStarted = true;
+          if (yield* removeTargeted(input.cwd, prepared.topLevel, plan.toDelete, cleanDirs)) {
+            const written =
+              plan.toRestore.length === 0 ||
+              (yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: [
+                  ...longPaths,
+                  "restore",
+                  "--source",
+                  commitOid,
+                  "--worktree",
+                  // Records the written size; status reports a file whose size left the index.
+                  "--staged",
+                  "--ignore-skip-worktree-bits",
+                  "--pathspec-from-file=-",
+                  "--pathspec-file-nul",
+                ],
+                stdin: plan.toRestore.map((entry) => `:(top,literal)${entry}\0`).join(""),
+                allowNonZeroExit: true,
+                onSpawn,
+              })).exitCode === 0;
+            if (written) {
+              yield* resetIndex;
+              yield* restoreSubmodules;
+              return true;
+            }
+          }
+        }
+      }
+
+      // restore deletes indexed files the checkpoint lacks, even an ignored one from before the turn
+      // that the turn staged. Untracked, it stays like any ignored file. A new .gitignore must still
+      // go, or clean would apply its rules. A failed listing stops the restore before it deletes any.
+      const stagedIgnored = new Set<string>();
+      const addedArgs = [
+        "-c",
+        "core.quotePath=true",
+        "-c",
+        "diff.relative=false",
+        "diff-index",
+        "--cached",
+        "--name-only",
+        "--diff-filter=A",
+        commitOid,
+        "--",
+        ...scope,
+      ];
+      const added = yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: addedArgs,
+        maxOutputBytes: 1,
+        outputMode: "truncate",
+      });
+      // Listing ignored paths costs ten times as much, and usually nothing is added.
+      if (added.stdout.length > 0) {
+        const ignored = yield* listIgnoredIndexPaths(operation, input.cwd, input.excludePaths);
+        yield* streamLines(operation, input.cwd, addedArgs, (line) => {
+          if (ignored.has(line) && !/(?:^"?|\/)\.git[^/]*$/i.test(line)) stagedIgnored.add(line);
+        });
+      }
+      // A checkpoint's first parent is HEAD at capture. A file only that parent has was tracked but
+      // already deleted, so the turn wrote the one there now. log also accepts a parentless commit.
+      if (stagedIgnored.size > 0 && isCheckpoint) {
+        yield* streamLines(
+          operation,
+          input.cwd,
+          [
+            "-c",
+            "core.quotePath=true",
+            "-c",
+            "diff.relative=false",
+            "-c",
+            "log.showSignature=false",
+            "log",
+            "--no-walk",
+            "--format=",
+            "--first-parent",
+            "-m",
+            "--no-renames",
+            "--name-only",
+            "--diff-filter=D",
+            commitOid,
+          ],
+          (line) => stagedIgnored.delete(line),
+        );
+      }
+      if (stagedIgnored.size > 0) {
+        const absent = `0 ${"0".repeat(commitOid.length)}`;
+        yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [...longPaths, "update-index", "--index-info"],
+          stdin: Array.from(stagedIgnored, (entry) => `${absent}\t${entry}\n`).join(""),
+          onSpawn,
+        });
+      }
+
+      const { tracked, config } = yield* Effect.all(
+        {
+          tracked: execute({
+            operation,
+            cwd: input.cwd,
+            args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...scope],
+            maxOutputBytes: 1,
+            outputMode: "truncate",
+          }),
+          config:
+            prepared === undefined ? readRestoreConfig(operation, input.cwd) : Effect.undefined,
+        },
+        { concurrency: "unbounded" },
+      );
+      const { sparseCheckout = false, ignoreCase = false } = prepared ?? config ?? {};
+      const ignoreRulesInWorkspace =
+        prepared?.ignoreRulesInWorkspace ??
+        (yield* hasIgnoreRulesInWorkspace(input.cwd, config?.excludesFile));
+
+      // An empty index and checkpoint have nothing for git restore's pathspec to match. The byte
+      // that is kept decodes to "" when it starts a longer character, so ask whether more was cut.
+      if (tracked.stdoutTruncated) {
         const restore = [...longPaths, "restore", "--source", commitOid, "--worktree", "--staged"];
         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
         // set by hand and capture recorded the file, so override them all.
@@ -2503,7 +3863,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             maxOutputBytes: 1,
             outputMode: "truncate",
           });
-          if (missing.stdout.length > 0) yield* restoreAll;
+          if (missing.stdoutTruncated) yield* restoreAll;
         }
         if (sparseCheckout) {
           // Sparse exclusions stay excluded; only skip-worktree paths the rules select are manual.
@@ -2578,27 +3938,26 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const clean = execute({
         operation,
         cwd: input.cwd,
-        args: [...longPaths, "clean", "-fd", "--", ...scope],
+        args: [...longPaths, "clean", "-fd", ...keepDeviceFiles, "--", ...scope],
         env: { LC_ALL: "C" },
         allowNonZeroExit: true,
         onSpawn,
       });
       let cleaned = yield* clean;
-      // Removing a new .gitignore exposes the files it hid; clean again until nothing is left.
-      for (
-        let pass = 1;
-        pass < 4 && cleaned.exitCode === 0 && /^Removing /m.test(cleaned.stdout);
-        pass++
-      ) {
+      const mayExposeHidden = (output: typeof cleaned) =>
+        output.stdoutTruncated ||
+        (ignoreRulesInWorkspace ? /^Removing /m : REMOVED_GITIGNORE_LINE).test(output.stdout);
+      // Removing ignore rules exposes the files they hid; clean again until nothing is left.
+      for (let pass = 1; pass < 4 && cleaned.exitCode === 0 && mayExposeHidden(cleaned); pass++) {
         yield* recreateWorkspace;
         cleaned = yield* clean;
       }
-      if (cleaned.exitCode === 0 && /^Removing /m.test(cleaned.stdout)) {
+      if (cleaned.exitCode === 0 && mayExposeHidden(cleaned)) {
         yield* recreateWorkspace;
         const remaining = yield* execute({
           operation,
           cwd: input.cwd,
-          args: [...longPaths, "clean", "-dn", "--", ...scope],
+          args: [...longPaths, "clean", "-dn", ...keepDeviceFiles, "--", ...scope],
           env: { LC_ALL: "C" },
         });
         if (/^Would remove /m.test(remaining.stdout)) {
@@ -2633,35 +3992,77 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         }
       }
       yield* resetIndex;
-
-      // A submodule without this ref was not captured, and restoring it to HEAD would lose edits.
-      // The root is already restored, so a failing submodule must not hide that from the caller.
-      yield* listSubmodules(input.cwd).pipe(
-        Effect.flatMap((submodules) =>
-          Effect.forEach(
-            submodules,
-            (cwd) =>
-              checkpoints
-                .restoreCheckpoint({
-                  cwd,
-                  checkpointRef: input.checkpointRef,
-                  fallbackToHead: false,
-                })
-                .pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("submodule checkpoint restore failed", { cwd, cause }),
-                  ),
-                ),
-            { discard: true },
-          ),
-        ),
-        Effect.catch((cause) =>
-          Effect.logWarning("submodule checkpoint restore failed", { cwd: input.cwd, cause }),
-        ),
-      );
+      yield* restoreSubmodules;
 
       return true;
     }, Effect.scoped),
+
+    saveIndex: Effect.fn("GitVcsDriver.checkpoints.saveIndex")(
+      function* (cwd) {
+        const operation = "GitVcsDriver.checkpoints.saveIndex";
+        const submodules = (yield* hasGitlinks(cwd))
+          ? yield* listSubmodules(cwd).pipe(Effect.orElseSucceed(() => []))
+          : [];
+        const putSubmodulesBack = yield* Effect.forEach(submodules, checkpoints.saveIndex);
+        const realCwd = yield* fileSystem.realPath(cwd);
+        const directIndex = yield* resolveDirectIndexPath(realCwd);
+        const index =
+          directIndex ??
+          path.resolve(
+            realCwd,
+            (yield* execute({
+              operation,
+              cwd,
+              args: ["rev-parse", "--git-path", "index"],
+            })).stdout.replace(/\n$/, ""),
+          );
+        const directory = yield* Effect.acquireRelease(
+          fileSystem.makeTempDirectory({ directory: path.dirname(index), prefix: "t3-index-" }),
+          (created) =>
+            fileSystem.remove(created, { recursive: true }).pipe(Effect.ignore({ log: "Warn" })),
+        );
+        // The file keeps what a tree cannot: conflicts, intent-to-add and entry flags.
+        const copy = path.join(directory, "index");
+        const mtime = yield* Effect.fromOption((yield* fileSystem.stat(index)).mtime);
+        yield* fileSystem.copyFile(index, copy);
+        // Git's racy-entry check needs a copy no newer than the original.
+        const at = Math.floor(mtime.getTime() / 1000);
+        yield* fileSystem.utimes(copy, at, at);
+        // inspectIndex rejects split (`link`) indexes, so a valid checksum hit or scan proves the
+        // copy is already self-contained and needs no `update-index --no-split-index` rewrite.
+        const copyChecksum = yield* captureIndexes.checksum(copy);
+        const selfContained =
+          (copyChecksum !== null && indexMetadataCache.get(cwd)?.checksum === copyChecksum) ||
+          (yield* readIndexMetadata(copy)) !== null;
+        if (!selfContained) {
+          // The shared half of a split index can expire while the copy still needs it.
+          yield* execute({
+            operation,
+            cwd,
+            args: [...longPaths, "-c", "core.splitIndex=false", "update-index", "--no-split-index"],
+            env: { GIT_INDEX_FILE: copy },
+          });
+        }
+        const lock = `${index}.lock`;
+        // Hold Git's own lock, so a Git command running now is not overwritten.
+        const putBack = Effect.acquireUseRelease(
+          fileSystem.writeFileString(lock, "", { flag: "wx" }),
+          () => fileSystem.rename(copy, index),
+          () => releaseIndexLock(lock),
+        ).pipe(
+          Effect.catch((cause) => Effect.logWarning("Could not put staging back", { cwd, cause })),
+        );
+        return Effect.all([putBack, ...putSubmodulesBack], { discard: true });
+      },
+      (effect, cwd) =>
+        effect.pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not save staging before a rewind", { cwd, cause }).pipe(
+              Effect.as(Effect.void),
+            ),
+          ),
+        ),
+    ),
 
     diffCheckpoints: Effect.fn("GitVcsDriver.checkpoints.diffCheckpoints")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.diffCheckpoints";
@@ -2711,6 +4112,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           "--no-color",
           "--no-ext-diff",
           "--no-textconv",
+          "--ignore-submodules=none",
           "--submodule=short",
           ...PATCH_RENDER_PREFIX_ARGS,
           ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
@@ -2800,6 +4202,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             "--name-only",
             "-z",
             "--no-renames",
+            "--ignore-submodules=none",
             "--no-ext-diff",
           ],
           ...(stdin === undefined ? {} : { stdin }),
@@ -3001,33 +4404,40 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
     deleteCheckpointRefs: Effect.fn("GitVcsDriver.checkpoints.deleteCheckpointRefs")(
       function* (input) {
-        yield* Effect.forEach(
-          input.checkpointRefs,
-          (checkpointRef) =>
-            execute({
-              operation: "GitVcsDriver.checkpoints.deleteCheckpointRefs",
-              cwd: input.cwd,
-              args: ["update-ref", "-d", checkpointRef],
-              allowNonZeroExit: true,
-            }),
-          { discard: true },
-        );
-        // A populated submodule may still be indexed when .gitmodules is absent from the worktree.
-        const hasGitlinks = yield* execute({
-          operation: "GitVcsDriver.checkpoints.hasGitlinks",
-          cwd: input.cwd,
-          args: ["ls-files", "--format=%(objectmode)", "-z"],
-          outputMode: "truncate",
-        }).pipe(
-          Effect.match({
-            onFailure: () => true,
-            onSuccess: (result) => result.stdoutTruncated || result.stdout.includes("160000\0"),
-          }),
-        );
-        if (!hasGitlinks) return;
+        if (input.checkpointRefs.length === 0) return;
+        const uniqueRefs = [...new Set(input.checkpointRefs)];
+        for (const checkpointRef of uniqueRefs) {
+          forgetCapturedRefTree(input.cwd, checkpointRef);
+        }
+        const batchSize = 4_096;
+        for (let start = 0; start < uniqueRefs.length; start += batchSize) {
+          const chunk = uniqueRefs.slice(start, start + batchSize);
+          const batchResult = yield* execute({
+            operation: "GitVcsDriver.checkpoints.deleteCheckpointRefs",
+            cwd: input.cwd,
+            args: [...updateRef, "--stdin", "-z"],
+            stdin: chunk.map((ref) => `delete ${ref}\0\0`).join(""),
+            allowNonZeroExit: true,
+          });
+          // Fall back per ref if a locked or invalid ref aborted the batch transaction.
+          if (batchResult.exitCode !== 0) {
+            yield* Effect.forEach(
+              chunk,
+              (checkpointRef) =>
+                execute({
+                  operation: "GitVcsDriver.checkpoints.deleteCheckpointRefs",
+                  cwd: input.cwd,
+                  args: [...updateRef, "-d", checkpointRef],
+                  allowNonZeroExit: true,
+                }),
+              { discard: true },
+            );
+          }
+        }
+        if (!(yield* hasGitlinks(input.cwd))) return;
         const submodules = yield* listSubmodules(input.cwd).pipe(Effect.orElseSucceed(() => []));
         for (const cwd of submodules) {
-          yield* checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: input.checkpointRefs });
+          yield* checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: uniqueRefs });
         }
       },
     ),

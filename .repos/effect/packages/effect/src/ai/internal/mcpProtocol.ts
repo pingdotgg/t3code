@@ -1,6 +1,7 @@
 import * as Data from "../../Data.ts"
 import * as Effect from "../../Effect.ts"
 import * as Base64 from "../../encoding/Base64.ts"
+import { memoize } from "../../Function.ts"
 import type * as Headers from "../../http/Headers.ts"
 import type * as LogLevel from "../../LogLevel.ts"
 import * as Match from "../../Match.ts"
@@ -138,6 +139,30 @@ export const requireCompleteOperation = <A>(
   outcome._tag === "Complete"
     ? Effect.succeed(outcome.value)
     : Effect.fail(new McpCore.UnsupportedByProtocol({ protocolVersion, feature: "Client input" }))
+
+/**
+ * @internal
+ */
+export const toolErrorResult = (
+  content: PublicMcpSchema.CallToolResult["content"],
+  info: PublicMcpSchema.ToolErrorInfo
+): PublicMcpSchema.CallToolResult =>
+  new PublicMcpSchema.CallToolResult({
+    isError: true,
+    content,
+    _meta: { [PublicMcpSchema.TOOL_ERROR_META_KEY]: info }
+  })
+
+/**
+ * From 2025-11-25, adapters return these failures as tool results instead of
+ * JSON-RPC errors.
+ *
+ * @internal
+ */
+export const toolInvocationErrorResult = (error: McpCore.InvalidToolInput | McpCore.ToolExecutionError) =>
+  toolErrorResult([{ type: "text", text: error.message }], {
+    kind: error._tag === "InvalidToolInput" ? "invalidInput" : "internal"
+  })
 
 /**
  * Projects boolean property schemas to equivalent objects for pre-June adapters.
@@ -356,6 +381,20 @@ export const transcodeStrict = <
   Schema.encodeEffect(from)(input).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(to, { onExcessProperty: "error" }))
   )
+
+/**
+ * Encodes each tool descriptor instance to its JSON wire form once. A
+ * replaced tool is a new instance, so it is encoded afresh.
+ *
+ * @internal
+ */
+export const makeToolProjector = <A>(
+  schema: Schema.Codec<A, unknown>,
+  project: (tool: PublicMcpSchema.Tool) => A
+) => {
+  const encode = Schema.encodeExit(Schema.toCodecJson(schema))
+  return memoize((tool: PublicMcpSchema.Tool) => encode(project(tool)))
+}
 
 /**
  * @internal

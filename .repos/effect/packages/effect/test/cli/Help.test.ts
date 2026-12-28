@@ -3,16 +3,15 @@ import { Effect, FileSystem, Layer, Path, Stdio } from "effect"
 import { Argument, CliOutput, Command, Flag, GlobalFlag } from "effect/cli"
 import { toImpl } from "effect/cli/internal/command"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import { TestConsole } from "effect/testing"
+import { TestConsole, TestTerminal } from "effect/testing"
 import * as Cli from "./fixtures/ComprehensiveCli.ts"
-import * as MockTerminal from "./services/MockTerminal.ts"
 import * as TestActions from "./services/TestActions.ts"
 
 const ActionsLayer = TestActions.layer
 const ConsoleLayer = TestConsole.layer
 const FileSystemLayer = FileSystem.layerNoop({})
 const PathLayer = Path.layer
-const TerminalLayer = MockTerminal.layer
+const TerminalLayer = TestTerminal.layer()
 const CliOutputLayer = CliOutput.layer(
   CliOutput.defaultFormatter({
     colors: false

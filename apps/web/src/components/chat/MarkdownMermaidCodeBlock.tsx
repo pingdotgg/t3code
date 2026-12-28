@@ -11,6 +11,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function MarkdownMermaidCodeBlock({
   code,
+  language,
   fenceTitle,
   theme,
   isStreaming,
@@ -18,6 +19,7 @@ export function MarkdownMermaidCodeBlock({
   children,
 }: {
   code: string;
+  language: string;
   fenceTitle: string | null;
   theme: "light" | "dark";
   isStreaming: boolean;
@@ -35,7 +37,7 @@ export function MarkdownMermaidCodeBlock({
   return (
     <MarkdownCodeBlock
       code={code}
-      language="mermaid"
+      language={language}
       fenceTitle={fenceTitle}
       theme={theme}
       isStreaming={isStreaming}
@@ -64,8 +66,8 @@ export function MarkdownMermaidCodeBlock({
         <RenderErrorBoundary resetKeys={[code, theme]} fallback={children}>
           <Suspense
             fallback={
-              <pre className="invisible" aria-hidden data-thread-find-ignore>
-                {code}
+              <pre data-thread-find-ignore>
+                <code>{code}</code>
               </pre>
             }
           >

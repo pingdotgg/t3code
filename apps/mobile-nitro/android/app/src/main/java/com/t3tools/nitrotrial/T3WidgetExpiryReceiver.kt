@@ -29,6 +29,7 @@ class T3WidgetExpiryReceiver : BroadcastReceiver() {
     val className = when (kind) {
       "SubscriptionUsage" -> SubscriptionUsageWidgetProvider::class.java.name
       "AgentActivity" -> AgentActivityWidgetProvider::class.java.name
+      "HomeWidget" -> HomeWidgetProvider::class.java.name
       else -> return
     }
     val component = ComponentName(context.packageName, className)

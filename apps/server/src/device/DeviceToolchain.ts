@@ -1,6 +1,7 @@
-import type { DeviceToolVersions } from "@t3tools/contracts";
+import type { DeviceToolVersions } from "@t3tools/contracts/device";
 // npm exposes entry files before extraction completes; their presence does not prove a usable tree.
 import * as Duration from "effect/Duration";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -246,7 +247,8 @@ export const deviceToolVersions = Effect.fn("DeviceToolchain.versions")(function
   const path = yield* Path.Path;
   const inspect = Effect.fn("DeviceToolchain.inspect")(function* (spec: ToolSpec) {
     const directory = path.join(baseDir, "tools", spec.name);
-    const names = yield* fs.readDirectory(directory).pipe(
+    const names = yield* fs.readDirectoryEntries(directory).pipe(
+      Effect.map(directoryCandidateNames),
       Effect.catchIf(
         (error) => error.reason._tag === "NotFound",
         () => Effect.succeed([]),

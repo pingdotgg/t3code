@@ -11,7 +11,9 @@ export interface GrepOutputResult {
 const PREVIEW_BUDGET_CHARS = 8_000;
 const NOTE_MAX_CHARS = 500;
 
-const SUMMARY_LINE = /^(?:Found \d+ (?:match|file)|No (?:files|matches) found)/i;
+// The word must end the summary's first clause, so files such as `Found 2 files.txt` stay matches.
+const SUMMARY_LINE =
+  /^(?:Found \d+ (?:match(?:es)?|files?)|No (?:files|matches) found)(?=$|[\s:(]|[.!]+$)/i;
 const NOTE_LINE = /^\(.*\)$/;
 const FILE_HEADING = /^File: (.+)$/;
 // OpenCode and Gemini put a space after the colon; ripgrep's `--heading` lines start right after it.
@@ -22,6 +24,18 @@ const PATH_POSITIVE_LINE_TEXT = /^(\S.*?):(0*[1-9]\d*):(.*)$/;
 const COLON_HEADING = /^(\S.*):$/;
 const OPENCODE_NUMBERED_LINE = /^\s+Line \d+:/;
 const RIPGREP_NUMBERED_LINE = /^\d+:/;
+
+function inlineMatch(line: string, searchedFile: string | undefined) {
+  // `-H` repeats the searched file's name, which may itself hold `:N:`.
+  if (searchedFile !== undefined && line.startsWith(`${searchedFile}:`)) {
+    const named = /^(\d+):(.*)$/.exec(line.slice(searchedFile.length + 1));
+    if (named) return { fileName: searchedFile, line: Number(named[1]), text: named[2] ?? "" };
+  }
+  const inline = PATH_LINE_TEXT.exec(line);
+  if (!inline) return undefined;
+  const match = Number(inline[2]) === 0 ? (PATH_POSITIVE_LINE_TEXT.exec(line) ?? inline) : inline;
+  return { fileName: match[1] ?? "", line: Number(match[2]), text: match[3] ?? "" };
+}
 
 /**
  * Grep tool text as one result per matched line, from ripgrep's `path:line:text` and `--heading`
@@ -62,10 +76,26 @@ export function parseGrepOutput(
     }
     if (trimmed === "--" || trimmed === "---" || SUMMARY_LINE.test(trimmed)) continue;
     const heading = FILE_HEADING.exec(trimmed);
-    if (heading) {
+    // A searched file named `File: …` is ripgrep's `-H` name, not a Gemini heading.
+    const namesSearchedFile =
+      options?.searchedFile === true &&
+      (line === root ||
+        (line.startsWith(`${root}:`) && RIPGREP_NUMBERED_LINE.test(line.slice(root.length + 1))));
+    if (heading && !namesSearchedFile) {
       file = heading[1];
       ripgrepFormat = undefined;
       continue;
+    }
+    const nextLine = lines[index + 1] ?? "";
+    const inline = inlineMatch(line, options?.searchedFile === true ? root : undefined);
+    // Check for path-N-text context before a numeric filename can be read as a line number.
+    if (
+      inline &&
+      ((inline.line > 1 &&
+        lines[index - 1]?.startsWith(`${inline.fileName}-${inline.line - 1}-`)) ||
+        nextLine.startsWith(`${inline.fileName}-${inline.line + 1}-`))
+    ) {
+      return undefined;
     }
     const numbered = file === undefined ? null : NUMBERED_LINE.exec(line);
     if (file !== undefined && numbered) {
@@ -75,15 +105,13 @@ export function parseGrepOutput(
     }
     // ripgrep context lines (`N-text`) can't be told apart from a file named like one.
     if (file !== undefined && CONTEXT_LINE.test(line)) return undefined;
-    const nextLine = lines[index + 1] ?? "";
     // `dir/a:12:b.txt:` is both an inline match and an OpenCode heading; an indented `Line N:` next decides.
     const colonHeading = COLON_HEADING.exec(line.trimEnd());
-    const inline =
-      colonHeading && OPENCODE_NUMBERED_LINE.test(nextLine) ? null : PATH_LINE_TEXT.exec(line);
     if (ripgrepFormat !== "inline" && RIPGREP_NUMBERED_LINE.test(nextLine)) {
       // Two inline rows can also look like a bare heading and its numbered match.
       if (
         ripgrepFormat === undefined &&
+        (options?.searchedFile !== true || line !== root) &&
         PATH_LINE_TEXT.test(nextLine) &&
         PATH_LINE_TEXT.test(trimmed)
       ) {
@@ -93,11 +121,9 @@ export function parseGrepOutput(
       ripgrepFormat = "heading";
       continue;
     }
-    if (inline) {
+    if (inline && !(colonHeading && OPENCODE_NUMBERED_LINE.test(nextLine))) {
       ripgrepFormat = "inline";
-      const match =
-        Number(inline[2]) === 0 ? (PATH_POSITIVE_LINE_TEXT.exec(line) ?? inline) : inline;
-      matches.push({ fileName: match[1] ?? "", line: Number(match[2]), text: match[3] ?? "" });
+      matches.push(inline);
       continue;
     }
     if (colonHeading) {

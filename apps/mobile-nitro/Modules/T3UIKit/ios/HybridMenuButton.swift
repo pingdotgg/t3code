@@ -62,11 +62,14 @@ final class MenuButtonView: UIButton {
             title: item.title, subtitle: item.subtitle,
             image: item.systemImage.flatMap { UIImage(systemName: $0) },
             state: item.on ? .on : .off
-          ) { [weak self] _ in
+          ) { [weak self] action in
+            // A menu kept open shows the toggle at once; the next open reads it from `items`.
+            if item.keepsMenuOpen == true { action.state = action.state == .on ? .off : .on }
             self?.onSelect?.callAndForget(item.id)
           }
           if item.destructive == true { action.attributes.insert(.destructive) }
           if item.disabled == true { action.attributes.insert(.disabled) }
+          if item.keepsMenuOpen == true { action.attributes.insert(.keepsMenuPresented) }
           return action
         })
     }

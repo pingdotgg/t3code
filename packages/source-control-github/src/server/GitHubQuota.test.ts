@@ -1,13 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as GitHubQuota from "./GitHubQuota.ts";
 import { CredentialScope } from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
-const RESET = Date.parse("2099-08-13T14:00:00Z");
+const RESET = Date.parse("2026-12-13T23:43:19-08:00");
 const headers = (remaining: number, resource = "graphql", reset = RESET) => ({
   "x-ratelimit-resource": resource,
-  "x-ratelimit-limit": "5000",
+  "x-ratelimit-limit": "10000",
   "x-ratelimit-remaining": String(remaining),
   "x-ratelimit-reset": String(reset / 1000),
 });
@@ -16,7 +17,7 @@ describe("GitHubQuota", () => {
   it.effect("refuses a background request below the reserve, per quota and account", () =>
     Effect.gen(function* () {
       const quota = yield* GitHubQuota.GitHubQuota;
-      yield* quota.observe("github.com", headers(499));
+      yield* quota.observe("github.com", headers(999));
       const refused = yield* Effect.flip(quota.admit("github.com", "graphql"));
       assert.strictEqual(refused.retryAt, RESET);
       yield* quota.admit("github.com", "core");
@@ -26,20 +27,31 @@ describe("GitHubQuota", () => {
     }).pipe(Effect.provide(GitHubQuota.layer)),
   );
 
-  it.effect("takes the latest balance in a window, and ignores an older window", () =>
+  it.effect("protects the reserve across overlapping GitHub reset windows", () =>
     Effect.gen(function* () {
       const quota = yield* GitHubQuota.GitHubQuota;
+      yield* TestClock.setTime(RESET - 600_000);
+      const later = Date.parse("2026-12-13T23:55:33-08:00");
+      const healthy = headers(4000, "graphql", later);
+      const background = quota.admit("github.com", "graphql");
+      const interactive = quota.admit("github.com", "graphql", { allowReserve: true });
+      yield* quota.observe("github.com", healthy);
       yield* quota.observe("github.com", headers(400));
-      yield* Effect.flip(quota.admit("github.com", "graphql"));
-      // GitHub can report more left later in the same window, from another region.
-      yield* quota.observe("github.com", headers(900));
-      yield* quota.admit("github.com", "graphql");
-      yield* quota.observe("github.com", headers(400));
-      yield* Effect.flip(quota.admit("github.com", "graphql"));
-      yield* quota.observe("github.com", headers(4000, "graphql", RESET - 3_600_000));
-      yield* Effect.flip(quota.admit("github.com", "graphql"));
-      yield* quota.observe("github.com", headers(4000, "graphql", RESET + 3_600_000));
-      yield* quota.admit("github.com", "graphql");
+      assert.strictEqual((yield* Effect.flip(background)).retryAt, RESET);
+      yield* quota.observe("github.com", healthy);
+      yield* quota.observe("github.com", headers(1000));
+      assert.strictEqual((yield* Effect.flip(background)).retryAt, RESET);
+      yield* interactive;
+      yield* quota.observe("github.com", headers(0));
+      yield* quota.observe("github.com", headers(800, "graphql", later));
+      yield* quota.observe("github.com", headers(1000));
+      assert.strictEqual((yield* Effect.flip(interactive)).retryAt, RESET);
+      assert.strictEqual((yield* Effect.flip(background)).retryAt, later);
+      yield* TestClock.setTime(RESET);
+      yield* interactive;
+      assert.strictEqual((yield* Effect.flip(background)).retryAt, later);
+      yield* TestClock.setTime(later);
+      yield* background;
     }).pipe(Effect.provide(GitHubQuota.layer)),
   );
 });

@@ -1,9 +1,11 @@
 import { startSpeechSynthesis } from "@t3tools/client-runtime/voice-input";
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import { expect, it, vi } from "vite-plus/test";
 import * as Speech from "expo-speech";
 import { AppState, Platform } from "react-native";
 import { createAudioPlayer, setAudioModeAsync, type AudioStatus } from "expo-audio";
+import { File } from "expo-file-system";
 import { acquireAudioSession, releaseAudioSession } from "../../lib/audioSession";
 import { readAloudController } from "./playback";
 
@@ -33,6 +35,17 @@ vi.mock("expo-audio", () => ({
   setIsAudioActiveAsync: vi.fn(async () => {}),
   createAudioPlayer: vi.fn(),
 }));
+vi.mock("expo-file-system", () => ({
+  Paths: { cache: "file:///cache" },
+  File: Object.assign(vi.fn(), {
+    downloadFileAsync: vi.fn(async () => ({
+      uri: "file:///cache/speech.mp3",
+      exists: true,
+      delete: vi.fn(),
+    })),
+  }),
+}));
+vi.mock("expo-crypto", () => ({ randomUUID: () => "uuid" }));
 vi.mock("../../state/atom-registry", async () => {
   const Option = await import("effect/Option");
   return { appAtomRegistry: { get: () => Option.some({ environmentId: "host" }) } };
@@ -50,7 +63,7 @@ vi.mock("@t3tools/client-runtime/voice-input", () => ({
   })),
 }));
 vi.mock("../voice-input/voiceDestination", async () => {
-  const { EMPTY_SPEECH_SYNTHESIS_CATALOG } = await import("@t3tools/contracts");
+  const { EMPTY_SPEECH_SYNTHESIS_CATALOG } = await import("@t3tools/contracts/readAloud");
   return {
     runSpeech: async (operation: { kind: string; provider?: string }) =>
       operation.kind === "catalog"
@@ -84,8 +97,31 @@ it("falls back from a removed system voice and completes playback", async () => 
   }
 });
 
+it.each([
+  ["ios", 1 + 0.5 / 3],
+  ["android", 1.5],
+] as const)("plays the system voice at the chosen speed on %s", async (os, rate) => {
+  using _os = vi.spyOn(Platform, "OS", "get").mockReturnValue(os);
+  vi.mocked(Speech.getAvailableVoicesAsync).mockResolvedValue([]);
+  vi.mocked(Speech.speak).mockImplementation((_text, options) => options?.onDone?.());
+  try {
+    await readAloudController.start(`speed-${os}`, "reply", {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "system",
+      speed: 1.5,
+    });
+    expect(Speech.speak).toHaveBeenLastCalledWith(
+      "reply.",
+      expect.objectContaining({ rate: expect.closeTo(rate, 4) }),
+    );
+  } finally {
+    readAloudController.stop();
+  }
+});
+
 it.each(["ios", "android"] as const)("syncs system controls on %s", async (os) => {
   using _os = vi.spyOn(Platform, "OS", "get").mockReturnValue(os);
+  vi.mocked(File.downloadFileAsync).mockClear();
   const started = Promise.withResolvers<void>();
   const playing = Promise.withResolvers<void>();
   const unsubscribe = readAloudController.subscribe(() => {
@@ -121,10 +157,14 @@ it.each(["ios", "android"] as const)("syncs system controls on %s", async (os) =
   // Audio the provider did not speed up follows a new speed through the player rate alone.
   await readAloudController.setSpeed(1.5);
   expect(player.setPlaybackRate).toHaveBeenLastCalledWith(1.5);
+  // AVPlayer plays a stream of unknown length only at 1×, so iOS plays the downloaded speech.
   expect(createAudioPlayer).toHaveBeenLastCalledWith(
-    "https://host.test/api/voice/synthesis/audio?token=stream",
+    os === "ios"
+      ? "file:///cache/speech.mp3"
+      : "https://host.test/api/voice/synthesis/audio?token=stream",
     expect.anything(),
   );
+  expect(File.downloadFileAsync).toHaveBeenCalledTimes(os === "ios" ? 1 : 0);
   expect(startSpeechSynthesis).toHaveBeenLastCalledWith(
     expect.anything(),
     "openrouter",
@@ -183,6 +223,8 @@ it.each(["ios", "android"] as const)("syncs system controls on %s", async (os) =
 });
 
 it("keeps a reply resumable when recording takes focus while playback activates", async () => {
+  // Android changes the rate of a stream; an iOS stream reads again instead.
+  using _os = vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
   const activating = Promise.withResolvers<void>();
   const activated = Promise.withResolvers<void>();
   vi.mocked(setAudioModeAsync).mockImplementationOnce(async () => {
@@ -299,3 +341,91 @@ it.each(["system", "xai"] as const)(
     }
   },
 );
+
+it("reads an iOS stream again from the current word at a new speed", async () => {
+  const player = {
+    play: vi.fn(),
+    pause: vi.fn(),
+    release: vi.fn(),
+    setPlaybackRate: vi.fn(),
+    setActiveForLockScreen: vi.fn(),
+    addListener: vi.fn(),
+  };
+  vi.mocked(createAudioPlayer).mockReturnValue(
+    player as unknown as ReturnType<typeof createAudioPlayer>,
+  );
+  const playing = Promise.withResolvers<void>();
+  const unsubscribe = readAloudController.subscribe(() => {
+    if (readAloudController.getSnapshot().status === "playing") playing.resolve();
+  });
+  const restarted = Promise.withResolvers<unknown>();
+  try {
+    const run = readAloudController.start("stream", "reply", {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "xai",
+      speed: 1.25,
+      environmentId: EnvironmentId.make("host"),
+    });
+    await playing.promise;
+    vi.mocked(startSpeechSynthesis).mockImplementationOnce((_prepared, _provider, request) => {
+      restarted.resolve(request);
+      return { kind: "audio" } as unknown as ReturnType<typeof startSpeechSynthesis>;
+    });
+    void readAloudController.setSpeed(1.5);
+    expect(await restarted.promise).toMatchObject({ speed: 1.5 });
+    expect(player.setPlaybackRate).not.toHaveBeenCalled();
+    readAloudController.stop();
+    await run;
+  } finally {
+    unsubscribe();
+    readAloudController.stop();
+  }
+});
+
+it("keeps its place on a speed change when the Android engine reports no word ranges", async () => {
+  using _os = vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
+  vi.useFakeTimers();
+  vi.mocked(Speech.getAvailableVoicesAsync).mockResolvedValue([]);
+  // An engine that speaks its queue at 10 characters a second and never calls onBoundary.
+  let queueEnds = 0;
+  let speaking: ReturnType<typeof setTimeout>[] = [];
+  vi.mocked(Speech.speak).mockImplementation((text, options) => {
+    const starts = Math.max(queueEnds, Date.now());
+    queueEnds = starts + text.length * 100;
+    speaking.push(
+      setTimeout(() => options?.onStart?.(), starts - Date.now()),
+      setTimeout(() => options?.onDone?.(), queueEnds - Date.now()),
+    );
+  });
+  vi.mocked(Speech.stop).mockImplementation(async () => {
+    for (const timer of speaking) clearTimeout(timer);
+    speaking = [];
+    queueEnds = 0;
+  });
+  const sentences = ["one", "two", "three", "four"].map(
+    (number) => `This is sentence number ${number} of the reply.`,
+  );
+  try {
+    void readAloudController.start("no-ranges", sentences.join(" "), {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "system",
+      speed: 1,
+    });
+    // Into the third sentence.
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(readAloudController.getSnapshot().status).toBe("playing");
+    vi.mocked(Speech.speak).mockClear();
+    void readAloudController.setSpeed(1.5);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(Speech.speak).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ rate: 1.5 }),
+    );
+    expect(vi.mocked(Speech.speak).mock.calls[0]![0]).not.toContain("number one");
+  } finally {
+    readAloudController.stop();
+    vi.mocked(Speech.speak).mockReset();
+    vi.mocked(Speech.stop).mockReset().mockResolvedValue(undefined);
+    vi.useRealTimers();
+  }
+});

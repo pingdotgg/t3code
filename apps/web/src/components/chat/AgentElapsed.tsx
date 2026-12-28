@@ -1,5 +1,10 @@
-import type { RuntimeSubagent } from "@t3tools/client-runtime/state/subagentRuntime";
-import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import {
+  workflowMemberCachedLabel,
+  type RuntimeSubagent,
+} from "@t3tools/client-runtime/state/subagentRuntime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { msg, useMessages } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
@@ -39,11 +44,37 @@ function formatCompactElapsedSeconds(totalSeconds: number, resolve: MessageResol
   return formatElapsedSeconds(seconds, resolve);
 }
 
+type Timing = Pick<RuntimeSubagent, "status" | "startedAt" | "completedAt">;
+
+export function BackgroundWorkStatus({
+  environmentId,
+  label,
+  timing,
+}: {
+  environmentId: EnvironmentId;
+  label: string;
+  timing: Timing | null;
+}) {
+  const running = timing?.status === "running" && timing.startedAt;
+  return (
+    <span className="ms-auto flex shrink-0 items-baseline gap-2 text-xs text-muted-foreground">
+      {running ? null : label}
+      {timing?.startedAt ? (
+        <span className="min-w-14 text-right">
+          <AgentElapsed environmentId={environmentId} agent={timing} />
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 export function AgentElapsed({
+  environmentId,
   agent,
   compact = false,
 }: {
-  agent: Pick<RuntimeSubagent, "status" | "startedAt" | "completedAt">;
+  environmentId: EnvironmentId;
+  agent: Timing;
   compact?: boolean;
 }) {
   const m = useMessages();
@@ -56,10 +87,31 @@ export function AgentElapsed({
   return (
     <span
       ref={tickTextContent((nowMs) => {
-        const elapsedMs = deriveSubagentElapsedMs({ status, startedAt, completedAt }, nowMs);
+        const elapsedMs = deriveSubagentElapsedMs(
+          { status, startedAt, completedAt },
+          toServerClock(environmentId, nowMs),
+        );
         return elapsedMs === null ? "" : format(elapsedMs / 1000, m);
       }, live)}
       className="tabular-nums"
     />
+  );
+}
+
+/** A workflow member's duration, or that a resumed run reused its answer instead of running it. */
+export function WorkflowMemberElapsed({
+  environmentId,
+  member,
+  compact = false,
+}: {
+  environmentId: EnvironmentId;
+  member: Pick<RuntimeSubagent, "status" | "startedAt" | "completedAt" | "cached">;
+  compact?: boolean;
+}) {
+  const m = useMessages();
+  return member.cached ? (
+    <span>{workflowMemberCachedLabel(m)}</span>
+  ) : (
+    <AgentElapsed environmentId={environmentId} agent={member} compact={compact} />
   );
 }
