@@ -2116,3 +2116,17 @@ it("keeps an unused side chat with an unsent draft when closing its tab", async 
     expect(dispatchedCommands().map((command) => command.type)).toContain("thread.delete"),
   );
 });
+
+it("returns from a private peer chat to its named team room", async () => {
+  await page.viewport(900, 700);
+  const room = { ...threadWithHistory("design-review", 1), title: "Design review" };
+  const peer = { ...threadWithHistory("reviewer", 1), peerOf: room.id };
+  using _environment = installFakeEnvironment([room, peer]);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${peer.id}`);
+  await expect.element(page.getByText(/Private chat with .+ only.*Design review/)).toBeVisible();
+  await page.getByRole("button", { name: "Back to room" }).click();
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${room.id}`),
+  );
+  await expect.element(page.getByText(/Private chat with/)).not.toBeInTheDocument();
+});

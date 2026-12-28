@@ -312,6 +312,7 @@ export const isListedThreadLineage = (lineage: OrchestrationV2AppThreadLineage):
 /** Maximum collaborating models allowed in one Team or Turns room. */
 export const MAX_TEAM_MEMBERS = 6;
 /** Alternating turn-step bounds for Turns (Driver/Reviewer) rooms. */
+export const UNLIMITED_TURNS = 0;
 export const MIN_TURNS_MAX_STEPS = 2;
 export const DEFAULT_TURNS_MAX_STEPS = 8;
 export const MAX_TURNS_MAX_STEPS = 20;
@@ -322,9 +323,12 @@ export type OrchestrationV2TeamMode = typeof OrchestrationV2TeamMode.Type;
 export const OrchestrationV2TeamMembers = Schema.Array(ModelSelection).pipe(
   Schema.check(Schema.isMaxLength(MAX_TEAM_MEMBERS)),
 );
-export const OrchestrationV2TeamMaxTurns = Schema.Int.check(
-  Schema.isBetween({ minimum: MIN_TURNS_MAX_STEPS, maximum: MAX_TURNS_MAX_STEPS }),
-);
+export const OrchestrationV2TeamMaxTurns = Schema.Union([
+  Schema.Literal(UNLIMITED_TURNS),
+  Schema.Int.check(
+    Schema.isBetween({ minimum: MIN_TURNS_MAX_STEPS, maximum: MAX_TURNS_MAX_STEPS }),
+  ),
+]);
 
 /** Persistent backing thread for one equal peer inside a multi-agent Team room. */
 export const OrchestrationV2TeamPeerBinding = Schema.Struct({
@@ -752,7 +756,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   teamMembers: Schema.optional(OrchestrationV2TeamMembers),
   /** Collaboration mode for a multi-agent room; absent defaults to "team". */
   teamMode: Schema.optional(OrchestrationV2TeamMode),
-  /** Maximum alternating steps in a Turns room; absent defaults to DEFAULT_TURNS_MAX_STEPS. */
+  /** Maximum alternating steps in a Turns room; zero is unlimited, absent defaults to DEFAULT_TURNS_MAX_STEPS. */
   teamMaxTurns: Schema.optional(OrchestrationV2TeamMaxTurns),
   /** Persistent backing peer child threads owned by this Team room. */
   teamPeers: Schema.optional(Schema.Array(OrchestrationV2TeamPeerBinding)),
@@ -3033,7 +3037,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   teamMembers: Schema.optional(OrchestrationV2TeamMembers),
   /** Collaboration mode for a multi-agent room; absent defaults to "team". */
   teamMode: Schema.optional(OrchestrationV2TeamMode),
-  /** Maximum alternating steps in a Turns room; absent defaults to DEFAULT_TURNS_MAX_STEPS. */
+  /** Maximum alternating steps in a Turns room; zero is unlimited, absent defaults to DEFAULT_TURNS_MAX_STEPS. */
   teamMaxTurns: Schema.optional(OrchestrationV2TeamMaxTurns),
   /** Persistent backing peer child threads owned by this Team room. */
   teamPeers: Schema.optional(Schema.Array(OrchestrationV2TeamPeerBinding)),
@@ -3839,7 +3843,7 @@ export const OrchestrationV2Command = Schema.Union([
     teamMembers: Schema.optional(OrchestrationV2TeamMembers),
     /** Collaboration mode for a multi-agent room; absent defaults to "team". */
     teamMode: Schema.optional(OrchestrationV2TeamMode),
-    /** Maximum alternating steps in a Turns room; absent defaults to DEFAULT_TURNS_MAX_STEPS. */
+    /** Maximum alternating steps in a Turns room; zero is unlimited, absent defaults to DEFAULT_TURNS_MAX_STEPS. */
     teamMaxTurns: Schema.optional(OrchestrationV2TeamMaxTurns),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
@@ -4847,7 +4851,7 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   teamMembers: Schema.optional(OrchestrationV2TeamMembers),
   /** Collaboration mode for a multi-agent room; absent defaults to "team". */
   teamMode: Schema.optional(OrchestrationV2TeamMode),
-  /** Maximum alternating steps in a Turns room; absent defaults to DEFAULT_TURNS_MAX_STEPS. */
+  /** Maximum alternating steps in a Turns room; zero is unlimited, absent defaults to DEFAULT_TURNS_MAX_STEPS. */
   teamMaxTurns: Schema.optional(OrchestrationV2TeamMaxTurns),
   initialMessage: Schema.optional(
     Schema.Struct({

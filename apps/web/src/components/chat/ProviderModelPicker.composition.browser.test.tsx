@@ -1,3 +1,4 @@
+import "~/index.css";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useState } from "react";
@@ -15,16 +16,33 @@ const instanceId = ProviderInstanceId.make("codex");
 
 function Picker({
   keybindings = [],
+  turns = false,
   onToggleModel,
 }: {
   keybindings?: ResolvedKeybindingsConfig;
+  turns?: boolean;
   onToggleModel?: (instance: ProviderInstanceId, model: string) => void;
 }) {
+  const [limit, setLimit] = useState(16);
   const [model, setModel] = useState("original");
   return (
     <>
       <output aria-label="Selected model">{model}</output>
       <ProviderModelPicker
+        {...(turns
+          ? {
+              selectedModels: [
+                { instanceId, model: "original" },
+                { instanceId, model: "target" },
+              ],
+              multiModelMode: "turns" as const,
+              onMultiModelModeChange: () => {},
+              onTeamMaxTurnsChange: setLimit,
+              teamMaxTurns: limit,
+              onToggleModel: () => {},
+              onPromoteDriver: () => {},
+            }
+          : {})}
         environmentId={null}
         activeInstanceId={instanceId}
         model={model}
@@ -161,4 +179,26 @@ it("locks background scroll on the owning pop-out window instead of the main win
   );
   expect(wheel(popout.document.body)).toBe(false);
   expect(popout.document.body.style.overflow).toBe("");
+});
+
+it("wraps Turns controls below readable chips and cycles through unlimited", async () => {
+  await page.viewport(420, 720);
+  await using _screen = await render(<Picker turns />);
+  await page.getByRole("button", { name: "Choose model" }).click();
+  await page.getByRole("button", { name: "Max 16" }).click();
+  const unlimited = page.getByRole("button", { name: "Unlimited" });
+  await expect.element(unlimited).toBeVisible();
+  const modes = page
+    .getByRole("group", { name: "Multi-agent mode" })
+    .element()
+    .getBoundingClientRect();
+  const chips = document.querySelectorAll("[data-model-picker-role]");
+  expect(chips).toHaveLength(2);
+  for (const chip of chips) {
+    const rect = chip.getBoundingClientRect();
+    expect(rect.width).toBeGreaterThanOrEqual(128);
+    expect(rect.bottom).toBeLessThanOrEqual(modes.top);
+  }
+  await unlimited.click();
+  await expect.element(page.getByRole("button", { name: "Max 4" })).toBeVisible();
 });

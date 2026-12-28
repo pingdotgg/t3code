@@ -26,7 +26,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { DEFAULT_TURNS_MAX_STEPS } from "@t3tools/contracts/orchestrationV2";
+import { DEFAULT_TURNS_MAX_STEPS, UNLIMITED_TURNS } from "@t3tools/contracts/orchestrationV2";
 import {
   ArrowLeftRightIcon,
   ChevronRightIcon,
@@ -107,6 +107,8 @@ type ModelPickerItem = {
   notice?: string;
   isUnavailable?: boolean | undefined;
 };
+
+export const TURN_LIMIT_PRESETS = [UNLIMITED_TURNS, 4, 6, 8, 12, 16] as const;
 
 export function resolveModelPickerSelectedModel(input: {
   driverKind: ProviderDriverKind | undefined;
@@ -1235,7 +1237,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border/70 bg-background/60 px-2.5 py-1.5"
                 onMouseDown={(e) => e.stopPropagation()}
               >
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+                <div className="flex min-w-0 flex-auto flex-wrap items-center gap-1">
                   {selectedTeamEntries.map((item, index) => {
                     const isTurns = multiModelMode === "turns";
                     const isDriver = isTurns && index === 0;
@@ -1246,7 +1248,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                         data-model-picker-role={
                           isDriver ? "driver" : isReviewer ? "reviewer" : "peer"
                         }
-                        className="inline-flex max-w-52 items-center gap-1 rounded-md border border-border/80 bg-muted/60 px-1.5 py-0.5 text-xs leading-none text-foreground"
+                        className="inline-flex min-w-32 max-w-full shrink-0 items-center gap-1 rounded-md border border-border/80 bg-muted/60 px-1.5 py-0.5 text-xs leading-none text-foreground"
                       >
                         {item.entry ? (
                           <ProviderInstanceIcon
@@ -1259,7 +1261,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                             iconClassName="size-3"
                           />
                         ) : null}
-                        <span className="truncate">{item.label}</span>
+                        <SharedTooltipTrigger
+                          label={item.label}
+                          render={<span className="max-w-36 truncate" />}
+                        >
+                          {item.label}
+                        </SharedTooltipTrigger>
                         {isDriver ? (
                           <span className="shrink-0 rounded bg-primary/15 px-1 py-px text-3xs font-semibold uppercase tracking-wide text-primary">
                             {gt`Driver`}
@@ -1301,7 +1308,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     );
                   })}
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex max-w-full flex-wrap items-center gap-1.5">
                   {multiModelMode === "turns" && onTeamMaxTurnsChange ? (
                     <SharedTooltipTrigger
                       label={gt`Maximum alternating turns before pausing (click to adjust)`}
@@ -1312,13 +1319,15 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                           type="button"
                           data-turns-max-steps={teamMaxTurns}
                           onClick={() => {
-                            const presets = [4, 6, 8, 12, 16];
                             const next =
-                              presets.find((value) => value > teamMaxTurns) ?? presets[0]!;
+                              TURN_LIMIT_PRESETS.find((value) => value > teamMaxTurns) ??
+                              UNLIMITED_TURNS;
                             onTeamMaxTurnsChange(next);
                           }}
                         >
-                          {gt`Max ${{ count: teamMaxTurns }}`}
+                          {teamMaxTurns === UNLIMITED_TURNS
+                            ? gt`Unlimited`
+                            : gt`Max ${{ count: teamMaxTurns }}`}
                         </Button>
                       }
                     />

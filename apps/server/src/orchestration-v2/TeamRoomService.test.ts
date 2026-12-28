@@ -12,7 +12,10 @@ import type { ProviderAdapter } from "@t3tools/provider-core/server/ProviderAdap
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Stream from "effect/Stream";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import {
+  UNLIMITED_TURNS,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
@@ -465,7 +468,8 @@ it.live.each([
   }).pipe(Effect.provide(layer));
 });
 
-it.live.each(["converge", "max-turns", "stop"] as const)("turns room %s", (scenario) => {
+const turnsScenarios = ["converge", "max-turns", "unlimited", "stop"] as const;
+it.live.each(turnsScenarios)("turns room %s", (scenario) => {
   let server: OrchestratorV2["Service"];
   const launches: ThreadLaunchInput[] = [];
   const layer = layerWithRegistry(
@@ -605,7 +609,7 @@ it.live.each(["converge", "max-turns", "stop"] as const)("turns room %s", (scena
       modelSelection: teamMembers[0]!,
       teamMembers,
       teamMode: "turns",
-      teamMaxTurns: 4,
+      teamMaxTurns: scenario === "unlimited" || scenario === "stop" ? UNLIMITED_TURNS : 4,
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: "main",
@@ -704,7 +708,23 @@ it.live.each(["converge", "max-turns", "stop"] as const)("turns room %s", (scena
       2,
     );
 
-    if (scenario === "converge") {
+    if (scenario === "unlimited") {
+      assert.include(launches[0]!.initialMessage!.text, 'max_turns="unlimited"');
+      for (let cycle = 3; cycle <= 5; cycle++) {
+        yield* reply(reviewerThreadId, "Check another edge case");
+        yield* waitFor(
+          (event) => event.threadId === driverThreadId && event.type === "run.created",
+          cycle,
+        );
+        yield* reply(driverThreadId, "Fixed");
+        yield* waitFor(
+          (event) => event.threadId === reviewerThreadId && event.type === "run.created",
+          cycle,
+        );
+      }
+    }
+
+    if (scenario === "converge" || scenario === "unlimited") {
       yield* reply(reviewerThreadId, "[APPROVED] Looks great.", "completed");
     } else {
       // Still raising an issue at Turn 4 (= teamMaxTurns) must stop cleanly without Turn 5.
@@ -721,6 +741,11 @@ it.live.each(["converge", "max-turns", "stop"] as const)("turns room %s", (scena
     assert.equal(final.runs[0]?.status, "completed");
     assert.lengthOf(launches, 2);
     const items = final.turnItems.filter((i) => i.type === "assistant_message");
+    if (scenario === "unlimited") {
+      assert.lengthOf(items, 10);
+      assert.equal(items.at(-1)?.teamPeer?.verdict, "approved");
+      return;
+    }
     assert.lengthOf(items, 4);
     assert.deepEqual(
       items.map((i) => [i.teamPeer?.role, i.teamPeer?.round, i.teamPeer?.verdict]),

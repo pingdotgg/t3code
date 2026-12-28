@@ -505,6 +505,7 @@ import {
   draftSendState,
   type MultiModelSendMode,
 } from "./chat/chatViewSend";
+import { Button } from "./ui/button";
 import { ThreadTeamStrip } from "./chat/ThreadTeamStrip";
 import { promoteTeamDriver, teamModelKey } from "@t3tools/client-runtime/state/team-roster";
 import {
@@ -2196,7 +2197,7 @@ export default function ChatView(props: ChatViewProps) {
   const providerSubagentCatalogModel = providerSubagentModels.find(
     (model) => model.slug === providerSubagentModelSlug,
   );
-  const providerSubagentModelLabel = providerSubagentCatalogModel
+  const threadModelLabel = providerSubagentCatalogModel
     ? getTriggerDisplayModelName(providerSubagentCatalogModel, selectedProviderEntry?.driverKind)
     : formatModelSlugName(activeThread?.modelSelection.model ?? "");
   const providerSubagentEffortLabel =
@@ -2438,6 +2439,10 @@ export default function ChatView(props: ChatViewProps) {
   const peerThreadShellsById = new Map(
     relationshipThreadShells.map((shell) => [shell.id, shell] as const),
   );
+  const teamParentId =
+    activeThread?.lineage.relationshipToParent === "peer"
+      ? activeThread.lineage.parentThreadId
+      : null;
   const childSubagentShells = filterNonRolledBackSubagentShells(
     rawChildSubagentShells,
     rolledBackOnlyChildThreadIds,
@@ -4668,6 +4673,21 @@ export default function ChatView(props: ChatViewProps) {
                         "in-data-[mobile-composer-route-transition=true]:[view-transition-name:t3-mobile-composer]",
                     )}
                   >
+                    {teamParentId ? (
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-1 rounded-lg bg-muted/60 px-3 py-1 text-xs">
+                        <span className="min-w-0 wrap-anywhere">
+                          {gt`Private chat with ${{ model: threadModelLabel }} only. Team room: ${{ room: peerThreadShellsById.get(teamParentId)?.title ?? gt`Team` }}`}
+                        </span>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          type="button"
+                          onClick={() => void onOpenRelatedThreadStable(teamParentId)}
+                        >
+                          {gt`Back to room`}
+                        </Button>
+                      </div>
+                    ) : null}
                     <ThreadTeamStrip
                       teamMembers={isServerThread ? serverTeamMembers : undefined}
                       {...(isServerThread
@@ -4732,7 +4752,7 @@ export default function ChatView(props: ChatViewProps) {
                                     providerInstanceEntries,
                                   )
                                 }
-                                modelLabel={providerSubagentModelLabel}
+                                modelLabel={threadModelLabel}
                                 effortLabel={providerSubagentEffortLabel}
                                 environmentId={environmentId}
                                 status={providerSubagentStatus}

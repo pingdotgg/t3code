@@ -2,6 +2,7 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   DEFAULT_TURNS_MAX_STEPS,
+  UNLIMITED_TURNS,
   MAX_TEAM_MEMBERS,
   type OrchestrationV2TeamMode,
   type OrchestrationV2TeamPeerBinding,
@@ -33,14 +34,16 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
-import { resolveModelPickerSelectedModel, shouldOfferModelPickerSetup } from "./ModelPickerContent";
+import {
+  TURN_LIMIT_PRESETS,
+  resolveModelPickerSelectedModel,
+  shouldOfferModelPickerSetup,
+} from "./ModelPickerContent";
 import {
   type ModelEsque,
   getDisplayModelName,
   getTriggerDisplayModelName,
 } from "./providerIconUtils";
-
-const TURN_LIMIT_PRESETS = [4, 6, 8, 12, 16] as const;
 
 function statusDotClass(status: TeamMemberStatus): string {
   switch (status) {
@@ -170,7 +173,11 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
             <UsersIcon className="size-3 text-primary" />
           )}
           <span className="hidden sm:inline">
-            {isTurns ? gt`Turns · max ${{ count: maxTurns }}` : gt`Team`}
+            {!isTurns
+              ? gt`Team`
+              : maxTurns === UNLIMITED_TURNS
+                ? gt`Turns · unlimited`
+                : gt`Turns · max ${{ count: maxTurns }}`}
           </span>
         </span>
 
@@ -355,7 +362,7 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
                 </Toggle>
               </div>
               {isTurns && props.onTeamMaxTurnsChange ? (
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1">
                   <span className="text-2xs text-muted-foreground">{gt`Max turns`}</span>
                   <div
                     role="group"
@@ -371,7 +378,7 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
                         pressed={maxTurns === preset}
                         onClick={() => props.onTeamMaxTurnsChange?.(preset)}
                       >
-                        {preset}
+                        {preset === UNLIMITED_TURNS ? gt`Unlimited` : preset}
                       </Toggle>
                     ))}
                   </div>
