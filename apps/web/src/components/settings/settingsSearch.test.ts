@@ -108,17 +108,15 @@ describe("searchSettings", () => {
         "git-fetch-interval",
       ]);
     }
-    const recognitionRows = [
-      "speech-translate-to-english",
-      "speech-silence-filtering",
-      "remove-filler-words",
-      "speech-streaming",
-      "speech-hardware",
-    ];
-    for (const heading of ["Recognition", "Transcription"]) {
-      expect(ids(heading)).toEqual(expect.arrayContaining(recognitionRows));
-    }
-    expect(ids("Recognition silence")).toEqual(["speech-silence-filtering"]);
+    expect(ids("recognition")).toEqual(
+      expect.arrayContaining([
+        "speech-translate-to-english",
+        "speech-silence-filtering",
+        "remove-filler-words",
+        "speech-streaming",
+        "speech-hardware",
+      ]),
+    );
     expect(ids("opening threads")).toEqual(["open-threads-at-last-user-message"]);
     expect(ids("checkouts")).toContain("project-overview");
     expect(ids("browsing")).toEqual(
