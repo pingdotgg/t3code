@@ -79,6 +79,10 @@ const lockDatabase = (dbPath: string) =>
     (database) => Effect.sync(() => database.close()),
   );
 
+/** SQLITE_CORRUPT or SQLITE_NOTADB, with or without an extended code. */
+const isDamaged = ({ cause }: DatabaseRewriteError) =>
+  cause instanceof Error && "errcode" in cause && [11, 26].includes(Number(cause.errcode) & 0xff);
+
 const inspect = <A>(path: string, evaluate: (path: string) => Promise<A>) =>
   Effect.tryPromise({
     try: () => evaluate(path),
@@ -236,12 +240,25 @@ export const finishEarlierRewrite = Effect.fn("finishEarlierRewrite")(function* 
   if (!(yield* fs.exists(copyPath))) return;
   yield* Effect.gen(function* () {
     const database = yield* openFile(dbPath, "r+");
-    const live = yield* readHeader(dbPath, database);
+    let live = yield* readHeader(dbPath, database);
     if (!live.whole) {
-      // SQLite cannot lock a partly filled file, but it can lock an empty one.
-      yield* inspect(dbPath, () => database.truncate(0));
-      yield* Effect.scoped(Effect.andThen(lockDatabase(dbPath), fillDatabase(dbPath, database)));
-      return yield* removeCopy(dbPath);
+      // Another process can recover the database between the checks for its size and its journal, so
+      // SQLite decides. It cannot lock a partly filled file, but it can lock an empty one.
+      const damaged = yield* Effect.scoped(lockDatabase(dbPath)).pipe(
+        Effect.as(false),
+        Effect.catchIf(isDamaged, () => Effect.succeed(true)),
+      );
+      if (damaged) yield* inspect(dbPath, () => database.truncate(0));
+      const filled = yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* lockDatabase(dbPath);
+          live = yield* readHeader(dbPath, database);
+          if (live.size >= SQLITE_HEADER_BYTES) return false;
+          yield* fillDatabase(dbPath, database);
+          return true;
+        }),
+      );
+      if (filled) return yield* removeCopy(dbPath);
     }
     const copy = yield* Effect.flatMap(openFile(copyPath, "r"), (file) =>
       readHeader(copyPath, file),
