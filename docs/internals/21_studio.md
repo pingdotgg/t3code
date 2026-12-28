@@ -2,7 +2,7 @@
 
 Studio embeds the web builds of storytold's Craft apps (PhotoCraft, VectorCraft, FigCraft,
 FilmCraft, SoundCraft, PdfCraft; Apache-2.0 and MIT) as tabs in a thread's right panel and in a dedicated
-`/studio` window, on web and desktop. The mobile apps have no Studio. The server-scoped Labs setting `studioEnabled` (off by default) gates all of it:
+`/studio` window, on web and desktop. The mobile apps have no Studio. The server-scoped Labs setting `studioEnabled` (on by default) gates all of it:
 the surface, the RPCs, the agent tools and the routing guidance agents get. The install RPC refuses
 while it is off. The app route does not read the setting: it keeps serving builds already
 installed, which is harmless because they are public files.

@@ -1837,7 +1837,7 @@ export const ServerSettings = Schema.Struct({
   /** Beta: durable workflows from the workflows folder of the T3 home. Off runs none of them. */
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Labs: the Studio surface (Craft apps) and its agent tools. Off hides both. */
-  studioEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  studioEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Labs: named bots whose turns run as threads here. Off refuses every bot call and wake; bots are kept. */
   botsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** The mode a new bot's turns start in; owners change it per bot. Bots default to full access. */

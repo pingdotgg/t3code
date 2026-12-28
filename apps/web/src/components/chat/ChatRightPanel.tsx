@@ -24,6 +24,17 @@ type ChatRightPanelProps = Omit<
   readonly onCloseSheet: () => void;
 };
 
+const STUDIO_PANEL_MIN_DEFAULT_WIDTH = 720;
+const STUDIO_PANEL_DEFAULT_WIDTH_FRACTION = 0.6;
+
+function studioPanelDefaultWidth(): number {
+  const viewportWidth = typeof window === "undefined" ? 1280 : window.innerWidth;
+  return Math.max(
+    STUDIO_PANEL_MIN_DEFAULT_WIDTH,
+    Math.floor(viewportWidth * STUDIO_PANEL_DEFAULT_WIDTH_FRACTION),
+  );
+}
+
 /**
  * The right panel, inline beside the chat column or as a sheet on narrow
  * layouts. Resize drag width and browser preview session state live here rather
@@ -41,9 +52,13 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     layoutControls,
     ...tabs
   } = props;
+  const studioActive =
+    tabs.surfaces.find((surface) => surface.id === tabs.activeSurfaceId)?.kind === "studio";
   const inlineSize = usePreviewPanelInlineSize({
     container: workspaceLayoutElement,
     widthStorageKey,
+    // The Craft apps are cramped at the panel's usual width; a width the user dragged still wins.
+    defaultWidth: studioActive ? studioPanelDefaultWidth() : undefined,
   });
   const previewState = useThreadPreviewState(threadRef);
   const resolvePreviewRuntimeTabId = (tabId: string) =>

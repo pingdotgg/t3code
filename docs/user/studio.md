@@ -6,7 +6,7 @@ The apps are open-source web builds of the Craft apps. They run in your browser 
 
 ## Turn it on
 
-Studio is in Labs and off by default. Turn on **Settings → Labs → Studio** for each server you want it on. Everyone who uses that server then sees Studio, and its agents can use it.
+Studio is on by default. Everyone who uses a server sees Studio, and its agents can use it. To hide it, and its agent tools, turn off **Settings → Labs → Studio** on that server.
 
 ## Open an app or a file
 
