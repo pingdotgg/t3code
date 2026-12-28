@@ -279,6 +279,27 @@ it("another repository's Git changes read from its folder, leaving the commit be
   assert.deepStrictEqual(argsOf(s, "gitDiff"), { ...branch, cwd: "/repos/api" });
 });
 
+it("the repository picked while shown by default stays after another one changes, as apps/web (#66875)", () => {
+  const api = { repositoryPath: "/repos/api", name: "api", cwd: "/repos/api" };
+  const web = { repositoryPath: "/repos/web", name: "web", cwd: "/repos/web" };
+  const s = start(props);
+  s.loaded("vcsStatus", status(false))
+    .loaded("context", context({ changedRepositories: [api, web] }))
+    .loaded("gitDiff", preview());
+  assert.deepStrictEqual(argsOf(s, "gitDiff"), { ...branch, cwd: api.cwd });
+
+  s.send(DiffPanelMessage.PickedGitRepository({ value: api.repositoryPath }));
+  assert.strictEqual(s.model.gitRepositoryPath, api.repositoryPath);
+  assert.deepInclude(
+    s.current.pending.map(({ command }) => command.name),
+    "t3/diff/SaveDiffSelection",
+  );
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  // The repository changed last leads the list, but the pick holds.
+  s.loaded("context", context({ changedRepositories: [web, api] }));
+  assert.deepStrictEqual(argsOf(s, "gitDiff"), { ...branch, cwd: api.cwd });
+});
+
 it("a plain folder holding tracked repositories shows only its turns", () => {
   const s = start({ ...props, turnCount: 2 });
   s.loaded("vcsStatus", status(false)).loaded("context", context({ hasRepositoryChanges: true }));

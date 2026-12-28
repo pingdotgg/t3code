@@ -1796,7 +1796,9 @@ export const DiffPanelNoDeps = Html.component({
       const next = value === THREAD_FOLDER ? null : value;
       const current = repositoriesOf($.props, $.model, $.queries).gitRepository;
       if (next === (current?.repositoryPath ?? null)) {
-        return $.evolve({ gitRepositoryMenuOpen: false });
+        // Saved even when already shown: an unsaved default moves to the repository changed last.
+        const kept = { ...$.model, gitRepositoryPath: next, gitRepositoryMenuOpen: false };
+        return $.evolve(kept).run(...persistSelection($.props, kept));
       }
       // A commit or base ref of the repository being left means nothing in the next one.
       const leaving = $.model.scope.startsWith("commit:") || $.model.baseOverride.length > 0;
