@@ -4137,7 +4137,7 @@
   "8dcc303435fdb484": [["count", "plural", { "one": [["count"], " sous-agent exécuté"], "other": [["count"], " sous-agents exécutés"] }]],
   "a70213a92747bc79": [["count"], " en cours"],
   "5cd31e4a180d5252": [["count"], " terminé(s)"],
-  "b68af0dcf56ec1c2": [["count"], " en échec"],
+  "b7699bf8ae4569c3": [["count", "plural", { "one": [["count"], " en échec"], "other": [["count"], " en échec"] }]],
   "6b5f4968cdc321b8": [["count"], " arrêté(s)"],
   "b0ae5317e8dcfc58": [["count"], " inactif(s)"],
   "c9e7bc311a041f09": "Projet",

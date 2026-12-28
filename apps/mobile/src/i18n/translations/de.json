@@ -4181,7 +4181,7 @@
   "8dcc303435fdb484": [["count", "plural", { "one": [["count"], " Subagent ausgeführt"], "other": [["count"], " Subagenten ausgeführt"] }]],
   "a70213a92747bc79": [["count"], " arbeiten"],
   "5cd31e4a180d5252": [["count"], " fertig"],
-  "b68af0dcf56ec1c2": [["count"], " fehlgeschlagen"],
+  "b7699bf8ae4569c3": [["count", "plural", { "one": [["count"], " fehlgeschlagen"], "other": [["count"], " fehlgeschlagen"] }]],
   "6b5f4968cdc321b8": [["count"], " gestoppt"],
   "b0ae5317e8dcfc58": [["count"], " inaktiv"],
   "c9e7bc311a041f09": "Projekt",

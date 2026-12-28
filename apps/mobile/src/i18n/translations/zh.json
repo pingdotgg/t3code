@@ -4028,7 +4028,7 @@
   "8dcc303435fdb484": [["count", "plural", { "other": ["已运行 ", ["count"], " 个子智能体"] }]],
   "a70213a92747bc79": [["count"], " 个运行中"],
   "5cd31e4a180d5252": [["count"], " 个已完成"],
-  "b68af0dcf56ec1c2": [["count"], " 项失败"],
+  "b7699bf8ae4569c3": [["count", "plural", { "other": [["count"], " 个失败"] }]],
   "6b5f4968cdc321b8": [["count"], " 个已停止"],
   "b0ae5317e8dcfc58": [["count"], " 个空闲"],
   "c9e7bc311a041f09": "项目",

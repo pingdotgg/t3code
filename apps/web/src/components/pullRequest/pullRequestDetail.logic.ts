@@ -72,7 +72,7 @@ import {
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 
-import { type M, mSource, msg, select } from "gt-react";
+import { type M, mSource, msg, part, plural, select } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import { inferReviewCommentFenceLanguage, type ReviewCommentContext } from "~/reviewCommentContext";
@@ -350,7 +350,15 @@ export function describePullRequestChecks(
   if (failed > 0) {
     parts.push(
       parts.length > 0
-        ? resolve(msg`${{ failed }} failed`)
+        ? resolve(
+            msg`${plural(
+              { count: failed },
+              {
+                one: part`${{ count: failed }} failed`,
+                other: part`${{ count: failed }} failed`,
+              },
+            )}`,
+          )
         : resolve(msg`${{ failed }} of ${{ total }} failing`),
     );
   }
