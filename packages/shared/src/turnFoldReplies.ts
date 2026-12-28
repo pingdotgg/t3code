@@ -20,6 +20,8 @@ export type TurnFoldReplyEntry =
       readonly hasAttachments?: boolean;
       readonly phase?: AssistantMessagePhase;
       readonly delivery?: AssistantMessageDelivery;
+      /** History paging left out work that ran after this reply. */
+      readonly deferredWorkAfter?: boolean;
     }
   | { readonly kind: "steer" }
   /** A settled subagent wake run folded into this turn starts here. */
@@ -112,6 +114,25 @@ export function turnItemFoldReplyEntry(
   return {
     kind: "work",
     toolName: item?.type === "dynamic_tool" ? (item.toolName ?? undefined) : undefined,
+  };
+}
+
+/**
+ * Tells whether history paging left out work that ran after an item. Call it with a run's items in
+ * order: the row that stands for the missing work comes before the replies it was grouped across.
+ */
+export function createDeferredWorkAfterMatcher(): (
+  item: OrchestrationV2TurnItem | undefined,
+) => boolean {
+  let anchor: OrchestrationV2TurnItem | undefined;
+  return (item) => {
+    if (item?.deferredWork !== undefined) anchor = item;
+    return (
+      item !== undefined &&
+      anchor?.deferredWork !== undefined &&
+      item.runId === anchor.runId &&
+      item.ordinal < anchor.deferredWork.lastOrdinal
+    );
   };
 }
 
@@ -334,40 +355,44 @@ export function selectRetainedTurnFoldAssistantIds(
   return retained;
 }
 
-/** Whether the walk back from a sign-off passes a reply too short to be the answer. */
-function isSkippableNote(entry: TurnFoldReplyEntry): boolean {
-  return (
-    entry.kind === "assistant" &&
-    (isAsyncAssistantReply(entry) || entry.text.trim().length < MIN_ANSWER_LENGTH)
-  );
-}
-
 /**
- * The detailed answer a one-line status may follow. Matches on lengths and counts alone, so
- * paging reads the tool names behind it only when there is such an answer.
+ * The detailed answer that a one-line status followed after a few tool calls. Every tool counts,
+ * whatever its name, because paging would have to read the names from the database.
  */
-function detailedAnswerNear(
+function detailedAnswerBeforeStatus(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
   statusIndex: number,
   status: AssistantReply,
+  statusText: string,
 ): AssistantReply | null {
-  const statusText = status.text.trim();
   if (
     status.hasAttachments === true ||
+    !isThinReply(statusText, MAX_STATUS_LENGTH) ||
     statusText.includes("\n") ||
-    IMAGE_RE.test(statusText) ||
-    !isThinReply(statusText, MAX_STATUS_LENGTH)
+    IMAGE_RE.test(statusText)
   ) {
     return null;
   }
   let tools = 0;
   const answer = replyBefore(entries, statusIndex, (skipped) => {
     if (skipped.kind === "wake" || skipped.kind === "background-wake") return true;
-    if (skipped.kind !== "work") return isSkippableNote(skipped);
+    if (skipped.kind === "assistant") {
+      return isAsyncAssistantReply(skipped) || skipped.text.trim().length < MIN_ANSWER_LENGTH;
+    }
+    if (skipped.kind !== "work") return false;
     tools += 1;
-    return tools <= MAX_WORK_AFTER_DETAILED_ANSWER + MAX_HOUSEKEEPING_TOOLS;
+    return tools <= MAX_WORK_AFTER_DETAILED_ANSWER;
   });
-  if (answer === null || answer.text.trim().length < DETAILED_ANSWER_LENGTH) return null;
+  if (
+    answer === null ||
+    answer.phase !== undefined ||
+    answer.text.trim().length < DETAILED_ANSWER_LENGTH
+  ) {
+    return null;
+  }
+  // The server saw the missing rows and would have left this reply out with them had it folded.
+  if (answer.deferredWorkAfter === true) return answer;
+  if (tools === 0) return null;
   // The last of several long outputs in a row is not a standalone answer.
   const previous = replyBefore(
     entries,
@@ -386,27 +411,25 @@ function answerBeforeSignOff(
   const signOff = entries[signOffIndex];
   if (signOff?.kind !== "assistant") return null;
   const signOffText = signOff.text.trim();
-  const detailedAnswer = detailedAnswerNear(entries, signOffIndex, signOff);
-  const thinSignOff = isThinReply(signOffText);
-  if (!thinSignOff && detailedAnswer === null) return null;
-  const maxWorkItems =
-    detailedAnswer === null ? MAX_WORK_AFTER_LONG_ANSWER : MAX_WORK_AFTER_DETAILED_ANSWER;
+  const detailedAnswer = detailedAnswerBeforeStatus(entries, signOffIndex, signOff, signOffText);
+  if (detailedAnswer !== null) return detailedAnswer;
+  if (!isThinReply(signOffText)) return null;
   let housekeepingTools = 0;
   let workItems = 0;
   const reply = replyBefore(entries, signOffIndex, (skipped) => {
     if (skipped.kind === "wake" || skipped.kind === "background-wake") return true;
-    if (skipped.kind === "assistant") return isSkippableNote(skipped);
+    if (skipped.kind === "assistant") {
+      return isAsyncAssistantReply(skipped) || skipped.text.trim().length < MIN_ANSWER_LENGTH;
+    }
     if (toolMatches(skipped, HOUSEKEEPING_TOOL_RE, onUnread)) {
       housekeepingTools += 1;
       return housekeepingTools <= MAX_HOUSEKEEPING_TOOLS;
     }
     if (skipped.kind !== "work") return false;
     workItems += 1;
-    return workItems <= maxWorkItems;
+    return workItems <= MAX_WORK_AFTER_LONG_ANSWER;
   });
   if (reply === null || reply.phase !== undefined) return null;
-  if (workItems > 0 && reply === detailedAnswer) return reply;
-  if (!thinSignOff) return null;
   const text = reply.text.trim();
   if (workItems > 0 && text.length < LONG_REPLY_LENGTH) return null;
   return text.length >= signOffText.length * 1.5 && !isShortInterimNarration(text) ? reply : null;

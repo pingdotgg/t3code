@@ -157,19 +157,6 @@ describe("turnFoldReplies", () => {
       // The last of several long outputs is not a standalone answer.
       expect(keeps({ ...detailed, id: "chunk" }, detailed, work, work, status)).toBe(false);
     });
-    it("asks for tool names past the second only when a detailed answer is in reach", () => {
-      const unread = (text: string) => {
-        const asked = new Set<TurnFoldReplyEntry>();
-        const work = Array.from({ length: 5 }, () => ({ kind: "work", unread: true }) as const);
-        selectRetainedTurnFoldAssistantIds(
-          [{ ...answer, text }, ...work, { kind: "assistant", id: "final", text: "Done." }],
-          (entry) => asked.add(entry),
-        );
-        return asked.size;
-      };
-      expect(unread("x".repeat(400))).toBe(2);
-      expect(unread("x".repeat(1024))).toBe(4);
-    });
     it("excludes delivery=async messages from terminal selection and keeps them inline", () => {
       const asyncNote: TurnFoldReplyEntry = {
         kind: "assistant",

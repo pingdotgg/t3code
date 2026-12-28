@@ -1,6 +1,7 @@
 import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, plural, part } from "gt-react";
 import {
+  createDeferredWorkAfterMatcher,
   selectRetainedTurnFoldAssistantIds,
   selectSupersededTurnFoldUpdateIds,
   turnItemFoldReplyEntry,
@@ -1197,7 +1198,10 @@ function withoutSupersededBlankReplies(
   return kept.length === timelineEntries.length ? timelineEntries : kept;
 }
 
-function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyEntry | null {
+function timelineEntryToTurnFoldReplyEntry(
+  entry: TimelineEntry,
+  hasDeferredWorkAfter: ReturnType<typeof createDeferredWorkAfterMatcher>,
+): TurnFoldReplyEntry | null {
   if (entry.kind === "message" && entry.message.role === "assistant") {
     if (isBlankSettledReply(entry.message)) return null;
     const assistantItem =
@@ -1209,9 +1213,11 @@ function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyE
       hasAttachments: (entry.message.attachments?.length ?? 0) > 0,
       phase: assistantItem?.phase,
       delivery: assistantItem?.delivery,
+      deferredWorkAfter: hasDeferredWorkAfter(assistantItem),
     };
   }
   if (entry.kind === "work") {
+    hasDeferredWorkAfter(entry.entry.projectedItem?.item);
     if (entry.entry.questionAnswer !== undefined) return { kind: "question-answer" };
     if (entry.entry.itemType === "reasoning") return { kind: "reasoning" };
     return turnItemFoldReplyEntry(entry.entry.projectedItem?.item);
@@ -1386,6 +1392,7 @@ function deriveFoldRetainedAssistantEntryIds(
     const wakeIndexes = foldBackgroundUpdates
       ? group.wakeNoticeIndexes
       : new Set(group.wakeSegments.map((segment) => segment.startIndex));
+    const hasDeferredWorkAfter = createDeferredWorkAfterMatcher();
     const replies: TurnFoldReplyEntry[] = [];
     for (let index = 0; index <= group.entries.length; index += 1) {
       if (steerIndexes.has(index)) replies.push({ kind: "steer" });
@@ -1393,7 +1400,8 @@ function deriveFoldRetainedAssistantEntryIds(
         replies.push({ kind: foldBackgroundUpdates ? "background-wake" : "wake" });
       }
       const entry = group.entries[index];
-      const reply = entry === undefined ? null : timelineEntryToTurnFoldReplyEntry(entry);
+      const reply =
+        entry === undefined ? null : timelineEntryToTurnFoldReplyEntry(entry, hasDeferredWorkAfter);
       if (reply !== null) replies.push(reply);
     }
     const superseded = foldBackgroundUpdates

@@ -1,4 +1,5 @@
 export {
+  createDeferredWorkAfterMatcher,
   findTerminalTurnFoldAssistantIndex,
   selectRetainedTurnFoldAssistantIds,
   selectSupersededTurnFoldUpdateIds,
