@@ -1,4 +1,4 @@
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useNavigation } from "@react-navigation/native";
 
 import { rootNavigationRef } from "../../lib/rootNavigation";

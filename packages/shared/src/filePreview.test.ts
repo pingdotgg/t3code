@@ -25,6 +25,16 @@ describe("workspace file previews", () => {
     expect(epubPreviewRequest(viewer)).toBeNull();
   });
 
+  it("does not split an emoji at the EPUB preview name limit", () => {
+    const prefix = "a".repeat(299);
+    const source = "https://code.example/api/assets/book.epub";
+    const split = new URL(epubPreviewUrl(source, `${prefix}📚.epub`)!);
+    const fits = new URL(epubPreviewUrl(source, `${prefix.slice(1)}📚.epub`)!);
+
+    expect(epubPreviewRequest(split)?.name).toBe(prefix);
+    expect(epubPreviewRequest(fits)?.name).toBe(`${prefix.slice(1)}📚`);
+  });
+
   it.each([
     ["zip", "archive", "application/zip"],
     ["sqlite", "sqlite", "application/vnd.sqlite3"],
@@ -269,8 +279,14 @@ describe("attachment preview classification", () => {
     ["Fastfile", "", "text"],
     ["Appfile", "application/octet-stream", "text"],
     ["go.mod", "audio/x-mod", "text"],
+    ["go.mod", "video/mpeg", "text"],
     ["go.sum", "", "text"],
     ["tracker.mod", "audio/x-mod", "audio"],
+    ["radio.pls", "audio/x-scpls", "text"],
+    ["station.PLS", "audio/x-scpls; charset=utf-8", "text"],
+    ["radio.asx", "audio/x-ms-asx", "text"],
+    ["radio.asx", "video/x-ms-asf", "text"],
+    ["download.bin", "audio/x-ms-asx", "text"],
     ["Vagrantfile", "application/octet-stream", "text"],
     ["deploy.rake", "", "text"],
     ["t3code.gemspec", "application/octet-stream", "text"],

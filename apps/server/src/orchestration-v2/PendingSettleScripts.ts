@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -96,6 +96,7 @@ const make = Effect.gen(function* () {
         DELETE FROM pending_settle_scripts
         WHERE thread_id = ${threadId} AND settled_at = ${iso}
       `.pipe(
+        Effect.retry({ times: 2 }),
         // Keep protecting the worktree if the durable dequeue fails.
         Effect.tap(() =>
           Effect.sync(() => {

@@ -1,5 +1,5 @@
 import { MARKER } from "../app/DesktopCliShim.ts";
-import { WSL_RUNTIME_CURRENT_LINK } from "./DesktopWslEnvironment.ts";
+import { EXPAND_T3_HOME_LINE, WSL_RUNTIME_CURRENT_LINK } from "./DesktopWslEnvironment.ts";
 
 export type WslCliCommandAction = "state" | "install" | "uninstall";
 
@@ -22,6 +22,7 @@ const LAUNCHER = [
   `# ${MARKER}`,
   // Lets the CLI name this launcher, not the versioned runtime, in the commands it suggests.
   'export T3CODE_CLI_PATH="$0"',
+  EXPAND_T3_HOME_LINE,
   // Exec the resolved folder: pruning keeps a runtime only while a process names its real path.
   `runtime_dir=$(cd -P "\${T3CODE_HOME:-$HOME/.t3}/wsl-runtime/${WSL_RUNTIME_CURRENT_LINK}" 2>/dev/null && pwd -P)`,
   'runtime="$runtime_dir/t3"',
@@ -85,7 +86,7 @@ export const buildWslCliCommandScript = (action: WslCliCommandAction) =>
     '  first=$(first_t3 "$path")',
     "  printf 'distro:%s\\n' \"${WSL_DISTRO_NAME:-}\"",
     '  [ -z "$installed" ] || printf \'installed:%s\\n\' "$installed"',
-    '  if [ -n "$first" ] && [ "$first" = "$installed" ]; then',
+    '  if [ -n "$first" ] && [ "$first" -ef "$installed" ]; then',
     "    printf 'onPath:1\\n'",
     '  elif [ -n "$first" ] && ! is_ours "$first"; then',
     "    printf 'shadowedBy:%s\\n' \"$first\"",
@@ -101,7 +102,7 @@ export const buildWslCliCommandScript = (action: WslCliCommandAction) =>
           "path=$(login_path)",
           "target=$(installed_at)",
           'first=$(first_t3 "$path")',
-          'if [ -n "$first" ] && [ "$first" != "$target" ] && ! is_ours "$first"; then',
+          'if [ -n "$first" ] && [ ! "$first" -ef "$target" ] && ! is_ours "$first"; then',
           '  fail "Another t3 at $first runs first in a new terminal. Remove it, then install again."',
           "fi",
           // Prefer a folder a new terminal already searches; never replace a t3 the app did not write.
