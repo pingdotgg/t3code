@@ -79,3 +79,34 @@ it("keeps a collapsed parent folder from a later page collapsed after a remount 
   expect(findTreeRow("late/")).not.toBeNull();
   expect(findTreeRow("late/c/")).toBeNull();
 });
+
+it("does not re-expand a collapsed selected folder after a remount", async () => {
+  const selectedTree = () => (
+    <div className="flex h-[400px] w-[300px]">
+      <DiffFileTree
+        ariaLabel="Files"
+        expansionKey="selected-remount"
+        entries={[
+          { path: "src/alpha/one.ts", status: "modified" },
+          { path: "src/beta/two.ts", status: "modified" },
+        ]}
+        selectedPath="src/beta/two.ts"
+        revealRequestId={1}
+        onSelectFile={() => {}}
+      />
+    </div>
+  );
+
+  {
+    const screen = await render(selectedTree());
+    await vi.waitFor(() => expect(findTreeRow("src/beta/two.ts")).not.toBeNull());
+    findTreeRow("src/beta/")!.click();
+    await vi.waitFor(() => expect(findTreeRow("src/beta/two.ts")).toBeNull());
+    screen.unmount();
+  }
+
+  await using _screen = await render(selectedTree());
+  await vi.waitFor(() => expect(findTreeRow("src/alpha/one.ts")).not.toBeNull());
+  expect(findTreeRow("src/beta/")).not.toBeNull();
+  expect(findTreeRow("src/beta/two.ts")).toBeNull();
+});

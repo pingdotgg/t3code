@@ -49,6 +49,7 @@ const DEFAULT_SELECTIONS: Record<DiffPanelDefaultScope, DiffPanelSelection> = {
 interface DiffPanelStoreState {
   byThreadKey: Record<string, DiffPanelSelection>;
   defaultScope: DiffPanelDefaultScope;
+  revealRequestSequence: number;
   branchBaseRefByThreadKey: Record<string, string | null>;
   /** A tracked repository the Git scopes read instead of the thread's folder. */
   gitRepositoryPathByThreadKey: Record<string, string>;
@@ -90,10 +91,8 @@ function withGitRepositoryPath(
   return repositoryPath === null ? rest : { ...rest, [threadKey]: repositoryPath };
 }
 
-let lastRevealRequestId = 0;
-
 function nextRevealRequestId(
-  state: Pick<DiffPanelStoreState, "byThreadKey">,
+  state: Pick<DiffPanelStoreState, "byThreadKey" | "revealRequestSequence">,
   previous: DiffPanelSelection | undefined,
 ): number {
   const storedMaximum = Object.values(state.byThreadKey).reduce(
@@ -102,8 +101,7 @@ function nextRevealRequestId(
     0,
   );
   const previousMaximum = previous?.kind === "turn" ? previous.revealRequestId : 0;
-  lastRevealRequestId = Math.max(lastRevealRequestId + 1, storedMaximum + 1, previousMaximum + 1);
-  return lastRevealRequestId;
+  return Math.max(state.revealRequestSequence, storedMaximum, previousMaximum) + 1;
 }
 
 function withScope(
@@ -144,6 +142,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
     (set, get) => ({
       byThreadKey: {},
       defaultScope: "branch",
+      revealRequestSequence: 0,
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
       selectGitScope: (ref, scope) => setThread(ref, (state) => withScope(state, ref, scope)),
@@ -181,14 +180,16 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
           const previous = state.byThreadKey[threadKey];
           // Git reports paths with their edge whitespace; only a blank one means no file.
           const requestedPath = filePath !== undefined && filePath.trim() !== "" ? filePath : null;
+          const revealRequestId = nextRevealRequestId(state, previous);
           return {
+            revealRequestSequence: revealRequestId,
             byThreadKey: {
               ...state.byThreadKey,
               [threadKey]: {
                 kind: "turn",
                 turnId,
                 filePath: requestedPath,
-                revealRequestId: nextRevealRequestId(state, previous),
+                revealRequestId,
                 // A requested file may sit outside the repository the view was narrowed to.
                 ...(requestedPath === null &&
                 previous?.kind === "turn" &&
@@ -283,6 +284,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
       partialize: (state) => ({
         byThreadKey: state.byThreadKey,
         defaultScope: state.defaultScope,
+        revealRequestSequence: state.revealRequestSequence,
         branchBaseRefByThreadKey: state.branchBaseRefByThreadKey,
         gitRepositoryPathByThreadKey: state.gitRepositoryPathByThreadKey,
       }),

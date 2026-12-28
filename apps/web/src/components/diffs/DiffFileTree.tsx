@@ -33,6 +33,7 @@ export type { DiffFileTreeEntry } from "./diffFileTree.logic";
 // Session-only: a remounted tree with the same expansionKey collapses the folders it left collapsed,
 // including folders from later diff pages once they load again.
 const collapsedDirectoriesByExpansionKey = new Map<string, ReadonlyArray<string>>();
+const handledRevealsByExpansionKey = new Map<string, { path: string; revealRequestId: number }>();
 
 interface DiffFileTreeProps {
   readonly entries: ReadonlyArray<DiffFileTreeEntry>;
@@ -210,11 +211,16 @@ export function DiffFileTree({
       handledRevealRef.current = null;
       return;
     }
-    const handled = handledRevealRef.current;
+    const handled =
+      expansionKey === undefined
+        ? handledRevealRef.current
+        : handledRevealsByExpansionKey.get(expansionKey);
     if (handled?.path === selectedPath && handled.revealRequestId === revealRequestId) {
       return;
     }
-    handledRevealRef.current = { path: selectedPath, revealRequestId };
+    const nextHandled = { path: selectedPath, revealRequestId };
+    if (expansionKey === undefined) handledRevealRef.current = nextHandled;
+    else handledRevealsByExpansionKey.set(expansionKey, nextHandled);
     syncingSelectionRef.current = true;
     for (const path of model.getSelectedPaths()) {
       if (path !== modelPath) model.getItem(path)?.deselect();
@@ -230,7 +236,7 @@ export function DiffFileTree({
     queueMicrotask(() => {
       syncingSelectionRef.current = false;
     });
-  }, [model, presented, revealRequestId, selectedPath]);
+  }, [expansionKey, model, presented, revealRequestId, selectedPath]);
 
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col bg-background", className)}>

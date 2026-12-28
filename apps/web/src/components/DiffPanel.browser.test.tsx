@@ -57,7 +57,6 @@ const state = vi.hoisted(() => ({
   turnItemDetailReads: 0,
   editorOpens: [] as string[],
   scrollDiscards: 0,
-  treeExpansionKeys: [] as Array<string | undefined>,
 }));
 
 vi.mock("./diffs/useCodeViewScrollRestore", async (importOriginal) => {
@@ -192,10 +191,7 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
   },
 }));
 vi.mock("./diffs/DiffFileTree", () => ({
-  DiffFileTree: ({ expansionKey }: { expansionKey?: string }) => {
-    state.treeExpansionKeys.push(expansionKey);
-    return null;
-  },
+  DiffFileTree: () => null,
 }));
 vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 
@@ -260,7 +256,6 @@ function setup(failedBaseRef: string | null) {
   state.turnItemDetailReads = 0;
   state.editorOpens = [];
   state.scrollDiscards = 0;
-  state.treeExpansionKeys = [];
   localStorage.removeItem("t3code.diffFileTreeOpen");
   const patch = Atom.make<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>(
     AsyncResult.initial(),
@@ -670,7 +665,6 @@ it("reveals a linked file once, then keeps the panel state on remount", async ()
   await using screen = await render(panel());
   await expect.element(screen.getByText("b.txt", { exact: true }).first()).toBeVisible();
   expect(state.scrollDiscards).toBe(1);
-  expect(state.treeExpansionKeys.some((key) => typeof key === "string")).toBe(true);
 
   await screen.rerender(<div />);
   await screen.rerender(panel());

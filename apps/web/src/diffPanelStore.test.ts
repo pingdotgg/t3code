@@ -20,6 +20,7 @@ describe("diffPanelStore", () => {
     useDiffPanelStore.setState({
       byThreadKey: {},
       defaultScope: "branch",
+      revealRequestSequence: 0,
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
     });
@@ -76,6 +77,28 @@ describe("diffPanelStore", () => {
       kind: "branch",
       baseRef: "origin/dev",
     });
+  });
+
+  it("keeps reveal request IDs unique across scope switches and reload state", () => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const other = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("other") };
+    const store = useDiffPanelStore.getState();
+
+    store.selectTurn(ref, previousTurnId, "src/app.ts");
+    const first = useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)];
+    if (first?.kind !== "turn") throw new Error("Expected a turn selection");
+
+    store.selectGitScope(ref, "branch");
+    store.selectTurn(ref, latestTurnId, "src/index.ts");
+    const second = useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)];
+    if (second?.kind !== "turn") throw new Error("Expected a turn selection");
+    expect(second.revealRequestId).toBeGreaterThan(first.revealRequestId);
+
+    useDiffPanelStore.setState({ revealRequestSequence: 100 });
+    store.selectTurn(other, latestTurnId, "src/other.ts");
+    const third = useDiffPanelStore.getState().byThreadKey[scopedThreadKey(other)];
+    if (third?.kind !== "turn") throw new Error("Expected a turn selection");
+    expect(third.revealRequestId).toBe(101);
   });
 
   it("refreshes a live tool-call target when its source item completes", () => {
