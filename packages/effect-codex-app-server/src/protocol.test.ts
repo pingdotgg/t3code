@@ -279,11 +279,9 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
         // Split a UTF-8 sequence on both sides of the byte limit.
         const firstSplit = bytes.indexOf(0xc3) + 1;
         yield* Queue.offer(input, bytes.subarray(0, firstSplit));
-        {
-          const lastSplit = bytes.lastIndexOf(0xc3) + 1;
-          yield* Queue.offer(input, bytes.subarray(firstSplit, lastSplit));
-          yield* Queue.offer(input, bytes.subarray(lastSplit));
-        }
+        const lastSplit = bytes.lastIndexOf(0xc3) + 1;
+        yield* Queue.offer(input, bytes.subarray(firstSplit, lastSplit));
+        yield* Queue.offer(input, bytes.subarray(lastSplit));
         yield* Queue.end(input);
 
         const error = yield* Deferred.await(termination);

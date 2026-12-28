@@ -233,10 +233,8 @@ describe("snapshot destination ownership", () => {
     const resolveTarget = async () => current;
     const requested = resolveSnapShotDeliveryTarget(targets, "capture", resolveTarget);
     beginSnapShotAnimation("capture", original);
-    {
-      const unmount = scheduleSnapShotAnimationDestination("capture", () => undefined);
-      unmount();
-    }
+    const unmount = scheduleSnapShotAnimationDestination("capture", () => undefined);
+    unmount();
     current = next;
     await requested;
     expect(getPendingSnapShotAnimations()).toHaveLength(0);

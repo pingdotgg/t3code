@@ -659,7 +659,6 @@ it.effect("orders a backlog by focus, thread kind and a finishing control", () =
     yield* Fiber.join(leading);
     const outputs = yield* Queue.takeN(recorder.output, 3);
     yield* Effect.forEach(consumers, Fiber.interrupt, { discard: true });
-    // Waiting 30 seconds ranks a subagent like a main thread.
     const order = ["focused", "finishing", "main", "subagent"];
     assert.deepEqual(Array.from(outputs), [
       [event(-1)],

@@ -1222,8 +1222,7 @@ it.each([
 
 it("reauthorizes and retries a failed archive attachment", async () => {
   const bad = URL.createObjectURL(new Blob(["invalid"]));
-  let bytes: Uint8Array<ArrayBuffer>;
-  bytes = new Uint8Array(
+  const bytes = new Uint8Array(
     await new JSZip().file("recovered.txt", "ok").generateAsync({ type: "uint8array" }),
   );
   const good = URL.createObjectURL(new Blob([bytes]));
@@ -1231,7 +1230,7 @@ it("reauthorizes and retries a failed archive attachment", async () => {
   try {
     await using screen = await render(
       <AttachmentFilePreview
-        name={"retry.zip"}
+        name="retry.zip"
         mimeType="application/octet-stream"
         sizeBytes={bytes.length}
         asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "retry" }}

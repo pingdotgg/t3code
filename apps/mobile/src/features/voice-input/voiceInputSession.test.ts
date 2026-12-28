@@ -90,20 +90,18 @@ describe("global voice input", () => {
     );
     expect(pause).toHaveBeenCalledOnce();
     expect(isAudioSessionOwner(playback)).toBe(false);
-    {
-      expect(recorder.record).toHaveBeenCalledOnce();
-      expect(session.controller.currentState.phase).toBe("recording");
-      audio.setMode.mockClear();
-      audio.setActive.mockClear();
-      await releaseAudioSession(playback);
-      const blockedPlayback = acquireAudioSession("playback");
-      expect(await activateAudioSession(blockedPlayback)).toBe(false);
-      await releaseAudioSession(blockedPlayback);
-      expect(audio.setMode).not.toHaveBeenCalled();
-      expect(audio.setActive).not.toHaveBeenCalled();
-      expect(isAudioSessionOwner(recording)).toBe(true);
-      await session.controller.stop();
-    }
+    expect(recorder.record).toHaveBeenCalledOnce();
+    expect(session.controller.currentState.phase).toBe("recording");
+    audio.setMode.mockClear();
+    audio.setActive.mockClear();
+    await releaseAudioSession(playback);
+    const blockedPlayback = acquireAudioSession("playback");
+    expect(await activateAudioSession(blockedPlayback)).toBe(false);
+    await releaseAudioSession(blockedPlayback);
+    expect(audio.setMode).not.toHaveBeenCalled();
+    expect(audio.setActive).not.toHaveBeenCalled();
+    expect(isAudioSessionOwner(recording)).toBe(true);
+    await session.controller.stop();
     expect(audio.setActive).toHaveBeenLastCalledWith(false);
     expect(isAudioSessionOwner(recording)).toBe(false);
     const replay = acquireAudioSession("playback");
