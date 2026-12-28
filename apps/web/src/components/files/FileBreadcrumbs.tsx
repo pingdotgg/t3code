@@ -111,6 +111,7 @@ function BreadcrumbMenuContent(props: {
 
   return (
     <MenuPopup
+      key={props.directoryPath}
       align="start"
       side="bottom"
       onKeyDown={(event) => {
@@ -133,7 +134,7 @@ function BreadcrumbMenuContent(props: {
           <MenuSeparator />
         </>
       ) : null}
-      <MenuGroup key={props.directoryPath}>
+      <MenuGroup>
         {entriesQuery.isPending && entriesQuery.data === null ? (
           <MenuItem disabled>
             <Spinner />
