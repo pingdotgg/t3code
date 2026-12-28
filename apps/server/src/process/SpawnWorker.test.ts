@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- fixtures need real temp paths and the live environment.
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -20,6 +20,14 @@ const text = <E>(stream: Stream.Stream<Uint8Array, E>) =>
   stream.pipe(Stream.decodeText(), Stream.mkString);
 const node = (script: string, args: ReadonlyArray<string> = [], options = {}) =>
   ChildProcess.make(process.execPath, ["-e", script, ...args], options);
+const setProcessEnv = (name: string, value: string) => {
+  const previous = process.env[name];
+  process.env[name] = value;
+  return () => {
+    if (previous === undefined) delete process.env[name];
+    else process.env[name] = previous;
+  };
+};
 
 describe("SpawnWorker", () => {
   it.live("preserves stdin, large output, env, cwd, literal args and additional descriptors", () =>
@@ -48,7 +56,7 @@ describe("SpawnWorker", () => {
           { concurrency: "unbounded" },
         );
         expect(stdout).toBe(
-          JSON.stringify(["stdin value", NodePath.resolve(cwd), "inherited value", literal]) +
+          JSON.stringify(["stdin value", NodeFS.realpathSync(cwd), "inherited value", literal]) +
             "\n" +
             "a".repeat(1024 * 1024),
         );
@@ -56,19 +64,13 @@ describe("SpawnWorker", () => {
         expect(code).toBe(0);
       }
       // The launcher threads already exist, so this needs the server's environment at launch time.
-      process.env.SPAWN_WORKER_LATE = "set after start";
+      const restoreLateEnvironment = setProcessEnv("SPAWN_WORKER_LATE", "set after start");
       yield* Effect.gen(function* () {
         const late = yield* spawner.spawn(
           node("process.stdout.write(process.env.SPAWN_WORKER_LATE)"),
         );
         expect(yield* text(late.stdout)).toBe("set after start");
-      }).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            delete process.env.SPAWN_WORKER_LATE;
-          }),
-        ),
-      );
+      }).pipe(Effect.ensuring(Effect.sync(restoreLateEnvironment)));
       const extra = yield* spawner.spawn(
         node("require('node:fs').writeSync(3, 'fd3 value')", [], {
           additionalFds: { fd3: { type: "output" } },
