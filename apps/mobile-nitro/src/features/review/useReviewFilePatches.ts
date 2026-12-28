@@ -1,12 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  createReviewFileRows,
-  requestReviewPatches,
-  shownPatchIndices,
-} from "@t3tools/client-runtime/review-file-rows";
+import { createReviewFileRows, reviewPatchGaps } from "@t3tools/client-runtime/review-file-rows";
 import { reviewFilePatchQueries } from "@t3tools/client-runtime/state/review";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ReviewDiffFileStat } from "@t3tools/contracts/review";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -15,7 +10,6 @@ import { useMemo, useState } from "react";
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { reviewEnvironment } from "../../state/review.ts";
-import { serverEnvironment } from "../../state/server.ts";
 import {
   buildReviewParsedDiff,
   type ReviewParsedDiff,
@@ -23,39 +17,50 @@ import {
   type ReviewSectionItem,
 } from "./reviewModel.ts";
 
-const NO_FILES: ReadonlyArray<ReviewDiffFileStat> = [];
-const NO_INDICES: ReadonlyArray<number> = [];
+const NO_FILES: ReadonlyArray<ReviewRenderableFile> = [];
+const NO_GAPS: ReturnType<typeof reviewPatchGaps<ReviewRenderableFile>> = [];
+const NO_PATHS: ReadonlySet<string> = new Set();
 const reviewFileRow = createReviewFileRows<ReviewRenderableFile>();
 
 /**
- * The complete file list of a git preview whose own patch was cut short, each file with a patch
- * read by itself as the reader reaches it. `parsed` is null for any other section.
+ * Completes a git preview whose own patch leaves files out. What the patch holds shows as it is;
+ * each other file gets a row, and its patch is read once `loadFiles` names it. The one file cut
+ * short keeps its lines and is read in full only when asked, as the rest of it would push away
+ * whatever the reader has on screen below it.
  */
 export function useReviewFilePatches(input: {
   readonly environmentId: EnvironmentId;
   readonly cwd: string | null;
   readonly source: ReviewSectionItem["source"];
+  /** The preview's own patch as parsed, and the same with the preview's counts applied. */
+  readonly ownPatch: ReviewParsedDiff;
+  readonly preview: ReviewParsedDiff;
 }) {
-  const { environmentId, cwd } = input;
+  const { environmentId, cwd, ownPatch, preview } = input;
   const m = useMessages();
   const locale = useLocale();
   const source = input.source?.truncated && input.source.files ? input.source : null;
-  const files = source?.files ?? NO_FILES;
+  const shown = preview.kind === "files" ? preview.files : NO_FILES;
+  const gaps = useMemo(() => {
+    if (!source?.files) return NO_GAPS;
+    const last = ownPatch.kind === "files" ? ownPatch.files.at(-1) : undefined;
+    return reviewPatchGaps({
+      files: source.files,
+      shown,
+      patch: source.diff,
+      lastFileLines: last === undefined ? 0 : last.additions + last.deletions,
+    });
+  }, [source, shown, ownPatch]);
   const scope = JSON.stringify([environmentId, cwd, source?.kind, source?.baseRef]);
-  const readsGroups = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.environment.capabilities.reviewFileGroups === true,
-  );
-  const seeded = useMemo(() => shownPatchIndices(files, false, null), [files]);
-  const [stored, setStored] = useState({ scope, indices: NO_INDICES });
-  const requested = stored.scope === scope ? stored.indices : NO_INDICES;
+  const [stored, setStored] = useState({ scope, paths: NO_PATHS });
+  const requested = stored.scope === scope ? stored.paths : NO_PATHS;
   const queryAt = useMemo(
     () =>
       source === null || cwd === null
         ? null
         : reviewFilePatchQueries(reviewEnvironment.diffFilePatch, {
             environmentId,
-            files,
+            files: gaps.map((gap) => gap.stat),
             sourceKind: source.kind,
             input: {
               cacheKey: scope,
@@ -68,7 +73,7 @@ export function useReviewFilePatches(input: {
               },
             },
           }),
-    [environmentId, cwd, source, files, scope],
+    [environmentId, cwd, source, gaps, scope],
   );
   const parsedQuery = useMemo(
     () =>
@@ -83,21 +88,35 @@ export function useReviewFilePatches(input: {
     [m],
   );
   const patches = useAtomValue(
-    useMemo(() => {
-      const indices = new Set([...seeded, ...requested]);
-      return Atom.make((get) =>
-        files.map((_, index) => {
-          const query = indices.has(index) ? queryAt?.(index) : null;
-          return query ? get(parsedQuery(query)) : null;
-        }),
-      );
-    }, [files, seeded, requested, queryAt, parsedQuery]),
+    useMemo(
+      () =>
+        Atom.make((get) =>
+          gaps.map(({ stat }, index) => {
+            const query = requested.has(stat.path) ? queryAt?.(index) : null;
+            return query ? get(parsedQuery(query)) : null;
+          }),
+        ),
+      [gaps, requested, queryAt, parsedQuery],
+    ),
   );
-  const parsed = useMemo((): ReviewParsedDiff | null => {
-    if (source === null) return null;
-    const rows = files.map((stat, index) =>
+  const cut = gaps.findIndex((gap) => gap.partial !== undefined);
+  const cutFile = gaps[cut]?.partial;
+  const cutRow = useMemo(
+    (): ReviewRenderableFile | undefined =>
+      cutFile && {
+        ...cutFile,
+        notice: m(msg("Diff too large to display. Tap to load it.")),
+        noticeTone: "warning",
+        noticeActionable: true,
+      },
+    [cutFile, m],
+  );
+  const parsed = useMemo((): ReviewParsedDiff => {
+    if (source?.files === undefined || gaps.length === 0) return preview;
+    const rows = gaps.map(({ stat, partial }, index) =>
       reviewFileRow({
         stat,
+        partial,
         diffHash: source.diffHash,
         patch: patches[index],
         locale,
@@ -115,36 +134,44 @@ export function useReviewFilePatches(input: {
         },
       }),
     );
+    const shownCut = patches[cut] ? rows[cut] : cutRow;
     return {
       kind: "files",
-      files: rows,
-      fileCount: rows.length,
-      additions: rows.reduce((total, file) => total + file.additions, 0),
-      deletions: rows.reduce((total, file) => total + file.deletions, 0),
-      notice: null,
+      files: [
+        ...shown.map((file) => (file === cutFile && shownCut ? shownCut : file)),
+        ...rows.filter((_, index) => index !== cut),
+      ],
+      fileCount: source.files.length,
+      additions: source.files.reduce((total, file) => total + file.additions, 0),
+      deletions: source.files.reduce((total, file) => total + file.deletions, 0),
+      notice: preview.kind === "empty" ? null : preview.notice,
     };
-  }, [source, files, patches, m, locale]);
+  }, [source, gaps, shown, preview, patches, cut, cutFile, cutRow, m, locale]);
 
-  /** Loads the file the reader reached and those after it; `retry` reads a failed one again. */
-  const loadFile = (fileId: string | null, retry = false) => {
-    const index =
-      fileId === null ? (seeded[0] ?? -1) : files.findIndex((file) => file.path === fileId);
-    if (index < 0) return;
-    setStored((current) => {
-      const previous = current.scope === scope ? current.indices : NO_INDICES;
-      const indices = requestReviewPatches({
-        files,
-        hideTestFiles: false,
-        seeded,
-        requested: previous,
-        index,
-        readsGroups,
-      });
-      return indices === previous ? current : { scope, indices };
-    });
-    const query = retry && patches[index]?._tag === "Failure" ? queryAt?.(index) : null;
-    if (query) appAtomRegistry.refresh(query);
+  /**
+   * Reads the patches of those files that need one. Selecting a file or tapping its notice also
+   * reads a failed one again, and only a tap reads the file cut short.
+   */
+  const loadFiles = (fileIds: ReadonlyArray<string>, reason: "visible" | "selected" | "notice") => {
+    if (gaps.length === 0) return;
+    const added: string[] = [];
+    for (const fileId of fileIds) {
+      const index = gaps.findIndex(({ stat, partial }) => (partial?.id ?? stat.path) === fileId);
+      const gap = gaps[index];
+      if (gap === undefined) continue;
+      if (!requested.has(gap.stat.path) && (gap.partial === undefined || reason === "notice")) {
+        added.push(gap.stat.path);
+      }
+      const query =
+        reason !== "visible" && patches[index]?._tag === "Failure" ? queryAt?.(index) : null;
+      if (query) appAtomRegistry.refresh(query);
+    }
+    if (added.length === 0) return;
+    setStored((current) => ({
+      scope,
+      paths: new Set([...(current.scope === scope ? current.paths : []), ...added]),
+    }));
   };
 
-  return { parsed, loadFile };
+  return { parsed, loadFiles };
 }

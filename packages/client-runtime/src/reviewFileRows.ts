@@ -1,15 +1,13 @@
-import {
-  REVIEW_FILE_GROUP_LIMIT,
-  type ReviewDiffFileStat,
-  type ReviewDiffPreviewSource,
-} from "@t3tools/contracts/review";
-import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import type { ReviewDiffFileStat, ReviewDiffPreviewSource } from "@t3tools/contracts/review";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
-
-import { reviewFileGroupSize } from "./state/review.ts";
 
 /** Why a listed file shows a notice in place of its lines. */
 export type ReviewFileNotice = "loading" | "failed" | "truncated" | "unavailable";
+
+interface ReviewFile {
+  readonly id: string;
+  readonly path: string;
+}
 
 type FilePatch<File> = AsyncResult.AsyncResult<
   {
@@ -26,14 +24,17 @@ interface ReviewFileRowInput<File> {
   readonly diffHash: string;
   /** Nothing while the file's patch is not requested. */
   readonly patch: FilePatch<File> | null | undefined;
+  /** The file as far as the preview's own patch reaches, shown until its whole patch is read. */
+  readonly partial?: File | undefined;
   readonly locale: string;
   readonly notice: (notice: ReviewFileNotice) => string;
 }
 
-function buildReviewFileRow<File extends { readonly path: string }>({
+function buildReviewFileRow<File extends ReviewFile>({
   stat,
   diffHash,
   patch,
+  partial,
   notice,
 }: ReviewFileRowInput<File>) {
   const value = patch?._tag === "Success" ? patch.value : null;
@@ -54,15 +55,16 @@ function buildReviewFileRow<File extends { readonly path: string }>({
       ? "failed"
       : "loading";
   return {
-    ...(loaded ?? {
-      changeType: stat.changeType ?? ("change" as const),
-      languageHint: null,
-      additionLines: [],
-      deletionLines: [],
-      rows: [],
-      cacheKey: `${diffHash}:${stat.path}`,
-    }),
-    id: stat.path,
+    ...(loaded ??
+      partial ?? {
+        changeType: stat.changeType ?? ("change" as const),
+        languageHint: null,
+        additionLines: [],
+        deletionLines: [],
+        rows: [],
+        cacheKey: `${diffHash}:${stat.path}`,
+      }),
+    id: partial?.id ?? stat.path,
     path: stat.path,
     previousPath: stat.previousPath,
     additions: stat.additions,
@@ -75,7 +77,7 @@ function buildReviewFileRow<File extends { readonly path: string }>({
  * Builds the row of each file a preview lists, with its lines once its own patch is read. An
  * unchanged file keeps its row object, which native diff rows are cached on.
  */
-export function createReviewFileRows<File extends { readonly path: string }>() {
+export function createReviewFileRows<File extends ReviewFile>() {
   interface Entry {
     readonly input: ReviewFileRowInput<File>;
     readonly row: ReturnType<typeof buildReviewFileRow<File>>;
@@ -89,6 +91,7 @@ export function createReviewFileRows<File extends { readonly path: string }>() {
     if (
       cached?.input.stat === stat &&
       cached.input.diffHash === diffHash &&
+      cached.input.partial === input.partial &&
       cached.input.locale === locale
     ) {
       return cached.row;
@@ -100,46 +103,45 @@ export function createReviewFileRows<File extends { readonly path: string }>() {
   };
 }
 
-/** Patches to load around `index` (or from the top): the next files the review will show. */
-export function shownPatchIndices(
-  files: ReadonlyArray<{ readonly path: string }>,
-  hideTestFiles: boolean,
-  index: number | null,
-  count = 3,
-): ReadonlyArray<number> {
-  const isShown = (position: number) => {
-    const file = files[position];
-    return file !== undefined && !(hideTestFiles && isTestChangedFile(file.path));
-  };
-  if (index !== null && !isShown(index)) return [index];
-  const shown: number[] = [];
-  for (let position = index ?? 0; position < files.length && shown.length < count; position += 1) {
-    if (isShown(position)) shown.push(position);
-  }
-  return shown;
+/**
+ * What a preview lists but its own patch does not hold in full: files the patch never reaches,
+ * and the last one it shows when the size limit cut it.
+ */
+export function reviewPatchGaps<File extends ReviewFile>(input: {
+  readonly files: ReadonlyArray<ReviewDiffFileStat>;
+  readonly shown: ReadonlyArray<File>;
+  readonly patch: string;
+  /** The changed lines the patch holds for the last shown file. */
+  readonly lastFileLines: number;
+}): ReadonlyArray<{ readonly stat: ReviewDiffFileStat; readonly partial?: File }> {
+  const blocks = new Map<string, number>();
+  for (const { path } of input.shown) blocks.set(path, (blocks.get(path) ?? 0) + 1);
+  const last = input.shown.at(-1);
+  return input.files.flatMap((stat) => {
+    if (!blocks.has(stat.path)) return [{ stat }];
+    // A type change has two blocks for one path, which one patch read would not tell apart.
+    if (last?.path !== stat.path || blocks.get(stat.path) !== 1) return [];
+    // Git ends a whole patch with a newline.
+    const isCut =
+      !input.patch.endsWith("\n") || input.lastFileLines < stat.additions + stat.deletions;
+    return isCut ? [{ stat, partial: last }] : [];
+  });
 }
 
-/** What `requested` becomes when the reader reaches `index`; the same array when nothing is new. */
-export function requestReviewPatches(input: {
-  readonly files: ReadonlyArray<ReviewDiffFileStat>;
-  readonly hideTestFiles: boolean;
-  /** Files loaded without being asked for. */
-  readonly seeded: ReadonlyArray<number>;
-  readonly requested: ReadonlyArray<number>;
-  readonly index: number;
-  readonly readsGroups: boolean;
-}): ReadonlyArray<number> {
-  const { files, hideTestFiles, seeded, requested } = input;
-  const nearby = shownPatchIndices(files, hideTestFiles, input.index);
-  const missing = nearby.find((next) => !seeded.includes(next) && !requested.includes(next));
-  // One read of many files takes about the time of one, so the reader does not wait at each.
-  const upcoming =
-    input.readsGroups && missing !== undefined
-      ? shownPatchIndices(files, hideTestFiles, missing, REVIEW_FILE_GROUP_LIMIT)
-      : [];
-  const size = reviewFileGroupSize(upcoming.map((next) => files[next]!));
-  const added = [...new Set([...nearby, ...upcoming.slice(0, size)])].filter(
-    (next) => !requested.includes(next),
-  );
-  return added.length === 0 ? requested : [...requested, ...added];
+/** The files whose notice is on screen, collapsed ones left out: the reader reached their end. */
+export function visibleReviewNotices(input: {
+  readonly rows: ReadonlyArray<{ readonly kind: string; readonly fileId?: string }>;
+  readonly firstRowIndex: number;
+  readonly lastRowIndex: number;
+  readonly collapsed: ReadonlySet<string>;
+}): ReadonlyArray<string> {
+  const fileIds: string[] = [];
+  const end = Math.min(input.lastRowIndex, input.rows.length - 1);
+  for (let index = input.firstRowIndex; index <= end; index += 1) {
+    const row = input.rows[index];
+    if (row?.kind === "notice" && row.fileId !== undefined && !input.collapsed.has(row.fileId)) {
+      fileIds.push(row.fileId);
+    }
+  }
+  return fileIds;
 }

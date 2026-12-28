@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { visibleReviewNotices } from "@t3tools/client-runtime/review-file-rows";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
 import { buildCheckpointDiffTargets } from "@t3tools/client-runtime/state/threads";
@@ -212,12 +213,14 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const files = section?.files;
   const truncated = section?.truncated;
   const source = section?.source;
-  const filePatches = useReviewFilePatches({ environmentId, cwd: gitCwd, source });
-  const parsed = useMemo(
+  const ownPatch = useMemo(
+    () => getCachedReviewParsedDiff(diffText, sectionKey, m, locale),
+    [diffText, sectionKey, m, locale],
+  );
+  const preview = useMemo(
     () =>
-      filePatches.parsed ??
       applyReviewDiffMetadata(
-        getCachedReviewParsedDiff(diffText, sectionKey, m, locale),
+        ownPatch,
         {
           ...(files === undefined ? {} : { files }),
           ...(truncated === undefined ? {} : { truncated }),
@@ -225,8 +228,15 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         },
         m,
       ),
-    [filePatches.parsed, diffText, files, truncated, source, sectionKey, m, locale],
+    [ownPatch, files, truncated, source, m],
   );
+  const { parsed, loadFiles } = useReviewFilePatches({
+    environmentId,
+    cwd: gitCwd,
+    source,
+    ownPatch,
+    preview,
+  });
   const pending = useAtomValue(pendingReviewCommentsAtom(threadRef));
   const sectionId = section?.id;
   // Pending comments live in an app atom; a refreshed diff moves the lines they quote.
@@ -256,6 +266,18 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     setWordWrapOverride((current) => update(current ?? defaultWordWrap));
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [collapsedComments, setCollapsedComments] = useState<ReadonlySet<string>>(new Set());
+  const visibleRows = useRef<{
+    readonly sectionKey: string;
+    readonly firstRowIndex: number;
+    readonly lastRowIndex: number;
+  } | null>(null);
+  const loadVisibleFiles = () => {
+    const range = visibleRows.current;
+    if (parsed === preview || range?.sectionKey !== sectionKey) return;
+    loadFiles(visibleReviewNotices({ ...range, rows: data.rows, collapsed }), "visible");
+  };
+  // The native view does not repeat an unchanged row range when the rows under it are replaced.
+  useEffect(loadVisibleFiles, [data, collapsed]);
   // Like apps/mobile's review sheet, viewed marks are the reader's own and last for the screen.
   const [viewed, setViewed] = useState<ReadonlySet<string>>(new Set());
   const handle = useRef<ReviewDiffHandle | null>(null);
@@ -384,7 +406,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
 
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
   const scrollToChangedFile = (fileId: string) => {
-    filePatches.loadFile(fileId, true);
+    loadFiles([fileId], "selected");
     setSelectedFileId(fileId);
     setCollapsed((current) => {
       const next = new Set(current);
@@ -549,9 +571,13 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           onToggleComment={(commentId) =>
             setCollapsedComments((current) => toggled(current, commentId))
           }
-          onVisibleFileChange={(fileId) => filePatches.loadFile(fileId)}
+          onVisibleRowRange={(firstRowIndex, lastRowIndex) => {
+            visibleRows.current = { sectionKey, firstRowIndex, lastRowIndex };
+            loadVisibleFiles();
+          }}
+          onPressNotice={(fileId) => loadFiles([fileId], "notice")}
           onToggleFile={(fileId) => {
-            filePatches.loadFile(fileId, true);
+            loadFiles([fileId], "selected");
             setCollapsed((current) => toggled(current, fileId));
           }}
           onToggleViewedFile={(fileId) => {
