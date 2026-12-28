@@ -1,4 +1,5 @@
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
+import { useRef } from "react";
 
 import { cn } from "~/lib/utils";
 
@@ -52,6 +53,7 @@ function PopoverPopup({
   tooltipStyle = false,
   keepMounted = false,
   anchor,
+  scrollAnchor,
   touchBackdrop = false,
   ...props
 }: PopoverPrimitive.Popup.Props & {
@@ -65,12 +67,23 @@ function PopoverPopup({
   tooltipStyle?: boolean;
   keepMounted?: PopoverPrimitive.Portal.Props["keepMounted"];
   anchor?: PopoverPrimitive.Positioner.Props["anchor"];
+  scrollAnchor?: { element: HTMLElement; name: string } | undefined;
   width?: keyof typeof popoverPopupWidthClassName;
   touchBackdrop?: boolean;
 }) {
   // Viewport rekeys on close; persistent single-trigger forms need stable containers for drafts and submit
   // guards.
   const Viewport = keepMounted ? "div" : PopoverPrimitive.Viewport;
+  const positionerRef = useRef<HTMLDivElement>(null);
+  const trackedSideOffset: typeof sideOffset = scrollAnchor
+    ? (data) => {
+        positionerRef.current?.style.setProperty(
+          "--scroll-anchor-top",
+          `${scrollAnchor.element.getBoundingClientRect().top}px`,
+        );
+        return typeof sideOffset === "function" ? sideOffset(data) : sideOffset;
+      }
+    : sideOffset;
   return (
     <PopoverPrimitive.Portal container={usePortalContainer()} keepMounted={keepMounted}>
       {/* A kept-mounted portal stays mounted while closed, so it cannot tell when it is open. */}
@@ -83,6 +96,7 @@ function PopoverPopup({
         />
       ) : null}
       <PopoverPrimitive.Positioner
+        ref={positionerRef}
         align={align}
         alignOffset={alignOffset}
         anchor={anchor}
@@ -97,11 +111,14 @@ function PopoverPopup({
           variant === "panel"
             ? "z-50 w-[min(calc(var(--thread-details-panel-width)+--spacing(4)),calc(var(--anchor-width)---spacing(2)))] transition-[top] duration-150 ease-out data-instant:transition-[top] motion-reduce:transition-none motion-reduce:data-instant:transition-none"
             : "z-[130]",
+          scrollAnchor &&
+            "supports-[top:anchor(top)]:top-[calc(anchor(top,var(--scroll-anchor-top,0px))-var(--scroll-anchor-top,0px))]!",
         )}
         data-slot="popover-positioner"
+        style={scrollAnchor && { positionAnchor: scrollAnchor.name }}
         render={renderClosingPositioner}
         side={side}
-        sideOffset={sideOffset}
+        sideOffset={trackedSideOffset}
       >
         <PopoverPrimitive.Popup
           className={cn(
