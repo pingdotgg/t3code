@@ -5,6 +5,7 @@ import { T, useGT } from "gt-react";
 import { CheckIcon } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
+  BUNDLED_FONT_LABEL,
   displayFontFamily,
   isMonospaceFamily,
   queryInstalledFontFamilies,
@@ -120,7 +121,11 @@ export function FontFamilyPicker({
   const scrollRef = useLegendListRef(listRef, handleMetricsChange);
   const enumeration = useFontEnumeration();
 
-  const families = enumeration.status === "granted" ? enumeration.families : [];
+  const installed = enumeration.status === "granted" ? enumeration.families : [];
+  const families =
+    defaultFamily === BUNDLED_FONT_LABEL || installed.includes(BUNDLED_FONT_LABEL)
+      ? installed
+      : [BUNDLED_FONT_LABEL, ...installed];
 
   const defaultLabel = gt({ context: "marks the default font" })`default`;
   const items = (() => {

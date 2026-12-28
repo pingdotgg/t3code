@@ -10,12 +10,12 @@ import {
   MIN_PROMPT_FONT_SIZE,
 } from "@t3tools/contracts/settings";
 
-/** Bundled with the app, so every machine shows the same default font. */
+/** Bundled with the app, so every machine can show it: the default for code, a choice elsewhere. */
 export const BUNDLED_FONT_FAMILY = "Geist Mono Variable";
-const BUNDLED_FONT_LABEL = "Geist Mono";
+export const BUNDLED_FONT_LABEL = "Geist Mono";
 
 export const DEFAULT_SANS_FONT_STACK =
-  '"Geist Mono Variable", "Geist Mono", -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif';
+  '-apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif';
 
 // Some engines map `ui-monospace` to a proportional font, so prefer concrete names.
 export const DEFAULT_CODE_FONT_STACK =
@@ -44,6 +44,10 @@ export function resolveTerminalFontSizePreference(input: {
 function quoteFontFamilyName(name: string): string {
   const bare = name.trim();
   if (bare.length === 0) return "";
+  // The bundled face is registered under its variable name, not the name people pick.
+  if (bare.replace(/^(['"])(.*)\1$/, "$2").toLowerCase() === BUNDLED_FONT_LABEL.toLowerCase()) {
+    return `"${BUNDLED_FONT_FAMILY}", "${BUNDLED_FONT_LABEL}"`;
+  }
   if (/^(['"]).*\1$/.test(bare)) return bare;
   if (/^[a-zA-Z][a-zA-Z0-9-]*$/.test(bare)) return bare;
   return `"${bare.replaceAll('"', "")}"`;
