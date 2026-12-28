@@ -334,6 +334,48 @@ it.each(["openrouter kimi", "moonshotai kimi", "kimi openrouter"])(
   },
 );
 
+it("offers a model named by @Astra before a thread that only matches as a typo", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  type MenuInput = Parameters<typeof useComposerCommandMenu>[0];
+  const modelProviders = [
+    { instanceId: "codex", installed: true, status: "ready", auth: { status: "authenticated" } },
+  ] as unknown as NonNullable<MenuInput["modelProviders"]>;
+  const modelOptions = [
+    {
+      key: "codex:gpt-6.3-astra",
+      slug: "gpt-6.3-astra",
+      label: "GPT 6.3 Astra",
+      providerLabel: "Codex",
+      providerDriver: "codex",
+      selection: { instanceId: "codex", model: "gpt-6.3-astra" },
+    },
+  ] as unknown as NonNullable<MenuInput["modelOptions"]>;
+  const threadShells = [threadShell("sonic", "trial Sonic 2 and KiS2 attract demos", 1, 0)];
+  let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
+  function Probe() {
+    menu = useComposerCommandMenu({
+      draftMessage: "@Astra",
+      ownerKey: "draft",
+      environmentId: EnvironmentId.make("env-1"),
+      threadShells,
+      projectCwd: null,
+      selectedProviderStatus: null,
+      modelOptions,
+      modelProviders,
+      hasThread: true,
+      hasCompactableConversation: false,
+      onChangeDraftMessage: vi.fn(),
+      onOpenModelPicker: vi.fn(),
+    });
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Probe />));
+  expect(menu?.items[0]?.label).toBe("GPT 6.3 Astra");
+  act(() => root.unmount());
+});
+
 it("gates visible thread shell subscriptions until @ is typed and reflects live opens.score ranking", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const environmentId = EnvironmentId.make("env-1");
