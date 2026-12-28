@@ -30,10 +30,11 @@
       // electron-builder loads the macOS signer and the macOS and Linux afterPack hooks by path, and mobile-e2e.ts runs
       // agent-device's CLI by path, and mobile-behavior.ts spawns its runner by path.
       // release-desktop.yml runs the desktop launch check through xvfb-run, which knip
-      // does not trace.
+      // does not trace. build-mac-release.ts is run by hand on a Mac (03_release.md).
       "entry": [
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
+        "build-mac-release.ts",
         "knip-schemas.ts",
         "linux-after-pack.ts",
         "macos-after-pack.ts",

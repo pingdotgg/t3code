@@ -54,9 +54,64 @@ Set secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_
 
 Set `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` for `finalize` to commit version bumps back to `main`. When absent, `finalize` skips cleanly and release package manifests should be aligned to `X.Y.Z` before tagging `vX.Y.Z`.
 
+## macOS build without a GitHub runner
+
+`desktop_mac_arm64` can fail with `The job was not acquired by Runner of type hosted` when GitHub has no free `macos-26` runner, which leaves `release` skipped. Build the two macOS assets on an Apple Silicon Mac, then publish from your own machine. Use this only for a run whose other jobs passed.
+
+The Mac needs `node` at `engines.node`, `vp`, Rust from rustup, and a macOS 26 or newer SDK. Command Line Tools are enough. [`scripts/build-mac-release.ts`](../../scripts/build-mac-release.ts) produces an unsigned DMG and an ad hoc signed CLI archive, so do not use it for a release that must be signed. It works from tags that contain the script, which means releases after `v0.1.39`.
+
+Set `RELEASE_MAC_HOST` (`user@host`) in the root `.env`. Run the local commands below in one shell.
+
+1. Wait for the Linux, Windows, and Android jobs to finish before cancelling a queued macOS job, because cancelling a run stops all of them. If Android was already cancelled, rerun it alone with `gh run rerun --job <job-id>`.
+
+2. Copy the run's `js-bundle` to the Mac. GitHub keeps this artifact for one day.
+
+   ```sh
+   export GH_REPO=redwolf2019/AgentVela
+   version=X.Y.Z run=<release-run-id>
+   set -a && . ./.env && set +a
+   bundle=$(mktemp -d)
+   gh run download "$run" -n js-bundle -D "$bundle"
+   rsync -a "$bundle/" "$RELEASE_MAC_HOST:release-js-bundle-$version/"
+   ```
+
+3. On the Mac, build from a new checkout of the tag. The script rewrites package versions and replaces `release/` and `release-cli/`.
+
+   ```sh
+   version=X.Y.Z
+   git clone --depth=1 --branch "v$version" --filter=blob:none --no-checkout \
+     https://github.com/redwolf2019/AgentVela.git "$HOME/agentvela-release-$version"
+   cd "$HOME/agentvela-release-$version"
+   git sparse-checkout set --no-cone '/*' '!/.repos/'
+   git checkout "v$version"
+   . "$HOME/.cargo/env"
+   CI=1 vp install --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
+   node scripts/build-mac-release.ts --version "$version" \
+     --js-bundle "$HOME/release-js-bundle-$version"
+   ```
+
+4. Collect all eight assets, generate the manifest, and publish. `previous` is the tag of the last published release. `finalize` does not run on this path.
+
+   ```sh
+   previous=vA.B.C
+   assets=$(mktemp -d) notes=$(mktemp)
+   for name in desktop-linux-x64 desktop-win-x64 cli-linux-x64 cli-win-x64 android-arm64-v8a; do
+     gh run download "$run" -n "$name" -D "$assets"
+   done
+   mac="$RELEASE_MAC_HOST:agentvela-release-$version"
+   rsync -a "$mac/release/AgentVela-$version-arm64.dmg" \
+     "$mac/release-cli/AgentVela-$version-darwin-arm64.tar.gz" "$assets/"
+   echo "**Full Changelog**: https://github.com/$GH_REPO/compare/$previous...v$version" >"$notes"
+   node scripts/generate-release-manifest.ts --dir "$assets" --version "$version" \
+     --tag "v$version" --notes-file "$notes" --output "$assets/release-manifest.json" \
+     --checksums-output "$assets/SHA256SUMS" --require-all
+   gh release create "v$version" --verify-tag --latest --title "AgentVela v$version" \
+     --notes-file "$notes" "$assets"/*
+   ```
+
 ## Release checklist
 
 1. Ensure `main` passes CI (`vp check`, `vp run typecheck`, tests).
 2. Push tag `vX.Y.Z` (or dispatch **Release** with canonical semver `X.Y.Z`).
-3. Confirm `preflight`, `quality`, `build_bundle`, all 3 desktop+CLI jobs (`desktop_mac_arm64`, `desktop_linux_x64`, `desktop_win_x64`), `build_android_arm64`, `release`, and `finalize` succeed.
+3. Confirm `preflight`, `quality`, `build_bundle`, all 3 desktop+CLI jobs (`desktop_mac_arm64`, `desktop_linux_x64`, `desktop_win_x64`), `build_android_arm64`, `release`, and `finalize` succeed. If only the macOS job cannot get a runner, follow [macOS build without a GitHub runner](#macos-build-without-a-github-runner).
 4. Spot-check `release-manifest.json` and `SHA256SUMS` on the published GitHub Release.
