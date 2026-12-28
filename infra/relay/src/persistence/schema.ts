@@ -165,6 +165,7 @@ export const relayActivityAccounts = pgTable(
     // The last generation that took a permission away; the feed sends those accounts first.
     revokedGeneration: integer("revoked_generation").notNull().default(0),
     changedAt: varchar("changed_at", { length: 64 }).notNull(),
+    rolloutPlace: integer("rollout_place").notNull(),
   },
   (table) => [
     index("idx_relay_activity_accounts_pending")

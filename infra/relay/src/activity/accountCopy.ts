@@ -46,11 +46,14 @@ export interface Watermark {
   readonly waiting: ReadonlyArray<string>;
 }
 
-/** Whether an account is in the first `percent` of all accounts. Raising it only adds accounts. */
-export function isInShadow(userId: string, percent: number): boolean {
+/**
+ * An account's fixed place in rollouts, 0 to 99. A setting of N percent covers the places below N,
+ * so raising it only adds accounts. Also stored in Postgres, so the function must not change.
+ */
+export function rolloutPlace(userId: string): number {
   let hash = 0x811c9dc5;
   for (let index = 0; index < userId.length; index += 1) {
     hash = Math.imul(hash ^ userId.charCodeAt(index), 0x01000193);
   }
-  return (hash >>> 0) % 100 < percent;
+  return (hash >>> 0) % 100;
 }

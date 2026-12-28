@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "9",
   "dialect": "postgres",
-  "id": "0e57ca43-4af8-4db2-836c-3847d013d746",
+  "id": "fb600b85-13df-4357-86d1-3e9743e76d4b",
   "prevIds": ["b0fb4bb2-b8ac-4fb8-b8fb-3b7b79e90217"],
   "footprints": [
     {
@@ -136,6 +136,22 @@
         "table": "relay_activity_accounts",
         "name": "changed_at",
         "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_activity_accounts",
+        "name": "rollout_place",
+        "type": "integer",
         "typeSchema": null,
         "notNull": true,
         "dimensions": 0,

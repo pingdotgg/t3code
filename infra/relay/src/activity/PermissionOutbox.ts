@@ -16,7 +16,7 @@ import {
   relayLiveActivities,
   relayMobileDevices,
 } from "../persistence/schema.ts";
-import type { AccountCopy } from "./accountCopy.ts";
+import { type AccountCopy, rolloutPlace } from "./accountCopy.ts";
 
 export class PermissionOutboxPersistenceError extends Schema.TaggedError<PermissionOutboxPersistenceError>()(
   "PermissionOutboxPersistenceError",
@@ -174,6 +174,7 @@ const make = Effect.gen(function* () {
             generation: 1,
             revokedGeneration: revoked ? 1 : 0,
             changedAt,
+            rolloutPlace: rolloutPlace(userId),
           })),
         )
         .onConflictDoUpdate({
@@ -207,7 +208,13 @@ const make = Effect.gen(function* () {
       // A change under way holds this row's lock, so the first copy includes it or follows it.
       yield* db
         .insert(relayActivityAccounts)
-        .values({ userId, mode: "shadow", generation: 1, changedAt })
+        .values({
+          userId,
+          mode: "shadow",
+          generation: 1,
+          changedAt,
+          rolloutPlace: rolloutPlace(userId),
+        })
         .onConflictDoUpdate({
           target: relayActivityAccounts.userId,
           set: {

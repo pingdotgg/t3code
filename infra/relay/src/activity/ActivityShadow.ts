@@ -8,7 +8,7 @@ import * as Layer from "effect/Layer";
 
 import type { DeliveryTargetsForUser } from "../agentActivity/LiveActivities.ts";
 import * as RelayConfiguration from "../Config.ts";
-import { isInShadow } from "./accountCopy.ts";
+import { rolloutPlace } from "./accountCopy.ts";
 import * as ActivityObjects from "./ActivityObjects.ts";
 import * as PermissionOutbox from "./PermissionOutbox.ts";
 import { describeDecision } from "./shadowPublish.ts";
@@ -51,7 +51,7 @@ const make = Effect.gen(function* () {
   const objects = yield* ActivityObjects.ActivityObjects;
   const outbox = yield* PermissionOutbox.PermissionOutbox;
   const background = yield* ActivityBackground;
-  const covers = (userId: string) => isInShadow(userId, activityShadowPercent);
+  const covers = (userId: string) => rolloutPlace(userId) < activityShadowPercent;
 
   const observeForUser = Effect.fn("relay.activity_shadow.observe_publish")(function* (
     { users: _users, ...publish }: HandledPublish,
