@@ -1600,7 +1600,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
-  it.effect("carries unstaged edits to a force-added ignored file", () =>
+  it.effect("moves force-added files but leaves newly untracked ignored files behind", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -1608,7 +1608,12 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         const handoff = yield* HandoffGit.HandoffGit;
         const { laptop, box, outDir, root } = yield* repos;
         yield* sh(laptop, ["checkout", "--quiet", "-b", "fix/force-added"]);
-        yield* fileSystem.writeFileString(path.join(laptop, ".gitignore"), "fixture.txt\n");
+        yield* fileSystem.writeFileString(path.join(laptop, "script.sh"), "#!/bin/sh\n");
+        yield* sh(laptop, ["add", "--chmod=+x", "script.sh"]);
+        yield* sh(laptop, ["commit", "--quiet", "-m", "add script"]);
+        yield* fileSystem.writeFileString(path.join(laptop, ".gitignore"), "fixture.txt\nold.ts\n");
+        yield* sh(laptop, ["rm", "--cached", "old.ts", "script.sh"]);
+        yield* fileSystem.writeFileString(path.join(laptop, "old.ts"), "local build output\n");
         yield* fileSystem.writeFileString(path.join(laptop, "fixture.txt"), "staged content\n");
         yield* sh(laptop, ["add", "-f", "fixture.txt"]);
         yield* fileSystem.writeFileString(path.join(laptop, "fixture.txt"), "unstaged content\n");
@@ -1625,6 +1630,11 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           snapshot: packed.snapshot,
         });
 
+        assert.isFalse(yield* fileSystem.exists(path.join(worktree, "old.ts")));
+        assert.include(yield* status(worktree), "D  old.ts");
+        // The tests run with core.filemode=false, where only HEAD's entry knows the bit.
+        assert.include(yield* status(worktree), "D  script.sh");
+        assert.match(yield* sh(worktree, ["ls-tree", packed.snapshot, "script.sh"]), /^100755 /);
         assert.equal(yield* sh(worktree, ["show", ":fixture.txt"]), "staged content");
         assert.equal(
           yield* fileSystem.readFileString(path.join(worktree, "fixture.txt")),
@@ -2250,5 +2260,90 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         assert.isFalse(yield* fileSystem.exists(path.join(worktree, "only.ts")));
       }),
     ),
+  );
+
+  it.effect(
+    "gives each submodule its own checkout time instead of one budget the earlier ones use up",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const handoff = yield* HandoffGit.HandoffGit;
+          const { root, laptop, box, outDir } = yield* repos;
+          // Dumb-HTTP git server whose responses for each submodule can be held back once gated.
+          let gated = false;
+          const requested = { a: yield* Deferred.make<void>(), b: yield* Deferred.make<void>() };
+          const released = { a: yield* Deferred.make<void>(), b: yield* Deferred.make<void>() };
+          yield* Effect.addFinalizer(() =>
+            Effect.all([
+              Deferred.succeed(released.a, undefined),
+              Deferred.succeed(released.b, undefined),
+            ]),
+          );
+          const server = yield* HttpServer.serve(
+            Effect.gen(function* () {
+              const request = yield* HttpServerRequest.HttpServerRequest;
+              const rel = decodeURIComponent(request.url.split("?")[0] ?? "/").replace(/^\/+/, "");
+              const which = rel.startsWith("sub-a.git/")
+                ? "a"
+                : rel.startsWith("sub-b.git/")
+                  ? "b"
+                  : null;
+              if (gated && which !== null) {
+                yield* Deferred.succeed(requested[which], undefined);
+                yield* Deferred.await(released[which]);
+              }
+              const bytes = yield* fileSystem.readFile(path.join(root, rel)).pipe(Effect.option);
+              return bytes._tag === "None"
+                ? HttpServerResponse.empty({ status: 404 })
+                : HttpServerResponse.uint8Array(bytes.value, { status: 200 });
+            }),
+          ).pipe(Layer.provideMerge(NodeHttpServer.layerTest), Layer.fresh, Layer.build);
+          const address = Context.get(server, HttpServer.HttpServer).address;
+          if (address._tag === "UnixPathAddress")
+            return yield* Effect.die("expected a TCP address");
+          const baseUrl = `http://127.0.0.1:${address.port}`;
+          const subA = yield* makeHttpSubmodule(root, baseUrl, "sub-a", { "a.ts": "export {};\n" });
+          const subB = yield* makeHttpSubmodule(root, baseUrl, "sub-b", { "b.ts": "export {};\n" });
+          yield* sh(laptop, ["checkout", "--quiet", "-b", "two-subs"]);
+          yield* sh(laptop, ["submodule", "add", "--quiet", subA.url, "a"]);
+          yield* sh(laptop, ["submodule", "add", "--quiet", subB.url, "b"]);
+          yield* sh(laptop, ["commit", "--quiet", "-m", "Add two submodules"]);
+          const packed = yield* handoff.pack({ cwd: laptop, handoffId: "two-subs", outDir });
+
+          gated = true;
+          const worktree = path.join(root, "wt-two-subs");
+          const applying = yield* Effect.forkScoped(
+            handoff
+              .apply({
+                repoRoot: box,
+                worktreePath: worktree,
+                handoffId: "two-subs",
+                bundlePath: packed.bundlePath,
+                branch: packed.branch,
+                tip: packed.tip,
+                snapshot: packed.snapshot,
+              })
+              .pipe(Effect.result),
+          );
+          // A large first submodule takes 100 s, a small second one 30 s: each fits in two
+          // minutes on its own, so neither should be reported as having taken too long.
+          yield* Deferred.await(requested.a);
+          yield* TestClock.adjust("100 seconds");
+          yield* Deferred.succeed(released.a, undefined);
+          yield* Deferred.await(requested.b);
+          yield* TestClock.adjust("30 seconds");
+          yield* Deferred.succeed(released.b, undefined);
+          const moved = yield* Fiber.join(applying);
+          assert.equal(
+            moved._tag,
+            "Success",
+            moved._tag === "Failure" ? moved.failure.message : "",
+          );
+          assert.isTrue(yield* fileSystem.exists(path.join(worktree, "a", "a.ts")));
+          assert.isTrue(yield* fileSystem.exists(path.join(worktree, "b", "b.ts")));
+        }),
+      ),
   );
 });
