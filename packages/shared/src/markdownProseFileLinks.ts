@@ -9,6 +9,8 @@ import { isWindowsDrivePath } from "./path.ts";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
 
+const EMPHASIS_MARKS = /[*~]+|(?<![\p{L}\p{N}_])_+|(?<!_)_+(?![\p{L}\p{N}_])/gu;
+
 const escaped = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
 
 /**
@@ -18,10 +20,11 @@ const escaped = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
  */
 export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?: boolean): string {
   // Emphasis marks around a path (`**/tmp/a.md**`) are not path boundaries in the source; the
-  // text nodes below no longer hold them.
+  // text nodes below no longer hold them. A `_` inside a name is no mark.
   if (
     absoluteFilePathMatches(markdown, windowsDrivePaths, true).length === 0 &&
-    absoluteFilePathMatches(markdown.replace(/[*_~]+/g, " "), windowsDrivePaths, true).length === 0
+    absoluteFilePathMatches(markdown.replace(EMPHASIS_MARKS, " * "), windowsDrivePaths, true)
+      .length === 0
   )
     return markdown;
   // remark-parse leaves one leading BOM out of its offsets.

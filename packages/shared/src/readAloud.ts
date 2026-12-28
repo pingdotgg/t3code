@@ -552,6 +552,7 @@ function speechOf(
   };
   // A bare absolute path in prose shows as a file's chip, so it is said as one. `text` is a text
   // node's own text, which is where the reply's renderers look for paths.
+  const authored = { text: markdown, from: 0 };
   const sayProse = (text: Run): Run => {
     const parts: Run[] = [];
     let from = 0;
@@ -563,7 +564,7 @@ function speechOf(
       text.text,
       words.windowsDrivePaths,
       false,
-      markdown,
+      authored,
     )) {
       const file = spokenFile(path);
       if (!file) continue;

@@ -322,7 +322,7 @@ function remarkKeepAutolinkSuffixes(): Transformer<Root> {
 }
 function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
   return (tree, file) => {
-    const source = String(file);
+    const authored = { text: String(file), from: 0 };
     // Raw `<a>` tags are sibling html nodes, so text inside one is not under a link node.
     const { insideAnchor } = scanRawHtmlAnchors("html")(tree);
     const visit = (node: Root | RootContent) => {
@@ -338,7 +338,7 @@ function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
           child.value,
           undefined,
           false,
-          source,
+          authored,
         )) {
           if (index > offset) parts.push({ type: "text", value: child.value.slice(offset, index) });
           parts.push({

@@ -23,7 +23,11 @@ import {
 } from "@t3tools/shared/markdownGithubAlerts";
 import { parseUrl } from "@t3tools/shared/url";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
-import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import {
+  absoluteFilePathMatches,
+  type AuthoredText,
+  literalFileLinkLabel,
+} from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -750,6 +754,7 @@ interface Walk {
   /** Reference definitions for re-rendering `markdown`; its own come first, as the first one wins. */
   readonly definitions: (markdown: string) => string;
   readonly source: string;
+  readonly authored: AuthoredText;
   readonly options: WordsHastOptions;
   readonly renderOptions: RenderOptions;
   readonly mathEnabled: boolean;
@@ -910,7 +915,12 @@ function recoverIndentedCode(
   if (first?.type !== "text" || !first.value.startsWith(INLINE_PREFIX)) return false;
   first.value = first.value.slice(INLINE_PREFIX.length);
   if (first.value === "") block.children.shift();
-  const recoveredWalk: Walk = { ...walk, source, mathEntries: [] };
+  const recoveredWalk: Walk = {
+    ...walk,
+    source,
+    authored: { text: source, from: 0 },
+    mathEntries: [],
+  };
   transform(recovered, recoveredWalk, inLink, inCode);
   if (recoveredWalk.mathEntries.length > 0) {
     populateMathSearchText(recoveredWalk);
@@ -989,7 +999,7 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
   const paths =
     walk.options.localFileLinks === false
       ? []
-      : absoluteFilePathMatches(value, undefined, false, walk.source);
+      : absoluteFilePathMatches(value, undefined, false, walk.authored);
   for (const { index, path, href, isDrivePath } of paths) {
     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
     // A drive path links as a Markdown link to it does; ChatMarkdown keeps it text on a host
@@ -2020,6 +2030,7 @@ function walks(
         leadingWhitespace: leadingWhitespace === true && { indent },
       }),
     source,
+    authored: { text: source, from: 0 },
     options,
     renderOptions,
     mathEnabled: renderOptions.math === true,

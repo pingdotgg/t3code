@@ -1490,6 +1490,12 @@ const QUOTE_ENDS: ReadonlyArray<readonly [openers: string, end: RegExp]> = [
   ["‘’‚‛‹›", /[‘’‚‛‹›\r\n]/g],
 ];
 const LINE_END = /[\r\n]|$/g;
+// Where a text node may end in Markdown source. A `[` may open a link or be part of a name.
+const SOURCE_TEXT_ENDS = [
+  /[\r\n*`|<[]|~~|_(?=\s|$)|https?:\/\/|\b[A-Za-z]:[\\/]|$/g,
+  /[\r\n*`|<]|~~|_(?=\s|$)|https?:\/\/|\b[A-Za-z]:[\\/]|$/g,
+];
+const SOURCE_TEXT_START = /^$|[\r\n*_~`>)\]|#+-]$|\d\.$/;
 
 function searchFrom(text: string, pattern: RegExp, from: number): number {
   pattern.lastIndex = from;
@@ -1498,36 +1504,69 @@ function searchFrom(text: string, pattern: RegExp, from: number): number {
 
 /**
  * The drive path at `start` when quotes or its own line show where it ends, so it may hold spaces
- * or name a folder. Without quotes, `C:\repo is broken` stays prose: a last segment with a space
- * needs an extension.
+ * or name a folder. `bare` is the file found without them. `inSource` also takes Markdown markers
+ * as the ends of a line.
  */
-function delimitedDrivePath(text: string, start: number, candidate: string): string | null {
+function delimitedDrivePath(
+  text: string,
+  start: number,
+  candidate: string,
+  bare: string | null,
+  inSource: boolean,
+): string | null {
   const quoteEnd = QUOTE_ENDS.find(([openers]) => openers.includes(text[start - 1] ?? "\n"))?.[1];
   if (quoteEnd) {
     const end = searchFrom(text, quoteEnd, start);
     // An apostrophe inside a name (`'C:\Bob's Files'`) does not close the quote.
     if (end === -1 || /[\r\n]/.test(text[end]!) || /[\p{L}\p{N}]/u.test(text[end + 1] ?? ""))
-      return null;
+      return bare;
     const path = bareFilePath(text.slice(start, end).trimEnd(), true);
-    if (!path || !/\s/.test(path) || isSpacedAbsoluteFilePath(path)) return path;
-    return bareFilePathBeforeDash(candidate) ?? path;
-  }
-  let lineStart = start;
-  // Markdown source keeps blockquote markers at the start of a continued line.
-  while (lineStart > 0 && " \t>".includes(text[lineStart - 1]!)) lineStart -= 1;
-  if (lineStart > 0 && !/[\r\n]/.test(text[lineStart - 1]!)) return null;
-  const line = text.slice(start, searchFrom(text, LINE_END, start)).trimEnd();
-  if (line === candidate) {
-    const path = bareFilePath(line, true);
-    return path && !SCRIPT_PUNCTUATION.test(path) ? path : null;
+    return path && /\s/.test(path) && isSpacedAbsoluteFilePath(path) ? path : (bare ?? path);
   }
   // A file followed by more words is a sentence about that file.
-  if (bareFilePathBeforeDash(candidate)) return null;
+  if (bare) return bare;
+  let before = start;
+  // Markdown source keeps blockquote markers at the start of a continued line.
+  while (before > 0 && " \t>".includes(text[before - 1]!)) before -= 1;
+  if (!inSource) {
+    if (before > 0 && !/[\r\n]/.test(text[before - 1]!)) return null;
+    return linePath(text.slice(start, searchFrom(text, LINE_END, start)), candidate);
+  }
+  if (!SOURCE_TEXT_START.test(text.slice(Math.max(0, before - 2), before))) return null;
+  for (const pattern of SOURCE_TEXT_ENDS) {
+    const line = text.slice(start, searchFrom(text, pattern, start + 3));
+    const path = linePath(line, candidate.slice(0, line.length));
+    if (path) return path;
+  }
+  return null;
+}
+
+// `C:\repo is broken` stays prose: without quotes, a last segment with a space needs an extension.
+function linePath(source: string, candidate: string): string | null {
+  const line = source.trimEnd();
   const path = bareFilePath(line, true);
+  if (!path) return null;
+  const name = path.slice(nameStart(path, true));
+  if (line === candidate)
+    return SCRIPT_PUNCTUATION.test(path) || /[\u2013\u2014]/.test(name) ? null : path;
   // Mixed separators are two paths: `C:\repo contains src/a.ts`.
-  if (!path || !/\s/.test(path) || (path.includes("/") && path.includes("\\"))) return null;
-  const spacedName = /\s/.test(path.slice(nameStart(path, true)));
-  return isSpacedAbsoluteFilePath(spacedName ? path : `${path}\\`) ? path : null;
+  if (!/\s/.test(path) || (path.includes("/") && path.includes("\\"))) return null;
+  return isSpacedAbsoluteFilePath(/\s/.test(name) ? path : `${path}\\`) ? path : null;
+}
+
+/** The Markdown a run of texts was rendered from, searched forward as the texts are read in order. */
+export interface AuthoredText {
+  readonly text: string;
+  from: number;
+}
+
+function isAuthored(path: string, authored: AuthoredText): boolean {
+  let at = authored.text.indexOf(path, authored.from);
+  // Texts such as footnotes can be read out of order.
+  if (at === -1) at = authored.text.lastIndexOf(path, authored.from);
+  if (at === -1) return false;
+  authored.from = at + path.length;
+  return true;
 }
 
 export interface AbsoluteFilePathMatch {
@@ -1540,14 +1579,14 @@ export interface AbsoluteFilePathMatch {
 }
 
 /** Bare absolute file paths and `file:///` URLs in prose. `windowsDrivePaths: false` leaves out
- * drive paths (`C:\x`). `text` is Markdown source, or rendered text with its `source`. Globs are
+ * drive paths (`C:\x`). `text` is Markdown source, or rendered text with the `authored` one. Globs are
  * left out. `wholeDocument` only asks if a document may hold a path: there `*` may be emphasis,
  * and list markers hide that a drive path has its own line. */
 export function absoluteFilePathMatches(
   text: string,
   windowsDrivePaths?: boolean,
   wholeDocument = false,
-  source = text,
+  authored?: AuthoredText,
 ): AbsoluteFilePathMatch[] {
   if (!text.includes("/") && (windowsDrivePaths === false || !text.includes("\\"))) {
     return [];
@@ -1561,19 +1600,16 @@ export function absoluteFilePathMatches(
     if (index < end) continue;
     const cut = scriptPunctuationAfterAscii(candidate);
     const bare = cut > 0 ? throughFullWidthGroups(candidate, cut) : candidate;
-    const delimited = isWindowsDrivePath(candidate)
-      ? wholeDocument
-        ? candidate
-        : delimitedDrivePath(text, index, candidate)
-      : null;
-    const path =
-      delimited ??
+    const file =
       bareFilePathBeforeDash(bare) ??
       (cut > 0 && bare.length > cut ? bareFilePathBeforeDash(candidate.slice(0, cut)) : null);
+    const path = isWindowsDrivePath(candidate)
+      ? delimitedDrivePath(text, index, candidate, file, wholeDocument)
+      : file;
     // Drop a glob only here: cutting `/tmp/a.md—*.log` at its dash would link another file.
     if (!path || (!wholeDocument && path.includes("*"))) continue;
     // Past a space, parsers read `\_` as an escape, so rendered text may have lost a separator.
-    if (source !== text && /\s/.test(path) && !source.includes(path)) continue;
+    if (authored && /\s/.test(path) && !isAuthored(path, authored)) continue;
     end = index + path.length;
     const isUrl = path.startsWith(FILE_URL_PREFIX);
     // A URL may encode its drive (`file:///C%3A/x`), so test the path its link opens.

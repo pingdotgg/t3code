@@ -494,6 +494,7 @@ describe("absoluteFilePathMatches", () => {
     ["I opened C:\\Program Files\\app today", []],
     ["C:\\Users\\me\\folder is broken", []],
     ["C:\\repo contains src/a.ts", []],
+    ["C:\\src\\main.ts—entrypoint", ["C:\\src\\main.ts"]],
     ["C:\\a\\b.ts imports src\\c.ts", ["C:\\a\\b.ts"]],
   ])("skips what is not clearly one file path in %s", (text, paths) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
