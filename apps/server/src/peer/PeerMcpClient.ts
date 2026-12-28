@@ -72,6 +72,9 @@ const decodeFailure = Schema.decodeUnknownOption(
   ),
 );
 
+/** JSON-RPC's parse error, invalid request, unknown method and invalid params. */
+const REFUSED_REQUEST_CODES: ReadonlySet<number> = new Set([-32700, -32600, -32601, -32602]);
+
 /** What is known about a lost transport. `unreachable` names the peer and the addresses that stayed silent. */
 const TransportLoss = Schema.Union([
   Schema.Struct({
@@ -116,6 +119,9 @@ const advise = (loss: TransportLoss) => {
     : "Retry once in a moment; if it fails again, tell the user instead of retrying.";
 };
 
+/** A call that failed before its request left, so it cannot have run there. */
+export class PeerCallNotSent extends OrchestratorMcpFailure {}
+
 /**
  * A lost transport. Its `message` is for the agent that asked: what kind of failure it was,
  * whether the call can have run there, and whether to retry. `diagnosis` is the same without
@@ -140,6 +146,15 @@ export class PeerTransportFailure extends OrchestratorMcpFailure.extend<PeerTran
 }
 export const isPeerTransportFailure = Schema.is(PeerTransportFailure);
 
+/** Whether the call failed before its request left, so it cannot have run there. */
+export const isCallNotSent = (error: OrchestratorMcpFailure) =>
+  isPeerTransportFailure(error)
+    ? error.loss.kind === "unreachable" ||
+      error.loss.kind === "sessionNotStarted" ||
+      (error.loss.kind === "gateway" && !error.loss.toolRequestSent)
+    : // oxlint-disable-next-line effecttsgo/instance-of-schema -- a subclass without a schema of its own
+      error instanceof PeerCallNotSent;
+
 /** The handshake's own transport failure, kept apart from one after the tool request left. */
 class PeerSessionNotStarted extends Schema.TaggedError<PeerSessionNotStarted>()(
   "PeerSessionNotStarted",
@@ -152,7 +167,7 @@ class PeerGatewayError extends Schema.TaggedError<PeerGatewayError>()("PeerGatew
   toolRequestSent: Schema.Boolean,
 }) {}
 
-/** A peer link problem, as the agent that asked hears it. */
+/** A peer link problem, as the agent that asked hears it. The link is resolved before a call leaves. */
 const fromLinkError = (error: PeerLinkError) =>
   PeerLinks.isLinkedPeerSilent(error)
     ? // No address answered as this peer, so the token never left.
@@ -160,7 +175,7 @@ const fromLinkError = (error: PeerLinkError) =>
         { kind: "unreachable", label: error.label, urls: error.urls },
         error,
       )
-    : new OrchestratorMcpFailure({
+    : new PeerCallNotSent({
         code:
           error.reason === "unknown_link"
             ? "invalid_request"
@@ -171,7 +186,7 @@ const fromLinkError = (error: PeerLinkError) =>
       });
 
 /** A peer whose links are off, by policy or an older one's Labs beta. Not final: a task there resumes once they are on. */
-const linkedEnvironmentsOffThere = new OrchestratorMcpFailure({
+const linkedEnvironmentsOffThere = new PeerCallNotSent({
   code: "orchestration_error",
   message:
     "The linked environment has linked environments turned off, by its organization's policy or, on an older version, in its Settings → Labs.",
@@ -252,7 +267,7 @@ const make = Effect.gen(function* () {
         return yield* new PeerGatewayError({ status: initialized.status, toolRequestSent: false });
       }
       if (initialized.status !== 200 || sessionId === undefined) {
-        return yield* new OrchestratorMcpFailure({
+        return yield* new PeerCallNotSent({
           code: initialized.status === 401 ? "capability_denied" : "orchestration_error",
           message:
             initialized.status === 401
@@ -375,7 +390,13 @@ const make = Effect.gen(function* () {
       );
       if (body.error !== undefined) {
         return Result.fail(
-          new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
+          new OrchestratorMcpFailure({
+            // Any other code can come from a call that already ran, wholly or in part.
+            code: REFUSED_REQUEST_CODES.has(body.error.code)
+              ? "invalid_request"
+              : "orchestration_error",
+            message: body.error.message,
+          }),
         );
       }
       if (body.result === undefined) {

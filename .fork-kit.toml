@@ -1,0 +1,276 @@
+# fork-kit (https://github.com/BierDav/fork-kit) keeps this fork merged with
+# upstream through one sync pull request. See docs/custom-fork.md.
+#
+# main is the fork branch and the default branch, where the central sync
+# (BierDav/fork-kit, sync-forks.yml) and Prism read this file. Between central
+# runs, Prism dispatches .github/workflows/fork-kit.yml here.
+
+[upstream]
+url = "https://github.com/pingdotgg/t3code.git"
+# Every upstream nightly, newest first: v0.1.12-nightly.20261124.5209.
+track = 'tag:v\d+\.\d+\.\d+-nightly\.\d{8}\.\d+'
+
+[fork]
+branch = "main"
+# Upstream edits .github/ in most nightlies, and its pull_request workflows run
+# on the sync PR anyway. Secrets live only in the fork-kit and
+# prism-android-signing environments, which a job reaches only by naming them.
+workflow_changes = "push"
+
+[ledger]
+ignore = [".github/**", "docs/custom-fork.md"]
+
+[[patch]]
+id = "usage-windows"
+summary = "Read usage windows per model and count 99.5% as spent, as placement ranks them"
+paths = [
+  "apps/server/src/serverSettings*.ts",
+  "packages/contracts/src/settings.ts",
+  "packages/shared/src/serverSettings.ts",
+  "packages/shared/src/usageLimits*.ts",
+  "apps/web/src/components/chat/ComposerUsageLimits.tsx",
+]
+tests = ["packages/shared/src/usageLimits.test.ts"]
+
+[[patch]]
+id = "placement-profiles"
+summary = "Schedule tagged threads across profile accounts and linked machines"
+paths = [
+  "apps/server/src/placement/**",
+  "apps/server/src/mcp/**",
+  "apps/server/src/ws.ts",
+  "apps/server/src/orchestration-v2/**",
+  "apps/server/src/provider/acp/AntigravityTurnOutcome*.ts",
+  "packages/provider-core/src/server/failure.ts",
+  "packages/contracts/src/placement.ts",
+  "packages/contracts/src/orchestratorMcp.ts",
+  "packages/contracts/src/index.ts",
+  "packages/contracts/src/settings.ts",
+  "packages/shared/src/placement*.ts",
+  "packages/shared/package.json",
+  "packages/client-runtime/src/**",
+  "apps/web/src/components/**",
+  "apps/web/src/i18n/translations/*.json",
+  "apps/mobile/src/**",
+  "apps/mobile-nitro/Modules/T3UIKit/android/src/main/java/com/margelo/nitro/app/t3uikit/T3Menu.kt",
+  "apps/mobile-nitro/src/**",
+  "apps/server/src/policy/managedProviders.ts",
+  "apps/server/src/provider/Drivers/ClaudeDriver.ts",
+  "apps/server/src/provider/Drivers/CodexDriver.ts",
+  "apps/server/src/provider/ProviderInstanceRegistry.test.ts",
+  "apps/server/src/provider/claudeResetCredits*.ts",
+  "apps/server/src/provider/codexUsageLimits*.ts",
+  "apps/server/src/serverRuntimeStartup.test.ts",
+  "apps/server/src/textGeneration/TextGeneration*.ts",
+  "apps/server/testkit/ProviderReplayHarness.ts",
+  "apps/web/src/index.css",
+  "apps/web/src/routeTree.gen.ts",
+  "apps/web/src/routes/_chat.settings.profiles.tsx",
+  "apps/web/src/state/threadHandoff.ts",
+  "oxlint-plugin-t3code/legacy-mock-soup-allowlist.json",
+  "packages/client-runtime/package.json",
+  "packages/contracts/src/environmentHttp.ts",
+  "packages/contracts/src/orchestrationV2*.ts",
+  "packages/shared/src/projectSettings*.ts",
+  "packages/shared/src/serverSettings.test.ts",
+  "docs/internals/05_remote.md",
+  "docs/user/usage.md",
+]
+tests = [
+  "apps/server/src/placement/placement.test.ts",
+  "packages/shared/src/placement.test.ts",
+  "apps/server/src/provider/acp/AntigravityTurnOutcome.test.ts",
+  "apps/server/src/orchestration-v2/DelegatedChildTerminalRetry.test.ts",
+]
+
+[[patch]]
+id = "antigravity-hub-limits"
+summary = "Read Antigravity usage limits and redeem Claude banked resets through a CLIProxy hub"
+paths = [
+  "apps/server/src/provider/claudeResetCredits.ts",
+  "apps/server/src/usage/antigravityHubLimits.ts",
+  "apps/server/src/usage/cliproxyApi*.ts",
+  "apps/server/src/usage/UsageLimitSources.ts",
+  "packages/shared/src/usageLimits*.ts",
+  "apps/web/src/components/chat/ThreadDetailsUsage.logic.ts",
+  "packages/contracts/src/providerUsageLimits.ts",
+]
+tests = ["apps/server/src/usage/cliproxyApi.test.ts", "packages/shared/src/usageLimits.test.ts"]
+
+[[patch]]
+id = "prism-android"
+summary = "Build the Prism Android app: its own package, the Netbird CA and pairing links from device policy"
+paths = [
+  "apps/mobile/app.config.ts",
+  "apps/mobile/plugins/prism-netbird-ca.crt",
+  "apps/mobile/plugins/withPrismAndroid.cjs",
+  "apps/mobile/modules/prism-pairing/**",
+  "apps/mobile/src/App.tsx",
+  "apps/mobile/src/features/connection/prismPairing.ts",
+]
+tests = []
+
+[[patch]]
+id = "public-share"
+summary = "Share a thread's local server publicly through NetBird"
+paths = [
+  "apps/server/src/preview/PublicShare.ts",
+  "apps/server/src/server.ts",
+  "apps/server/src/auth/RpcAuthorization.ts",
+  "apps/server/src/observability/RpcInstrumentation.ts",
+  "apps/server/src/environment/ServerEnvironment.ts",
+  "packages/contracts/src/preview.ts",
+  "packages/contracts/src/rpc.ts",
+  "packages/contracts/src/clientRpcPermissions.ts",
+  "packages/contracts/src/environment.ts",
+  "apps/web/src/components/chat/ThreadServersPanel.tsx",
+]
+tests = []
+
+[[patch]]
+id = "ssh-clone"
+summary = "Clone a missing project onto another machine over SSH, from the machine picker or a move"
+paths = [
+  "apps/web/src/lib/addProjectToMachine*.ts",
+  "apps/web/src/components/BranchToolbar*.ts",
+  "apps/web/src/components/BranchToolbar*.tsx",
+  "apps/web/src/components/chat/useDraftEnvironmentRouting*",
+  "apps/web/src/components/chat/useHandoffProject.tsx",
+  "apps/mobile/src/features/threads/useHandoffProject.tsx",
+  "apps/web/src/routes/__root.tsx",
+  "docs/user/source-control.md",
+]
+tests = [
+  "apps/web/src/lib/addProjectToMachine.test.ts",
+  "apps/web/src/components/chat/useDraftEnvironmentRouting.browser.test.tsx",
+]
+
+[[patch]]
+id = "handoff"
+summary = "Move a running thread to a linked machine when its turn ends, with its queued messages"
+paths = [
+  "apps/server/src/peer/handoff/**",
+  "apps/server/src/orchestration-v2/ThreadImportService*.ts",
+  "apps/server/package.json",
+  "pnpm-lock.yaml",
+]
+tests = [
+  "apps/server/src/peer/handoff/ThreadHandoff.test.ts",
+  "apps/server/src/orchestration-v2/ThreadImportService.test.ts",
+]
+
+[[patch]]
+id = "local-device-host-off"
+summary = "Turn this machine off as a device host and use only remote device hosts"
+paths = [
+  "apps/server/src/device/DeviceService.ts",
+  "apps/server/src/device/DeviceMultiHost.test.ts",
+  "packages/contracts/src/settings.ts",
+  "apps/web/src/components/settings/IntegrationsSettings.tsx",
+  "apps/web/src/components/settings/settingsSearch.ts",
+  "apps/web/src/i18n/translations/*.json",
+]
+tests = ["apps/server/src/device/DeviceMultiHost.test.ts"]
+
+[[patch]]
+id = "scratch-clone-cleanup"
+summary = "Clean up scratch folders whose clones are committed and pushed, and branches pushed to another host"
+paths = [
+  "apps/server/src/storageCleanup*.ts",
+  "apps/server/src/git/GitManager*.ts",
+  "docs/user/project-settings.md",
+]
+tests = ["apps/server/src/storageCleanup.test.ts", "apps/server/src/git/GitManager.test.ts"]
+
+[[patch]]
+id = "thread-device-shutdown"
+summary = "Shut down the devices a thread booted when it is settled, archived or deleted"
+paths = [
+  "apps/server/src/device/DeviceService*.ts",
+  "apps/server/src/orchestration-v2/EffectOutbox.ts",
+  "apps/server/src/orchestration-v2/EffectWorker.ts",
+  "apps/server/src/orchestration-v2/ResourceCleanupService.ts",
+  "packages/contracts/src/device.ts",
+  "docs/user/devices.md",
+]
+tests = [
+  "apps/server/src/device/DeviceService.test.ts",
+  "apps/server/src/orchestration-v2/runtimeLayer.test.ts",
+]
+
+[[patch]]
+id = "auto-machine"
+summary = "Auto starts threads and subagents on the least busy linked machine with their files, and moves threads off overloaded ones"
+paths = [
+  "apps/server/src/peer/**",
+  "apps/server/src/assets/AssetAccess.ts",
+  "apps/server/src/provider/AgentContextBudget.test.ts",
+  "apps/server/src/provider/agentContextBudget.json",
+  "apps/server/testkit/McpToolkitSupport.ts",
+  "apps/web/src/appInit.tsx",
+  "apps/web/src/hooks/useLoadBalancedEnvironment.ts",
+  "apps/web/src/hooks/useLogicalProjectEnvironments.ts",
+  "apps/web/src/hooks/useSettings*.ts",
+  "apps/web/src/lib/autoPlacement*.ts",
+  "packages/contracts/src/peerLink.ts",
+  "packages/shared/src/loadBalancing.ts",
+  "packages/shared/src/t3McpToolPresentation.ts",
+  "docs/user/remote-access.md",
+  "evals/mcp-tool-use/cases/orchestration.ndjson",
+]
+tests = [
+  "apps/server/src/peer/RemoteDelegation.test.ts",
+  "apps/web/src/lib/autoPlacementMigration.queue.test.ts",
+  "apps/web/src/lib/autoPlacementRebalance.logic.test.ts",
+]
+
+[[patch]]
+id = "linked-machines"
+summary = "Connect an app to the machines a paired machine links to"
+paths = [
+  "apps/*/src/connection/storage.ts",
+  "packages/client-runtime/src/connection/**",
+  "packages/client-runtime/src/platform/**",
+  "packages/client-runtime/src/state/linkedEnvironments.ts",
+  "packages/client-runtime/stories/Onboarding.story.ts",
+  "packages/client-runtime/testkit/**",
+  "docs/user/remote-access.md",
+]
+tests = ["packages/client-runtime/src/platform/storageDocument.test.ts"]
+
+[[patch]]
+id = "compaction-on-account-switch"
+summary = "Compact a large context when its account changes or before its prompt cache expires"
+paths = [
+  "apps/server/src/orchestration-v2/IdleCompaction*.ts",
+  "packages/client-runtime/src/state/contextWindow*.ts",
+  "packages/shared/src/claudeCompaction.ts",
+]
+tests = [
+  "apps/server/src/orchestration-v2/IdleCompaction.test.ts",
+  "packages/client-runtime/src/state/contextWindow.test.ts",
+]
+
+[[patch]]
+id = "antigravity-gateway-models"
+summary = "Keep the models an Antigravity gateway serves when a session reports the stock catalog"
+paths = ["apps/server/src/provider/AntigravityProvider*.ts"]
+tests = ["apps/server/src/provider/AntigravityProvider.test.ts"]
+
+[[patch]]
+id = "close-follows-moves"
+summary = "A thread its agent asked to archive or settle still closes after Auto moves it to another machine or switches its account mid-turn"
+paths = [
+  "apps/server/src/orchestration-v2/ThreadManagementService.ts",
+  "apps/server/src/orchestration-v2/ThreadImportService.ts",
+  "apps/server/src/orchestration-v2/Orchestrator.ts",
+  "apps/server/src/peer/handoff/ThreadHandoff*.ts",
+  "apps/server/src/placement/placementMessages.ts",
+  "apps/server/src/placement/closeAfterAccountSwitch.test.ts",
+  "apps/server/testkit/threadClosings.ts",
+  "packages/contracts/src/orchestratorMcp.ts",
+]
+tests = [
+  "apps/server/src/placement/closeAfterAccountSwitch.test.ts",
+  "apps/server/src/peer/handoff/ThreadHandoff.test.ts",
+]

@@ -18,6 +18,8 @@ export const ServerProviderUsageWindow = Schema.Struct({
   modelIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   providerIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   usedPercent: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  /** Pool comparable spend limits by dollars, even when account budgets differ. */
+  spendLimitUsd: Schema.optional(Schema.Number.check(Schema.isGreaterThan(0))),
   resetsAt: Schema.optional(IsoDateTime),
   /** The account keeps working past this limit, at extra cost. */
   overageAllowed: Schema.optional(Schema.Boolean),
@@ -30,6 +32,8 @@ export const ServerProviderResetCreditOption = Schema.Struct({
   creditId: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   description: TrimmedNonEmptyString,
+  /** What it refills: a reset for one window leaves the others as they are. */
+  refills: Schema.optional(Schema.Literals(["session", "weekly", "fable", "full"])),
   availableCount: NonNegativeInt,
   expiresAt: Schema.optional(IsoDateTime),
 });
@@ -38,7 +42,7 @@ export type ServerProviderResetCreditOption = typeof ServerProviderResetCreditOp
 export const ServerProviderResetCredits = Schema.Struct({
   availableCount: NonNegativeInt,
   nextExpiresAt: Schema.optional(IsoDateTime),
-  /** Pins hub redemption to the displayed credit, including retries from another client. */
+  /** Pins redemption to this credit, including retries from another client or machine. */
   nextCreditId: Schema.optional(TrimmedNonEmptyString),
   /** Present when resets differ in what they refill; redeem one by its `creditId`. */
   options: Schema.optional(ForwardCompatibleArray(ServerProviderResetCreditOption)),

@@ -20,6 +20,7 @@ import { use, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
+import { hasPlacementRuleAccounts } from "@t3tools/client-runtime/state/placement-rules";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
@@ -281,6 +282,10 @@ function useSettingsIndexSections(): SettingsListSection[] {
       title: gt`Agents`,
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
+        // Rules only act on the accounts profiles list, and profiles are set up on web.
+        ...(selectedTargets.some((target) => hasPlacementRuleAccounts(target.serverConfig.settings))
+          ? [serverPage("SettingsProfileRules", "slider.horizontal.3", gt`Profile rules`)]
+          : []),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
         serverPage("SettingsTools", "wrench.and.screwdriver", gt`Tools`),

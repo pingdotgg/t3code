@@ -46,13 +46,13 @@ describe("claudeResetCreditsToContract", () => {
         next_grant_id: "weekly_a",
         grants: [
           grant({ id: "weekly_a", clears: ["seven_day"], ends_at: "2026-12-10T22:00:00Z" }),
+          grant({ id: "fable_b", gives_back_weekly: true, type: "weekly" }),
           grant({
             id: "fable_a",
             clears: ["seven_day_overage_included"],
             gives_back_weekly: true,
             ends_at: "2027-03-09T07:59:00Z",
           }),
-          grant({ id: "fable_b", gives_back_weekly: true, type: "weekly" }),
           grant({ id: "session_a", type: "session" }),
           grant({ id: "spent", clears: ["seven_day"], resets_left: 0 }),
         ],

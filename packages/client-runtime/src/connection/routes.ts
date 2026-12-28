@@ -566,6 +566,10 @@ export function routesAfterSignOut(
     );
 }
 
+/** Whether this device keeps the environment when the T3 Connect account goes. */
+export const survivesSignOut = (entry: ConnectionCatalogEntry): boolean =>
+  routesAfterSignOut(connectionRoutes(entry)).length > 0;
+
 /**
  * A learned route borrows the credential of the route it was learned over, so
  * it cannot outlive that route: removing T3 Connect also removes routes learned
