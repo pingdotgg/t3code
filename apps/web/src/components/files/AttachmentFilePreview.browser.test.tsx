@@ -1073,6 +1073,24 @@ it("copies every indexed line rather than the mounted preview rows", async () =>
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
 });
 
+it("keeps blank lines when copying selected lines of a text preview", async () => {
+  const text = "first\n\nthird\n\n\n\tsixth\n";
+  await using screen = await render(
+    <div className="flex h-96 w-[700px]">
+      <LargeTextViewer name="notes.log" text={text} delimiter={null} />
+    </div>,
+  );
+  const line = (index: number) => {
+    const node = screen.container.querySelector(`[data-preview-row="${index}"]`)?.lastElementChild;
+    if (!node?.firstChild) throw new Error(`Line ${index + 1} is not on the page`);
+    return node.firstChild;
+  };
+  await vi.waitFor(() => line(5));
+  const selection = document.getSelection()!;
+  selection.setBaseAndExtent(line(0), 0, line(5), 6);
+  expect(selection.toString()).toBe("first\n\nthird\n\n\n\tsixth");
+});
+
 it("copies offscreen CSV rows with Select All on a non-Latin layout", async () => {
   const text = "name,count\n" + Array.from({ length: 500 }, (_, i) => `item,${i}`).join("\n");
   await using screen = await render(<LargeTextViewer name="items.csv" text={text} delimiter="," />);
