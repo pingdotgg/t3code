@@ -1,5 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+} from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   DesktopBridge,
@@ -193,16 +196,10 @@ async function deliverSnapShotAddition(
   const store = useComposerDraftStore.getState();
   updateSnapShotAnimationSource(item.id, item.source);
   const capture = await bridge.readSnapShot(item.id);
-  const {
-    compressImageToByteLimit,
-    dataUrlToFile,
-    MAX_STASH_IMAGE_DATA_URL_CHARS,
-    readFileAsDataUrl,
-  } = await import("../../lib/imageCompression");
+  const { compressImageToByteLimit, dataUrlToFile, readFileAsDataUrl } =
+    await import("../../lib/imageCompression");
   const original = dataUrlToFile(capture.dataUrl, capture.name, capture.mimeType);
-  // Delivery fails unless the draft is saved, and localStorage holds about 5 MB for the whole origin.
-  const maxBytes = Math.floor(MAX_STASH_IMAGE_DATA_URL_CHARS / 4) * 3;
-  const compressed = await compressImageToByteLimit(original, maxBytes, {
+  const compressed = await compressImageToByteLimit(original, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
     resize: readResizeImageAttachments(),
   });
   if (!compressed.ok) {

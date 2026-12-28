@@ -179,59 +179,6 @@ describe("durable snapshot delivery", () => {
     }
   });
 
-  it("delivers photo-sized captures within the browser's storage quota", async () => {
-    using _env = setup();
-    const target = scopeThreadRef(environmentId, ThreadId.make("photo-thread"));
-    const canvas = document.createElement("canvas");
-    canvas.width = 2000;
-    canvas.height = 1333;
-    const context = canvas.getContext("2d")!;
-    const pixels = context.createImageData(canvas.width, canvas.height);
-    let seed = 1;
-    for (let index = 0; index < pixels.data.length; index += 1) {
-      seed = (seed * 48_271) % 2_147_483_647;
-      pixels.data[index] = index % 4 === 3 ? 255 : 96 + (index % 64) + (seed % 12);
-    }
-    context.putImageData(pixels, 0, 0);
-    const dataUrl = canvas.toDataURL("image/png");
-    const quotaChars = 5 * 1024 * 1024;
-    expect(dataUrl.length).toBeGreaterThan(quotaChars);
-    const write = storage.setItem.getMockImplementation()!;
-    const sizes = new Map<string, number>();
-    storage.setItem.mockImplementation((key, value) => {
-      const others = [...sizes].reduce((sum, [name, size]) => sum + (name === key ? 0 : size), 0);
-      if (others + key.length + value.length > quotaChars) throw new Error("QuotaExceededError");
-      sizes.set(key, key.length + value.length);
-      write(key, value);
-    });
-    const acknowledgeSnapShot = vi.fn(async () => undefined);
-    try {
-      for (const id of ["photo-1", "photo-2"]) {
-        const capture = {
-          id,
-          name: `${id}.png`,
-          mimeType: "image/png" as const,
-          sizeBytes: dataUrl.length,
-          dataUrl,
-          source: {
-            kind: "snap-shot" as const,
-            capturedAt: "2026-09-01T00:00:00.000Z",
-            appName: "Photos",
-            windowTitle: "Clouds",
-          },
-        };
-        const bridge = {
-          readSnapShot: async () => capture,
-          acknowledgeSnapShot,
-        } as unknown as DesktopBridge;
-        await deliverSnapShot(bridge, capture, () => target);
-      }
-      expect(acknowledgeSnapShot).toHaveBeenCalledTimes(2);
-    } finally {
-      storage.setItem.mockImplementation(write);
-    }
-  });
-
   it("retains a capture whose save was deferred by a failed storage read", async () => {
     using _env = setup();
     const store = useComposerDraftStore.getState();

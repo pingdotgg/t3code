@@ -8,6 +8,8 @@ import { macCapturedWindow, type ActiveWindow } from "./ActiveWindow.ts";
 
 const MAC_SCREEN_CAPTURE_PATH = "/usr/sbin/screencapture";
 const MAC_SCREEN_CAPTURE_TIMEOUT_MS = 15_000;
+// Drafts keep captures in localStorage, about 5 MB for the whole origin.
+const DRAFT_IMAGE_BUDGET_BYTES = 975_000;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 export type MacSnapShotSource = {
@@ -53,12 +55,15 @@ export async function captureMacWindowSnapshot(
   const image = Electron.nativeImage.createFromBuffer(capturedPng);
   if (image.isEmpty()) throw new Error("macOS returned an invalid snapshot.");
   const size = image.getSize();
-  const active = macCapturedWindow(
-    requested,
-    size,
-    (bounds) => Electron.screen.getDisplayMatching(bounds).scaleFactor,
+  const scaleFactorAt = (bounds: Electron.Rectangle) =>
+    Electron.screen.getDisplayMatching(bounds).scaleFactor;
+  const active = macCapturedWindow(requested, size, scaleFactorAt);
+  // Retina detail is kept as far as the budget allows; the window's size in points always is.
+  const detailScale = Math.max(
+    1 / scaleFactorAt(active.bounds),
+    Math.sqrt(DRAFT_IMAGE_BUDGET_BYTES / capturedPng.length),
   );
-  const scale = Math.min(maxSize.width / size.width, maxSize.height / size.height, 1);
+  const scale = Math.min(detailScale, maxSize.width / size.width, maxSize.height / size.height, 1);
   const png =
     scale < 1
       ? image
