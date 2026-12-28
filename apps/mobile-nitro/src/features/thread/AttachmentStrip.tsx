@@ -489,7 +489,7 @@ export function CompactAttachments(props: {
       {rest > 0 ? (
         <View
           layout={{
-            width: COMPACT_TILE,
+            minWidth: COMPACT_TILE,
             height: COMPACT_TILE,
             justifyContent: "center",
             alignItems: "center",
