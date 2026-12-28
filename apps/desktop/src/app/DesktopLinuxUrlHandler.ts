@@ -92,7 +92,8 @@ export function renderUrlHandlerDesktopEntry(input: {
     ...(input.iconPath === undefined ? [] : [`Icon=${escapeDesktopEntryString(input.iconPath)}`]),
     "Terminal=false",
     "NoDisplay=true",
-    "StartupNotify=false",
+    // Firefox needs startup notification to pass a Wayland token. On X11 Electron can leave the busy cursor up.
+    `StartupNotify=${Boolean(process.env.WAYLAND_DISPLAY)}`,
     `MimeType=x-scheme-handler/${input.scheme};`,
     "",
   ].join("\n");
