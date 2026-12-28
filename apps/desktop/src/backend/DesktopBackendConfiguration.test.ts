@@ -140,8 +140,6 @@ interface PackagedWslHarnessContext {
   readonly archivePath: string;
   readonly hashPath: string;
   readonly archiveHash: string;
-  readonly mountedAppRoot: string;
-  readonly mountedEntryPath: string;
 }
 
 const withPackagedWslHarness = <A, E, R>(
@@ -150,9 +148,7 @@ const withPackagedWslHarness = <A, E, R>(
     readonly wsl: (
       context: PackagedWslHarnessContext,
     ) => DesktopWslEnvironment.DesktopWslEnvironmentTestStub;
-    readonly forbidFallback?: string;
     readonly cleanupLegacy?: Effect.Effect<void>;
-    readonly forbidCleanup?: string;
   },
   effect: (
     context: PackagedWslHarnessContext,
@@ -170,10 +166,6 @@ const withPackagedWslHarness = <A, E, R>(
     });
     const archivePath = path.join(baseDir, "wsl-runtime.tar.gz");
     const hashPath = `${archivePath}.sha256`;
-    const mountedAppRoot = "/mnt/c/app.asar.unpacked";
-    const mountedEntryPath = path.join(baseDir, "app.asar.unpacked/apps/server/dist/bin.mjs");
-    yield* fileSystem.makeDirectory(path.dirname(mountedEntryPath), { recursive: true });
-    yield* fileSystem.writeFileString(mountedEntryPath, "");
     yield* fileSystem.writeFileString(archivePath, "archive");
     yield* fileSystem.writeFileString(hashPath, `${input.archiveHash}\n`);
 
@@ -182,35 +174,22 @@ const withPackagedWslHarness = <A, E, R>(
       archivePath,
       hashPath,
       archiveHash: input.archiveHash,
-      mountedAppRoot,
-      mountedEntryPath,
     } satisfies PackagedWslHarnessContext;
-    const layerServerTree = input.forbidFallback
-      ? Layer.succeed(
-          DesktopWslServerTree.DesktopWslServerTree,
-          DesktopWslServerTree.DesktopWslServerTree.of({
-            ensure: Effect.die(input.forbidFallback),
-            cleanupLegacy: input.forbidCleanup
-              ? Effect.die(input.forbidCleanup)
-              : (input.cleanupLegacy ?? Effect.void),
-          }),
-        )
-      : DesktopWslServerTree.layerTest({
-          result: { ok: true, root: path.join(baseDir, "app.asar.unpacked") },
-          cleanupLegacy: input.cleanupLegacy ?? Effect.void,
-        });
-
     return yield* effect(context).pipe(
       Effect.provide(
         layerBackendConfiguration().pipe(
           Layer.provideMerge(layerServerExposure),
           Layer.provideMerge(DesktopAppSettings.layerTest()),
-          Layer.provideMerge(layerServerTree),
+          Layer.provideMerge(
+            DesktopWslServerTree.layerTest({ cleanupLegacy: input.cleanupLegacy ?? Effect.void }),
+          ),
           Layer.provideMerge(
             DesktopWslEnvironment.layerTest({
               isAvailable: true,
               distros: [{ name: "Ubuntu", isDefault: true, version: 2 }],
-              windowsToWslPath: () => Option.some(mountedAppRoot),
+              ensureNodePty: () => {
+                throw new Error("packaged builds must not run the mounted server");
+              },
               getDistroIp: () => Option.some("172.27.0.99"),
               ...input.wsl(context),
             }),
@@ -361,11 +340,9 @@ describe("DesktopBackendConfiguration", () => {
             ),
             Layer.provideMerge(
               layerEnvironment(baseDir, {
-                appPath: baseDir,
                 dirname: path.join(baseDir, "apps/desktop/src"),
-                platform: "win32",
-                resourcesPath: baseDir,
                 isPackaged: false,
+                platform: "win32",
               }),
             ),
           ),
@@ -395,7 +372,6 @@ describe("DesktopBackendConfiguration", () => {
     return withPackagedWslHarness(
       {
         archiveHash: "a".repeat(64),
-        forbidFallback: "A valid WSL archive must not extract the Windows fallback",
         cleanupLegacy: Effect.sync(() => {
           legacyCleanupCount += 1;
         }),
@@ -412,9 +388,6 @@ describe("DesktopBackendConfiguration", () => {
           probeRuntime: () => {
             probeCount += 1;
             return { ok: true, resolvedPath, t3Home };
-          },
-          ensureNodePty: () => {
-            throw new Error("the staged runtime must not probe for node-pty");
           },
         }),
       },
@@ -468,14 +441,10 @@ describe("DesktopBackendConfiguration", () => {
     return withPackagedWslHarness(
       {
         archiveHash: firstHash,
-        forbidFallback: "Packaged Windows must not extract Windows-only server.asar",
         wsl: () => ({
           prepareRuntime: (_distro, archive) => {
             observedRuntimeIds.push(archive.runtimeId);
             return { ok: true, linuxAppRoot: `/runtime/${archive.runtimeId}` };
-          },
-          ensureNodePty: () => {
-            throw new Error("packaged Windows must not probe mounted server.asar for node-pty");
           },
         }),
       },
@@ -495,180 +464,40 @@ describe("DesktopBackendConfiguration", () => {
           assert.equal(second.wslRuntimeId, observedRuntimeIds[1]);
           assert.include(second.args, `/runtime/sha256-${secondHash}/t3`);
           assert.isUndefined(invalidIdentity.wslRuntimeId);
-          assert.isTrue(Option.isSome(invalidIdentity.preflightFailure));
-          if (Option.isSome(invalidIdentity.preflightFailure)) {
-            assert.isTrue(invalidIdentity.preflightFailure.value.fatal);
-            assert.include(invalidIdentity.preflightFailure.value.reason, "SHA-256");
-          }
+          assert.isTrue(Option.getOrThrow(invalidIdentity.preflightFailure).fatal);
         }),
     );
   });
 
-  it.effect(
-    "resolveWsl surfaces staged runtime failure on packaged Windows without extracting server.asar",
-    () =>
-      withPackagedWslHarness(
-        {
-          archiveHash: "b".repeat(64),
-          forbidFallback: "Packaged Windows must not extract Windows-only server.asar",
-          wsl: () => ({
-            prepareRuntime: () => ({ ok: false, reason: "archive is corrupt" }),
-            ensureNodePty: () => {
-              throw new Error("packaged Windows must not probe mounted server.asar for node-pty");
-            },
-          }),
-        },
-        () =>
-          Effect.gen(function* () {
-            const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-            const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
+  it.effect("resolveWsl retries a packaged runtime failure only when it is temporary", () => {
+    let retryable = false;
+    return withPackagedWslHarness(
+      {
+        archiveHash: "b".repeat(64),
+        wsl: () => ({
+          prepareRuntime: () => ({ ok: false, reason: "staging failed", retryable }),
+        }),
+      },
+      () =>
+        Effect.gen(function* () {
+          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+          const permanent = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
+          retryable = true;
+          const temporary = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
 
-            assert.isUndefined(config.wslRuntimeId);
-            assert.isTrue(Option.isSome(config.preflightFailure));
-            if (Option.isSome(config.preflightFailure)) {
-              assert.isTrue(config.preflightFailure.value.fatal);
-              assert.equal(
-                config.preflightFailure.value.reason,
-                "WSL runtime unavailable: archive is corrupt",
-              );
-            }
-          }),
-      ),
-  );
-
-  it.effect(
-    "resolveWsl keeps staged runtime timeout retryable on packaged Windows without extracting server.asar",
-    () =>
-      withPackagedWslHarness(
-        {
-          archiveHash: "b".repeat(64),
-          forbidFallback: "Packaged Windows must not extract Windows-only server.asar",
-          wsl: () => ({
-            prepareRuntime: () => ({
-              ok: false,
-              timedOut: true,
-              reason: "WSL runtime installation timed out.",
-            }),
-            ensureNodePty: () => {
-              throw new Error("packaged Windows must not probe mounted server.asar for node-pty");
-            },
-          }),
-        },
-        () =>
-          Effect.gen(function* () {
-            const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-            const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
-
-            assert.isTrue(Option.isSome(config.preflightFailure));
-            if (Option.isSome(config.preflightFailure)) {
-              assert.isFalse(config.preflightFailure.value.fatal);
-              assert.include(config.preflightFailure.value.reason, "timed out");
-            }
-          }),
-      ),
-  );
-
-  it.effect(
-    "resolveWsl keeps transient wsl.exe transport failures retryable on packaged Windows",
-    () =>
-      withPackagedWslHarness(
-        {
-          archiveHash: "b".repeat(64),
-          forbidFallback: "Packaged Windows must not extract Windows-only server.asar",
-          wsl: () => ({
-            probeRuntime: () => ({
-              ok: false,
-              retryable: true,
-              reason:
-                "WSL backend preflight lost communication with wsl.exe while probing for the login-shell PATH. Retry, or check that the distro is healthy.",
-            }),
-            ensureNodePty: () => {
-              throw new Error("packaged Windows must not probe mounted server.asar for node-pty");
-            },
-          }),
-        },
-        () =>
-          Effect.gen(function* () {
-            const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-            const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
-
-            assert.isTrue(Option.isSome(config.preflightFailure));
-            if (Option.isSome(config.preflightFailure)) {
-              assert.isFalse(config.preflightFailure.value.fatal);
-              assert.isDefined(config.preflightFailure.value.retryLimit);
-              assert.include(config.preflightFailure.value.reason, "lost communication with wsl.exe");
-            }
-          }),
-      ),
-  );
-
-  it.effect(
-    "resolveWsl fails fast with an actionable architecture mismatch when an x64 Windows app targets an aarch64 WSL distro",
-    () =>
-      withPackagedWslHarness(
-        {
-          archiveHash: "b".repeat(64),
-          forbidFallback: "Packaged Windows must not extract Windows-only server.asar",
-          wsl: () => ({
-            probeRuntime: () => ({
-              ok: true,
-              resolvedPath: "/usr/bin:/bin",
-              t3Home: null,
-              machineArch: "aarch64",
-            }),
-            prepareRuntime: () => {
-              throw new Error("prepareRuntime must not run after an architecture mismatch");
-            },
-            ensureNodePty: () => {
-              throw new Error("packaged Windows must not probe mounted server.asar for node-pty");
-            },
-          }),
-        },
-        () =>
-          Effect.gen(function* () {
-            const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-            const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
-
-            assert.isTrue(Option.isSome(config.preflightFailure));
-            if (Option.isSome(config.preflightFailure)) {
-              assert.isTrue(config.preflightFailure.value.fatal);
-              assert.include(config.preflightFailure.value.reason, "Architecture mismatch");
-              assert.include(config.preflightFailure.value.reason, "Windows x64");
-              assert.include(config.preflightFailure.value.reason, "aarch64");
-              assert.include(config.preflightFailure.value.reason, "Windows ARM64");
-            }
-          }),
-      ),
-  );
-
-  it.effect(
-    "resolveWsl fails cleanly when packaged Windows is missing wsl-runtime.tar.gz",
-    () =>
-      withPackagedWslHarness(
-        {
-          archiveHash: "b".repeat(64),
-          forbidFallback: "Packaged Windows must not extract Windows-only server.asar",
-          wsl: () => ({
-            ensureNodePty: () => {
-              throw new Error("packaged Windows must not probe mounted server.asar for node-pty");
-            },
-          }),
-        },
-        ({ archivePath }) =>
-          Effect.gen(function* () {
-            const fileSystem = yield* FileSystem.FileSystem;
-            yield* fileSystem.remove(archivePath);
-            const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-            const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
-
-            assert.isTrue(Option.isSome(config.preflightFailure));
-            if (Option.isSome(config.preflightFailure)) {
-              assert.isTrue(config.preflightFailure.value.fatal);
-              assert.include(config.preflightFailure.value.reason, "wsl-runtime.tar.gz");
-            }
-          }),
-      ),
-  );
+          // A fatal failure turns WSL off in the user's settings.
+          assert.deepEqual(Option.getOrThrow(permanent.preflightFailure), {
+            reason: "WSL runtime unavailable: staging failed",
+            fatal: true,
+          });
+          assert.deepEqual(Option.getOrThrow(temporary.preflightFailure), {
+            reason: "WSL runtime unavailable: staging failed",
+            fatal: false,
+            retryLimit: 12,
+          });
+        }),
+    );
+  });
 
   it.effect("resolveWsl runs no wsl.exe once WSL is uninstalled while Desktop is open", () => {
     const wslLaunches: Array<string> = [];

@@ -3245,27 +3245,6 @@ export const stageWslRuntimeArchive = Effect.fn("stageWslRuntimeArchive")(functi
 // archive again. Installers strip this directory. WSL uses the Windows host's architecture.
 export const wslRuntimeArchiveStem = (arch: typeof BuildArch.Type): string => `t3-linux-${arch}`;
 
-export function wslRuntimeRequiredNativeMembers(arch: "x64" | "arm64"): ReadonlyArray<string> {
-  const stem = wslRuntimeArchiveStem(arch);
-  return [
-    `${stem}/node_modules/@yuuang/ffi-rs-linux-${arch}-gnu/package.json`,
-    `${stem}/node_modules/@ff-labs/fff-bin-linux-${arch}-gnu/package.json`,
-    `${stem}/node_modules/@koromix/koffi-linux-${arch}/package.json`,
-  ];
-}
-
-// On non-Windows cross-build hosts, running node-pty's build script compiles a host-OS native
-// binary (for example Linux x64) into the Windows sidecar instead of relying on Windows prebuilds.
-export function resolveWindowsSidecarAllowBuilds(
-  allowBuilds: Record<string, boolean>,
-  hostPlatform: string,
-): Record<string, boolean> {
-  if (hostPlatform === "win32" || !Object.hasOwn(allowBuilds, "node-pty")) {
-    return allowBuilds;
-  }
-  return { ...allowBuilds, "node-pty": false };
-}
-
 export const parseWslRuntimeArchiveMembers = (listing: string): ReadonlyArray<string> =>
   listing
     .split(/\r?\n/)
@@ -3372,10 +3351,7 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
     ...createStageWorkspaceConfig({
       platform: "win",
       arch: input.arch,
-      allowBuilds: resolveWindowsSidecarAllowBuilds(
-        input.allowBuilds,
-        yield* HostProcess.Platform,
-      ),
+      allowBuilds: input.allowBuilds,
       patchedDependencies: sidecarPatchedDependencies,
       overrides: input.overrides,
     }),
@@ -3729,11 +3705,6 @@ export const validateWindowsPackagedPayload = Effect.fn(
       );
     }
     const members = parseWslRuntimeArchiveMembers(listing.stdout);
-    if (input.targetArch !== "x64" && input.targetArch !== "arm64") {
-      return yield* invalidWslRuntime(
-        new Error(`Unsupported Windows WSL runtime architecture: ${input.targetArch}`),
-      );
-    }
     // The WSL installer finds t3 under the archive's single stem-named directory.
     const stem = wslRuntimeArchiveStem(input.targetArch);
     const topLevel = new Set(members.map((member) => member.split("/")[0]));
@@ -3748,7 +3719,9 @@ export const validateWindowsPackagedPayload = Effect.fn(
       `${stem}/t3`,
       `${stem}/client`,
       `${stem}/node_modules`,
-      ...wslRuntimeRequiredNativeMembers(input.targetArch),
+      `${stem}/node_modules/@yuuang/ffi-rs-linux-${input.targetArch}-gnu/package.json`,
+      `${stem}/node_modules/@ff-labs/fff-bin-linux-${input.targetArch}-gnu/package.json`,
+      `${stem}/node_modules/@koromix/koffi-linux-${input.targetArch}/package.json`,
     ];
     const missingMembers = requiredMembers.filter((member) => !members.includes(member));
     const ptyCandidates = [

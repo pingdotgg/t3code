@@ -332,16 +332,9 @@ const parseWslRuntimeArchiveHash = (value: string): string | null => {
   return SHA256_HEX_PATTERN.test(trimmed) ? trimmed.toLowerCase() : null;
 };
 
-type FailedNodePtyResult = Extract<
-  DesktopWslEnvironment.EnsureWslNodePtyResult,
-  { readonly ok: false }
->;
-
 const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(function* (input: {
   readonly distro: string | null;
   readonly runtimeArchive: DesktopWslEnvironment.WslRuntimeArchive | null;
-  readonly runtimeArchiveMissingReason?: "missing" | "invalid-hash";
-  readonly allowBuild: boolean;
 }): Effect.fn.Return<
   WslPreflightSuccess | WslPreflightFailure,
   never,
@@ -385,154 +378,92 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     } as const;
   }
 
-  const nodePtyOptions = {
-    allowBuild: input.allowBuild,
-    nodeEngineRange: serverPackageJson.engines.node,
-  };
-  const failedNodePty = (result: FailedNodePtyResult, timeoutPrefix: string) =>
-    ({
-      _tag: "Failed",
-      reason: `${timeoutPrefix}WSL node-pty unavailable: ${result.reason}`,
-      fatal: result.fatal,
-      ...(result.retryLimit === undefined ? {} : { retryLimit: result.retryLimit }),
-    }) as const;
-
-  const resolveMountedAppRoot = Effect.gen(function* () {
-    const serverTree = yield* wslServerTree.ensure;
-    if (!serverTree.ok) {
-      return { ok: false, reason: serverTree.reason, fatal: serverTree.fatal } as const;
-    }
-    const windowsEntryPath = environment.path.join(serverTree.root, "apps/server/dist/bin.mjs");
-    const entryExists = yield* fileSystem
-      .exists(windowsEntryPath)
-      .pipe(Effect.orElseSucceed(() => false));
-    if (!entryExists) {
+  // Packaged builds run only the staged Linux runtime: server.asar holds Windows native packages.
+  if (environment.isPackaged) {
+    if (input.runtimeArchive === null) {
       return {
-        ok: false,
-        reason: `missing server entry at ${windowsEntryPath}`,
+        _tag: "Failed",
+        reason: `WSL runtime unavailable: ${WSL_RUNTIME_ARCHIVE_NAME} is missing from this T3 Code build or is damaged. Reinstall T3 Code, or install a build that includes WSL support.`,
         fatal: true,
       } as const;
     }
-    const mountedAppRoot = yield* wslEnv
-      .windowsToWslPath(runningDistro, serverTree.root)
-      .pipe(Effect.result);
-    if (Result.isSuccess(mountedAppRoot) && Option.isSome(mountedAppRoot.success)) {
-      return { ok: true, windowsEntryPath, linuxAppRoot: mountedAppRoot.success.value } as const;
-    }
-    const reason = Result.isFailure(mountedAppRoot)
-      ? m(msg("wslpath timed out waiting for WSL to respond."))
-      : `wslpath conversion failed for ${serverTree.root}`;
-    return { ok: false, reason, fatal: false } as const;
-  });
-
-  const packagedWindows = environment.isPackaged && environment.platform === "win32";
-  let stagedFailure: DesktopWslEnvironment.WslRuntimeFailure | undefined;
-  const failedStaged = (failure: DesktopWslEnvironment.WslRuntimeFailure) =>
-    ({
-      _tag: "Failed",
-      reason: `WSL runtime unavailable: ${failure.reason}`,
-      fatal: !(failure.timedOut === true || failure.retryable === true),
-    }) as const;
-
-  if (input.runtimeArchive !== null) {
+    const failedStaged = Effect.fnUntraced(function* (
+      failure: DesktopWslEnvironment.WslRuntimeFailure,
+    ) {
+      yield* Effect.logWarning("Could not stage the WSL runtime.", { reason: failure.reason });
+      return {
+        _tag: "Failed",
+        reason: `WSL runtime unavailable: ${failure.reason}`,
+        fatal: failure.retryable !== true,
+      } as const;
+    });
     // Staged runtimes bundle Node and node-pty; provider PATH discovery must not require them.
     // Probe first: the runtime cache lives under the login shell's T3CODE_HOME.
     const stagedProbe = yield* wslEnv.probeRuntime(runningDistro);
-    if (stagedProbe.ok) {
-      const archMismatch =
-        input.runtimeArchive.arch !== undefined && stagedProbe.machineArch
-          ? DesktopWslEnvironment.formatWslRuntimeArchMismatchReason(
-              input.runtimeArchive.arch,
-              stagedProbe.machineArch,
-            )
-          : null;
-      if (archMismatch !== null) {
-        return {
-          _tag: "Failed",
-          reason: `WSL runtime unavailable: ${archMismatch}`,
-          fatal: true,
-        } as const;
-      }
-      const runtime = yield* wslEnv.prepareRuntime(
-        runningDistro,
-        input.runtimeArchive,
-        stagedProbe.t3Home,
-      );
-      if (runtime.ok) {
-        yield* wslServerTree.cleanupLegacy;
-        return {
-          _tag: "Ready",
-          runningDistro,
-          windowsEntryPath: environment.backendEntryPath,
-          runtime: { kind: "executable", entryPath: `${runtime.linuxAppRoot}/t3` },
-          resolvedPath: stagedProbe.resolvedPath,
-          t3Home: stagedProbe.t3Home,
-          runtimeId: input.runtimeArchive.runtimeId,
-        } as const;
-      }
-      stagedFailure = runtime;
-      yield* Effect.logWarning(
-        packagedWindows
-          ? "Could not stage the WSL runtime."
-          : "Could not stage the WSL runtime; launching from the mounted server tree instead.",
-        { reason: runtime.reason },
-      );
-    } else {
-      yield* Effect.logWarning(
-        packagedWindows
-          ? "The staged WSL runtime probe failed."
-          : "The staged WSL runtime probe failed; retrying from the mounted server tree.",
-        { reason: stagedProbe.reason },
-      );
-      stagedFailure = stagedProbe;
-    }
-  }
-
-  // Packaged Windows builds ship a Windows-only server.asar without Linux native bindings
-  // (ffi-rs, fff-bin, koffi) or Linux ARM64 node-pty; extracting it into wsl-server-tree cannot
-  // start the server on Linux and would mask staged runtime failures.
-  if (packagedWindows) {
-    if (stagedFailure !== undefined) {
-      return failedStaged(stagedFailure);
-    }
+    if (!stagedProbe.ok) return yield* failedStaged(stagedProbe);
+    const runtime = yield* wslEnv.prepareRuntime(
+      runningDistro,
+      input.runtimeArchive,
+      stagedProbe.t3Home,
+    );
+    if (!runtime.ok) return yield* failedStaged(runtime);
+    yield* wslServerTree.cleanupLegacy;
     return {
-      _tag: "Failed",
-      reason:
-        input.runtimeArchiveMissingReason === "invalid-hash"
-          ? "WSL runtime unavailable: the packaged WSL runtime archive's SHA-256 identity is missing or invalid. Reinstall T3 Code to restore WSL support."
-          : "WSL support is missing from this T3 Code build: the packaged Linux WSL runtime archive (wsl-runtime.tar.gz) was not included. Install a build that includes WSL support.",
-      fatal: true,
+      _tag: "Ready",
+      runningDistro,
+      windowsEntryPath: environment.backendEntryPath,
+      runtime: { kind: "executable", entryPath: `${runtime.linuxAppRoot}/t3` },
+      resolvedPath: stagedProbe.resolvedPath,
+      t3Home: stagedProbe.t3Home,
+      runtimeId: input.runtimeArchive.runtimeId,
     } as const;
   }
 
-  const timeoutPrefix = stagedFailure?.timedOut ? `${stagedFailure.reason}\n` : "";
-  const mounted = yield* resolveMountedAppRoot;
-  if (!mounted.ok) {
-    return stagedFailure && mounted.fatal
-      ? failedStaged(stagedFailure)
-      : ({ _tag: "Failed", reason: timeoutPrefix + mounted.reason, fatal: mounted.fatal } as const);
+  const windowsEntryPath = environment.backendEntryPath;
+  const entryExists = yield* fileSystem
+    .exists(windowsEntryPath)
+    .pipe(Effect.orElseSucceed(() => false));
+  if (!entryExists) {
+    return {
+      _tag: "Failed",
+      reason: `missing server entry at ${windowsEntryPath}`,
+      fatal: true,
+    } as const;
   }
+  const mountedAppRoot = yield* wslEnv
+    .windowsToWslPath(runningDistro, environment.serverRoot)
+    .pipe(Effect.result);
+  if (Result.isFailure(mountedAppRoot) || Option.isNone(mountedAppRoot.success)) {
+    return {
+      _tag: "Failed",
+      reason: Result.isFailure(mountedAppRoot)
+        ? m(msg("wslpath timed out waiting for WSL to respond."))
+        : `wslpath conversion failed for ${environment.serverRoot}`,
+      fatal: false,
+    } as const;
+  }
+  const linuxAppRoot = mountedAppRoot.success.value;
 
-  const nodePtyResult = yield* wslEnv.ensureNodePty(
-    runningDistro,
-    mounted.linuxAppRoot,
-    nodePtyOptions,
-  );
+  const nodePtyResult = yield* wslEnv.ensureNodePty(runningDistro, linuxAppRoot, {
+    nodeEngineRange: serverPackageJson.engines.node,
+  });
   if (!nodePtyResult.ok) {
-    // Only substitute a staged failure for a fatal mounted failure; transient /mnt failures must remain retryable.
-    return stagedFailure && nodePtyResult.fatal
-      ? failedStaged(stagedFailure)
-      : failedNodePty(nodePtyResult, timeoutPrefix);
+    return {
+      _tag: "Failed",
+      reason: `WSL node-pty unavailable: ${nodePtyResult.reason}`,
+      fatal: nodePtyResult.fatal,
+      ...(nodePtyResult.retryLimit === undefined ? {} : { retryLimit: nodePtyResult.retryLimit }),
+    } as const;
   }
 
   return {
     _tag: "Ready",
     runningDistro,
-    windowsEntryPath: mounted.windowsEntryPath,
+    windowsEntryPath,
     runtime: {
       kind: "node-script",
       nodePath: nodePtyResult.nodePath,
-      linuxEntryPath: `${mounted.linuxAppRoot}/apps/server/dist/bin.mjs`,
+      linuxEntryPath: `${linuxAppRoot}/apps/server/dist/bin.mjs`,
     },
     resolvedPath: nodePtyResult.resolvedPath,
     t3Home: nodePtyResult.t3Home,
@@ -704,10 +635,6 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
 
   // Rechecked on every start: each step below runs wsl.exe, which prompts to install a missing WSL.
   const wslAvailable = yield* wslEnvironment.recheckAvailability;
-  const runtimeArchiveArch =
-    environment.processArch === "arm64" || environment.processArch === "x64"
-      ? environment.processArch
-      : undefined;
   const preflight = wslAvailable
     ? yield* runWslPreflight({
         distro: input.distro,
@@ -718,12 +645,8 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
                 windowsPath: archivePath,
                 runtimeId: `sha256-${archiveHash}`,
                 sha256: archiveHash,
-                ...(runtimeArchiveArch !== undefined ? { arch: runtimeArchiveArch } : {}),
+                arch: environment.processArch,
               },
-        ...(archiveHash === null
-          ? { runtimeArchiveMissingReason: hasArchive ? ("invalid-hash" as const) : ("missing" as const) }
-          : {}),
-        allowBuild: !environment.isPackaged,
       })
     : ({
         _tag: "Failed",

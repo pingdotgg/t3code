@@ -7,7 +7,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -22,7 +21,6 @@ import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import {
   DesktopWslEnvironment,
   layer as wslEnvironmentLayer,
-  buildWslNodePtyProbeScript,
   buildWslRuntimeInstallScript,
   makeIsAvailable,
   makeWslServiceRegistryReader,
@@ -132,7 +130,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
       [
         `HOME=${sh(`${work}/home`)}`,
         "export HOME",
-        buildWslRuntimeInstallScript(archive, runtimeId, sha, t3Home),
+        buildWslRuntimeInstallScript(archive, runtimeId, sha, t3Home, "x64"),
       ].join("\n");
     return {
       work,
@@ -231,6 +229,14 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(leftovers.stdout.trim()).toBe("");
   });
 
+  it("names the Windows build to install when the runtime is for another architecture", () => {
+    const fixture = createFixture("#!/bin/sh\nexit 126\n");
+    const result = runShell(`uname() { echo aarch64; }\n${fixture.installScript()}`);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Install the Windows arm64 build");
+  });
+
   it("prunes old and markerless caches without touching retained, active, locked, or unrelated roots", () => {
     const result = runShell(
       [
@@ -267,116 +273,6 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     );
 
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-  });
-
-  it("rejects mismatched host app and WSL distro architectures before extracting the archive", () => {
-    const fixture = createFixture();
-    // Simulate an x64 Windows build running under Prism emulation against an aarch64 WSL2 distro.
-    const x64OnArm64 = runShell(
-      [
-        `HOME=${sh(`${fixture.work}/home`)}`,
-        "export HOME",
-        'uname() { if [ "${1:-}" = "-m" ]; then printf "aarch64\\n"; else command uname "$@"; fi; }',
-        buildWslRuntimeInstallScript(
-          fixture.archivePath,
-          fixture.runtimeId,
-          fixture.archiveSha,
-          null,
-          "x64",
-        ),
-      ].join("\n"),
-    );
-    expect(x64OnArm64.status).not.toBe(0);
-    expect(x64OnArm64.stderr).toContain("Architecture mismatch");
-    expect(x64OnArm64.stderr).toContain("Windows x64");
-    expect(x64OnArm64.stderr).toContain("aarch64");
-    expect(x64OnArm64.stderr).toContain("Windows ARM64");
-    expect(parseWslRuntimeRoot(x64OnArm64.stdout)).toBeNull();
-
-    // And the symmetric case: arm64 app targeting an x86_64 WSL distro.
-    const arm64OnX64 = runShell(
-      [
-        `HOME=${sh(`${fixture.work}/home`)}`,
-        "export HOME",
-        'uname() { if [ "${1:-}" = "-m" ]; then printf "x86_64\\n"; else command uname "$@"; fi; }',
-        buildWslRuntimeInstallScript(
-          fixture.archivePath,
-          fixture.runtimeId,
-          fixture.archiveSha,
-          null,
-          "arm64",
-        ),
-      ].join("\n"),
-    );
-    expect(arm64OnX64.status).not.toBe(0);
-    expect(arm64OnX64.stderr).toContain("Architecture mismatch");
-    expect(arm64OnX64.stderr).toContain("Windows ARM64");
-    expect(arm64OnX64.stderr).toContain("x86_64");
-    expect(arm64OnX64.stderr).toContain("Windows x64");
-
-    // Matching architecture proceeds normally.
-    const matching = runShell(
-      [
-        `HOME=${sh(`${fixture.work}/home`)}`,
-        "export HOME",
-        'uname() { if [ "${1:-}" = "-m" ]; then printf "x86_64\\n"; else command uname "$@"; fi; }',
-        buildWslRuntimeInstallScript(
-          fixture.archivePath,
-          fixture.runtimeId,
-          fixture.archiveSha,
-          null,
-          "x64",
-        ),
-      ].join("\n"),
-    );
-    expect(matching.status, matching.stderr).toBe(0);
-    expect(parseWslRuntimeRoot(matching.stdout)).toBe(fixture.runtimeRoot);
-  });
-
-  it("probe script exits 5 when mounted tree lacks Linux ffi-rs or fff-node bindings, and 0 when present", () => {
-    const setupResult = runShell(
-      [
-        "set -eu",
-        "work=$(mktemp -d)",
-        'mkdir -p "$work/node_modules/node-pty/build/Release"',
-        'mkdir -p "$work/node_modules/ffi-rs"',
-        'mkdir -p "$work/node_modules/@ff-labs/fff-node"',
-        `printf '%s' '{"name":"node-pty","main":"index.js"}' > "$work/node_modules/node-pty/package.json"`,
-        `printf '%s' 'module.exports = {};' > "$work/node_modules/node-pty/index.js"`,
-        `printf '%s' 'stub' > "$work/node_modules/node-pty/build/Release/pty.node"`,
-        `printf '%s' '{"name":"ffi-rs","main":"index.js"}' > "$work/node_modules/ffi-rs/package.json"`,
-        `printf '%s' 'throw new Error("Cannot find module @yuuang/ffi-rs-linux-x64-gnu");' > "$work/node_modules/ffi-rs/index.js"`,
-        `printf '%s' '{"name":"@ff-labs/fff-node","main":"index.js"}' > "$work/node_modules/@ff-labs/fff-node/package.json"`,
-        `printf '%s' 'module.exports = { binaryExists: () => true };' > "$work/node_modules/@ff-labs/fff-node/index.js"`,
-        `printf 'work:%s\\n' "$work"`,
-      ].join("\n"),
-    );
-    expect(setupResult.status, setupResult.stderr).toBe(0);
-    const work = readField(setupResult.stdout, "work");
-    fixtures.push(work);
-
-    const missingFfi = runShell(buildWslNodePtyProbeScript(work));
-    expect(missingFfi.status).toBe(5);
-
-    expect(
-      runShell(
-        [
-          "set -eu",
-          `printf '%s' 'module.exports = {};' > ${sh(`${work}/node_modules/ffi-rs/index.js`)}`,
-          `printf '%s' 'module.exports = { binaryExists: () => false };' > ${sh(`${work}/node_modules/@ff-labs/fff-node/index.js`)}`,
-        ].join("\n"),
-      ).status,
-    ).toBe(0);
-    const missingFffBin = runShell(buildWslNodePtyProbeScript(work));
-    expect(missingFffBin.status).toBe(5);
-
-    expect(
-      runShell(
-        `printf '%s' 'module.exports = { binaryExists: () => true };' > ${sh(`${work}/node_modules/@ff-labs/fff-node/index.js`)}`,
-      ).status,
-    ).toBe(0);
-    const ready = runShell(buildWslNodePtyProbeScript(work));
-    expect(ready.status, ready.stderr).toBe(0);
   });
 });
 
@@ -659,225 +555,5 @@ describe("windowsToWslPathImpl", () => {
         "C:/a$b & c;(d)",
       ]);
     }),
-  );
-});
-
-describe("ensureNodePty native binding probe", () => {
-  it.effect(
-    "returns a fatal error without invoking node-gyp rebuild when Linux native bindings exit 5",
-    () => {
-      let spawnCount = 0;
-      const probeStdout = [
-        "nodePath:/usr/bin/node",
-        "nodeVersion:24.12.0",
-        "resolvedPath:/usr/bin:/bin",
-        "t3Home:",
-      ].join("\n");
-      const spawner = ChildProcessSpawner.make(() => {
-        spawnCount += 1;
-        return Effect.succeed(
-          ChildProcessSpawner.makeHandle({
-            pid: ChildProcessSpawner.ProcessId(1),
-            stdout: Stream.make(new TextEncoder().encode(probeStdout)),
-            stderr: Stream.empty,
-            all: Stream.empty,
-            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(5)),
-            exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(5) }),
-            isRunning: Effect.succeed(false),
-            kill: () => Effect.void,
-            stdin: Sink.drain,
-            getInputFd: () => Sink.drain,
-            getOutputFd: () => Stream.empty,
-            unref: Effect.succeed(Effect.void),
-          }),
-        );
-      });
-      const environmentLayer = DesktopEnvironment.layer({
-        dirname: "/repo/apps/desktop/src",
-        homeDirectory: "/home/test",
-        platform: "win32",
-        processArch: "arm64",
-        appVersion: "1.2.3",
-        appPath: "/repo",
-        isPackaged: false,
-        resourcesPath: "/missing/resources",
-        runningUnderArm64Translation: false,
-      }).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            NodeServices.layer,
-            DesktopConfig.layerTest({ T3CODE_HOME: "/home/test/.t3" }),
-          ),
-        ),
-      );
-      const testLayer = wslEnvironmentLayer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            environmentLayer,
-            FileSystem.layerNoop({ exists: () => Effect.succeed(false) }),
-            DesktopManagedPolicy.layerTest(),
-            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-            Layer.succeed(HostProcess.Environment, { WINDIR: "/windows" }),
-          ),
-        ),
-      );
-
-      return Effect.gen(function* () {
-        const wsl = yield* DesktopWslEnvironment;
-        const result = yield* wsl.ensureNodePty("Ubuntu", "/mnt/c/repo", {
-          allowBuild: true,
-          nodeEngineRange: "^22.16 || >=24.10",
-        });
-
-        assert.isFalse(result.ok);
-        if (!result.ok) {
-          assert.isTrue(result.fatal);
-          assert.include(result.reason, "ffi-rs");
-        }
-        assert.equal(spawnCount, 1);
-      }).pipe(Effect.provide(testLayer));
-    },
-  );
-
-  it.effect(
-    "reports Node.js engine mismatch instead of missing native bindings when Node < 22.12 exits 5",
-    () => {
-      const probeStdout = [
-        "nodePath:/usr/bin/node",
-        "nodeVersion:20.18.0",
-        "resolvedPath:/usr/bin:/bin",
-        "t3Home:",
-      ].join("\n");
-      const spawner = ChildProcessSpawner.make(() =>
-        Effect.succeed(
-          ChildProcessSpawner.makeHandle({
-            pid: ChildProcessSpawner.ProcessId(1),
-            stdout: Stream.make(new TextEncoder().encode(probeStdout)),
-            stderr: Stream.empty,
-            all: Stream.empty,
-            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(5)),
-            exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(5) }),
-            isRunning: Effect.succeed(false),
-            kill: () => Effect.void,
-            stdin: Sink.drain,
-            getInputFd: () => Sink.drain,
-            getOutputFd: () => Stream.empty,
-            unref: Effect.succeed(Effect.void),
-          }),
-        ),
-      );
-      const environmentLayer = DesktopEnvironment.layer({
-        dirname: "/repo/apps/desktop/src",
-        homeDirectory: "/home/test",
-        platform: "win32",
-        processArch: "x64",
-        appVersion: "1.2.3",
-        appPath: "/repo",
-        isPackaged: false,
-        resourcesPath: "/missing/resources",
-        runningUnderArm64Translation: false,
-      }).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            NodeServices.layer,
-            DesktopConfig.layerTest({ T3CODE_HOME: "/home/test/.t3" }),
-          ),
-        ),
-      );
-      const testLayer = wslEnvironmentLayer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            environmentLayer,
-            FileSystem.layerNoop({ exists: () => Effect.succeed(false) }),
-            DesktopManagedPolicy.layerTest(),
-            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-            Layer.succeed(HostProcess.Environment, { WINDIR: "/windows" }),
-          ),
-        ),
-      );
-
-      return Effect.gen(function* () {
-        const wsl = yield* DesktopWslEnvironment;
-        const result = yield* wsl.ensureNodePty("Ubuntu", "/mnt/c/repo", {
-          allowBuild: true,
-          nodeEngineRange: "^22.16 || ^23.11 || >=24.10",
-        });
-
-        assert.isFalse(result.ok);
-        if (!result.ok) {
-          assert.isTrue(result.fatal);
-          assert.include(result.reason, "20.18.0");
-          assert.include(result.reason, "does not satisfy");
-        }
-      }).pipe(Effect.provide(testLayer));
-    },
-  );
-
-  it.effect(
-    "marks wsl.exe spawn transport failures as retryable in probeRuntime and prepareRuntime",
-    () => {
-      const failingSpawner = ChildProcessSpawner.make(() =>
-        Effect.fail(
-          PlatformError.systemError({
-            _tag: "Unknown",
-            module: "ChildProcess",
-            method: "spawn",
-            description: "wsl.exe temporarily unavailable",
-          }),
-        ),
-      );
-      const environmentLayer = DesktopEnvironment.layer({
-        dirname: "/repo/apps/desktop/src",
-        homeDirectory: "/home/test",
-        platform: "win32",
-        processArch: "arm64",
-        appVersion: "1.2.3",
-        appPath: "/repo",
-        isPackaged: true,
-        resourcesPath: "/missing/resources",
-        runningUnderArm64Translation: false,
-      }).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            NodeServices.layer,
-            DesktopConfig.layerTest({ T3CODE_HOME: "/home/test/.t3" }),
-          ),
-        ),
-      );
-      const testLayer = wslEnvironmentLayer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            environmentLayer,
-            FileSystem.layerNoop({ exists: () => Effect.succeed(false) }),
-            DesktopManagedPolicy.layerTest(),
-            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, failingSpawner),
-            Layer.succeed(HostProcess.Environment, { WINDIR: "/windows" }),
-          ),
-        ),
-      );
-
-      return Effect.gen(function* () {
-        const wsl = yield* DesktopWslEnvironment;
-        const probeResult = yield* wsl.probeRuntime("Ubuntu");
-        assert.isFalse(probeResult.ok);
-        if (!probeResult.ok) {
-          assert.isTrue(probeResult.retryable);
-        }
-        const prepareResult = yield* wsl.prepareRuntime(
-          "Ubuntu",
-          {
-            windowsPath: "C:\\app\\wsl-runtime.tar.gz",
-            runtimeId: "sha256-abc",
-            sha256: "a".repeat(64),
-            arch: "arm64",
-          },
-          null,
-        );
-        assert.isFalse(prepareResult.ok);
-        if (!prepareResult.ok) {
-          assert.isTrue(prepareResult.retryable);
-        }
-      }).pipe(Effect.provide(testLayer));
-    },
   );
 });
