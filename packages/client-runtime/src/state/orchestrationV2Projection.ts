@@ -346,8 +346,8 @@ function upsertVisibleTurnItem(
   latestLocalTurnOrdinal: number | null | undefined,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const rows = projection.visibleTurnItems;
-  // Streamed updates land on the newest rows. Item ids are unique, so the
-  // search can start there.
+  // Streamed updates land on the newest rows, so the search starts there. A fork's
+  // inherited rows can repeat a local item id; only the thread tells them apart.
   let index = rows.length - 1;
   // The same scan checks whether a new item can append without the ordering
   // pass: it is later than every local row and no position needs renumbering.
@@ -371,11 +371,7 @@ function upsertVisibleTurnItem(
     item,
   };
   const previous = index === -1 ? undefined : rows[index]!;
-  if (
-    previous !== undefined &&
-    previous.visibility === next.visibility &&
-    previous.sourceThreadId === next.sourceThreadId
-  ) {
+  if (previous !== undefined && previous.visibility === next.visibility) {
     if (previous.item === item) return rows;
     if (previous.item.ordinal === item.ordinal) {
       return replaceProjectionArrayItem(rows, index, { ...next, position: previous.position });
@@ -390,8 +386,8 @@ function upsertVisibleTurnItem(
   }
   if (index === -1 && canAppend) return [...rows, { ...next, position: rows.length }];
   // The item goes before the first later local row, as if its old row were
-  // removed first. Inserts, reorders, and inherited-to-local changes need
-  // this ordering pass; replacements above preserve every other row.
+  // removed first. Inserts and reorders need this ordering pass; replacements
+  // above preserve every other row.
   let insertion = rows.length;
   for (let candidate = 0; candidate < rows.length; candidate += 1) {
     const row = rows[candidate]!;

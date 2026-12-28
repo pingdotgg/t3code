@@ -613,83 +613,28 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     const next = applyOrchestrationV2ProjectionEvent(projection, event);
     expect(next?.visibleTurnItems).toEqual([inheritedRow]);
     expect(next?.visibleTurnItems[0]).toBe(inheritedRow);
-  });
 
-  it("keeps inherited rows with the same item id out of local visibility updates", () => {
-    const sharedItemId = TurnItemId.make("shared-item");
-    const sourceThreadId = ThreadId.make("thread-fork-source");
-    const rolledBackRunId = RunId.make("run-rolled-back");
-    const rolledBackRun = { ...run, id: rolledBackRunId, status: "rolled_back" as const };
-    const command = (output: string) =>
-      commandItem("shared-item", output) as Extract<
-        OrchestrationV2TurnItem,
-        { readonly type: "command_execution" }
-      >;
-    const inheritedItem = { ...command("parent"), threadId: sourceThreadId };
-    const localItem = { ...command("local"), runId: rolledBackRunId };
-    const inheritedRow = {
-      position: 0,
-      visibility: "inherited" as const,
-      sourceThreadId,
-      sourceItemId: inheritedItem.id,
-      item: inheritedItem,
+    // Item ids are only unique within a thread.
+    const sameIdRow = {
+      ...inheritedRow,
+      sourceItemId: local.id,
+      item: { ...inherited, id: local.id },
     };
-    const localRow = {
-      position: 1,
-      visibility: "local" as const,
-      sourceThreadId: threadId,
-      sourceItemId: localItem.id,
-      item: localItem,
-    };
-    const event = (payload: OrchestrationV2TurnItem) =>
-      ({
-        id: "event-shared-item",
+    const updated = commandItem(local.id, "updated");
+    const updateLocal = (
+      runs: OrchestrationV2ThreadProjection["runs"],
+      visibleTurnItems: OrchestrationV2ThreadProjection["visibleTurnItems"],
+    ) =>
+      applyOrchestrationV2ProjectionEvent({ ...projection, runs, visibleTurnItems }, {
+        id: "event-local-update",
         type: "turn-item.updated",
         threadId,
         occurredAt: now,
-        payload,
-      }) as OrchestrationV2DomainEvent;
-
-    const hiddenLocal = applyOrchestrationV2ProjectionEvent(
-      {
-        ...emptyProjection,
-        runs: [rolledBackRun],
-        turnItems: [localItem],
-        visibleTurnItems: [inheritedRow, localRow],
-      },
-      event({ ...localItem, output: "hidden update" }),
-    );
-    expect(hiddenLocal?.visibleTurnItems).toEqual([inheritedRow]);
-    expect(hiddenLocal?.visibleTurnItems[0]).toBe(inheritedRow);
-    expect(hiddenLocal?.turnItems[0]).toMatchObject({ output: "hidden update" });
-
-    const visibleLocal = { ...command("local"), id: sharedItemId };
-    const visibleLocalRow = {
-      position: 0,
-      visibility: "local" as const,
-      sourceThreadId: threadId,
-      sourceItemId: visibleLocal.id,
-      item: visibleLocal,
-    };
-    const withInheritedAfter = applyOrchestrationV2ProjectionEvent(
-      {
-        ...emptyProjection,
-        runs: [run],
-        turnItems: [visibleLocal],
-        visibleTurnItems: [visibleLocalRow, { ...inheritedRow, position: 1 }],
-      },
-      event({ ...visibleLocal, output: "live update" }),
-    );
-    expect(withInheritedAfter?.visibleTurnItems).toHaveLength(2);
-    expect(
-      withInheritedAfter?.visibleTurnItems.map((row) => [
-        row.visibility,
-        row.sourceThreadId,
-        row.item.type === "command_execution" ? row.item.output : undefined,
-      ]),
-    ).toEqual([
-      ["local", threadId, "live update"],
-      ["inherited", sourceThreadId, "parent"],
+        payload: updated,
+      } as OrchestrationV2DomainEvent)?.visibleTurnItems;
+    expect(updateLocal([run], [sameIdRow])).toEqual([sameIdRow, { ...localRow, item: updated }]);
+    expect(updateLocal([{ ...run, status: "rolled_back" }], [sameIdRow, localRow])).toEqual([
+      sameIdRow,
     ]);
   });
 });
