@@ -1006,6 +1006,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         ];
         let headSha = "aaaaaaaaaa";
         let status = "pending";
+        let workflowRunsUnread = false;
         const events = yield* Queue.unbounded<void>();
         const following = yield* Deferred.make<void>();
         const detailReads = yield* Queue.unbounded<void>();
@@ -1027,6 +1028,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                   }),
                   headSha,
                   checks,
+                  ...(workflowRunsUnread && { workflowRunsUnread: true as const }),
                 }),
               ),
             activity: () =>
@@ -1095,19 +1097,9 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         yield* Queue.offer(events, undefined);
         // The clock never moves, so no sweep can be the one that reads the failure.
         yield* Queue.take(detailReads);
-        // A failed workflow lookup is not a running job. An unchanged sweep
-        // should not fetch the full detail again just for its placeholder.
-        checks = [
-          ...checks,
-          {
-            name: "Workflow status",
-            status: "pending",
-            description: null,
-            url: null,
-            placeholder: true,
-          },
-        ];
-        status = "failed and workflow status unavailable";
+        // Unread workflow runs alone must not make an unchanged sweep read the detail again.
+        workflowRunsUnread = true;
+        status = "failed and another check passed";
         yield* Queue.offer(events, undefined);
         yield* Queue.take(detailReads);
         // A sweep waits for the change read in flight.
