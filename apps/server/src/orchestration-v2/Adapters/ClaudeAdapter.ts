@@ -13517,17 +13517,92 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return undefined;
         });
 
+        // A background subagent keeps launching shells after the root turn settles.
+        const findLaunchingToolCall = Effect.fnUntraced(function* (
+          activeContext: ActiveClaudeTurnContext | null,
+          toolUseId: string,
+        ) {
+          return (
+            activeContext?.toolCalls.get(toolUseId) ??
+            subagentToolCalls.get(toolUseId) ??
+            (yield* findWorkflowMemberToolCall(toolUseId))
+          );
+        });
+
+        const startTaskOutputTail = Effect.fnUntraced(function* (
+          liveQuery: ClaudeLiveQueryContext,
+          activeContext: ActiveClaudeTurnContext | null,
+          message: SDKMessage,
+        ) {
+          if (
+            message.type !== "system" ||
+            message.subtype !== "task_started" ||
+            message.task_type !== "local_bash" ||
+            message.tool_use_id === undefined ||
+            liveQuery.taskOutputRoot === undefined
+          ) {
+            return;
+          }
+          const toolCall = yield* findLaunchingToolCall(activeContext, message.tool_use_id);
+          if (
+            toolCall?.classification.itemType !== "command_execution" ||
+            taskOutputTails.has(toolCall.nativeItemId)
+          ) {
+            return;
+          }
+          const target = {
+            driver: CLAUDE_PROVIDER,
+            threadId: toolCall.threadId,
+            itemId: idAllocator.derive.turnItemFromProviderItem({
+              driver: CLAUDE_PROVIDER,
+              nativeItemId: toolCall.nativeItemId,
+            }),
+          };
+          const stop = yield* Deferred.make<void>();
+          const state = { inBackground: message.is_backgrounded === true, ended: false };
+          const fiber = yield* tailClaudeTaskOutput({
+            root: liveQuery.taskOutputRoot,
+            fallbackRoots: liveQuery.fallbackTaskOutputRoots,
+            sessionId: message.session_id,
+            taskId: message.task_id,
+            stop,
+            inBackground: () => state.inBackground,
+            onChunk: (chunk) =>
+              emitProviderEvent({ type: "command_output.delta", ...target, chunk }),
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.ensuring(
+              Effect.suspend(() => {
+                state.ended = true;
+                return state.inBackground
+                  ? emitProviderEvent({
+                      type: "command_output.background",
+                      ...target,
+                      running: false,
+                    })
+                  : Effect.void;
+              }),
+            ),
+            Effect.forkIn(sessionScope),
+          );
+          taskOutputTails.set(toolCall.nativeItemId, {
+            fiber,
+            stop,
+            taskId: message.task_id,
+            nativeThreadId: liveQuery.nativeThreadId,
+            state,
+          });
+        });
+
         const backgroundTaskLaunch = Effect.fnUntraced(function* (
           activeContext: ActiveClaudeTurnContext | null,
           toolUseId: string | undefined,
         ) {
-          // A background subagent keeps launching shells after the root turn settles.
           const launch =
             toolUseId === undefined
               ? undefined
-              : (activeContext?.toolCalls.get(toolUseId) ??
-                subagentToolCalls.get(toolUseId) ??
-                (yield* findWorkflowMemberToolCall(toolUseId)));
+              : yield* findLaunchingToolCall(activeContext, toolUseId);
           const command =
             launch?.classification.itemType === "command_execution" ||
             launch?.toolName === "Monitor"
@@ -13567,6 +13642,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return typeof taskId === "string" ? [taskId] : [];
               }),
             );
+            // A workflow member's transcript can settle a moved command without naming its task.
+            for (const tail of taskOutputTails.values()) {
+              if (listedTaskIds.has(tail.taskId)) tail.state.inBackground = true;
+            }
             const monitorTasks = yield* endClaudeMonitorTasks(
               (taskId, task) =>
                 task.nativeThreadId === input.nativeThreadId && !listedTaskIds.has(taskId),
@@ -14090,6 +14169,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 });
               }
             } else {
+              yield* startTaskOutputTail(liveQuery, null, message);
               yield* applyBackgroundTaskRosterMessage({
                 nativeThreadId: liveQuery.nativeThreadId,
                 message,
@@ -15070,60 +15150,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               if (tailedCall !== undefined && message.is_backgrounded === true) {
                 tailedCall.backgrounded = true;
               }
-              if (
-                liveQuery.taskOutputRoot !== undefined &&
-                message.task_type === "local_bash" &&
-                tailedCall?.classification.itemType === "command_execution" &&
-                !taskOutputTails.has(tailedCall.nativeItemId)
-              ) {
-                const itemId = idAllocator.derive.turnItemFromProviderItem({
-                  driver: CLAUDE_PROVIDER,
-                  nativeItemId: tailedCall.nativeItemId,
-                });
-                const stop = yield* Deferred.make<void>();
-                const state = { inBackground: message.is_backgrounded === true, ended: false };
-                const fiber = yield* tailClaudeTaskOutput({
-                  root: liveQuery.taskOutputRoot,
-                  fallbackRoots: liveQuery.fallbackTaskOutputRoots,
-                  sessionId: message.session_id,
-                  taskId: message.task_id,
-                  stop,
-                  inBackground: () => state.inBackground,
-                  onChunk: (chunk) =>
-                    emitProviderEvent({
-                      type: "command_output.delta",
-                      driver: CLAUDE_PROVIDER,
-                      threadId: tailedCall.threadId,
-                      itemId,
-                      chunk,
-                    }),
-                }).pipe(
-                  Effect.provideService(FileSystem.FileSystem, fileSystem),
-                  Effect.provideService(Path.Path, path),
-                  Effect.ensuring(
-                    Effect.suspend(() => {
-                      state.ended = true;
-                      return state.inBackground
-                        ? emitProviderEvent({
-                            type: "command_output.background",
-                            driver: CLAUDE_PROVIDER,
-                            threadId: tailedCall.threadId,
-                            itemId,
-                            running: false,
-                          })
-                        : Effect.void;
-                    }),
-                  ),
-                  Effect.forkIn(sessionScope),
-                );
-                taskOutputTails.set(tailedCall.nativeItemId, {
-                  fiber,
-                  stop,
-                  taskId: message.task_id,
-                  nativeThreadId: liveQuery.nativeThreadId,
-                  state,
-                });
-              }
+              yield* startTaskOutputTail(liveQuery, context, message);
               context.ignoredTaskIds.add(message.task_id);
               yield* applyBackgroundTaskRosterMessage({
                 nativeThreadId: liveQuery.nativeThreadId,

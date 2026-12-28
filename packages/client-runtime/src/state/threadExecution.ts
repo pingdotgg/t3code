@@ -7,7 +7,7 @@ import {
   usageLimitRunPresentedAsLatest,
   usageLimitNoticeResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES, type ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -1021,6 +1021,23 @@ export function makeBackgroundWorkTurnItemsSelector(
     }
     return matches;
   };
+}
+
+/**
+ * The output stream of a listed command. Its row can settle while it still prints, and a
+ * subagent's command has its row in the subagent's thread, outside `item`'s projection.
+ */
+export function backgroundCommandOutputTarget(
+  threadId: ThreadId,
+  task: OrchestrationV2PendingBackgroundTask | undefined,
+  item: ThreadStructure["turnItems"][number] | undefined,
+): { readonly threadId: ThreadId; readonly itemId: TurnItemId } | null {
+  const command = item?.type === "command_execution" ? item : undefined;
+  const itemId =
+    command?.id ?? (item === undefined && task?.kind === "command" ? task.itemId : undefined);
+  return itemId === undefined
+    ? null
+    : { threadId: task?.sourceThreadId ?? command?.threadId ?? threadId, itemId };
 }
 
 export function presentPendingBackgroundWork(
