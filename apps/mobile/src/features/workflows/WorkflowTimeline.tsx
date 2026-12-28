@@ -488,7 +488,17 @@ export function WorkflowTimeline(props: {
               palette={palette}
               name={gt`${{ count: row.beats.length }} in parallel`}
               aside={null}
-              verb={working ? gt`${{ count: running }} running` : null}
+              verb={
+                working
+                  ? gt`${plural(
+                      { count: running },
+                      {
+                        one: gtPart`${{ count: running }} running`,
+                        other: gtPart`${{ count: running }} running`,
+                      },
+                    )}`
+                  : null
+              }
               time={running > 0 ? null : workflowStepTime(endMs - startMs, m, locale)}
             />
             <BranchOut palette={palette} />

@@ -461,7 +461,19 @@ export function WorkflowTimeline(props: {
               }
               name={m(msg`${{ count: row.beats.length }} in parallel`)}
               aside={null}
-              verb={working ? m(msg`${{ count: running }} running`) : null}
+              verb={
+                working
+                  ? m(
+                      msg`${plural(
+                        { count: running },
+                        {
+                          one: part`${{ count: running }} running`,
+                          other: part`${{ count: running }} running`,
+                        },
+                      )}`,
+                    )
+                  : null
+              }
               time={running > 0 ? null : workflowStepTime(endMs - startMs, m, locale)}
             />
             <View>
