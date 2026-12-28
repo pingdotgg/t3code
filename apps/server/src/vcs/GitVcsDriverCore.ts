@@ -2918,9 +2918,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     function* (
       gitCommonDir: string,
       remoteName: string,
-      background?: { readonly sshEnv: NodeJS.ProcessEnv; readonly headUnmoved: boolean },
+      background?: {
+        readonly sshEnv: NodeJS.ProcessEnv;
+        readonly headDue: boolean;
+        readonly headUnmoved: boolean;
+      },
     ) {
-      if (background !== undefined && !(yield* remoteHeadDue(gitCommonDir, remoteName))) return;
+      if (background?.headDue === false) return;
       const key = `${gitCommonDir}\0${remoteName}`;
       remoteHeadRefreshedAt.delete(key);
       remoteHeadRefreshedAt.set(key, yield* Clock.currentTimeMillis);
@@ -3019,6 +3023,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       fileSystem.makeTempDirectory({ directory: objectsPath, prefix: "tmp_objdir-t3code-" }),
       Effect.fnUntraced(function* (privateObjects) {
         const sshEnv = yield* statusFetchSshEnv(fetchCwd, gitCommonDir);
+        // Decided once: a check that falls due while the fetch runs would miss what it reports.
+        const headDue = yield* remoteHeadDue(gitCommonDir, remoteName);
         const refreshEnv = yield* upstreamRefreshEnvironment;
         // We clear inherited GIT_ALTERNATE_OBJECT_DIRECTORIES. Only this file can start
         // an alternates chain, and Git must resolve it again if a nested alternate changes.
@@ -3117,7 +3123,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // `ls-remote` makes the remote list every ref, pull requests included. From Git 2.48 this
           // fetch can name a moved default branch on stdout instead, unless it is `--quiet`.
           const reportsHead =
-            (yield* remoteHeadDue(gitCommonDir, remoteName)) &&
+            headDue &&
             (yield* gitAtLeast(fetchCwd, 48)) &&
             (yield* followsRemoteHead(fetchCwd, ["--git-dir", gitCommonDir], remoteName)) &&
             (yield* fetchesEveryBranch(fetchCwd, ["--git-dir", gitCommonDir], remoteName));
@@ -3152,7 +3158,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   ),
             ),
           );
-          return { sshEnv, headUnmoved: reportsHead && stdout === "" };
+          return { sshEnv, headDue, headUnmoved: reportsHead && stdout === "" };
         }
         const { stderr } = yield* executeGit(
           "GitVcsDriver.fetchRemoteForStatus.download",
@@ -3162,7 +3168,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
         yield* adoptPrivateObjects(privateObjects, objectsPath);
         // A dry run names each ref it would move on stderr and is silent when none would.
-        if (stderr.trim() === "") return { sshEnv, headUnmoved: false };
+        if (stderr.trim() === "") return { sshEnv, headDue, headUnmoved: false };
         // This fetch may only move refs to objects the repository now holds. If the remote moved
         // on since the dry run it would download, so it gets an object directory where `pack` is
         // a file and every transfer is a pack: it then fails, moves nothing, and the next poll
@@ -3176,7 +3182,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ["-c", "fetch.unpackLimit=1", ...fetchArgs("--quiet")],
           options(sealedObjects),
         ).pipe(Effect.ensuring(invalidateRefs));
-        return { sshEnv, headUnmoved: false };
+        return { sshEnv, headDue, headUnmoved: false };
       }),
       (privateObjects) =>
         fileSystem
