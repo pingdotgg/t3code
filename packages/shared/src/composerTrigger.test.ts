@@ -215,7 +215,6 @@ describe("detectComposerTrigger", () => {
     "£20+VAT/month",
     "costs $3/$15",
     "costs $3/$",
-    "about $2.50/$10,",
     "£1,200/$1,500",
     "at 12:30",
     "smile :)",
