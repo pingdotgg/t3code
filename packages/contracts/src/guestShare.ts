@@ -81,6 +81,7 @@ const GUEST_SHARE_CREATE_MESSAGES = {
   disabled: "Guest links are off. Turn them on in Settings > Labs.",
   connect_unavailable: "Guest links need a running T3 Connect tunnel.",
   thread_unavailable: "This thread cannot be shared.",
+  private_slack_data: "Threads that read personal Slack messages cannot be shared with guests.",
   read_failed: "Failed to read the shared thread.",
   changed: "The guest link changed while it was being created.",
 } as const;
@@ -92,6 +93,7 @@ export class GuestShareCreateError extends Schema.TaggedError<GuestShareCreateEr
       "disabled",
       "connect_unavailable",
       "thread_unavailable",
+      "private_slack_data",
       "read_failed",
       "changed",
     ]),

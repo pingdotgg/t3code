@@ -334,6 +334,7 @@ export type ServerSettingsPage = "threads" | "source-control" | "worktrees" | "m
 export type SettingsRoutes = {
   Settings: undefined;
   Tandem: undefined;
+  Integrations: undefined;
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
   Access: undefined;

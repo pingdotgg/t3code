@@ -46,6 +46,7 @@ import {
 import { WRITE_WINDOW_TAG, WRITE_WINDOWS_TAG } from "./chatMessages.ts";
 import { openRelayConnection, type RelayConnection } from "./relayConnection.ts";
 import * as TeamRelay from "./TeamRelay.ts";
+import { isPersonalSlackThreadOrAncestor } from "./personalSlackTaint.ts";
 import * as TeamRelayHost from "./TeamRelayHost.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
 import {
@@ -470,6 +471,7 @@ const make = Effect.gen(function* () {
     yield* sql`UPDATE team_relay_bot_thread SET bot_thread_group_id = ${botThread}
       WHERE thread_id = ${threadId}`;
     if (isOwner) return;
+    if (yield* isPersonalSlackThreadOrAncestor(sql, threadId)) return;
     const shared = yield* sql`SELECT 1 FROM team_relay_bot_share
       WHERE thread_id = ${threadId} AND person_id = ${person.personId}`;
     if (shared.length > 0) return;

@@ -213,6 +213,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.teamRelayRotateKey]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayStartTruSphereSignIn]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayConnectTruSphere]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPersonalSlack]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayCompleteTruSphereSignIn]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayCancelTruSphereSignIn]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayOrg]: AuthSettingsWriteScope,

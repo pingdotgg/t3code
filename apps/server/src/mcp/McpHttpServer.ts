@@ -59,6 +59,8 @@ import * as McpSignInNotices from "./McpSignInNotices.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as KevBinding from "../bots/KevBinding.ts";
+import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import {
   type AgentThread,
@@ -181,6 +183,12 @@ import * as ServerExtensionHost from "../extensions/ServerExtensionHost.ts";
 import { extensionHandlers, extensionToolkit } from "./toolkits/extension/tools.ts";
 import * as MessagingHandlers from "./toolkits/messaging/handlers.ts";
 import { MessagingToolkit } from "./toolkits/messaging/tools.ts";
+import * as PersonalSlackHandlers from "./toolkits/personalSlack/handlers.ts";
+import {
+  PERSONAL_SLACK_TOOL_NAMES,
+  PersonalSlackToolkit,
+  SLACK_SEND_MESSAGE_TOOL,
+} from "./toolkits/personalSlack/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
@@ -2337,7 +2345,12 @@ const layerDeferredListing = McpServer.visibility(
   { global: true },
 );
 
-const BOT_ONLY_TOOLS: ReadonlySet<string> = new Set([BOT_ROUTINES_TOOL, ...configureToolNames]);
+const PERSONAL_SLACK_TOOLS: ReadonlySet<string> = new Set(PERSONAL_SLACK_TOOL_NAMES);
+const BOT_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  BOT_ROUTINES_TOOL,
+  ...configureToolNames,
+  ...PERSONAL_SLACK_TOOL_NAMES,
+]);
 
 /**
  * A bot's thread lists and calls only the T3 tools its policy allows. `tool_call` would reach the
@@ -2369,6 +2382,13 @@ const layerBotToolFence = McpServer.visibility(
       // Changing The Hub, or messaging the owner's other threads, is for the owner's own turns of
       // their enabled personal bot, never a helper's.
       const qualified = mcpToolName(T3_MCP_SERVER_NAME, target);
+      if (PERSONAL_SLACK_TOOLS.has(target)) {
+        if (!bot.enabled || bot.kind !== "personal" || caller?.subagent === true) return false;
+        if (method === "tools/list") {
+          return target !== SLACK_SEND_MESSAGE_TOOL || botToolAllowed(bot.toolPolicy, qualified);
+        }
+        return true;
+      }
       if (BOT_OWNER_CONFIGURE_TOOLS.has(qualified) || qualified === BOT_THREAD_SEND_TOOL) {
         if (!bot.enabled || bot.kind !== "personal" || caller?.subagent === true) return false;
         if (method === "tools/list") return true;
@@ -2535,8 +2555,21 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
+/** Personal Slack through TruSphere: private owner personal-bot tools only. */
+const layerPersonalSlack = toolkitRegistration(
+  PersonalSlackToolkit,
+  PersonalSlackHandlers.layer,
+).pipe(
+  Layer.provide(
+    SignedHttpClient.layerLive.pipe(
+      Layer.provide(KevBinding.layerSignedHttpCredential),
+      Layer.provide(KevBinding.layerLive),
+    ),
+  ),
+);
+
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+  Layer.mergeAll(layerTools, layerPersonalSlack, layerToolSearch, layerMilestoneEvents).pipe(
     Layer.provide(Layer.merge(ToolFailures.layer, McpCallBudget.layer)),
   ),
 );

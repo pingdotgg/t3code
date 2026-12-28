@@ -35,6 +35,8 @@ import {
   TeamRelayPeople,
   TeamRelayRetentionPolicy,
   TEAM_RELAY_TRUSPHERE_RETURN_PATH,
+  type PersonalSlackAction,
+  type PersonalSlackResult,
   type TeamRelayAdminAction,
   type TeamRelayComplianceAction,
   type TeamRelayComplianceResult,
@@ -57,7 +59,10 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as KevBinding from "../bots/KevBinding.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 import { nostrAuthorization, signHttpAuth, TEAM_RELAY_KEY_SECRET } from "./nip98.ts";
+import { makePersonalSlack } from "./personalSlack.ts";
 
 const ADMIN_CONTENT_TYPE = "application/nostr+json+rpc";
 const GOOGLE_SIGN_IN_PATH = "/auth/google";
@@ -170,6 +175,9 @@ export class TeamRelay extends Context.Service<
       action: TeamRelayComplianceAction,
       clientSessionId: string,
     ) => Effect.Effect<TeamRelayComplianceResult, TeamRelayError>;
+    readonly personalSlack: (
+      input: PersonalSlackAction,
+    ) => Effect.Effect<PersonalSlackResult, TeamRelayError>;
   }
 >()("t3/teamRelay/TeamRelay") {}
 
@@ -470,6 +478,8 @@ const make = Effect.gen(function* () {
   const httpServer = yield* Effect.serviceOption(HttpServer.HttpServer);
   // Absent where Kev isn't wired (CLI, tests); sign-in then binds at the relay only.
   const kevBinding = yield* Effect.serviceOption(KevBinding.KevBinding);
+  const signedHttp = yield* Effect.serviceOption(SignedHttpClient.SignedHttpClient);
+  const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const serverEnvironment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
   /** NIP-11 pubkeys by relay URL; a relay's key doesn't change while it runs. */
   const relayPubkeys = new Map<string, string>();
@@ -1460,6 +1470,11 @@ const make = Effect.gen(function* () {
     holds,
     compliance,
     complianceDirectory,
+    personalSlack: makePersonalSlack(
+      status,
+      Option.getOrUndefined(signedHttp),
+      Option.getOrUndefined(sql),
+    ),
     credentials,
     call: Effect.fn("TeamRelay.callRelay")(function* (method, params, key) {
       return yield* call(yield* requireUrl, method, params, key);

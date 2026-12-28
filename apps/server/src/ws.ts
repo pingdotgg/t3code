@@ -3844,6 +3844,7 @@ const layerWsRpc = (
           [WS_METHODS.teamRelayStartTruSphereSignIn]: (input) =>
             teamRelay.startTruSphereSignIn(input),
           [WS_METHODS.teamRelayConnectTruSphere]: () => teamRelay.connectTruSphere,
+          [WS_METHODS.teamRelayPersonalSlack]: (input) => teamRelay.personalSlack(input),
           [WS_METHODS.teamRelayCompleteTruSphereSignIn]: (input) =>
             teamRelay.completeTruSphereSignIn(input),
           [WS_METHODS.teamRelayCancelTruSphereSignIn]: (input) =>

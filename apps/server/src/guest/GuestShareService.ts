@@ -38,8 +38,10 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { base64UrlDecodeUtf8, base64UrlEncode, timingSafeEqualBase64Url } from "../auth/utils.ts";
+import { isPersonalSlackThreadOrAncestor } from "../teamRelay/personalSlackTaint.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import * as PayloadSigner from "../auth/PayloadSigner.ts";
 import {
@@ -270,6 +272,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const analytics = yield* AnalyticsService.AnalyticsService;
   const documents = yield* DocumentText.DocumentText;
+  const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const signer = yield* PayloadSigner.make(SIGNING_SECRET_NAME);
   /** A truncated HMAC keeps invite links short. 128 bits is still far beyond guessing range. */
   const inviteSignature = (shareId: string) =>
@@ -391,7 +394,9 @@ const make = Effect.gen(function* () {
       thread.deletedAt !== null ||
       DateTime.toEpochMillis(now) >= Date.parse(share.expiresAt) ||
       (kind === "session" && share.guestName === null) ||
-      (yield* connectHostname) !== share.host
+      (yield* connectHostname) !== share.host ||
+      (Option.isSome(sql) &&
+        (yield* isPersonalSlackThreadOrAncestor(sql.value, claims.value.threadId)))
     ) {
       return yield* inactive;
     }
@@ -405,6 +410,9 @@ const make = Effect.gen(function* () {
     const host = yield* connectHostname;
     if (host === null) {
       return yield* new GuestShareCreateError({ reason: "connect_unavailable" });
+    }
+    if (Option.isSome(sql) && (yield* isPersonalSlackThreadOrAncestor(sql.value, input.threadId))) {
+      return yield* new GuestShareCreateError({ reason: "private_slack_data" });
     }
     const shareId = GuestShareId.make(base64UrlEncode(yield* random.randomBytes(SHARE_ID_BYTES)));
     const now = yield* DateTime.now;

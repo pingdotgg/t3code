@@ -35,6 +35,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import { TEAM_RELAY_BOT_CHANNEL } from "../teamRelay/wakeProof.ts";
+import { BOT_PERSONAL_SLACK_SEND_TOOL, BOT_PERSONAL_SLACK_TOOLS } from "./toolPolicy.ts";
 import { isBrainPath } from "./BotWorkspace.ts";
 
 export type LiveTruSphereIdentityResult =
@@ -423,7 +424,14 @@ const effectiveToolPolicy = (
     // Only the owner's interactive chat can answer a provider question card.
     ...(ownerChat ? ["AskUserQuestion"] : []),
   ],
-  deny: stored.deny,
+  deny: [
+    ...stored.deny,
+    ...(kind !== "personal"
+      ? [...BOT_PERSONAL_SLACK_TOOLS]
+      : !ownerChat
+        ? [BOT_PERSONAL_SLACK_SEND_TOOL]
+        : []),
+  ],
   ...(kind === "personal" && stored.ownerGateway !== undefined
     ? { ownerGateway: stored.ownerGateway }
     : {}),

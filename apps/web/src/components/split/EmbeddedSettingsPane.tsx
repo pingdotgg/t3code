@@ -84,6 +84,11 @@ const ArchivedThreadsPanel = lazy(() =>
 const DiagnosticsSettingsPanel = lazy(() =>
   import("../settings/DiagnosticsSettings").then((m) => ({ default: m.DiagnosticsSettingsPanel })),
 );
+const IntegrationsSettingsPanel = lazy(() =>
+  import("../settings/PersonalSlackSettings").then((m) => ({
+    default: m.IntegrationsSettingsPanel,
+  })),
+);
 const OpenSourceLicensesPanel = lazy(() =>
   import("../settings/OpenSourceLicenses").then((m) => ({ default: m.OpenSourceLicensesPanel })),
 );
@@ -129,8 +134,9 @@ function renderSettingsSection(section: string) {
     case "tools":
       return <ToolsSettingsPanel />;
     case "browser":
-    case "integrations":
       return <BrowserSettingsPanel />;
+    case "integrations":
+      return <IntegrationsSettingsPanel />;
     case "devices":
       return <DevicesSettingsPanel />;
     case "scheduled-tasks":

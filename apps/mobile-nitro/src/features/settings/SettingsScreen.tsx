@@ -143,6 +143,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "McpServer":
     case "McpServerVariable":
       return "tools";
+    case "Integrations":
+      return "integrations";
     case "HomeWidgets":
       return "home-widgets";
     case "Projects":
@@ -523,6 +525,21 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`connector`,
           ],
           open: openPage("Tools"),
+        },
+        {
+          id: "integrations",
+          icon: "link",
+          title: m(msg("Integrations")),
+          disabled: noServer,
+          terms: [
+            "slack",
+            msg({ context: "settings search keyword" })`personal slack`,
+            msg({ context: "settings search keyword" })`routines`,
+            msg({ context: "settings search keyword" })`channels`,
+            msg({ context: "settings search keyword" })`direct messages`,
+            "trusphere",
+          ],
+          open: openPage("Integrations"),
         },
         ...(input.hasTandemEnabled
           ? [

@@ -31,6 +31,7 @@ export type SettingsPath =
   | "/settings/snap-shot"
   | "/settings/providers"
   | "/settings/tools"
+  | "/settings/integrations"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
@@ -125,6 +126,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/tandem": msg("Tandem"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/tools": msg("Tools"),
+  "/settings/integrations": msg("Integrations"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
@@ -174,6 +176,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     paths: [
       "/settings/providers",
       "/settings/tools",
+      "/settings/integrations",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -2020,6 +2023,24 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("team relay nostr url key org sign in trusphere status google client id")],
   },
   {
+    id: "slack",
+    title: msg("Personal Slack"),
+    to: "/settings/integrations",
+    targetId: "slack",
+    searchTerms: [
+      msg(
+        "slack personal dm channels threads mentions search routines trusphere connect disconnect",
+      ),
+    ],
+  },
+  {
+    id: "slack-routines",
+    title: msg("Routine Slack access"),
+    to: "/settings/integrations",
+    targetId: "slack-routines",
+    searchTerms: [msg("slack inbox triage scheduled routines bot toggle switch")],
+  },
+  {
     id: "trusphere-connection",
     title: msg("TruSphere connection"),
     to: "/settings/messaging",
@@ -2325,6 +2346,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/messaging": null,
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
+  "/settings/integrations": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
   "/settings/about": null,
@@ -2332,7 +2354,6 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
 };
 
 const RENAMED_SETTINGS_PATHS: ReadonlyMap<string, SettingsPath> = new Map([
-  ["/settings/integrations", "/settings/browser"],
   ["/settings/storage", "/settings/maintenance"],
   ["/settings/beta", "/settings/labs"],
 ]);

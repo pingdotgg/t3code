@@ -263,6 +263,8 @@ import {
 } from "./guestShare.ts";
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
+  PersonalSlackAction,
+  PersonalSlackResult,
   TeamRelayAdminAction,
   TeamRelayTruSphereSignIn,
   TeamRelayTruSphereSignInCancel,
@@ -984,6 +986,7 @@ export const WS_METHODS = {
   teamRelayRotateKey: "teamRelay.rotateKey",
   teamRelayStartTruSphereSignIn: "teamRelay.startTruSphereSignIn",
   teamRelayConnectTruSphere: "teamRelay.connectTruSphere",
+  teamRelayPersonalSlack: "teamRelay.personalSlack",
   teamRelayCompleteTruSphereSignIn: "teamRelay.completeTruSphereSignIn",
   teamRelayCancelTruSphereSignIn: "teamRelay.cancelTruSphereSignIn",
   teamRelayOrg: "teamRelay.org",
@@ -2006,6 +2009,12 @@ const WsTeamRelayRotateKeyRpc = Rpc.make(WS_METHODS.teamRelayRotateKey, {
 const WsTeamRelayConnectTruSphereRpc = Rpc.make(WS_METHODS.teamRelayConnectTruSphere, {
   payload: Schema.Struct({}),
   success: TeamRelayTruSphereConnect,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPersonalSlackRpc = Rpc.make(WS_METHODS.teamRelayPersonalSlack, {
+  payload: PersonalSlackAction,
+  success: PersonalSlackResult,
   error: TeamRelayRpcError,
 });
 
@@ -3498,6 +3507,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayRotateKeyRpc,
   WsTeamRelayStartTruSphereSignInRpc,
   WsTeamRelayConnectTruSphereRpc,
+  WsTeamRelayPersonalSlackRpc,
   WsTeamRelayCompleteTruSphereSignInRpc,
   WsTeamRelayCancelTruSphereSignInRpc,
   WsTeamRelayOrgRpc,
