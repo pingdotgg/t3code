@@ -127,6 +127,7 @@ import {
 } from "@t3tools/contracts/settings";
 import type { TerminalMetadataStreamEvent } from "@t3tools/contracts/terminal";
 import { OrchestrationSearchThreadsError } from "@t3tools/contracts/threadSearch";
+import { SrpRequestError } from "@t3tools/contracts/srp";
 import { WorkflowRequestError } from "@t3tools/contracts/workflow";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -197,6 +198,7 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
+import * as SrpService from "./srp/SrpService.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
@@ -3496,6 +3498,10 @@ const layerWsRpc = (
         const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
           new WorkflowRequestError({ message: error.message });
         const secretRequests = yield* SecretRequests.SecretRequests;
+        const srp = yield* SrpService.SrpService;
+        // The service's messages are built from its own attributes, so they are safe to send.
+        const toSrpRequestError = (error: SrpService.SrpProposalError) =>
+          new SrpRequestError({ message: error.message });
         const feedbackStore = yield* FeedbackStore.FeedbackStore;
         const guestShares = yield* GuestShareService.GuestShareService;
         const pullRequests = yield* PullRequestService.PullRequestService;
@@ -4810,6 +4816,12 @@ const layerWsRpc = (
                   }),
               ),
             ),
+          [WS_METHODS.srpGetProjectState]: (input) =>
+            srp.projectState(input.cwd).pipe(Effect.mapError(toSrpRequestError)),
+          [WS_METHODS.srpGenerateProposal]: (input) =>
+            srp.generateProposal(input.cwd).pipe(Effect.mapError(toSrpRequestError)),
+          [WS_METHODS.srpApplyProposal]: (input) =>
+            srp.applyProposal(input).pipe(Effect.mapError(toSrpRequestError)),
           [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
           [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
           [WS_METHODS.filesystemBrowse]: (input) =>

@@ -515,6 +515,7 @@ import {
   SecretStorePastedResult,
 } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
+import { SrpApplyOutcome, SrpProjectState, SrpProposal, SrpRequestError } from "./srp.ts";
 import {
   ProjectCloneActionInput,
   ProjectCloneActionResult,
@@ -557,6 +558,10 @@ export const WS_METHODS = {
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
   threadsMoveWorkspace: "threads.moveWorkspace",
+
+  srpGetProjectState: "srp.getProjectState",
+  srpGenerateProposal: "srp.generateProposal",
+  srpApplyProposal: "srp.applyProposal",
 
   shellOpenInEditor: "shell.openInEditor",
 
@@ -1920,6 +1925,29 @@ const WsThreadsMoveWorkspaceRpc = Rpc.make(WS_METHODS.threadsMoveWorkspace, {
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
+const WsSrpGetProjectStateRpc = Rpc.make(WS_METHODS.srpGetProjectState, {
+  payload: Schema.Struct({ cwd: TrimmedNonEmptyString }),
+  success: SrpProjectState,
+  error: Schema.Union([SrpRequestError, EnvironmentAuthorizationError]),
+});
+
+// Generating writes nothing: the proposal is held server-side for review.
+const WsSrpGenerateProposalRpc = Rpc.make(WS_METHODS.srpGenerateProposal, {
+  payload: Schema.Struct({ cwd: TrimmedNonEmptyString }),
+  success: SrpProposal,
+  error: Schema.Union([SrpRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsSrpApplyProposalRpc = Rpc.make(WS_METHODS.srpApplyProposal, {
+  payload: Schema.Struct({
+    proposalId: TrimmedNonEmptyString,
+    /** Explicit human approval; without it the server writes nothing. */
+    approved: Schema.Boolean,
+  }),
+  success: SrpApplyOutcome,
+  error: Schema.Union([SrpRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsShellOpenInEditorRpc = Rpc.make(WS_METHODS.shellOpenInEditor, {
   payload: LaunchEditorInput,
   error: Schema.Union([ExternalLauncherError, EnvironmentAuthorizationError]),
@@ -2992,6 +3020,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
   WsThreadsMoveWorkspaceRpc,
+  WsSrpGetProjectStateRpc,
+  WsSrpGenerateProposalRpc,
+  WsSrpApplyProposalRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,
