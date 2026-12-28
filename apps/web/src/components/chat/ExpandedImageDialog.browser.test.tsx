@@ -65,7 +65,7 @@ describe("ExpandedImageDialog", () => {
     }
   });
 
-  it("lets each gallery picture add to chat while the prior read is pending", async () => {
+  it("keeps pending gallery reads disabled when navigating back", async () => {
     const canvas = document.createElement("canvas");
     canvas.width = 20;
     canvas.height = 20;
@@ -87,17 +87,29 @@ describe("ExpandedImageDialog", () => {
       { router: false },
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "Add to chat" }));
+    const addToChat = () => screen.getByRole("button", { name: "Add to chat" });
+
+    await userEvent.click(addToChat());
+    await userEvent.keyboard("{ArrowRight}");
+    await expect
+      .element(screen.getByRole("region", { name: "two.png, zoomable image" }))
+      .toBeVisible();
+    await userEvent.click(addToChat());
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect
+      .element(screen.getByRole("region", { name: "one.png, zoomable image" }))
+      .toBeVisible();
+    await expect.element(addToChat()).toHaveAttribute("aria-disabled", "true");
+    expect(attach).toHaveBeenCalledTimes(2);
+
     await userEvent.keyboard("{ArrowRight}{ArrowRight}");
     await expect
       .element(screen.getByRole("region", { name: "three.png, zoomable image" }))
       .toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: "Add to chat" }))
-      .not.toHaveAttribute("aria-disabled", "true");
-    await userEvent.click(screen.getByRole("button", { name: "Add to chat" }));
+    await expect.element(addToChat()).not.toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(addToChat());
 
-    expect(attach).toHaveBeenCalledTimes(2);
+    expect(attach).toHaveBeenCalledTimes(3);
   });
 
   it("disables Draw on image when the image fails to load", async () => {

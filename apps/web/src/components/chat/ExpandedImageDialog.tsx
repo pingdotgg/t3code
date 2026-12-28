@@ -59,8 +59,8 @@ function AttachPreviewFileButton(props: {
 }) {
   const gt = useGT();
   const { readAttachmentFile, canReadMedia } = useMediaActions(props.source);
-  const [attachingKey, setAttachingKey] = useState<number | null>(null);
-  const attaching = attachingKey === props.itemKey;
+  const [attachingKeys, setAttachingKeys] = useState<ReadonlySet<number>>(() => new Set());
+  const attaching = attachingKeys.has(props.itemKey);
   const disabled = props.disabled || !canReadMedia || attaching;
   const label = gt`Add to chat`;
   return (
@@ -72,12 +72,14 @@ function AttachPreviewFileButton(props: {
           aria-disabled={disabled}
           onClick={() => {
             if (disabled) return;
-            setAttachingKey(props.itemKey);
-            void props
-              .onAttach(readAttachmentFile)
-              .finally(() =>
-                setAttachingKey((current) => (current === props.itemKey ? null : current)),
-              );
+            setAttachingKeys((current) => new Set(current).add(props.itemKey));
+            void props.onAttach(readAttachmentFile).finally(() => {
+              setAttachingKeys((current) => {
+                const next = new Set(current);
+                next.delete(props.itemKey);
+                return next;
+              });
+            });
           }}
           size="icon"
           variant="media-action"
