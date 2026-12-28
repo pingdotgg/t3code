@@ -10,6 +10,7 @@ nobody sees. Don't reword a line once it is published: it would show up as new a
 - DM Sans is the new default font. SF Pro and Geist Mono are in Settings → Appearance
 - Memory and disk show a percentage beside longer bars. Hover them for the amounts
 - Compact appears in place of the context percentage when you point at it
+- Long model names slide into view when you point at them or reach them with the arrow keys
 - Choose rounded or edge-to-edge pages in Settings → Appearance → Layout
 - Put the page links left of the sidebar or at its bottom
 - Read usage charts with the keyboard or by touch
