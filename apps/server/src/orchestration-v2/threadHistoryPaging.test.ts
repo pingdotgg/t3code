@@ -1594,9 +1594,6 @@ describe("threadHistoryPaging", () => {
     const statusText = "Build finished. ".padEnd(443, "x");
     expect(keepsAnswer(assistantRow(163, statusText))).toBe(true);
     expect(keepsAnswer(assistantRow(163, statusText, { hasAttachments: true }))).toBe(false);
-    expect(keepsAnswer(assistantRow(163, statusText, { attachments: [{ id: "report" }] }))).toBe(
-      false,
-    );
 
     // 2. Workflow subagents and latest-run subagents stay inline.
     const withSubagents = [

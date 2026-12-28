@@ -66,8 +66,8 @@ const LONG_REPLY_LENGTH = 400;
 const MAX_WORK_AFTER_DETAILED_ANSWER = 3;
 const MAX_STATUS_LENGTH = 512;
 const DETAILED_ANSWER_LENGTH = 2 * MAX_STATUS_LENGTH;
-// Server paging substitutes a string of this length for longer replies. Keep the
-// largest classification threshold so paged and live turns make the same decision.
+// Server paging replaces longer replies with a string of exactly this length, so it must be the
+// largest length any rule here compares against.
 export const TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS = DETAILED_ANSWER_LENGTH;
 
 function isShortInterimNarration(text: string): boolean {
@@ -296,8 +296,6 @@ export function selectRetainedTurnFoldAssistantIds(
       if (crossedPause || isSubstantiveReply(reply)) retained.add(reply.id);
     }
     if (entry.kind === "wake" || entry.kind === "background-wake") {
-      // The wake starts another segment. Check the preceding sign-off before
-      // the new terminal message replaces it.
       const answer = answerBeforeSignOff(entries, runReplyIndex, onUnread);
       if (answer !== null && !superseded?.has(answer.id)) retained.add(answer.id);
     }
@@ -336,6 +334,49 @@ export function selectRetainedTurnFoldAssistantIds(
   return retained;
 }
 
+/** Whether the walk back from a sign-off passes a reply too short to be the answer. */
+function isSkippableNote(entry: TurnFoldReplyEntry): boolean {
+  return (
+    entry.kind === "assistant" &&
+    (isAsyncAssistantReply(entry) || entry.text.trim().length < MIN_ANSWER_LENGTH)
+  );
+}
+
+/**
+ * The detailed answer a one-line status may follow. Matches on lengths and counts alone, so
+ * paging reads the tool names behind it only when there is such an answer.
+ */
+function detailedAnswerNear(
+  entries: ReadonlyArray<TurnFoldReplyEntry>,
+  statusIndex: number,
+  status: AssistantReply,
+): AssistantReply | null {
+  const statusText = status.text.trim();
+  if (
+    status.hasAttachments === true ||
+    statusText.includes("\n") ||
+    IMAGE_RE.test(statusText) ||
+    !isThinReply(statusText, MAX_STATUS_LENGTH)
+  ) {
+    return null;
+  }
+  let tools = 0;
+  const answer = replyBefore(entries, statusIndex, (skipped) => {
+    if (skipped.kind === "wake" || skipped.kind === "background-wake") return true;
+    if (skipped.kind !== "work") return isSkippableNote(skipped);
+    tools += 1;
+    return tools <= MAX_WORK_AFTER_DETAILED_ANSWER + MAX_HOUSEKEEPING_TOOLS;
+  });
+  if (answer === null || answer.text.trim().length < DETAILED_ANSWER_LENGTH) return null;
+  // The last of several long outputs in a row is not a standalone answer.
+  const previous = replyBefore(
+    entries,
+    entries.lastIndexOf(answer, statusIndex),
+    isAsyncAssistantReply,
+  );
+  return previous !== null && isSubstantiveReply(previous) ? null : answer;
+}
+
 /** The longer answer that the short reply at `signOffIndex` only signed off. */
 function answerBeforeSignOff(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
@@ -345,41 +386,28 @@ function answerBeforeSignOff(
   const signOff = entries[signOffIndex];
   if (signOff?.kind !== "assistant") return null;
   const signOffText = signOff.text.trim();
-  const shortSignOff = isThinReply(signOffText);
-  const status =
-    !signOff.hasAttachments &&
-    !signOffText.includes("\n") &&
-    !IMAGE_RE.test(signOffText) &&
-    isThinReply(signOffText, MAX_STATUS_LENGTH);
-  if (!shortSignOff && !status) return null;
+  const detailedAnswer = detailedAnswerNear(entries, signOffIndex, signOff);
+  const thinSignOff = isThinReply(signOffText);
+  if (!thinSignOff && detailedAnswer === null) return null;
+  const maxWorkItems =
+    detailedAnswer === null ? MAX_WORK_AFTER_LONG_ANSWER : MAX_WORK_AFTER_DETAILED_ANSWER;
   let housekeepingTools = 0;
   let workItems = 0;
   const reply = replyBefore(entries, signOffIndex, (skipped) => {
     if (skipped.kind === "wake" || skipped.kind === "background-wake") return true;
-    if (skipped.kind === "assistant") {
-      return isAsyncAssistantReply(skipped) || skipped.text.trim().length < MIN_ANSWER_LENGTH;
-    }
+    if (skipped.kind === "assistant") return isSkippableNote(skipped);
     if (toolMatches(skipped, HOUSEKEEPING_TOOL_RE, onUnread)) {
       housekeepingTools += 1;
       return housekeepingTools <= MAX_HOUSEKEEPING_TOOLS;
     }
     if (skipped.kind !== "work") return false;
     workItems += 1;
-    return workItems <= (status ? MAX_WORK_AFTER_DETAILED_ANSWER : MAX_WORK_AFTER_LONG_ANSWER);
+    return workItems <= maxWorkItems;
   });
   if (reply === null || reply.phase !== undefined) return null;
+  if (workItems > 0 && reply === detailedAnswer) return reply;
+  if (!thinSignOff) return null;
   const text = reply.text.trim();
-  if (!shortSignOff || workItems > MAX_WORK_AFTER_LONG_ANSWER) {
-    if (workItems === 0 || text.length < DETAILED_ANSWER_LENGTH) return null;
-    // A series of long outputs before more work belongs in deferred history.
-    // Only promote a standalone answer, not the last chunk of that series.
-    const previous = replyBefore(
-      entries,
-      entries.lastIndexOf(reply, signOffIndex),
-      isAsyncAssistantReply,
-    );
-    return previous !== null && isSubstantiveReply(previous) ? null : reply;
-  }
   if (workItems > 0 && text.length < LONG_REPLY_LENGTH) return null;
   return text.length >= signOffText.length * 1.5 && !isShortInterimNarration(text) ? reply : null;
 }

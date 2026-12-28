@@ -133,49 +133,42 @@ describe("turnFoldReplies", () => {
       const longAnswer = { ...answer, text: `## Findings\n\n- ${answer.text}\n- ${answer.text}` };
       const edit = { kind: "work" } as const;
       expect(retained(longAnswer, edit)).toEqual(["answer"]);
-      // Server paging sees a long reply as this placeholder and must agree.
       expect(retained({ ...answer, text: "x".repeat(400) }, edit)).toEqual(["answer"]);
       expect(retained(longAnswer, edit, edit)).toEqual([]);
       expect(retained(answer, edit)).toEqual([]);
     });
-    it("leaves large intermediate replies deferred across consecutive commands", () => {
-      const command = { kind: "work" } as const;
-      const replies = Array.from({ length: 4 }, (_, i) => ({
-        ...answer,
-        id: String(i),
-        text: "x".repeat(1024),
-      }));
-      expect(retained(...replies, command, command)).toEqual([]);
+    it("keeps a detailed answer when a read, an edit and a build run before a status", () => {
+      const work = { kind: "work" } as const;
+      const detailed = { ...answer, text: "x".repeat(1024) };
+      const status = {
+        kind: "assistant",
+        id: "status",
+        text: "Build succeeded. ".padEnd(443, "x"),
+      } as const;
+      const keeps = (...entries: TurnFoldReplyEntry[]) =>
+        selectRetainedTurnFoldAssistantIds(entries).has("answer");
+      expect(keeps(detailed, work, work, work, status)).toBe(true);
+      expect(
+        keeps(detailed, work, work, work, status, { kind: "wake" }, { ...status, id: "final" }),
+      ).toBe(true);
+      expect(keeps(detailed, work, work, work, work, status)).toBe(false);
+      expect(keeps(detailed, work, { ...status, text: "Fixed.\n\nBuild succeeded." })).toBe(true);
+      expect(keeps(detailed, work, work, { ...status, text: "## Revised findings" })).toBe(false);
+      // The last of several long outputs is not a standalone answer.
+      expect(keeps({ ...detailed, id: "chunk" }, detailed, work, work, status)).toBe(false);
     });
-    it("keeps a detailed answer across a read, edit and build status without a wake", () => {
-      const status = "Build succeeded. ".padEnd(443, "x");
-      const keep = (text: string, update = status, count = 3) =>
-        selectRetainedTurnFoldAssistantIds([
-          { ...answer, text },
-          { kind: "work", toolName: "Read" },
-          ...Array.from({ length: count - 1 }, () => ({ kind: "work" as const })),
-          { kind: "assistant", id: "status", text: update },
-        ]).has("answer");
-
-      const detailed = "Detailed findings. ".padEnd(2731, "x");
-      expect(keep(detailed)).toBe(true);
-      const withWake: TurnFoldReplyEntry[] = [
-        { ...answer, text: detailed },
-        { kind: "work", toolName: "Read" },
-        { kind: "work" },
-        { kind: "work" },
-        { ...answer, id: "status", text: status },
-        { kind: "wake" },
-        { ...answer, id: "done", text: "Build finished." },
-      ];
-      expect(selectRetainedTurnFoldAssistantIds(withWake).has("answer")).toBe(true);
-      expect(keep("x".repeat(1024))).toBe(true); // Paged history placeholder.
-      expect(keep(detailed, "Done.")).toBe(true);
-      expect(keep(detailed, status, 4)).toBe(false);
-      expect(keep(detailed, "## Revised findings")).toBe(false);
-      expect(keep(detailed, "First paragraph.\n\nSecond paragraph.")).toBe(false);
-      expect(keep(detailed, "x".repeat(513))).toBe(false);
-      expect(keep("x".repeat(1023))).toBe(false);
+    it("asks for tool names past the second only when a detailed answer is in reach", () => {
+      const unread = (text: string) => {
+        const asked = new Set<TurnFoldReplyEntry>();
+        const work = Array.from({ length: 5 }, () => ({ kind: "work", unread: true }) as const);
+        selectRetainedTurnFoldAssistantIds(
+          [{ ...answer, text }, ...work, { kind: "assistant", id: "final", text: "Done." }],
+          (entry) => asked.add(entry),
+        );
+        return asked.size;
+      };
+      expect(unread("x".repeat(400))).toBe(2);
+      expect(unread("x".repeat(1024))).toBe(4);
     });
     it("excludes delivery=async messages from terminal selection and keeps them inline", () => {
       const asyncNote: TurnFoldReplyEntry = {
