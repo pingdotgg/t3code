@@ -9,6 +9,8 @@ import * as Path from "effect/Path";
  * The private Claude layout can change; failures omit live output and retain the final result. */
 
 const CLAUDE_TASK_OUTPUT_POLL_MS = 250;
+/** Background commands can run for hours with nobody watching. */
+const CLAUDE_BACKGROUND_TASK_OUTPUT_POLL_MS = 1_000;
 /** Bound discovery when Claude never writes the file. */
 const MAX_LOCATE_ATTEMPTS = 40;
 const FALLBACK_ROOTS_TIMEOUT_MS = 2_000;
@@ -72,15 +74,21 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
   readonly sessionId: string;
   readonly taskId: string;
   readonly stop: Deferred.Deferred<void>;
+  /** Read before each wait: a foreground command can move to the background. */
+  readonly inBackground?: () => boolean;
   readonly onChunk: (chunk: string) => Effect.Effect<void>;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const pause = Deferred.await(input.stop).pipe(
-    Effect.as(true),
-    Effect.timeoutOrElse({
-      duration: CLAUDE_TASK_OUTPUT_POLL_MS,
-      orElse: () => Effect.succeed(false),
-    }),
+  const pause = Effect.suspend(() =>
+    Deferred.await(input.stop).pipe(
+      Effect.as(true),
+      Effect.timeoutOrElse({
+        duration: input.inBackground?.()
+          ? CLAUDE_BACKGROUND_TASK_OUTPUT_POLL_MS
+          : CLAUDE_TASK_OUTPUT_POLL_MS,
+        orElse: () => Effect.succeed(false),
+      }),
+    ),
   );
   const { sessionId, taskId } = input;
   let roots: ReadonlyArray<string> = [input.root];

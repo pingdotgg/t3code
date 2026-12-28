@@ -286,6 +286,32 @@ layer("CommandOutputHub", (it) => {
     }),
   );
 
+  it.effect("a background command streams past its settled row until it is released", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      const target = { threadId, itemId: ITEM_ID };
+      yield* writeCommandItem(threadId, { status: "running" });
+      yield* hub.append({ ...target, chunk: "step 1\n" });
+      yield* hub.hold(target);
+      yield* hub.finish(target);
+      yield* writeCommandItem(threadId, { status: "completed", output: "Running in background" });
+
+      const frames = yield* subscribeFrames(threadId);
+      const live = { kind: "replace", text: "step 1\n", truncated: false, running: true } as const;
+      assert.deepEqual(yield* takeFrame(frames), live);
+      yield* TestClock.adjust("1 second");
+      yield* hub.append({ ...target, chunk: "step 2\n" });
+      assert.equal((yield* takeFrame(frames)).text, "step 2\n");
+      yield* TestClock.adjust("1 second");
+      yield* hub.release(target);
+      const final = { ...live, text: "step 1\nstep 2\n", running: false };
+      assert.deepEqual(yield* takeFrame(frames), final);
+      assert.equal(yield* Queue.take(frames), "ended");
+      assert.deepEqual(yield* takeFrame(yield* subscribeFrames(threadId)), final);
+    }),
+  );
+
   it.effect("a replacing delta resets a stale live tail without duplicating output", () =>
     Effect.gen(function* () {
       const hub = yield* CommandOutputHub.CommandOutputHub;

@@ -265,6 +265,17 @@ export const ProviderAdapterEvent = Schema.Union([
       Schema.declare<() => string>((value): value is () => string => typeof value === "function"),
     ),
   }),
+  /**
+   * Unpersisted: the command keeps printing after its row settles, until `running: false`. Send
+   * `true` before the settled row, so viewers of the row never see its stream end.
+   */
+  Schema.Struct({
+    type: Schema.Literal("command_output.background"),
+    driver: ProviderDriverKind,
+    threadId: ThreadId,
+    itemId: TurnItemId,
+    running: Schema.Boolean,
+  }),
   /** Unpersisted predicted next prompt for the run; empty `text` withdraws it. */
   Schema.Struct({
     type: Schema.Literal("prompt_suggestion.updated"),

@@ -58,6 +58,10 @@ export interface CommandOutputHubShape {
   ) => Effect.Effect<void>;
   /** Retains the tail briefly for settlements without output; otherwise rows use persisted output. */
   readonly finish: (input: CommandOutputTarget) => Effect.Effect<void>;
+  /** Keeps a command live past its settled row, for work its provider still runs in the background. */
+  readonly hold: (input: CommandOutputTarget) => Effect.Effect<void>;
+  /** Ends a hold and sends viewers the final output; without a hold it does nothing. */
+  readonly release: (input: CommandOutputTarget) => Effect.Effect<void>;
   /** Running command rows store output at most once, so reads of a row take the live tail. */
   readonly withLiveOutput: (
     item: OrchestrationV2TurnItem,
@@ -120,6 +124,9 @@ export const make = Effect.gen(function* () {
   const tails = new Map<string, TerminalOutputBuffer>();
   const finished = new Map<string, TerminalOutputBuffer>();
   const subscribers = new Map<string, Set<Subscriber>>();
+  const held = new Set<string>();
+  /** Tails of released commands, whose rows persisted only the launch message. */
+  const backgroundTails = new WeakSet<TerminalOutputBuffer>();
 
   const wakeAll = (key: string, chunk: string, replace = false) =>
     Effect.forEach(
@@ -166,9 +173,23 @@ export const make = Effect.gen(function* () {
     Effect.sync(() => {
       const key = commandKey(target);
       const tail = tails.get(key);
-      if (tail === undefined) return;
+      if (tail === undefined || held.has(key)) return;
       tails.delete(key);
       setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
+    });
+
+  const hold: CommandOutputHubShape["hold"] = (target) =>
+    Effect.sync(() => {
+      held.add(commandKey(target));
+    });
+
+  const release: CommandOutputHubShape["release"] = (target) =>
+    Effect.suspend(() => {
+      const key = commandKey(target);
+      if (!held.delete(key)) return Effect.void;
+      const tail = tails.get(key);
+      if (tail !== undefined) backgroundTails.add(tail);
+      return finish(target).pipe(Effect.andThen(wakeAll(key, "", true)));
     });
 
   const subscribe: CommandOutputHubShape["subscribe"] = (target) =>
@@ -269,9 +290,9 @@ export const make = Effect.gen(function* () {
           lastFrameAt = yield* Clock.currentTimeMillis;
           throttle = COMMAND_OUTPUT_FRAME_INTERVAL_MS;
           const tail = tails.get(key) ?? finished.get(key);
-          if (settled !== undefined) {
+          if (settled !== undefined && !held.has(key)) {
             const output =
-              settled.output === undefined && tail !== undefined
+              tail !== undefined && (settled.output === undefined || backgroundTails.has(tail))
                 ? { text: tail.read().text, truncated: tail.truncated }
                 : persistedCommandOutput(commandItemOutput(settled));
             if (settledAtSubscribe) {
@@ -334,7 +355,7 @@ export const make = Effect.gen(function* () {
       return tail === undefined ? item : { ...item, output: tail.read().text };
     });
 
-  return CommandOutputHub.of({ append, finish, subscribe, withLiveOutput });
+  return CommandOutputHub.of({ append, finish, hold, release, subscribe, withLiveOutput });
 });
 
 export const layer: Layer.Layer<

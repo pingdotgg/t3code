@@ -8213,6 +8213,73 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       ),
   );
 
+  it.effect.each([
+    { how: "launched in", launched: true },
+    { how: "moved to", launched: false },
+  ])("streams a command $how the background until its task ends", ({ launched }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-background-" });
+      const tasks = path.join(
+        tmp,
+        `claude-${process.getuid?.()}`,
+        "project",
+        "session-live",
+        "tasks",
+      );
+      const file = path.join(tasks, `${WAKE_TASK_ID}.output`);
+      yield* fileSystem.makeDirectory(tasks, { recursive: true });
+      yield* fileSystem.writeFileString(file, "step 1\n");
+      const h = yield* makeClaudeHarness({ environment: { CLAUDE_CODE_TMPDIR: tmp } });
+      yield* h.startTurn("Build it.");
+      yield* h.claude.emitAll([
+        F.assistantToolUse({
+          id: WAKE_TOOL_USE_ID,
+          name: "Bash",
+          input: { command: "make", run_in_background: launched },
+        }),
+        F.taskStarted({
+          taskId: WAKE_TASK_ID,
+          toolUseId: WAKE_TOOL_USE_ID,
+          description: "Build",
+          isBackgrounded: launched,
+          taskType: "local_bash",
+          sessionId: "session-live",
+        }),
+      ]);
+      yield* h.harness.awaitEventOf("command_output.delta");
+      yield* h.claude.emitAll([
+        F.toolResult(
+          { toolUseId: WAKE_TOOL_USE_ID, content: "Command running in background" },
+          { toolUseResult: { stdout: "", stderr: "", backgroundTaskId: WAKE_TASK_ID } },
+        ),
+        turnOneResult,
+      ]);
+      yield* h.awaitTerminal(1);
+      yield* fileSystem.writeFileString(file, "step 1\nstep 2\n");
+      yield* h.claude.emitAll([wakeNotification]);
+      yield* h.harness.awaitEventOf("command_output.background", (e) => !e.running);
+
+      assert.deepEqual(
+        h.harness
+          .events()
+          .flatMap((e) =>
+            e.type === "command_output.delta"
+              ? [e.chunk]
+              : e.type === "command_output.background"
+                ? [`background: ${e.running}`]
+                : e.type === "turn_item.updated" &&
+                    e.turnItem.type === "command_execution" &&
+                    e.turnItem.status === "completed"
+                  ? ["row settled"]
+                  : [],
+          ),
+        ["step 1\n", "background: true", "row settled", "step 2\n", "background: false"],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "runs native compaction and keeps its context watermark separate from billed usage",
     () =>

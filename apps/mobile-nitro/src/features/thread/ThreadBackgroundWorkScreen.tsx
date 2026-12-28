@@ -331,6 +331,11 @@ function WorkRow(props: {
   const [expanded, setExpanded] = useState(false);
   const { item, pending, turnItem } = props.row;
   const execution = turnItem?.type === "command_execution" ? turnItem : null;
+  // A listed command can still print after its row settled, and a subagent's row is in its own thread.
+  const outputItemId =
+    execution?.id ??
+    (turnItem === undefined && pending?.kind === "command" ? pending.itemId : undefined);
+  const outputThreadId = pending?.sourceThreadId ?? execution?.threadId;
   const command = commandDisplayText(pending?.command ?? execution?.input ?? "");
   const title = command && (!pending?.description || command === item.label) ? null : item.label;
   const showHeader = title !== null || item.needsUserAction;
@@ -363,7 +368,7 @@ function WorkRow(props: {
           {elapsed}
         </View>
       ) : null}
-      {command || execution ? (
+      {command || outputItemId ? (
         <View
           layout={{ overflow: "hidden", borderWidth: 1 }}
           style={{ background: theme.subtle, borderColor: theme.border, cornerRadius: 12 }}
@@ -404,11 +409,11 @@ function WorkRow(props: {
               {showHeader ? null : elapsed}
             </Pressable>
           ) : null}
-          {props.streams && execution?.status === "running" ? (
+          {props.streams && outputItemId && outputThreadId ? (
             <CommandOutput
               environmentId={props.environmentId}
-              threadId={pending?.sourceThreadId ?? execution.threadId}
-              itemId={execution.id}
+              threadId={outputThreadId}
+              itemId={outputItemId}
             />
           ) : null}
         </View>

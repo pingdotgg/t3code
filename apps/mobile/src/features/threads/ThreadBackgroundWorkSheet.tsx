@@ -226,6 +226,12 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                 const title =
                   command && (!pending?.description || command === item.label) ? null : item.label;
                 const showHeader = !!title || item.needsUserAction;
+                // A listed command can still print after its row settled, and a subagent's row is in its own thread.
+                const outputItemId =
+                  execution?.id ??
+                  (turnItem === undefined && pending?.kind === "command"
+                    ? pending.itemId
+                    : undefined);
                 const elapsed = execution?.startedAt ? (
                   <AgentElapsed environmentId={target.environmentId} subagent={execution} />
                 ) : null;
@@ -254,7 +260,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                         {elapsed}
                       </View>
                     ) : null}
-                    {command || execution ? (
+                    {command || outputItemId ? (
                       <View className="overflow-hidden rounded-xl border border-border">
                         {command ? (
                           <BackgroundCommand
@@ -263,11 +269,13 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                             elapsed={showHeader ? null : elapsed}
                           />
                         ) : null}
-                        {streams && execution?.status === "running" ? (
+                        {streams && outputItemId ? (
                           <ThreadCommandOutput
                             environmentId={target.environmentId}
-                            threadId={pending?.sourceThreadId ?? execution.threadId}
-                            itemId={execution.id}
+                            threadId={
+                              pending?.sourceThreadId ?? execution?.threadId ?? target.threadId
+                            }
+                            itemId={outputItemId}
                             themeAppearance={themeAppearance}
                             resizeLabel={title ?? command.slice(0, 100)}
                           />
