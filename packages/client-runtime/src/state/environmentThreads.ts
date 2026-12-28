@@ -418,44 +418,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const owner = {};
   if (resumeCache) resumeCache.owner = owner;
   let knownPagination = paginationCache?.has(environmentId) === true;
-  let loaded: Option.Option<OrchestrationV2ThreadDetailSnapshot> = Option.none();
-  if (retained === undefined) {
-    const loadThread = cache.loadThread(environmentId, threadId).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("Could not load cached thread.").pipe(
-          Effect.annotateLogs({
-            environmentId,
-            threadId,
-            ...safeErrorLogAttributes(error),
-          }),
-          Effect.as(Option.none<OrchestrationV2ThreadDetailSnapshot>()),
-        ),
-      ),
-    );
-    if (knownPagination) {
-      loaded = yield* loadThread;
-    } else {
-      const [thread, cachedConfig] = yield* Effect.all(
-        [
-          loadThread,
-          cache.loadServerConfig(environmentId).pipe(Effect.catch(() => Effect.succeedNone)),
-        ],
-        { concurrency: "unbounded" },
-      );
-      if (
-        Option.exists(
-          cachedConfig,
-          (config) =>
-            config.environment.environmentId === environmentId &&
-            config.threadSnapshotPagination === true,
+  const loaded =
+    retained === undefined
+      ? yield* cache.loadThread(environmentId, threadId).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not load cached thread.").pipe(
+              Effect.annotateLogs({
+                environmentId,
+                threadId,
+                ...safeErrorLogAttributes(error),
+              }),
+              Effect.as(Option.none<OrchestrationV2ThreadDetailSnapshot>()),
+            ),
+          ),
         )
-      ) {
-        knownPagination = true;
-        paginationCache?.add(environmentId);
-      }
-      loaded = thread;
-    }
-  }
+      : Option.none<OrchestrationV2ThreadDetailSnapshot>();
   // Old bounded caches can omit a pending question's card; replay alone cannot restore it.
   const cached = Option.filter(
     loaded,

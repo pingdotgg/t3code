@@ -513,7 +513,7 @@ describe("connection driver & auth fast-path caching and self-healing", () => {
   });
 
   it.effect(
-    "reuses cached HTTPS descriptor and 5-minute RPC wsTicket on reconnect, then surfaces HTTP 426 on pre-open failure",
+    "reuses cached HTTPS descriptor and 5-minute RPC wsTicket on reconnect, surfaces HTTP 426 on pre-open failure, and verifies the host again before it sends the bearer",
     () =>
       Effect.gen(function* () {
         const envId = EnvironmentId.make("env-https-fast");
@@ -535,20 +535,25 @@ describe("connection driver & auth fast-path caching and self-healing", () => {
         };
 
         let protocolVersion = ORCHESTRATION_PROTOCOL_VERSION;
+        let servedEnvironmentId = envId;
         let descriptorFetches = 0;
         let ticketFetches = 0;
+        let ticketExpiresAt = 300_000;
+        let dials = 0;
         const fetchFn = ((input) => {
           const url = new URL(String(input));
           if (url.pathname === "/.well-known/t3/environment") {
             descriptorFetches += 1;
-            return Promise.resolve(Response.json(makeDescriptor(envId, protocolVersion)));
+            return Promise.resolve(
+              Response.json(makeDescriptor(servedEnvironmentId, protocolVersion)),
+            );
           }
           if (url.pathname === "/api/auth/websocket-ticket/rpc") {
             ticketFetches += 1;
             return Promise.resolve(
               Response.json({
                 ticket: `rpc-ticket-${ticketFetches}`,
-                expiresAt: ticketExpiryIso(300_000),
+                expiresAt: ticketExpiryIso(ticketExpiresAt),
               }),
             );
           }
@@ -556,13 +561,27 @@ describe("connection driver & auth fast-path caching and self-healing", () => {
         }) satisfies typeof fetch;
 
         let failSocket = false;
-        const { layer } = yield* makeTestRuntime({
+        const runtimeOptions = {
           fetchFn,
           credentials: [[connectionId, new BearerConnectionCredential({ token: "tok-1" })]],
           onConnectSocket: () =>
-            failSocket
-              ? Effect.fail(new ConnectionTransientError({ reason: "transport", detail: "426" }))
-              : Effect.succeed(makeNoopSession()),
+            Effect.suspend(() => {
+              dials += 1;
+              return failSocket
+                ? Effect.fail(new ConnectionTransientError({ reason: "transport", detail: "426" }))
+                : Effect.succeed(makeNoopSession());
+            }),
+        } satisfies Parameters<typeof makeTestRuntime>[0];
+        const { layer } = yield* makeTestRuntime(runtimeOptions);
+        // The name now reaches another server: nothing may carry the bearer there.
+        const expectRefusedBeforeSending = Effect.fnUntraced(function* () {
+          const driver = yield* ConnectionDriver.ConnectionDriver;
+          servedEnvironmentId = EnvironmentId.make("env-https-other");
+          const before = { ticketFetches, dials };
+          const error = yield* driver.connect(entry, () => Effect.void).pipe(Effect.flip);
+          expect(error).toMatchObject({ _tag: "ConnectionBlockedError" });
+          expect({ ticketFetches, dials }).toEqual(before);
+          servedEnvironmentId = envId;
         });
 
         yield* Effect.gen(function* () {
@@ -596,7 +615,22 @@ describe("connection driver & auth fast-path caching and self-healing", () => {
             }
           }
           expect(descriptorFetches).toBe(2);
+
+          protocolVersion = ORCHESTRATION_PROTOCOL_VERSION;
+          failSocket = false;
+          yield* driver.connect(entry, () => Effect.void);
+          yield* TestClock.adjust("5 minutes");
+          ticketExpiresAt = 600_000;
+          yield* expectRefusedBeforeSending();
         }).pipe(Effect.provide(layer));
+
+        // Clients that put the bearer on the upgrade itself have no ticket to reuse.
+        const direct = yield* makeTestRuntime({ ...runtimeOptions, directWebSocketHeaders: true });
+        yield* Effect.gen(function* () {
+          const driver = yield* ConnectionDriver.ConnectionDriver;
+          yield* driver.connect(entry, () => Effect.void);
+          yield* expectRefusedBeforeSending();
+        }).pipe(Effect.provide(direct.layer));
       }),
   );
 

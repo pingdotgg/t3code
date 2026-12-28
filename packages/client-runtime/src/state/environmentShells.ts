@@ -9,15 +9,12 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Base64Url from "effect/encoding/Base64Url";
-import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -25,7 +22,6 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -245,28 +241,6 @@ function canResumeFrom(
   if (origin === undefined || identity === null) return false;
   const age = now - origin.snapshotAt;
   return sameShellIdentity(origin, identity) && age >= 0 && age < CACHE_RESUME_MAX_AGE_MILLIS;
-}
-
-const projectIdentitiesDigestCache = new WeakMap<
-  OrchestrationV2ShellSnapshot["projects"],
-  string
->();
-
-// Matches the server's `projectIdentitiesDigest` so warm WS resumes skip resending project enrichment.
-function projectIdentitiesDigest(
-  projects: OrchestrationV2ShellSnapshot["projects"],
-): string | undefined {
-  const cached = projectIdentitiesDigestCache.get(projects);
-  if (cached !== undefined) return cached;
-  let payload = "";
-  for (const project of projects) {
-    payload += JSON.stringify([project.id, project.repositoryIdentity ?? null]);
-  }
-  const bytes = Hex.decode(hashTelemetryId(payload));
-  if (Result.isFailure(bytes)) return undefined;
-  const digest = Base64Url.encode(bytes.success);
-  projectIdentitiesDigestCache.set(projects, digest);
-  return digest;
 }
 
 type HttpShellOutcome =
@@ -1326,12 +1300,6 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         }
 
         const current = yield* SubscriptionRef.get(state);
-        const knownProjectIdentities =
-          loaded?.kind === "snapshot"
-            ? loaded.projectIdentities
-            : resumingHeldRows && Option.isSome(current.snapshot)
-              ? projectIdentitiesDigest(current.snapshot.value.projects)
-              : undefined;
         const subscribeInput: ShellSubscribeInput =
           Option.isNone(current.snapshot) || !(resumingHeldRows || loaded?.kind === "snapshot")
             ? { ...omission, requestCompletionMarker: true as const }
@@ -1343,7 +1311,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
                 // Only rows the client already held may be refused; a cursor from the snapshot just
                 // loaded falls back to the socket snapshot, so a refusal cannot loop.
                 ...(resumingHeldRows ? { httpSnapshotFallback: true as const } : {}),
-                ...(knownProjectIdentities !== undefined ? { knownProjectIdentities } : {}),
+                // No stream item has touched the snapshot just loaded, so its identities still hold.
+                ...(loaded?.kind === "snapshot" && loaded.projectIdentities !== undefined
+                  ? { knownProjectIdentities: loaded.projectIdentities }
+                  : {}),
                 ...omission,
                 requestCompletionMarker: true as const,
               };

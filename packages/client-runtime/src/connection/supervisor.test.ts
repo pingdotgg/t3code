@@ -360,7 +360,7 @@ describe("supervisor reconnect latency and disposal", () => {
   );
 
   it.effect(
-    "starts long-resume replacement at 0 ms and interrupts stalled establishment on network-changed after 50 ms floor",
+    "races a slow long-resume probe with a replacement after 150 ms and interrupts stalled establishment on network-changed after 50 ms floor",
     () =>
       Effect.gen(function* () {
         const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
@@ -435,9 +435,12 @@ describe("supervisor reconnect latency and disposal", () => {
           Stream.runHead,
         );
 
-        // Long resume starts speculative replacement at 0 ms without advancing TestClock.
+        // A healthy socket gets 150 ms to answer before a second connection starts.
         yield* Queue.offer(wakeups, "application-active-long");
         yield* Deferred.await(probed);
+        yield* TestClock.adjust("149 millis");
+        expect(dials).toBe(1);
+        yield* TestClock.adjust("1 millis");
         yield* Deferred.await(replacementStarted);
 
         // Let the long-resume probe time out so the supervisor enters connecting on dial 2,
@@ -459,7 +462,7 @@ describe("supervisor reconnect latency and disposal", () => {
   );
 
   it.effect(
-    "gates network-changed establishment interrupts and backoff wakeups to one accelerated retry so flapping interfaces still hit exponential backoff",
+    "lets a flapping interface back off but retries at once on a later network change",
     () =>
       Effect.gen(function* () {
         const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
@@ -510,7 +513,7 @@ describe("supervisor reconnect latency and disposal", () => {
         yield* TestClock.adjust("50 millis");
         expect(yield* Queue.take(dialStarted)).toBe(2);
 
-        // Second network-changed during Dial 2 must NOT interrupt Dial 2 (at most 1 accelerated retry).
+        // Second network-changed during Dial 2 must NOT interrupt Dial 2 (one accelerated retry per 5 s).
         yield* Queue.offer(wakeups, "network-changed");
         yield* TestClock.adjust("100 millis");
         expect(dials).toBe(2);
@@ -543,6 +546,17 @@ describe("supervisor reconnect latency and disposal", () => {
         );
         expect(secondBackoff.retryAt).not.toBeNull();
         expect(dials).toBe(3);
+
+        // Minutes into the same outage the ladder waits long, and a real move still dials at once.
+        yield* TestClock.adjust("10 minutes");
+        yield* SubscriptionRef.changes(supervisor.state).pipe(
+          Stream.filter((s) => s.phase === "backoff"),
+          Stream.runHead,
+        );
+        const dialsBeforeMove = dials;
+        yield* Queue.clear(dialStarted);
+        yield* Queue.offer(wakeups, "network-changed");
+        expect(yield* Queue.take(dialStarted)).toBe(dialsBeforeMove + 1);
       }),
   );
 

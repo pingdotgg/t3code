@@ -513,21 +513,15 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
   const pingTimeout = Duration.fromInputUnsafe(options.pingTimeout ?? PING_TIMEOUT);
   const pingCohort: PingCohort = new Set();
   const MEMORY_CONFIG_CACHE_MAX_ENTRIES = 64;
-  const memoryConfigCache = new Map<
-    EnvironmentId,
-    { readonly config: ServerConfig; readonly digest: string }
-  >();
-  const rememberConfigInMemory = (
-    environmentId: EnvironmentId,
-    entry: { readonly config: ServerConfig; readonly digest: string },
-  ) => {
+  const memoryConfigCache = new Map<EnvironmentId, ServerConfig>();
+  const rememberConfigInMemory = (environmentId: EnvironmentId, config: ServerConfig) => {
     memoryConfigCache.delete(environmentId);
     while (memoryConfigCache.size >= MEMORY_CONFIG_CACHE_MAX_ENTRIES) {
       const oldestKey = memoryConfigCache.keys().next().value;
       if (oldestKey === undefined) break;
       memoryConfigCache.delete(oldestKey);
     }
-    memoryConfigCache.set(environmentId, entry);
+    memoryConfigCache.set(environmentId, config);
   };
   const withoutDeltaOptions = (
     input: ServerConfigSubscriptionInput,
@@ -904,30 +898,24 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     };
     const serverConfigSource = Stream.unwrap(
       Effect.gen(function* () {
-        const baseline =
+        const cachedConfig =
           cachedInMemory !== undefined
-            ? cachedInMemory
+            ? Option.some(cachedInMemory)
             : cachedConfigFiber === undefined
-              ? undefined
-              : Option.match(yield* Fiber.join(cachedConfigFiber), {
-                  onNone: () => undefined,
-                  onSome: (config) => {
-                    const normalized = withoutEnvironmentThemes(config);
-                    return {
-                      config: normalized,
-                      digest: serverConfigSnapshotDigest(normalized),
-                    };
-                  },
-                });
+              ? Option.none<ServerConfig>()
+              : yield* Fiber.join(cachedConfigFiber);
+        const baselineConfig = Option.getOrUndefined(
+          Option.map(cachedConfig, withoutEnvironmentThemes),
+        );
         configRequestedAtMs = yield* Clock.currentTimeMillis;
         const initialInput: ServerConfigSubscriptionInput =
-          baseline === undefined
+          baselineConfig === undefined
             ? serverConfigInput
             : {
                 ...serverConfigInput,
-                knownConfigDigest: baseline.digest,
+                knownConfigDigest: serverConfigSnapshotDigest(baselineConfig),
               };
-        return openResolvedServerConfigStream(initialInput, baseline?.config);
+        return openResolvedServerConfigStream(initialInput, baselineConfig);
       }),
     ).pipe(
       Stream.runForEach((event) =>
@@ -986,11 +974,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                 event.type !== "checkStampsUpdated") ||
                 !memoryConfigCache.has(connection.environmentId))
             ) {
-              const normalized = withoutEnvironmentThemes(committedConfig);
-              rememberConfigInMemory(connection.environmentId, {
-                config: normalized,
-                digest: serverConfigSnapshotDigest(normalized),
-              });
+              rememberConfigInMemory(connection.environmentId, committedConfig);
             }
           }
           // Config subscribers wait for readiness and replay the first snapshot from the ref.

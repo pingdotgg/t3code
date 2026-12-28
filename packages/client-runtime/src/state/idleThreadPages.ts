@@ -10,9 +10,8 @@ import { effectiveSnoozed } from "./threadSettled.ts";
 
 // A reconnect after a long absence can report many finished threads at once.
 const MAX_IDLE_PAGES_PER_UPDATE = 8;
-// Leave the first second after a shell update free for active-thread sync and queries on slow links.
-const DEFAULT_DEFER_MS = 1_000;
-const DEFAULT_STAGGER_MS = 150;
+// Spaces out the pages of such a burst, so they leave a slow link to the thread on screen.
+const BURST_SAVE_SPACING_MS = 150;
 
 type ListedThread = Pick<EnvironmentThreadShell, "environmentId" | "id" | "settledOverride"> &
   Parameters<typeof isThreadRunWorking>[0] &
@@ -78,45 +77,22 @@ export function startIdleThreadPageSaver(input: {
   /** The rows a thread list can show: no archived rows and no subagents shown under a parent. */
   readonly threadsAtom: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
   readonly save: (ref: ScopedThreadRef) => void;
-  /** Delays background saves so connect/reconnect traffic settles before prefetching pages. */
-  readonly deferMs?: number | undefined;
-  /** Spacing between queued background saves so bursts do not saturate slow links. */
-  readonly staggerMs?: number | undefined;
 }): () => void {
-  const deferMs = Math.max(0, input.deferMs ?? DEFAULT_DEFER_MS);
-  const staggerMs = Math.max(0, input.staggerMs ?? (deferMs === 0 ? 0 : DEFAULT_STAGGER_MS));
   let seen: ReadonlyMap<string, SeenThread> = new Map();
   let previous: ReadonlyArray<EnvironmentThreadShell> = [];
   const pending = new Map<string, ScopedThreadRef>();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let stopped = false;
 
-  const scheduleDrain = (delayMs: number) => {
-    if (stopped || timer !== undefined || pending.size === 0) return;
+  // Saves at once unless a burst is still going out: the device can go offline any moment.
+  const saveNext = () => {
+    timer = undefined;
+    const first = pending.entries().next();
+    if (first.done) return;
+    const [key, ref] = first.value;
+    pending.delete(key);
+    input.save(ref);
     // oxlint-disable-next-line effecttsgo/global-timers -- Runs in web and native clients outside an Effect runtime
-    timer = setTimeout(() => {
-      timer = undefined;
-      if (stopped) return;
-      const first = pending.entries().next();
-      if (first.done) return;
-      const [key, ref] = first.value;
-      pending.delete(key);
-      input.save(ref);
-      if (pending.size > 0) scheduleDrain(staggerMs);
-    }, delayMs);
-  };
-
-  const enqueue = (refs: ReadonlyArray<ScopedThreadRef>) => {
-    if (deferMs === 0 && staggerMs === 0) {
-      for (const ref of refs) input.save(ref);
-      return;
-    }
-    for (const ref of refs) {
-      const key = threadKey(ref);
-      pending.delete(key);
-      pending.set(key, ref);
-    }
-    scheduleDrain(deferMs);
+    if (pending.size > 0) timer = setTimeout(saveNext, BURST_SAVE_SPACING_MS);
   };
 
   const update = (listed: ReadonlyArray<EnvironmentThreadShell>) => {
@@ -127,15 +103,12 @@ export function startIdleThreadPageSaver(input: {
     // oxlint-disable-next-line effecttsgo/global-date -- Atom subscriptions run outside an Effect runtime
     const result = threadsThatWentIdle(seen, threads, new Date().toISOString());
     seen = result.seen;
-    if (result.idle.length > 0) enqueue(result.idle);
+    for (const ref of result.idle) pending.set(threadKey(ref), ref);
+    if (timer === undefined) saveNext();
   };
   const unsubscribe = input.registry.subscribe(input.threadsAtom, update, { immediate: true });
   return () => {
-    stopped = true;
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timer = undefined;
-    }
+    clearTimeout(timer);
     pending.clear();
     unsubscribe();
   };

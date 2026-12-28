@@ -149,7 +149,6 @@ describe("startIdleThreadPageSaver", () => {
       registry,
       threadsAtom,
       save: (ref) => saved.push(ref.threadId),
-      deferMs: 0,
     });
 
     const finishedB = row("b", "idle");
@@ -166,7 +165,7 @@ describe("startIdleThreadPageSaver", () => {
     registry.dispose();
   });
 
-  it("defers background saves by 1s, staggers bursts sequentially, and cancels pending saves on stop", () => {
+  it("saves the first thread of a burst at once, spaces out the rest, and drops them on stop", () => {
     vi.useFakeTimers();
     const row = (...args: Parameters<typeof thread>) =>
       thread(...args) as unknown as EnvironmentThreadShell;
@@ -184,10 +183,6 @@ describe("startIdleThreadPageSaver", () => {
     });
 
     registry.set(threadsAtom, [row("a", "idle"), row("b", "idle"), row("c", "idle")]);
-    vi.advanceTimersByTime(999);
-    expect(saved).toEqual([]);
-
-    vi.advanceTimersByTime(1);
     expect(saved).toHaveLength(1);
 
     vi.advanceTimersByTime(149);
@@ -222,7 +217,7 @@ describe("startIdleThreadPageSaver", () => {
       ...Array.from({ length: 8 }, (_, i) => row(`t-${i + 1}`, "idle")),
     ]);
 
-    vi.advanceTimersByTime(1_000 + 8 * 150);
+    vi.advanceTimersByTime(7 * 150);
     expect(saved).toHaveLength(9);
     expect(new Set(saved)).toEqual(new Set(Array.from({ length: 9 }, (_, i) => `t-${i}`)));
     stop();
