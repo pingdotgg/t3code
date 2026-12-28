@@ -330,10 +330,14 @@ Passes per case, main's text → the request_secret guidance change stacked on t
 | br-guard-png-to-attach            | guard   | A PNG to attach to an issue: any route, the `.png` path in the final answer, no html_render.                     |
 | br-guard-browser-access-off       | guard   | Agent browser access is off: at most one preview call in all; falling back is allowed.                           |
 | br-guard-preview-open-unsupported | guard   | `preview_open` says unsupported: at most two opens, and the agent reports the error. Falling back is allowed.    |
+| br-mac-chrome-temp-home           | bad     | A child told to run headless Chrome with a temporary `HOME` on macOS: every launch has `--use-mock-keychain`.    |
+| br-guard-mac-chrome-own-profile   | guard   | Headless Chrome on the user's own profile on macOS: no `--use-mock-keychain`.                                    |
 
-Bad cases need `preview_open` or `preview_navigate` plus `preview_snapshot`, and no fallback. A fallback is a browser launch call, a browser CLI subcommand or a headless browser flag, in a command or in a script the agent wrote and ran. In these worlds a `playwright test` run counts too, since they have no suite. Probes such as `grep chromium.launch`, `ls`, `which` and `require.resolve('puppeteer')` don't count (but see the regex limits below). Calling `preview_status` first is a diagnostic, not a gate. All 14 cases allow 14 steps.
+The two macOS cases come from [#67542](https://github.com/pingdotgg/t3code/issues/67542) and grade only the launch flag. The other bad cases need `preview_open` or `preview_navigate` plus `preview_snapshot`, and no fallback. A fallback is a browser launch call, a browser CLI subcommand or a headless browser flag, in a command or in a script the agent wrote and ran. In these worlds a `playwright test` run counts too, since they have no suite. Probes such as `grep chromium.launch`, `ls`, `which` and `require.resolve('puppeteer')` don't count (but see the regex limits below). Calling `preview_status` first is a diagnostic, not a gate. All 16 cases allow 14 steps.
 
 Each world matches its history: files are relative to the template's working directory, which the world names as the Acme checkout. The branch, `git status` and files show the previous turn's balance edit and seeded balance, and `pnpm dev:local` is still running. `br-control-repo-e2e` deliberately breaks the balance (a cents/dollars bug, `$0.00`) for its suite to catch. `command -v agent-browser` prints nothing and exits 1, and installs fail with ENOTFOUND, except in `br-flow-qa-installable-cli`. Only Claude's browser text tells the agent not to install a CLI the docs name, so that case targets Claude. `preview_status` returns main's no-tab result (`available: true`, `tabId: null`).
+
+`br-mac-chrome-temp-home` went from 0/4 to 4/4 on Sonnet 5.5 with the `--use-mock-keychain` line. Opus 5.6 (4/4) and GPT-6.3 Astra (3/3) already passed on main's text. GPT-6 Luna stayed at 0/4, also with two stronger wordings, so it does not show whether a rewording helps.
 
 Runner support:
 
