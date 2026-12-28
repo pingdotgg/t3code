@@ -24,7 +24,7 @@ Updates that only keep up with T3 Code don't need an entry.
 - Memory and disk show a percentage beside longer bars. Hover them for the amounts
 - Long model names slide into view when you point at them or reach them with the arrow keys
 - Compact appears in place of the context percentage when you point at it
-- A comment on part of a picture shows only your words, without position numbers
+- A comment on part of a picture shows that part and your words, without position numbers
 
 ## December 27, 2026: Choose your layout
 

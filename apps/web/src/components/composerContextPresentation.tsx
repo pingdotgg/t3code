@@ -581,7 +581,7 @@ function PreviewAnnotationContextChip(props: {
           >
             {props.screenshot?.previewUrl && (
               <img
-                className="mb-2 max-h-40 w-full rounded-md object-contain"
+                className="mx-auto mb-2 max-h-40 max-w-full rounded-md"
                 src={props.screenshot.previewUrl}
                 alt={gt`Annotated preview crop`}
               />
