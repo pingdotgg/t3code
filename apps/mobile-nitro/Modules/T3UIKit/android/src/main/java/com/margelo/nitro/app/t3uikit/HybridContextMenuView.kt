@@ -120,7 +120,7 @@ private class ContextMenuHostView(context: Context) : NitroViewGroup(context) {
         }
       }
     }
-    return super.dispatchTouchEvent(event)
+    return super.dispatchTouchEvent(event) || event.actionMasked == MotionEvent.ACTION_DOWN
   }
 
   override fun onDetachedFromWindow() {
