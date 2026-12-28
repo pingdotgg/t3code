@@ -467,6 +467,12 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "finished-step-marks",
+    title: msg("Finished step marks"),
+    to: "/settings/chat",
+    searchTerms: [msg("tool call icons squares dots grid pixel marks symbols finished done steps")],
+  },
+  {
     id: "chat-width",
     title: msg("Chat width"),
     to: "/settings/chat",
@@ -1980,6 +1986,7 @@ const SETTINGS_SUBSECTIONS = {
     title: msg("Messages"),
     rows: [
       "tool-call-visibility",
+      "finished-step-marks",
       "chat-width",
       "html-preview-width",
       "thread-details-items",

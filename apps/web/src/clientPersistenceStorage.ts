@@ -1,4 +1,8 @@
-import { ClientSettingsSchema, type ClientSettings } from "@t3tools/contracts/settings";
+import {
+  ClientSettingsSchema,
+  FinishedStepMarks,
+  type ClientSettings,
+} from "@t3tools/contracts/settings";
 import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import * as Schema from "effect/Schema";
 
@@ -6,13 +10,26 @@ import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorag
 
 const CLIENT_SETTINGS_STORAGE_KEY = "t3code:client-settings:v1";
 /** Settings only Better T3 has, each with its own place in this browser's storage. */
-const OWN_SETTING_STORAGE_KEYS = {
-  usageDither: "t3code:dithering",
-  boringSidebarStatusSections: "t3code:folder-status-sections",
-} as const satisfies Partial<Record<keyof ClientSettings, string>>;
-const OWN_SETTINGS = Object.entries(OWN_SETTING_STORAGE_KEYS) as ReadonlyArray<
-  [keyof typeof OWN_SETTING_STORAGE_KEYS, string]
->;
+const OWN_SETTINGS: ReadonlyArray<OwnSetting> = [
+  { name: "usageDither", storageKey: "t3code:dithering", schema: Schema.Boolean },
+  {
+    name: "boringSidebarStatusSections",
+    storageKey: "t3code:folder-status-sections",
+    schema: Schema.Boolean,
+  },
+  {
+    name: "finishedStepMarks",
+    storageKey: "t3code:finished-step-marks",
+    schema: FinishedStepMarks,
+  },
+];
+type OwnSetting = {
+  [Name in keyof ClientSettings]: {
+    readonly name: Name;
+    readonly storageKey: string;
+    readonly schema: Schema.Codec<ClientSettings[Name], unknown>;
+  };
+}["usageDither" | "boringSidebarStatusSections" | "finishedStepMarks"];
 
 function hasWindow(): boolean {
   return typeof window !== "undefined";
@@ -41,12 +58,15 @@ export async function readDesktopClientSettings(
 ): Promise<ClientSettings | null> {
   const settings = await bridge.getClientSettings();
   if (settings === null) return null;
-  const own: Partial<Record<keyof typeof OWN_SETTING_STORAGE_KEYS, boolean>> = {};
-  for (const [setting, storageKey] of OWN_SETTINGS) {
-    const saved = getLocalStorageItem(storageKey, Schema.Boolean);
-    if (saved !== null) own[setting] = saved;
+  const merged = { ...settings };
+  for (const own of OWN_SETTINGS) {
+    const saved = getLocalStorageItem<ClientSettings[typeof own.name], unknown>(
+      own.storageKey,
+      own.schema,
+    );
+    if (saved !== null) Object.assign(merged, { [own.name]: saved });
   }
-  return { ...settings, ...own };
+  return merged;
 }
 
 export async function writeDesktopClientSettings(
@@ -54,8 +74,8 @@ export async function writeDesktopClientSettings(
   settings: ClientSettings,
 ): Promise<void> {
   await bridge.setClientSettings(settings);
-  for (const [setting, storageKey] of OWN_SETTINGS) {
-    setLocalStorageItem(storageKey, settings[setting], Schema.Boolean);
+  for (const { name, storageKey, schema } of OWN_SETTINGS) {
+    setLocalStorageItem<ClientSettings[typeof name], unknown>(storageKey, settings[name], schema);
   }
 }
 

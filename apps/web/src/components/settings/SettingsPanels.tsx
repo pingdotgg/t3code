@@ -1,4 +1,4 @@
-import { ChatWidthPreview, DiffLayoutPreview } from "./LayoutPreviews";
+import { ChatWidthPreview, DiffLayoutPreview, FinishedStepMarksPreview } from "./LayoutPreviews";
 import { NotificationRows } from "./NotificationRows";
 import { SettingsEnvironmentPicker } from "./SettingsScopeSentence";
 import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
@@ -589,6 +589,9 @@ function useSettingsRestore(onRestored?: () => void) {
     ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility
       ? [gt`Tool calls in chat`]
       : []),
+    ...(settings.finishedStepMarks !== DEFAULT_UNIFIED_SETTINGS.finishedStepMarks
+      ? [gt`Finished step marks`]
+      : []),
     ...(settings.openThreadsAtLastUserMessage !==
     DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage
       ? [gt`Open threads at your last message`]
@@ -771,6 +774,7 @@ function useSettingsRestore(onRestored?: () => void) {
         sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
         fileLinkOpenTarget: DEFAULT_UNIFIED_SETTINGS.fileLinkOpenTarget,
         toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
+        finishedStepMarks: DEFAULT_UNIFIED_SETTINGS.finishedStepMarks,
         openThreadsAtLastUserMessage: DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage,
         screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
         screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
@@ -1118,6 +1122,11 @@ const TOOL_CALL_VISIBILITY_DESCRIPTIONS: Record<ToolCallVisibility, string> = {
   zen: msg("Only final answers. Approvals, questions and errors always show."),
 };
 
+const FINISHED_STEP_MARK_OPTIONS = [
+  { value: "squares", label: msg("Squares") },
+  { value: "icons", label: msg("Icons") },
+] as const;
+
 const SIDE_THREAD_TARGET_OPTIONS = [
   { value: "panel", label: msg("Side panel") },
   { value: "main", label: msg("Main view") },
@@ -1233,6 +1242,13 @@ export function ChatSettingsPanel() {
           settingKey="toolCallVisibility"
           description={m(TOOL_CALL_VISIBILITY_DESCRIPTIONS[settings.toolCallVisibility])}
           options={TOOL_CALL_VISIBILITY_OPTIONS}
+        />
+        <DeviceSelectRow
+          id="finished-step-marks"
+          settingKey="finishedStepMarks"
+          description={gt`The mark beside a step once it is done. Running steps always show moving squares.`}
+          options={FINISHED_STEP_MARK_OPTIONS}
+          renderPreview={(marks) => <FinishedStepMarksPreview marks={marks} />}
         />
         <DeviceSelectRow
           id="chat-width"

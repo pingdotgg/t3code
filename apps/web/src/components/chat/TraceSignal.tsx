@@ -1,3 +1,40 @@
+import type { WorkEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
+import type { FinishedStepMarks } from "@t3tools/contracts/settings";
+import {
+  AppWindowIcon,
+  ArrowRightIcon,
+  BotIcon,
+  BrainIcon,
+  CheckIcon,
+  CircleAlertIcon,
+  CircleMinusIcon,
+  ClockIcon,
+  Code2Icon,
+  EyeIcon,
+  GitForkIcon,
+  GlobeIcon,
+  HammerIcon,
+  LinkIcon,
+  ListTodoIcon,
+  ListTreeIcon,
+  MessageCircleIcon,
+  MessageCircleQuestionIcon,
+  MonitorIcon,
+  PlusIcon,
+  SearchIcon,
+  SmartphoneIcon,
+  SquarePenIcon,
+  TargetIcon,
+  TerminalIcon,
+  WrenchIcon,
+  XIcon,
+  ZapIcon,
+  type LucideIcon,
+} from "lucide-react";
+import type { ComponentType, SVGProps } from "react";
+import { T3Wordmark } from "../T3Wordmark";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import {
   busyLight,
@@ -10,17 +47,65 @@ import {
 
 export const failedToolIconClassName = "text-tool-error-icon";
 
+/** What each pattern becomes at rest when finished steps are set to icons. */
+const restIcons: Record<TracePattern, LucideIcon> = {
+  think: BrainIcon,
+  look: SearchIcon,
+  work: WrenchIcon,
+  command: TerminalIcon,
+  group: ListTreeIcon,
+  stop: CircleMinusIcon,
+  done: CheckIcon,
+  fail: XIcon,
+  ask: MessageCircleQuestionIcon,
+  goal: TargetIcon,
+  fork: GitForkIcon,
+  merge: PullRequestGlyph.merged,
+  fresh: PlusIcon,
+  move: ArrowRightIcon,
+  link: LinkIcon,
+  wait: ClockIcon,
+};
+
+const toolIcons: Record<WorkEntryIconName, ComponentType<SVGProps<SVGSVGElement>>> = {
+  bot: BotIcon,
+  brain: BrainIcon,
+  browser: AppWindowIcon,
+  check: CheckIcon,
+  "list-todo": ListTodoIcon,
+  "circle-alert": CircleAlertIcon,
+  computer: MonitorIcon,
+  code: Code2Icon,
+  device: SmartphoneIcon,
+  eye: EyeIcon,
+  globe: GlobeIcon,
+  hammer: HammerIcon,
+  "message-circle": MessageCircleIcon,
+  search: SearchIcon,
+  "square-pen": SquarePenIcon,
+  terminal: TerminalIcon,
+  "pull-request": PullRequestGlyph.pullRequest,
+  "t3-code": T3Wordmark,
+  wrench: WrenchIcon,
+  x: XIcon,
+  zap: ZapIcon,
+};
+
 // `live` is each cell's phase in a cycle, in reading order; null leaves a quiet cell.
-// `rest` marks the cells that stay lit once the work is done.
+// `rest` marks the cells that stay once the work is done. The others disappear, so each shape has
+// to read on its own: a faint grid belongs to running work only.
 const patterns: Record<
   Exclude<TracePattern, "command"> | "busy",
   { live: ReadonlyArray<number | null>; rest: ReadonlyArray<0 | 1> }
 > = {
-  think: { live: [0, 1, 2, 7, null, 3, 6, 5, 4], rest: [1, 0, 1, 0, 1, 0, 1, 0, 1] },
-  look: { live: [0, 3, 6, 0, 3, 6, 0, 3, 6], rest: [0, 1, 0, 0, 1, 0, 0, 1, 0] },
+  // A light bulb.
+  think: { live: [0, 1, 2, 7, null, 3, 6, 5, 4], rest: [1, 1, 1, 1, 1, 1, 0, 1, 0] },
+  // A magnifying glass.
+  look: { live: [0, 3, 6, 0, 3, 6, 0, 3, 6], rest: [1, 1, 0, 1, 1, 0, 0, 0, 1] },
   work: { live: [6, 6, 6, 3, 3, 3, 0, 0, 0], rest: [0, 1, 0, 1, 1, 1, 0, 1, 0] },
   group: { live: [], rest: [1, 0, 0, 1, 1, 0, 1, 1, 1] },
-  stop: { live: [], rest: [0, 0, 0, 1, 1, 1, 0, 0, 0] },
+  // Two pause bars.
+  stop: { live: [], rest: [1, 0, 1, 1, 0, 1, 1, 0, 1] },
   // A check mark.
   done: { live: [], rest: [0, 0, 1, 1, 0, 1, 0, 1, 0] },
   // A cross.
@@ -62,7 +147,7 @@ function liveLevels(pattern: string, timeMs: number): number[] {
 
 function restLevels(pattern: string): number[] {
   if (pattern === "command") return [0.85, 0.85];
-  return cells.map((_, index) => (patterns[pattern as LivePattern]?.rest[index] ? 0.9 : 0.2));
+  return cells.map((_, index) => (patterns[pattern as LivePattern]?.rest[index] ? 0.9 : 0));
 }
 
 function timelineNow(element: Element): number {
@@ -191,7 +276,7 @@ function settle(svg: SVGSVGElement | null) {
   const to = restLevels(pattern);
   for (const [index, cell] of Array.from(svg.children).entries()) {
     cell.animate(
-      { opacity: [from[index] ?? to[index] ?? 0.2, to[index] ?? 0.2] },
+      { opacity: [from[index] ?? to[index] ?? 0, to[index] ?? 0] },
       { duration: 320, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
     );
   }
@@ -219,16 +304,36 @@ function playBusy(svg: SVGSVGElement | null) {
   };
 }
 
-/** The one mark for agent activity: light moves through it while live, then settles. */
+/**
+ * The one mark for agent activity: light moves through a grid while live, then settles into a small
+ * shape. Finished steps can show icons instead, which is a setting.
+ */
 export function TraceSignal({
   pattern,
+  icon,
+  finishedAs,
   live = false,
   className,
 }: {
   pattern: TracePattern | "busy";
+  /** The tool's own icon, for finished steps shown as icons. */
+  icon?: WorkEntryIconName | undefined;
+  /** Overrides the setting, to preview a choice. */
+  finishedAs?: FinishedStepMarks;
   live?: boolean;
   className?: string | undefined;
 }) {
+  const chosen = useClientSettings((settings) => settings.finishedStepMarks);
+  if (!live && pattern !== "busy" && (finishedAs ?? chosen) === "icons") {
+    const Icon = icon === undefined ? restIcons[pattern] : toolIcons[icon];
+    return (
+      <Icon
+        aria-hidden="true"
+        className={cn("block size-4 shrink-0 text-muted-foreground", className)}
+        data-trace-signal={pattern}
+      />
+    );
+  }
   return (
     <svg
       // A new pattern or state is a new mark, so its light starts or settles with the right cells.
@@ -254,6 +359,8 @@ export function TraceSignal({
         cells.map(({ x, y }, index) => {
           const { live: phases, rest } = patterns[pattern];
           const phase = phases[index] ?? null;
+          const running = live || pattern === "busy";
+          const lit = live && pattern !== "busy" ? phase === 0 : rest[index];
           return (
             <rect
               key={`${x}-${y}`}
@@ -262,7 +369,7 @@ export function TraceSignal({
               width="3"
               height="3"
               rx="0.8"
-              opacity={(live && pattern !== "busy" ? phase === 0 : rest[index]) ? 0.9 : 0.2}
+              opacity={lit ? 0.9 : running ? 0.2 : 0}
             />
           );
         })

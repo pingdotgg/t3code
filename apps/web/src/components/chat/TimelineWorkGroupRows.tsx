@@ -6,6 +6,7 @@ import {
   resolveViewedImageAsset,
   workEntriesViewedImagePaths,
 } from "@t3tools/client-runtime/work-log/presentation";
+import { toolGroupSummaryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import { useAssetUrls } from "~/assets/assetUrls";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -579,7 +580,14 @@ export function WorkGroupToggleTimelineRow({
 }: {
   row: Pick<
     Extract<TimelineRow, { kind: "work-toggle" }>,
-    "id" | "groupId" | "createdAt" | "expanded" | "pattern" | "summary" | "hasFailure"
+    | "id"
+    | "groupId"
+    | "createdAt"
+    | "expanded"
+    | "pattern"
+    | "summary"
+    | "summaryKind"
+    | "hasFailure"
   >;
 }) {
   const ctx = use(TimelineRowCtx);
@@ -592,6 +600,7 @@ export function WorkGroupToggleTimelineRow({
       icon={
         <TraceSignal
           pattern={row.pattern}
+          icon={toolGroupSummaryIconName(row.summaryKind)}
           className={row.hasFailure ? failedToolIconClassName : undefined}
         />
       }

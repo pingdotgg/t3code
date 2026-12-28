@@ -50,12 +50,14 @@ describe("clientPersistenceStorage", () => {
           ...settings,
           usageDither: DEFAULT_CLIENT_SETTINGS.usageDither,
           boringSidebarStatusSections: DEFAULT_CLIENT_SETTINGS.boringSidebarStatusSections,
+          finishedStepMarks: DEFAULT_CLIENT_SETTINGS.finishedStepMarks,
         };
       },
     };
     const own = {
       usageDither: !DEFAULT_CLIENT_SETTINGS.usageDither,
       boringSidebarStatusSections: !DEFAULT_CLIENT_SETTINGS.boringSidebarStatusSections,
+      finishedStepMarks: "icons" as const,
     };
     await writeDesktopClientSettings(bridge, { ...DEFAULT_CLIENT_SETTINGS, ...own });
 
