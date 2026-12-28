@@ -54,6 +54,7 @@ it("falls back to the system default when the saved microphone is gone, and repo
 
 async function recordingMicrophone(
   setup: {
+    raw?: boolean;
     muted?: boolean;
     onWorkletLoad?: (track: EventTarget & { muted: boolean }) => void;
   } = {},
@@ -124,7 +125,7 @@ async function recordingMicrophone(
   );
   const abort = new AbortController();
   resources.use(fakeTimers());
-  await capture.transcriber.prepare({ signal: abort.signal });
+  if (!setup.raw) await capture.transcriber.prepare({ signal: abort.signal });
   await capture.recorder.prepareToRecordAsync(abort.signal);
   capture.recorder.record();
   resources.defer(() => capture.cancelRecording());
@@ -140,9 +141,62 @@ async function recordingMicrophone(
     },
     deliverLate: (samples: number, amplitude: number) =>
       port!.onmessage?.({ data: new Float32Array(samples).fill(amplitude) }),
+    deferStop: () => {
+      port!.postMessage = () => {};
+      return () => port!.onmessage?.({ data: "stopped" });
+    },
     [Symbol.dispose]: () => resources.dispose(),
   };
 }
+
+it("releases the raw mic on Stop and keeps queued audio delivered just after the timeout", async () => {
+  using microphone = await recordingMicrophone({ raw: true });
+  const acknowledge = microphone.deferStop();
+  const stopping = microphone.recorder.stop();
+  expect(microphone.track.stop).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(5_100);
+  microphone.deliverLate(1600, 0.25);
+  acknowledge();
+  await stopping;
+  expect(microphone.track.stop).toHaveBeenCalledOnce();
+  const saved = await fetch(microphone.recorder.uri!).then((response) => response.arrayBuffer());
+  expect(new Float32Array(saved)).toEqual(new Float32Array(1600).fill(0.25));
+});
+
+it("still fails a stalled recorder when no audio ever arrives", async () => {
+  using microphone = await recordingMicrophone({ raw: true });
+  microphone.deferStop();
+  const failed = expect(microphone.recorder.stop()).rejects.toThrow(
+    "Microphone capture did not stop",
+  );
+  await vi.advanceTimersByTimeAsync(5_200);
+  await failed;
+  expect(microphone.recorder.uri).toBeNull();
+  expect(microphone.track.stop).toHaveBeenCalledOnce();
+});
+
+it("does not turn a partial queue into a successful recording without a stop reply", async () => {
+  using microphone = await recordingMicrophone({ raw: true });
+  microphone.deferStop();
+  const failed = expect(microphone.recorder.stop()).rejects.toThrow(
+    "Microphone capture did not stop",
+  );
+  await vi.advanceTimersByTimeAsync(5_100);
+  microphone.deliverLate(1600, 0.25);
+  await vi.advanceTimersByTimeAsync(100);
+  await failed;
+  expect(microphone.recorder.uri).toBeNull();
+});
+
+it("keeps the existing timeout for transcription", async () => {
+  using microphone = await recordingMicrophone();
+  microphone.deferStop();
+  const failed = expect(microphone.recorder.stop()).rejects.toThrow(
+    "Microphone capture did not stop",
+  );
+  await vi.advanceTimersByTimeAsync(5_000);
+  await failed;
+});
 
 it("reports a failure when the microphone track mutes mid-recording", async () => {
   using microphone = await recordingMicrophone();

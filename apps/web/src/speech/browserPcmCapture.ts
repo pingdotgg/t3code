@@ -54,6 +54,11 @@ export function createBrowserPcmCapture(
     | { readonly resolve: () => void; readonly reject: (error: Error) => void }
     | undefined;
 
+  const releaseMicrophone = () => {
+    stream?.getTracks().forEach((track) => track.stop());
+    stream = undefined;
+  };
+
   const cleanupCapture = () => {
     clearTimeout(muteTimeout);
     muteTimeout = undefined;
@@ -62,8 +67,7 @@ export function createBrowserPcmCapture(
     worklet?.disconnect();
     worklet?.port.close();
     worklet = undefined;
-    stream?.getTracks().forEach((track) => track.stop());
-    stream = undefined;
+    releaseMicrophone();
     void audioContext?.close();
     audioContext = undefined;
     stopped?.resolve();
@@ -216,12 +220,19 @@ export function createBrowserPcmCapture(
       const pending = new Promise<void>((resolve, reject) => {
         stopped = { resolve, reject };
       });
-      const timeout = setTimeout(
-        () => stopped?.reject(translatableError(msg("Microphone capture did not stop."))),
-        5_000,
-      );
+      // Only raw recordings skip transcriber preparation.
+      const rawRecording = !stopAcceptingAudio;
+      const failStop = () =>
+        stopped?.reject(translatableError(msg("Microphone capture did not stop.")));
+      let timeout = setTimeout(() => {
+        if (!rawRecording || chunks.length || signal?.aborted) return failStop();
+        // A busy renderer can run the timer before any queued worklet messages.
+        // Give the port two 100 ms chunks' worth of time to deliver the stop reply.
+        timeout = setTimeout(failStop, 200);
+      }, 5_000);
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
       worklet.port.postMessage("stop");
+      if (rawRecording) releaseMicrophone();
       try {
         await pending;
         if (!feed && chunks.length) {

@@ -26,6 +26,12 @@ it("meters microphone-only capture like transcription without emitting PCM", asy
     Processor = processor;
   });
   await import("./pcmWorklet");
+  // Stopping before the first input frame must not manufacture a clip from filter padding.
+  const empty = new Processor();
+  empty.port.onmessage?.({ data: "start" });
+  empty.process([[]]);
+  empty.port.onmessage?.({ data: "stop" });
+  expect(empty.port.postMessage.mock.calls).toEqual([["stopped"]]);
   const transcription = new Processor();
   const microphone = new Processor({ processorOptions: { meterOnly: true } });
   transcription.port.onmessage?.({ data: "start" });
