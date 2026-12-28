@@ -2353,6 +2353,18 @@ it.effect("a capture after a timed-out one does not filter unchanged files again
     yield* jobs[0]!;
     timeOut = false;
 
+    // A capture in another folder must not hide the prepared index from this one's threads.
+    const elsewhere = path.join(sandbox, "elsewhere");
+    yield* fs.makeDirectory(elsewhere);
+    yield* runGit(elsewhere, ["init"]);
+    yield* runGit(elsewhere, ["config", "user.email", "test@test.com"]);
+    yield* runGit(elsewhere, ["config", "user.name", "Test"]);
+    yield* runGit(elsewhere, ["commit", "--allow-empty", "-m", "initial"]);
+    yield* driver.checkpoints.captureCheckpoint({
+      cwd: elsewhere,
+      checkpointRef: CheckpointRef.make("refs/t3/checkpoints/elsewhere/turn/1"),
+    });
+
     yield* fs.writeFileString(filtered, "");
     // Another thread in the folder starts from the prepared index too, not its own stale one.
     yield* checkpoint(2, "other");

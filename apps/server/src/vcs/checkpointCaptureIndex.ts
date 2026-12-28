@@ -21,6 +21,7 @@ const DIRECTORY = "t3-checkpoint-indexes";
 // Archived threads stop capturing; their indexes age out instead of waiting for a delete.
 const IDLE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_INDEXES = 32;
+const MAX_REMEMBERED_FOLDERS = 128;
 const LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 // A listing grows with the workspace, not the change, so Git is asked about parts of this size.
 const LISTING_PART_BYTES = 4 * 1024 * 1024;
@@ -151,7 +152,8 @@ export const make = (
     return { scope, cwd: input.cwd, directory };
   };
   type Location = ReturnType<typeof locate>;
-  let lastSaved: (Location & { readonly excludePaths: ReadonlyArray<string> }) | undefined;
+  /** Each folder's last saved index, by its cwd. */
+  const lastSaved = new Map<string, Location & { readonly excludePaths: ReadonlyArray<string> }>();
 
   /**
    * What decides the blob `git add` records for a file whose stat is unchanged, outside the files
@@ -386,20 +388,21 @@ export const make = (
       readonly indexConfig: ReadonlyArray<string>;
     }) {
       const { location } = input;
-      const recent = lastSaved;
-      const source =
-        recent !== undefined &&
-        recent.cwd === location.cwd &&
-        recent.directory !== location.directory &&
-        path.dirname(recent.directory) === path.dirname(location.directory) &&
-        // Saved after the scope's own, so for the same files its stat data is at least as fresh.
-        ((recent.excludePaths.join("\0") === input.excludePaths.join("\0") &&
-          (yield* fileSystem.exists(path.join(recent.directory, "meta.json")))) ||
-          !(yield* fileSystem.exists(path.join(location.directory, "meta.json"))))
-          ? recent
-          : location;
-      const metaFile = path.join(source.directory, "meta.json");
-      const meta = yield* decodeMeta(yield* fileSystem.readFileString(metaFile));
+      const recent = lastSaved.get(location.cwd);
+      const readSource = (source: Location) =>
+        fileSystem.readFileString(path.join(source.directory, "meta.json")).pipe(
+          Effect.flatMap(decodeMeta),
+          Effect.map((meta) => ({ source, meta })),
+        );
+      const readOwn = readSource(location);
+      const { source, meta } = yield* recent === undefined ||
+      recent.directory === location.directory ||
+      path.dirname(recent.directory) !== path.dirname(location.directory)
+        ? readOwn
+        : // Saved after the scope's own, so for the same files its stat data is at least as fresh.
+          recent.excludePaths.join("\0") === input.excludePaths.join("\0")
+          ? readSource(recent).pipe(Effect.catch(() => readOwn))
+          : readOwn.pipe(Effect.catch(() => readSource(recent)));
       if (
         meta.scope !== source.scope ||
         meta.cwd !== location.cwd ||
@@ -805,7 +808,11 @@ export const make = (
       const indexName = `index.${input.tree}`;
       yield* fileSystem.rename(input.indexFile, path.join(directory, indexName));
       yield* fileSystem.rename(`${metaFile}.tmp`, metaFile);
-      lastSaved = { ...input.location, excludePaths: input.excludePaths };
+      lastSaved.delete(input.location.cwd);
+      lastSaved.set(input.location.cwd, { ...input.location, excludePaths: input.excludePaths });
+      if (lastSaved.size > MAX_REMEMBERED_FOLDERS) {
+        lastSaved.delete(lastSaved.keys().next().value!);
+      }
       yield* Effect.forEach(
         (yield* fileSystem.readDirectory(directory)).filter(
           (entry) => entry.startsWith("index.") && entry !== indexName,
