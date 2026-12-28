@@ -3293,6 +3293,18 @@ it.effect("a tab showing a data: page reports its URL without the content", () =
       );
       expect(JSON.stringify([event, status])).not.toContain("SECRET-KEY");
       expect(JSON.stringify([event, status])).not.toContain("SIBLING-SECRET");
+
+      const { title } = contexts[0]!.page;
+      title.mockClear();
+      const icon = yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "status",
+        input: { urlOnly: true },
+        updateCurrentTab: false,
+      });
+      expect(icon).toEqual({ url: "data:text/html,…" });
+      expect(title).not.toHaveBeenCalled();
     }),
   ).pipe(Effect.provide(layer)),
 );
