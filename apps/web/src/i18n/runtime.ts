@@ -1,6 +1,7 @@
 import { onLocaleChange, setLocale } from "gt-react";
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
+import { timestampLocale } from "../timestampFormat";
 import { DEFAULT_LOCALE, resolveWebLocaleSelection } from "./locales";
 
 const listeners = new Set<() => void>();
@@ -33,11 +34,12 @@ function applyFormatting(next: string | undefined) {
 }
 
 function applyLanguageSetting(): void {
-  // Not desktopBridge.getSystemLocale(): that is the regional/time locale, not the UI language.
+  // timestampLocale is the desktop's region, not the UI language: it only decides formatting.
   const selection = resolveWebLocaleSelection(
     getClientSettings().language,
     navigator.languages,
     window.desktopBridge?.getPreferredSystemLanguages(),
+    timestampLocale,
   );
   if (
     requested?.catalogLocale === selection.catalogLocale &&

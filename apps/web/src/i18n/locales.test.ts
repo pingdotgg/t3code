@@ -13,6 +13,14 @@ describe("resolveWebLocaleSelection", () => {
     });
   });
 
+  it("system formats by the desktop's region, a chosen language by its own", () => {
+    const pinned = ["en-US"];
+    expect(resolveWebLocaleSelection("system", pinned, ["de-DE"], "de-CH").formattingLocale).toBe(
+      "de-CH",
+    );
+    expect(resolveWebLocaleSelection("de", pinned, ["de-DE"], "de-CH").formattingLocale).toBe("de");
+  });
+
   it("system follows the desktop OS languages over the pinned browser list", () => {
     const pinned = ["en-US", "fr-FR", "fr"];
     expect(resolveWebLocaleSelection("system", pinned, ["fr-FR", "fr"])).toEqual({
