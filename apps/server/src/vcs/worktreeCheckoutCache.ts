@@ -37,7 +37,9 @@ const MAX_LIST_BYTES = 256 * 1024 * 1024;
 const MIN_GIT = [2, 42] as const;
 // Settings that change what a checkout writes. Read in the new worktree, so conditional includes apply.
 const CHECKOUT_CONFIG =
-  "^(core\\.(autocrlf|eol|symlinks|safecrlf|checkroundtripencoding|precomposeunicode|ignorecase|filemode|attributesfile|sparsecheckout)|filter\\.|lfs\\.|extensions\\.|hook\\..+\\.event$)";
+  "^(core\\.(autocrlf|eol|symlinks|safecrlf|checkroundtripencoding|precomposeunicode|ignorecase|filemode|attributesfile|sparsecheckout)|filter\\.|lfs\\.|extensions\\.)";
+// Entries without a version may hold a configured hook's edits. Raise it to drop all older entries.
+const CACHE_VERSION = "2\0";
 // Keeps cache indexes in the one format the stat rewriter reads.
 const CACHE_INDEX_CONFIG = [
   "index.version=2",
@@ -46,8 +48,6 @@ const CACHE_INDEX_CONFIG = [
   "core.untrackedCache=false",
   "core.fsmonitor=false",
   "core.sparseCheckout=false",
-  // Private builds must not run the repository's hooks.
-  "core.hooksPath=/dev/null",
   "submodule.recurse=false",
 ].flatMap((setting) => ["-c", setting]);
 
@@ -155,6 +155,10 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   let generation = 0;
   const { cacheDir, execute } = input;
 
+  // For private builds: an index hook, a configured one included, could edit the cached files or the
+  // worktree they are built from.
+  const withoutHooks = Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" });
+
   const completeStdout = (result: GitVcsDriver.ExecuteGitResult) =>
     result.exitCode === 0 && !result.stdoutTruncated ? result.stdout : null;
 
@@ -245,11 +249,8 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     cwd: string,
     commonDir: string,
   ) {
-    // `git config` alone reads only the file `GIT_CONFIG` names, and a checkout reads all of them.
     const config =
-      (yield* git("fingerprint", cwd, ["config", "--null", "--get-regexp", CHECKOUT_CONFIG], {
-        GIT_CONFIG: undefined,
-      })) ?? "";
+      (yield* git("fingerprint", cwd, ["config", "--null", "--get-regexp", CHECKOUT_CONFIG])) ?? "";
     const pairs = config
       .split("\0")
       .filter(Boolean)
@@ -261,11 +262,6 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       });
     const sparse = pairs.findLast(([key]) => key === "core.sparsecheckout")?.[1];
     if (sparse !== undefined && !GIT_FALSE.has(sparse.toLowerCase())) return null;
-    // Since Git 2.54 the configuration can hold hooks, which `core.hooksPath` does not turn off.
-    // An index hook there could edit the files of a private build.
-    if (pairs.some(([key, value]) => key.startsWith("hook.") && value === "post-index-change")) {
-      return null;
-    }
     const attributesFile = pairs
       .findLast(([key]) => key === "core.attributesfile")?.[1]
       ?.replace(/^~(?=$|\/)/, homeDirectory);
@@ -284,7 +280,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     const attributes = yield* Effect.forEach(attributePaths, (file) =>
       fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => "")),
     );
-    const hash = NodeCrypto.createHash("sha256").update(config);
+    const hash = NodeCrypto.createHash("sha256").update(CACHE_VERSION).update(config);
     for (const contents of attributes) hash.update("\0").update(contents);
     return hash.digest("hex").slice(0, 16);
   });
@@ -517,6 +513,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     }).pipe(
       Effect.orElseSucceed(() => true),
       Effect.ensuring(fileSystem.remove(index).pipe(Effect.ignore)),
+      withoutHooks,
     );
   });
 
@@ -885,7 +882,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         {
           GIT_INDEX_FILE: stagingIndex,
         },
-      );
+      ).pipe(withoutHooks);
 
     yield* Effect.gen(function* () {
       let built = false;

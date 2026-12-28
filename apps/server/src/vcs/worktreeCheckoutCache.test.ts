@@ -351,10 +351,12 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("does not cache checkouts when Git's configuration has an index hook", () =>
+  // Git runs configured hooks since 2.54; an older one passes this without the hooks being off.
+  it.effect("a hook in Git's configuration edits neither the cached checkout nor its source", () =>
     Effect.gen(function* () {
       const fixture = yield* setup;
       const stock = yield* fixture.create("stock", "main", false);
+      const committed = snapshot(stock);
       sh(fixture.repo, ["config", "hook.probe.event", "post-index-change"]);
       sh(fixture.repo, ["config", "hook.probe.command", "echo hooked >> README.md"]);
       yield* fixture.build(stock);
@@ -362,8 +364,8 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       const created = yield* fixture
         .create("hooks-off")
         .pipe(Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }));
-      assert.isTrue(fixture.checkedOutWithGit("hooks-off"));
-      assert.deepStrictEqual(snapshot(created), snapshot(stock));
+      assert.isFalse(fixture.checkedOutWithGit("hooks-off"));
+      assert.deepStrictEqual([snapshot(created), snapshot(stock)], [committed, committed]);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
