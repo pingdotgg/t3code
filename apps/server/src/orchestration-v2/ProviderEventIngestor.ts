@@ -100,7 +100,7 @@ function withPlanStepDurations(
   plan: TodoListPlan,
   previous: TodoListPlan | undefined,
   occurredAt: DateTime.Utc,
-  runStartedAt = "",
+  runStartedAt?: string,
 ): TodoListPlan {
   const occurredAtIso = DateTime.formatIso(occurredAt);
   const occurredAtMs = DateTime.toEpochMillis(occurredAt);
@@ -110,7 +110,9 @@ function withPlanStepDurations(
     const isUnique = [plan, previous].every((list) => list?.steps.filter(sameText).length === 1);
     const prior = previous?.steps.find((s) => sameText(s) && (isUnique || s.id === step.id));
     // A list can continue an earlier turn's; the time between the turns is not work.
-    return prior?.durationAnchorAt !== undefined && prior.durationAnchorAt < runStartedAt
+    return runStartedAt !== undefined &&
+      prior?.durationAnchorAt !== undefined &&
+      prior.durationAnchorAt < runStartedAt
       ? { ...prior, durationAnchorAt: runStartedAt }
       : prior;
   };
@@ -902,8 +904,13 @@ export const layer: Layer.Layer<
                   ? ((yield* projections.getPlan(plan.threadId, plan.id)) ??
                     (yield* projections.getLastTaskList(plan.threadId)))
                   : undefined;
-              const { runId } = input;
-              const run = previous && runId && (yield* projections.getRun(plan.threadId, runId));
+              // Only a turn's first update can continue timers from an earlier turn.
+              const run =
+                previous?.kind === "todo_list" &&
+                input.runId !== undefined &&
+                previous.reportedByRunId !== input.runId
+                  ? yield* projections.getRun(plan.threadId, input.runId)
+                  : undefined;
               const payload =
                 plan.kind === "todo_list"
                   ? {
@@ -911,7 +918,7 @@ export const layer: Layer.Layer<
                         plan,
                         previous?.kind === "todo_list" ? previous : undefined,
                         occurredAt,
-                        run && run.startedAt ? DateTime.formatIso(run.startedAt) : undefined,
+                        run?.startedAt ? DateTime.formatIso(run.startedAt) : undefined,
                       ),
                       ...(input.runId === undefined ? {} : { reportedByRunId: input.runId }),
                     }
