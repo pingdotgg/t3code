@@ -71,7 +71,7 @@ describe("DesktopEarlyElectronStartup", () => {
           ...brokenHyprland,
           readHyprctlVersionJson: hyprctlVersion(version),
         }),
-        "WebRtcAllowInputVolumeAdjustment,FontDataServiceLinux,WebAssemblyTrapHandler,WaylandWpColorManagerV1",
+        "WebRtcAllowInputVolumeAdjustment,UseDnsHttpsSvcb,FontDataServiceLinux,WebAssemblyTrapHandler,WaylandWpColorManagerV1",
       );
     });
 
@@ -79,18 +79,18 @@ describe("DesktopEarlyElectronStartup", () => {
       const session = { ...brokenHyprland, env: {}, ozonePlatform: "x11" };
       assert.equal(
         resolveDisableFeaturesSwitch(session),
-        "WebRtcAllowInputVolumeAdjustment,FontDataServiceLinux,WebAssemblyTrapHandler",
+        "WebRtcAllowInputVolumeAdjustment,UseDnsHttpsSvcb,FontDataServiceLinux,WebAssemblyTrapHandler",
       );
       assert.equal(
         resolveDisableFeaturesSwitch({ ...session, disableFeatures: "Foo" }),
-        "Foo,WebRtcAllowInputVolumeAdjustment,FontDataServiceLinux,WebAssemblyTrapHandler",
+        "Foo,WebRtcAllowInputVolumeAdjustment,UseDnsHttpsSvcb,FontDataServiceLinux,WebAssemblyTrapHandler",
       );
       assert.equal(
         resolveDisableFeaturesSwitch({
           ...session,
           enableFeatures: "FontDataServiceLinux,WebAssemblyTrapHandler",
         }),
-        "WebRtcAllowInputVolumeAdjustment",
+        "WebRtcAllowInputVolumeAdjustment,UseDnsHttpsSvcb",
       );
     });
   });

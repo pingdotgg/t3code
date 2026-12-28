@@ -89,6 +89,9 @@ const FONT_DATA_SERVICE_FEATURE = "FontDataServiceLinux";
 const WASM_TRAP_HANDLER_FEATURE = "WebAssemblyTrapHandler";
 // Voice input would otherwise lower the system microphone volume and leave it lowered.
 const INPUT_VOLUME_FEATURE = "WebRtcAllowInputVolumeAdjustment";
+// The relay's DNS HTTPS record offers ECH and HTTP/3. Where a network filter breaks either, Chromium fails
+// every request instead of falling back; without the record it uses plain TLS and can leave HTTP/3.
+const DNS_HTTPS_RECORD_FEATURE = "UseDnsHttpsSvcb";
 
 const featureListNames = (value: string | null): ReadonlyArray<string> =>
   (value ?? "").split(",").flatMap((entry) => entry.trim().match(/^\*?([^<:]+)/)?.[1] ?? []);
@@ -142,6 +145,7 @@ export function resolveDisableFeaturesSwitch(input: {
   const disabled = featureListNames(input.disableFeatures);
   const additions = [
     INPUT_VOLUME_FEATURE,
+    DNS_HTTPS_RECORD_FEATURE,
     ...(input.platform === "linux" ? [FONT_DATA_SERVICE_FEATURE, WASM_TRAP_HANDLER_FEATURE] : []),
     ...(input.ozonePlatform === "wayland" &&
     isHyprlandSession(input.env) &&
