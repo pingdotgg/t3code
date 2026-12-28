@@ -194,6 +194,12 @@ export const make = Effect.gen(function* () {
   const vcsProcess = yield* VcsProcess.VcsProcess;
 
   // macOS stores many file names in NFD, while the UI and keyboard input use NFC.
+  const normalizeDisplayPath = (filePath: string) =>
+    hostPlatform === "darwin" ? filePath.normalize("NFC") : filePath;
+  const normalizeFilesystemPath = (filePath: string) =>
+    hostPlatform === "darwin" ? filePath.normalize("NFD") : filePath;
+  const normalizeComparablePath = (filePath: string) =>
+    hostPlatform === "darwin" ? filePath.normalize("NFC") : filePath;
   const normalizeProjectEntriesResult = <
     T extends { readonly entries: ReadonlyArray<ProjectEntry> },
   >(
@@ -204,7 +210,7 @@ export const make = Effect.gen(function* () {
           ...result,
           entries: result.entries.map((entry) => ({
             ...entry,
-            path: entry.path.normalize("NFC"),
+            path: normalizeDisplayPath(entry.path),
           })),
         }
       : result;
@@ -214,7 +220,19 @@ export const make = Effect.gen(function* () {
           ...result,
           matches: result.matches.map((match) => ({
             ...match,
-            path: match.path.normalize("NFC"),
+            path: normalizeDisplayPath(match.path),
+          })),
+        }
+      : result;
+  const normalizeProjectListIgnoredFilesResult = (
+    result: ProjectListIgnoredFilesResult,
+  ): ProjectListIgnoredFilesResult =>
+    hostPlatform === "darwin"
+      ? {
+          ...result,
+          files: result.files.map((file) => ({
+            ...file,
+            path: normalizeDisplayPath(file.path),
           })),
         }
       : result;
@@ -442,12 +460,10 @@ export const make = Effect.gen(function* () {
     const trimmed = query.trim();
     const hostPath = (yield* HostProcess.isWindows) ? trimmed.replaceAll("\\", "/") : trimmed;
     const relativePath = hostPath.replace(/^(?:\.\/)+/, "");
-    const comparablePath = (filePath: string) =>
-      hostPlatform === "darwin" ? filePath.normalize("NFC") : filePath;
     const isIndexed = (filePath: string) => {
-      const comparable = comparablePath(filePath);
+      const comparable = normalizeComparablePath(filePath);
       return indexed.some((entry) => {
-        const indexedPath = comparablePath(entry.path);
+        const indexedPath = normalizeComparablePath(entry.path);
         return (
           entry.kind === "file" &&
           (indexedPath === comparable || indexedPath.endsWith(`/${comparable}`))
@@ -504,17 +520,21 @@ export const make = Effect.gen(function* () {
     });
     const isFile = (candidate: string) =>
       Effect.promise(async () => {
-        const stat = await NodeFSP.stat(path.join(realCwd, candidate)).catch(() => null);
-        return stat?.isFile() ? candidate : null;
+        const filesystemPath = normalizeFilesystemPath(candidate);
+        const stat = await NodeFSP.stat(path.join(realCwd, filesystemPath)).catch(() => null);
+        return stat?.isFile() ? filesystemPath : null;
       });
     const findFiles = Effect.fnUntraced(function* (filePath: string) {
       // A pasted workspace-relative path may already name the worktree. A checkout can also
       // hold a directory of its own name, so a miss still searches inside each worktree.
-      if (
-        worktreeRoots.some((root) => filePath.startsWith(`${root}/`)) &&
-        (yield* isFile(filePath)) !== null
-      ) {
-        return [{ path: filePath, kind: "file" } satisfies ProjectEntry];
+      const comparableFilePath = normalizeComparablePath(filePath);
+      const directFile = worktreeRoots.some((root) =>
+        comparableFilePath.startsWith(`${normalizeComparablePath(root)}/`),
+      )
+        ? yield* isFile(filePath)
+        : null;
+      if (directFile !== null) {
+        return [{ path: directFile, kind: "file" } satisfies ProjectEntry];
       }
       const matches = yield* Effect.forEach(
         worktreeRoots,
@@ -564,7 +584,7 @@ export const make = Effect.gen(function* () {
             : yield* workspacePaths
                 .resolveRelativePathWithinRoot({
                   workspaceRoot: normalizedCwd,
-                  relativePath: directoryPath,
+                  relativePath: normalizeFilesystemPath(directoryPath),
                 })
                 .pipe(Effect.mapError(toError));
         const { entries, throughSymlink, nestedGitRoots } = yield* Effect.tryPromise({
@@ -694,10 +714,10 @@ export const make = Effect.gen(function* () {
           !/[*?[\\]/.test(directoryGitPath) &&
           (yield* checkIgnore([target.relativePath]))?.exitCode === 0
         ) {
-          return {
+          return normalizeProjectEntriesResult({
             entries: entries.map((entry) => ({ ...entry, ignored: true })),
             truncated: false,
-          };
+          });
         }
         // check-ignore reads each path as a glob pathspec when it looks for tracked files, so
         // `[id]/page.tsx` counts as tracked when `i/page.tsx` is. status takes literal pathspecs.
@@ -845,7 +865,7 @@ export const make = Effect.gen(function* () {
     const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
     // Filter while streaming so files past any output size stay reachable by search,
     // and keep only the first paths in sort order to bound memory.
-    const query = input.query?.toLowerCase() ?? "";
+    const query = normalizeComparablePath(input.query ?? "").toLowerCase();
     let paths: Array<string> = [];
     let truncated = false;
     let pending = Buffer.alloc(0);
@@ -862,7 +882,11 @@ export const make = Effect.gen(function* () {
       for (let end = buffer.indexOf(0); end !== -1; end = buffer.indexOf(0, start)) {
         const entry = buffer.toString("utf8", start, end);
         start = end + 1;
-        if (entry.length > 0 && !entry.endsWith("/") && entry.toLowerCase().includes(query)) {
+        if (
+          entry.length > 0 &&
+          !entry.endsWith("/") &&
+          normalizeComparablePath(entry).toLowerCase().includes(query)
+        ) {
           paths.push(entry);
           if (paths.length > IGNORED_FILES_LIMIT * 4) keepSmallest();
         }
@@ -908,10 +932,10 @@ export const make = Effect.gen(function* () {
         }),
       { concurrency: "unbounded" },
     );
-    return {
+    return normalizeProjectListIgnoredFilesResult({
       files: files.filter((file) => file !== null),
       truncated,
-    };
+    });
   });
 
   return WorkspaceEntries.of({ browse, list, listIgnoredFiles, refresh, search, searchContents });
