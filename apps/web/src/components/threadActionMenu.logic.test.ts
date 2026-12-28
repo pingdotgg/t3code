@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 
 import {
+  buildDraftActionMenuItems,
   buildSidebarThreadMenuItems,
   buildThreadActionMenuItems,
   type ThreadActionMenuState,
@@ -81,6 +82,24 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
+  });
+});
+
+describe("buildDraftActionMenuItems", () => {
+  it("keeps local draft actions visible while the folder path is pending", () => {
+    const items = buildDraftActionMenuItems({
+      hasPath: false,
+      hasPathPending: true,
+      hasBranch: true,
+      hasProject: false,
+    });
+
+    expect(items.map((item) => item.id)).toEqual(["copy", "discard"]);
+    expect(items[0]?.disabled).toBe(false);
+    expect(items[0]?.children).toEqual([
+      { id: "copy-path", label: "Path", icon: "folder", disabled: true },
+      { id: "copy-branch", label: "Branch", icon: "git-branch" },
+    ]);
   });
 });
 

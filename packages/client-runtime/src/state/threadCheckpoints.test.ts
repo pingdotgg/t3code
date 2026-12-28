@@ -219,6 +219,17 @@ describe("findLatestTurnChangingFile", () => {
     expect(find("a.ts", "a.ts", "apps/ios-old/a.ts")).toBeUndefined();
   });
 
+  it("resolves absolute links from a root checkout without a working directory", () => {
+    const thread = { worktreePath: "/tree" };
+    const summary = turn(["src/main.ts"]);
+
+    expect(findLatestTurnChangingFile([summary], "/tree/src/main.ts", thread)).toEqual({
+      summary,
+      path: "src/main.ts",
+    });
+    expect(findLatestTurnChangingFile([summary], "/other/src/main.ts", thread)).toBeNull();
+  });
+
   it("ignores repositories outside the thread folder for both matching and truncation", () => {
     const older = turn(["demo/math.ts"]);
     const outside = (relativePath: string, truncated = false) => ({

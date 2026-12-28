@@ -11,11 +11,13 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Redacted from "effect/Redacted";
 import * as Path from "effect/Path";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
@@ -25,7 +27,12 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
-import { existingWorktreeWorkingDirectory } from "../workspace/worktreeWorkingDirectory.ts";
+import {
+  existingWorktreeWorkingDirectory,
+  projectSubfolder,
+  threadWorktreeDirectory,
+  worktreeWorkingDirectory,
+} from "../workspace/worktreeWorkingDirectory.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -384,6 +391,110 @@ it.layer(layerTaskFolderPolicy)("RuntimePolicyV2 in a task folder", (it) => {
       assert.equal(
         yield* existingWorktreeWorkingDirectory({ projectRoot: project, worktreePath: worktree }),
         path.join(worktree, "ios"),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("skips a partial .git directory while finding a repository root", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "runtime-policy-partial-git-",
+      });
+      const repository = path.join(root, "repo");
+      const project = path.join(repository, "ios");
+      yield* fileSystem.makeDirectory(path.join(repository, ".git"), { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(repository, ".git", "HEAD"),
+        "ref: refs/heads/main\n",
+      );
+      yield* fileSystem.makeDirectory(path.join(project, ".git", "info"), { recursive: true });
+      yield* fileSystem.writeFileString(path.join(project, ".git", "info", "exclude"), "\n");
+
+      assert.equal(yield* projectSubfolder(project), "ios");
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("does not turn an operational realPath failure into a missing folder", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const error = PlatformError.systemError({
+        _tag: "PermissionDenied",
+        module: "FileSystem",
+        method: "realPath",
+        pathOrDescriptor: "/repo/ios",
+      });
+      const failingFileSystem = FileSystem.FileSystem.of({
+        ...fileSystem,
+        realPath: () => Effect.fail(error),
+      });
+      const result = yield* Effect.exit(
+        projectSubfolder("/repo/ios").pipe(
+          Effect.provideService(FileSystem.FileSystem, failingFileSystem),
+        ),
+      );
+
+      assert.isTrue(Exit.isFailure(result));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("does not turn an operational worktree stat failure into a missing folder", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "runtime-policy-stat-" });
+      const repository = path.join(root, "repo");
+      const project = path.join(repository, "ios");
+      const worktree = path.join(root, "worktree");
+      const folder = path.join(worktree, "ios");
+      yield* fileSystem.makeDirectory(path.join(repository, ".git"), { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(repository, ".git", "HEAD"),
+        "ref: refs/heads/main\n",
+      );
+      yield* fileSystem.makeDirectory(folder, { recursive: true });
+      const error = PlatformError.systemError({
+        _tag: "PermissionDenied",
+        module: "FileSystem",
+        method: "stat",
+        pathOrDescriptor: folder,
+      });
+      const failingFileSystem = FileSystem.FileSystem.of({
+        ...fileSystem,
+        stat: (target) => (target === folder ? Effect.fail(error) : fileSystem.stat(target)),
+      });
+      const result = yield* Effect.exit(
+        worktreeWorkingDirectory({ projectRoot: project, worktreePath: worktree }).pipe(
+          Effect.provideService(FileSystem.FileSystem, failingFileSystem),
+        ),
+      );
+
+      assert.isTrue(Exit.isFailure(result));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("keeps the runtime root fallback when a saved folder cannot be read", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const worktree = "/worktree";
+      const error = PlatformError.systemError({
+        _tag: "PermissionDenied",
+        module: "FileSystem",
+        method: "stat",
+        pathOrDescriptor: "/worktree/ios",
+      });
+      const failingFileSystem = FileSystem.FileSystem.of({
+        ...fileSystem,
+        stat: (path) => (path === "/worktree/ios" ? Effect.fail(error) : fileSystem.stat(path)),
+      });
+
+      assert.equal(
+        yield* threadWorktreeDirectory({
+          worktreePath: worktree,
+          workingDirectory: "/worktree/ios",
+        }).pipe(Effect.provideService(FileSystem.FileSystem, failingFileSystem)),
+        worktree,
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );

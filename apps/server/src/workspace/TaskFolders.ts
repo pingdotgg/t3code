@@ -2250,7 +2250,7 @@ const make = Effect.gen(function* () {
       const workingDirectory = yield* worktreeWorkingDirectory({
         projectRoot: project.value.workspaceRoot,
         worktreePath,
-      });
+      }).pipe(Effect.orElseSucceed(() => undefined));
       return { taskFolder, ...(workingDirectory === undefined ? {} : { workingDirectory }) };
     },
     Effect.provideService(FileSystem.FileSystem, fileSystem),

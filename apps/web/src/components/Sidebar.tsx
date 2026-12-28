@@ -3350,21 +3350,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         // Asked for while the menu is open: Safari refuses a copy that waits for the server.
         const taskFolder = draftTaskFolderAtom(session, draftProject);
         const releaseTaskFolder = taskFolder && appAtomRegistry.mount(taskFolder);
-        const taskFolderResult = taskFolder
-          ? await executeAtomQuery(appAtomRegistry, taskFolder, {
-              reportFailure: false,
-              reportDefect: false,
-            })
-          : null;
-        const draftPath =
-          (taskFolderResult?._tag === "Success"
-            ? taskFolderResult.value.workingDirectory
-            : undefined) ?? workspacePath;
+        if (taskFolder) {
+          void executeAtomQuery(appAtomRegistry, taskFolder, {
+            reportFailure: false,
+            reportDefect: false,
+          }).finally(() => releaseTaskFolder?.());
+        }
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildDraftActionMenuItems(
               {
-                hasPath: Boolean(draftPath),
+                hasPath: taskFolder === null && Boolean(workspacePath),
+                hasPathPending: taskFolder !== null,
                 hasBranch: Boolean(session.branch),
                 hasProject: projectGroup != null,
               },
@@ -3374,7 +3371,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             source,
           ),
         );
-        releaseTaskFolder?.();
+        if (taskFolder === null) releaseTaskFolder?.();
         if (clicked._tag === "Failure") return;
         switch (clicked.value) {
           case "project-settings":
@@ -3385,7 +3382,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               });
             return;
           case "copy-path":
-            if (draftPath) copyPathToClipboard(draftPath, { path: draftPath });
+            if (workspacePath && taskFolder === null)
+              copyPathToClipboard(workspacePath, { path: workspacePath });
             return;
           case "copy-branch":
             if (session.branch) copyBranchToClipboard(session.branch, { branch: session.branch });

@@ -6002,6 +6002,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       for (const folder of ["repo/.git", "repo/src", "worktree/src", "replacement/src"]) {
         yield* fileSystem.makeDirectory(`${root}/${folder}`, { recursive: true });
       }
+      yield* fileSystem.writeFileString(`${root}/repo/.git/HEAD`, "ref: refs/heads/main\n");
       const projectId = ProjectId.make("exact-move-project");
       yield* projects.create({
         commandId: CommandId.make("exact-move-project"),

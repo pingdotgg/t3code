@@ -5,21 +5,35 @@ import * as Path from "effect/Path";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 
-// Only a missing `.git` says to look further up: one that cannot be read may be the repository's.
-const findRepository = Effect.fnUntraced(
-  function* (projectRoot: string) {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    let folder = projectRoot;
-    while (!(yield* fileSystem.exists(path.join(folder, ".git")))) {
-      const parent = path.dirname(folder);
-      if (parent === folder) return undefined;
-      folder = parent;
+// A repository has a gitfile, or a `.git` directory containing HEAD. Partial directories are skipped.
+const findRepository = Effect.fnUntraced(function* (projectRoot: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  let folder = projectRoot;
+  while (true) {
+    const gitEntry = yield* fileSystem.stat(path.join(folder, ".git")).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(null),
+      ),
+    );
+    if (
+      gitEntry !== null &&
+      (gitEntry.type !== "Directory" ||
+        (yield* fileSystem.stat(path.join(folder, ".git", "HEAD")).pipe(
+          Effect.catchIf(
+            (error) => error.reason._tag === "NotFound",
+            () => Effect.succeed(null),
+          ),
+        )))
+    ) {
+      return folder;
     }
-    return folder;
-  },
-  Effect.orElseSucceed(() => undefined),
-);
+    const parent = path.dirname(folder);
+    if (parent === folder) return undefined;
+    folder = parent;
+  }
+});
 
 // A branch can hold a link there that leaves the checkout.
 const isFolderInWorktree = Effect.fnUntraced(
@@ -33,7 +47,13 @@ const isFolderInWorktree = Effect.fnUntraced(
       yield* fileSystem.realPath(worktreePath),
     );
   },
-  Effect.orElseSucceed(() => false),
+  (effect) =>
+    effect.pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(false),
+      ),
+    ),
 );
 
 /** The project's place in its repository; undefined for a repository's root, or outside one. */
@@ -41,9 +61,12 @@ export const projectSubfolder = Effect.fn("projectSubfolder")(function* (root: s
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   // Git makes the worktree of the repository a linked project folder really is in.
-  const projectRoot = yield* fileSystem
-    .realPath(root)
-    .pipe(Effect.orElseSucceed(() => path.resolve(root)));
+  const projectRoot = yield* fileSystem.realPath(root).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed(path.resolve(root)),
+    ),
+  );
   const repository = yield* findRepository(projectRoot);
   return repository === undefined || repository === projectRoot
     ? undefined
@@ -103,7 +126,9 @@ export const threadWorktreeDirectory = Effect.fn("threadWorktreeDirectory")(func
 ) {
   const { worktreePath, workingDirectory } = thread;
   if (worktreePath === null || workingDirectory === undefined) return worktreePath;
-  return (yield* isFolderInWorktree(workingDirectory, worktreePath))
-    ? workingDirectory
-    : worktreePath;
+  return yield* isFolderInWorktree(workingDirectory, worktreePath).pipe(
+    Effect.map((isFolder) => (isFolder ? workingDirectory : worktreePath)),
+    // The saved folder may disappear after launch. Runtime callers keep using the checkout root.
+    Effect.orElseSucceed(() => worktreePath),
+  );
 });

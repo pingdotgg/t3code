@@ -52,6 +52,7 @@ export type DraftActionMenuId =
 export function buildDraftActionMenuItems(
   options: {
     readonly hasPath: boolean;
+    readonly hasPathPending?: boolean;
     readonly hasBranch: boolean;
     readonly hasProject: boolean;
   },
@@ -64,6 +65,16 @@ export function buildDraftActionMenuItems(
       icon: "copy",
       disabled: !options.hasPath && !options.hasBranch,
       children: [
+        ...(options.hasPathPending
+          ? [
+              {
+                id: "copy-path" as const,
+                label: resolve(msg({ context: "copy the file path" })`Path`),
+                icon: "folder",
+                disabled: true,
+              },
+            ]
+          : []),
         ...(options.hasPath
           ? [
               {

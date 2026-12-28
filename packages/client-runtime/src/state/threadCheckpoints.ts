@@ -204,7 +204,11 @@ export function findLatestTurnChangingFile<
     if (counted === null) return null;
     folder = `${workspaceRelativeFilePath(workingDirectory, worktreePath)}/`;
     linkPath = counted;
-  } else if (isAbsolutePath(written)) return null;
+  } else if (isAbsolutePath(written)) {
+    const counted = workspaceRelativeFilePath(written, thread?.worktreePath);
+    if (counted === null) return null;
+    linkPath = counted;
+  }
   for (let index = summaries.length - 1; index >= 0; index--) {
     const summary = summaries[index]!;
     const { paths, truncated } = changedPathsOf(summary);

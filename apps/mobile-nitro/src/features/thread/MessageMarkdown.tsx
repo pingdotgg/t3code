@@ -590,7 +590,13 @@ function latestTurnChangingLinkedFile(
             (ref) =>
               appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection.thread,
           )
-          .find((thread) => thread?.workingDirectory !== undefined),
+          .find((thread) => thread?.workingDirectory !== undefined) ??
+          [threadRef, diffRef]
+            .map(
+              (ref) =>
+                appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection.thread,
+            )
+            .find((thread) => thread?.worktreePath !== null && thread?.worktreePath !== undefined),
       );
 }
 
