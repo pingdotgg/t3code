@@ -5145,7 +5145,11 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("continues when Claude aborts for a steer that waited behind a held result", () =>
+  it.effect.each([
+    { reason: "completed", status: "completed" },
+    // A cancelled approval, once Claude has read both steers.
+    { reason: "aborted_tools", status: "interrupted" },
+  ] as const)("continues past an abort for an unread steer, ends $status", ({ reason, status }) =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
       const turn = yield* h.startTurn("Run the slow build.");
@@ -5160,9 +5164,9 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         F.result({ result: "", terminalReason: "aborted_streaming", userMessageUuid: first }),
         F.commandLifecycle(second, "started"),
         F.assistantText("Second steer reply."),
-        F.result({ result: "Second steer reply.", userMessageUuid: second }),
+        F.result({ result: "", terminalReason: reason, userMessageUuid: second }),
       ]);
-      assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+      assert.equal((yield* h.awaitTerminal(1)).status, status);
       assert.include(h.harness.assistantText(), "Second steer reply.");
       assert.deepEqual(
         h.harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]),
