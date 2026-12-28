@@ -1,5 +1,3 @@
-import * as NodeOS from "node:os";
-
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
 import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
 import {
@@ -27,6 +25,7 @@ import { msg } from "gt-i18n";
 import serverPackageJson from "../../../server/package.json" with { type: "json" };
 
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
+import type * as DesktopNetworkInterfaces from "./DesktopNetworkInterfaces.ts";
 import * as DesktopCliShim from "../app/DesktopCliShim.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
@@ -502,9 +501,11 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
   } as const;
 });
 
-// In WSL2 mirrored mode, eth0 matches a host IP; use loopback for the renderer.
-const isLocalHostIpv4 = (ip: string): boolean => {
-  const interfaces = NodeOS.networkInterfaces();
+// Fallback for WSL1 and pre-2.0.4 WSL without wslinfo: shared-stack distros expose a host IP.
+const isLocalHostIpv4 = (
+  ip: string,
+  interfaces: DesktopNetworkInterfaces.NetworkInterfaces,
+): boolean => {
   for (const list of Object.values(interfaces)) {
     if (!list) continue;
     for (const entry of list) {
@@ -690,16 +691,21 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   const runningDistro = preflight._tag === "Ready" ? preflight.runningDistro : null;
   const distroForConfig = runningDistro ?? input.distro;
 
-  const distroIp = wslAvailable
-    ? yield* wslEnvironment.getDistroIp(distroForConfig)
-    : Option.none<string>();
-  const usesSharedNetworkStack = Option.match(distroIp, {
-    onNone: () => false,
-    onSome: (ip) => isLocalHostIpv4(ip),
-  });
+  const distroNetwork = wslAvailable
+    ? yield* wslEnvironment.getDistroNetwork(distroForConfig)
+    : { networkingMode: null, ip: Option.none<string>() };
+  let usesSharedNetworkStack: boolean;
+  if (distroNetwork.networkingMode === "mirrored") {
+    usesSharedNetworkStack = true;
+  } else if (distroNetwork.networkingMode === "nat" || Option.isNone(distroNetwork.ip)) {
+    usesSharedNetworkStack = false;
+  } else {
+    const networkInterfaces = yield* HostProcess.NetworkInterfaces;
+    usesSharedNetworkStack = isLocalHostIpv4(distroNetwork.ip.value, networkInterfaces());
+  }
   const rendererHost = usesSharedNetworkStack
     ? "127.0.0.1"
-    : Option.getOrElse(distroIp, () => "127.0.0.1");
+    : Option.getOrElse(distroNetwork.ip, () => "127.0.0.1");
   const httpBaseUrl = new URL(`http://${rendererHost}:${input.port}`);
 
   const distroArgs = distroForConfig ? ["-d", distroForConfig] : [];
