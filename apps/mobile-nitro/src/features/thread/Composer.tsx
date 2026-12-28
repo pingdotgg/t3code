@@ -252,7 +252,7 @@ function RoundButton(props: {
   /** A spinner in place of the icon; presses do nothing. */
   readonly busy?: boolean;
   readonly tone?: "danger";
-  /** A native menu over the button, opened by a long press. */
+  /** A native menu over the button, opened by a long press. It takes the taps: give it `onPress`. */
   readonly menu?: React.ReactNode;
 }) {
   const theme = useTheme();
@@ -262,20 +262,14 @@ function RoundButton(props: {
   const sendSize = props.large ? 42 : 30;
   const sendIconSize = props.large ? 19 : 15;
   const iconSize = props.large ? 20 : 18;
-  return (
-    <Pressable
-      onPress={() => {
-        if (enabled) props.onPress();
-      }}
-      // The menu over the button brings its own title.
-      accessibilityTitle={props.menu ? undefined : props.title}
-      layout={{
-        width: props.filled && props.large ? 52 : BUTTON,
-        height: BUTTON,
-        justifyContent: "center",
-        alignItems: "center",
-      }}
-    >
+  const layout = {
+    width: props.filled && props.large ? 52 : BUTTON,
+    height: BUTTON,
+    justifyContent: "center",
+    alignItems: "center",
+  } as const;
+  const content = (
+    <>
       {props.filled ? (
         <View
           layout={{
@@ -313,7 +307,27 @@ function RoundButton(props: {
           color={enabled ? theme.foreground : theme.tertiary}
         />
       )}
-      {props.menu}
+    </>
+  );
+  // The menu's native button covers this one and takes its taps. Android shows a parent's
+  // recognizer every touch its children take, so a Pressable here would press a second time.
+  if (props.menu) {
+    return (
+      <View layout={layout}>
+        {content}
+        {props.menu}
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      onPress={() => {
+        if (enabled) props.onPress();
+      }}
+      accessibilityTitle={props.title}
+      layout={layout}
+    >
+      {content}
     </Pressable>
   );
 }
