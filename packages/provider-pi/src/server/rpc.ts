@@ -3,7 +3,7 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
+import * as Fiber from "effect/Fiber";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
@@ -25,9 +25,7 @@ const STALE_EXTENSION =
   "A Pi extension used an outdated session. Update or disable the extension and retry.";
 const NOT_A_DIRECTORY =
   "Pi could not create a directory. Check whether a file blocks the directory path.";
-const UNKNOWN_CRASH =
-  "Pi stopped because of an error, possibly in an extension. Run pi in a terminal in this project to see the error.";
-const PiExitHint = Schema.Literals([STALE_EXTENSION, NOT_A_DIRECTORY, UNKNOWN_CRASH]);
+const PiExitHint = Schema.Literals([STALE_EXTENSION, NOT_A_DIRECTORY]);
 
 export class PiRpcError extends Schema.TaggedError<PiRpcError>()("PiRpcError", {
   operation: Schema.String,
@@ -117,6 +115,7 @@ export interface PiRpcConnection {
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const STDOUT_CLOSE_DIAGNOSIS_TIMEOUT = Duration.millis(250);
 const TERMINATION_GRACE = Duration.seconds(1);
 const TERMINATION_POLL_INTERVAL = Duration.millis(20);
 
@@ -195,7 +194,7 @@ function summarizePiError(error: unknown): string {
 // reach errors or logs: extension output can contain credentials and prompts.
 function makePiStderrDiagnosticTracker() {
   let prefix = "";
-  let hint: typeof PiExitHint.Type = UNKNOWN_CRASH;
+  let hint: typeof PiExitHint.Type | undefined;
   let trailingLines = 0;
 
   const classify = () => {
@@ -206,10 +205,10 @@ function makePiStderrDiagnosticTracker() {
     } else if (
       /^(?:\w*Error|error|FATAL ERROR|UnhandledPromiseRejection)(?: \[[^\]]+\])?:/.test(prefix)
     ) {
-      hint = UNKNOWN_CRASH;
+      hint = undefined;
     } else {
       // Allow the stack trace after a crash, but don't report a much earlier warning.
-      if (++trailingLines > 64) hint = UNKNOWN_CRASH;
+      if (++trailingLines > 64) hint = undefined;
       return;
     }
     trailingLines = 0;
@@ -435,7 +434,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   );
 
   const stderrDiagnostic = makePiStderrDiagnosticTracker();
-  yield* child.stderr.pipe(
+  const stderrFiber = yield* child.stderr.pipe(
     Stream.decodeText(),
     Stream.runForEach((chunk) =>
       Effect.suspend(() => {
@@ -484,24 +483,22 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
       onSuccess: Effect.fnUntraced(function* () {
         // Claim stdout-close diagnosis before waiting so broken stdin cannot replace the exit error.
         diagnosingStdoutClose = true;
-        const polled = yield* Deferred.poll(exitDeferred);
-        const maybeExitCode = Option.isSome(polled)
-          ? yield* polled.value.pipe(
-              Effect.asSome,
-              Effect.orElseSucceed(() => Option.none<number>()),
-            )
-          : yield* Deferred.await(exitDeferred).pipe(
-              Effect.timeoutOption(Duration.millis(250)),
-              // Stdout-close waits need wall time; TestClock would strand Stop-with-restart without an exit.
-              Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
-              Effect.orElseSucceed(() => Option.none<number>()),
-            );
-        const exitCode = Option.getOrUndefined(maybeExitCode);
+        // An extension can inherit stderr. Share the wall-clock deadline with the
+        // exit wait and keep the exit code even if the pipe never closes.
+        let exitCode: number | undefined;
+        yield* Deferred.await(exitDeferred).pipe(
+          Effect.tap((code) => {
+            exitCode = code;
+            return code === 0 ? Effect.void : Fiber.await(stderrFiber);
+          }),
+          Effect.ignore,
+          Effect.timeoutOption(STDOUT_CLOSE_DIAGNOSIS_TIMEOUT),
+          Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+        );
         return yield* failTransport(
           new PiRpcError({
             operation: "read",
             detail: describePiStdoutClosure(exitCode),
-            // Read what stderr has delivered so far: an extension's child can hold the pipe open.
             exitHint: exitCode ? stderrDiagnostic.finish() : undefined,
           }),
         );
