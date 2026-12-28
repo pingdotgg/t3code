@@ -57,7 +57,7 @@ import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpda
 import * as ProcessRunner from "../processRunner.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
-import { hostShellWord } from "./invocation.ts";
+import { followLauncherSymlinks, hostShellWord } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
 import * as CliService from "./service.ts";
 
@@ -274,8 +274,12 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
     return Option.fromNullishOr(repointed[0]);
   }
 
-  // argv0 names the runtime, not the script that ran it, so repoint every one that runs it.
-  const launchers = yield* findPosixLaunchers({ launchedAs: input.launchedAs, versionsDir });
+  // Keep outer aliases intact. A legacy launcher is the link that points into runtime/versions.
+  const legacy = yield* followLauncherSymlinks(input.launchedAs);
+  const launchers = yield* findPosixLaunchers({
+    launchedAs: legacy?.launcher ?? input.launchedAs,
+    versionsDir,
+  });
   for (const launcher of launchers) {
     yield* remember(launcher);
     yield* writePosixLauncher({

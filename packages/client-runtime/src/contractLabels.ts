@@ -3,12 +3,14 @@
  * English; apps call these instead of the contracts helpers so the text follows the UI language.
  */
 import type { BrowserImportFailureReason } from "@t3tools/contracts/browserImport";
+import type { TANDEM_CURSOR_PRESETS, TandemCursorStyle } from "@t3tools/contracts/desktopControl";
 import {
   managedCapabilityDenial as contractsManagedCapabilityDenial,
   managedUpdatesDenial as contractsManagedUpdatesDenial,
   type ManagedPolicySummary,
 } from "@t3tools/contracts/managedPolicy";
 import {
+  CHECKPOINT_TOO_LARGE_NOTICE,
   RUN_STOPPED_BY_PROVIDER_REASON,
   RUN_STOPPED_BY_USER_REASON,
 } from "@t3tools/contracts/orchestrationV2";
@@ -48,6 +50,17 @@ const RUN_STOP_REASON_LABELS: Readonly<Record<string, string>> = {
 export function runStopReasonLabel(reason: string, resolve: M = mSource): string {
   const label = RUN_STOP_REASON_LABELS[reason];
   return label === undefined ? reason : resolve(label);
+}
+
+/** Other notices are the server's or an agent's own words and show as written. */
+export function systemNoticeLabel(message: string, resolve: M = mSource): string {
+  return message === CHECKPOINT_TOO_LARGE_NOTICE
+    ? resolve(
+        msg(
+          "Checkpoint skipped: over 256 MB of new data in a project folder. Its changes in this turn can't be shown as a diff, and a rewind may not restore it. To save checkpoints again, add large build or cache folders to .gitignore.",
+        ),
+      )
+    : message;
 }
 
 const PROJECT_CLONE_STAGE_LABELS: Record<ProjectCloneStage, string | Msg> = {
@@ -268,4 +281,33 @@ const INSTALL_HINTS = [
 export function sourceControlInstallHintText(hint: string, resolve: M = mSource): string {
   const known = INSTALL_HINTS.find((entry) => mSource(entry) === hint);
   return known === undefined ? hint : resolve(known);
+}
+
+const TANDEM_CURSOR_STYLE_LABELS: Readonly<Record<TandemCursorStyle, string>> = {
+  named: msg("Named pointer"),
+  orb: msg("Glass orb"),
+  reticle: msg("Precision reticle"),
+  hybrid: msg("Orb lens"),
+};
+
+export function tandemCursorStyleLabel(style: TandemCursorStyle, resolve: M = mSource): string {
+  return resolve(TANDEM_CURSOR_STYLE_LABELS[style]);
+}
+
+const TANDEM_CURSOR_COLOR_LABELS: Readonly<
+  Record<(typeof TANDEM_CURSOR_PRESETS)[number]["name"], string>
+> = {
+  Indigo: msg("Indigo"),
+  Ocean: msg("Ocean"),
+  Emerald: msg("Emerald"),
+  Coral: msg("Coral"),
+  Amber: msg("Amber"),
+  Graphite: msg("Graphite"),
+};
+
+export function tandemCursorColorLabel(
+  name: (typeof TANDEM_CURSOR_PRESETS)[number]["name"],
+  resolve: M = mSource,
+): string {
+  return resolve(TANDEM_CURSOR_COLOR_LABELS[name]);
 }

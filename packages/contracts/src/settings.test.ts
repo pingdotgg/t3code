@@ -403,3 +403,30 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+describe("Tandem cursor settings", () => {
+  it("gives existing installs the named pointer in indigo", () => {
+    const settings = decodeServerSettings({ tandemAnswerOnScreen: true });
+    expect(settings.tandemCursorStyle).toBe("named");
+    expect(settings.tandemCursorColor).toBe("#6366f1");
+    expect(DEFAULT_SERVER_SETTINGS.tandemCursorStyle).toBe("named");
+  });
+
+  it("keeps a chosen style and colour", () => {
+    const settings = decodeServerSettings({
+      tandemCursorStyle: "hybrid",
+      tandemCursorColor: "#10B981",
+    });
+    expect(settings.tandemCursorStyle).toBe("hybrid");
+    expect(settings.tandemCursorColor).toBe("#10B981");
+  });
+
+  it("refuses a colour that is not #rrggbb, and an unknown style", () => {
+    expect(() => decodeServerSettingsPatch({ tandemCursorColor: "indigo" })).toThrow();
+    expect(() => decodeServerSettingsPatch({ tandemCursorColor: "#abc" })).toThrow();
+    expect(() => decodeServerSettingsPatch({ tandemCursorStyle: "dart" })).toThrow();
+    expect(decodeServerSettingsPatch({ tandemCursorColor: "#0ea5e9" })).toEqual({
+      tandemCursorColor: "#0ea5e9",
+    });
+  });
+});

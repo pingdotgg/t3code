@@ -296,6 +296,10 @@ const PullRequestIdentity = {
 export const CHILD_PULL_REQUEST_REPORT_NEXT =
   "End your reply with: PR <full URL>, head <SHA>, checks and reviews <state>.";
 
+/** Small models link despite the standing instructions, but act on what a call just returned. */
+export const OPENED_PULL_REQUEST_NEXT =
+  "T3 linked this PR to the thread, so do not call link_pull_request. If the user wants this thread open after merges, make both calls before merging: unlink_pull_request, then t3_thread_organize unsettle. If they want no PR links, call unlink_pull_request.";
+
 export const LinkPullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
   alreadyLinked: Schema.Boolean,
@@ -320,11 +324,16 @@ export const LinkPullRequestsResult = Schema.Struct({
 });
 export type LinkPullRequestsResult = typeof LinkPullRequestsResult.Type;
 
+/** A PR opened from a CLI never shows OPENED_PULL_REQUEST_NEXT. */
+export const UNLINKED_PULL_REQUEST_NEXT =
+  "Do not link it again. Its merge can still settle this thread: if the user wants the thread open, call t3_thread_organize unsettle before merging.";
+
 export const UnlinkPullRequestResult = Schema.Struct({
   host: Schema.String,
   repository: Schema.String,
   number: Schema.Int,
   wasLinked: Schema.Boolean,
+  next: Schema.optional(Schema.String),
 });
 export type UnlinkPullRequestResult = typeof UnlinkPullRequestResult.Type;
 
@@ -651,7 +660,14 @@ export const ReadPullRequestResult = Schema.Struct({
     description: "unresolvedThreads is a lower bound.",
   }),
   body: Schema.optional(Schema.String),
-  checkRuns: Schema.optional(Schema.Array(PullRequestCheck)),
+  checkRuns: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ ...PullRequestCheck.fields, description: Schema.optional(Schema.String) }),
+    ),
+  ),
+  passedAndSkippedRunsCursor: Schema.optional(Schema.String).annotate({
+    description: "Set when checkRuns leaves out passed, skipped and neutral runs. Lists every run.",
+  }),
   artifacts: Schema.optional(
     Schema.Struct({
       items: Schema.Array(
@@ -691,6 +707,9 @@ export const ReadPullRequestResult = Schema.Struct({
         Schema.Array(
           Schema.Struct({
             ...ReadComment.fields,
+            fullTextCursor: Schema.optional(Schema.String).annotate({
+              description: "Set when body is shortened. Reads this comment in full.",
+            }),
             id: Schema.String,
             kind: PullRequestCommentKind,
             path: Schema.NullOr(Schema.String),
@@ -710,8 +729,14 @@ export const ReadPullRequestResult = Schema.Struct({
   ),
   diff: Schema.optional(
     Schema.Struct({
-      patch: Schema.String,
-      truncated: Schema.Boolean,
+      patch: Schema.optional(Schema.String),
+      files: Schema.optional(Schema.String).annotate({ description: "git diff --numstat" }),
+      patchFile: Schema.optional(Schema.String).annotate({
+        description: "Holds the patch when it is too large to return.",
+      }),
+      truncated: Schema.Boolean.annotate({
+        description: "The host left content out of this patch.",
+      }),
       nextCursor: Schema.NullOr(Schema.String),
     }),
   ),
@@ -773,6 +798,7 @@ export const MergePullRequestResult = Schema.Struct({
       "open while auto-merge or a merge queue waits for checks. null: done, but not read back.",
   }),
   note: Schema.optional(Schema.String),
+  next: Schema.optional(Schema.String),
 });
 export type MergePullRequestResult = typeof MergePullRequestResult.Type;
 
@@ -782,13 +808,13 @@ const ReadPullRequestTool = Tool.make("pull_request_read", {
     ...ThreadPullRequestInput.fields,
     include: Schema.optional(
       Schema.Array(PullRequestReadSection).annotate({
-        description: "threads: unresolved. artifacts: GitHub metadata.",
+        description: "threads: unresolved. artifacts: GitHub metadata. diff: a file when large.",
       }),
     ),
     includeResolved: Schema.optional(Schema.Boolean),
     artifact: Schema.optional(
       PullRequestArtifactSelector.annotate({
-        description: "Body by number or first exact name. Follow artifacts.nextCursor.",
+        description: "Body by number or exact name. Follow artifacts.nextCursor.",
       }),
     ),
     cursor: Schema.optional(TrimmedNonEmptyString),
@@ -832,7 +858,7 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
 
 const CreatePullRequestTool = Tool.make("pull_request_create", {
   description:
-    "Push this thread's branch, or `head` when you work in another worktree, then open its PR and link it, or return its open PR.",
+    "Push this thread's branch, or `head`, then open and link its PR or return its open PR. First check `head` out in a worktree.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     head: Schema.optional(TrimmedNonEmptyString),
@@ -862,7 +888,7 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
 
 const UpdatePullRequestTool = Tool.make("pull_request_update", {
   description:
-    "Edit a PR's title, body, labels, or reviewers, close or reopen it, or set ready (false: back to draft).",
+    "Edit a PR's title, body, labels or reviewers, close or reopen it, or set ready (false: draft).",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     title: Schema.optional(TrimmedNonEmptyString),
@@ -871,9 +897,7 @@ const UpdatePullRequestTool = Tool.make("pull_request_update", {
     state: Schema.optional(Schema.Literals(["open", "closed"])),
     addLabels: Schema.optional(UpdateNames),
     removeLabels: Schema.optional(UpdateNames),
-    requestReviewers: Schema.optional(
-      UpdateNames.annotate({ description: "Logins, or org/team for a team." }),
-    ),
+    requestReviewers: Schema.optional(UpdateNames.annotate({ description: "Logins or org/team." })),
   }),
   success: Schema.Struct(PullRequestIdentity),
   failure: PullRequestToolError,

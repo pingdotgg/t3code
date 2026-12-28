@@ -255,7 +255,12 @@ export const isBrainProjectWorkspace = Effect.fnUntraced(function* (
 });
 
 export const isHiddenBotProject = Effect.fnUntraced(function* (
-  project: Pick<Project, "workspaceRoot" | "archivedAt" | "deletedAt">,
+  // List rows may leave out archivedAt and deletedAt when they are unset.
+  project: {
+    readonly workspaceRoot: string;
+    readonly archivedAt?: Project["archivedAt"] | undefined;
+    readonly deletedAt?: Project["deletedAt"] | undefined;
+  },
   remote: boolean,
   extraBrainRoots?: ReadonlyArray<string>,
 ) {

@@ -292,6 +292,8 @@ if let voice = quietFinal.sentVoice, abs(voice.start - 20.0) < 1e-6, abs(voice.e
   print("FAIL - sentVoice records direct-final speech\n  actual: \(String(describing: quietFinal.sentVoice))")
 }
 
+failures += cursorStyleTests()
+
 // StopSignal: additive continuation does not abort the running batch.
 let contSignal = StopSignal()
 let baseGen = contSignal.request()

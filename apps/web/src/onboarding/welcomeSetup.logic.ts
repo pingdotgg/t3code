@@ -166,7 +166,9 @@ export type AgentSetupStep =
       readonly interactionId: string;
       readonly prompt: string;
       readonly options: ReadonlyArray<{ readonly id: string; readonly label: string }>;
-    };
+    }
+  // No keychain on the computer: the user decides whether the login may go in a plain file.
+  | { readonly kind: "plaintextStorage"; readonly interactionId: string };
 
 /** What the user did on this sign-in that the server cannot see. */
 export interface AgentSetupMarks {
@@ -245,6 +247,8 @@ function signInSteps(auth: ProviderAuthState | null): ReadonlyArray<AgentSetupSt
         },
       ];
     }
+    case "plaintextStorage":
+      return [{ kind: "plaintextStorage", interactionId: interaction.id }];
     case "terminal":
       return [{ kind: "terminalSignIn" }];
     case "choice":

@@ -42,7 +42,9 @@ const ProjectsSettings = lazy(() =>
   import("../settings/ProjectsSettings").then((m) => ({ default: m.ProjectsSettings })),
 );
 const ProviderSettingsPanel = lazy(() =>
-  import("../settings/ProviderSettingsPanel").then((m) => ({ default: m.ProviderSettingsPanel })),
+  import("../settings/ScopedProviderSettingsPanel").then((m) => ({
+    default: m.ScopedProviderSettingsPanel,
+  })),
 );
 const ToolsSettingsPanel = lazy(() =>
   import("../settings/ToolsSettingsPanel").then((m) => ({ default: m.ToolsSettingsPanel })),
