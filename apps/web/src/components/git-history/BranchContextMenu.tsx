@@ -5,6 +5,7 @@ import type {
   GitHistoryRepository,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
+import { clipboardNavigator } from "~/hooks/useCopyToClipboard";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuSeparator } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import type { GitDialogRequest } from "./BranchActionDialogs";
@@ -41,7 +42,7 @@ export function BranchContextMenu(props: {
 
   const copyName = () => {
     if (!state) return;
-    void navigator.clipboard?.writeText(state.shortName);
+    void clipboardNavigator().clipboard?.writeText(state.shortName);
     toastManager.add({
       type: "success",
       title: gt("Copied {name}", { name: state.shortName }),

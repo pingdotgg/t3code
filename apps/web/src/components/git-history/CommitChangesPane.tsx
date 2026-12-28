@@ -18,6 +18,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { useState } from "react";
+import { clipboardNavigator } from "~/hooks/useCopyToClipboard";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -404,7 +405,7 @@ function CommitMetadataSection(props: {
         <button
           type="button"
           onClick={() => {
-            void navigator.clipboard?.writeText(commit.sha);
+            void clipboardNavigator().clipboard?.writeText(commit.sha);
             toastManager.add({ type: "success", title: gt("Copied full commit SHA") });
           }}
           className="inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-2xs text-muted-foreground hover:bg-accent hover:text-foreground"

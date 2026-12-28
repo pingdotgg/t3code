@@ -29,6 +29,7 @@ import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { PortalContainerProvider } from "~/components/ui/portal-container";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { getThemeSnapshot, setAppearanceMode } from "~/hooks/useTheme";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";
@@ -120,6 +121,37 @@ function setup(): Disposable {
 }
 
 describe("Desktop pop-out child windows", () => {
+  it("copies through the focused pop-out, then through the main window once docked back", async () => {
+    using _env = setup();
+    using host = createChildWindowHost("right-panel-root");
+    using _open = vi.spyOn(window, "open").mockReturnValue(host.childWin);
+    openPopoutWindow("right-panel", THREAD_A);
+
+    // Playwright emulates focus everywhere, so model Chromium refusing the unfocused document.
+    using childFocus = vi.spyOn(host.childDoc, "hasFocus").mockReturnValue(true);
+    using mainWrite = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockRejectedValue(new DOMException("Document is not focused.", "NotAllowedError"));
+    using _mainExec = vi.spyOn(document, "execCommand").mockReturnValue(false);
+    using childWrite = vi
+      .spyOn(host.childWin.navigator.clipboard, "writeText")
+      .mockResolvedValue(undefined);
+
+    await expect(writeTextToClipboard("from pop-out")).resolves.toBe(true);
+    expect(childWrite).toHaveBeenCalledExactlyOnceWith("from pop-out");
+
+    mainWrite.mockResolvedValue(undefined);
+    childFocus.mockReturnValue(false);
+    await expect(writeTextToClipboard("from main")).resolves.toBe(true);
+    expect(mainWrite).toHaveBeenLastCalledWith("from main");
+
+    childFocus.mockReturnValue(true);
+    closeAllPopoutWindowsForTests();
+    await expect(writeTextToClipboard("after docking")).resolves.toBe(true);
+    expect(mainWrite).toHaveBeenLastCalledWith("after docking");
+    expect(childWrite).toHaveBeenCalledOnce();
+  });
+
   it("portals into a child window, syncs theme, pins context, and differentiates dock-back vs native × close", async () => {
     using _env = setup();
     const previousAppearance = getThemeSnapshot().appearanceMode;

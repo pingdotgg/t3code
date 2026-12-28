@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import { CopyIcon, TerminalIcon, Trash2Icon } from "lucide-react";
+import { clipboardNavigator } from "~/hooks/useCopyToClipboard";
 import { useClientSettings } from "~/hooks/useSettings";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -17,7 +18,7 @@ export function ConsoleTab({ target }: { readonly target: HistoryTarget }) {
   const copyAll = () => {
     const output = formatGitConsoleOutput(records);
     if (!output) return;
-    void navigator.clipboard?.writeText(output);
+    void clipboardNavigator().clipboard?.writeText(output);
     toastManager.add({ type: "success", title: gt("Copied Git console output") });
   };
 

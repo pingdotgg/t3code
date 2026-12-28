@@ -13,6 +13,7 @@ import { msg } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerDraftStore, type ComposerImageAttachment } from "~/composerDraftStore";
 import { isElectron } from "~/env";
+import { registerClipboardWindow } from "~/hooks/useCopyToClipboard";
 import { m } from "~/i18n/messages";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import { isEditableFocused } from "~/lib/editableFocus";
@@ -212,11 +213,13 @@ function attachChildWindow(kind: DesktopPopoutWindowKind, child: Window): void {
   observer.observe(document.head, { childList: true, subtree: true, characterData: true });
   observer.observe(document.documentElement, { attributes: true });
   const removeShortcuts = installChildWindowShortcuts(kind, child);
+  const unregisterClipboard = registerClipboardWindow(child);
   child.addEventListener(
     "pagehide",
     () => {
       observer.disconnect();
       removeShortcuts();
+      unregisterClipboard();
       appAtomRegistry.update(popoutChildWindowsAtom, (state) =>
         state[kind]?.window === child ? { ...state, [kind]: null } : state,
       );

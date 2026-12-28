@@ -111,6 +111,10 @@ flowchart LR
   dialogs, and tooltips stay in the window that opened them. Sync root theme classes/styles and
   stylesheets via `MutationObserver`, load Ghostty's `Symbols Nerd Font Mono` into `childDoc.fonts`,
   and resolve terminal theme/listeners against `mount.ownerDocument`.
+- **Clipboard follows the focused window**: Chromium rejects clipboard calls from an unfocused
+  document, and portaled handlers run in the main window. Child windows call
+  `registerClipboardWindow`; copy through `useCopyToClipboard` helpers or `clipboardNavigator()`,
+  never the global `navigator.clipboard`.
 - **Pierre shadow-root CSS**: Moving Pierre's elements into another document drops their
   constructed core stylesheet; `StyledDiffCodeView` and the history viewer prepend `wrapCoreCSS()`
   into the shadow root on cross-document mount/update.

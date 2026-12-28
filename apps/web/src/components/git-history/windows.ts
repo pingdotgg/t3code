@@ -6,6 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
+import { registerClipboardWindow } from "~/hooks/useCopyToClipboard";
 import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { toastManager } from "../ui/toast";
@@ -124,10 +125,12 @@ function attachWindow(entry: HistoryWindow) {
   const observer = new MutationObserver(() => syncAppearance(entry.window.document));
   observer.observe(document.head, { childList: true, subtree: true, characterData: true });
   observer.observe(document.documentElement, { attributes: true });
+  const unregisterClipboard = registerClipboardWindow(entry.window);
   entry.window.addEventListener(
     "pagehide",
     () => {
       observer.disconnect();
+      unregisterClipboard();
       entry.window.close();
       appAtomRegistry.update(historyWindowsAtom, (windows) =>
         windows.filter((item) => item.window !== entry.window),

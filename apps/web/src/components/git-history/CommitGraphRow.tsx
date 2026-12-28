@@ -7,6 +7,7 @@ import type {
 } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useGT, useMessages } from "gt-react";
+import { clipboardNavigator } from "~/hooks/useCopyToClipboard";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuSeparator } from "../ui/menu";
@@ -208,7 +209,7 @@ export function CommitContextMenu(props: {
     : undefined;
 
   const copyText = (text: string, label: string) => {
-    void navigator.clipboard?.writeText(text);
+    void clipboardNavigator().clipboard?.writeText(text);
     toastManager.add({ type: "success", title: label });
   };
 

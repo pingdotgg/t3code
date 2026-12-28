@@ -13,6 +13,7 @@ import {
   RefreshCwIcon,
   RotateCcwIcon,
 } from "lucide-react";
+import { clipboardNavigator } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -293,7 +294,7 @@ export function LocalFileContextMenu(props: {
           </MenuItem>
           <MenuItem
             onClick={() => {
-              void navigator.clipboard?.writeText(state.file.path);
+              void clipboardNavigator().clipboard?.writeText(state.file.path);
               toastManager.add({ type: "success", title: gt("Copied relative path") });
             }}
           >
