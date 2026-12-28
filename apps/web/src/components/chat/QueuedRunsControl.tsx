@@ -22,6 +22,7 @@ import {
 import {
   canMergeQueuedRuns,
   deriveThreadQueueWorkflowState,
+  pendingQueueOrder,
   planQueuedRunDragReorder,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -160,10 +161,7 @@ export function QueuedRunsControl({
   const queueListId = useId();
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [isDraggingAny, setIsDraggingAny] = useState(false);
-  const [optimisticOrder, setOptimisticOrder] = useState<{
-    readonly targetSignature: string;
-    readonly orderedRunIds: ReadonlyArray<RunId>;
-  } | null>(null);
+  const [optimisticOrder, setOptimisticOrder] = useState<readonly RunId[] | null>(null);
   const dragMutationInFlightRef = useRef(false);
   const steerInFlightRef = useRef(false);
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
@@ -175,24 +173,9 @@ export function QueuedRunsControl({
   );
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const serverQueued = workflow?.queuedRuns ?? [];
-  const serverSignature = serverQueued.map(({ run }) => run.id).join("\0");
-  const optimisticMatchesServer =
-    optimisticOrder !== null && optimisticOrder.targetSignature === serverSignature;
-  const optimisticCoversQueued =
-    optimisticOrder !== null &&
-    optimisticOrder.orderedRunIds.length === serverQueued.length &&
-    serverQueued.every(({ run }) => optimisticOrder.orderedRunIds.includes(run.id));
-  const activeOptimisticOrder =
-    optimisticOrder !== null && !optimisticMatchesServer && optimisticCoversQueued
-      ? optimisticOrder
-      : null;
-  const queued =
-    activeOptimisticOrder === null
-      ? serverQueued
-      : activeOptimisticOrder.orderedRunIds.flatMap((runId) => {
-          const entry = serverQueued.find(({ run }) => run.id === runId);
-          return entry ? [entry] : [];
-        });
+  const pending = pendingQueueOrder(serverQueued, optimisticOrder);
+  if (optimisticOrder !== null && pending === null) setOptimisticOrder(null);
+  const queued = pending ?? serverQueued;
   const activeRun = workflow?.activeRun ?? null;
   const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
     !props.workspaceMissing &&
@@ -372,10 +355,7 @@ export function QueuedRunsControl({
       String(event.over.id) as RunId,
     );
     if (plan === null) return;
-    const optimisticNext = {
-      targetSignature: plan.orderedRunIds.join("\0"),
-      orderedRunIds: plan.orderedRunIds,
-    };
+    const optimisticNext = plan.orderedRunIds;
     setOptimisticOrder(optimisticNext);
     dragMutationInFlightRef.current = true;
     void (async () => {

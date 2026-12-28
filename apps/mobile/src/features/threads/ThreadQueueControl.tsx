@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   canMergeQueuedRuns,
+  pendingQueueOrder,
   planQueuedRunDragReorder,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -190,28 +191,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const [dragState, setDragState] = useState<QueueDragState | null>(null);
-  const [optimisticOrder, setOptimisticOrder] = useState<{
-    readonly targetSignature: string;
-    readonly orderedRunIds: ReadonlyArray<RunId>;
-  } | null>(null);
+  const [optimisticOrder, setOptimisticOrder] = useState<readonly RunId[] | null>(null);
   const [rowHeight, setRowHeight] = useState(56);
   const busyRef = useRef(false);
   const serverQueuedRuns = workflow?.queuedRuns ?? [];
-  const serverSignature = serverQueuedRuns.map(({ run }) => run.id).join("\0");
-  const activeOptimisticOrder =
-    optimisticOrder !== null &&
-    optimisticOrder.targetSignature !== serverSignature &&
-    optimisticOrder.orderedRunIds.length === serverQueuedRuns.length &&
-    serverQueuedRuns.every(({ run }) => optimisticOrder.orderedRunIds.includes(run.id))
-      ? optimisticOrder
-      : null;
-  const queuedRuns =
-    activeOptimisticOrder === null
-      ? serverQueuedRuns
-      : activeOptimisticOrder.orderedRunIds.flatMap((runId) => {
-          const entry = serverQueuedRuns.find(({ run }) => run.id === runId);
-          return entry ? [entry] : [];
-        });
+  const pending = pendingQueueOrder(serverQueuedRuns, optimisticOrder);
+  if (optimisticOrder !== null && pending === null) setOptimisticOrder(null);
+  const queuedRuns = pending ?? serverQueuedRuns;
   const mentionedModels = useModelMentions(
     target.environmentId,
     queuedRuns.map(({ text }) => text).join("\n"),
@@ -322,10 +308,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (overRunId === undefined || overRunId === runId) return;
     const plan = planQueuedRunDragReorder(orderedRunIds, runId, overRunId);
     if (plan === null) return;
-    const optimisticNext = {
-      targetSignature: plan.orderedRunIds.join("\0"),
-      orderedRunIds: plan.orderedRunIds,
-    };
+    const optimisticNext = plan.orderedRunIds;
     setOptimisticOrder(optimisticNext);
     setBusyRunId(runId);
     const result = await reorder({

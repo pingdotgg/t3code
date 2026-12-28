@@ -320,23 +320,29 @@ it("merges a queued message with the next one and exposes a copy button", async 
   });
 });
 
-it("reorders queued messages by dragging and keeps dropped items in place", async () => {
+it("moves image attachments with their queued run and accepts later remote reorders", async () => {
   setup();
-  const order = ["first", "second", "third"];
+  let order = ["first", "second", "third"];
   const buildWorkflow = () => ({
     activeRun: { id: "run:active" },
     canPromoteToSteer: true,
     queuedRuns: order.map((id) => ({
       run: { id: RunId.make(`run:${id}`), userMessageId: `message:${id}` },
-      text: `${id} queued prompt`,
-      attachments: [],
+      text: id === "first" ? "" : `${id} queued prompt`,
+      attachments: (id === "first" ? ["a", "b"] : [id]).map((name) => ({
+        type: "image",
+        id: name,
+        name: name + ".png",
+        mimeType: "image/png",
+        sizeBytes: 100,
+      })),
       stopBlocksPromotion: false,
     })),
   });
   state.workflow = buildWorkflow();
   const ui = () => (
     <div style={{ height: 600, overflowY: "auto" }}>
-      <QueuedRunsControl {...baseProps} />
+      <QueuedRunsControl {...baseProps} onEditQueuedRun={() => undefined} />
     </div>
   );
   await using screen = await renderUi(ui());
@@ -385,4 +391,15 @@ it("reorders queued messages by dragging and keeps dropped items in place", asyn
       beforeRunId: null,
     },
   });
+
+  const images = () => Array.from(queue.querySelectorAll("img"), (img) => img.alt);
+  expect(images()).toEqual(["second.png", "third.png", "a.png", "b.png"]);
+  order = ["second", "third", "first"];
+  state.workflow = buildWorkflow();
+  await screen.rerender(ui());
+  expect(images()).toEqual(["second.png", "third.png", "a.png", "b.png"]);
+  order = ["third", "first", "second"];
+  state.workflow = buildWorkflow();
+  await screen.rerender(ui());
+  expect(images()).toEqual(["third.png", "a.png", "b.png", "second.png"]);
 });
