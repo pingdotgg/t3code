@@ -173,10 +173,14 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   const findStepRef = useRef<((delta: 1 | -1) => void) | null>(null);
   const handleFindShortcut = (event: KeyboardEvent) => {
     if (!event.metaKey && !event.ctrlKey) return false;
-    const step = input.threadFindActive ? findStepFromShortcut(event) : null;
+    const step = findStepFromShortcut(event);
+    const target = isElementOfAnyWindow(event.target) ? event.target : null;
+    if (step !== null && !input.threadFindActive) {
+      // Other find bars (terminal, preview, Markdown, PDF) handle Mod+(Shift+)G before chat chords.
+      return target?.closest('[role="search"]') != null;
+    }
     if (step === null && !isUseSelectionForFindShortcut(event)) return false;
 
-    const target = isElementOfAnyWindow(event.target) ? event.target : null;
     const doc = view.document;
     const context = input.getShortcutContext(event.target);
     const inBar = target?.closest("[data-thread-find-bar]");

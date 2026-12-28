@@ -19,6 +19,7 @@ import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { render } from "../../../test/render";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import type { BranchToolbarHandle } from "../BranchToolbar";
+import { FindBar } from "../FindBar";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { ThreadFindBar } from "./ThreadFindBar";
@@ -682,6 +683,48 @@ it("steps an open find before the branch picker even after focus leaves the inpu
   await screen.rerender(<ChatWithFindBar closed branchOpens={branchOpens} steps={steps} />);
   await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
   expect(branchOpens).toEqual(["open"]);
+});
+
+it("steps a non-thread FindBar with Mod+G and Mod+Shift+G without opening the branch picker", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  const branchOpens: string[] = [];
+  const barSteps: boolean[] = [];
+  const view = (query: string) => (
+    <>
+      <ChatWithFindBar closed branchOpens={branchOpens} steps={[]} />
+      <FindBar
+        label="Find in page"
+        query={query}
+        countLabel={query ? "1/3" : ""}
+        noResults={false}
+        navigationDisabled={query.length === 0}
+        focusRequestId={0}
+        onQueryChange={() => {}}
+        onStep={(forward) => barSteps.push(forward)}
+        onClose={() => {}}
+      />
+    </>
+  );
+  await using screen = await render(view("needle"), options);
+  const input = screen.getByRole("searchbox", { name: "Find in page" });
+  await userEvent.click(input);
+  await userEvent.keyboard("{Control>}g{/Control}");
+  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+  expect(barSteps).toEqual([true, false]);
+  expect(branchOpens).toEqual([]);
+
+  await userEvent.click(screen.getByRole("button", { name: "Next match" }));
+  barSteps.length = 0;
+  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+  expect(barSteps).toEqual([false]);
+  expect(branchOpens).toEqual([]);
+
+  await screen.rerender(view(""));
+  barSteps.length = 0;
+  await userEvent.click(input);
+  await userEvent.keyboard("{Control>}g{/Control}");
+  expect(barSteps).toEqual([]);
+  expect(branchOpens).toEqual([]);
 });
 
 // The real composer is a ProseMirror editor that leaves an Escape it does not handle unclaimed.
