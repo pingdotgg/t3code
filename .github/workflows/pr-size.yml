@@ -105,7 +105,6 @@ jobs:
               return "size:XXL";
             };
 
-            // Fetch only the two histories we compare. Keep the trusted checkout in place.
             const fetchHistory = (depth, head) =>
               execFileSync(
                 "git",
