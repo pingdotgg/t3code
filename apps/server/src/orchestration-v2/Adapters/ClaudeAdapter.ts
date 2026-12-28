@@ -19280,17 +19280,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 copySessionId: prepared.nativeThreadId,
                 cutPoint: prepared.cutPoint,
               });
-            const tailGroupEntries = (
-              sourceEntries: ReadonlyArray<object>,
-              tailEntries: ReadonlyArray<object>,
-            ) => {
-              const cutIndex = sourceEntries.findIndex(
-                (entry) => field(entry, "uuid") === prepared.cutPoint,
-              );
-              return cutIndex < 0
-                ? tailEntries
-                : [...sourceEntries.slice(0, cutIndex + 1), ...tailEntries];
-            };
             const openSource = yield* readSource(true);
             const openEntries = openSource?.entries;
             const openTail = openEntries === undefined ? undefined : planTail(openEntries, true);
@@ -19299,11 +19288,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               openEntries === undefined ||
               openTail === undefined ||
               (!sourceProcess?.resumesAtThinking &&
-                claudeCompactionCutIsThinkingOnly(
-                  openTail.entries,
-                  undefined,
-                  tailGroupEntries(openEntries, openTail.entries),
-                ))
+                claudeCompactionCutIsThinkingOnly(openTail.entries, undefined, openTail.retained))
             ) {
               return null;
             }
@@ -19326,11 +19311,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (
               tail === undefined ||
               (!sourceProcess?.resumesAtThinking &&
-                claudeCompactionCutIsThinkingOnly(
-                  tail.entries,
-                  undefined,
-                  tailGroupEntries(sourceEntries, tail.entries),
-                ))
+                claudeCompactionCutIsThinkingOnly(tail.entries, undefined, tail.retained))
             )
               return null;
             const uuids = yield* Effect.forEach(Array.from({ length: tail.size }), () =>

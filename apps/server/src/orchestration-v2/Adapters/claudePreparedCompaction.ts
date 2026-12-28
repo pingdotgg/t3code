@@ -59,6 +59,9 @@ const isCompactionEntry = (entry: Entry) =>
   (field(entry, "type") === "system" && field(entry, "subtype") === "compact_boundary") ||
   field(entry, "isCompactSummary") === true;
 
+const isCompactBoundary = (entry: Entry) =>
+  field(entry, "type") === "system" && field(entry, "subtype") === "compact_boundary";
+
 // A tool result, or an assistant message that ended without calling a tool.
 const isCompletedEntry = (entry: Entry) => {
   const message = field(entry, "message");
@@ -489,19 +492,75 @@ const assistantReplyKey = (entry: Entry) => {
   return messageId === undefined ? uuidOf(entry) : `message:${messageId}`;
 };
 
+const isThinkingBlock = (block: unknown) => {
+  const type = field(block, "type");
+  return type === "thinking" || type === "redacted_thinking";
+};
+
+const preservedUuids = (boundary: Entry | undefined) => {
+  const metadata = field(boundary, "compactMetadata");
+  const preserved = field(metadata, "preservedMessages") ?? field(metadata, "preserved_messages");
+  const ids = field(preserved, "allUuids") ?? field(preserved, "uuids");
+  return Array.isArray(ids)
+    ? new Set(ids.filter((id): id is string => typeof id === "string"))
+    : new Set<string>();
+};
+
+/** The messages Claude loads through the cut, including retained and split reply entries. */
+const entriesLoadedThroughCut = (
+  entries: ReadonlyArray<Entry>,
+  cutPoint: string | undefined,
+): ReadonlyArray<Entry> | undefined => {
+  if (cutPoint === undefined) return entries;
+  const chain = activeChain(entries);
+  const loadedChain = chain ?? entries;
+  const end = loadedChain.findIndex((entry) => uuidOf(entry) === cutPoint);
+  if (end < 0) return undefined;
+  const throughCut = loadedChain.slice(0, end + 1);
+  const boundaryIndex = throughCut.findLastIndex(isCompactBoundary);
+  const boundary = boundaryIndex < 0 ? undefined : throughCut[boundaryIndex];
+  const retained = preservedUuids(boundary);
+  const startUuid = boundary === undefined ? undefined : uuidOf(boundary);
+  const start =
+    startUuid === undefined
+      ? 0
+      : Math.max(
+          0,
+          entries.findIndex((entry) => uuidOf(entry) === startUuid),
+        );
+  const selected = throughCut.slice(boundaryIndex + 1);
+  const selectedKeys = new Set(
+    selected
+      .filter(isRootAssistant)
+      .map(assistantReplyKey)
+      .filter((key): key is string => key !== undefined),
+  );
+  const siblings = entries.filter((entry, index) => {
+    if (!isRootAssistant(entry)) return false;
+    const key = assistantReplyKey(entry);
+    const uuid = uuidOf(entry);
+    return (
+      key !== undefined &&
+      selectedKeys.has(key) &&
+      (index >= start || (uuid !== undefined && retained.has(uuid)))
+    );
+  });
+  const retainedEntries = entries.filter((entry) => {
+    const uuid = uuidOf(entry);
+    return uuid !== undefined && retained.has(uuid);
+  });
+  return [...new Set([...selected, ...siblings, ...retainedEntries])];
+};
+
 /** Whether selected root replies are only thinking, grouped by `message.id` snapshots. */
 export function claudeCompactionCutIsThinkingOnly(
   entries: Entries,
   cutPoint?: string,
-  groupEntries: Entries = entries,
+  retainedEntries?: Entries,
 ): boolean {
-  if (entries === undefined || groupEntries === undefined) return false;
-  const end =
-    cutPoint === undefined
-      ? entries.length - 1
-      : entries.findIndex((entry) => uuidOf(entry) === cutPoint);
-  if (end < 0) return false;
-  const selected = entries.slice(0, end + 1);
+  if (entries === undefined) return false;
+  const selected = entriesLoadedThroughCut(entries, cutPoint);
+  if (selected === undefined) return false;
   const selectedKeys = new Set(
     selected
       .filter(isRootAssistant)
@@ -511,7 +570,9 @@ export function claudeCompactionCutIsThinkingOnly(
   if (selectedKeys.size === 0) return false;
 
   const groups = new Map<string, Array<unknown>>();
-  for (const entry of groupEntries) {
+  for (const entry of cutPoint === undefined
+    ? [...entries, ...(retainedEntries ?? [])]
+    : selected) {
     if (!isRootAssistant(entry)) continue;
     const key = assistantReplyKey(entry);
     if (key === undefined || !selectedKeys.has(key)) continue;
@@ -525,12 +586,7 @@ export function claudeCompactionCutIsThinkingOnly(
     groups.set(key, group);
   }
   return [...groups.values()].some(
-    (content) =>
-      content.length > 0 &&
-      content.every((block) => {
-        const type = field(block, "type");
-        return type === "thinking" || type === "redacted_thinking";
-      }),
+    (content) => content.length > 0 && content.every(isThinkingBlock),
   );
 }
 
