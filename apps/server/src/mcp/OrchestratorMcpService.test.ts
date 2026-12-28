@@ -500,6 +500,7 @@ const layerOrchestratorMcp = (
 const layerIsolatedMcpEnvironment = (options: {
   readonly name: string;
   readonly runtimePolicyOverride?: { readonly cwd?: string };
+  readonly threadGroupsEnabled?: boolean;
   readonly settings?: TestServerSettingsInput;
   readonly providers?: ReadonlyArray<ServerProvider>;
   readonly adapters: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>;
@@ -532,6 +533,9 @@ const layerIsolatedMcpEnvironment = (options: {
     {
       databaseLayer: layerDatabase,
       runEffectWorker: false,
+      ...(options.threadGroupsEnabled === undefined
+        ? {}
+        : { threadGroupsEnabled: options.threadGroupsEnabled }),
       continuationRequests: Layer.succeed(
         ProviderContinuationRequests.ProviderContinuationRequests,
         { offer: () => Effect.void, take: Effect.never },
@@ -3226,10 +3230,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         const layerTest = layerIsolatedMcpEnvironment({
           name: "mcp-create-retry",
           runtimePolicyOverride: { cwd },
+          threadGroupsEnabled: true,
           adapters: [codexInstanceId, altInstanceId].map((instanceId) =>
             makeStubAdapter(instanceId, driver),
           ),
           settings: {
+            threadGroupsEnabled: true,
             providerInstances: {
               [codexInstanceId]: { driver: "codex", enabled: true },
               [altInstanceId]: { driver: "codex", enabled: true },
@@ -3244,6 +3250,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           const settings = yield* ServerSettings.ServerSettingsService;
+          const testScope: McpInvocationScope = { ...scope, threadGroups: true };
           yield* orchestrator.dispatch({
             type: "thread.create",
             createdBy: "user",
@@ -3269,19 +3276,62 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             attachments: [],
             dispatchMode: { type: "start_immediately" },
           });
+          // An explicit null starts ungrouped and leaves the ungrouped caller alone.
+          const explicitUngrouped = yield* service.createThreads(testScope, {
+            threads: [{ target: { driverKind: driver, model }, group: null }],
+            clientRequestId: "create-ungrouped",
+          });
+          assert.equal(explicitUngrouped.threads[0]?.group, null);
+          assert.equal(
+            (yield* orchestrator.getThreadShell(explicitUngrouped.threads[0]!.threadId))?.group ??
+              null,
+            null,
+          );
+          assert.equal((yield* orchestrator.getThreadShell(parentThreadId))?.group ?? null, null);
+
+          // An explicit group starts only the new thread in it; the caller stays ungrouped.
+          const requestedGroup = { id: "requested", name: "Requested work" };
+          const explicitGroup = yield* service.createThreads(testScope, {
+            threads: [{ target: { driverKind: driver, model }, group: requestedGroup }],
+            clientRequestId: "create-grouped",
+          });
+          assert.deepEqual(explicitGroup.threads[0]?.group, requestedGroup);
+          assert.deepEqual(
+            (yield* orchestrator.getThreadShell(explicitGroup.threads[0]!.threadId))?.group,
+            requestedGroup,
+          );
+          assert.equal((yield* orchestrator.getThreadShell(parentThreadId))?.group ?? null, null);
+
           const request = {
             threads: [{ target: { driverKind: driver, model } }],
             clientRequestId: "create-retry",
           };
-          const first = yield* service.createThreads(scope, request);
+          const first = yield* service.createThreads(testScope, request);
           const child = first.threads[0]!;
+          assert.equal(child.group?.auto, true);
+          assert.equal(child.group?.name, "MCP parent");
+          assert.deepEqual(
+            (yield* orchestrator.getThreadShell(parentThreadId))?.group,
+            child.group,
+          );
           const selection = parentEnabled
             ? { instanceId: codexInstanceId, model: "gpt-5.4" }
             : { instanceId: altInstanceId, model: "gpt-5.5" };
           assert.equal(first.threads.length, 1);
           assert.equal(child.providerInstanceId, selection.instanceId);
           assert.equal(child.model, selection.model);
-          assert.deepEqual(yield* service.createThreads(scope, request), first);
+          assert.deepEqual(yield* service.createThreads(testScope, request), first);
+
+          // Each thread in one call chooses for itself; only the default joins the caller's group.
+          const mixed = yield* service.createThreads(testScope, {
+            threads: [
+              { target: { driverKind: driver, model }, group: null },
+              { target: { driverKind: driver, model } },
+            ],
+            clientRequestId: "create-mixed",
+          });
+          assert.equal(mixed.threads[0]?.group, null);
+          assert.deepEqual(mixed.threads[1]?.group, child.group);
 
           const savedSelection = {
             ...selection,
@@ -3299,15 +3349,15 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             ...request,
             threads: [{ ...request.threads[0]!, prompt: "Start work." }],
           };
-          const started = yield* service.createThreads(scope, withPrompt);
+          const started = yield* service.createThreads(testScope, withPrompt);
           assert.equal(started.threads[0]?.threadId, child.threadId);
           const before = yield* orchestrator.getThreadProjection(child.threadId);
           assert.deepEqual(before.runs[0]?.modelSelection, savedSelection);
           assert.deepEqual(before.thread.launchedFrom, { threadId: scope.thread!.threadId });
           assert.equal(before.messages.length, 1);
           const emptyRequest = { ...request, clientRequestId: "empty" };
-          const empty = yield* service.createThreads(scope, emptyRequest);
-          const raised = yield* service.createThreads(scope, {
+          const empty = yield* service.createThreads(testScope, emptyRequest);
+          const raised = yield* service.createThreads(testScope, {
             ...request,
             clientRequestId: "raised",
           });
@@ -3319,13 +3369,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             runtimeMode: "full-access",
           });
           const rejected = yield* service
-            .createThreads(scope, { ...withPrompt, clientRequestId: "raised" })
+            .createThreads(testScope, { ...withPrompt, clientRequestId: "raised" })
             .pipe(Effect.flip);
           assert.equal(rejected.code, "runtime_mode_escalation_denied");
           assert.equal((yield* orchestrator.getThreadProjection(raisedId)).runs.length, 0);
 
           if (parentEnabled) {
-            const emojiAtLimit = yield* service.createThreads(scope, {
+            const emojiAtLimit = yield* service.createThreads(testScope, {
               threads: [{ ...request.threads[0]!, prompt: `${"a".repeat(76)}😀 and more work.` }],
               clientRequestId: "emoji-title",
             });
@@ -3345,7 +3395,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               );
             assert.equal(promptedCommits[0]?.commandId, promptedCommits[1]?.commandId);
 
-            const multilinePrompt = yield* service.createThreads(scope, {
+            const multilinePrompt = yield* service.createThreads(testScope, {
               threads: [
                 {
                   ...request.threads[0]!,
@@ -3359,7 +3409,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 .title,
               "Review the auth flow",
             );
-            const multilineTitle = yield* service.createThreads(scope, {
+            const multilineTitle = yield* service.createThreads(testScope, {
               threads: [
                 {
                   ...request.threads[0]!,
@@ -3383,19 +3433,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             driver,
             model: "gpt-5.6",
           });
-          assert.deepEqual(yield* service.createThreads(scope, emptyRequest), empty);
-          assert.deepEqual(yield* service.createThreads(scope, withPrompt), started);
+          assert.deepEqual(yield* service.createThreads(testScope, emptyRequest), empty);
+          assert.deepEqual(yield* service.createThreads(testScope, withPrompt), started);
           for (const clientRequestId of ["fresh", "empty"]) {
             const error = yield* service
-              .createThreads(scope, { ...withPrompt, clientRequestId })
+              .createThreads(testScope, { ...withPrompt, clientRequestId })
               .pipe(Effect.flip);
             assert.equal(error.code, "model_unavailable");
           }
           if (parentEnabled) {
             // A model inherited from the parent is not checked against the catalog.
             const inherit = { clientRequestId: "inherit", threads: [{}] };
-            const idle = yield* service.createThreads(scope, inherit);
-            const prompted = yield* service.createThreads(scope, {
+            const idle = yield* service.createThreads(testScope, inherit);
+            const prompted = yield* service.createThreads(testScope, {
               ...inherit,
               threads: [{ prompt: "Go" }],
             });
@@ -3415,21 +3465,21 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               },
             },
           });
-          assert.deepEqual(yield* service.createThreads(scope, withPrompt), started);
+          assert.deepEqual(yield* service.createThreads(testScope, withPrompt), started);
           const after = yield* orchestrator.getThreadProjection(child.threadId);
           assert.deepEqual(after.thread.modelSelection, savedSelection);
           assert.deepEqual(after.runs, before.runs);
           assert.deepEqual(after.messages, before.messages);
 
           const freshError = yield* service
-            .createThreads(scope, {
+            .createThreads(testScope, {
               ...request,
               clientRequestId: "fresh",
             })
             .pipe(Effect.flip);
           assert.equal(freshError.code, "provider_unavailable");
           const promptError = yield* service
-            .createThreads(scope, {
+            .createThreads(testScope, {
               ...withPrompt,
               clientRequestId: "empty",
             })

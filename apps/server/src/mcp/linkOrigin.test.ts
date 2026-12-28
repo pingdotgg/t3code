@@ -144,6 +144,7 @@ const makeTestLayer = () => {
               interactionMode: input.interactionMode,
               branch: null,
               worktreePath: null,
+              ...(input.group === undefined ? {} : { group: input.group }),
               ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
               ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
               createdBy: input.createdBy,
@@ -249,7 +250,7 @@ const failureOf = (result: McpSchema.CallToolResult) => {
 };
 const failureCode = (result: McpSchema.CallToolResult) => failureOf(result)?.code;
 
-const launch = (
+const launchResult = (
   scope: McpInvocationContext.McpInvocationScope,
   title: string,
   extra: Record<string, unknown> = {},
@@ -262,9 +263,15 @@ const launch = (
   }).pipe(
     Effect.map((result) => {
       assert.equal(result.isError, false, JSON.stringify(result.content));
-      return (result.structuredContent as { threadId: ThreadId }).threadId;
+      return result.structuredContent as { threadId: ThreadId; group?: ThreadGroup | null };
     }),
   );
+
+const launch = (
+  scope: McpInvocationContext.McpInvocationScope,
+  title: string,
+  extra: Record<string, unknown> = {},
+) => launchResult(scope, title, extra).pipe(Effect.map((result) => result.threadId));
 
 const usersOwnThread = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -546,7 +553,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         );
 
-      // Off: no offered tool names groups, a direct call finds no tool, and a launch groups nothing.
+      // Off: group tools are hidden, and only launch/create still name the explicit no-group choice.
       const whileOff = yield* offered(agent(false));
       assert.isTrue(whileOff.some((tool) => tool.name === "t3_thread_organize"));
       assert.deepEqual(
@@ -554,8 +561,9 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           .filter((tool) =>
             /group/i.test(JSON.stringify([tool.name, tool.description, tool.inputSchema])),
           )
-          .map((tool) => tool.name),
-        [],
+          .map((tool) => tool.name)
+          .sort(),
+        ["create_threads", "t3_thread_launch"],
       );
       const direct = yield* call(agent(false), "t3_thread_group", {
         action: "group",
@@ -581,11 +589,16 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       // On: a launch puts the parent and the new thread in one group named after the parent.
       assert.isTrue((yield* offered(agent(true))).some((tool) => tool.name === "t3_thread_group"));
       const retry = { clientRequestId: "first-worker" };
-      const first = yield* launch(agent(true), "First worker", retry);
+      const firstResult = yield* launchResult(agent(true), "First worker", retry);
+      const first = firstResult.threadId;
       const group = yield* groupOf(parent);
       assert.equal(group?.name, "Ship the importer");
+      assert.equal(group?.auto, true);
+      assert.deepEqual(firstResult.group, group);
       assert.deepEqual(yield* groupOf(first), group);
-      assert.deepEqual(yield* groupOf(yield* launch(agent(true), "Second worker")), group);
+      const secondResult = yield* launchResult(agent(true), "Second worker");
+      assert.deepEqual(secondResult.group, group);
+      assert.deepEqual(yield* groupOf(secondResult.threadId), group);
       assert.deepEqual((yield* listed(agent(true))).group, group);
 
       // A retry groups nothing: not a thread launched while off, nor one the user took out.
@@ -735,6 +748,29 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       yield* Fiber.join(lateClaim);
       assert.isDefined(joinedGroup);
       assert.deepEqual(yield* groupOf(parent), joinedGroup);
+
+      // An explicit null leaves an already grouped parent in its group.
+      const groupedParent = yield* groupOf(parent);
+      const besideResult = yield* launchResult(agent(true), "Ungrouped beside group", {
+        group: null,
+      });
+      assert.equal(besideResult.group, null);
+      assert.equal(yield* groupOf(besideResult.threadId), null);
+      assert.deepEqual(yield* groupOf(parent), groupedParent);
+      // An explicit group starts only the new thread in it, leaving the parent alone.
+      const requestedGroup = { id: "requested", name: "Requested work" };
+      const placedResult = yield* launchResult(agent(true), "Placed worker", {
+        group: requestedGroup,
+      });
+      assert.deepEqual(placedResult.group, requestedGroup);
+      assert.deepEqual(yield* groupOf(placedResult.threadId), requestedGroup);
+      assert.deepEqual(yield* groupOf(parent), groupedParent);
+      // An explicit null on an ungrouped parent leaves it ungrouped.
+      yield* setGroup(parent, null);
+      const aloneResult = yield* launchResult(agent(true), "Ungrouped worker", { group: null });
+      assert.equal(aloneResult.group, null);
+      assert.equal(yield* groupOf(aloneResult.threadId), null);
+      assert.equal(yield* groupOf(parent), null);
       yield* setGroup(parent, shared);
 
       // Off again: the threads keep their group, and no result shows it.

@@ -119,6 +119,92 @@ describe("v2 thread shell lists", () => {
     expect(groups()).toEqual([group, group]);
   });
 
+  it("hides an auto-created group while fewer than two members are open, and shows it again when one reopens", () => {
+    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
+    const autoGroup = { id: "auto", name: "Launch week", auto: true };
+    const userGroup = { id: "user", name: "My group" };
+    const active = { ...v2ThreadShell, id: ThreadId.make("active"), group: autoGroup };
+    const settled = {
+      ...v2ThreadShell,
+      id: ThreadId.make("settled"),
+      group: autoGroup,
+      settledOverride: "settled" as const,
+    };
+    const userActive = { ...v2ThreadShell, id: ThreadId.make("user-active"), group: userGroup };
+    const userSettled = {
+      ...v2ThreadShell,
+      id: ThreadId.make("user-settled"),
+      group: userGroup,
+      settledOverride: "settled" as const,
+    };
+    const remoteActive = {
+      ...v2ThreadShell,
+      id: ThreadId.make("remote-active"),
+      group: autoGroup,
+    };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [active, settled, userActive, userSettled],
+    });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [],
+    });
+    const groups = () =>
+      Object.fromEntries(
+        registry.get(threads.threadShellsAtom).map((thread) => [thread.id, thread.group ?? null]),
+      );
+    const activeRef = { environmentId, threadId: active.id };
+    const settledRef = { environmentId, threadId: settled.id };
+
+    // Auto-created groups are implicit; they vanish with only one open member, while user groups stay.
+    expect(groups()).toEqual({
+      active: null,
+      settled: null,
+      "user-active": userGroup,
+      "user-settled": userGroup,
+    });
+    expect(registry.get(threads.threadShellAtom(activeRef))?.group ?? null).toBeNull();
+    expect(registry.get(threads.threadShellAtom(settledRef))?.group ?? null).toBeNull();
+
+    // A second open member on another machine makes the group visible on every member.
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [remoteActive],
+    });
+    expect(groups()).toEqual({
+      active: autoGroup,
+      settled: autoGroup,
+      "user-active": userGroup,
+      "user-settled": userGroup,
+      "remote-active": autoGroup,
+    });
+
+    // Settling it hides the group again, and reopening the settled member brings both back.
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...remoteActive, settledOverride: "settled" }],
+    });
+    expect(groups()).toEqual({
+      active: null,
+      settled: null,
+      "user-active": userGroup,
+      "user-settled": userGroup,
+      "remote-active": null,
+    });
+    registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [] });
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...settled, settledOverride: null }, active, userActive, userSettled],
+    });
+    expect(groups()).toMatchObject({
+      active: autoGroup,
+      settled: autoGroup,
+      "user-active": userGroup,
+      "user-settled": userGroup,
+    });
+  });
+
   it("hides a moved thread's copy only once its continuation is known to be archived or deleted", () => {
     const { registry, threads, snapshotAtom, shellStateAtom, threadFamilyAtom, catalogValueAtom } =
       makeHarness([environmentId, remoteEnvironmentId]);

@@ -133,7 +133,11 @@ export function threadGroupEdits(draft: Draft, threads: readonly EnvironmentThre
   return threadGroupEditTargets(threads, draft.id).flatMap((thread) => {
     const live = thread.group!;
     const name = next.name === draft.originalName ? live.name : next.name;
-    const group = { ...(keepIcon ? live : next), name };
+    const group = {
+      ...(keepIcon ? live : next),
+      name,
+      ...(live.auto === true ? { auto: true } : {}),
+    };
     return sameThreadGroup(live, group) ? [] : [{ thread, group }];
   });
 }

@@ -35,6 +35,8 @@ export const joinSpawnGroup = (threads: Threads, threadId: ThreadId, group: Thre
 type Batch = {
   launches: number;
   made: ThreadGroup[];
+  /** The group an ungrouped parent's racing launches share before the first claim lands. */
+  candidate: ThreadGroup | undefined;
   readonly joined: Set<string>;
   /** Set while the parent leaves an empty group. A launch that starts meanwhile waits for it. */
   undoing: Deferred.Deferred<void> | undefined;
@@ -46,6 +48,7 @@ const enterBatch = (parentId: ThreadId) =>
     const batch: Batch = batches.get(parentId) ?? {
       launches: 0,
       made: [],
+      candidate: undefined,
       joined: new Set<string>(),
       undoing: undefined,
     };
@@ -58,6 +61,7 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
   Effect.suspend(() => {
     batch.launches -= 1;
     if (batch.launches > 0 || batch.undoing !== undefined) return Effect.void;
+    batch.candidate = undefined;
     const empty = batch.made.filter((group) => !batch.joined.has(group.id));
     batch.made = [];
     batch.joined.clear();
@@ -105,8 +109,8 @@ export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(fun
   joinChild: (group: ThreadGroup) => Effect.Effect<unknown, E, R>,
   once?: string,
 ) {
-  if (scope.threadGroups !== true) return;
-  yield* Effect.acquireUseRelease(
+  if (scope.threadGroups !== true) return null;
+  return yield* Effect.acquireUseRelease(
     enterBatch(parentId),
     (batch) => groupInBatch(batch, threads, parentId, joinChild, once),
     (batch) => leaveBatch(threads, parentId, batch),
@@ -127,10 +131,14 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
   );
   const parent = yield* threads.getThreadShell(parentId).pipe(Effect.orElseSucceed(() => null));
   // A subagent made before subagents stopped inheriting groups still carries its parent's.
-  if (parent === null || !canShareGroup(parent)) return;
-  const made = parent.group ? undefined : newGroupFor(parent);
+  if (parent === null || !canShareGroup(parent)) return null;
+  let made: ThreadGroup | undefined;
+  if (parent.group == null) {
+    made = batch.candidate ?? newGroupFor(parent);
+    if (made !== undefined) batch.candidate = made;
+  }
   let group = parent.group ?? made;
-  if (group === undefined) return;
+  if (group === undefined) return null;
   if (made !== undefined || once !== undefined) {
     // Not interruptible, so a cancelled launch still records the group that it made.
     const claim = yield* threads
@@ -149,28 +157,35 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
         }),
         Effect.tap((claim) =>
           Effect.sync(() => {
-            if (claim === "claimed" && made !== undefined) batch.made.push(made);
+            if (made === undefined) return;
+            if (claim === "claimed") batch.made.push(made);
+            if (batch.candidate?.id === made.id) batch.candidate = undefined;
           }),
         ),
         Effect.uninterruptible,
       );
-    if (claim === "seen") return;
+    if (claim === "seen") return null;
     if (claim === "lost") {
       // Another launch or the user changed the parent's group first. The new thread follows it.
       // An unchanged group was refused for another reason, such as Thread groups turned off.
       const current = yield* groupOfParent;
-      if (sameThreadGroup(current, parent.group)) return;
+      if (sameThreadGroup(current, parent.group)) return null;
       group = current;
     }
-    if (group === undefined) return;
+    if (group === undefined) return null;
   }
   const used = group;
+  let joined: ThreadGroup | null = null;
   yield* joinChild(used).pipe(
     Effect.onExit((exit) =>
       Effect.sync(() => {
-        if (Exit.isSuccess(exit) || Exit.hasInterrupts(exit)) batch.joined.add(used.id);
+        if (Exit.isSuccess(exit) || Exit.hasInterrupts(exit)) {
+          batch.joined.add(used.id);
+          joined = used;
+        }
       }),
     ),
     Effect.ignore,
   );
+  return joined;
 });

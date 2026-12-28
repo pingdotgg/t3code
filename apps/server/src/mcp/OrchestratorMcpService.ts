@@ -4136,6 +4136,9 @@ const make = Effect.gen(function* () {
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),
                   launchedFrom: { threadId: scope.thread.threadId },
+                  ...(request.group === undefined || request.group === null
+                    ? {}
+                    : { group: request.group }),
                   ...(initialMessage === undefined ? {} : { initialMessage }),
                 })
                 .pipe(
@@ -4247,15 +4250,18 @@ const make = Effect.gen(function* () {
                     ),
                   ),
                 );
+              let group = projection.thread.group ?? null;
               // A retry leaves the thread's group to the user. One that raced the first call
-              // only shows as a replay.
-              if (!isRetryOfAcceptedCreation && !created.replayed)
-                yield* SpawnGroup.groupSpawnedThread(
+              // only shows as a replay. An explicit group or null opts out of launch grouping.
+              if (request.group === undefined && !isRetryOfAcceptedCreation && !created.replayed) {
+                const joined = yield* SpawnGroup.groupSpawnedThread(
                   scope,
                   threadManagement,
                   scope.thread.threadId,
-                  (group) => SpawnGroup.joinSpawnGroup(threadManagement, threadId, group),
+                  (spawnGroup) => SpawnGroup.joinSpawnGroup(threadManagement, threadId, spawnGroup),
                 );
+                if (joined !== null) group = joined;
+              }
               return {
                 threadId,
                 link: formatThreadLink(
@@ -4269,6 +4275,7 @@ const make = Effect.gen(function* () {
                 creationSource: projection.thread.creationSource,
                 providerInstanceId: projection.thread.modelSelection.instanceId,
                 model: projection.thread.modelSelection.model,
+                group,
               } satisfies OrchestratorMcpCreatedThread;
             }),
           { concurrency: 1 },

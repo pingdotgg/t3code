@@ -3517,6 +3517,54 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             Effect.map((projection) => projection.thread.group ?? null),
           );
       assert.deepEqual(yield* createdGroup("lifecycle-grouped-create"), group);
+      // A hidden auto group reads as no group to clients, so null may replace it.
+      const autoThread = ThreadId.make("lifecycle-auto-thread");
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("lifecycle-auto-create"),
+        threadId: autoThread,
+        group: { id: "auto", name: "Auto", auto: true },
+      });
+      const replacement = { id: "replacement", name: "Replacement" };
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("lifecycle-auto-expected-null"),
+        threadId: autoThread,
+        group: replacement,
+        expectedGroup: null,
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(autoThread)).thread.group,
+        replacement,
+      );
+      // A live auto group (two open members) is guarded like any other group.
+      const liveAutoGroup = { id: "live-auto", name: "Live auto", auto: true };
+      const autoPeer = ThreadId.make("lifecycle-live-auto-peer");
+      for (const [id, command] of [
+        ["lifecycle-live-auto-thread", "lifecycle-live-auto-create"],
+        ["lifecycle-live-auto-peer", "lifecycle-live-auto-peer-create"],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          ...create,
+          commandId: CommandId.make(command),
+          threadId: ThreadId.make(id),
+          group: liveAutoGroup,
+        });
+      }
+      const staleNull = yield* orchestrator
+        .dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("lifecycle-live-auto-expected-null"),
+          threadId: autoPeer,
+          group: replacement,
+          expectedGroup: null,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(staleNull, Orchestrator.OrchestratorDispatchError);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(autoPeer)).thread.group,
+        liveAutoGroup,
+      );
       // A thread that joins a group whose threads all sleep sleeps until the latest wake.
       const sleepers = { id: "sleepers", name: "Sleeping" };
       for (const day of ["20", "25", "22"]) {

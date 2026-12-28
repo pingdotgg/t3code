@@ -10,6 +10,7 @@ import {
   threadPullRequestKeyOf,
   visibleThreadPullRequests,
 } from "../threadPullRequests.ts";
+import type * as DateTime from "effect/DateTime";
 import type { EnvironmentThreadShell } from "./models.ts";
 import type { ThreadListSection } from "./threadList.ts";
 
@@ -21,6 +22,33 @@ export function threadGroupIcons(threads: readonly Listed[]) {
     if (archivedAt === null && group?.icon && !icons.has(group.id)) icons.set(group.id, group.icon);
   }
   return icons;
+}
+
+type AutoGroupMember = {
+  readonly archivedAt: string | DateTime.Utc | null;
+  readonly settledOverride: "settled" | "active" | null;
+  readonly group?: ThreadGroup | null | undefined;
+};
+
+/**
+ * Auto-created groups that have fewer than two unarchived, unsettled members. A group is
+ * auto-created when any member carries the marker; every member of that group id counts.
+ * Their remaining members read as ungrouped, while the persisted group returns when reopened.
+ */
+export function dormantAutoGroupIds(threads: readonly AutoGroupMember[]): ReadonlySet<string> {
+  const autoGroupIds = new Set<string>();
+  const openByGroup = new Map<string, number>();
+  for (const thread of threads) {
+    const group = thread.group;
+    if (!group) continue;
+    if (group.auto === true) autoGroupIds.add(group.id);
+    if (thread.archivedAt === null && thread.settledOverride !== "settled") {
+      openByGroup.set(group.id, (openByGroup.get(group.id) ?? 0) + 1);
+    }
+  }
+  const dormant = new Set<string>();
+  for (const id of autoGroupIds) if ((openByGroup.get(id) ?? 0) < 2) dormant.add(id);
+  return dormant;
 }
 
 export function threadGroups<T extends Grouped>(threads: readonly T[]) {

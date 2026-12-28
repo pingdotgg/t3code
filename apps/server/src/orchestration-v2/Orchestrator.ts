@@ -5881,7 +5881,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "Thread groups is off on this machine. Turn it on in its Settings → Labs.",
         });
       }
-      if (command.expectedGroup !== undefined && !sameGroup(command.expectedGroup)) {
+      // Clients read a dormant auto group as no group, so null can replace one. A live auto
+      // group stays guarded like any other; count open members across the group's threads.
+      let expectedGroupMatches =
+        command.expectedGroup === undefined || sameGroup(command.expectedGroup);
+      if (!expectedGroupMatches && command.expectedGroup === null && thread.group != null) {
+        const groupId = thread.group.id;
+        const members = (yield* projectionStore
+          .getShellSnapshot({ groupId })
+          .pipe(mapDispatchError(command))).threads;
+        const autoGroup = members.some(
+          (member) => member.group?.id === groupId && member.group.auto === true,
+        );
+        const openMembers = members.filter(
+          (member) => member.archivedAt === null && member.settledOverride !== "settled",
+        ).length;
+        expectedGroupMatches = autoGroup && openMembers < 2;
+      }
+      if (!expectedGroupMatches) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
