@@ -1293,8 +1293,8 @@ importers:
         specifier: 1.9.1
         version: 1.9.1
       sony-ht-control:
-        specifier: https://codeload.github.com/akshaynexus/SonyHTControl/tar.gz/16d6652a45ecce93ec5323a054a6d11abc1ec417
-        version: https://codeload.github.com/akshaynexus/SonyHTControl/tar.gz/16d6652a45ecce93ec5323a054a6d11abc1ec417
+        specifier: https://codeload.github.com/akshaynexus/SonyHTControl/tar.gz/0ae57193034a4a0b2aaab51d520b2dd8c8a86579
+        version: https://codeload.github.com/akshaynexus/SonyHTControl/tar.gz/0ae57193034a4a0b2aaab51d520b2dd8c8a86579
       speech-rule-engine:
         specifier: 4.1.5
         version: 4.1.5
@@ -15039,8 +15039,8 @@ packages:
   sonic-boom@5.0.2:
     resolution: {integrity: sha512-/JEruzo6yhNVhsLblTRchgTQHIt7SsdJP0YyrfWaNKjIOQDfrdZv9gwYraYCAsmKV39/LAdV31FLL5NCDpoL/A==}
 
-  sony-ht-control@https://codeload.github.com/akshaynexus/SonyHTControl/tar.gz/16d6652a45ecce93ec5323a054a6d11abc1ec417:
-    resolution: {gitHosted: true, integrity: sha512-cjoro9kzXSbmtqBOYfraxTHX1JozHuans69ZURSL1RuRSC2gMnIMzZ0YnmPtjIh9oFedSUc+N4VdQtwvFRH+eA==, tarball: https://codeload.github.com/akshaynexus/SonyHTControl/tar.gz/16d6652a45ecce93ec5323a054a6d11abc1ec417}
+  sony-ht-control@https://codeload.github.com/akshaynexus/SonyHTControl/tar.gz/0ae57193034a4a0b2aaab51d520b2dd8c8a86579:
+    resolution: {gitHosted: true, integrity: sha512-MLvqHoiozCKJ/cPU/f+wcLMnGfZR1C0Rb05YIav3Rau41thxCVKaRJXaT0JBIfYHwuJ9Fagr5aQ5CkAPNTkwkg==, tarball: https://codeload.github.com/akshaynexus/SonyHTControl/tar.gz/0ae57193034a4a0b2aaab51d520b2dd8c8a86579}
     version: 0.3.0
     engines: {node: '>=22.4.0'}
 
@@ -29344,7 +29344,7 @@ snapshots:
     dependencies:
       atomic-sleep: 1.0.0
 
-  sony-ht-control@https://codeload.github.com/akshaynexus/SonyHTControl/tar.gz/16d6652a45ecce93ec5323a054a6d11abc1ec417: {}
+  sony-ht-control@https://codeload.github.com/akshaynexus/SonyHTControl/tar.gz/0ae57193034a4a0b2aaab51d520b2dd8c8a86579: {}
 
   source-map-js@1.2.2: {}
 
