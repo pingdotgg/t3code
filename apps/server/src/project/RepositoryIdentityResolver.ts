@@ -40,6 +40,8 @@ const GIT_PROCESS_CONCURRENCY = 4;
 const GIT_CHECKS_PER_FOLDER = 5;
 // On deep paths, let one Git process do the walk instead of scheduling a file call per level.
 const MAX_GIT_DISCOVERY_DEPTH = 16;
+// Filesystem discovery is optional. Give the entire walk one deadline, then let Git decide.
+const GIT_DISCOVERY_TIMEOUT = Duration.seconds(1);
 
 // A repository without a usable remote. With a stamp of the config files that said so, the miss
 // keeps the positive TTL until one of them changes, so sweeps stop re-running Git for it.
@@ -349,23 +351,30 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
 
     // An empty -C means the server's own directory to Git.
     if (cwd.length === 0) return null;
-    // A local .git entry also proves cwd is a directory.
-    const localGit = yield* fileSystem
-      .exists(path.join(cwd, ".git"))
-      .pipe(Effect.orElseSucceed(() => false));
-    if (!localGit) {
+    const discovery = yield* Effect.gen(function* () {
+      // A local .git entry also proves cwd is a directory.
+      const localGit = yield* fileSystem
+        .exists(path.join(cwd, ".git"))
+        .pipe(Effect.orElseSucceed(() => false));
+      if (localGit) return "worktree";
       // `git -C` cannot enter a missing folder or a file, so every probe below would fail.
       const isFolder = yield* fileSystem.stat(cwd).pipe(
         Effect.map((info) => info.type === "Directory"),
         Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
-        Effect.orElseSucceed(() => true),
       );
-      if (!isFolder) return null;
-    }
+      if (!isFolder) return "missing";
+      return (yield* hasNoGitEntry(fileSystem, path, cwd, MAX_GIT_DISCOVERY_DEPTH))
+        ? "bare-only"
+        : "worktree";
+    }).pipe(
+      Effect.timeout(GIT_DISCOVERY_TIMEOUT),
+      Effect.orElseSucceed(() => "unknown"),
+    );
+    if (discovery === "missing") return null;
 
     // Opening a plain folder in Git can take seconds on macOS. A bare repository
     // with only a HEAD still needs the explicit probes below.
-    if (localGit || !(yield* hasNoGitEntry(fileSystem, path, cwd, MAX_GIT_DISCOVERY_DEPTH))) {
+    if (discovery !== "bare-only") {
       // git is always a real executable; cmd shell mode would split spaced paths on re-tokenization.
       const topLevelResult = yield* runGitProbe(processRunner, cwd, {
         command: "git",
@@ -389,17 +398,21 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
       // An explicit --git-dir fails unless the folder has this entry; a symlink counts even
       // when its target is missing, as git reads a symlinked HEAD's target text.
       const target = path.join(cwd, entry);
-      const hasEntry = yield* fileSystem.exists(target).pipe(
-        Effect.flatMap((exists) =>
-          exists
-            ? Effect.succeed(true)
-            : fileSystem.readLink(target).pipe(
-                Effect.as(true),
-                Effect.orElseSucceed(() => false),
-              ),
-        ),
-        Effect.orElseSucceed(() => true),
-      );
+      // Don't retry a stalled filesystem lookup after the worktree probe failed.
+      const hasEntry =
+        discovery === "unknown" ||
+        (yield* fileSystem.exists(target).pipe(
+          Effect.flatMap((exists) =>
+            exists
+              ? Effect.succeed(true)
+              : fileSystem.readLink(target).pipe(
+                  Effect.as(true),
+                  Effect.orElseSucceed(() => false),
+                ),
+          ),
+          Effect.timeout(GIT_DISCOVERY_TIMEOUT),
+          Effect.orElseSucceed(() => true),
+        ));
       if (!hasEntry) continue;
       const bareResult = yield* runGitProbe(processRunner, cwd, {
         command: "git",
