@@ -12,7 +12,7 @@ with the relay, so it keeps working when T3 Connect doesn't.
    optional.
 3. **Post an update** when you know more, and **Resolve** when it is fixed.
 
-The public page and `status.json` follow within 15 seconds. If the page itself is down, which
+The public page, `status.json` and the feed follow within 15 seconds. If the page itself is down, which
 includes any Cloudflare outage, pin a GitHub issue instead.
 
 ## What the checks do
@@ -34,13 +34,13 @@ download files, which GitHub serves.
 T3 Connect's history from 1 to 27 December 2026 comes from the relay's traces, judged by nearly the
 same limits (`migrations/0003_december_2026.sql`, `0004_early_december_2026.sql`). Axiom keeps those
 traces for about four weeks. 4 October to 30 November 2026 were not measured: those days come from our issues
-and incident notes (`0005_october_november_2026.sql`), and the page says so.
+and incident notes (`0005_october_november_2026.sql`).
 
 ## How it is built
 
 Two Workers share one D1 database:
 
-- **Public** (`status.t3.codes`) serves the page and `status.json`. It only reads.
+- **Public** (`status.t3.codes`) serves the page, `status.json` and the feed. It only reads.
 - **Admin** (`status-admin.t3.codes`) does all the writing: the forms, and the checks. It is a Worker
   of its own so that Cloudflare Access covers every address it has, instead of one path of the public
   site.
@@ -49,6 +49,10 @@ Two Workers share one D1 database:
 says so. Otherwise it is `working` while the T3 Connect row says so, which one bad minute doesn't
 change, and `unknown` in every other case. Problems outside T3 Connect appear only under `incidents`,
 so an app can't mistake them for a T3 Connect outage.
+
+`feed.xml` is for Slack and feed readers. Every message a maintainer posts is an entry of its own,
+because most readers only announce new entries. Incidents added by a migration stay out when their
+updates have the author `backfill`, so old outages are never announced as news.
 
 ## Deploy
 

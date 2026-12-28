@@ -110,6 +110,9 @@ it.effect(
         incidents: [],
       });
 
+      // The past incidents that migrations added are not news.
+      expect(yield* visit("/feed.xml")).not.toContain("<entry>");
+
       const report = { service: "connect", level: "problems", title: "", body: "" };
       expect((yield* admin(submit("/report", report))).status).toBe(303);
       const second = yield* admin(
@@ -135,6 +138,15 @@ it.effect(
       yield* admin(submit("/resolve", { incidentId: "5", body: "" }));
       expect((yield* admin(submit("/post", update))).status).toBe(409);
       expect(yield* status).toMatchObject({ connect: { state: "unknown" }, incidents: [] });
+      const feed = yield* visit("/feed.xml");
+      expect([...feed.matchAll(/<title>(.*?)<\/title>/g)].map(([, title]) => title)).toEqual([
+        "T3 Code Status",
+        "Resolved: T3 Connect was down",
+        "T3 Connect is down",
+        "T3 Connect is down",
+      ]);
+      expect(feed).toContain("&lt;b&gt;Found&lt;/b&gt; the cause.");
+      expect(feed).not.toContain(AUTHOR);
       expect(yield* visit("/")).toMatch(
         /Past incidents[\s\S]*T3 Connect was down[\s\S]*the cause\./,
       );
@@ -219,6 +231,7 @@ it.effect("refuses requests that skipped the sign-in or came from another site",
 it.effect("says it doesn't know when the database is down", () =>
   Effect.gen(function* () {
     expect(yield* visit("/")).toContain("confirm the current status");
+    expect(yield* visit("/feed.xml")).not.toContain("<feed");
     expect(yield* status).toMatchObject({ connect: { state: "unknown" } });
   }).pipe(
     Effect.provide(
@@ -228,4 +241,23 @@ it.effect("says it doesn't know when the database is down", () =>
       } as unknown as Workers.D1Database),
     ),
   ),
+);
+
+it.effect("browsers never keep a cached page", () =>
+  Effect.gen(function* () {
+    // What Cloudflare returns for a page stored with `max-age=0`.
+    const stored = new Response("stored", {
+      headers: { "cache-control": "public, max-age=14400, s-maxage=15" },
+    });
+    const response = yield* PublicSite.handle({ adminUrl: `${ADMIN}/` }).pipe(
+      Effect.provideService(HttpServerRequest.HttpServerRequest, get(`${PUBLIC}/`)),
+      Effect.provideService(PageCache.PageCache, {
+        get: () => Effect.succeedSome(HttpServerResponse.fromWeb(stored)),
+        set: () => Effect.void,
+      }),
+      Effect.map((served) => HttpServerResponse.toWeb(served)),
+    );
+    expect(response.headers.get("cache-control")).toBe("public, max-age=0, s-maxage=15");
+    expect(yield* Effect.promise(() => response.text())).toBe("stored");
+  }).pipe(Effect.provide(layerWith(database()))),
 );

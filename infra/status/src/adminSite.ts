@@ -309,7 +309,7 @@ const adminPage = (input: {
   const isUpdate = (incident: Incidents.Incident) =>
     incident.service === "connect" && written(input.draft, "service") === "connect";
   return page({
-    title: "T3 Code status admin",
+    title: "T3 Code Status admin",
     head: html`<style>
       ${STYLE}
     </style>`,
