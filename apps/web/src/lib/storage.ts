@@ -147,9 +147,10 @@ export function createTabMergedStorage(options?: {
 }): PersistStorage<SavedFields> & {
   /**
    * Saves what this tab holds for a record key, or for a field with one value, with the next write:
-   * also when it did not change here, and also when this tab holds nothing for it.
+   * also when it did not change here, and also when this tab holds nothing for it. Naming a record
+   * field leaves the key's entries in the other fields to the merge.
    */
-  claim: (key: string) => void;
+  claim: (key: string, recordField?: string) => void;
 } {
   const memory = createMemoryStorage();
   const storage = () => (typeof window === "undefined" ? memory : window.localStorage);
@@ -160,7 +161,7 @@ export function createTabMergedStorage(options?: {
   let lastWrite: { text: string; value: StorageValue<SavedFields> } | null = null;
   /** Stored text without entries from other tabs. While it is still stored there is nothing to merge. */
   let ownText: string | null = null;
-  const claimed = new Set<string>();
+  const claimed = new Map<string, string | undefined>();
 
   const readStored = (text: unknown) => {
     if (text === lastWrite?.text) return lastWrite?.value;
@@ -203,7 +204,8 @@ export function createTabMergedStorage(options?: {
               local,
               recordOf(baseline?.state[field]),
             );
-            for (const key of claimed) {
+            for (const [key, recordField] of claimed) {
+              if (recordField !== undefined && recordField !== field) continue;
               if (key in local) entries[key] = local[key];
               else delete entries[key];
             }
@@ -244,6 +246,6 @@ export function createTabMergedStorage(options?: {
         storage().removeItem(name);
       } catch {}
     },
-    claim: (key) => void claimed.add(key),
+    claim: (key, recordField) => void claimed.set(key, recordField),
   };
 }
