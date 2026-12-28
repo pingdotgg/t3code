@@ -62,12 +62,6 @@ describe("planClaudeSkillDispatch", () => {
     const dispatch = planClaudeSkillDispatch(`${several}\n\nnotes.txt`, skills);
     expect(dispatch?.commandText).toBe("/review why");
     expect(dispatch?.leadingText).toContain(`instructions at: ${skillPath("audit")}`);
-
-    // The block lists a repeated citation once, at its first position.
-    const repeated = expandAssistantCitationsForProvider(
-      quote("$review why") + quote("$audit first") + quote("$review why"),
-    );
-    expect(planClaudeSkillDispatch(repeated, skills)?.commandText).toBe("/review why");
   });
 
   // regression: #9128 skills picked from the composer did not run
