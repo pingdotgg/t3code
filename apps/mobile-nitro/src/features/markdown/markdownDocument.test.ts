@@ -391,6 +391,9 @@ describe("markdownLinksJson", () => {
       "Saved **[/home/user/report.md](</home/user/report.md>)**.",
     );
     expect([...markdownLinkUrls(emphasized)]).toEqual(["/home/user/report.md"]);
+    expect(preparedMarkdown("Saved **/tmp/my_report.md**.", false, false)).toBe(
+      "Saved **[/tmp/my_report.md](</tmp/my_report.md>)**.",
+    );
     const formula = "$$\n\\text{saved at /home/user/report.md today}\n$$";
     expect(preparedMarkdown(formula, false, false)).toBe(formula);
     expect(preparedMarkdown("Saved /tmp/my_report.md.", false, false)).toBe(

@@ -37,6 +37,20 @@ describe("absolute paths in prose", () => {
     expect(rewrite("see /tmp/*.log")).toBe("see /tmp/*.log");
   });
 
+  it("links a bold path", () => {
+    expect(rewrite("Saved **/tmp/report.md**.")).toBe(
+      "Saved **[/tmp/report.md](</tmp/report.md>)**.",
+    );
+    expect(rewrite("Saved **/tmp/my_report.md**.")).toBe(
+      "Saved **[/tmp/my_report.md](</tmp/my_report.md>)**.",
+    );
+    expect(rewrite("Output:**/tmp/my_report.md**")).toBe(
+      "Output:**[/tmp/my_report.md](</tmp/my_report.md>)**",
+    );
+    for (const unchanged of ["`**/tmp/a.md**`", "**bold** and _snake_case_"])
+      expect(rewrite(unchanged)).toBe(unchanged);
+  });
+
   it("links drive paths as written, except on a host that cannot open them", () => {
     const markdown = String.raw`See C:\me\.t3\a.png and /home/a/b.ts.`;
     const rewriteFor = (windowsDrivePaths: boolean | undefined) =>
