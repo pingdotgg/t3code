@@ -31,6 +31,8 @@ export interface CaptureHeadCheckpointInput {
    * after a checkpoint count as the turn's own work, so a late snapshot must not postdate them.
    */
   readonly seenAt?: number;
+  /** The checkpoint the turn started from, to tell a branch switch during it. */
+  readonly previousCheckpointRef?: CheckpointRef;
 }
 
 export interface RestoreCheckpointInput {
@@ -95,10 +97,13 @@ export class CheckpointStore extends Context.Service<
      */
     readonly resolveCleanHead: (cwd: string) => Effect.Effect<string | null, CheckpointStoreError>;
 
-    /** Snapshots a folder that was clean at `head` from that commit, without reading its files. */
+    /**
+     * Snapshots a folder that was clean at `head` from that commit, without reading its files.
+     * Returns what `captureCheckpoint` does.
+     */
     readonly captureHeadCheckpoint: (
       input: CaptureHeadCheckpointInput,
-    ) => Effect.Effect<void, CheckpointStoreError>;
+    ) => Effect.Effect<CheckpointRange | null, CheckpointStoreError>;
 
     readonly hasCheckpointRef: (
       input: Omit<RestoreCheckpointInput, "fallbackToHead">,

@@ -1830,6 +1830,129 @@ it.effect.each([{ snapshot: "before the switch" }, { snapshot: "after the switch
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+// `feature` adds feature.txt and `main` adds main.txt to a shared base, both before the turn.
+it.effect.each<{
+  readonly name: string;
+  readonly start?: "untracked file";
+  readonly turn: ReadonlyArray<ReadonlyArray<string>>;
+  readonly write?: string;
+  readonly prune?: true;
+  readonly shown: ReadonlyArray<string>;
+}>([
+  { name: "switch", turn: [["switch", "main"]], shown: [] },
+  {
+    name: "switch, then commit",
+    turn: [["switch", "main"]],
+    write: "new.txt",
+    shown: ["new.txt"],
+  },
+  {
+    name: "undo a commit, then switch",
+    turn: [
+      ["reset", "--hard", "HEAD~1"],
+      ["switch", "main"],
+    ],
+    shown: ["feature.txt"],
+  },
+  {
+    name: "delete an untracked file, then switch",
+    start: "untracked file",
+    turn: [
+      ["clean", "-f"],
+      ["switch", "main"],
+    ],
+    shown: ["scratch.txt"],
+  },
+  {
+    name: "switch, rebase, then prune",
+    turn: [
+      ["switch", "main"],
+      ["rebase", "feature"],
+    ],
+    prune: true,
+    shown: [],
+  },
+])(
+  "a turn that switched branches and ended clean lists only its own files ($name)",
+  ({ start, turn, write, prune, shown }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-clean-end-" });
+      const git = (args: ReadonlyArray<string>, at = 1_700_000_000) =>
+        driver.execute({
+          operation: "checkpoint-test",
+          cwd,
+          args,
+          env: { ...process.env, GIT_COMMITTER_DATE: `@${at} +0000` },
+        });
+      const commitFile = Effect.fnUntraced(function* (name: string, at?: number) {
+        yield* fileSystem.writeFileString(path.join(cwd, name), `${name}\n`);
+        yield* git(["add", "."], at);
+        yield* git(["commit", "-m", name], at);
+      });
+      yield* git(["init"]);
+      yield* git(["config", "user.name", "Test"]);
+      yield* git(["config", "user.email", "test@test.com"]);
+      yield* commitFile("base.txt");
+      yield* git(["branch", "-M", "main"]);
+      yield* git(["branch", "feature"]);
+      yield* commitFile("main.txt");
+      yield* git(["switch", "feature"]);
+      yield* commitFile("feature.txt");
+      const [first, second] = ["1", "2"].map((ordinal) =>
+        CheckpointRef.make(`refs/t3/checkpoints/clean-end/${ordinal}`),
+      ) as [CheckpointRef, CheckpointRef];
+      if (start === "untracked file") {
+        yield* fileSystem.writeFileString(path.join(cwd, "scratch.txt"), "scratch\n");
+        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: first });
+      } else {
+        const head = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+        yield* driver.checkpoints.captureHeadCheckpoint({
+          cwd,
+          checkpointRef: first,
+          head,
+          seenAt: 1_700_001_000,
+        });
+      }
+
+      for (const args of turn) yield* git(args, 1_700_002_000);
+      if (write !== undefined) yield* commitFile(write, 1_700_002_000);
+      const head = yield* driver.checkpoints.resolveCleanHead(cwd);
+      assert.isNotNull(head);
+      const range = yield* driver.checkpoints.captureHeadCheckpoint({
+        cwd,
+        checkpointRef: second,
+        head: head!,
+        previousCheckpointRef: first,
+      });
+      assert.isNotNull(range);
+      assert.equal(range!.unchanged, shown.length === 0 && !prune);
+      if (prune) {
+        yield* git(["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all"]);
+        yield* git(["update-ref", "-d", "ORIG_HEAD"]);
+        yield* git(["gc", "--prune=now"]);
+      }
+
+      // The turn's summary reads the capture's range; reopening its diff reads the refs.
+      for (const lookup of [{ range: range! }, {}]) {
+        const refs = { cwd, fromCheckpointRef: first, toCheckpointRef: second, ...lookup };
+        const numstat = yield* driver.checkpoints.diffCheckpoints({
+          ...refs,
+          ignoreWhitespace: false,
+          format: "numstat",
+        });
+        const authored = yield* driver.checkpoints.listAuthoredPaths(refs);
+        const files = numstat
+          .split("\0")
+          .flatMap((entry) => entry.split("\t").slice(2))
+          .filter((file) => authored === null || authored.has(file));
+        assert.deepEqual(files, shown);
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect.each(
   [false, true].flatMap((nested) =>
     (["normal", "flags", "split"] as const).map((indexMode) => ({ nested, indexMode })),

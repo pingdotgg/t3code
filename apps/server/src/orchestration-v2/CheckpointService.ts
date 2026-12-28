@@ -876,8 +876,9 @@ export const layer: Layer.Layer<
                     cwd: input.scope.cwd,
                     checkpointRef,
                     head: input.cleanHead,
+                    ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
                   })
-                  .pipe(Effect.as({ status: "ready" as const }));
+                  .pipe(Effect.map((range) => ({ status: "ready" as const, range })));
           const captured: Captured = skipRepeatedCapture
             ? yield* Effect.logWarning(
                 "orchestration V2 checkpoint capture skipped after a capture timed out in its folder",

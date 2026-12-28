@@ -54,6 +54,16 @@ const scopeFor = (
     },
   );
 
+// What a clean capture returns when its previous checkpoint exists and no branch was switched.
+const headRange = {
+  from: "previous",
+  to: "captured",
+  fromCapturedAt: "0",
+  startHead: "",
+  endHead: "",
+  unchanged: false,
+};
+
 const layerNoTrackedFolders = Layer.merge(NodeServices.layer, workspaceFoldersTestLayer());
 
 it.effect(
@@ -159,9 +169,13 @@ it.effect(
                 Effect.succeed(checkpointRef.endsWith("/0") || headRefs.has(checkpointRef)),
               resolveCleanHead: () => Ref.get(cleanHead),
               copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
-              captureHeadCheckpoint: ({ checkpointRef }) =>
+              captureHeadCheckpoint: ({ checkpointRef, previousCheckpointRef: previous }) =>
                 Effect.sync(() => {
                   headRefs.add(checkpointRef);
+                  return previous !== undefined &&
+                    (previous.endsWith("/0") || headRefs.has(previous))
+                    ? headRange
+                    : null;
                 }),
               markCheckpointScope: ({ markRef }) =>
                 Effect.sync(() => {
@@ -554,10 +568,15 @@ it.effect(
                 }),
               hasCheckpointRef: ({ checkpointRef }) =>
                 Ref.get(refs).pipe(Effect.map((current) => current.has(checkpointRef))),
-              captureHeadCheckpoint: ({ cwd, head, checkpointRef }) =>
+              captureHeadCheckpoint: ({ cwd, head, checkpointRef, previousCheckpointRef }) =>
                 record(`snapshot ${cwd} at ${head[0]}`).pipe(
                   Effect.andThen(
-                    Ref.update(refs, (current) => new Set([...current, checkpointRef])),
+                    Ref.modify(refs, (current) => [
+                      previousCheckpointRef !== undefined && current.has(previousCheckpointRef)
+                        ? headRange
+                        : null,
+                      new Set([...current, checkpointRef]),
+                    ]),
                   ),
                 ),
               diffCheckpoints: ({ cwd }) =>
