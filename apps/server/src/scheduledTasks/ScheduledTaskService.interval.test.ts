@@ -315,6 +315,38 @@ it.effect("keeps a one-time task due when an edited-out gate skips the run", () 
   }),
 );
 
+it.effect("a one-time task whose gate script skips its only run says so", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
+    const gatedLayer = makeScheduledTaskServiceLayer({
+      decorateLaunch: (real) => ({
+        ...real,
+        isNonGitProject: () => Effect.succeed(false),
+      }),
+      processRunner: { run: () => Effect.succeed(processRunOutput(1)) },
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          gateScript: "exit 1",
+          workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo" },
+          schedule: { type: "once", runAt: "2026-11-01T08:01:00.000Z" },
+        }),
+      );
+      yield* TestClock.adjust("66 seconds");
+      yield* service.subscribeList().pipe(
+        Stream.filter(({ tasks }) => tasks[0]?.nextRunAt === null),
+        Stream.runHead,
+      );
+      const skipped = (yield* service.list()).tasks[0];
+      // Clearing the slot alone leaves the task looking like it was never due.
+      expect({ ...skipped, updatedAt: task.updatedAt }).not.toEqual({ ...task, nextRunAt: null });
+    }).pipe(Effect.provide(gatedLayer));
+  }),
+);
+
 it.effect("starts a timed run only after its gate script exits 0", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
