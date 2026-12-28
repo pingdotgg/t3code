@@ -1557,7 +1557,7 @@ describe("pullCurrentBranch", () => {
       Effect.gen(function* () {
         const driver = yield* GitVcsDriver.GitVcsDriver;
         const fs = yield* FileSystem.FileSystem;
-        const { remote, initialBranch, remoteHead } = yield* cloneBehindRemote;
+        const { remote, updater, initialBranch } = yield* cloneBehindRemote;
         const cwd = yield* makeTmpDir();
         yield* git(remote, ["--git-dir", ".", "config", "uploadpack.allowFilter", "true"]);
         yield* git(cwd, [
@@ -1568,6 +1568,13 @@ describe("pullCurrentBranch", () => {
           ".",
         ]);
         yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
+        yield* writeTextFile(updater, "README.md", "updated");
+        yield* git(updater, ["commit", "-am", "Update readme"]);
+        yield* git(updater, ["tag", "-a", "v2.0.0", "-m", "v2.0.0"]);
+        yield* git(updater, ["push", "--follow-tags", "origin", initialBranch]);
+        const remoteHead = yield* git(updater, ["rev-parse", "HEAD"]);
+        // Unchanged contents with a new mtime are clean, but stale in the index.
+        yield* fs.utimes(NodePath.join(cwd, "README.md"), 1, 1);
         assert.include(
           yield* git(cwd, ["rev-list", "--objects", "--missing=print", "HEAD..@{upstream}"]),
           "?",
@@ -1581,6 +1588,8 @@ describe("pullCurrentBranch", () => {
         yield* driver.fastForward(cwd, target);
         assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
         assert.equal(yield* fs.readFileString(NodePath.join(cwd, "remote.txt")), "remote\n");
+        assert.equal(yield* fs.readFileString(NodePath.join(cwd, "README.md")), "updated");
+        assert.equal(yield* git(cwd, ["tag"]), "v2.0.0");
       }).pipe(withGitFileProtocol, Effect.provide(layerTest)),
   );
 
@@ -1599,9 +1608,8 @@ describe("pullCurrentBranch", () => {
         const { initialBranch } = yield* initRepoWithCommit(remote);
         yield* git(remote, ["submodule", "add", NodeURL.pathToFileURL(dep).href, "lib"]);
         yield* git(remote, ["commit", "-m", "Add lib"]);
-        yield* git(dep, ["config", "uploadpack.allowFilter", "true"]);
         yield* git(cwd, ["clone", remote, "."]);
-        yield* git(cwd, ["submodule", "update", "--init", "--filter=blob:none"]);
+        yield* git(cwd, ["submodule", "update", "--init"]);
         yield* git(cwd, ["config", "submodule.recurse", "true"]);
         yield* git(cwd, ["config", "submodule.active", "."]);
         yield* git(cwd, ["config", "fetch.recurseSubmodules", "false"]);
@@ -1611,8 +1619,6 @@ describe("pullCurrentBranch", () => {
         yield* git(remote, ["submodule", "add", NodeURL.pathToFileURL(addedDep).href, "added"]);
         yield* git(remote, ["commit", "-am", "Bump lib"]);
         yield* git(cwd, ["fetch", "origin"]);
-        // Unchanged contents with a new mtime are clean, but stale in the submodule's index.
-        yield* fs.utimes(NodePath.join(cwd, "lib", "README.md"), 1, 1);
         const target = yield* driver.prepareFastForward(cwd, initialBranch);
         assert.isNotNull(target);
         assert.equal(yield* fs.readFileString(NodePath.join(cwd, "lib", "README.md")), "# test\n");

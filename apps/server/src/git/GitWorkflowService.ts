@@ -237,6 +237,8 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
   const git = yield* GitVcsDriver.GitVcsDriver;
   const fileSystem = yield* FileSystem.FileSystem;
 
+  const autoPullsBlockedByChanges = new Set<string>();
+
   // Nested projects and path aliases must share the checkout's branch-mutation lease.
   const checkoutRoot = (rootPath: string) =>
     fileSystem.realPath(rootPath).pipe(Effect.orElseSucceed(() => rootPath));
@@ -499,25 +501,27 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
           if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
           return local;
         });
-        const before = yield* readCandidate;
-        if (typeof before === "string") return before;
+        // The scan under the lease decides. Scan before it only to spare a checkout that keeps its
+        // local changes a fetch on every poll.
+        if (autoPullsBlockedByChanges.has(cwd)) {
+          const before = yield* readCandidate;
+          if (typeof before === "string") return before;
+        }
 
         // Status may have used stale refs. Fetch without holding up turn starts or writing FETCH_HEAD.
-        const target = yield* git
-          .prepareFastForward(cwd, expectedBranch)
-          .pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true));
+        const target = yield* git.prepareFastForward(cwd, expectedBranch);
         if (!target) return "checkout-changed" as const;
 
         return yield* withCheckoutLease(
           repository.rootPath,
           Effect.gen(function* () {
             const current = yield* readCandidate;
+            if (current === "working-tree-changes") autoPullsBlockedByChanges.add(cwd);
+            else autoPullsBlockedByChanges.delete(cwd);
             if (typeof current === "string") return current;
             if (
-              current.headSha !== before.headSha ||
-              current.upstreamRef !== before.upstreamRef ||
               (yield* git.resolveCommit({ cwd, revision: "@{upstream}" })).commitSha !==
-                target.commitSha
+              target.commitSha
             )
               return "checkout-changed" as const;
             yield* git.fastForward(cwd, target);

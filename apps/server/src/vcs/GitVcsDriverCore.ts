@@ -11672,7 +11672,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [
           "fetch",
           "--quiet",
-          "--no-tags",
+          // A pull follows tags unless the remote's tagOpt says otherwise.
+          ...(pull ? [] : ["--no-tags"]),
           "--no-write-fetch-head",
           ...(pull?.recurseSubmodules ? ["--recurse-submodules=yes"] : []),
           "--",
@@ -11681,8 +11682,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ...(pull?.exclusions ?? []),
         ],
         {
-          ...((yield* GitVcsDriver.BackgroundGitWork)
-            ? { env: yield* upstreamRefreshEnvironment }
+          ...(pull
+            ? { env: yield* upstreamRefreshEnvironment, timeoutMs: FETCH_REMOTE_TIMEOUT_MS }
             : {}),
           fallbackErrorDetail: "git fetch ref failed",
         },
@@ -11693,22 +11694,36 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const prefetchCheckoutBlobs = Effect.fn("GitVcsDriver.prefetchCheckoutBlobs")(
     function* (cwd: string, commit: string) {
-      // A two-tree dry run fetches the blobs Git would check out, respecting sparse patterns.
-      // Even a dry run locks its index, so use a copy while waiting for the promisor.
-      const index = yield* runGitStdout("GitVcsDriver.prefetchCheckoutBlobs.index", cwd, [
+      const gitDir = yield* runGitStdout("GitVcsDriver.prefetchCheckoutBlobs.gitDir", cwd, [
         "rev-parse",
-        "--path-format=absolute",
-        "--git-path",
-        "index",
+        "--absolute-git-dir",
       ]);
+      // A two-tree dry run fetches the blobs Git would check out, respecting sparse patterns. A new
+      // index and an empty folder keep local edits and stale timestamps from failing it, and leave
+      // the checkout's own index unlocked during the download.
       const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-auto-pull-" });
-      const copy = path.join(directory, "index");
-      yield* copyIndexFile(index.replace(/\n$/, ""), copy);
+      const workTree = path.join(directory, "worktree");
+      yield* fileSystem.makeDirectory(workTree);
+      const options = {
+        env: {
+          ...(yield* upstreamRefreshEnvironment),
+          GIT_DIR: gitDir.replace(/\r?\n$/, ""),
+          GIT_WORK_TREE: workTree,
+          GIT_INDEX_FILE: path.join(directory, "index"),
+        },
+        timeoutMs: FETCH_REMOTE_TIMEOUT_MS,
+      };
+      yield* executeGit(
+        "GitVcsDriver.prefetchCheckoutBlobs.index",
+        workTree,
+        ["read-tree", "HEAD"],
+        options,
+      );
       yield* executeGit(
         "GitVcsDriver.prefetchCheckoutBlobs.readTree",
-        cwd,
-        ["read-tree", "--dry-run", "-m", "-u", "HEAD", commit],
-        { env: { ...(yield* upstreamRefreshEnvironment), GIT_INDEX_FILE: copy } },
+        workTree,
+        ["read-tree", "--dry-run", "--no-recurse-submodules", "-m", "-u", "HEAD", commit],
+        options,
       );
     },
     Effect.scoped,
@@ -11719,9 +11734,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             Effect.fail(
               new GitCommandError({
                 operation: "GitVcsDriver.prefetchCheckoutBlobs",
-                command: "copy index",
+                command: "create temporary folder",
                 cwd,
-                detail: "Failed to prepare a private index for the automatic pull.",
+                detail: "Failed to prepare a temporary folder for the automatic pull.",
                 cause,
               }),
             ),
@@ -11758,24 +11773,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       { cwd, remoteName, ref },
       { exclusions, recurseSubmodules },
     );
-    if (recurseSubmodules) {
-      // The dry run below refuses a clean submodule whose index has stale timestamps.
-      yield* executeGit(
-        "GitVcsDriver.prepareFastForward.refreshSubmodules",
-        cwd,
-        [
-          "submodule",
-          "--quiet",
-          "foreach",
-          "--recursive",
-          "git status --porcelain --untracked-files=no >/dev/null || :",
-        ],
-        { env: { GIT_OPTIONAL_LOCKS: "1" } },
-      );
-    }
-    // A full clone can still have a blob-filtered submodule.
     if (
-      recurseSubmodules ||
       records.some((r) =>
         /^(extensions\.partialclone|remote\..+\.(promisor|partialclonefilter))(\n|$)/.test(r),
       )
@@ -12905,8 +12903,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ),
       );
       if (target.recurseSubmodules) {
-        // Existing submodules are already fetched. One this pull adds is cloned under the caller's
-        // lease, because Git writes its files in the same step and could overwrite a new turn's.
+        // The fetch already brought existing submodules' commits. One this pull adds is cloned under
+        // the caller's lease, because Git writes its files in the same step and could overwrite a
+        // new turn's.
         // The low-speed limit ends a stalled HTTP transfer without a deadline on the checkout.
         yield* executeGit(
           "GitVcsDriver.fastForward.submodules",
@@ -12917,7 +12916,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             appendTruncationMarker: true,
             env: {
               ...(yield* upstreamRefreshEnvironment),
-              GIT_NO_LAZY_FETCH: "1",
               GIT_HTTP_LOW_SPEED_LIMIT: FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND,
               GIT_HTTP_LOW_SPEED_TIME: FETCH_REMOTE_LOW_SPEED_SECONDS,
             },
