@@ -2,19 +2,16 @@ import { resolveManagedCodexHomeLayout } from "./CodexManagedHome.ts";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import { CodexSettings } from "@t3tools/contracts/settings";
+import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import * as Clock from "effect/Clock";
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as HttpClient from "effect/http/HttpClient";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
-import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as ServerConfig from "../config.ts";
 import { resolveLocalOrigin } from "../startupAccess.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
@@ -22,8 +19,8 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
-import { fetchChatGptCatalog, stripAudioFromModelCatalog } from "./CodexChatGptModels.ts";
 import { COMMAND_TIMEOUT_MS, TOKEN_REFRESH_INTERVAL_MS } from "./CodexManagedTokenProtocol.ts";
+import { codexExecLaunchArgs } from "./codexLaunchArgs.ts";
 import { materializeCodexShadowHome, withCodexSqliteHome } from "./Drivers/CodexHomeLayout.ts";
 
 export interface CodexEffectiveRuntime {
@@ -32,32 +29,74 @@ export interface CodexEffectiveRuntime {
   readonly revision: string;
 }
 const decodeSettings = Schema.decodeSync(CodexSettings);
-const encodeCatalogJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const decodeCatalogJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
-const MODEL_CATALOG_MAX_AGE_MS = 5 * 60_000;
-const MODEL_CATALOG_CHECK_TIMEOUT_MS = 10_000;
-const modelCatalogOverride = (catalogPath: string) =>
-  `model_catalog_json=${JSON.stringify(catalogPath)}`;
 const managedCodexLaunchArgs = (
   command: string,
   args: ReadonlyArray<string>,
-  modelCatalogJsonPath?: string,
+  catalogPath?: string,
 ) =>
   [
     'model_provider="openai_token_sharing"',
     // Codex persists this provider ID in rollouts and needs it unchanged to resume.
     `model_providers.openai_token_sharing={name="OpenAI Token Sharing",base_url="https://api.openai.com/v1",model_catalog_url="https://api.openai.com/v1/models",wire_api="responses",requires_openai_auth=false,supports_websockets=false,auth={command=${JSON.stringify(command)},args=${JSON.stringify(args)},timeout_ms=${COMMAND_TIMEOUT_MS},refresh_interval_ms=${TOKEN_REFRESH_INTERVAL_MS}}}`,
-    // ChatGPT subscription sharing rejects input_audio; supplying a static catalog with
-    // "audio" stripped overrides config.toml and strips audio inputs at prompt-build time.
-    ...(modelCatalogJsonPath ? [modelCatalogOverride(modelCatalogJsonPath)] : []),
     "features.api_key_model_discovery=true",
     "features.multi_agent=false",
     "features.multi_agent_v2=false",
     // Catalog models declaring multi_agent_version still get agent tools without this.
     "agents.enabled=false",
+    ...(catalogPath ? [`model_catalog_json=${JSON.stringify(catalogPath)}`] : []),
   ]
     .map((value) => `-c ${JSON.stringify(value)}`)
     .join(" ");
+
+const ModelCatalog = Schema.fromJsonString(
+  Schema.Struct({
+    models: Schema.NonEmptyArray(
+      Schema.StructWithRest(Schema.Struct({ input_modalities: Schema.Array(Schema.String) }), [
+        Schema.Record(Schema.String, Schema.Unknown),
+      ]),
+    ),
+  }),
+);
+const decodeModelCatalog = Schema.decodeEffect(ModelCatalog);
+const encodeModelCatalog = Schema.encodeEffect(ModelCatalog);
+
+/**
+ * ChatGPT sharing rejects every request whose history holds audio, and Codex tools can add some.
+ * Codex swaps audio for a text note when its catalog says the model cannot hear.
+ */
+const writeCatalogWithoutAudio = Effect.fn("CodexManagedRuntime.writeCatalogWithoutAudio")(
+  function* (binaryPath: string, launchArgs: string, env: NodeJS.ProcessEnv, catalogPath: string) {
+    const readCatalog = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
+      const spawn = yield* resolveSpawnCommand(binaryPath, args, { env });
+      const { stdout } = yield* spawnAndCollect(
+        binaryPath,
+        ChildProcess.make(spawn.command, spawn.args, {
+          env,
+          extendEnv: false,
+          shell: spawn.shell,
+          stdin: "ignore",
+        }),
+      );
+      return yield* decodeModelCatalog(stdout);
+    }, Effect.timeout("10 seconds"));
+    const { models } = yield* readCatalog([
+      ...codexExecLaunchArgs(launchArgs),
+      "debug",
+      "models",
+    ]).pipe(
+      // Codex prints an empty catalog when it cannot fetch one.
+      Effect.catch(() => readCatalog(["debug", "models", "--bundled"])),
+    );
+    const contents = yield* encodeModelCatalog({
+      models: Arr.map(models, (model) => ({
+        ...model,
+        input_modalities: model.input_modalities.filter((modality) => modality !== "audio"),
+      })),
+    });
+    yield* writeFileStringAtomically({ filePath: catalogPath, contents });
+    return catalogPath;
+  },
+);
 
 export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(function* (options: {
   readonly instanceId: ProviderInstanceId;
@@ -68,10 +107,8 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
   const installation = yield* CodexInstallation.CodexInstallation;
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
-  const http = yield* HttpClient.HttpClient;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const catalogGate = yield* Semaphore.make(1);
   const broker = yield* CodexManagedTokenBroker.CodexManagedTokenBroker;
   const environmentIdentity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const environmentId = yield* environmentIdentity.getEnvironmentId;
@@ -89,128 +126,6 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
     options.config,
   );
   const homePath = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
-  const runCodex = Effect.fn("CodexManagedRuntime.runCodex")(
-    function* (
-      executablePath: string,
-      environment: NodeJS.ProcessEnv,
-      args: ReadonlyArray<string>,
-    ) {
-      const resolved = yield* resolveSpawnCommand(executablePath, args, { env: environment });
-      const child = yield* spawner.spawn(
-        ChildProcess.make(resolved.command, resolved.args, {
-          env: environment,
-          extendEnv: false,
-          shell: resolved.shell,
-          stdin: "ignore",
-          forceKillAfter: "1 second",
-        }),
-      );
-      const [stdout, , exitCode] = yield* Effect.all(
-        [
-          child.stdout.pipe(Stream.decodeText(), Stream.mkString),
-          child.stderr.pipe(Stream.runDrain),
-          child.exitCode,
-        ],
-        { concurrency: "unbounded" },
-      );
-      return Number(exitCode) === 0 ? Option.some(stdout) : Option.none<string>();
-    },
-    Effect.scoped,
-    (effect) =>
-      effect.pipe(
-        Effect.timeoutOption(MODEL_CATALOG_CHECK_TIMEOUT_MS),
-        Effect.map(Option.flatten),
-        Effect.orElseSucceed(() => Option.none<string>()),
-      ),
-  );
-  const prepareModelCatalog = Effect.fn("CodexManagedRuntime.prepareModelCatalog")(
-    function* (
-      accessToken: string,
-      executable: CodexInstallation.CodexExecutable,
-      environment: NodeJS.ProcessEnv,
-      profileKey: string,
-    ) {
-      const clientVersion = executable.version;
-      const catalogPath = path.resolve(
-        config.stateDir,
-        "providers",
-        "codex",
-        options.instanceId,
-        `model-catalog-${profileKey}-${clientVersion.replace(/[^\w.-]/g, "_")}.json`,
-      );
-      const checkedAt = yield* fs.stat(catalogPath).pipe(
-        Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
-        Effect.orElseSucceed(() => undefined),
-      );
-      const now = yield* Clock.currentTimeMillis;
-      if (
-        checkedAt !== undefined &&
-        now >= checkedAt &&
-        now - checkedAt < MODEL_CATALOG_MAX_AGE_MS
-      ) {
-        return catalogPath;
-      }
-      const promote = Effect.fnUntraced(function* (contents: string) {
-        const directory = path.dirname(catalogPath);
-        yield* fs.makeDirectory(directory, { recursive: true });
-        const candidateDirectory = yield* Effect.acquireRelease(
-          fs.makeTempDirectory({ directory, prefix: ".model-catalog-" }),
-          (candidate) => fs.remove(candidate, { recursive: true }).pipe(Effect.ignore),
-        );
-        const candidatePath = path.join(candidateDirectory, "catalog.json");
-        yield* fs.writeFileString(candidatePath, contents);
-        // Codex will not start on a catalog it cannot parse; config.toml errors must not reject a good one.
-        const loaded = yield* runCodex(
-          executable.executablePath,
-          { ...environment, CODEX_HOME: candidateDirectory },
-          ["-c", modelCatalogOverride(candidatePath), "features", "list"],
-        );
-        if (Option.isNone(loaded)) return false;
-        yield* writeFileStringAtomically({ filePath: catalogPath, contents });
-        return true;
-      }, Effect.scoped);
-      // Never fail runtime resolution or log tokens/bodies on catalog fetch or write errors.
-      const refreshed = yield* fetchChatGptCatalog(accessToken, { clientVersion }).pipe(
-        Effect.map(stripAudioFromModelCatalog),
-        Effect.flatMap((catalog) =>
-          catalog === null
-            ? Effect.succeed(false)
-            : encodeCatalogJson(catalog).pipe(Effect.flatMap(promote)),
-        ),
-        Effect.orElseSucceed(() => false),
-      );
-      if (refreshed) return catalogPath;
-      // Without a catalog Codex fetches its own, which brings audio back.
-      if (!(yield* fs.exists(catalogPath).pipe(Effect.orElseSucceed(() => false)))) {
-        const bundled = yield* runCodex(executable.executablePath, environment, [
-          "debug",
-          "models",
-          "--bundled",
-        ]);
-        return yield* Effect.fromOption(bundled).pipe(
-          Effect.flatMap(decodeCatalogJson),
-          Effect.map(stripAudioFromModelCatalog),
-          Effect.flatMap(Effect.fromNullishOr),
-          Effect.flatMap(encodeCatalogJson),
-          Effect.flatMap((contents) =>
-            writeFileStringAtomically({ filePath: catalogPath, contents }),
-          ),
-          Effect.as(catalogPath),
-          Effect.orElseSucceed(() => undefined),
-        );
-      }
-      const retriedAt = (yield* Clock.currentTimeMillis) / 1000;
-      yield* fs.utimes(catalogPath, retriedAt, retriedAt).pipe(Effect.ignore);
-      return catalogPath;
-    },
-    (effect) =>
-      effect.pipe(
-        Effect.provideService(HttpClient.HttpClient, http),
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, path),
-        catalogGate.withPermit,
-      ),
-  );
   const resolve = Effect.gen(function* () {
     // Establish renewal availability before auth.access can consume a refresh token.
     const endpoint = yield* broker.endpoint.pipe(
@@ -277,11 +192,20 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
     delete environment.T3CODE_CODEX_LAUNCH_ARGS;
     delete environment.OPENAI_API_KEY;
     delete environment.OPENAI_BASE_URL;
-    const modelCatalogJsonPath = yield* prepareModelCatalog(
-      credentials.accessToken,
-      executable,
+    const catalogPath = yield* writeCatalogWithoutAudio(
+      executable.executablePath,
+      managedCodexLaunchArgs(invocation.command, authArgs),
       environment,
-      profileKey,
+      path.resolve(config.stateDir, "providers", "codex", options.instanceId, "model-catalog.json"),
+    ).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not turn off audio input for managed Codex.", { cause }).pipe(
+          Effect.as(undefined),
+        ),
+      ),
     );
     return {
       config: decodeSettings({
@@ -289,7 +213,7 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
         setupMode: "managed",
         binaryPath: executable.executablePath,
         homePath,
-        launchArgs: managedCodexLaunchArgs(invocation.command, authArgs, modelCatalogJsonPath),
+        launchArgs: managedCodexLaunchArgs(invocation.command, authArgs, catalogPath),
       }),
       environment,
       revision: profileKey,

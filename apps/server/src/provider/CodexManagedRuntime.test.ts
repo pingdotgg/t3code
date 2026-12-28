@@ -19,7 +19,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as UrlParams from "effect/http/UrlParams";
 import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -31,6 +30,8 @@ import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
 import { codexAppServerArgs } from "./codexLaunchArgs.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeString = Schema.decodeSync(Schema.fromJsonString(Schema.String));
 const decodeSettings = Schema.decodeSync(CodexSettings);
 const decodeCommand = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Array(Schema.String)])),
@@ -51,9 +52,6 @@ it.live.each([
       yield* fs.writeFileString(path.join(sharedHome, "auth.json"), "native-auth-unchanged");
       yield* fs.writeFileString(path.join(sharedHome, "config.toml"), "# shared config\n");
       let renewals = 0;
-      let failCatalog = false;
-      let rejectCatalog = false;
-      let catalogRequests = 0;
       let leases = 0;
       const executable = {
         executablePath:
@@ -69,51 +67,8 @@ it.live.each([
               "https://auth.openai.com/.well-known/openid-configuration",
               "https://auth.openai.com/revoke",
               "https://auth.openai.com/api/accounts/oauth/token",
-              "https://api.openai.com/v1/models",
             ].includes(request.url),
           );
-          if (request.url === "https://api.openai.com/v1/models") {
-            catalogRequests++;
-            assert.deepEqual(
-              UrlParams.getFirst(request.urlParams, "client_version"),
-              Option.some("0.156.1"),
-            );
-            assert.isTrue(
-              request.headers.authorization === "Bearer dummy-owned-access" ||
-                request.headers.authorization === "Bearer renewed-access",
-            );
-            if (failCatalog) {
-              return HttpClientResponse.fromWeb(
-                request,
-                new Response('{"error":"unavailable"}', {
-                  status: 503,
-                  headers: { "content-type": "application/json" },
-                }),
-              );
-            }
-            return HttpClientResponse.fromWeb(
-              request,
-              Response.json({
-                catalog_version: rejectCatalog ? 3 : 2,
-                models: [
-                  {
-                    slug: "gpt-6.3-astra",
-                    input_modalities: ["text", "image", "audio"],
-                    visibility: "list",
-                    context_window: 272000,
-                    experimental_custom: { nested: true },
-                  },
-                  {
-                    slug: "gpt-6.2-sol",
-                    input_modalities: ["text", "image"],
-                  },
-                  {
-                    slug: "legacy-model",
-                  },
-                ],
-              }),
-            );
-          }
           if (request.url.endsWith("/token")) {
             renewals++;
             return HttpClientResponse.fromWeb(
@@ -189,28 +144,29 @@ it.live.each([
           SystemRoot: hostEnv.SystemRoot,
         };
         const hostSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        // Codex prints an empty catalog when it cannot fetch one, as the local case does here.
+        const codexModels = ChildProcessSpawner.make((command) => {
+          assert.isTrue(ChildProcess.isStandardCommand(command));
+          const { args } = command as ChildProcess.StandardCommand;
+          const catalog =
+            source === "local" && !args.includes("--bundled")
+              ? { models: [] }
+              : {
+                  models: [
+                    { slug: "hears", input_modalities: ["text", "image", "audio"], extra: [1] },
+                    { slug: "reads", input_modalities: ["text"] },
+                  ],
+                };
+          return hostSpawner.spawn(
+            ChildProcess.make(process.execPath, ["-p", `'${JSON.stringify(catalog)}'`]),
+          );
+        });
         const runtime = yield* makeCodexManagedRuntime({
           instanceId,
           enabled: true,
           config: decodeSettings({ setupMode: "managed", homePath: sharedHome }),
           environment: ambient,
-        }).pipe(
-          Effect.provideService(
-            ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make((command) =>
-              hostSpawner.spawn(
-                ChildProcess.make(process.execPath, [
-                  "-e",
-                  command._tag === "StandardCommand" && command.args.includes("--bundled")
-                    ? `console.log('{"models":[{"slug":"bundled","input_modalities":["text","audio"]}]}')`
-                    : rejectCatalog
-                      ? "process.exit(1)"
-                      : "",
-                ]),
-              ),
-            ),
-          ),
-        );
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, codexModels));
         yield* Effect.gen(function* () {
           const effective = yield* runtime.resolve;
           assert.strictEqual(leases, 1);
@@ -298,39 +254,6 @@ it.live.each([
               "renewed-refresh",
             );
             assert.equal((yield* runtime.resolve).revision, effective.revision);
-            const catalogFlag = args.find((arg) => arg.startsWith("model_catalog_json="))!;
-            const catalogPath = JSON.parse(catalogFlag.slice("model_catalog_json=".length));
-            // A recent catalog is reused without another request.
-            assert.equal(catalogRequests, 1);
-            yield* fs.utimes(catalogPath, 0, 0);
-            failCatalog = true;
-            const fallback = yield* runtime.resolve;
-            failCatalog = false;
-            assert.equal(catalogRequests, 2);
-            assert.equal(fallback.revision, effective.revision);
-            // A failed refresh keeps the last audio-free catalog instead of Codex's own fetch.
-            assert.include(codexAppServerArgs(fallback.config.launchArgs), catalogFlag);
-            // It is not retried on the next session open.
-            yield* runtime.resolve;
-            assert.equal(catalogRequests, 2);
-            yield* fs.utimes(catalogPath, 0, 0);
-            rejectCatalog = true;
-            const rejected = yield* runtime.resolve;
-            rejectCatalog = false;
-            assert.equal(catalogRequests, 3);
-            // A catalog Codex cannot load never replaces the last usable one (version 2 below).
-            assert.include(codexAppServerArgs(rejected.config.launchArgs), catalogFlag);
-            const lastUsable = yield* fs.readFileString(catalogPath);
-            yield* fs.remove(catalogPath);
-            failCatalog = true;
-            const bundled = yield* runtime.resolve;
-            failCatalog = false;
-            // With no catalog yet, a failed fetch starts from the one built into Codex, without audio.
-            assert.include(codexAppServerArgs(bundled.config.launchArgs), catalogFlag);
-            assert.deepEqual(JSON.parse(yield* fs.readFileString(catalogPath)), {
-              models: [{ slug: "bundled", input_modalities: ["text"] }],
-            });
-            yield* fs.writeFileString(catalogPath, lastUsable);
             const replaced = yield* encodeJson({ ...saved, subject: "replacement-user" });
             yield* store.set(new TextEncoder().encode(replaced));
             const refused = yield* runHelper;
@@ -342,29 +265,14 @@ it.live.each([
           assert.include(args, "features.multi_agent=false");
           assert.include(args, "features.multi_agent_v2=false");
           assert.include(args, "agents.enabled=false");
-          const catalogArg = args.find((arg) => arg.startsWith("model_catalog_json="));
-          assert.isDefined(catalogArg);
-          const catalogPath = JSON.parse(catalogArg!.slice("model_catalog_json=".length)) as string;
-          assert.isTrue(path.isAbsolute(catalogPath));
-          assert.include(catalogPath, path.join("providers", "codex", instanceId));
+          // regression: #54834 ChatGPT sharing rejects a thread for good once a tool returns audio.
+          const catalogArg = args.find((arg) => arg.startsWith("model_catalog_json="))!;
+          const catalogPath = decodeString(catalogArg.slice("model_catalog_json=".length));
           assert.isFalse(catalogPath.startsWith(sharedHome));
-          assert.deepEqual(JSON.parse(yield* fs.readFileString(catalogPath)), {
-            catalog_version: 2,
+          assert.deepEqual(yield* decodeJson(yield* fs.readFileString(catalogPath)), {
             models: [
-              {
-                slug: "gpt-6.3-astra",
-                input_modalities: ["text", "image"],
-                visibility: "list",
-                context_window: 272000,
-                experimental_custom: { nested: true },
-              },
-              {
-                slug: "gpt-6.2-sol",
-                input_modalities: ["text", "image"],
-              },
-              {
-                slug: "legacy-model",
-              },
+              { slug: "hears", input_modalities: ["text", "image"], extra: [1] },
+              { slug: "reads", input_modalities: ["text"] },
             ],
           });
           assert.notInclude(effective.config.launchArgs, "x-openai-chatpass-test");

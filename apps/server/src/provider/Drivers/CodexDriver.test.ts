@@ -232,13 +232,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
           ),
           Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make((command) =>
+            ChildProcessSpawner.make(() =>
               Effect.gen(function* () {
-                if (
-                  replacementTiming === "during-probe" &&
-                  ChildProcess.isStandardCommand(command) &&
-                  command.args.includes("app-server")
-                ) {
+                if (replacementTiming === "during-probe") {
                   yield* Deferred.succeed(probeEntered, undefined);
                   yield* Deferred.await(resumeProbe);
                 }
@@ -275,18 +271,17 @@ it.layer(layerTest)("CodexDriver", (it) => {
         }
         const restored = yield* Fiber.join(refresh);
         if (replacementTiming === "during-probe") {
-          // runtime.resolve fetched the launch profile's catalog before the probe; the replacement token is never sent.
-          expect(catalogTokens).toEqual(["Bearer dummy-owned-access"]);
+          expect(catalogTokens).toEqual([]);
           expect(restored.models).toEqual([]);
           expect(restored.auth.email).toBe("replacement@example.test");
           expect(restored.auth.profileId).toBe("oaiapp_replacement");
           return;
         }
-        expect(catalogTokens).toEqual(["Bearer dummy-owned-access", "Bearer dummy-owned-access"]);
-        yield* Queue.takeN(catalogReads, 2);
+        expect(catalogTokens).toEqual(["Bearer dummy-owned-access"]);
+        yield* Queue.take(catalogReads);
         yield* fromTimer(Queue.offer(sharedHomeEvents, { _tag: "Update", path: "config.toml" }));
         yield* TestClock.adjust("251 millis");
-        yield* Queue.takeN(catalogReads, 2);
+        yield* Queue.take(catalogReads);
         expect(restored.auth.email).toBe("account@example.test");
         expect(restored.runtimePaths?.homePath).toBe(sharedHome);
         expect(restored.runtimePaths?.shadowHomePath).toContain(
