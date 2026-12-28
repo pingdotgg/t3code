@@ -282,11 +282,18 @@ export const PdfPreview = Html.component({
             HtmlCommand.focus(FindInput, () => Component.noop),
             HtmlCommand.select(FindInput, () => Component.noop),
           ),
+    // Searching shows from the first key, before the pages' search starts.
     ChangedQuery: ($, { value }) =>
-      $.evolve({ query: value, matches: [], match: 0, findError: null }),
+      $.evolve({
+        query: value,
+        matches: [],
+        match: 0,
+        findError: null,
+        finding: value.trim().length > 0,
+      }),
     PressedNextMatch: ($, { backward }) => {
       const { matches } = $.model;
-      if (matches.length === 0) return $;
+      if ($.model.finding || matches.length === 0) return $;
       const next = ($.model.match + (backward ? -1 : 1) + matches.length) % matches.length;
       return $.evolve({
         match: next,
@@ -298,7 +305,9 @@ export const PdfPreview = Html.component({
     FoundMatches: ($, { query, matches }) =>
       query !== $.model.query ? $ : $.evolve({ finding: false, matches, match: 0 }),
     FailedSearch: ($, { query, message }) =>
-      query !== $.model.query ? $ : $.evolve({ finding: false, findError: message }),
+      query !== $.model.query
+        ? $
+        : $.evolve({ finding: false, findError: message, matches: [], match: 0 }),
   },
   subscriptions: ({ props }) => [
     props.reconnects !== undefined &&
@@ -383,6 +392,7 @@ export const PdfPreview = Html.component({
             )
         : null;
     const findLabel = m(msg("Find in PDF"));
+    const hasQuery = model.query.trim().length > 0;
     const findBar =
       ready && model.findOpen
         ? h.div.class("absolute top-2 right-3 z-10 w-[min(18rem,calc(100%-1.5rem))]").children(
@@ -413,7 +423,7 @@ export const PdfPreview = Html.component({
                     { preventDefault: true },
                   ),
                 InputGroup.Addon(h, { align: "end" }).children(
-                  model.query.length > 0 && model.findError === null
+                  hasQuery && model.findError === null
                     ? h.span
                         .attr("role", "status")
                         .class("pr-1 text-xs tabular-nums text-muted-foreground")
@@ -423,11 +433,11 @@ export const PdfPreview = Html.component({
                             : `${model.matches.length > 0 ? model.match + 1 : 0}/${model.matches.length}`,
                         )
                     : null,
-                  model.query.length > 0
+                  hasQuery
                     ? Button(h, {
                         variant: "ghost",
                         size: "icon-xs",
-                        disabled: model.matches.length === 0,
+                        disabled: model.finding || model.matches.length === 0,
                         onPress: PdfPreviewMessage.PressedNextMatch({ backward: false }),
                       })
                         .attr("aria-label", m(msg("Next matching page")))
@@ -469,7 +479,7 @@ export const PdfPreview = Html.component({
           allowLargeFile: h.props.isLocalFile === true || model.allowLargeFile,
           positionKey: h.props.positionKey ?? null,
           zoom: model.zoom,
-          query: model.findOpen ? model.query : "",
+          query: model.findOpen && model.findError === null ? model.query : "",
           jump: model.jump,
           password: model.password,
           text: {
