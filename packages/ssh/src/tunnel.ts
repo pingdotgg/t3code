@@ -526,6 +526,22 @@ t3_pid_alive() {
   case "$1" in "" | 0* | *[!0-9]*) return 1 ;; esac
   kill -0 "$1" 2>/dev/null
 }
+# Lists the live owner of lock $1 and the processes it started, except this
+# shell. Those inherit fd 9, so a stuck one holds the guard too.
+t3_lock_holders() {
+  T3_HOLDER="$(cat "$1" 2>/dev/null || cat "$1/pid" 2>/dev/null || true)"
+  t3_pid_alive "$T3_HOLDER" || return 0
+  ps -A -o pid= -o ppid= -o etime= -o args= 2>/dev/null | awk -v root="$T3_HOLDER" -v self="$$" '
+    { pid[NR] = $1; parent[NR] = $2; elapsed[NR] = $3; cmd = $0; sub(/^ *[0-9]+ +[0-9]+ +[^ ]+ +/, "", cmd); command[NR] = cmd }
+    END {
+      held[root] = 1
+      for (grew = 1; grew;) {
+        grew = 0
+        for (i = 1; i <= NR; i++) if (!(pid[i] in held) && pid[i] != self && (parent[i] in held)) { held[pid[i]] = 1; grew = 1 }
+      }
+      for (i = 1; i <= NR && shown < 10; i++) if (pid[i] in held) { printf "  PID %s, running %s: %s\\n", pid[i], elapsed[i], substr(command[i], 1, 200); shown++ }
+    }' || true
+}
 t3_acquire_lock() {
   # Keep the guard inode in place. Even if the shell dies mid-release, its
   # rm inherits fd 9 and excludes the next owner until the unlink completes.
@@ -662,6 +678,10 @@ t3_acquire_lock() {
     T3_LOCK_WAITED=$((T3_LOCK_WAITED + 1))
   done
   printf 'Another %s %s has held %s for too long.\\n' "$3" "$4" "$1" >&2
+  T3_HOLDERS="$(t3_lock_holders "$1")"
+  if [ -n "$T3_HOLDERS" ]; then
+    printf 'These processes hold it. If they are stuck, stop them (a stuck one may need kill -9) and retry:\\n%s\\n' "$T3_HOLDERS" >&2
+  fi
   exit 1
 }`;
 
@@ -839,6 +859,36 @@ trap cleanup_launch EXIT
 # A dropped SSH session signals the launch (PIPE on its next write); exit so
 # the lock is released.
 trap 'exit 1' HUP INT PIPE TERM
+# Prints the signal when exit status $1 means a crash or a forced kill.
+t3_crash_signal() {
+  [ "$1" -gt 128 ] 2>/dev/null || return 1
+  T3_SIGNAL="$(kill -l "$1" 2>/dev/null || true)"
+  T3_SIGNAL="\${T3_SIGNAL#SIG}"
+  case "$T3_SIGNAL" in
+    SEGV | BUS | ILL | FPE | ABRT | KILL) printf '%s' "$T3_SIGNAL" ;;
+    *) return 1 ;;
+  esac
+}
+# The shell alone reports a crashed step as a bare "Segmentation fault".
+t3_report_crash() {
+  T3_SIGNAL="$(t3_crash_signal "$2")" || return 0
+  if [ "$T3_SIGNAL" = KILL ]; then
+    printf 'The T3 %s step on the remote host was killed (SIGKILL). The out-of-memory killer does this when the host runs out of memory; check dmesg or journalctl -k on the remote host.\\n' "$1" >&2
+  else
+    printf 'The T3 %s step on the remote host crashed (SIG%s). This usually means the host is short on memory or its memory is faulty; check dmesg or journalctl -k on the remote host.\\n' "$1" "$T3_SIGNAL" >&2
+  fi
+}
+t3_helper() {
+  T3_HELPER_STATUS=0
+  if [ "$1" = --quiet ]; then
+    shift
+    "$RUNNER_FILE" __ssh-helper "$@" 2>/dev/null || T3_HELPER_STATUS=$?
+  else
+    "$RUNNER_FILE" __ssh-helper "$@" || T3_HELPER_STATUS=$?
+  fi
+  t3_report_crash "$1" "$T3_HELPER_STATUS"
+  return "$T3_HELPER_STATUS"
+}
 cat >"$RUNNER_NEXT" <<'SH'
 @@T3_RUNNER_SCRIPT@@
 SH
@@ -848,7 +898,12 @@ if [ "$T3_ARCHIVE_MODE" = "1" ]; then
   # The archive ships the helpers below inside the executable; the remote
   # needs no Node at all. Resolving the runner once here also downloads the
   # archive before the port and readiness probes rely on it.
-  "$RUNNER_NEXT" --version >/dev/null
+  T3_STATUS=0
+  "$RUNNER_NEXT" --version >/dev/null || T3_STATUS=$?
+  if [ "$T3_STATUS" -ne 0 ]; then
+    t3_report_crash startup "$T3_STATUS"
+    exit "$T3_STATUS"
+  fi
 elif ! ensure_remote_node_path; then
   if ! command -v node >/dev/null 2>&1; then
     printf 'Remote host is missing node on PATH. Install Node or configure a supported version manager for non-interactive shells.\\n' >&2
@@ -874,7 +929,7 @@ elif [ -n "$LAUNCHER_ID" ]; then
 fi
 pick_port() {
   if [ "$T3_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper pick-port "$PORT_FILE" "@@T3_DEFAULT_REMOTE_PORT@@" "@@T3_REMOTE_PORT_SCAN_WINDOW@@"
+    t3_helper pick-port "$PORT_FILE" "@@T3_DEFAULT_REMOTE_PORT@@" "@@T3_REMOTE_PORT_SCAN_WINDOW@@"
     return
   fi
   node - "$PORT_FILE" "@@T3_DEFAULT_REMOTE_PORT@@" "@@T3_REMOTE_PORT_SCAN_WINDOW@@" <<'NODE'
@@ -883,7 +938,7 @@ NODE
 }
 wait_ready() {
   if [ "$T3_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper wait-ready "$REMOTE_PORT" "$1" "@@T3_READY_PROBE_TIMEOUT_MS@@" "$REMOTE_HOST"
+    t3_helper wait-ready "$REMOTE_PORT" "$1" "@@T3_READY_PROBE_TIMEOUT_MS@@" "$REMOTE_HOST"
     return
   fi
   node - "$REMOTE_PORT" "$1" "@@T3_READY_PROBE_TIMEOUT_MS@@" "$REMOTE_HOST" <<'NODE'
@@ -919,7 +974,7 @@ wait_for_new_server() {
 # An older client replacing a same-or-newer server would run below the database's migrations.
 keeps_running_server() {
   [ "$T3_ARCHIVE_MODE" = "1" ] &&
-    "$RUNNER_FILE" __ssh-helper keep-server "$DEFAULT_RUNTIME_FILE" "$REMOTE_PID" >/dev/null 2>&1
+    t3_helper --quiet keep-server "$DEFAULT_RUNTIME_FILE" "$REMOTE_PID" >/dev/null
 }
 @@T3_MANAGED_SERVER_RUNNING_SCRIPT@@
 # The server publishes its runtime record only after it answers, so one that
@@ -939,7 +994,7 @@ managed_server_stopping() {
 # it stops or idles behind another server.
 home_owned() {
   if [ "$T3_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper home-owned "$DEFAULT_SERVER_HOME" 2>/dev/null
+    t3_helper --quiet home-owned "$DEFAULT_SERVER_HOME"
     return
   fi
   node - "$DEFAULT_SERVER_HOME" 2>/dev/null <<'NODE'
@@ -972,7 +1027,7 @@ NODE
 # port here reaches. Prints that hostname. Linux only.
 owner_elsewhere() {
   if [ "$T3_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper owner-elsewhere "$DEFAULT_SERVER_HOME" 2>/dev/null
+    t3_helper --quiet owner-elsewhere "$DEFAULT_SERVER_HOME"
     return
   fi
   node - "$DEFAULT_SERVER_HOME/userdata/server-owner-machines" 2>/dev/null <<'NODE'
@@ -1005,7 +1060,7 @@ NODE
 }
 resolve_default_runtime_port() {
   if [ "$T3_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper runtime-port "$DEFAULT_RUNTIME_FILE"
+    t3_helper runtime-port "$DEFAULT_RUNTIME_FILE"
     return
   fi
   node - "$DEFAULT_RUNTIME_FILE" <<'NODE'
@@ -1038,7 +1093,7 @@ NODE
 # This script ships with the SSH client; older clients do not honor this marker.
 update_remaining() {
   if [ "$T3_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper update-remaining "$DEFAULT_SERVER_HOME/runtime/@@T3_UPDATE_MARKER_FILE@@"
+    t3_helper update-remaining "$DEFAULT_SERVER_HOME/runtime/@@T3_UPDATE_MARKER_FILE@@"
     return
   fi
   node - "$DEFAULT_SERVER_HOME/runtime/@@T3_UPDATE_MARKER_FILE@@" <<'NODE'
@@ -1259,9 +1314,13 @@ while [ -z "$REMOTE_PORT" ] && ! managed_server_running "$(cat "$PID_FILE" 2>/de
 done
 if [ -z "$REMOTE_PORT" ]; then
   REMOTE_HOST="127.0.0.1"
-  REMOTE_PORT="$(pick_port)" || true
+  PICK_STATUS=0
+  REMOTE_PORT="$(pick_port)" || PICK_STATUS=$?
   if [ -z "$REMOTE_PORT" ]; then
-    if [ "$T3_ARCHIVE_MODE" = "1" ]; then
+    # pick_port already said why it crashed.
+    if t3_crash_signal "$PICK_STATUS" >/dev/null; then
+      exit 1
+    elif [ "$T3_ARCHIVE_MODE" = "1" ]; then
       printf 'Failed to find an available port on the remote host.\\n' >&2
     else
       printf 'Failed to find an available port on the remote host. Ensure node is available on PATH.\\n' >&2

@@ -1786,6 +1786,31 @@ describe("SSH launch during desktop update", () => {
       }),
   );
 
+  it.effect("names the processes holding a launch lock it gave up waiting for", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncher, {
+        launchLocks: { lock: `${process.pid}\n` },
+        allowFailure: true,
+      });
+      assert.equal(result.status, 1);
+      assert.include(result.stderr, "has held");
+      assert.include(result.stderr, `  PID ${process.pid}, running `);
+    }),
+  );
+
+  it.effect("reports a crashed helper instead of a missing port", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncherFor({ archiveVersion: "1.2.3" }), {
+        archive: true,
+        crashHelper: "pick-port",
+        allowFailure: true,
+      });
+      assert.equal(result.status, 1);
+      assert.include(result.stderr, "The T3 pick-port step on the remote host crashed (SIGSEGV).");
+      assert.notInclude(result.stderr, "Failed to find an available port");
+    }),
+  );
+
   it.effect("waits for a live recovery lock instead of failing fast", () =>
     Effect.gen(function* () {
       const result = runLauncher(yield* captureLauncher, {
