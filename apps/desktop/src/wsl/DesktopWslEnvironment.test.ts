@@ -21,6 +21,7 @@ import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import {
   DesktopWslEnvironment,
   layer as wslEnvironmentLayer,
+  buildWslRuntimeDownloadScript,
   buildWslRuntimeInstallScript,
   makeIsAvailable,
   makeWslServiceRegistryReader,
@@ -229,12 +230,38 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(leftovers.stdout.trim()).toBe("");
   });
 
-  it("names the Windows build to install when the runtime is for another architecture", () => {
+  it("installs a verified download when the distro has another architecture", () => {
     const fixture = createFixture("#!/bin/sh\nexit 126\n");
-    const result = runShell(`uname() { echo aarch64; }\n${fixture.installScript()}`);
+    const bundled = runShell(`uname() { echo aarch64; }\n${fixture.installScript()}`);
+    expect(bundled.status).toBe(1);
+    expect(readField(bundled.stdout, "distroArch")).toBe("arm64");
 
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("Install the Windows arm64 build");
+    const release = createFixture();
+    const downloadScript = buildWslRuntimeDownloadScript({
+      runtimeId: fixture.runtimeId,
+      t3Home: `${fixture.work}/home/.t3`,
+      fileName: "wsl-runtime.tar.gz",
+      archiveUrl: `file://${release.archivePath}`,
+      checksumsUrl: `file://${release.work}/SHA256SUMS`,
+    });
+    const publish = (sha: string) =>
+      runShell(`echo ${sh(`${sha}  wsl-runtime.tar.gz`)} > ${sh(`${release.work}/SHA256SUMS`)}`);
+
+    publish("e".repeat(64));
+    const tampered = runShell(downloadScript);
+    expect(tampered.stderr).toContain("Checksum mismatch");
+    expect(tampered.stdout).toBe("");
+
+    publish(release.archiveSha);
+    const download = runShell(downloadScript);
+    expect(download.status, download.stderr).toBe(0);
+    const installed = fixture.install(
+      readField(download.stdout, "archivePath"),
+      readField(download.stdout, "archiveSha"),
+    );
+    expect(installed.status, installed.stderr).toBe(0);
+    // The next launch still offers the bundled archive, and must not download again.
+    expect(parseWslRuntimeRoot(fixture.install().stdout)).toBe(fixture.runtimeRoot);
   });
 
   it("prunes old and markerless caches without touching retained, active, locked, or unrelated roots", () => {

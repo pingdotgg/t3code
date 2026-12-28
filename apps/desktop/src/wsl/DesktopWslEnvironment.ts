@@ -13,6 +13,12 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import {
+  CLI_RELEASE_BASE_URL_ENV,
+  CLI_RELEASE_CHECKSUMS_FILE,
+  cliArchiveFileName,
+  cliReleaseAssetUrl,
+} from "@t3tools/shared/cliRelease";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { buildRemoteNodeEnvScript } from "@t3tools/ssh/tunnel";
 import { satisfiesSemverRange } from "@t3tools/shared/semver";
@@ -30,6 +36,10 @@ const PROBE_TIMEOUT = Duration.seconds(10);
 const TOOLCHAIN_TIMEOUT = Duration.seconds(10);
 const BUILD_TIMEOUT = Duration.minutes(5);
 const RUNTIME_INSTALL_TIMEOUT = Duration.minutes(2);
+const RUNTIME_CHECKSUMS_SECONDS = 30;
+// A longer download resumes on the next attempt.
+const RUNTIME_DOWNLOAD_SECONDS = 240;
+const RUNTIME_DOWNLOAD_TIMEOUT = Duration.minutes(6);
 const RUNTIME_PRUNE_TIMEOUT = Duration.seconds(30);
 const RUNTIME_INVALIDATE_TIMEOUT = Duration.seconds(15);
 const USER_HOME_TIMEOUT = Duration.seconds(5);
@@ -47,10 +57,14 @@ export interface WslRuntimeArchive {
   readonly arch: string;
 }
 
+type WslDistroArch = "x64" | "arm64";
+
 export interface WslRuntimeFailure {
   readonly ok: false;
   readonly reason: string;
   readonly retryable?: boolean;
+  /** Set when the archive could not run because the distro has this other architecture. */
+  readonly distroArch?: WslDistroArch;
 }
 
 export type PrepareWslRuntimeResult =
@@ -148,6 +162,11 @@ const concatChunks = (arrays: ReadonlyArray<Uint8Array>): Uint8Array => {
 };
 
 const decodeUtf8 = (bytes: Uint8Array): string => new TextDecoder("utf-8").decode(bytes);
+
+interface WslRuntimeRelease {
+  readonly version: string;
+  readonly baseUrl: string | undefined;
+}
 
 interface ShellResult {
   readonly exitCode: number;
@@ -382,7 +401,7 @@ export const buildWslRuntimeInstallScript = (
     `    *) distro_arch=${shellQuote(archiveArch)} ;;`,
     "  esac",
     `  if [ "$distro_arch" != ${shellQuote(archiveArch)} ]; then`,
-    `    printf 'This is the Windows %s build of T3 Code, but the WSL distro is %s. Install the Windows %s build of T3 Code to use WSL on this machine.\\n' ${shellQuote(archiveArch)} "$distro_arch" "$distro_arch" >&2`,
+    `    printf 'distroArch:%s\\n' "$distro_arch"`,
     "    exit 1",
     "  fi",
     "  printf 'WSL runtime archive does not contain a working t3 executable\\n' >&2",
@@ -404,6 +423,60 @@ export const buildWslRuntimeInstallScript = (
     "fi",
     "select_runtime",
     `printf 'runtimeRoot:%s\\n' "$runtime_root"`,
+  ].join("\n");
+};
+
+// Outside the exit codes curl and wget use.
+const CHECKSUM_MISMATCH_EXIT_CODE = 200;
+
+// Emulated x64 Windows apps bundle an x64 runtime, which an arm64 distro cannot run.
+export const buildWslRuntimeDownloadScript = (input: {
+  readonly runtimeId: string;
+  readonly t3Home: string | null;
+  readonly fileName: string;
+  readonly archiveUrl: string;
+  readonly checksumsUrl: string;
+}): string => {
+  const safeRuntimeId = sanitizeWslRuntimeId(input.runtimeId);
+  return [
+    "set -eu",
+    runtimeParentAssignment(input.t3Home),
+    // A fixed name lets the next attempt resume; .tmp. lets pruning collect an abandoned download.
+    `download="$runtime_parent/.${safeRuntimeId}.tmp.download"`,
+    'mkdir -p "$download"',
+    "trap 'exit 1' HUP INT TERM",
+    `exec 9> "$runtime_parent/.${safeRuntimeId}.install.lock"`,
+    "flock -x 9",
+    "fetch() {",
+    "  if command -v curl >/dev/null 2>&1; then",
+    '    curl -fsSL -C - --connect-timeout 30 --speed-limit 1 --speed-time 30 --max-time "$3" "$1" -o "$2"',
+    "  elif command -v wget >/dev/null 2>&1; then",
+    '    timeout "$3" wget -q -c --timeout=30 --tries=1 "$1" -O "$2"',
+    "  else",
+    "    printf 'The distro needs curl or wget.\\n' >&2",
+    "    return 1",
+    "  fi",
+    "}",
+    `archive="$download"/${shellQuote(input.fileName)}`,
+    `checksums="$download/${CLI_RELEASE_CHECKSUMS_FILE}"`,
+    'rm -f "$checksums"',
+    `fetch ${shellQuote(input.checksumsUrl)} "$checksums" ${String(RUNTIME_CHECKSUMS_SECONDS)}`,
+    `expected=$(grep -E ${shellQuote(` \\*?${input.fileName.replaceAll(".", "\\.")}$`)} "$checksums" | cut -d ' ' -f 1)`,
+    `archive_digest() { sha256sum "$archive" 2>/dev/null | cut -d ' ' -f 1; }`,
+    'if [ "$(archive_digest)" != "$expected" ]; then',
+    `  fetch ${shellQuote(input.archiveUrl)} "$archive" ${String(RUNTIME_DOWNLOAD_SECONDS)} || {`,
+    "    status=$?",
+    // The server refused the request, so what is there cannot be resumed.
+    '    case "$status" in 8 | 22 | 33) rm -f "$archive" ;; esac',
+    "    exit 1",
+    "  }",
+    "fi",
+    'if [ -z "$expected" ] || [ "$(archive_digest)" != "$expected" ]; then',
+    '  rm -f "$archive"',
+    `  printf 'Checksum mismatch for %s.\\n' ${shellQuote(input.fileName)} >&2`,
+    `  exit ${String(CHECKSUM_MISMATCH_EXIT_CODE)}`,
+    "fi",
+    `printf 'archivePath:%s\\narchiveSha:%s\\n' "$archive" "$expected"`,
   ].join("\n");
 };
 
@@ -826,8 +899,10 @@ const runWslRuntimeInstall = Effect.fn("desktop.wsl.runRuntimeInstall")(function
   }
   if (install.exitCode !== 0) {
     const trimmedTail = `${install.stdout}${install.stderr}`.trim().slice(-500);
+    const distroArch = /^distroArch:(x64|arm64)$/m.exec(install.stdout)?.[1];
     return {
       ok: false,
+      ...(distroArch === "x64" || distroArch === "arm64" ? { distroArch } : {}),
       reason: `WSL runtime installation failed (exit ${install.exitCode}): ${trimmedTail || "no stderr captured"}`,
     } as const;
   }
@@ -910,6 +985,59 @@ const installWslRuntimeFromHostCopy = Effect.fn("desktop.wsl.installRuntimeFromH
   },
 );
 
+const installDownloadedWslRuntime = Effect.fn("desktop.wsl.installDownloadedRuntime")(function* (
+  distro: string | null,
+  archive: WslRuntimeArchive,
+  t3Home: string | null,
+  distroArch: WslDistroArch,
+  release: WslRuntimeRelease,
+): Effect.fn.Return<PrepareWslRuntimeResult, never, ChildProcessSpawner.ChildProcessSpawner> {
+  const fileName = cliArchiveFileName(release.version, `linux-${distroArch}`);
+  yield* Effect.logInfo("Downloading the WSL runtime for the distro's architecture.", { fileName });
+  const download = yield* runWslShell(
+    distro,
+    buildWslRuntimeDownloadScript({
+      runtimeId: archive.runtimeId,
+      t3Home,
+      fileName,
+      archiveUrl: cliReleaseAssetUrl(release.version, fileName, release.baseUrl),
+      checksumsUrl: cliReleaseAssetUrl(
+        release.version,
+        CLI_RELEASE_CHECKSUMS_FILE,
+        release.baseUrl,
+      ),
+    }),
+    RUNTIME_DOWNLOAD_TIMEOUT,
+    { resolveNode: false },
+  );
+  const linuxArchivePath = parseAbsolutePathField(download.stdout, "archivePath");
+  const sha256 = /^archiveSha:([0-9a-fA-F]{64})$/m.exec(download.stdout)?.[1]?.toLowerCase();
+  if (download.exitCode !== 0 || linuxArchivePath === null || sha256 === undefined) {
+    const trimmedTail = download.stderr.trim().slice(-500);
+    return {
+      ok: false,
+      retryable: download.exitCode !== CHECKSUM_MISMATCH_EXIT_CODE,
+      reason: `The WSL distro is ${distroArch}, but this is the Windows ${archive.arch} build of T3 Code, and the matching runtime could not be downloaded${trimmedTail ? ` (${trimmedTail})` : ""}. Check the distro's internet access, or install the Windows ${distroArch} build of T3 Code.`,
+    } as const;
+  }
+  // Kept under the bundled archive's id, so later launches find it ready and download nothing.
+  const installed = yield* runWslRuntimeInstall(
+    distro,
+    { ...archive, sha256, arch: distroArch },
+    t3Home,
+    linuxArchivePath,
+  );
+  if (installed.ok || installed.retryable !== true) {
+    yield* runWslShell(
+      distro,
+      `rm -rf ${shellQuote(linuxArchivePath.slice(0, linuxArchivePath.lastIndexOf("/")))}`,
+      RUNTIME_INVALIDATE_TIMEOUT,
+      { resolveNode: false },
+    );
+  }
+  return toPrepareWslRuntimeResult(installed);
+});
+
 const prepareWslRuntimeImpl = Effect.fn("desktop.wsl.prepareRuntimeImpl")(function* (
   distro: string | null,
   archive: WslRuntimeArchive,
@@ -918,6 +1046,7 @@ const prepareWslRuntimeImpl = Effect.fn("desktop.wsl.prepareRuntimeImpl")(functi
     distro: string | null,
     windowsPath: string,
   ) => Effect.Effect<Option.Option<string>, Cause.TimeoutError>,
+  release: WslRuntimeRelease,
 ): Effect.fn.Return<
   PrepareWslRuntimeResult,
   never,
@@ -926,18 +1055,19 @@ const prepareWslRuntimeImpl = Effect.fn("desktop.wsl.prepareRuntimeImpl")(functi
   const linuxArchivePath = yield* windowsToWslPath(distro, archive.windowsPath).pipe(
     Effect.orElseSucceed(() => Option.none<string>()),
   );
-  if (Option.isNone(linuxArchivePath)) {
-    const fileSystem = yield* FileSystem.FileSystem;
-    return yield* installWslRuntimeFromHostCopy(
-      distro,
-      archive,
-      t3Home,
-      fileSystem.stream(archive.windowsPath),
-    );
-  }
-  return toPrepareWslRuntimeResult(
-    yield* runWslRuntimeInstall(distro, archive, t3Home, linuxArchivePath.value),
-  );
+  const fileSystem = yield* FileSystem.FileSystem;
+  const bundled = Option.isNone(linuxArchivePath)
+    ? yield* installWslRuntimeFromHostCopy(
+        distro,
+        archive,
+        t3Home,
+        fileSystem.stream(archive.windowsPath),
+      )
+    : toPrepareWslRuntimeResult(
+        yield* runWslRuntimeInstall(distro, archive, t3Home, linuxArchivePath.value),
+      );
+  if (bundled.ok || bundled.distroArch === undefined) return bundled;
+  return yield* installDownloadedWslRuntime(distro, archive, t3Home, bundled.distroArch, release);
 });
 
 const pruneWslRuntimesImpl = Effect.fn("desktop.wsl.pruneRuntimesImpl")(function* (
@@ -1367,7 +1497,12 @@ export const layer = Layer.effect(
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
     // Not Config: Windows variable names are case-insensitive only on the live process.env.
-    const windir = (yield* HostProcess.Environment).WINDIR ?? "C:\\Windows";
+    const hostEnv = yield* HostProcess.Environment;
+    const windir = hostEnv.WINDIR ?? "C:\\Windows";
+    const release = {
+      version: environment.appVersion,
+      baseUrl: hostEnv[CLI_RELEASE_BASE_URL_ENV],
+    };
 
     const provideSpawner = <A, E>(
       effect: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner>,
@@ -1427,7 +1562,7 @@ export const layer = Layer.effect(
       getDistroIp,
       prepareRuntime: Effect.fn("desktop.wsl.prepareRuntime")(function (distro, archive, t3Home) {
         return provideSpawner(
-          prepareWslRuntimeImpl(distro, archive, t3Home, windowsToWslPath).pipe(
+          prepareWslRuntimeImpl(distro, archive, t3Home, windowsToWslPath, release).pipe(
             Effect.provideService(FileSystem.FileSystem, fileSystem),
           ),
         );
