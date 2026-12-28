@@ -518,16 +518,18 @@ it.live("a load that cannot find a helper counts it among the files it imports",
       const file = process.argv.at(-1);
       const helpers = NodePath.join(NodePath.dirname(file), "helpers");
       const program = Effect.gen(function* () {
-        const missing = new Set();
+        const missing = new Map();
         const failed = yield* loadDefinitions(file, 1, missing).pipe(Effect.flip);
         NodeFS.mkdirSync(helpers);
         NodeFS.writeFileSync(NodePath.join(helpers, "value.ts"), 'export const value = "ready";\\n');
-        const found = new Set();
+        const found = new Map();
         const loaded = yield* loadDefinitions(file, 2, found);
+        const root = NodePath.dirname(NodeFS.realpathSync(file));
+        const relative = ([path, source]) => [NodePath.relative(root, path).split(NodePath.sep).join("/"), source];
         return [
           failed._tag,
-          [...missing].map((path) => NodePath.relative(NodePath.dirname(file), path)),
-          [...found].map((path) => NodePath.relative(NodePath.dirname(file), path)),
+          [...missing].map(relative),
+          [...found].map(relative),
           loaded.length,
         ];
       });
@@ -549,8 +551,8 @@ it.live("a load that cannot find a helper counts it among the files it imports",
       stdout.trim(),
       JSON.stringify([
         "WorkflowDefinitionsLoadError",
-        ["helpers/value.ts"],
-        ["helpers/value.ts"],
+        [["helpers/value.ts", null]],
+        [["helpers/value.ts", 'export const value = "ready";\n']],
         1,
       ]),
       stderr,

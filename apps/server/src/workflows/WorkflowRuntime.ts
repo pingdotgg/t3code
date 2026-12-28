@@ -115,7 +115,7 @@ const required = NodeModule.createRequire(import.meta.url);
 // Packages keep theirs: they do not change while the server runs.
 let reloadingImports: NodeModule.ModuleHooks | undefined;
 /** The local files each load imported or failed to find, by its `?n`, so a rescan sees a helper change. */
-const importsOf = new Map<string, Set<string>>();
+const importsOf = new Map<string, Map<string, string | null>>();
 const reloadImports = () => {
   reloadingImports ??= NodeModule.registerHooks({
     resolve(specifier, context, next) {
@@ -128,7 +128,9 @@ const reloadImports = () => {
       } catch (error) {
         // A local file not created yet: kept with the rest, so creating it reaches the rescan.
         if (load !== undefined && /^\.{0,2}\//.test(specifier)) {
-          importsOf.get(load)?.add(NodeURL.fileURLToPath(new URL(specifier, context.parentURL)));
+          importsOf
+            .get(load)
+            ?.set(NodeURL.fileURLToPath(new URL(specifier, context.parentURL)), null);
         }
         throw error;
       }
@@ -140,8 +142,23 @@ const reloadImports = () => {
       ) {
         return resolved;
       }
-      importsOf.get(load)?.add(NodeURL.fileURLToPath(resolved.url));
+      const imports = importsOf.get(load);
+      const file = NodeURL.fileURLToPath(resolved.url);
+      if (imports && !imports.has(file)) imports.set(file, null);
       return { ...resolved, url: resolved.url + load };
+    },
+    load(url, context, next) {
+      const loaded = next(url, context);
+      const key = url.startsWith("file:") ? /\?\d+$/.exec(url)?.[0] : undefined;
+      const imports = key === undefined ? undefined : importsOf.get(key);
+      if (!imports) return loaded;
+      const file = NodeURL.fileURLToPath(url);
+      // A helper can change on disk while the importing workflow awaits top-level work.
+      const source = loaded.source;
+      if (source != null && imports.has(file)) {
+        imports.set(file, typeof source === "string" ? source : new TextDecoder().decode(source));
+      }
+      return loaded;
     },
   });
 };
@@ -228,7 +245,7 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
 export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(function* (
   module: string,
   load = 0,
-  imports = new Set<string>(),
+  imports = new Map<string, string | null>(),
   deadlineMs = LOAD_DEADLINE_MS,
 ) {
   const path = yield* Path.Path;
@@ -358,16 +375,14 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   let running: ReadonlyArray<WorkflowDefinition> = [];
   let imported = false;
   /** Each file and its local imports as last looked at, so one that did not change is not loaded again. */
-  const seen = new Map<string, string>();
-  /** The local files each file imported when it last loaded. */
-  const helpers = new Map<string, ReadonlyArray<string>>();
-  const snapshot = (source: string, files: ReadonlyArray<string>) =>
-    Effect.map(
-      Effect.forEach(files, (file) =>
-        fileSystem.readFileString(file).pipe(Effect.option, Effect.map(Option.getOrNull)),
-      ),
-      (contents) => JSON.stringify([source, ...files.map((file, at) => [file, contents[at]])]),
-    );
+  const seen = new Map<string, { source: string; helpers: ReadonlyMap<string, string | null> }>();
+  const unchanged = Effect.fnUntraced(function* (files: ReadonlyMap<string, string | null>) {
+    for (const [file, imported] of files) {
+      const current = yield* fileSystem.readFileString(file).pipe(Effect.option);
+      if (Option.getOrNull(current) !== imported) return false;
+    }
+    return true;
+  });
   /** The last version of each file that loaded, which runs while a newer one does not. */
   const good = new Map<string, ReadonlyArray<WorkflowDefinition>>();
   /** Files that loaded or went away since, kept apart until the change as a whole is taken. */
@@ -482,12 +497,11 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   /** The workflows the file at `from` defines, or what is wrong with it as the file `name`. */
   const load = Effect.fn("WorkflowRuntime.load")(function* (from: string, name: string) {
     const load = ++loads;
-    const imports = new Set<string>();
-    const definitions = yield* loadDefinitions(from, load, imports).pipe(
+    const helpers = new Map<string, string | null>();
+    const definitions = yield* loadDefinitions(from, load, helpers).pipe(
       Effect.provideContext(services),
       Effect.result,
     );
-    const helpers = [...imports].toSorted();
     if (definitions._tag === "Failure") {
       return { problem: loadProblem(definitions.failure, from, name), helpers } as const;
     }
@@ -537,11 +551,17 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       const file = path.join(directory, name);
       const source = yield* fileSystem.readFileString(file).pipe(Effect.option);
       if (Option.isNone(source)) continue;
-      if (seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []))) continue;
+      const previous = seen.get(name);
+      if (previous?.source === source.value && (yield* unchanged(previous.helpers))) continue;
       changed = true;
       const loaded = yield* load(file, name);
-      helpers.set(name, loaded.helpers);
-      seen.set(name, yield* snapshot(source.value, loaded.helpers));
+      // A failed load or a circular import may resolve a file without returning its source.
+      for (const [helper, imported] of loaded.helpers) {
+        if (imported !== null) continue;
+        const current = yield* fileSystem.readFileString(helper).pipe(Effect.option);
+        loaded.helpers.set(helper, Option.getOrNull(current));
+      }
+      seen.set(name, { source: source.value, helpers: loaded.helpers });
       if (loaded.definitions === undefined) {
         broken.set(name, loaded.problem);
         pending.delete(name);
@@ -553,7 +573,6 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     }
     for (const name of [...seen.keys()].filter((known) => !present.includes(known))) {
       seen.delete(name);
-      helpers.delete(name);
       pending.set(name, null);
       broken.delete(name);
       changed = true;
