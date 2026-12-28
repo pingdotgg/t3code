@@ -85,6 +85,11 @@ active connections stay manageable without extending the credential's lifetime.
   a backup hands out the same numbers again, so a number alone can name a history the server no
   longer has. Keep, save and send the two together; the server answers a pair it does not hold
   with a snapshot.
+- A client drops turn items of a type it does not know and still moves its cursor past them, so
+  replay never brings them back after an update. Contracts record each dropped type
+  ([`skippedOrchestrationV2TurnItemTypes`](../../packages/contracts/src/orchestrationV2.ts)), a
+  saved thread carries them, and a build that reads one of them opens that thread with a snapshot
+  while the saved copy stays on screen. Any new place that drops an item has to record it too.
 - Loading a thread nobody is reading must not subscribe to it. The server counts each thread
   subscriber as a viewer and keeps that thread's provider session loaded for it, so a background
   load fetches the bounded snapshot over HTTP

@@ -35,6 +35,14 @@ export const StoredOrchestrationShellSnapshot = Schema.Struct({
   origin: Schema.optionalKey(ShellCacheOrigin),
 });
 
+/**
+ * A thread as saved, with the turn item types its writers dropped as unknown since its last
+ * snapshot. The items are behind the saved cursor, so replay does not bring them back.
+ */
+export type SavedThreadSnapshot = OrchestrationV2ThreadDetailSnapshot & {
+  readonly skippedItemTypes?: ReadonlyArray<string>;
+};
+
 export const StoredOrchestrationThreadSnapshot = Schema.Struct({
   // 5 predates deferred-turn folds, so it still reads.
   schemaVersion: Schema.Literals([5, ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION]),
@@ -43,6 +51,7 @@ export const StoredOrchestrationThreadSnapshot = Schema.Struct({
   snapshot: OrchestrationV2ThreadDetailSnapshot.mapFields((fields) => ({
     ...fields,
     projection: OrchestrationV2ThreadProjectionJson,
+    skippedItemTypes: Schema.optionalKey(Schema.Array(Schema.String)),
   })),
 });
 

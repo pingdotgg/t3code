@@ -32,6 +32,7 @@ import {
   ForwardCompatibleUnionArray,
   hasUnknownUnionTag,
   isUnknownUnionMember,
+  type UnknownUnionMember,
   NonNegativeInt,
   PlanId,
   PositiveInt,
@@ -2554,6 +2555,23 @@ export type OrchestrationV2TurnItem = typeof OrchestrationV2TurnItem.Type;
 
 const isUnknownTurnItem = hasUnknownUnionTag(OrchestrationV2TurnItem.members, "type");
 
+const knownTurnItemTypes: ReadonlySet<string> = new Set(
+  OrchestrationV2TurnItem.members.map((member) => member.fields.type.literal),
+);
+
+export function isKnownOrchestrationV2TurnItemType(type: string): boolean {
+  return knownTurnItemTypes.has(type);
+}
+
+const skippedTurnItemTypes = new Set<string>();
+
+/**
+ * The turn item types this process has dropped as unknown, from snapshots, history pages and
+ * live events alike. A client saves them with its thread copies: replay never resends an item
+ * behind a saved cursor, so a build that knows one of them has to load the thread again.
+ */
+export const skippedOrchestrationV2TurnItemTypes: ReadonlySet<string> = skippedTurnItemTypes;
+
 // Dropping unknown rows validates every decoded row a second time. Lists of only known rows, nearly
 // all of them, pass the first member; the rest are retried through the compatible codec.
 const knownRowsFirst = <Row extends Schema.Top, Compatible extends Schema.Top>(
@@ -2563,7 +2581,11 @@ const knownRowsFirst = <Row extends Schema.Top, Compatible extends Schema.Top>(
 
 const turnItemArray = <Members extends ReadonlyArray<Schema.Top & { readonly fields: object }>>(
   union: Schema.Union<Members>,
-) => knownRowsFirst(union, ForwardCompatibleUnionArray(union.members, "type"));
+) =>
+  knownRowsFirst(
+    union,
+    ForwardCompatibleUnionArray(union.members, "type", (type) => skippedTurnItemTypes.add(type)),
+  );
 
 const projectedTurnItemArray = <Row extends Schema.Top, Item extends Schema.Top>(
   row: Row,
@@ -2576,9 +2598,12 @@ const projectedTurnItemArray = <Row extends Schema.Top, Item extends Schema.Top>
         Schema.Array(Schema.toType(row)),
         SchemaTransformation.transform<ReadonlyArray<Row["Type"]>, ReadonlyArray<Item["Type"]>>({
           decode: (rows) =>
-            rows.filter(
-              (projected) => !isUnknownUnionMember((projected as { readonly item: unknown }).item),
-            ) as ReadonlyArray<Row["Type"]>,
+            rows.filter((projected) => {
+              const { item } = projected as { readonly item: object | UnknownUnionMember };
+              if (!isUnknownUnionMember(item)) return true;
+              skippedTurnItemTypes.add(item.value);
+              return false;
+            }) as ReadonlyArray<Row["Type"]>,
           encode: (rows) => rows,
         }),
       ),
@@ -5024,11 +5049,13 @@ const OrchestrationV2UnknownThreadStreamEvent = Schema.Struct({
       eventType: Schema.String,
     }),
     {
-      decode: SchemaGetter.transform((item) => ({
-        kind: "unknown-event" as const,
-        sequence: item.sequence,
-        eventType: item.event.type,
-      })),
+      decode: SchemaGetter.transform((item) => {
+        const { type, payload } = item.event;
+        if (type === "turn-item.updated" && isUnknownTurnItem(payload)) {
+          skippedTurnItemTypes.add(String((payload as { readonly type: unknown }).type));
+        }
+        return { kind: "unknown-event" as const, sequence: item.sequence, eventType: type };
+      }),
       encode: SchemaGetter.forbidden(() => "Servers never send unknown thread events."),
     },
   ),

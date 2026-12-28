@@ -1,9 +1,6 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { VcsListRefsResult } from "@t3tools/contracts/git";
-import type {
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2ThreadDetailSnapshot,
-} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -14,7 +11,7 @@ import { MarkedText } from "../errors/translatable.ts";
 import type { ConnectionRegistration } from "../connection/catalog.ts";
 import type { DeferredShellSnapshot } from "../state/shellPullRequests.ts";
 import type { ConnectionTarget, PersistedConnectionTarget } from "../connection/model.ts";
-import type { ShellCacheOrigin } from "./orchestrationCache.ts";
+import type { SavedThreadSnapshot, ShellCacheOrigin } from "./orchestrationCache.ts";
 
 export type { ShellCacheOrigin };
 
@@ -120,13 +117,10 @@ export class EnvironmentCacheStore extends Context.Service<
     readonly loadThread: (
       environmentId: EnvironmentId,
       threadId: ThreadId,
-    ) => Effect.Effect<
-      Option.Option<OrchestrationV2ThreadDetailSnapshot>,
-      ConnectionPersistenceError
-    >;
+    ) => Effect.Effect<Option.Option<SavedThreadSnapshot>, ConnectionPersistenceError>;
     readonly saveThread: (
       environmentId: EnvironmentId,
-      snapshot: OrchestrationV2ThreadDetailSnapshot,
+      snapshot: SavedThreadSnapshot,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     /**
      * Saves a copy fetched for a thread this client holds no state for. It writes only while
@@ -135,7 +129,7 @@ export class EnvironmentCacheStore extends Context.Service<
      */
     readonly saveThreadIfNewer: (
       environmentId: EnvironmentId,
-      snapshot: OrchestrationV2ThreadDetailSnapshot,
+      snapshot: SavedThreadSnapshot,
       wanted: () => boolean,
     ) => Effect.Effect<boolean, ConnectionPersistenceError>;
     readonly removeThread: (

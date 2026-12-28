@@ -274,6 +274,7 @@ export const ForwardCompatibleUnionArray = <
 >(
   members: Members,
   tag: Tag,
+  onDropped?: (value: string) => void,
 ) =>
   Schema.Array(ForwardCompatibleUnion(members, tag)).pipe(
     Schema.decodeTo(
@@ -283,9 +284,11 @@ export const ForwardCompatibleUnionArray = <
         ReadonlyArray<Members[number]["Type"] | UnknownUnionMember<Tag>>
       >({
         decode: (values) =>
-          values.filter((value) => !isUnknownUnionMember(value)) as ReadonlyArray<
-            Members[number]["Type"]
-          >,
+          values.filter((value) => {
+            if (!isUnknownUnionMember(value)) return true;
+            onDropped?.(value.value);
+            return false;
+          }) as ReadonlyArray<Members[number]["Type"]>,
         encode: (values) => values,
       }),
     ),

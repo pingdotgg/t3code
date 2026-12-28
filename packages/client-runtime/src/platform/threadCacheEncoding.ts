@@ -45,6 +45,13 @@ const StoredCompactThreadSnapshot = StoredOrchestrationThreadSnapshot.mapFields(
   })),
 }));
 
+// Versions 5 and 6 were written only by apps that could predate these types, and recorded no skip.
+const ITEM_TYPES_ADDED_BEFORE_SKIPS_WERE_SAVED = [
+  "link_request",
+  "feedback_request",
+  "handoff_request",
+];
+
 class InvalidThreadCache extends Schema.TaggedError<InvalidThreadCache>()(
   "InvalidThreadCache",
   {},
@@ -432,7 +439,17 @@ export function makeStoredThreadSnapshotEncoder(options: {
 }
 
 export const decodeStoredThreadSnapshot = Effect.fn("ThreadCache.decode")(function* (raw: string) {
-  const stored = yield* decodeRecord(yield* decodeJson(raw));
+  const record = yield* decodeRecord(yield* decodeJson(raw));
+  const stored =
+    record.schemaVersion === 5 || record.schemaVersion === 6
+      ? {
+          ...record,
+          snapshot: {
+            ...record.snapshot,
+            skippedItemTypes: ITEM_TYPES_ADDED_BEFORE_SKIPS_WERE_SAVED,
+          },
+        }
+      : record;
   if (!("turnItemsOmitLocalVisible" in stored.snapshot)) return stored;
   const { turnItemsOmitLocalVisible, turnItemCount, visibleTurnItemCount, ...snapshot } =
     stored.snapshot;

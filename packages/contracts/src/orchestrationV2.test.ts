@@ -29,6 +29,7 @@ import {
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
+  skippedOrchestrationV2TurnItemTypes,
   withMessageSenderNote,
 } from "./orchestrationV2.ts";
 
@@ -196,7 +197,7 @@ describe("orchestration V2 contracts", () => {
 
     const [snapshot, futureEvent, knownEvent] = decodeWireItems([
       { kind: "snapshot", snapshotSequence: 1, projection },
-      turnItemEvent(2, future),
+      turnItemEvent(2, { ...future, type: "hologram_live" }),
       turnItemEvent(3, known),
     ]);
 
@@ -222,6 +223,8 @@ describe("orchestration V2 contracts", () => {
       },
     ]);
     expect(tabledSnapshot).toEqual(snapshot);
+    // A client saves these with the thread, so a build that reads them loads it again.
+    expect([...skippedOrchestrationV2TurnItemTypes]).toEqual(["hologram", "hologram_live"]);
     expect(futureEvent).toEqual({
       kind: "unknown-event",
       sequence: 2,

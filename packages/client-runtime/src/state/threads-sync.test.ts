@@ -55,6 +55,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
 import {
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
+  type SavedThreadSnapshot,
   StoredOrchestrationThreadSnapshot,
 } from "../platform/orchestrationCache.ts";
 import * as RpcSession from "../rpc/session.ts";
@@ -130,6 +131,7 @@ function awaitThreadState(
 
 const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (options?: {
   readonly cached?: OrchestrationV2ThreadProjection;
+  readonly cachedSkippedItemTypes?: ReadonlyArray<string>;
   readonly cachedHistory?: {
     readonly historyCursor: string | null;
     readonly hasMoreHistory: boolean;
@@ -165,7 +167,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const lastAcceptBoundedSnapshot = yield* Ref.make<true | undefined>(undefined);
   const lastAcceptCompactTurnItems = yield* Ref.make<true | undefined>(undefined);
   const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
-  const savedThreads = yield* Ref.make<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>([]);
+  const savedThreads = yield* Ref.make<ReadonlyArray<SavedThreadSnapshot>>([]);
   const backgroundSaves = yield* Ref.make<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>([]);
   const removedThreads = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
   const supervisorState = yield* SubscriptionRef.make<SupervisorConnectionState>(
@@ -248,6 +250,9 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
           ? Option.some({
               snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
               projection: options.cached,
+              ...(options.cachedSkippedItemTypes === undefined
+                ? {}
+                : { skippedItemTypes: options.cachedSkippedItemTypes }),
               ...(options.cachedHistory === undefined
                 ? {}
                 : {
@@ -832,6 +837,39 @@ describe("EnvironmentThreads", () => {
       expect(Option.getOrThrow(live.data).subagents.map((subagent) => subagent.status)).toEqual([
         "completed",
       ]);
+    }),
+  );
+
+  it.effect("loads a saved thread again once this app reads an item type its writer skipped", () =>
+    Effect.gen(function* () {
+      // An app that does not know a type keeps its copy and cursor, and the word of the skip.
+      const older = yield* makeHarness({
+        cached: BASE_PROJECTION,
+        cachedSkippedItemTypes: ["hologram"],
+      });
+      yield* Queue.offer(older.inputs, titleUpdated("Live title", CACHED_SNAPSHOT_SEQUENCE + 1));
+      yield* awaitThreadState(older.observed, (value) => value.status === "live");
+      expect(yield* Ref.get(older.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+      yield* TestClock.adjust("2 minutes");
+      expect((yield* Ref.get(older.savedThreads)).at(-1)?.skippedItemTypes).toEqual(["hologram"]);
+
+      // The server replays nothing behind the cursor, so the card comes only with a snapshot.
+      const updated = yield* makeHarness({
+        cached: BASE_PROJECTION,
+        cachedSkippedItemTypes: ["hologram", "handoff_request"],
+        completionMarker: true,
+      });
+      // The saved copy stays on screen meanwhile.
+      yield* awaitThreadState(updated.observed, (value) => Option.isSome(value.data));
+      yield* Queue.offer(
+        updated.inputs,
+        snapshot({ ...BASE_PROJECTION }, CACHED_SNAPSHOT_SEQUENCE),
+      );
+      yield* Queue.offer(updated.inputs, synchronized());
+      yield* awaitThreadState(updated.observed, (value) => value.status === "live");
+      expect(yield* Ref.get(updated.lastSubscribeAfterSequence)).toBeUndefined();
+      yield* TestClock.adjust("2 minutes");
+      expect((yield* Ref.get(updated.savedThreads)).at(-1)).not.toHaveProperty("skippedItemTypes");
     }),
   );
 

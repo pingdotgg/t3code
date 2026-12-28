@@ -8,6 +8,7 @@ import type {
 } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
+  isKnownOrchestrationV2TurnItemType,
   isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
@@ -17,6 +18,7 @@ import {
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ThreadTextDelta,
   type OrchestrationV2TurnItem,
+  skippedOrchestrationV2TurnItemTypes,
 } from "@t3tools/contracts/orchestrationV2";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -49,6 +51,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import type { SavedThreadSnapshot } from "../platform/orchestrationCache.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
@@ -176,8 +179,18 @@ function snapshotToPersist(
   projection: OrchestrationV2ThreadProjection,
   history: ThreadHistoryMeta,
   acceptsBoundedSnapshots: boolean,
-): OrchestrationV2ThreadDetailSnapshot {
-  const cursor = { snapshotSequence, ...(eventLogId === undefined ? {} : { eventLogId }) };
+  skippedBefore?: ReadonlyArray<string>,
+): SavedThreadSnapshot {
+  // A snapshot this app decoded after dropping a type may be the one saved here.
+  const skipped =
+    skippedBefore === undefined && skippedOrchestrationV2TurnItemTypes.size === 0
+      ? undefined
+      : [...new Set([...(skippedBefore ?? []), ...skippedOrchestrationV2TurnItemTypes])];
+  const cursor = {
+    snapshotSequence,
+    ...(eventLogId === undefined ? {} : { eventLogId }),
+    ...(skipped === undefined ? {} : { skippedItemTypes: skipped }),
+  };
   // A complete bounded snapshot still proves paging support. Retain that evidence
   // so a thread that grows while closed can resume with a bounded fallback.
   if (
@@ -240,6 +253,7 @@ interface ThreadResumeSnapshot {
   readonly state: EnvironmentThreadState;
   readonly sequence: number;
   readonly eventLogId?: string | undefined;
+  readonly skippedItemTypes?: ReadonlyArray<string> | undefined;
   readonly persisted: boolean;
   readonly acceptsBoundedSnapshots?: boolean;
 }
@@ -413,11 +427,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 threadId,
                 ...safeErrorLogAttributes(error),
               }),
-              Effect.as(Option.none<OrchestrationV2ThreadDetailSnapshot>()),
+              Effect.as(Option.none<SavedThreadSnapshot>()),
             ),
           ),
         )
-      : Option.none<OrchestrationV2ThreadDetailSnapshot>();
+      : Option.none<SavedThreadSnapshot>();
   // Old bounded caches can omit a pending question's card; replay alone cannot restore it.
   const cached = Option.filter(
     loaded,
@@ -449,10 +463,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const lastSequence = yield* SubscriptionRef.make(initialSequence);
   // Read and written with `lastSequence`: the server checks the two together on a resume.
   let eventLogId = retained ? retained.eventLogId : Option.getOrUndefined(cached)?.eventLogId;
+  // What the copy lacks from before its cursor. A snapshot holds every item this app can read.
+  let skippedItemTypes = retained
+    ? retained.skippedItemTypes
+    : Option.getOrUndefined(cached)?.skippedItemTypes;
   let committed: ThreadResumeSnapshot = {
     state: initialState,
     sequence: initialSequence,
     eventLogId,
+    skippedItemTypes,
     persisted: retained?.persisted ?? Option.isSome(cached),
     acceptsBoundedSnapshots: canLoadHistory,
   };
@@ -480,6 +499,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       state: current,
       sequence,
       eventLogId,
+      skippedItemTypes,
       acceptsBoundedSnapshots: yield* Ref.get(acceptsBoundedSocketSnapshots),
       persisted:
         committed.persisted &&
@@ -490,17 +510,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       resumeCache.snapshot = (yield* isEnvironmentRegistered) ? committed : undefined;
     }
   });
-  const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
+  const persistence = yield* Queue.sliding<SavedThreadSnapshot>(1);
   let queuedSnapshot = Option.getOrUndefined(cached);
   let savedSnapshot = queuedSnapshot;
-  const queuePersist = (snapshot: OrchestrationV2ThreadDetailSnapshot) =>
+  const queuePersist = (snapshot: SavedThreadSnapshot) =>
     Effect.suspend(() => {
       queuedSnapshot = snapshot;
       return Queue.offer(persistence, snapshot);
     });
 
   const persist = Effect.fn("EnvironmentThreadState.persist")(function* (
-    snapshot: OrchestrationV2ThreadDetailSnapshot,
+    snapshot: SavedThreadSnapshot,
   ) {
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
     if (!(yield* isEnvironmentRegistered)) return;
@@ -555,7 +575,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
         return;
       }
-      const { state: current, sequence: snapshotSequence, eventLogId } = committed;
+      const {
+        state: current,
+        sequence: snapshotSequence,
+        eventLogId,
+        skippedItemTypes,
+      } = committed;
       yield* Option.match(current.data, {
         onNone: () => Effect.void,
         onSome: (projection) =>
@@ -567,6 +592,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   projection,
                   current.history,
                   committed.acceptsBoundedSnapshots === true,
+                  skippedItemTypes,
                 ),
               )
             : // The consumer may still be waiting out its delay; an expanded thread queues
@@ -677,6 +703,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           thread,
           next.history,
           yield* Ref.get(acceptsBoundedSocketSnapshots),
+          skippedItemTypes,
         ),
       );
     }
@@ -1115,6 +1142,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           result.projection,
           result.history,
           yield* Ref.get(acceptsBoundedSocketSnapshots),
+          skippedItemTypes,
         ),
       );
     }
@@ -1139,6 +1167,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
     if (item.kind === "snapshot") {
       yield* Ref.set(forceSnapshot, false);
+      skippedItemTypes = undefined;
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
         item.historyCursor !== undefined ||
@@ -1449,6 +1478,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 yield* Ref.set(awaitingCompletion, true);
                 yield* SubscriptionRef.set(lastSequence, reloadResult.snapshot.snapshotSequence);
                 eventLogId = reloadResult.snapshot.eventLogId;
+                skippedItemTypes = undefined;
                 const history: ThreadHistoryMeta =
                   reloadResult.history !== undefined
                     ? historyMetaFromSnapshot({
@@ -1751,11 +1781,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // way from the same cursor, so later attempts reload the full snapshot until one applies.
   const resuming = yield* Ref.make(false);
   // A subagent can settle on the server without an event a replay would carry, so a cached
-  // live subagent opens with a snapshot rather than resuming from the saved cursor.
+  // live subagent opens with a snapshot rather than resuming from the saved cursor. So does a
+  // copy whose writer dropped an item type this app reads: the item is behind that cursor.
   const forceSnapshot = yield* Ref.make(
     Option.exists(cachedThread, (thread) =>
       thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
-    ),
+    ) || skippedItemTypes?.some(isKnownOrchestrationV2TurnItemType) === true,
   );
   const deltaResyncs = yield* Ref.make(0);
   const pendingDeltaResyncDelay = yield* Ref.make<Duration.Duration | undefined>(undefined);
@@ -1855,6 +1886,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 Effect.gen(function* () {
                   yield* SubscriptionRef.set(lastSequence, httpResult.snapshot.snapshotSequence);
                   eventLogId = httpResult.snapshot.eventLogId;
+                  skippedItemTypes = undefined;
                   const history: ThreadHistoryMeta =
                     httpResult.history !== undefined
                       ? historyMetaFromSnapshot({ ...httpResult.snapshot, ...httpResult.history })

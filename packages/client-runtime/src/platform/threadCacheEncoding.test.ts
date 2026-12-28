@@ -324,7 +324,24 @@ describe("cooperative thread cache encoding", () => {
           ...record,
           schemaVersion: format === "full" ? 5 : 6,
         });
-        expect((yield* decodeStoredThreadSnapshot(legacy)).snapshot.projection).toEqual(projection);
+        const read = (yield* decodeStoredThreadSnapshot(legacy)).snapshot;
+        expect(read.projection).toEqual(projection);
+        // Their writers could predate the move card and saved no word of skipping it.
+        expect(read.skippedItemTypes).toContain("handoff_request");
+        expect((yield* decodeStoredThreadSnapshot(payload)).snapshot).not.toHaveProperty(
+          "skippedItemTypes",
+        );
+        const skipped = stored(projection);
+        const marked = Option.getOrThrow(
+          yield* makeStoredThreadSnapshotEncoder({ format })({
+            ...skipped,
+            snapshot: { ...skipped.snapshot, skippedItemTypes: ["hologram"] },
+          }),
+        );
+        expect((yield* decodeStoredThreadSnapshot(marked)).snapshot.skippedItemTypes).toEqual([
+          "hologram",
+        ]);
+        expect(storedThreadIsOlderThan(marked, { snapshotSequence: 8 })).toBe(true);
       }
     }),
   );
