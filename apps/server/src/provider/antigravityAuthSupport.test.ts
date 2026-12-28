@@ -524,6 +524,29 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     }),
   );
 
+  it.effect("updates generated skill references after the profile directory moves", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+      const userHome = path.join(temporaryDirectory, "home");
+      const profileA = path.join(temporaryDirectory, "profile-a");
+      const profileB = path.join(temporaryDirectory, "profile-b");
+      const agentsSkills = path.join(userHome, ".agents", "skills");
+      yield* fs.makeDirectory(path.join(agentsSkills, "review"), { recursive: true });
+
+      yield* prepareAntigravityProfile({ profileDirectory: profileA, userHome });
+      yield* fs.rename(profileA, profileB);
+      yield* prepareAntigravityProfile({ profileDirectory: profileB, userHome });
+
+      expect(
+        decodeJson(yield* fs.readFileString(path.join(profileB, "config", "skills.json"))),
+      ).toEqual({
+        inherits: [{ path: path.join(profileB, "config", "t3-agents-skills.json") }],
+      });
+    }),
+  );
+
   it.layer(NodeServices.layer)("preserves a foreign same-named Antigravity skills file", (it) =>
     it.effect("does not infer generated ownership from the basename", () =>
       Effect.gen(function* () {
@@ -561,6 +584,13 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
 
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
 
+        expect(yield* fs.readFileString(profileSkillsJson)).toBe(customProfileConfig);
+
+        yield* fs.writeFileString(
+          foreignSkillsJson,
+          `${JSON.stringify({ entries: [{ path: agentsSkills }] })}\n`,
+        );
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* fs.readFileString(profileSkillsJson)).toBe(customProfileConfig);
       }),
     ),

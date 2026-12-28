@@ -43,6 +43,7 @@ export const ANTIGRAVITY_BUILTIN_SKILL_SCOPE = "system";
 const MAX_SKILL_BYTES = 1_000_000;
 const MAX_SCAN_BYTES = 8_000_000;
 const MAX_SCAN_ENTRIES = 10_000;
+const MAX_CONFIG_READS = 10_000;
 const MAX_INHERIT_DEPTH = 10;
 // Typical frontmatter fits in one chunk, so most skills cost about this much of the scan budget.
 const SKILL_READ_CHUNK_BYTES = 1024;
@@ -112,6 +113,7 @@ export class AntigravitySkillsProbeError extends Schema.TaggedError<AntigravityS
 interface ScanBudget {
   remainingBytes: number;
   remainingEntries: number;
+  remainingConfigReads: number;
 }
 
 // A symlink loop (ELOOP, mapped to BadResource) resolves nowhere, like a dangling link.
@@ -437,6 +439,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   const budget: ScanBudget = {
     remainingBytes: MAX_SCAN_BYTES,
     remainingEntries: MAX_SCAN_ENTRIES,
+    remainingConfigReads: MAX_CONFIG_READS,
   };
   const skillsByName = new Map<string, ServerProviderSkill>();
   // The profile's skills.json references the global roots again; names are first-wins, so rescanning
@@ -542,6 +545,16 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     }
   });
 
+  type SkillsConfig = {
+    readonly inherits?: ReadonlyArray<typeof SkillConfigEntry.Type> | null | undefined;
+    readonly entries?: ReadonlyArray<typeof SkillConfigEntry.Type> | null | undefined;
+  };
+  // A config may be inherited through several branches. Cache its parse, while applying each
+  // branch's filter at traversal time.
+  const parsedConfigs = new Map<string, SkillsConfig | null>();
+  const agentsSkillsInheritedFilters: SkillEntryFilter[] = [];
+  const agentsSkillsJson = antigravityAgentsSkillsJson(path, input.profileDirectory);
+
   const scanSkillsConfig = Effect.fn("scanAntigravitySkillsConfig")(function* (
     configPath: string,
     baseDir: string,
@@ -553,31 +566,56 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   ): Effect.fn.Return<void, AntigravitySkillsProbeError, FileSystem.FileSystem> {
     if (depth > MAX_INHERIT_DEPTH) return;
     const resolvedConfigPath = path.resolve(configPath);
-    if (visitedConfigs.has(resolvedConfigPath)) return;
-    const configInfo = yield* readIfPresent(
-      fileSystem.stat(resolvedConfigPath),
-      resolvedConfigPath,
-    );
-    if (configInfo?.type !== "File") return;
-    const byteLimit = Math.min(MAX_SKILL_BYTES, budget.remainingBytes);
-    if (configInfo.size > BigInt(byteLimit)) {
-      return yield* new AntigravitySkillsProbeError({
-        reason: "scan-budget-exhausted",
-        path: resolvedConfigPath,
-      });
+    if (visitedConfigs.has(resolvedConfigPath)) {
+      // The generated wrapper is skipped so live ~/.agents/skills contents win. Keep any filter
+      // on the profile's inherited reference when that wrapper was edited by the user.
+      if (resolvedConfigPath === agentsSkillsJson) agentsSkillsInheritedFilters.push(filter);
+      return;
     }
-    const raw = yield* readIfPresent(
-      fileSystem.readFileString(resolvedConfigPath),
-      resolvedConfigPath,
-    );
-    if (raw === undefined) return;
-    budget.remainingBytes -= Buffer.byteLength(raw, "utf8");
-    const parsed = decodeSkillsConfig(raw);
-    if (parsed._tag === "None") return;
+    let config: SkillsConfig | undefined;
+    if (parsedConfigs.has(resolvedConfigPath)) {
+      config = parsedConfigs.get(resolvedConfigPath) ?? undefined;
+    } else {
+      if (budget.remainingConfigReads === 0) {
+        return yield* new AntigravitySkillsProbeError({
+          reason: "scan-budget-exhausted",
+          path: resolvedConfigPath,
+        });
+      }
+      budget.remainingConfigReads -= 1;
+      const configInfo = yield* readIfPresent(
+        fileSystem.stat(resolvedConfigPath),
+        resolvedConfigPath,
+      );
+      if (configInfo?.type !== "File") {
+        parsedConfigs.set(resolvedConfigPath, null);
+        return;
+      }
+      const byteLimit = Math.min(MAX_SKILL_BYTES, budget.remainingBytes);
+      if (configInfo.size > BigInt(byteLimit)) {
+        return yield* new AntigravitySkillsProbeError({
+          reason: "scan-budget-exhausted",
+          path: resolvedConfigPath,
+        });
+      }
+      const raw = yield* readIfPresent(
+        fileSystem.readFileString(resolvedConfigPath),
+        resolvedConfigPath,
+      );
+      if (raw === undefined) {
+        parsedConfigs.set(resolvedConfigPath, null);
+        return;
+      }
+      budget.remainingBytes -= Buffer.byteLength(raw, "utf8");
+      const parsed = decodeSkillsConfig(raw);
+      config = parsed._tag === "Some" ? parsed.value : undefined;
+      parsedConfigs.set(resolvedConfigPath, config ?? null);
+    }
+    if (config === undefined) return;
 
     const nextVisited = new Set(visitedConfigs);
     nextVisited.add(resolvedConfigPath);
-    for (const inherited of parsed.value.inherits ?? []) {
+    for (const inherited of config.inherits ?? []) {
       const inheritedPath = resolveSkillsConfigPath(path, inherited.path, baseDir, home);
       yield* scanSkillsConfig(
         inheritedPath,
@@ -589,7 +627,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
         depth + 1,
       );
     }
-    for (const entry of parsed.value.entries ?? []) {
+    for (const entry of config.entries ?? []) {
       const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir, home);
       yield* scanDirectory(entryDirectory, scope, "manifest", narrowSkillFilter(filter, entry));
     }
@@ -632,7 +670,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       config.home,
       config.scope,
       EMPTY_SKILL_FILTER,
-      new Set([antigravityAgentsSkillsJson(path, input.profileDirectory)]),
+      new Set([agentsSkillsJson]),
       0,
     );
   }
@@ -719,10 +757,14 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   // Late and optional like the built-in skills below, so the user's other skills always stay.
   const agentsSkills = yield* antigravityAgentsSkillsEntry(input.userHome);
   if (agentsSkills) {
-    const filter = narrowSkillFilter(EMPTY_SKILL_FILTER, agentsSkills);
-    yield* scanDirectory(agentsSkills.path, "user", "manifest", filter).pipe(
-      Effect.catchTags({ AntigravitySkillsProbeError: () => Effect.void }),
-    );
+    const inheritedFilters =
+      agentsSkillsInheritedFilters.length > 0 ? agentsSkillsInheritedFilters : [EMPTY_SKILL_FILTER];
+    for (const inheritedFilter of inheritedFilters) {
+      const filter = narrowSkillFilter(inheritedFilter, agentsSkills);
+      yield* scanDirectory(agentsSkills.path, "user", "manifest", filter).pipe(
+        Effect.catchTags({ AntigravitySkillsProbeError: () => Effect.void }),
+      );
+    }
   }
   // agy unpacks its bundled skills into GEMINI_HOME. Scanned last so a user's skill of the same name
   // wins, and optional: one it cannot read, or a budget already spent, keeps the skills found so far.

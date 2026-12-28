@@ -414,6 +414,12 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
       const generatedAgentsSkillsContents = agentsSkills
         ? `${encodeJson({ entries: [agentsSkills] })}\n`
         : undefined;
+      const currentAgentsSkillsAreGenerated =
+        generatedAgentsSkillsContents !== undefined &&
+        (yield* fs.readFileString(agentsSkillsJson).pipe(
+          Effect.map((contents) => contents === generatedAgentsSkillsContents),
+          Effect.orElseSucceed(() => false),
+        ));
       const desired =
         entries.length === 0 && inherits.length === 0
           ? undefined
@@ -474,7 +480,9 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
               Effect.map((contents) => contents === generatedAgentsSkillsContents),
               Effect.orElseSucceed(() => false),
             );
-            return isGeneratedFile ? { path: agentsSkillsJson } : reference;
+            return isGeneratedFile || currentAgentsSkillsAreGenerated
+              ? { path: agentsSkillsJson }
+              : reference;
           }),
         );
         const hasInherits = isOurs(inherited, [userSkillsJson, agentsSkillsJson]);

@@ -89,6 +89,88 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
     }),
   );
 
+  it.effect("caches shared inherited configs while applying each branch's filter", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const sharedSkills = path.join(input.userHome, "shared-skills");
+      const safePath = yield* writeSkill(path.join(sharedSkills, "safe"), "---\nname: safe\n---\n");
+      const privatePath = yield* writeSkill(
+        path.join(sharedSkills, "private"),
+        "---\nname: private\n---\n",
+      );
+      const configDirectory = path.join(input.userHome, ".gemini", "config");
+      const rootConfig = path.join(configDirectory, "skills.json");
+      const firstBranch = path.join(input.userHome, "first.json");
+      const secondBranch = path.join(input.userHome, "second.json");
+      const sharedConfig = path.join(input.userHome, "shared.json");
+      yield* fileSystem.makeDirectory(configDirectory, { recursive: true });
+      yield* fileSystem.writeFileString(
+        rootConfig,
+        JSON.stringify({ inherits: [{ path: firstBranch }, { path: secondBranch }] }),
+      );
+      yield* fileSystem.writeFileString(
+        firstBranch,
+        JSON.stringify({ inherits: [{ path: sharedConfig, exclude: ["private"] }] }),
+      );
+      yield* fileSystem.writeFileString(
+        secondBranch,
+        JSON.stringify({ inherits: [{ path: sharedConfig, include_only: ["private"] }] }),
+      );
+      yield* fileSystem.writeFileString(
+        sharedConfig,
+        JSON.stringify({ entries: [{ path: sharedSkills }] }),
+      );
+
+      let sharedConfigReads = 0;
+      const countingFileSystem: FileSystem.FileSystem = {
+        ...fileSystem,
+        readFileString: (target) => {
+          if (path.resolve(target) === path.resolve(sharedConfig)) sharedConfigReads += 1;
+          return fileSystem.readFileString(target);
+        },
+      };
+
+      assert.deepEqual(
+        yield* discoverAntigravitySkills(input).pipe(
+          Effect.provideService(FileSystem.FileSystem, countingFileSystem),
+        ),
+        [
+          { name: "private", path: privatePath, scope: "user", enabled: true },
+          { name: "safe", path: safePath, scope: "user", enabled: true },
+        ],
+      );
+      assert.equal(sharedConfigReads, 1);
+    }),
+  );
+
+  it.effect("keeps filters on an edited reference to the generated agents wrapper", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const agentsSkills = path.join(input.userHome, ".agents", "skills");
+      const safePath = yield* writeSkill(path.join(agentsSkills, "safe"), "---\nname: safe\n---\n");
+      yield* writeSkill(path.join(agentsSkills, "review"), "---\nname: review\n---\n");
+      const configDirectory = path.join(input.profileDirectory, "config");
+      const wrapperPath = path.join(configDirectory, "t3-agents-skills.json");
+      yield* fileSystem.makeDirectory(configDirectory, { recursive: true });
+      yield* fileSystem.writeFileString(
+        wrapperPath,
+        JSON.stringify({ entries: [{ path: agentsSkills }] }),
+      );
+      yield* fileSystem.writeFileString(
+        path.join(configDirectory, "skills.json"),
+        JSON.stringify({ inherits: [{ path: wrapperPath, exclude: ["review"] }] }),
+      );
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        { name: "safe", path: safePath, scope: "user", enabled: true },
+      ]);
+    }),
+  );
+
   it.effect.skipIf(!symlinksSupported)(
     "keeps filters when a listed directory is a symlink alias",
     () =>
