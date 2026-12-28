@@ -159,9 +159,9 @@ export function splitForMiddleTruncate(
     const slash = Math.max(chars.lastIndexOf("/"), chars.lastIndexOf("\\"));
     if (slash > 0 && slash < chars.length - 1) {
       const segment = chars.length - slash - 1;
-      // Keep the whole segment only when the cut below still leaves a readable head.
-      const fits = segment <= MAX_SEGMENT_TAIL && chars.length > segment + 4;
-      keep = fits ? segment : DEFAULT_TAIL;
+      // After a bare drive ("C:\") the whole segment leaves too little head to cut in the middle.
+      const fits = chars[slash] === "/" || chars.length > segment + 4;
+      keep = fits && segment <= MAX_SEGMENT_TAIL ? segment : DEFAULT_TAIL;
     }
   }
   if (keep <= 0 || chars.length <= keep + 4) return null;
