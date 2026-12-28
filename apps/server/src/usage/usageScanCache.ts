@@ -156,6 +156,7 @@ interface SerializedFile {
 interface SerializedCache {
   readonly grokTurnFallback?: boolean;
   readonly piCacheWrite1h?: boolean;
+  readonly codexRepeatedSnapshot?: boolean;
   readonly version: number;
   readonly models: readonly string[];
   readonly sessions: readonly string[];
@@ -280,6 +281,7 @@ export function makeScanCacheWriter(): (
       version: USAGE_SCAN_CACHE_VERSION,
       grokTurnFallback: true,
       piCacheWrite1h: true,
+      codexRepeatedSnapshot: true,
       models: tables.models,
       sessions: tables.sessions,
     });
@@ -561,23 +563,27 @@ export function decodeScanCache(
       continue;
     }
     // Keep history for deleted rollouts, but re-parse incompatible reducer state: v13 1h cache
-    // writes, v14 Codex ledgers, v15 rewound Codex counters, v17 time-keyed Grok turns, v18 Grok
-    // modelCalls, v19 Claude thinking tokens, v21 Grok negative model costs, `grokTurnFallback`
-    // all-zero Grok model counts, `piCacheWrite1h` Pi one-hour cache writes.
+    // writes, v14 Codex ledgers, v15 rewound Codex counters, v17–18 Grok turns/calls, v19 Claude
+    // thinking, v21/`grokTurnFallback` Grok costs/counts, `piCacheWrite1h`, `codexRepeatedSnapshot`.
     const legacy =
       (entry.p === "claude" && version < 19) ||
       (entry.p === "grok" && (version < 21 || root.grokTurnFallback !== true)) ||
       (entry.p === "pi" && root.piCacheWrite1h !== true) ||
       (format.state !== undefined &&
         (version < 6 ||
-          (entry.p === "codex" && (version < 14 || (version < 15 && malformedCount > 0)))));
+          (entry.p === "codex" &&
+            (version < 14 ||
+              ((version < 15 || root.codexRepeatedSnapshot !== true) && malformedCount > 0)))));
     // A corrupt state disqualifies the entry: resuming with it would attach
     // appended usage to the wrong model or replay fork-copied history.
     if (!legacy && !isValidState.get(entry.p)?.(entry.cs)) continue;
     // Before v16 a Codex baseline can lack the time of its latest move, or carry an older one,
-    // and that time keeps a re-emitted older snapshot from billing twice. A grown file re-parses
-    // whole instead of resuming.
-    const resumable = !legacy && !undated && !(entry.p === "codex" && version < 16);
+    // and before `codexRepeatedSnapshot` an unchanged snapshot could drop pending requests. A
+    // grown file re-parses whole instead of resuming.
+    const resumable =
+      !legacy &&
+      !undated &&
+      !(entry.p === "codex" && (version < 16 || root.codexRepeatedSnapshot !== true));
 
     const provider = entry.p;
     const sessionId = typeof entry.session === "number" ? sessions[entry.session] : undefined;

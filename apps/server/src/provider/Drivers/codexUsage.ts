@@ -333,8 +333,12 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
   const previous = state.lastCumulativeUsage;
   const latestCumulativeAtMs = state.latestCumulativeAtMs;
   const pending = state.unreportedRequests;
+  const unchangedCumulative =
+    cumulative !== null &&
+    previous !== null &&
+    CODEX_USAGE_FIELDS.every((key) => cumulative[key] === previous[key]);
   // A valid snapshot remains the next baseline even when its paired request is malformed.
-  if (cumulative !== null) rebaseCodexUsage(state, cumulative, timestampMs);
+  if (cumulative !== null && !unchangedCumulative) rebaseCodexUsage(state, cumulative, timestampMs);
   if (last === null || (hasCumulative && cumulative === null)) {
     noteMalformedRecord(state, timestampMs);
     return [];
@@ -347,11 +351,7 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
     return [];
   }
 
-  if (
-    cumulative !== null &&
-    previous !== null &&
-    CODEX_USAGE_FIELDS.every((key) => cumulative[key] === previous[key])
-  ) {
+  if (unchangedCumulative) {
     return [];
   }
 
@@ -369,6 +369,7 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
     // Only the same event is a replay; a later request can restart with identical counters.
     if (restarted && sequenceStart === state.sequenceStartSignature) {
       state.lastCumulativeUsage = previous;
+      if (pending !== undefined) state.unreportedRequests = pending;
       // The retained baseline keeps its own age; one of unknown age must not take the replay's.
       if (latestCumulativeAtMs === undefined) delete state.latestCumulativeAtMs;
       return [];
