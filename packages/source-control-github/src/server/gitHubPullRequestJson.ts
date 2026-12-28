@@ -47,7 +47,10 @@ import type { ProviderChangeRequestSummary } from "@t3tools/source-control-core/
 
 import type * as GitHubSchema from "../../schema/github.graphql.ts";
 import type {
+  TreeEntry,
+  PullRequestCommitRollup,
   PullRequestSummaryFieldsBase,
+  PullRequestSummaryWithStacksRepositoryPullRequestPullRequest as LinkedPullRequest,
   PullRequestWatchFingerprintRepositoryPullRequestPullRequest as WatchedPullRequest,
 } from "./pullRequestBatches.graphql.ts";
 import {
@@ -71,6 +74,7 @@ import type {
   PullRequestActivity,
   PullRequestActivityLegacy,
   PullRequestCommitStats,
+  PullRequestChecks,
   PullRequestCheckContexts,
   PullRequestCheckContextsLegacy,
   PullRequestCore,
@@ -79,6 +83,7 @@ import type {
   PullRequestFileStats,
   PullRequestHeads,
   PullRequestMergeRules,
+  PullRequestRefUpdateRule,
   PullRequestPreview as PullRequestPreviewQuery,
   PullRequestSubject,
   RepositoryAuthors,
@@ -187,6 +192,7 @@ interface CheckFields {
   readonly completedAt?: string | null | undefined;
   /** Branch protection requires this check; asked for on github.com only. */
   readonly isRequired?: boolean | null | undefined;
+  readonly placeholder?: boolean;
 }
 
 interface PageInfoFields {
@@ -288,6 +294,7 @@ const RawWorkflowRunsSchema = Schema.Struct({
 });
 
 const RawPullRequestFileSchema = Schema.Struct({
+  sha: Schema.optional(Schema.NullOr(Schema.String)),
   filename: Schema.String,
   status: Schema.optional(Schema.NullOr(Schema.String)),
   previous_filename: Schema.optional(Schema.NullOr(Schema.String)),
@@ -783,6 +790,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
           description: trimmed(check.description),
           url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
+          ...(check.placeholder ? { placeholder: true } : {}),
         },
         workflowName: trimmed(check.workflowName),
         at:
@@ -794,6 +802,40 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
       },
     ];
   });
+}
+
+type CheckRules = Partial<PullRequestRefUpdateRule> & {
+  readonly rules?: PullRequestMergeRules | null;
+};
+
+// GitHub's rollup only lists checks that reported. Compare the raw names before deduplication
+// qualifies jobs with their workflow names. A skipped matrix can leave every shard unreported.
+function missingRequiredChecks(
+  ref: CheckRules | null | undefined,
+  reported: ReadonlyArray<CheckFields>,
+): ReadonlyArray<CheckFields> {
+  const missing = new Set<string>();
+  for (const context of ref?.refUpdateRule?.requiredStatusCheckContexts ?? []) {
+    const name = trimmed(context);
+    if (name !== null) missing.add(name);
+  }
+  for (const { parameters } of nodesOf(ref?.rules)) {
+    if (parameters?.__typename !== "RequiredStatusChecksParameters") continue;
+    for (const { context } of parameters.requiredStatusChecks) {
+      const name = trimmed(context);
+      if (name !== null) missing.add(name);
+    }
+  }
+  for (const check of reported) {
+    const name = trimmed(check.name) ?? trimmed(check.context);
+    if (name !== null) missing.delete(name);
+  }
+  return Array.from(missing, (name) => ({
+    name,
+    state: "EXPECTED",
+    isRequired: true,
+    description: "Waiting for this required check to report a status.",
+  }));
 }
 
 function rollupChecksState(
@@ -1128,15 +1170,47 @@ export interface GitHubPullRequestSummary {
   readonly deletions: number;
   readonly changedFiles: number;
   readonly reviewDecision: PullRequestReviewDecision | null;
-  readonly checksState: PullRequestChecksState | null;
+  /** Undefined when confirming an absent check requires another page. */
+  readonly checksState: PullRequestChecksState | null | undefined;
   readonly mergeability: PullRequestMergeability;
   /** Null means no stack; absent means not requested. */
   readonly stack?: PullRequestStackMembership | null;
 }
 
+// GitHub evaluates the test merge commit when it has a status, otherwise the PR head.
+function checkedMergeCommit<A extends { readonly statusCheckRollup: unknown }>(pr: {
+  readonly state?: string;
+  readonly potentialMergeCommit?: A | null | undefined;
+}) {
+  return pr.state === "OPEN" && pr.potentialMergeCommit?.statusCheckRollup != null
+    ? pr.potentialMergeCommit
+    : null;
+}
+
+function linkedChecksState(pr: LinkedPullRequest) {
+  const source = checkedMergeCommit(pr) ?? pr;
+  const rollup = rollupChecksState(rollupStates([source]));
+  if (pr.state !== "OPEN" || pr.baseRef === null || rollup === "failing" || rollup === "pending") {
+    return rollup;
+  }
+  if (pr.baseRef.rules?.pageInfo.hasNextPage) return undefined;
+  const contexts = source.statusCheckRollup?.contexts;
+  const reported = nodesOf(contexts).filter(
+    (node) => node.__typename === "CheckRun" || node.__typename === "StatusContext",
+  );
+  if (missingRequiredChecks(pr.baseRef, reported).length === 0) return rollup;
+  // A rollup without its contexts cannot establish which required checks reported.
+  if (source.statusCheckRollup !== null && contexts === undefined) return null;
+  return contexts?.pageInfo.hasNextPage ? undefined : "pending";
+}
+
 export function toPullRequestSummary(
-  pr: PullRequestSummaryFieldsBase & VerdictReviewFields & Parameters<typeof toStackMembership>[0],
+  pr:
+    | LinkedPullRequest
+    | (PullRequestSummaryFieldsBase & VerdictReviewFields & PullRequestCommitRollup),
 ): GitHubPullRequestSummary {
+  const checksState =
+    "commits" in pr ? rollupChecksState(commitRollupStates(pr.commits)) : linkedChecksState(pr);
   return {
     number: pr.number,
     title: pr.title,
@@ -1153,9 +1227,9 @@ export function toPullRequestSummary(
     deletions: pr.deletions,
     changedFiles: pr.changedFiles,
     reviewDecision: toReviewDecisionWithReviews(pr.reviewDecision, verdictReviewsOf(pr)),
-    checksState: rollupChecksState(commitRollupStates(pr.commits)),
+    checksState,
     mergeability: toMergeability(pr.mergeable),
-    ...(pr.stack === undefined ? {} : { stack: toStackMembership(pr) ?? null }),
+    ...("stack" in pr ? { stack: toStackMembership(pr) ?? null } : {}),
   };
 }
 
@@ -1216,6 +1290,7 @@ export interface GitHubPullRequestCore extends GitHubPullRequestDetail {
   };
   readonly comparison: GitHubBaseComparison | null;
   readonly checksTruncated: boolean;
+  readonly checksMergeSha?: string;
   /** The head's workflow runs, when they came with the checks. Absent, they are still to be read. */
   readonly workflowRuns?: GitHubHeadWorkflowRuns | undefined;
 }
@@ -1260,12 +1335,22 @@ export function toRepositoryMergeCapabilities(
   };
 }
 
-export function toPullRequestCore(result: CoreResult): GitHubPullRequestCore | null {
+export function toPullRequestCore(
+  result: CoreResult,
+  all?: { readonly contexts: ReadonlyArray<GitHubCheckContext>; readonly truncated: boolean },
+): GitHubPullRequestCore | null {
   const repository = result.repository;
   const pr = repository?.pullRequest;
   if (repository == null || pr == null) return null;
-  const rollup = nodesOf(pr.commits)[0]?.commit.statusCheckRollup;
+  const merge = checkedMergeCommit(pr);
+  const rollup = merge?.statusCheckRollup ?? nodesOf(pr.commits)[0]?.commit.statusCheckRollup;
   const contexts = rollup?.contexts;
+  const checksTruncated = all?.truncated ?? contexts?.pageInfo.hasNextPage === true;
+  const reported = all?.contexts ?? toCheckContexts(nodesOf(contexts));
+  const missing =
+    pr.state === "OPEN" && "mergeStateStatus" in pr && !checksTruncated
+      ? missingRequiredChecks(pr.baseRef, reported)
+      : [];
   const removal = "mergeQueueRemovals" in pr ? nodesOf(pr.mergeQueueRemovals).at(-1) : undefined;
   return {
     ...(removal === undefined || !("id" in removal)
@@ -1306,13 +1391,15 @@ export function toPullRequestCore(result: CoreResult): GitHubPullRequestCore | n
           ? [
               {
                 context: "Overall check status",
-                state: rollup.state,
+                ...(missing.length > 0 && rollup.state === "SUCCESS"
+                  ? { state: null, placeholder: true }
+                  : { state: rollup.state }),
                 description:
                   "Individual checks are unavailable with the current GitHub credential.",
                 targetUrl: `${pr.url}/checks`,
               },
             ]
-          : toCheckContexts(nodesOf(contexts)),
+          : [...reported, ...missing],
     }),
     headRepositoryNameWithOwner: trimmed(pr.headRepository?.nameWithOwner),
     maintainerCanModify: pr.maintainerCanModify,
@@ -1345,7 +1432,8 @@ export function toPullRequestCore(result: CoreResult): GitHubPullRequestCore | n
             behindBy: pr.baseRef.compare.behindBy,
             viewerCanUpdate: pr.viewerCanUpdateBranch,
           },
-    checksTruncated: contexts?.pageInfo.hasNextPage === true,
+    checksTruncated,
+    ...(merge == null ? {} : { checksMergeSha: merge.oid }),
   };
 }
 
@@ -1441,22 +1529,26 @@ export interface GitHubPullRequestChecksRead extends Pick<
   | "isCrossRepository"
   | "checks"
   | "workflowRuns"
+  | "checksMergeSha"
 > {}
 
 /** Null when one page of checks does not tell the whole story. */
 export function toPullRequestChecksRead(
-  result: PullRequestCheckContexts.Result,
+  result: PullRequestChecks.Result,
 ): GitHubPullRequestChecksRead | null {
   const pr = result.repository?.pullRequest;
   const page = toPullRequestCheckContextsPage(result);
-  if (pr == null || page === null || page.nextCursor !== null) return null;
+  if (pr == null || page === null || page.truncated || pr.baseRef?.rules?.pageInfo.hasNextPage)
+    return null;
+  const missing = pr.state === "OPEN" ? missingRequiredChecks(pr.baseRef, page.contexts) : [];
   return {
     state: toState(pr),
     headSha: page.headSha,
+    ...(page.mergeSha === null ? {} : { checksMergeSha: page.mergeSha }),
     headBranch: pr.headRefName,
     headRepositoryOwner: trimmed(pr.headRepositoryOwner?.login),
     isCrossRepository: pr.isCrossRepository,
-    checks: pullRequestChecksFromContexts(page.contexts).checks,
+    checks: toChecks([...page.contexts, ...missing]),
     workflowRuns: toHeadWorkflowRuns(result),
   };
 }
@@ -1568,24 +1660,25 @@ export function toPullRequestCheckContextsPage(
   result: PullRequestCheckContexts.Result | PullRequestCheckContextsLegacy.Result | CoreResult,
 ): {
   readonly headSha: string;
+  readonly baseBranch: string;
+  readonly mergeSha: string | null;
   readonly contexts: ReadonlyArray<GitHubCheckContext>;
   readonly nextCursor: string | null;
+  readonly truncated: boolean;
 } | null {
   const pr = result.repository?.pullRequest;
   if (pr == null) return null;
-  const contexts = pr.commits.nodes?.[0]?.commit.statusCheckRollup?.contexts;
+  const merge = "state" in pr ? checkedMergeCommit(pr) : null;
+  const contexts = (merge?.statusCheckRollup ?? pr.commits.nodes?.[0]?.commit.statusCheckRollup)
+    ?.contexts;
   return {
     headSha: pr.headRefOid,
+    baseBranch: pr.baseRefName,
+    mergeSha: merge?.oid ?? null,
     contexts: toCheckContexts(nodesOf(contexts)),
     nextCursor: nextCursorOf(contexts?.pageInfo),
+    truncated: contexts?.pageInfo.hasNextPage === true,
   };
-}
-
-export function pullRequestChecksFromContexts(contexts: ReadonlyArray<GitHubCheckContext>): {
-  readonly checks: ReadonlyArray<PullRequestCheck>;
-  readonly checksState: PullRequestChecksState | null;
-} {
-  return { checks: toChecks(contexts), checksState: rollupChecksState(contexts) };
 }
 
 export interface GitHubReviewThreadComments {
@@ -2110,73 +2203,97 @@ export function toViewerPermissions(
   };
 }
 
-export interface GitHubPullRequestFilesPatch {
-  readonly patch: string;
-  readonly truncated: boolean;
-  readonly rawCount: number;
-  readonly omittedFileStats: ReadonlyArray<PullRequestOmittedFileStat>;
+export type GitHubDiffFile = typeof RawPullRequestFileSchema.Type & {
+  readonly before?: TreeEntry | null;
+  readonly after?: TreeEntry | null;
+};
+
+function filePage(
+  entries: ReadonlyArray<unknown>,
+  revisions?: { oldRef: string; headRef: string },
+) {
+  const files = entries.flatMap((entry) => {
+    const file = decodeFileEntry(entry);
+    return Exit.isSuccess(file)
+      ? [{ ...file.value, status: file.value.status?.trim().toLowerCase() ?? null }]
+      : [];
+  });
+  return { files, rawCount: entries.length, revisions };
 }
 
-/** The files API omits diff --git headers; assemble them for unified-patch viewers. */
-export function decodePullRequestFilesJson(
-  raw: string,
-): Result.Result<GitHubPullRequestFilesPatch, DecodeFailure> {
-  return Result.map(decodeUnknownList(raw), toFilesPatch);
-}
-
-export function decodeCommitFilesJson(
-  raw: string,
-): Result.Result<GitHubPullRequestFilesPatch, DecodeFailure> {
-  return Result.map(decodeCommitFiles(raw), (commit) => toFilesPatch(commit.files ?? []));
-}
+export const decodePullRequestFilesJson = (raw: string) =>
+  Result.map(decodeUnknownList(raw), filePage);
 
 const decodeCommitFiles = decodeJsonResult(
-  Schema.Struct({ files: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))) }),
+  Schema.Struct({
+    files: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
+    sha: Schema.optional(Schema.String),
+    parents: Schema.optional(Schema.Array(Schema.Struct({ sha: Schema.String }))),
+  }),
 );
 
-function toFilesPatch(entries: ReadonlyArray<unknown>): GitHubPullRequestFilesPatch {
+export const decodeCommitFilesJson = (raw: string) =>
+  Result.map(decodeCommitFiles(raw), (commit) =>
+    filePage(commit.files ?? [], {
+      oldRef: commit.parents?.[0]?.sha ?? "",
+      headRef: commit.sha ?? "",
+    }),
+  );
+
+const blob = (entry: TreeEntry | null | undefined) =>
+  entry?.object?.__typename === "Blob" ? entry.object : null;
+
+/** The files API omits diff --git headers; assemble them for unified-patch viewers. */
+export function toFilesPatch(files: ReadonlyArray<GitHubDiffFile>) {
   const sections: string[] = [];
   const omittedFileStats: PullRequestOmittedFileStat[] = [];
   let truncated = false;
-  for (const entry of entries) {
-    const file = decodeFileEntry(entry);
-    if (Exit.isFailure(file)) continue;
-    const value = file.value;
+  for (const value of files) {
     const hunks = value.patch ?? "";
-    const status = value.status?.trim().toLowerCase();
-    if (hunks.length === 0) {
-      // Hunkless renames are complete; omitted binary changes leave a patch gap. GitHub's
-      // larger file pages also drop a modified file's patch and report it as 0/0.
-      const additions = value.additions ?? 0;
-      const deletions = value.deletions ?? 0;
-      if (additions + deletions > 0 || status === "modified") {
-        truncated = true;
-        omittedFileStats.push({ path: value.filename, additions, deletions });
-      }
+    const { status, before, after } = value;
+    const oldMode = before?.mode.toString(8);
+    const newMode = after?.mode.toString(8);
+    const modeChanged = oldMode && newMode && oldMode !== newMode;
+    const sameBlob = before != null && before.oid === after?.oid;
+    const binary = !hunks && !sameBlob && (blob(before)?.isBinary || blob(after)?.isBinary);
+    const additions = value.additions ?? 0;
+    const deletions = value.deletions ?? 0;
+    // GitHub sometimes reports 0/0 even for withheld text. A mode change alone only
+    // accounts for the missing hunks when both revisions point to the same blob.
+    const changed =
+      additions + deletions > 0 ||
+      (status === "modified" && !(modeChanged && sameBlob)) ||
+      (status === "renamed" && before && after && !sameBlob) ||
+      (status === "added" && blob(after)?.byteSize !== 0) ||
+      (status === "removed" && blob(before)?.byteSize !== 0);
+    if (!hunks && !binary && changed) {
+      truncated = true;
+      omittedFileStats.push({ path: value.filename, additions, deletions });
     }
     const oldPath =
       status === "renamed" ? value.previous_filename || value.filename : value.filename;
+    const from = status === "added" ? "/dev/null" : quoteGitPatchPath(`a/${oldPath}`);
+    const to = status === "removed" ? "/dev/null" : quoteGitPatchPath(`b/${value.filename}`);
     const header = [
       `diff --git ${quoteGitPatchPath(`a/${oldPath}`)} ${quoteGitPatchPath(`b/${value.filename}`)}`,
-      ...(status === "added" ? ["new file mode 100644"] : []),
-      ...(status === "removed" ? ["deleted file mode 100644"] : []),
+      ...(status === "added" ? [`new file mode ${newMode ?? "100644"}`] : []),
+      ...(status === "removed" ? [`deleted file mode ${oldMode ?? "100644"}`] : []),
+      ...(modeChanged ? [`old mode ${oldMode}`, `new mode ${newMode}`] : []),
       ...(status === "renamed"
         ? [
             // The files API has no similarity score; Pierre needs this header to keep the rename.
-            `similarity index ${hunks.length > 0 || (value.additions ?? 0) + (value.deletions ?? 0) > 0 ? 0 : 100}%`,
+            `similarity index ${binary || hunks || changed ? 0 : 100}%`,
             `rename from ${quoteGitPatchPath(oldPath)}`,
             `rename to ${quoteGitPatchPath(value.filename)}`,
           ]
         : []),
-      `--- ${status === "added" ? "/dev/null" : quoteGitPatchPath(`a/${oldPath}`)}`,
-      `+++ ${status === "removed" ? "/dev/null" : quoteGitPatchPath(`b/${value.filename}`)}`,
+      ...(binary ? [`Binary files ${from} and ${to} differ`] : [`--- ${from}`, `+++ ${to}`]),
     ].join("\n");
     sections.push(hunks.length === 0 ? `${header}\n` : `${header}\n${hunks.replace(/\n?$/, "\n")}`);
   }
   return {
     patch: sections.join(""),
     truncated,
-    rawCount: entries.length,
     omittedFileStats,
   };
 }
