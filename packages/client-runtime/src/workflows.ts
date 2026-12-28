@@ -1061,6 +1061,14 @@ function stripMarkdownLinks(text: string): string {
   return out + text.slice(cursor);
 }
 
+function isTableDelimiterBelow(line: string | undefined, quote: string): boolean {
+  return (
+    line !== undefined &&
+    line.startsWith(quote) &&
+    /^(?=.*\|)(?=.*-)[-|: \t]+$/.test(line.slice(quote.length))
+  );
+}
+
 /**
  * The first prose sentence of a reply, as one line of plain text: headings, tables, and fenced
  * code blocks are skipped; indented text is a fallback. List marks, code, emphasis, and links read as words.
@@ -1069,11 +1077,12 @@ function stripMarkdownLinks(text: string): string {
 export function workflowOneLine(text: string): string {
   let fence: string | null = null;
   let fenceQuoteDepth = 0;
+  let tableQuoteDepth = 0;
   let indented: string | undefined;
   const line =
     text
       .split(/\r\n?|\n/)
-      .find((candidate) => {
+      .find((candidate, index, lines) => {
         const quote = /^(?: {0,3}>[ \t]?)+/.exec(candidate)?.[0] ?? "";
         const quoteDepth = quote.replace(/[^>]/g, "").length;
         const content = candidate.slice(quote.length);
@@ -1092,9 +1101,18 @@ export function workflowOneLine(text: string): string {
         if (marker !== undefined && !(marker[0] === "`" && rest?.includes("`"))) {
           fence = marker;
           fenceQuoteDepth = quoteDepth;
+          tableQuoteDepth = 0;
           return false;
         }
+        // Quoted prose can open with a pipe, as in `> |x| is positive`, so a quoted table needs its
+        // delimiter row.
+        const inQuotedTable =
+          quoteDepth > 0 &&
+          /^ {0,3}\|/.test(content) &&
+          (tableQuoteDepth === quoteDepth || isTableDelimiterBelow(lines[index + 1], quote));
+        tableQuoteDepth = inQuotedTable ? quoteDepth : 0;
         if (
+          inQuotedTable ||
           /^\s*$/.test(content) ||
           /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ||
           /^[ \t]*\|/.test(candidate)

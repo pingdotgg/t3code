@@ -7,6 +7,64 @@ const unpatchedFs = () =>
   (process.getBuiltinModule("original-fs") as typeof NodeFS | undefined) ??
   process.getBuiltinModule("node:fs");
 
+// A bind mount has the folder's own device number, and deleting would empty the folder it shows.
+function refuseMountPoints(fs: typeof NodeFS, targetPath: string) {
+  const mounts = "/proc/self/mountinfo";
+  if (!fs.existsSync(mounts)) {
+    // Only Linux lists its mounts. Elsewhere the device number shows a mounted volume.
+    if (fs.lstatSync(targetPath).dev !== fs.lstatSync(NodePath.dirname(targetPath)).dev)
+      throw new Error(`'${targetPath}' is on another filesystem`);
+    return;
+  }
+  const real = fs.realpathSync(targetPath);
+  const root = `${real}/`;
+  for (const line of fs.readFileSync(mounts, "utf8").split("\n")) {
+    const mountPoint = line
+      .split(" ")[4]
+      ?.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8)));
+    if (mountPoint === real || mountPoint?.startsWith(root))
+      throw new Error(`'${mountPoint}' is a mount point`);
+  }
+}
+
+// Setting the mode a path already has fails for an immutable or append-only one and for another
+// user's, such as a sticky folder. Folder access does not show that these cannot be deleted.
+function refuseProtected(fs: typeof NodeFS, path: string, dev: number) {
+  const stat = fs.lstatSync(path);
+  if (stat.dev !== dev) throw new Error(`'${path}' is on another filesystem`);
+  fs.chmodSync(path, stat.mode);
+}
+
+/**
+ * Electron 44's rmSync on Windows stops at a read-only file, such as a Git object, and at a hard
+ * link to a library another program has loaded, such as one from uv's cache. unlinkSync deletes
+ * both. Read-only files are not made writable: that would reach their other hard links.
+ */
+function deleteTree(target: string) {
+  const fs = unpatchedFs();
+  const remove = () => fs.rmSync(target, { recursive: true, force: true, maxRetries: 3 });
+  const unlinkFiles = (path: string) => {
+    try {
+      const stat = fs.lstatSync(path);
+      if (stat.isDirectory()) {
+        if (!(stat.mode & 0o200)) fs.chmodSync(path, stat.mode | 0o200);
+        for (const name of fs.readdirSync(path)) unlinkFiles(NodePath.join(path, name));
+      } else fs.unlinkSync(path);
+    } catch (cause) {
+      // Another program deleted it first.
+      if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
+    }
+  };
+  try {
+    remove();
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== "EPERM") throw cause;
+    unlinkFiles(target);
+    remove();
+  }
+  if (fs.existsSync(target)) throw new Error(`'${target}' is still there after deleting it`);
+}
+
 /**
  * Removes a worktree's folder, or puts it back. Everything first moves into a folder beside it,
  * which `mark` names so `undoStoppedRemoval` can finish for a killed worker. If a move fails, it
@@ -54,27 +112,10 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
   // A full disk has no room for new folders, but renaming what is left as one piece needs none.
   // Deleting it must not stop partway, so whatever would have refused to move refuses here.
   const moveWhole = (to: string) => {
-    // A bind mount has the worktree's own device number, and deleting would empty the folder it shows.
-    const mounts = "/proc/self/mountinfo";
-    if (fs.existsSync(mounts)) {
-      const root = `${fs.realpathSync(worktreePath)}/`;
-      for (const line of fs.readFileSync(mounts, "utf8").split("\n")) {
-        const mountPoint = line
-          .split(" ")[4]
-          ?.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8)));
-        if (mountPoint?.startsWith(root)) throw new Error(`'${mountPoint}' is a mount point`);
-      }
-    }
+    refuseMountPoints(fs, worktreePath);
     const { dev } = fs.lstatSync(worktreePath);
-    // Setting the mode a path already has fails for an immutable or append-only one and for another
-    // user's, such as a sticky folder. Folder access does not show that these cannot be deleted.
-    const refuseProtected = (path: string) => {
-      const stat = fs.lstatSync(path);
-      if (stat.dev !== dev) throw new Error(`'${path}' is on another filesystem`);
-      fs.chmodSync(path, stat.mode);
-    };
     const inspect = (directory: string) => {
-      refuseProtected(directory);
+      refuseProtected(fs, directory, dev);
       const entries = fs.readdirSync(directory, { withFileTypes: true });
       if (entries.length > 0) fs.accessSync(directory, fs.constants.W_OK | fs.constants.X_OK);
       for (const entry of entries) {
@@ -82,7 +123,7 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
         if (entry.isDirectory()) inspect(source);
         else if (entry.isSymbolicLink())
           movedLinks.push(NodePath.join(to, NodePath.relative(worktreePath, source)));
-        else refuseProtected(source);
+        else refuseProtected(fs, source, dev);
       }
     };
     inspect(worktreePath);
@@ -135,34 +176,60 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
   // A link into the worktree, such as a junction Next.js keeps in `.next`, now points nowhere.
   // Electron 44's rmSync on Windows returns without deleting anything from a tree that holds one.
   for (const link of movedLinks) fs.unlinkSync(link);
-  for (const aside of asides) {
-    fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
-    if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
-  }
+  for (const aside of asides) deleteTree(aside);
 }
 
 /**
  * Deletes ignored folders that an install or build fills again, or leaves them all as they were.
- * Each folder's entries first move into a folder inside it. A file in use on Windows stops that
- * with nothing lost, and no installer mistakes a half-deleted folder for a finished install. A
- * delete that is cut short stays inside the ignored folder, where the next cleanup finds it.
+ * Entries first move into a folder inside theirs, so a file in use on Windows loses nothing and
+ * the next cleanup finds a delete that was cut short. On a full disk, what cannot move is deleted
+ * where it is, after stricter checks.
  */
 export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
   const fs = unpatchedFs();
   const asides: string[] = [];
+  const plans: Array<{
+    readonly folder: string;
+    /** What the next cleanup recognizes a cut-short delete by, so it goes last. */
+    readonly aside: string | undefined;
+    /** Set when the disk was full: all the folder's names, and those that did not move. */
+    readonly full?: { readonly names: ReadonlyArray<string>; readonly rest: ReadonlyArray<string> };
+  }> = [];
   const moved: Array<{ readonly from: string; readonly to: string }> = [];
   const links: string[] = [];
   // What marks a folder as deletable stays in place until everything else is gone.
   const tags = new Map<string, number>();
-  const inspect = (directory: string) => {
-    const entries = fs.readdirSync(directory, { withFileTypes: true });
-    const names = new Set(entries.map((entry) => entry.name.toLowerCase()));
+  const isTag = (path: string) => {
+    const stat = fs.lstatSync(path);
+    if (NodePath.basename(path) !== "CACHEDIR.TAG" || !stat.isFile()) return false;
+    tags.set(path, stat.mtimeMs);
+    return true;
+  };
+  const move = (from: string, to: string) => {
+    fs.renameSync(from, to);
+    moved.push({ from, to });
+  };
+  const refuseRepository = (directory: string, names: ReadonlySet<string>) => {
     if (names.has(".git") || ["head", "objects", "refs"].every((name) => names.has(name)))
       throw new Error(`'${directory}' is a Git repository`);
+  };
+  // `dev` is set for what is deleted in place: that must not stop partway, so whatever would
+  // refuse to be deleted refuses here.
+  const inspect = (
+    directory: string,
+    dev?: number,
+    entries = fs.readdirSync(directory, { withFileTypes: true }),
+  ) => {
+    refuseRepository(directory, new Set(entries.map((entry) => entry.name.toLowerCase())));
+    if (dev !== undefined) {
+      refuseProtected(fs, directory, dev);
+      if (entries.length > 0) fs.accessSync(directory, fs.constants.W_OK | fs.constants.X_OK);
+    }
     for (const entry of entries) {
       const target = NodePath.join(directory, entry.name);
       if (entry.isSymbolicLink()) links.push(target);
-      else if (entry.isDirectory()) inspect(target);
+      else if (entry.isDirectory()) inspect(target, dev);
+      else if (dev !== undefined) refuseProtected(fs, target, dev);
     }
   };
   try {
@@ -171,21 +238,58 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
       if (!fs.lstatSync(folder).isDirectory() || fs.realpathSync(folder) !== folder)
         throw new Error(`'${folder}' is not a folder in this worktree`);
       const names = fs.readdirSync(folder);
-      const aside = fs.mkdtempSync(NodePath.join(folder, ".removing-"));
-      asides.push(aside);
-      for (const name of names) {
-        const entry = { from: NodePath.join(folder, name), to: NodePath.join(aside, name) };
-        const stat = fs.lstatSync(entry.from);
-        if (name === "CACHEDIR.TAG" && stat.isFile()) {
-          tags.set(entry.from, stat.mtimeMs);
-          continue;
+      let aside: string | undefined;
+      let staged = 0;
+      try {
+        aside = fs.mkdtempSync(NodePath.join(folder, ".removing-"));
+        asides.push(aside);
+        for (const name of names) {
+          const from = NodePath.join(folder, name);
+          if (!isTag(from)) move(from, NodePath.join(aside, name));
+          staged++;
         }
-        fs.renameSync(entry.from, entry.to);
-        moved.push(entry);
+        plans.push({ folder, aside });
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code !== "ENOSPC") throw cause;
+        // Sorted, so records of a finished install, such as `.package-lock.json`, go first.
+        const rest = names
+          .slice(staged)
+          .filter((name) => !isTag(NodePath.join(folder, name)))
+          .sort();
+        // Renaming one entry needs no new folder. The rest stay: in a large folder, renaming them
+        // all can run out of space too.
+        if (aside === undefined && rest.length > 0) {
+          const suffix = process.getBuiltinModule("node:crypto").randomBytes(3).toString("hex");
+          const marker = NodePath.join(folder, `.removing-${suffix}`);
+          try {
+            move(NodePath.join(folder, rest[0]!), marker);
+            rest.shift();
+            aside = marker;
+          } catch (markerCause) {
+            // Freeing the disk matters more than marking the folder.
+            if ((markerCause as NodeJS.ErrnoException).code !== "ENOSPC") throw markerCause;
+          }
+        }
+        plans.push({ folder, aside, full: { names, rest } });
       }
     }
     // The last look before anything is deleted: a clone made since the folders were measured.
-    for (const aside of asides) inspect(aside);
+    for (const { folder, aside, full } of plans) {
+      if (full === undefined) {
+        inspect(aside!);
+        continue;
+      }
+      refuseMountPoints(fs, folder);
+      refuseRepository(folder, new Set(full.names.map((name) => name.toLowerCase())));
+      fs.accessSync(NodePath.dirname(folder), fs.constants.W_OK | fs.constants.X_OK);
+      const deleted = new Set([...full.rest, "CACHEDIR.TAG"]);
+      if (aside !== undefined) deleted.add(NodePath.basename(aside));
+      inspect(
+        folder,
+        fs.lstatSync(folder).dev,
+        fs.readdirSync(folder, { withFileTypes: true }).filter((entry) => deleted.has(entry.name)),
+      );
+    }
   } catch (cause) {
     // Something may have written the same name again. That one is newer, so the old one stays aside.
     for (const { from, to } of moved.toReversed())
@@ -195,10 +299,10 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
   }
   // See removeWorktreeContents: moved junctions point nowhere, and rmSync can stop at them.
   for (const link of links) fs.unlinkSync(link);
-  for (const [index, folder] of folders.entries()) {
-    const aside = asides[index]!;
-    fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
-    if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
+  for (const { folder, aside, full } of plans) {
+    const targets = (full?.rest ?? []).map((name) => NodePath.join(folder, name));
+    if (aside !== undefined) targets.push(aside);
+    for (const target of targets) deleteTree(target);
     // Anything written since the move is not what was measured, so it stays with its folder.
     const rest = fs.readdirSync(folder).map((name) => NodePath.join(folder, name));
     if (

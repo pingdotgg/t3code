@@ -26,6 +26,19 @@ export function sortByUpdatedAtDesc<T extends Pick<PullRequestListEntry, "update
     .map(({ entry }) => entry);
 }
 
+/**
+ * Rows to request line counts for next, out of those without any. Some hosts never supply counts,
+ * so rows no answer has covered go first; after them the rest repeat, which lets a refresh retry them.
+ */
+export function nextPullRequestStatsRows<Row>(
+  uncounted: ReadonlyArray<Row>,
+  wasAnswered: (row: Row) => boolean,
+  limit: number,
+): ReadonlyArray<Row> {
+  const unanswered = uncounted.filter((row) => !wasAnswered(row));
+  return (unanswered.length > 0 ? unanswered : uncounted).slice(0, limit);
+}
+
 /** A pull request list's saved filters, per environment scope. */
 export const PullRequestListControls = Schema.Struct({
   state: PullRequestListState,
