@@ -36,6 +36,37 @@ function refuseProtected(fs: typeof NodeFS, path: string, dev: number) {
 }
 
 /**
+ * Electron 44's rmSync on Windows stops at a read-only file, such as a Git object of a repository
+ * cloned into the worktree. Node 26's does not. Such files are unlinked, not made writable: that
+ * would reach their other hard links, which a local clone shares with the original.
+ */
+function deleteTree(target: string) {
+  const fs = unpatchedFs();
+  const remove = () => fs.rmSync(target, { recursive: true, force: true, maxRetries: 3 });
+  const clearReadOnly = (path: string) => {
+    try {
+      const stat = fs.lstatSync(path);
+      const readOnly = !(stat.mode & 0o200);
+      if (stat.isDirectory()) {
+        if (readOnly) fs.chmodSync(path, stat.mode | 0o200);
+        for (const name of fs.readdirSync(path)) clearReadOnly(NodePath.join(path, name));
+      } else if (readOnly) fs.unlinkSync(path);
+    } catch (cause) {
+      // Another program deleted it first.
+      if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
+    }
+  };
+  try {
+    remove();
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== "EPERM") throw cause;
+    clearReadOnly(target);
+    remove();
+  }
+  if (fs.existsSync(target)) throw new Error(`'${target}' is still there after deleting it`);
+}
+
+/**
  * Removes a worktree's folder, or puts it back. Everything first moves into a folder beside it,
  * which `mark` names so `undoStoppedRemoval` can finish for a killed worker. If a move fails, it
  * all moves back, except over anything new: that stays, and the older copy is left aside.
@@ -146,10 +177,7 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
   // A link into the worktree, such as a junction Next.js keeps in `.next`, now points nowhere.
   // Electron 44's rmSync on Windows returns without deleting anything from a tree that holds one.
   for (const link of movedLinks) fs.unlinkSync(link);
-  for (const aside of asides) {
-    fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
-    if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
-  }
+  for (const aside of asides) deleteTree(aside);
 }
 
 /**
@@ -275,10 +303,7 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
   for (const { folder, aside, full } of plans) {
     const targets = (full?.rest ?? []).map((name) => NodePath.join(folder, name));
     if (aside !== undefined) targets.push(aside);
-    for (const target of targets) {
-      fs.rmSync(target, { recursive: true, force: true, maxRetries: 3 });
-      if (fs.existsSync(target)) throw new Error(`'${target}' is still there after deleting it`);
-    }
+    for (const target of targets) deleteTree(target);
     // Anything written since the move is not what was measured, so it stays with its folder.
     const rest = fs.readdirSync(folder).map((name) => NodePath.join(folder, name));
     if (

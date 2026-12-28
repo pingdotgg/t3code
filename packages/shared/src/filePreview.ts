@@ -84,7 +84,8 @@ export function filePreviewKind(
   if (binary) return binary;
   if (mime === "application/pdf") return "pdf";
   if (mime === "text/html") return "html";
-  if (mime === "text/markdown" || mime === "text/x-markdown") return "markdown";
+  if (mime === "text/markdown" || mime === "text/x-markdown" || mime === "text/mdx")
+    return "markdown";
   // Linux's MIME database assigns .mdx to Sega 32X ROMs; text decoding still rejects binary bytes.
   if (extension === ".mdx" && mime === "application/x-genesis-32x-rom") return "markdown";
   if (richDocuments && mime === "text/vnd.mermaid") return "mermaid";
