@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { mSource, type M } from "gt-i18n";
 
@@ -182,6 +183,29 @@ describe("resolveWorkEntryToolPresentation", () => {
     };
     expect(workEntryDisplayIndicatesToolFailure(childFailure)).toBe(false);
   });
+  it.each(["merged", "closed"])("does not claim a watch on a pull request already %s", (state) => {
+    const input = { url: "https://github.com/pingdotgg/t3code/pull/12" };
+    // Clients only receive the compact form of a tool's output.
+    const watchCall = (output: Record<string, unknown>) =>
+      resolveWorkEntryToolPresentation({
+        label: "mcp__t3-code__watch_pull_request",
+        toolLifecycleStatus: "completed",
+        toolData: { input, output: compactDynamicToolOutput(output) },
+      })?.displayName;
+    expect(watchCall({ watching: true })).toBe("Watching PR #12");
+    expect(watchCall({ watching: false, state })).not.toMatch(/^Watching/);
+    const group = summarizeToolGroup([
+      {
+        id: "watch",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        label: "mcp__t3-code__watch_pull_request",
+        tone: "tool",
+        toolLifecycleStatus: "completed",
+        toolData: { input, output: compactDynamicToolOutput({ watching: false, state }) },
+      },
+    ]);
+    expect(group.summary).toBe("Did not watch 1 pull request");
+  });
   it.each(["mcp__t3-code__preview_click", "T3-code.preview_click"])(
     "recognizes browser tool names across providers: %s",
     (label) => {
@@ -267,6 +291,37 @@ describe("summarizeToolGroup read counts", () => {
         read("b", "/repo/src/b.ts"),
       ]).summary,
     ).toBe("Read 2 files");
+  });
+});
+
+describe("summarizeToolGroup steps that did not happen", () => {
+  type Status = NonNullable<WorkLogPresentationEntry["toolLifecycleStatus"]>;
+  const step = (
+    itemType: "file_change" | "command_execution",
+    toolLifecycleStatus: Status | undefined,
+    extra: Partial<WorkLogPresentationEntry> = {},
+  ): WorkLogPresentationEntry => ({
+    id: "step",
+    createdAt: "2026-12-24T00:00:00.000Z",
+    label: "Step",
+    tone: "tool",
+    itemType,
+    ...(toolLifecycleStatus && { toolLifecycleStatus }),
+    ...extra,
+  });
+  const edit = (file: string, status?: Status) =>
+    step("file_change", status, { changedFiles: [file] });
+  const command = (status: Status, fields: Parameters<typeof commandItem>[0] = {}) =>
+    step("command_execution", status, { structuredPayload: commandItem(fields) });
+
+  it.each<[string, ReadonlyArray<WorkLogPresentationEntry>]>([
+    ["Tried to change 2 files", [edit("a", "failed"), edit("b", "declined"), edit("a", "failed")]],
+    ["Changed 1 file", [edit("a", "failed"), edit("b", "failed"), edit("a", "completed")]],
+    ["Changed 3 files", [edit("a", "inProgress"), edit("b", "stopped"), edit("c")]],
+    ["Tried to run 1 command", [command("failed", { toolNonExecutionKind: "user-rejected" })]],
+    ["Ran 1 command", [command("failed", { exitCode: 1 }), command("declined")]],
+  ])("says %s", (summary, entries) => {
+    expect(summarizeToolGroup(entries).summary).toBe(summary);
   });
 });
 

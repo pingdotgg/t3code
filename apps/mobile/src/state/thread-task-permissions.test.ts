@@ -174,8 +174,6 @@ vi.mock("./use-thread-selection", () => ({
   }),
 }));
 vi.mock("./use-thread-detail", () => ({
-  useSelectedThreadProjection: () =>
-    state.projection === null ? null : { projection: state.projection },
   useSelectedThreadOutline: () =>
     state.projection === null ? null : { projection: state.projection },
   useQuietThreadStructure: (ref: unknown) =>

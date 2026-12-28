@@ -266,6 +266,7 @@ describe("composer rich text document model", () => {
     "para\n- [ ] task\n\npara",
     '@"docs/My File.md" and $my-skill please',
     "snake_case stays literal",
+    "@@ -20,3 +20,3 @@\n function cn() {\n-  return a;\n+  return b;\n }",
     "**bold** then @README.md then *italic*",
   ])("round-trips %s through a real ProseMirror document", (value) => {
     expect(roundTrip(value).value).toBe(value);
@@ -398,6 +399,11 @@ describe("composer rich text document model", () => {
       expect(flatToMarkdown(map, "quoted".length + 1)).toBe("> quoted\n\n".length);
       expect(flatToPm(map, "quoted".length + 1)).toBe(doc.child(0).nodeSize + 1);
     });
+  });
+
+  it("resumes Markdown list separation immediately after a unified diff hunk", () => {
+    const hunk = "@@ -1 +1 @@\n-  before\n+  after";
+    expect(roundTrip(hunk + "\n- item\nprose").value).toBe(hunk + "\n- item\n\nprose");
   });
 
   describe("a paragraph after a list", () => {

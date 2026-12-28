@@ -1,7 +1,8 @@
 import type { Nodes } from "mdast";
 import { describe, expect, it } from "vite-plus/test";
 
-import { mathKind, mayContainMath } from "./markdownMath.ts";
+import { mayContainMath } from "./markdownDisplayMath.ts";
+import { mathKind } from "./markdownMath.ts";
 import { markdownMathRanges, parseMarkdownWithMath } from "./markdownMath.ts";
 
 const parse = parseMarkdownWithMath;
@@ -44,6 +45,14 @@ describe("chat math parsing", () => {
       formulas("Where\n\\[\n\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}\n\\]\nholds."),
     ).toEqual([["display", "\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}"]]);
     expect(formulas("\\[\nx\n  \\]")).toEqual([["display", "x"]]);
+  });
+
+  it("reads bracket math past a line Markdown would take for block syntax", () => {
+    const source = "\\[ x_a\n=\ny_b \\]\n\n\\[ x\n-\nb \\]";
+    expect(markdownMathRanges(source).map((range) => range.source)).toEqual([
+      "\\[ x_a\n=\ny_b \\]",
+      "\\[ x\n-\nb \\]",
+    ]);
   });
 
   it.each(["\\[\n  ", "\\[\n1]"])("keeps unclosed bracket math as text in %j", (markdown) => {
