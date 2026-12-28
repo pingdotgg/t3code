@@ -315,6 +315,8 @@ interface ThreadState {
       }
     | undefined
   >;
+  /** Scripts settled with an assumed outcome. A late report still corrects their rows. */
+  readonly unreportedScripts: ThreadState["scriptJobs"];
   /** Commands that died with the server, on the root thread until the agent is told. */
   readonly lostShells: Array<OrchestrationV2PendingBackgroundTask>;
   /** Present until a resume inventory succeeds. Reports received meanwhile outrank a stale list. */
@@ -1152,6 +1154,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       sessionId,
       providerThread,
       scriptJobs: new Map(),
+      unreportedScripts: new Map(),
       lostShells: [],
       imageJobs: new Map(),
       goalRevision: 0,
@@ -2484,6 +2487,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       if (!state.scriptJobs.has(id)) return;
       yield* connection.cancelScript(id).pipe(Effect.timeout(INVENTORY_TIMEOUT));
+      // OpenCode also accepts a cancel for a script that already ended.
+      state.unreportedScripts.set(id, state.scriptJobs.get(id));
       yield* settleScript(state, id, "interrupted");
       state.pendingScriptDiscovery?.add(id);
       state.stoppedChildren.add(id);
@@ -4116,6 +4121,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const id = stringField(payload.metadata, "jobID");
         if (id === undefined) return;
         const outcome = reportOutcome(stringField(payload.metadata, "state"));
+        const unreported = state.unreportedScripts.get(id);
+        if (unreported !== undefined) state.scriptJobs.set(id, unreported);
+        state.unreportedScripts.delete(id);
         yield* settleScript(
           state,
           id,
@@ -5058,7 +5066,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
             }
             for (const id of known) {
-              if (!running.has(id)) yield* settleScript(state, id, "completed");
+              if (running.has(id) || !state.scriptJobs.has(id)) continue;
+              state.unreportedScripts.set(id, state.scriptJobs.get(id));
+              yield* settleScript(state, id, "completed");
             }
           }
           yield* syncRosterAncestors(state);

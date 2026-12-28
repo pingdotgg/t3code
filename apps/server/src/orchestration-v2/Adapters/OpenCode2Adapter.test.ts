@@ -2653,7 +2653,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect.each(["report", "stop"] as const)(
+  it.effect.each(["report", "stop", "failure during stop"] as const)(
     "keeps a background script without a shell alive after its turn until %s",
     (end) =>
       Effect.gen(function* () {
@@ -2675,28 +2675,45 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             execOk(),
             ...(end === "stop"
               ? req("job.cancel", { id: jobID })
-              : [
-                  ev(
-                    "session.inbox.enqueued",
-                    {
+              : end === "failure during stop"
+                ? [
+                    // OpenCode also accepts a cancel for a script that already ended; its report follows.
+                    ...req("job.cancel", { id: jobID }),
+                    ev("session.inbox.enqueued", {
                       sessionID: SESSION,
                       inboxID: "msg_script",
                       item: {
                         type: "synthetic",
                         delivery: "steer",
                         payload: {
-                          text: "Script done",
-                          metadata: { source: "codemode", jobID, state: "completed" },
+                          text: "boom",
+                          metadata: { source: "codemode", jobID, state: "error" },
                         },
                       },
-                    },
-                    "script-result",
-                  ),
-                  execStart(),
-                  delivered("msg_script"),
-                  textEnded("msg_reply", "All done"),
-                  execOk(),
-                ]),
+                    }),
+                  ]
+                : [
+                    ev(
+                      "session.inbox.enqueued",
+                      {
+                        sessionID: SESSION,
+                        inboxID: "msg_script",
+                        item: {
+                          type: "synthetic",
+                          delivery: "steer",
+                          payload: {
+                            text: "Script done",
+                            metadata: { source: "codemode", jobID, state: "completed" },
+                          },
+                        },
+                      },
+                      "script-result",
+                    ),
+                    execStart(),
+                    delivered("msg_script"),
+                    textEnded("msg_reply", "All done"),
+                    execOk(),
+                  ]),
           ],
           { replayGate: gate },
         ).pipe(offerLayer((request) => Deferred.succeed(offer, request).pipe(Effect.asVoid)));
@@ -2715,7 +2732,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             .findLast((item) => item.type === "dynamic_tool" && item.toolName === "execute");
         assert.equal(scriptRow()?.status, "running");
         assert.equal(scriptRow()?.nativeItemRef?.nativeId, jobID);
-        if (end === "stop") yield* turn.interrupt({ requestRuntimeRestart: true });
+        if (end !== "report") yield* turn.interrupt({ requestRuntimeRestart: true });
         else {
           gate.release("script-result");
           const continuation = yield* startContinuation(thread, yield* Deferred.await(offer));
@@ -2726,7 +2743,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           "turn_item.updated",
           (event) =>
             event.turnItem.nativeItemRef?.nativeId === jobID &&
-            event.turnItem.status === (end === "stop" ? "interrupted" : "completed"),
+            event.turnItem.status ===
+              (end === "report" ? "completed" : end === "stop" ? "interrupted" : "failed"),
         );
       }),
   );
