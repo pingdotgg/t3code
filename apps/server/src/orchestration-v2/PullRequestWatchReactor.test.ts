@@ -1549,7 +1549,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       reviewsTruncated = false;
       yield* save(4);
 
-      // A failed invalidation leaves a readable but stale detail in the cache.
+      // Report the save if invalidation fails, then skip the next identical save after recovery.
       failRefresh = true;
       yield* save(5);
       failRefresh = false;
