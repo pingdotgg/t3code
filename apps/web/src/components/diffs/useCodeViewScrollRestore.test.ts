@@ -136,7 +136,7 @@ describe("createCodeViewScrollRestore", () => {
     const left = mount("line-scope", first);
     first.instance.scrollTop = 644;
     left.onScroll(644, first.instance);
-    left.leave();
+    left.attach(null);
 
     const again = viewer(10_160);
     mount("line-scope", again);
@@ -149,7 +149,7 @@ describe("createCodeViewScrollRestore", () => {
     const first = splitViewer({ 450: splitRow(24, "change-addition", "additions") });
     const left = mount("split-add", first);
     left.onScroll(644, first.instance);
-    left.leave();
+    left.attach(null);
 
     const again = viewer(10_160);
     mount("split-add", again);
@@ -162,7 +162,7 @@ describe("createCodeViewScrollRestore", () => {
     const first = splitViewer({ 150: splitRow(9, "context", "deletions") });
     const left = mount("split-ctx-del", first);
     left.onScroll(644, first.instance);
-    left.leave();
+    left.attach(null);
 
     const again = viewer(10_160);
     mount("split-ctx-del", again);
