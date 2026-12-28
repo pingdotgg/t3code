@@ -77,6 +77,8 @@ export interface WebExtensionApi {
     getURL(path: string): string;
     getManifest(): { readonly version: string };
     getPlatformInfo(): Promise<{ readonly os: string }>;
+    /** Firefox and its forks only. Zen adds `zen` and keeps Firefox's name. */
+    getBrowserInfo?(): Promise<{ readonly name: string; readonly zen?: unknown }>;
   };
   readonly scripting: {
     executeScript(injection: {

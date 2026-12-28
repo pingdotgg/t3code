@@ -10,7 +10,12 @@ export interface ElementTarget {
 
 export type PageCommand =
   | { readonly kind: "snapshot" }
-  | { readonly kind: "locate"; readonly target: ElementTarget }
+  | {
+      readonly kind: "locate";
+      readonly target: ElementTarget;
+      /** Fails unless a click at the answered point reaches the element. */
+      readonly reachable?: boolean;
+    }
   | {
       readonly kind: "pointer";
       readonly action: "click" | "hover";
@@ -45,6 +50,10 @@ export type PageFailure =
   | "stale-ref"
   | "not-found"
   | "not-editable"
+  /** Another element is on top of the one asked for. */
+  | "covered"
+  /** A `<select>` has no such option to choose. */
+  | "no-option"
   /** The document is not of the site the request was admitted for. */
   | "moved";
 
@@ -351,10 +360,49 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
   };
 
   const isEditable = (element: Element | null): element is HTMLElement =>
-    element instanceof HTMLTextAreaElement ||
-    (element instanceof HTMLInputElement &&
-      !/^(button|submit|reset|image|checkbox|radio|range|color|file|hidden)$/.test(element.type)) ||
+    ((element instanceof HTMLTextAreaElement ||
+      (element instanceof HTMLInputElement &&
+        !/^(button|submit|reset|image|checkbox|radio|range|color|file|hidden)$/.test(
+          element.type,
+        ))) &&
+      !element.matches(":disabled") &&
+      !element.readOnly) ||
     (element instanceof HTMLElement && element.isContentEditable);
+
+  /** The focused element, inside shadow roots too, where `document.activeElement` is their host. */
+  const focused = () => {
+    let element = document.activeElement;
+    while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+    return element;
+  };
+
+  // "instant" overrides a page's `scroll-behavior: smooth`, which would still be moving the
+  // element when its position is read.
+  const reveal = (element: Element) =>
+    element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+
+  const topmostAt = (x: number, y: number) => {
+    let hit = document.elementFromPoint(x, y);
+    while (hit?.shadowRoot) {
+      const inner = hit.shadowRoot.elementFromPoint(x, y);
+      if (inner === null || inner === hit) break;
+      hit = inner;
+    }
+    return hit;
+  };
+
+  /** Whether a click on `hit` is a click on `element`: it is inside it, or shares its label. */
+  const reaches = (hit: Element, element: Element) => {
+    for (let node: Node | null = hit; node !== null;) {
+      if (node === element) return true;
+      if (node instanceof HTMLLabelElement && node.control === element) return true;
+      node =
+        node instanceof ShadowRoot
+          ? node.host
+          : ((node as Element).assignedSlot ?? node.parentNode);
+    }
+    return element instanceof HTMLLabelElement && element.control === hit;
+  };
 
   const setValue = (element: HTMLInputElement | HTMLTextAreaElement, value: string) => {
     // Frameworks that track the value property only hear the prototype's own setter.
@@ -394,12 +442,30 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
     case "locate": {
       const element = find(command.target);
       if (!(element instanceof Element)) return element;
-      element.scrollIntoView({ block: "center", inline: "center" });
+      reveal(element);
       const rect = element.getBoundingClientRect();
       if (rect.width === 0 && rect.height === 0) {
         return fail("not-found", "The element is not visible.");
       }
-      return done({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+      const center = (box: DOMRect) => ({
+        x: box.left + box.width / 2,
+        y: box.top + box.height / 2,
+      });
+      if (command.reachable !== true) return done(center(rect));
+      // The middle of a link that wraps can lie outside it, so each of its lines is tried too.
+      const points = [rect, ...Array.from(element.getClientRects())].map(center);
+      const open = points.find(({ x, y }) => {
+        const hit = topmostAt(x, y);
+        return hit !== null && reaches(hit, element);
+      });
+      if (open !== undefined) return done(open);
+      const cover = topmostAt(points[0]!.x, points[0]!.y);
+      return fail(
+        "covered",
+        cover === null
+          ? "The element is outside the part of the page that can be clicked."
+          : `Another element covers it: ${roleOf(cover) || cover.tagName.toLowerCase()} ${JSON.stringify(clean(nameOf(cover) || cover.textContent, 80))}. Close or scroll past that first.`,
+      );
     }
 
     case "pointer": {
@@ -446,15 +512,45 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
     }
 
     case "focus": {
-      let element: Element | null = document.activeElement;
+      const before = focused();
+      let element = before;
       if (command.target !== undefined) {
         const found = find(command.target);
         if (!(found instanceof Element)) return found;
         element = found;
-        found.scrollIntoView({ block: "center", inline: "center" });
-        if (found instanceof HTMLElement) found.focus({ preventScroll: true });
       }
       if (!isEditable(element)) return fail("not-editable", "The target does not take text.");
+      if (command.target !== undefined) {
+        reveal(element);
+        // Part of an editor takes no focus of its own; the editor around it does.
+        let field: HTMLElement = element;
+        while (field.isContentEditable && field.parentElement?.isContentEditable) {
+          field = field.parentElement;
+        }
+        field.focus({ preventScroll: true });
+        const active = focused();
+        if (active !== field) {
+          return fail("not-editable", "The target did not take the focus, so nothing was typed.");
+        }
+        // A field that just got the focus can have its caret at the start; text goes at the end.
+        if (active !== before && !command.clear) {
+          if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+            try {
+              element.setSelectionRange(element.value.length, element.value.length);
+            } catch {
+              // Inputs such as `type=email` have no selection to set. A new value moves the caret
+              // to its end, and the page hears nothing of one that is put straight back.
+              const { value } = element;
+              element.value = "";
+              element.value = value;
+            }
+          } else {
+            const selection = getSelection();
+            selection?.selectAllChildren(element);
+            selection?.collapseToEnd();
+          }
+        }
+      }
       if (command.clear) {
         if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
           setValue(element, "");
@@ -467,7 +563,7 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
     }
 
     case "insertText": {
-      const element = document.activeElement;
+      const element = focused();
       if (!isEditable(element))
         return fail("not-editable", "The focused element does not take text.");
       insert(element, command.text);
@@ -475,7 +571,7 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
     }
 
     case "key": {
-      const element = document.activeElement ?? document.body;
+      const element = focused() ?? document.body;
       const init = {
         key: command.key,
         bubbles: true,
@@ -546,9 +642,23 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
       if (!(found instanceof HTMLSelectElement)) {
         return fail("not-editable", "The target is not a <select>.");
       }
-      for (const option of Array.from(found.options)) {
-        option.selected =
-          command.values.includes(option.value) || command.values.includes(option.text.trim());
+      if (found.matches(":disabled")) return fail("not-editable", "The <select> is disabled.");
+      const options = Array.from(found.options);
+      const matches = (option: HTMLOptionElement, value: string) =>
+        option.value === value || option.text.trim() === value.trim();
+      const usable = options.filter((option) => !option.disabled);
+      const missing = command.values.find(
+        (value) => !usable.some((option) => matches(option, value)),
+      );
+      if (missing !== undefined) {
+        const names = usable.slice(0, 30).map((option) => JSON.stringify(option.text.trim()));
+        return fail(
+          "no-option",
+          `No option ${JSON.stringify(missing)} can be selected, so nothing changed. Options: ${names.join(", ")}${usable.length > names.length ? ", …" : ""}.`,
+        );
+      }
+      for (const option of options) {
+        option.selected = command.values.some((value) => matches(option, value));
       }
       found.dispatchEvent(new Event("input", { bubbles: true }));
       found.dispatchEvent(new Event("change", { bubbles: true }));

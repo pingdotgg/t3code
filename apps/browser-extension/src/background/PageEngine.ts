@@ -53,12 +53,13 @@ export const fromPageResult = (
     );
   }
   if (failure === "moved") return Effect.fail(movedFailure);
-  if (failure === "not-found") {
+  if (failure === "no-option") return Effect.fail(executionFailure(message));
+  if (failure === "not-found" || failure === "covered") {
     return Effect.fail(
       new AutomationFailure({
         tag: "PreviewAutomationExecutionError",
         message,
-        detail: { notFound: true },
+        detail: failure === "covered" ? { covered: true } : { notFound: true },
       }),
     );
   }

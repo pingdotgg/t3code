@@ -80,6 +80,8 @@ type Response = Extract<ExternalBrowserWsClientMessage, { readonly type: "respon
 
 const DEFAULT_ACTION_TIMEOUT_MS = 15_000;
 const POLL = Schedule.spaced("200 millis");
+/** About two seconds: the badge is hidden from the user for as long as a covered click waits. */
+const COVERED_RETRIES = 10;
 
 const decodeInput =
   <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
@@ -153,6 +155,9 @@ const elementTarget = (input: ElementTarget): { readonly target?: ElementTarget 
 
 const isNotFound = (failure: AutomationFailure) =>
   typeof failure.detail === "object" && failure.detail !== null && "notFound" in failure.detail;
+
+const isCovered = (failure: AutomationFailure) =>
+  typeof failure.detail === "object" && failure.detail !== null && "covered" in failure.detail;
 
 /**
  * Whether the user may hand `tab`, one of their own, to the environment's agents: a page an
@@ -1045,6 +1050,37 @@ export const layer = Layer.effect(
         ? Effect.succeed({ x: input.x, y: input.y })
         : locate(page, input, input.timeoutMs);
 
+    /** Points at the element or coordinates, once a click there would reach the element. */
+    const pointAt = Effect.fnUntraced(function* (
+      page: PageTarget,
+      input: Parameters<typeof point>[1],
+      action: Omit<Parameters<typeof engine.pointer>[1], "x" | "y">,
+    ) {
+      const at = yield* point(page, input);
+      const aim =
+        input.x !== undefined && input.y !== undefined
+          ? Effect.succeed(at)
+          : engine
+              .run(page, {
+                kind: "locate",
+                target: elementTarget(input).target ?? {},
+                reachable: true,
+              })
+              .pipe(
+                // A loading overlay may be about to go.
+                Effect.retry({
+                  schedule: POLL,
+                  while: isCovered,
+                  times: COVERED_RETRIES,
+                }),
+                Effect.map((found) => ({ x: found.x ?? at.x, y: found.y ?? at.y })),
+              );
+      yield* unseen(
+        page.tabId,
+        Effect.flatMap(aim, (target) => engine.pointer(page, { ...action, ...target })),
+      );
+    });
+
     const act = Effect.fnUntraced(function* (
       request: PreviewAutomationRequest,
       tab: AgentTab,
@@ -1085,25 +1121,16 @@ export const layer = Layer.effect(
         }
         case "click": {
           const input = yield* inputs.click(request.input);
-          const at = yield* point(page, input);
-          yield* unseen(
-            browserTabId,
-            engine.pointer(page, {
-              action: "click",
-              ...at,
-              button: input.button ?? "left",
-              clickCount: input.clickCount ?? 1,
-            }),
-          );
+          yield* pointAt(page, input, {
+            action: "click",
+            button: input.button ?? "left",
+            clickCount: input.clickCount ?? 1,
+          });
           return yield* acted(tab);
         }
         case "hover": {
           const input = yield* inputs.hover(request.input);
-          const at = yield* point(page, input);
-          yield* unseen(
-            browserTabId,
-            engine.pointer(page, { action: "hover", ...at, button: "left", clickCount: 0 }),
-          );
+          yield* pointAt(page, input, { action: "hover", button: "left", clickCount: 0 });
           return yield* acted(tab);
         }
         case "type": {
