@@ -78,6 +78,8 @@ export interface ThreadTitleGenerationInput {
 export interface ThreadTitleGenerationResult {
   title: string;
   needsRefinement?: boolean | undefined;
+  /** The model would not title the thread, so `title` is not one. */
+  declined?: boolean | undefined;
 }
 
 export interface ReviewGuideStackLayer {
