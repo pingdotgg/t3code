@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import remarkParse from "remark-parse";
+import { mSource } from "gt-i18n";
 import { unified } from "unified";
 
+import { markdownWithCodexArtifactTemplateNames } from "./codexArtifactTemplatesMarkdown.ts";
 import {
   remarkCodexDirectives,
   renderCodexDirectivesForCopy,
@@ -181,6 +183,21 @@ describe("directive copy adapter", () => {
       ),
     ).toBe(
       "Created [report.xlsx](<outputs/report.xlsx>).\n\nHello World (Document template)\n\n- Prepare print version",
+    );
+  });
+});
+
+describe("markdownWithCodexArtifactTemplateNames", () => {
+  it("names saved templates in place, but not in code or before the directive is complete", () => {
+    const fence = `\`\`\`\n${ARTIFACT_TEMPLATE}\n\`\`\``;
+    const unfinished = ARTIFACT_TEMPLATE.slice(0, -1);
+    expect(
+      markdownWithCodexArtifactTemplateNames(
+        `Saved.\n${ARTIFACT_TEMPLATE}\nDone.\n\n- ${ARTIFACT_TEMPLATE}\n\n${fence}\n\n${unfinished}`,
+        mSource,
+      ),
+    ).toBe(
+      `Saved.\n\n**Hello World**  \nDocument template\n\nDone.\n\n- **Hello World**  \nDocument template\n\n${fence}\n\n${unfinished}`,
     );
   });
 });
