@@ -42,6 +42,7 @@ import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import {
   dedupeChecks,
   rollupCheckStatuses,
+  sortChecks,
 } from "@t3tools/source-control-core/server/pullRequestChecks";
 import type { ProviderChangeRequestSummary } from "@t3tools/source-control-core/server/PullRequestProvider";
 
@@ -742,8 +743,19 @@ function realTimestamp(value: string | null | undefined): string | null {
   return at === null || at === UNSET_TIMESTAMP ? null : at;
 }
 
-function isNamelessCheck(raw: CheckFields): boolean {
-  return trimmed(raw.name) === null && trimmed(raw.context) === null;
+function toCheck(
+  check: CheckFields,
+  name: string,
+  status: PullRequestCheckStatus,
+): PullRequestCheck {
+  return {
+    name,
+    status,
+    description: trimmed(check.description),
+    url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
+    ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
+    ...(check.placeholder ? { placeholder: true } : {}),
+  };
 }
 
 const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target"]);
@@ -754,11 +766,10 @@ const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target"]);
  * checks, whose names can differ (an unexpanded matrix). Other events can run one commit in
  * different scopes (a branch and a tag, dispatch inputs), so their runs replace nothing.
  */
-function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): ReadonlyArray<{
-  readonly check: PullRequestCheck;
-  readonly workflowName: string | null;
-  readonly at: string | null;
-}> {
+function toChecks(
+  raw: ReadonlyArray<CheckFields> | null | undefined,
+  purpose: "display" | "rollup",
+): ReadonlyArray<PullRequestCheck> {
   const lineageOf = (run: WorkflowRunFields) => `${run.workflow.id} ${run.event}`;
   const newestRunNumber = new Map<string, number>();
   const note = (key: string, runNumber: number) => {
@@ -772,26 +783,26 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
     note(lineageOf(run), run.runNumber);
     note(`${lineageOf(run)} ${trimmed(check.name) ?? ""}`, run.runNumber);
   }
-  return (raw ?? []).flatMap((check) => {
+  const unnamed: PullRequestCheck[] = [];
+  const entries = (raw ?? []).flatMap((check) => {
     const name = trimmed(check.name) ?? trimmed(check.context);
-    if (name === null) return [];
     const status = toCheckStatus(check);
     const run = check.workflowRun;
-    if (status === "cancelled" && run != null) {
+    // The rollup includes all nameless statuses, even when a later run replaces a displayed job.
+    if (status === "cancelled" && run != null && (name !== null || purpose === "display")) {
       // Branch protection names required checks, so only a newer same-name check replaces one.
-      const replacedBy = check.isRequired === true ? `${lineageOf(run)} ${name}` : lineageOf(run);
+      const replacedBy =
+        check.isRequired === true ? `${lineageOf(run)} ${name ?? ""}` : lineageOf(run);
       if (run.runNumber < (newestRunNumber.get(replacedBy) ?? run.runNumber)) return [];
+    }
+    if (name === null) {
+      // Deduplicating on a fallback label could hide a failure.
+      unnamed.push(toCheck(check, trimmed(check.workflowName) ?? "GitHub", status));
+      return [];
     }
     return [
       {
-        check: {
-          name,
-          status,
-          description: trimmed(check.description),
-          url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
-          ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
-          ...(check.placeholder ? { placeholder: true } : {}),
-        },
+        check: toCheck(check, name, status),
         workflowName: trimmed(check.workflowName),
         at:
           status === "pending"
@@ -802,6 +813,8 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
       },
     ];
   });
+  const named = dedupeChecks(entries);
+  return unnamed.length === 0 ? named : sortChecks([...named, ...unnamed]);
 }
 
 type CheckRules = Partial<PullRequestRefUpdateRule> & {
@@ -841,16 +854,7 @@ function missingRequiredChecks(
 function rollupChecksState(
   raw: ReadonlyArray<CheckFields> | null | undefined,
 ): PullRequestChecksState | null {
-  return rollupCheckStatuses([
-    ...toChecks(raw).map((check) => check.status),
-    ...(raw ?? []).filter(isNamelessCheck).map((check) => toCheckStatus(check)),
-  ]);
-}
-
-function toChecks(
-  raw: ReadonlyArray<CheckFields> | null | undefined,
-): ReadonlyArray<PullRequestCheck> {
-  return dedupeChecks(toCheckEntries(raw));
+  return rollupCheckStatuses(toChecks(raw, "rollup").map((check) => check.status));
 }
 
 function isReviewVerdict(reviewState: string | null): boolean {
@@ -974,7 +978,7 @@ function toDetail(raw: DetailFields): GitHubPullRequestDetail {
     changedFiles: raw.changedFiles ?? 0,
     mergedAt: trimmed(raw.mergedAt),
     closedAt: trimmed(raw.closedAt),
-    checks: toChecks(raw.statusCheckRollup),
+    checks: toChecks(raw.statusCheckRollup, "display"),
     ...autoMergeFields(raw),
   };
 }
@@ -1528,6 +1532,7 @@ export interface GitHubPullRequestChecksRead extends Pick<
   | "headRepositoryOwner"
   | "isCrossRepository"
   | "checks"
+  | "checksState"
   | "workflowRuns"
   | "checksMergeSha"
 > {}
@@ -1541,6 +1546,7 @@ export function toPullRequestChecksRead(
   if (pr == null || page === null || page.truncated || pr.baseRef?.rules?.pageInfo.hasNextPage)
     return null;
   const missing = pr.state === "OPEN" ? missingRequiredChecks(pr.baseRef, page.contexts) : [];
+  const contexts = [...page.contexts, ...missing];
   return {
     state: toState(pr),
     headSha: page.headSha,
@@ -1548,7 +1554,8 @@ export function toPullRequestChecksRead(
     headBranch: pr.headRefName,
     headRepositoryOwner: trimmed(pr.headRepositoryOwner?.login),
     isCrossRepository: pr.isCrossRepository,
-    checks: toChecks([...page.contexts, ...missing]),
+    checks: toChecks(contexts, "display"),
+    checksState: rollupChecksState(contexts),
     workflowRuns: toHeadWorkflowRuns(result),
   };
 }

@@ -12,6 +12,7 @@ import {
 import {
   PullRequestActor,
   PullRequestChecksState,
+  withCancelledChecksOnWire,
   PullRequestMergeability,
   PullRequestReviewDecision,
   PullRequestState,
@@ -38,25 +39,27 @@ export const ThreadPullRequestLinkSource = Schema.Literals([
 ]);
 export type ThreadPullRequestLinkSource = typeof ThreadPullRequestLinkSource.Type;
 
-export const ThreadPullRequestSnapshot = Schema.Struct({
-  state: PullRequestState,
-  title: TrimmedNonEmptyString,
-  headBranch: GitRefName,
-  baseBranch: GitRefName,
-  isDraft: Schema.Boolean,
-  updatedAt: Schema.NullOr(IsoDateTime),
-  syncedAt: IsoDateTime,
-  closedAt: Schema.optional(Schema.NullOr(Schema.String)),
-  mergedAt: Schema.optional(Schema.NullOr(Schema.String)),
-  author: Schema.optional(Schema.NullOr(PullRequestActor)),
-  additions: Schema.optional(NonNegativeInt),
-  deletions: Schema.optional(NonNegativeInt),
-  changedFiles: Schema.optional(NonNegativeInt),
-  reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
-  checksState: Schema.optional(Schema.NullOr(PullRequestChecksState)),
-  mergeability: Schema.optional(PullRequestMergeability),
-  rebaseRequired: Schema.optional(Schema.Boolean),
-});
+export const ThreadPullRequestSnapshot = withCancelledChecksOnWire(
+  Schema.Struct({
+    state: PullRequestState,
+    title: TrimmedNonEmptyString,
+    headBranch: GitRefName,
+    baseBranch: GitRefName,
+    isDraft: Schema.Boolean,
+    updatedAt: Schema.NullOr(IsoDateTime),
+    syncedAt: IsoDateTime,
+    closedAt: Schema.optional(Schema.NullOr(Schema.String)),
+    mergedAt: Schema.optional(Schema.NullOr(Schema.String)),
+    author: Schema.optional(Schema.NullOr(PullRequestActor)),
+    additions: Schema.optional(NonNegativeInt),
+    deletions: Schema.optional(NonNegativeInt),
+    changedFiles: Schema.optional(NonNegativeInt),
+    reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
+    checksState: Schema.optional(Schema.NullOr(PullRequestChecksState)),
+    mergeability: Schema.optional(PullRequestMergeability),
+    rebaseRequired: Schema.optional(Schema.Boolean),
+  }),
+);
 export type ThreadPullRequestSnapshot = typeof ThreadPullRequestSnapshot.Type;
 
 export const ThreadPullRequestStackLayer = Schema.Struct({

@@ -124,7 +124,9 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
             ? gt`checks passing`
             : snapshot?.checksState === "failing"
               ? gt`checks failing`
-              : gt`checks pending`,
+              : snapshot?.checksState === "cancelled"
+                ? gt`checks cancelled`
+                : gt`checks pending`,
         review?.accessibleLabel,
       ]
         .filter(Boolean)

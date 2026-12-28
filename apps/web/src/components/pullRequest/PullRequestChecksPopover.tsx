@@ -1,9 +1,14 @@
 import type * as React from "react";
+import { useAtomValue } from "@effect/atom-react";
+import * as Atom from "effect/reactivity/Atom";
+import { comparePullRequestSummaries } from "@t3tools/client-runtime/state/pull-requests";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   PullRequestCheck,
   PullRequestChecksState,
+  PullRequestDetail,
+  PullRequestListEntry,
   PullRequestRef,
 } from "@t3tools/contracts/pullRequest";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -19,7 +24,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { toastManager } from "../ui/toast";
-import { groupPullRequestChecks } from "./pullRequestDetail.logic";
+import { classifyPullRequestChecks, groupPullRequestChecks } from "./pullRequestDetail.logic";
 import {
   PullRequestCheckStatusIcon,
   pullRequestChecksCountLabel,
@@ -29,33 +34,7 @@ import {
 } from "./pullRequestPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-// Fetch only on open to avoid per-row requests.
-function LazyChecksBody({
-  environmentId,
-  reference,
-  threadRef,
-}: {
-  environmentId: EnvironmentId;
-  reference: PullRequestRef;
-  threadRef: ScopedThreadRef | null;
-}) {
-  const gt = useGT();
-  const detailQuery = useEnvironmentQuery(
-    pullRequestEnvironment.detail({ environmentId, input: reference }),
-    useMessages(),
-  );
-  if (detailQuery.error !== null) {
-    return <p className="text-muted-foreground text-xs">{detailQuery.error}</p>;
-  }
-  if (detailQuery.data === null) {
-    return (
-      <p className="text-muted-foreground text-xs">
-        {detailQuery.isPending ? gt`Loading checks…` : gt`No checks reported`}
-      </p>
-    );
-  }
-  return <ChecksBody checks={detailQuery.data.checks} threadRef={threadRef} />;
-}
+const noDetailAnswer = Atom.make(null);
 
 function ChecksBody({
   checks,
@@ -147,7 +126,8 @@ function ChecksBody({
 
 export function PullRequestChecksPopover({
   checksState,
-  checks,
+  detail: providedDetail,
+  listEntry,
   stale = false,
   environmentId,
   reference,
@@ -159,7 +139,8 @@ export function PullRequestChecksPopover({
   render,
 }: {
   checksState: PullRequestChecksState;
-  checks?: ReadonlyArray<PullRequestCheck>;
+  detail?: Pick<PullRequestDetail, "checks" | "hasHiddenCancellation">;
+  listEntry?: Pick<PullRequestListEntry, "state" | "updatedAt" | "observedAt">;
   stale?: boolean;
   environmentId?: EnvironmentId;
   reference?: PullRequestRef;
@@ -174,16 +155,50 @@ export function PullRequestChecksPopover({
   const gt = useGT();
   const resolve = useMessages();
   const [side, setSide] = useState<"top" | "bottom">("bottom");
-  const presentation = pullRequestChecksStatePresentation(checksState, resolve);
-  const summary =
-    checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve);
-  const countLabel =
-    variant === "count" && checks !== undefined
-      ? pullRequestChecksCountLabel(checks, resolve)
+  const [open, setOpen] = useState(false);
+  const target =
+    !stale && providedDetail === undefined && environmentId !== undefined && reference !== undefined
+      ? { environmentId, input: reference }
       : null;
+  const detailQuery = useEnvironmentQuery(
+    open && target ? pullRequestEnvironment.detail(target) : null,
+    resolve,
+  );
+  // Only live replies populate this atom. Reading it keeps the label on close without polling.
+  const answer = useAtomValue(
+    listEntry && target ? pullRequestEnvironment.detailAnswers(target) : noDetailAnswer,
+  )?.value;
+  const currentAnswer =
+    listEntry && answer && comparePullRequestSummaries(listEntry, answer) >= 0 ? answer : null;
+  const detail = providedDetail ?? currentAnswer;
+  const staleDetail =
+    stale ||
+    (listEntry &&
+      !currentAnswer &&
+      detailQuery.data !== null &&
+      !detailQuery.isPending &&
+      detailQuery.error === null);
+  const checks = detail?.checks;
+  const displayState = !stale && detail ? classifyPullRequestChecks(detail) : checksState;
+  const presentation = pullRequestChecksStatePresentation(displayState, resolve);
+  const stateOnly =
+    displayState === "none" || (displayState === "cancelled" && detail?.hasHiddenCancellation);
+  const summary =
+    checks === undefined || stale
+      ? null
+      : stateOnly
+        ? presentation.label
+        : summarizePullRequestChecks(checks, resolve);
+  const countLabel =
+    variant !== "count" || checks === undefined || stale
+      ? null
+      : stateOnly
+        ? presentation.label
+        : pullRequestChecksCountLabel(checks, resolve);
   return (
     <Popover
       onOpenChange={(open, details) => {
+        setOpen(open);
         if (!open || !details.trigger) return;
         // The initial loading row can fit below the trigger even when the expanded checks cannot.
         const view = details.trigger.ownerDocument.defaultView;
@@ -198,7 +213,7 @@ export function PullRequestChecksPopover({
         aria-label={
           variant !== "icon"
             ? gt`Open checks: ${{ summary: summary ?? presentation.label }}`
-            : label === undefined
+            : label === undefined || stateOnly
               ? gt`Checks: ${{ summary: presentation.label }}`
               : undefined
         }
@@ -221,7 +236,7 @@ export function PullRequestChecksPopover({
         onClick={(event) => event.stopPropagation()}
       >
         {variant === "count" &&
-        checksState === "pending" &&
+        displayState === "pending" &&
         !stale &&
         checks !== undefined &&
         !checks.some((check) => check.status === "action-required") ? (
@@ -237,8 +252,14 @@ export function PullRequestChecksPopover({
         )}
         {label !== undefined && variant === "icon" ? (
           <>
-            {label}
-            <span className="sr-only">{gt`Checks: ${{ summary: presentation.label }}`}</span>
+            {summary !== null && (displayState !== checksState || displayState === "cancelled") ? (
+              <span className="truncate">{summary}</span>
+            ) : (
+              label
+            )}
+            {!stateOnly && (
+              <span className="sr-only">{gt`Checks: ${{ summary: presentation.label }}`}</span>
+            )}
           </>
         ) : null}
         {countLabel !== null ? (
@@ -253,19 +274,21 @@ export function PullRequestChecksPopover({
         onClick={(event) => event.stopPropagation()}
       >
         <p className="mb-2 font-medium text-sm">{presentation.label}</p>
-        {summary === null ? null : <p className="mb-2 text-muted-foreground text-xs">{summary}</p>}
-        {stale ? (
+        {summary === null || stateOnly ? null : (
+          <p className="mb-2 text-muted-foreground text-xs">{summary}</p>
+        )}
+        {staleDetail ? (
           <p className="text-muted-foreground text-xs">
             <T>Check details are out of date. Refresh the pull request to update them.</T>
           </p>
-        ) : checks !== undefined ? (
+        ) : detailQuery.error !== null ? (
+          <p className="text-muted-foreground text-xs">{detailQuery.error}</p>
+        ) : checks?.length === 0 ? null : checks !== undefined ? (
           <ChecksBody checks={checks} threadRef={threadRef} />
         ) : environmentId !== undefined && reference !== undefined ? (
-          <LazyChecksBody
-            environmentId={environmentId}
-            reference={reference}
-            threadRef={threadRef}
-          />
+          <p className="text-muted-foreground text-xs">
+            {detailQuery.isPending ? gt`Loading checks…` : gt`No checks reported`}
+          </p>
         ) : null}
       </PopoverPopup>
     </Popover>

@@ -1645,7 +1645,7 @@ export function PullRequestDetailPanel({
   );
   const can = (action: PullRequestAction) =>
     detail !== null && canPerformPullRequestAction(detail, action);
-  const detailChecksState = detail ? pullRequestChecksState(detail.checks) : null;
+  const detailChecksState = detail ? pullRequestChecksState(detail) : null;
   const latestChecksState =
     sharedSummary?.checksState === undefined ? detailChecksState : sharedSummary.checksState;
   // List rollups can omit workflows awaiting approval. Only refreshed detail can clear those.
@@ -1705,13 +1705,14 @@ export function PullRequestDetailPanel({
     if (confirmed) void perform("delete-branch");
   };
   const showsApproveWorkflows = !checksStale && can("approve-workflows");
-  const checksSummary = checksStale
-    ? checksState === null
-      ? gt`No checks reported`
-      : pullRequestChecksStatePresentation(checksState, resolve).label
-    : detail
-      ? summarizePullRequestChecks(detail.checks, resolve)
-      : null;
+  const checksSummary =
+    checksStale || (checksState === "cancelled" && detail?.hasHiddenCancellation)
+      ? checksState === null
+        ? gt`No checks reported`
+        : pullRequestChecksStatePresentation(checksState, resolve).label
+      : detail
+        ? summarizePullRequestChecks(detail.checks, resolve)
+        : null;
   const reviewOutcomes =
     detail &&
     activity !== null &&
@@ -2253,7 +2254,7 @@ export function PullRequestDetailPanel({
                   icon={
                     checksState !== null ? (
                       <PullRequestChecksPopover
-                        checks={detail.checks}
+                        detail={detail}
                         stale={checksStale}
                         checksState={checksState}
                         threadRef={threadRef}

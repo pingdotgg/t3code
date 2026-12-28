@@ -14,12 +14,10 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useProjects, useQuietThreadShell } from "~/state/entities";
-import {
-  linkedThreadPullRequestReference,
-  sharedPullRequestSummaryAtom,
-} from "~/state/pullRequests";
+import { linkedThreadPullRequestReference, watchedPullRequestSummary } from "~/state/pullRequests";
 import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover";
 import { linkedPullRequestRowDetails } from "../pullRequest/pullRequestList.logic";
+import { UNDATED_PULL_REQUEST_UPDATED_AT } from "../pullRequest/pullRequestSnapshotStorage";
 import {
   PullRequestDiffStat,
   resolvePullRequestState,
@@ -42,12 +40,12 @@ const watchSummaries = Atom.family((key: string) => {
     Array<PullRequestRef | null>,
   ];
   return Atom.make((get) =>
-    references.map((ref) => get(sharedPullRequestSummaryAtom(environmentId, ref))),
+    references.map((ref) => watchedPullRequestSummary(get, environmentId, ref)),
   );
 });
 
 function watchDetails(link: ThreadPullRequestLink, summary: PullRequestSummary | null) {
-  const { checksState, reviewDecision, author } = linkedPullRequestRowDetails(
+  const { checksState, reviewDecision, author, updatedAt } = linkedPullRequestRowDetails(
     summary,
     link.snapshot,
   );
@@ -63,6 +61,12 @@ function watchDetails(link: ThreadPullRequestLink, summary: PullRequestSummary |
     isDraft: pr?.isDraft ?? link.snapshot?.isDraft ?? false,
     mergeability: pr?.mergeability ?? link.snapshot?.mergeability,
     checksState,
+    checksSource: {
+      state: pr?.state ?? "open",
+      updatedAt: updatedAt ?? UNDATED_PULL_REQUEST_UPDATED_AT,
+      observedAt:
+        summary?.observedAt ?? (link.snapshot ? Date.parse(link.snapshot.syncedAt) : undefined),
+    },
     reviewDecision,
   };
 }
@@ -157,8 +161,9 @@ function WatchedPullRequest({
           variant="count"
           align="end"
           checksState={checksState}
+          listEntry={pr.checksSource}
           environmentId={threadRef.environmentId}
-          reference={reference}
+          reference={{ ...reference, allowStale: false }}
           threadRef={threadRef}
           render={<ThreadDetailsControl part="inlineMeta" />}
         />

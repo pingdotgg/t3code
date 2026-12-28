@@ -2014,6 +2014,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       staleTimeMs: 5 * 60_000,
     }),
     detail,
+    detailAnswers,
     detailReadVersion,
     preview,
     previewCard,

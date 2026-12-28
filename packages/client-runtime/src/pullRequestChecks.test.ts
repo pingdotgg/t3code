@@ -44,6 +44,18 @@ describe("resolvePullRequestDetailChecks", () => {
     };
     const resolved = resolvePullRequestDetailChecks(cached, checks, false);
     expect(resolved?.checks).toEqual(checks.checks);
+    const cancelled = resolvePullRequestDetailChecks(
+      cached,
+      { ...checks, hasHiddenCancellation: true },
+      false,
+    );
+    expect(cancelled?.hasHiddenCancellation).toBe(true);
+    expect(resolvePullRequestDetailChecks(cancelled, { ...checks, observedAt: 500 }, true)).toBe(
+      cancelled,
+    );
+    expect(
+      resolvePullRequestDetailChecks(cancelled, { ...checks, observedAt: 3000 }, false),
+    ).toEqual(resolved);
     expect(resolved?.workflowApprovalsRequired).toBe(0);
     expect(
       resolvePullRequestDetailChecks(cached, { ...checks, workflowApprovalsRequired: 2 }, false)
