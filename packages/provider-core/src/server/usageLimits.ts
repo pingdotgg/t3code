@@ -68,6 +68,8 @@ const retainedWorkspaceTime = new WeakMap<ServerProviderUsageLimits["windows"], 
 // A fallback credential can report its own limits after a workspace confirmed no budgets.
 export const workspaceUsage = new WeakMap<ServerProviderUsageLimits, ServerProviderUsageLimits>();
 
+const latest = (a = "", b = "") => (a > b ? a : b);
+
 export type UsageReport = ServerProvider & { readonly partial?: boolean };
 
 // A probe can confirm a streamed refill without changing any displayed field.
@@ -90,7 +92,8 @@ export function usageReports(provider: ServerProvider): UsageReport[] {
   const reports: UsageReport[] = probe ? [{ ...provider, usageLimits: probe }] : [];
   for (const [checkedAt, windows] of Map.groupBy(
     planUsageWindows(provider.driver, limits.windows),
-    (w) => updateTimes.get(w),
+    // A live credit decision is news even when the utilization beside it is not.
+    (w) => latest(updateTimes.get(w), liveOverageTimes.get(w)),
   )) {
     if (checkedAt && (!probe || checkedAt > probe.checkedAt))
       reports.push({ ...provider, partial: true, usageLimits: { checkedAt, windows } });
@@ -126,7 +129,9 @@ export function applyUsageLimitsUpdate(input: {
         ? { windowDurationMins: existing.windowDurationMins }
         : {}),
     };
-    const moved = !existing || !usageWindowEquals(existing, next);
+    const usageMoved = !existing || !usageWindowEquals(existing, next);
+    // No decision reads the same as a denial.
+    const moved = usageMoved || !existing.overageAllowed !== !next.overageAllowed;
     const overageAt =
       window.overageAllowed !== undefined
         ? input.checkedAt
@@ -135,7 +140,8 @@ export function applyUsageLimitsUpdate(input: {
     // A repeated decision refreshes its time without publishing an unchanged snapshot.
     if (overageAt) liveOverageTimes.set(moved ? next : existing, overageAt);
     if (moved) {
-      updateTimes.set(next, input.checkedAt);
+      const usageAt = usageMoved ? input.checkedAt : updateTimes.get(existing);
+      if (usageAt) updateTimes.set(next, usageAt);
       merged.set(window.id, next);
       changed = true;
     }
@@ -164,8 +170,6 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
     a.kind === b.kind &&
     a.label === b.label &&
     a.usedPercent === b.usedPercent &&
-    // No decision reads the same as a denial.
-    (a.overageAllowed ?? false) === (b.overageAllowed ?? false) &&
     (a.modelIds === b.modelIds ||
       (a.modelIds !== undefined &&
         b.modelIds !== undefined &&
@@ -225,10 +229,9 @@ export function resolveUsageLimitsAfterProbe(input: {
     const { overageAllowed: _prior, ...usage } = base;
     const overageAllowed = (decided ? window : probedWindow)?.overageAllowed;
     const next = overageAllowed === undefined ? usage : { ...usage, overageAllowed };
-    const at = overageAt > updatedAt ? overageAt : updatedAt;
-    updateTimes.set(next, at);
+    if (base === window) updateTimes.set(next, updatedAt);
     if (decided) liveOverageTimes.set(next, overageAt);
-    if (at > checkedAt) checkedAt = at;
+    checkedAt = latest(checkedAt, latest(updatedAt, overageAt));
     merged.set(window.id, next);
   }
   if (checkedAt === probed.checkedAt) return probed;

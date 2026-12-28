@@ -13796,6 +13796,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             message.type === "assistant" &&
             message.error === "rate_limit" &&
             input.replayed !== true &&
+            !bufferedWakeSources.has(message) &&
             isClaudeBlockedAssistantRateLimit(message)
           ) {
             yield* applyRateLimitInfo(message.api_error_params.rate_limit_info);
@@ -13803,7 +13804,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (message.type === "rate_limit_event") {
             const rateLimitInfo = message.rate_limit_info;
             if (!rateLimitInfo) return;
-            yield* applyRateLimitInfo(rateLimitInfo);
+            // A wake replays the event; restamping it would outrank a newer probe.
+            if (!bufferedWakeSources.has(message)) yield* applyRateLimitInfo(rateLimitInfo);
             const names = yield* readScopedLimitNames;
             const now = yield* DateTime.now;
             const context = yield* Ref.get(activeTurn);

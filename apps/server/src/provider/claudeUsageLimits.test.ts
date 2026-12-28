@@ -188,12 +188,14 @@ describe("claudeRateLimitEventToUpdate", () => {
     const denied = deny(probe, "2026-07-18T10:00:03.000Z");
     const repeated = deny(denied, "2026-07-18T10:00:05.000Z");
     expect(repeated).toBe(denied);
-    expect(
-      resolveUsageLimitsAfterProbe({
-        published: repeated,
-        probed: { ...probe, checkedAt: "2026-07-18T10:00:04.000Z" },
-      })?.windows[0]?.overageAllowed,
-    ).toBe(false);
+    const lower = { ...probe, windows: [{ ...probe.windows[0]!, usedPercent: 99 }] };
+    for (const published of [repeated, deny(lower, "2026-07-18T10:00:05.000Z")])
+      expect(
+        resolveUsageLimitsAfterProbe({
+          published,
+          probed: { ...probe, checkedAt: "2026-07-18T10:00:04.000Z" },
+        })?.windows[0],
+      ).toMatchObject({ usedPercent: 100, overageAllowed: false });
   });
 
   it("scales the 0–1 utilization and epoch-second reset onto the probe's window id", () => {
