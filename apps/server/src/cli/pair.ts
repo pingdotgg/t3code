@@ -332,13 +332,15 @@ const resolveDirectPairingBaseUrl = Effect.fn("pair.resolveDirectPairingBaseUrl"
   target: DiscoveredPairTarget,
 ) {
   const { state } = target;
-  if (state.devUrl) return state.devUrl;
+  if (state.devUrl) return { baseUrl: state.devUrl };
   const platform = yield* HostProcess.Platform;
   const direct = resolveHeadlessConnectionString(state.host, state.port, {
     privateNetworkOnly: state.privateNetworkOnly,
     platform,
   });
-  if (!isLoopbackHost(new URL(direct).hostname) || target.variant === "dev") return direct;
+  if (!isLoopbackHost(new URL(direct).hostname) || target.variant === "dev") {
+    return { baseUrl: direct };
+  }
 
   // T3 Connect opens the port on private addresses while the recorded host stays loopback.
   const networkInterfaces = yield* HostProcess.NetworkInterfaces;
@@ -365,7 +367,8 @@ const resolveDirectPairingBaseUrl = Effect.fn("pair.resolveDirectPairingBaseUrl"
       ),
     { concurrency: "unbounded" },
   );
-  return matches[0]?.httpBaseUrl ?? direct;
+  const match = matches[0];
+  return match ? { baseUrl: match.httpBaseUrl, sameMachineBaseUrl: direct } : { baseUrl: direct };
 });
 
 const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
@@ -677,6 +680,7 @@ export const pairCommand = Command.make("pair", {
 
       const notes: Array<string> = [];
       let pairingBaseUrl: string;
+      let sameMachineBaseUrl: string | undefined;
       if (flags.tailscale) {
         // Serve stays on after this command exits, so refuse before turning it on.
         const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
@@ -693,7 +697,9 @@ export const pairCommand = Command.make("pair", {
         pairingBaseUrl = resolved.baseUrl;
         notes.push(...resolved.notes);
       } else {
-        pairingBaseUrl = yield* resolveDirectPairingBaseUrl(target);
+        const resolved = yield* resolveDirectPairingBaseUrl(target);
+        pairingBaseUrl = resolved.baseUrl;
+        sameMachineBaseUrl = resolved.sameMachineBaseUrl;
         if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
           const upCommand = yield* resolveHostCliHint(
             "up",
@@ -722,6 +728,12 @@ export const pairCommand = Command.make("pair", {
         label: flags.label,
       });
       const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential);
+      // Browsers limit plain-HTTP LAN origins, and a LAN address changes with the network.
+      if (sameMachineBaseUrl !== undefined) {
+        notes.push(
+          `To pair a browser or app on this machine, use ${buildPairingUrl(sameMachineBaseUrl, issued.credential)} instead.`,
+        );
+      }
 
       yield* Console.log(
         formatPairOutput({

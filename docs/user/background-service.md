@@ -24,7 +24,7 @@ Install the `t3` CLI first ([Command line](./install.md#command-line)), then run
 
 Only one server can use a T3 home at a time. If the service is already running when you open the desktop app, choose **Turn off and open**. This turns off **Settings → Environments → Local environment** and leaves the service running.
 
-If your projects don't appear, sign in to T3 Connect, or run `t3 pair` and add the link in **Settings → Environments**. To go back to the app's own server, run `t3 service uninstall`, then turn **Local environment** back on.
+If your projects don't appear, sign in to T3 Connect, or run `t3 pair` and add the link in **Settings → Environments**. If it prints a separate link for this machine, use that one. To go back to the app's own server, run `t3 service uninstall`, then turn **Local environment** back on.
 
 ## Local network access
 

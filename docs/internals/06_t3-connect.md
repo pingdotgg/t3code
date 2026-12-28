@@ -100,7 +100,8 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   stays loopback: session cookies and the auth policy follow that value, so widening it instead
   would sign browsers out. An explicit `T3CODE_HOST` turns this off; `T3CODE_LAN=false` does not,
   because every new service is installed with it. When that host is loopback, `t3 pair` probes the
-  private addresses the server may serve and prints one that answers as the same server.
+  private addresses the server may serve and prints one that answers as the same server, next to
+  the loopback URL for clients on this machine.
 - **Anti-hijack and anti-SSRF rules.** Managed tunnels expose only the server's own loopback HTTP
   origin (ignoring caller-supplied origins). The relay refuses to relink an active environment ID
   under a different key until unlinked, resolves endpoints only from its own managed allocations,

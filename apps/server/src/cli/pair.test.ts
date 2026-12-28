@@ -470,6 +470,7 @@ describe("t3 pair", () => {
         );
 
         assert.include(output, `Pairing URL: http://192.168.1.51:${port}/pair#token=`);
+        assert.include(output, `on this machine, use ${origin}/pair#token=`);
         assert.notInclude(output, "only reachable from this machine");
       }),
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
