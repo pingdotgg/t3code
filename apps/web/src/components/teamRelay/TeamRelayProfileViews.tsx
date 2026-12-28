@@ -224,7 +224,7 @@ export function BotCardView(props: BotCardViewProps) {
         </span>
         <span className="text-messaging-muted text-sm">
           {props.bot === undefined ? (
-            <T>A bot in Messaging</T>
+            <T>A bot in Ping</T>
           ) : props.mine ? (
             props.bot.kind === "team" ? (
               <T>Your team bot</T>
@@ -520,7 +520,7 @@ export function ProfilePanelView(props: ProfilePanelViewProps) {
                 </MenuItem>
               ) : null}
               <MenuItem onClick={() => copy(props.pubkey, gt`Copied`, gt`Couldn't copy`)}>
-                <T>Copy Messaging key</T>
+                <T>Copy Ping key</T>
               </MenuItem>
             </MenuPopup>
           </Menu>
@@ -992,7 +992,7 @@ export function StatusDialog({
                 <T>Show as Do Not Disturb</T>
                 <span className="text-2xs text-muted-foreground">
                   <T>
-                    Coworkers see you'd rather not be interrupted, and Messaging doesn't notify you,
+                    Coworkers see you'd rather not be interrupted, and Ping doesn't notify you,
                     while this status lasts.
                   </T>
                 </span>

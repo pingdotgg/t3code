@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { CommsChatTab } from "../components/comms/CommsTabs";
 
-export const Route = createFileRoute("/_chat/messaging/chat")({
+export const Route = createFileRoute("/_chat/ping/chat")({
   validateSearch: (search: Record<string, unknown>): { c?: string; m?: string } =>
     typeof search.c === "string"
       ? {

@@ -90,7 +90,7 @@ const OpenSourceLicensesPanel = lazy(() =>
 
 const QUICK_SETTINGS_SECTIONS = [
   { id: "general", label: msg("General") },
-  { id: "messaging", label: msg("Messaging") },
+  { id: "ping", label: msg("Ping") },
   { id: "appearance", label: msg("Appearance") },
   { id: "keybindings", label: msg("Keybindings") },
   { id: "connections", label: msg("Environments") },
@@ -111,6 +111,7 @@ function renderSettingsSection(section: string) {
       return <ThreadsSettingsPanel />;
     case "about":
       return <AboutSettingsPanel />;
+    case "ping":
     case "messaging":
       return <MessagingSettingsPanel />;
     case "keybindings":
@@ -191,7 +192,11 @@ export function EmbeddedSettingsPane({
             <Button
               key={item.id}
               size="xs"
-              variant={section === item.id ? "secondary" : "ghost"}
+              variant={
+                section === item.id || (item.id === "ping" && section === "messaging")
+                  ? "secondary"
+                  : "ghost"
+              }
               onClick={() => onSelectSection(item.id)}
             >
               {messages(item.label)}

@@ -32,7 +32,7 @@ interface PinnedManageEntry {
   readonly key: string;
   readonly label: string;
   readonly icon: LucideIcon;
-  readonly to: "/messaging/people" | "/messaging/org" | "/messaging/compliance" | "/bots/org";
+  readonly to: "/ping/people" | "/ping/org" | "/ping/compliance" | "/bots/org";
   readonly search?: { readonly tab?: "approvals" };
   readonly target: PaneTarget;
   readonly isActive: boolean;
@@ -105,9 +105,7 @@ function MessagingPinnedManage({ onNavigate }: { readonly onNavigate: () => void
     });
   }
 
-  return (
-    <PinnedManageTray ariaLabel={gt`Manage Messaging`} entries={entries} onNavigate={onNavigate} />
-  );
+  return <PinnedManageTray ariaLabel={gt`Manage Ping`} entries={entries} onNavigate={onNavigate} />;
 }
 
 function BotsPinnedManage({ onNavigate }: { readonly onNavigate: () => void }) {

@@ -3266,7 +3266,7 @@ describe("Thread invites", () => {
         const invite = lastInvite(fake);
         const groupId = TeamRelayHost.threadGroupId(HOST, threadId);
         expect(invite.content).toBe(
-          'Come watch\n\nInvited this conversation to the thread "Fix the login bug" in The Hub (View & comment). Join from Messaging in The Hub.',
+          'Come watch\n\nInvited this conversation to the thread "Fix the login bug" in The Hub (View & comment). Join from Ping in The Hub.',
         );
         expect(fake.shares.get(groupId)?.size ?? 0).toBe(0);
 
@@ -3388,7 +3388,7 @@ describe("Thread invites", () => {
         });
         const event = lastInvite(fake);
         expect(event.content).toBe(
-          "Invited 1 person to a thread in The Hub (Can message agent). Join from Messaging in The Hub.",
+          "Invited 1 person to a thread in The Hub (Can message agent). Join from Ping in The Hub.",
         );
         expect(JSON.stringify(event.tags)).not.toContain("login");
         const invite = parseInvite(event)!;

@@ -109,7 +109,7 @@ it.effect("drops the token when the binding moves to another account or goes awa
     yield* Ref.set(account, Option.none());
     assert.deepStrictEqual(yield* service.session, {
       status: "unbound",
-      message: "The Hub isn't connected to TruSphere. Connect it in Settings → Messaging.",
+      message: "The Hub isn't connected to TruSphere. Connect it in Settings → Ping.",
     });
 
     // Bound again as the first account: its old token was dropped too.
@@ -181,7 +181,7 @@ it.effect("maps TruSphere's answers", () =>
     const unbound = yield* answer(new SignedHttpError({ reason: "not-configured", message: "no" }));
     assert.deepStrictEqual(unbound._tag === "Success" && unbound.success, {
       status: "unbound",
-      message: "The Hub isn't connected to TruSphere. Connect it in Settings → Messaging.",
+      message: "The Hub isn't connected to TruSphere. Connect it in Settings → Ping.",
     });
 
     const signIn = yield* answer(

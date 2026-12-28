@@ -1,10 +1,10 @@
-# Messaging
+# Ping
 
-Messaging connects a server running The Hub to your organization's Team Relay so you can chat with your team, share threads with them, and manage who belongs to it. It is always on.
+Ping connects a server running The Hub to your organization's Team Relay so you can chat with your team, share threads with them, and manage who belongs to it. It is always on.
 
 ## Sign in
 
-The Hub releases come set up for your organization's relay. Open **Settings → Messaging** and choose **Sign in with TruSphere**. The server creates its own key the first time it talks to the relay, and signing in binds that key to your account.
+The Hub releases come set up for your organization's relay. Open **Settings → Ping** and choose **Sign in with TruSphere**. The server creates its own key the first time it talks to the relay, and signing in binds that key to your account.
 
 Builds that are not set up for an organization ask for the relay's `wss://` address on the same page first. There you can also bind the key with **Sign in with Google**, if your relay accepts it, or copy the key and send it to a relay Admin, who adds it to your account.
 
@@ -12,7 +12,7 @@ Once the key is bound, the page shows who you are signed in as and your role. Th
 
 ## Chat
 
-Once the server is connected, **Comms** appears in the sidebar and in the command palette (**Open Comms**). Its **Chat** tab is the Team Relay chat. You can also bind a key to it under **Settings → Keybindings**.
+Once the server is connected, **Ping** appears in the sidebar and in the command palette (**Sidebar: Show Ping**). You can also bind a key to it under **Settings → Keybindings**.
 
 - **Channels**: create one, join a public channel, or leave. You can edit and delete your own messages.
 - **Direct messages**: pick someone under **Message someone**. Standard DMs are readable by your organization, so retention and legal holds cover them. The conversation says so.
@@ -23,20 +23,20 @@ The relay decides what you may do. Guests, for example, can only message the peo
 
 ## Share a thread
 
-Choose **Share on Team Relay** from a thread's menu or the command palette. Share with a person, a user group or a channel at one of four levels:
+Choose **Share in Ping** from a thread's menu or the command palette. Share with a person, a user group or a channel at one of four levels:
 
 - **View**: read the thread as it runs.
 - **Comment**: also post in the shared thread.
 - **Prompt**: also send prompts to the agent and stop a run.
 - **Full**: also answer approvals. They act as you in that thread, so give it sparingly.
 
-Your org caps the level each role can receive. Change a level or **Revoke** a share from the same dialog at any time. People you share with find the thread under **Shared threads** in Team Relay. Your server checks each person's level on every action it receives, so a refused action is reported back in the thread.
+Your org caps the level each role can receive. Change a level or **Revoke** a share from the same dialog at any time. People you share with find the thread under **Shared threads** in Ping. Your server checks each person's level on every action it receives, so a refused action is reported back in the thread.
 
 Shared threads are stored on the relay, so your org's retention and legal holds cover them. You pick from the people, groups and channels you may share with: guests only if they share a channel with you, and channels only ones you can see.
 
 ## Manage people
 
-Relay Admins and Super Admins see a **People** tab in Comms:
+Relay Admins and Super Admins see a **People** entry in Ping:
 
 - **Add a person** by email and name with a role. They sign in with Google, or an Admin adds their key.
 - **Change a role** or **Deactivate** someone. Deactivating revokes their keys right away; **Reactivate** restores the account, but their old keys stay revoked.
@@ -60,7 +60,7 @@ Super Admins also choose **Compliance Officers**. Being an Admin doesn't make so
 
 ## Compliance
 
-Compliance Officers see a **Compliance** tab in Comms, whether or not they're Admins. Every call made there is recorded in the relay's audit log.
+Compliance Officers see a **Compliance** entry in Ping, whether or not they're Admins. Every call made there is recorded in the relay's audit log.
 
 1. **Start a compliance session** by signing in with Google again. A session lasts an hour, or until you choose **End session**. It stays on the device where you signed in: other devices connected to the same server see **Open on another device** and no holds or results. To move it, end it there or from the other device, then sign in again where you want to work. Holds and results close as soon as the session ends.
 2. **Legal holds**: place a hold for a case, with custodians, channels, a text query and dates. Pick custodians and channels from the relay's directory, which includes deactivated people and archived channels. **Edit** saves a new version, and **Release** ends the hold. Every version stays under **History**. If someone else saved a version while you were editing, you see theirs and yours isn't saved, so nobody's change is lost. Held messages can't be deleted.
@@ -108,7 +108,7 @@ Bots act on their own, within a few limits that no setting lifts:
 - **No HR, payroll or payment tools.** A bot can't call tools from HR or payroll systems, or tools that pay, sign contracts, submit expenses or place orders. The refusal is recorded in the bot's audit log.
 - **Labeled messages.** Every message a bot posts in Team Relay ends with "posted by AI bot · on behalf of <the person who asked>".
 - **Memory per person.** When anyone but the bot's owner or an operator asks it something, the bot can read its shared notes but can only write notes about that person, which only their conversations see. Those turns can't use the shell. Only the owner can change the bot's routines directly. Anyone else, operators included, proposes changes for the owner to approve.
-- **Operators keep every limit on this list.** No setting lets an operator use the tools in the first item, start other agents or scheduled tasks, use the kill switch, or read your Messaging.
+- **Operators keep every limit on this list.** No setting lets an operator use the tools in the first item, start other agents or scheduled tasks, use the kill switch, or read your Ping conversations.
 - **Only fresh, signed messages wake a bot.** A bot answers messages sent in the last ten minutes, never `@channel` or `@here`. A bot connected to a TruSphere gateway sends the asker's own signed message with each request, so TruSphere can confirm who asked.
 - **No secrets in messages.** Messages are kept forever, so a bot never uses a secret pasted into one. It removes the secret before reading the message and asks the sender to rotate it. To give a bot a credential, let it ask: you get a secret card in The Hub, the value goes straight to the bot's secret store, bound to the one host named on the card. In your own private conversations and routines with a Claude bot, it gets the value as an environment variable named on the card, and git over https to that host signs in with it. Turns for anyone else never get it, and The Hub shows the value as `[secret:NAME]` wherever it would appear. Any command the bot runs in your turns can read the variable, so give a bot only credentials you would let it use. Turning the bot off stops its running turns and no later turn gets the secrets; deleting it also deletes them.
 - **TruSphere tools through one gateway.** While this server is signed in to TruSphere, TruSphere gives it one gateway connection, within about 15 minutes and with no setup, and every bot uses it. The connection acts for you only, so a bot uses TruSphere tools when you ask it and works without them when anyone else asks. TruSphere checks every call, and a bot turned off in TruSphere loses those tools straight away, even mid-reply. A custom gateway in the bot's Advanced settings takes its place. Only Personal bots can also use your own MCP servers.
@@ -125,6 +125,6 @@ Run `trucode bot-connect slack BOT_ID --clear` or `trucode bot-connect gmail BOT
 
 ## Where it works
 
-Comms, sharing and Team Relay settings are on web and desktop. The mobile app doesn't support Team Relay.
+Ping, sharing and Ping settings are on web and desktop, and Ping chat is also available in the mobile app.
 
 Google sign-in, both binding the key and starting a compliance session, runs in a browser. In the desktop app, open the same server in T3 Code on the web (see [Remote access](./remote-access.md)) and sign in there. The key belongs to the server, so it applies to the desktop app as well. A compliance session stays in the browser where you started it.

@@ -147,7 +147,7 @@ export function TeamRelayConversationHeader({
         />
       ) : null}
       {!confidential ? (
-        <Button size="icon-sm" variant="ghost" aria-label={gt`Search Messaging`} onClick={onSearch}>
+        <Button size="icon-sm" variant="ghost" aria-label={gt`Search Ping`} onClick={onSearch}>
           <SearchIcon />
         </Button>
       ) : null}

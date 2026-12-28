@@ -130,7 +130,7 @@ describe("SidebarAnatomy (Stream S1)", () => {
             <div>Workspace</div>
           </AppSidebarLayout>
         </RegistryContext>,
-        { router: "/messaging" },
+        { router: "/ping" },
       );
       for (const section of ["code", "bots"]) {
         expect(
@@ -202,7 +202,7 @@ describe("SidebarAnatomy (Stream S1)", () => {
 
     const codeBox = measure();
 
-    await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Ping/ }));
     await expect.element(screen.getByText("Sign in to see your conversations.")).toBeVisible();
     expect(screen.container.querySelector('[data-sidebar-zone="search"]')).toBeNull();
     const messagingSwitcher = switcherBox();
@@ -255,7 +255,7 @@ describe("SidebarAnatomy (Stream S1)", () => {
     const codeSearch = searchBox();
 
     // Messaging mode: Manage tray is pinned outside ScrollArea and directly above Footer
-    await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Ping/ }));
     // Signed in, Messaging's Zone 3 search sits exactly where Code's does (D-02).
     expect(searchBox()).toEqual(codeSearch);
     const manageTray = screen.container.querySelector<HTMLElement>('[data-sidebar-zone="manage"]');
@@ -319,7 +319,7 @@ describe("SidebarAnatomy (Stream S1)", () => {
       { router: "/" },
     );
 
-    await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Ping/ }));
     expect(screen.container.querySelector('[data-sidebar-zone="manage"]')).toBeNull();
     expect(screen.getByRole("link", { name: "People" }).elements()).toHaveLength(0);
     expect(screen.getByRole("link", { name: "Org & migration" }).elements()).toHaveLength(0);
@@ -350,7 +350,7 @@ describe("SidebarAnatomy (Stream S1)", () => {
       { router: "/" },
     );
 
-    await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Ping/ }));
     await expect.element(screen.getByRole("link", { name: "Invite requests" })).toBeVisible();
     expect(screen.getByRole("link", { name: "People" }).elements()).toHaveLength(0);
     expect(screen.getByRole("link", { name: "Org & migration" }).elements()).toHaveLength(0);
@@ -365,7 +365,7 @@ describe("SidebarAnatomy (Stream S1)", () => {
           <SidebarMessagingNav onNavigate={() => {}} />
         </SidebarProvider>
       </RegistryContext>,
-      { router: "/messaging/chat" },
+      { router: "/ping/chat" },
     );
 
     const bryantRow = screen.getByRole("link", { name: "Bryant Stephens", exact: true }).element();
@@ -389,7 +389,7 @@ describe("SidebarAnatomy (Stream S1)", () => {
           <SidebarMessagingNav onNavigate={() => {}} />
         </SidebarProvider>
       </RegistryContext>,
-      { router: "/messaging/chat" },
+      { router: "/ping/chat" },
     );
 
     await userEvent.click(screen.getByRole("button", { name: "Add channels" }));
@@ -406,7 +406,7 @@ describe("SidebarAnatomy (Stream S1)", () => {
           <SidebarMessagingNav onNavigate={() => {}} />
         </SidebarProvider>
       </RegistryContext>,
-      { router: "/messaging/chat" },
+      { router: "/ping/chat" },
     );
 
     const skeletons = screen.container.querySelectorAll('[data-slot="skeleton"]');
@@ -425,10 +425,10 @@ describe("SidebarAnatomy (Stream S1)", () => {
           <TeamRelayChat environmentId={TEST_ENV_ID} />
         </SidebarProvider>
       </RegistryContext>,
-      { router: "/messaging/chat?c=g:general" },
+      { router: "/ping/chat?c=g:general" },
     );
 
-    expect(screen.getByRole("heading", { name: "Messaging", level: 1 }).elements()).toHaveLength(0);
+    expect(screen.getByRole("heading", { name: "Ping", level: 1 }).elements()).toHaveLength(0);
   });
 
   it("renders equal-width centered mode switcher tabs aligned to the search row inset across sidebar widths and collapsed state", async () => {

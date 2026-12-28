@@ -103,17 +103,17 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     expect(document.activeElement).toBe(composer.element());
 
     // Click Messaging: router stays on Code thread, composer keeps draft & focus
-    await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Ping/ }));
     expect(useSidebarModeStore.getState().mode).toBe("messaging");
     expect(router.state.location.pathname).toBe(THREAD_PATH);
     await expect.element(composer).toHaveValue("unsent draft message");
     expect(document.activeElement).toBe(composer.element());
 
     // Active-workspace indicator appears on Code tab while sidebar shows Messaging
-    const codeTab = screen.getByRole("button", { name: /^Code/ }).element();
+    const codeTab = screen.getByRole("button", { name: /^Threads/ }).element();
     expect(codeTab.querySelector("[data-active-workspace-indicator]")).not.toBeNull();
     // Like Code's, the Messaging unread badge hides while its own list is showing
-    const messagingTab = screen.getByRole("button", { name: /^Messaging/ }).element();
+    const messagingTab = screen.getByRole("button", { name: /^Ping/ }).element();
     expect(messagingTab.querySelector("[data-switcher-badge]")).toBeNull();
 
     // Click Bots: still does not navigate
@@ -122,9 +122,9 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     expect(router.state.location.pathname).toBe(THREAD_PATH);
     expect(codeTab.querySelector("[data-active-workspace-indicator]")).not.toBeNull();
     // The bar is explained on hover: Code is open in a pane while the sidebar shows Bots.
-    await userEvent.hover(screen.getByRole("button", { name: /^Code/ }));
+    await userEvent.hover(screen.getByRole("button", { name: /^Threads/ }));
     await expect.element(screen.getByText("Open in a pane")).toBeVisible();
-    await userEvent.unhover(screen.getByRole("button", { name: /^Code/ }));
+    await userEvent.unhover(screen.getByRole("button", { name: /^Threads/ }));
     await expect
       .poll(() => messagingTab.querySelector('[data-switcher-badge="messaging"]')?.textContent)
       .toBe("3");
@@ -184,8 +184,8 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     scrollViewport().scrollTop = 140;
 
     // Switch to Messaging: independent search query + scroll
-    await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
-    const msgSearch = screen.getByRole("searchbox", { name: "Search messaging" });
+    await userEvent.click(screen.getByRole("button", { name: /^Ping/ }));
+    const msgSearch = screen.getByRole("searchbox", { name: "Search Ping" });
     await expect.element(msgSearch).toHaveValue("");
     await userEvent.fill(msgSearch, "channel");
     scrollViewport().scrollTop = 110;
@@ -198,16 +198,16 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     scrollViewport().scrollTop = 90;
 
     // Return to Code: both search query and scrollTop restore
-    await userEvent.click(screen.getByRole("button", { name: /^Code/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Threads/ }));
     await expect
       .element(screen.getByRole("combobox", { name: "Search threads" }))
       .toHaveValue("auth");
     expect(scrollViewport().scrollTop).toBe(140);
 
     // Return to Messaging: both search query and scrollTop restore
-    await userEvent.click(screen.getByRole("button", { name: /^Messaging/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Ping/ }));
     await expect
-      .element(screen.getByRole("searchbox", { name: "Search messaging" }))
+      .element(screen.getByRole("searchbox", { name: "Search Ping" }))
       .toHaveValue("channel");
     expect(scrollViewport().scrollTop).toBe(110);
 
@@ -222,14 +222,14 @@ describe("SidebarModeSwitching (Stream S1)", () => {
   it("syncs sidebarMode on external deep links via syncSidebarModeForPath", () => {
     using _env = setup();
     expect(useSidebarModeStore.getState().mode).toBe("code");
-    syncSidebarModeForPath("/messaging/chat");
+    syncSidebarModeForPath("/ping/chat");
     expect(useSidebarModeStore.getState().mode).toBe("messaging");
     syncSidebarModeForPath("/bots/local/bot-1");
     expect(useSidebarModeStore.getState().mode).toBe("bots");
     syncSidebarModeForPath(THREAD_PATH);
     expect(useSidebarModeStore.getState().mode).toBe("code");
     // Modal pages keep the current sidebar mode untouched
-    syncSidebarModeForPath("/messaging/people");
+    syncSidebarModeForPath("/ping/people");
     syncSidebarModeForPath("/settings/general");
     expect(useSidebarModeStore.getState().mode).toBe("messaging");
   });

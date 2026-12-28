@@ -50,7 +50,7 @@ describe("startFigcraftSignIn", () => {
   });
 
   it("shows the unbound message and sends nothing", async () => {
-    const message = "The Hub isn't connected to TruSphere. Connect it in Settings → Messaging.";
+    const message = "The Hub isn't connected to TruSphere. Connect it in Settings → Ping.";
     const h = harness([{ status: "unbound", message }]);
     await vi.advanceTimersByTimeAsync(0);
     expect(h.onNotice).toHaveBeenLastCalledWith(message);

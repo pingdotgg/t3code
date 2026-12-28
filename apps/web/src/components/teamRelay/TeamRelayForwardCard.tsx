@@ -128,7 +128,7 @@ export function TeamRelayForwardCard({
             variant="link"
             onClick={() =>
               void navigate({
-                to: "/messaging/chat",
+                to: "/ping/chat",
                 search: {
                   c: teamRelayConversationKey({ _tag: "group", groupId: origin }),
                   m: forward.id,

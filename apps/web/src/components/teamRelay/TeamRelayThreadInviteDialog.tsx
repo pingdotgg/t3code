@@ -116,7 +116,7 @@ export function TeamRelayThreadInviteDialog({
       <DialogPopup className="max-w-lg">
         <DialogHeader>
           <DialogTitle>
-            {step === "conversation" ? <T>Share to Messaging</T> : <T>Invite to The Hub thread</T>}
+            {step === "conversation" ? <T>Share to Ping</T> : <T>Invite to The Hub thread</T>}
           </DialogTitle>
           <DialogDescription>
             {step === "thread"

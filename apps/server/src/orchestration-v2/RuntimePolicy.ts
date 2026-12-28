@@ -93,11 +93,11 @@ export class RuntimePolicyBotRefusedError extends Schema.TaggedError<RuntimePoli
       case "provider-cannot-enforce-tool-policy":
         return BotThreads.UNFENCED_BOT_REFUSAL;
       case "owner-dm-account-mismatch":
-        return "This queued Messaging owner request could not run because The Hub is now signed in to a different TruSphere account. Switch back to the original account in Settings → Messaging or send a new message from the current account.";
+        return "This queued Ping owner request could not run because The Hub is now signed in to a different TruSphere account. Switch back to the original account in Settings → Ping or send a new message from the current account.";
       case "owner-dm-signed-out":
-        return "This queued Messaging owner request could not run because TruSphere Messaging is not signed in. Sign in under Settings → Messaging and send your message again.";
+        return "This queued Ping owner request could not run because Ping is not signed in. Sign in under Settings → Ping and send your message again.";
       case "owner-dm-unverified":
-        return "This queued Messaging owner request could not run because The Hub could not verify your TruSphere identity right now. Check Settings → Messaging and try sending your message again.";
+        return "This queued Ping owner request could not run because The Hub could not verify your TruSphere identity right now. Check Settings → Ping and try sending your message again.";
     }
   }
 }

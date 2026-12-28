@@ -101,7 +101,7 @@ export function TeamRelayChat({
       return;
     }
     void navigate({
-      to: "/messaging/chat",
+      to: "/ping/chat",
       search: next ? { c: teamRelayConversationKey(next) } : {},
     });
   };
@@ -192,12 +192,8 @@ export function TeamRelayChat({
             </Button>
           </div>
         ) : (
-          <div
-            className="flex min-h-0 flex-1"
-            aria-busy="true"
-            aria-label={gt`Connecting to Messaging`}
-          >
-            <p className="p-6 text-messaging-muted text-sm">{gt`Connecting to Messaging…`}</p>
+          <div className="flex min-h-0 flex-1" aria-busy="true" aria-label={gt`Connecting to Ping`}>
+            <p className="p-6 text-messaging-muted text-sm">{gt`Connecting to Ping…`}</p>
           </div>
         )}
       </>
@@ -279,7 +275,7 @@ export function TeamRelayChat({
           onClose={() => setDialog(null)}
           onJump={(hitGroupId, messageId) =>
             void navigate({
-              to: "/messaging/chat",
+              to: "/ping/chat",
               search: {
                 c: teamRelayConversationKey({ _tag: "group", groupId: hitGroupId }),
                 m: messageId,
@@ -343,9 +339,7 @@ function EmptyState({
         <EmptyMedia className="mb-4">
           <MessagesSquareIcon aria-hidden className="size-10 text-messaging-muted" />
         </EmptyMedia>
-        <EmptyTitle>
-          {joined ? gt`Pick a channel or conversation` : gt`Welcome to Messaging`}
-        </EmptyTitle>
+        <EmptyTitle>{joined ? gt`Pick a channel or conversation` : gt`Welcome to Ping`}</EmptyTitle>
         <EmptyDescription>
           {joined
             ? gt`Or start something new. Everything here is kept forever.`

@@ -299,7 +299,7 @@ function buildOutputs(
     }
     case "team_relay": {
       const groupId = draft.outputTeamRelayGroupId.trim();
-      if (groupId === "") return msg`Enter a Team Relay channel or conversation ID.`;
+      if (groupId === "") return msg`Enter a Ping channel or conversation ID.`;
       return [{ type: "team_relay_post", botId: bot.id, groupId }];
     }
   }
@@ -373,7 +373,7 @@ export function BotRoutineEditor({
     slack_channel: gt`Post to Slack channel`,
     pr_trigger: gt`Comment on triggering PR`,
     pr_target: gt`Comment on specific PR`,
-    team_relay: gt`Post to Team Relay channel`,
+    team_relay: gt`Post to Ping channel`,
   };
 
   const promptHint =
@@ -810,7 +810,7 @@ export function BotRoutineEditor({
       {draft.outputMode === "team_relay" ? (
         <div className="space-y-1.5">
           <Label htmlFor="routine-out-relay">
-            <T>Team Relay channel ID</T>
+            <T>Ping channel ID</T>
           </Label>
           <Input
             id="routine-out-relay"
