@@ -67,6 +67,14 @@ export class DpopProofReplay extends Context.Service<
   }
 >()("t3code-relay/auth/DpopProofs/DpopProofReplay") {}
 
+// How long a recorded proof outlives its expiry. Far longer than a relay request can run, so a slow
+// write cannot outlive its cleanup. Stored in `expires_at` so that every version's cleanup keeps the
+// row, and subtracted in this one's for rows stored without it.
+const RECORDED_PROOF_RETENTION = { seconds: 60 } as const;
+
+/** Fits the `jti` column. */
+const MAX_PROOF_JTI_LENGTH = 255;
+
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
 
@@ -79,7 +87,7 @@ const make = Effect.gen(function* () {
           thumbprint: input.thumbprint,
           jti: input.jti,
           iat: input.iat,
-          expiresAt: DateTime.formatIso(input.expiresAt),
+          expiresAt: DateTime.formatIso(DateTime.add(input.expiresAt, RECORDED_PROOF_RETENTION)),
           createdAt,
         })
         .onConflictDoNothing()
@@ -129,6 +137,9 @@ const make = Effect.gen(function* () {
         code: result.code,
       });
     }
+    if (result.jti.length > MAX_PROOF_JTI_LENGTH) {
+      return yield* new DpopProofRejected({ code: "invalid_proof" });
+    }
     const consumed = yield* consume({
       thumbprint: result.thumbprint,
       jti: result.jti,
@@ -155,17 +166,19 @@ const make = Effect.gen(function* () {
   });
 
   const pruneExpired: DpopProofReplay["Service"]["pruneExpired"] = Effect.gen(function* () {
-    const now = DateTime.formatIso(yield* DateTime.now);
-    yield* Effect.annotateCurrentSpan({ "relay.dpop_prune.before": now });
+    const before = DateTime.formatIso(
+      DateTime.subtract(yield* DateTime.now, RECORDED_PROOF_RETENTION),
+    );
+    yield* Effect.annotateCurrentSpan({ "relay.dpop_prune.before": before });
     yield* db
       .delete(relayDpopProofs)
-      .where(lt(relayDpopProofs.expiresAt, now))
+      .where(lt(relayDpopProofs.expiresAt, before))
       .pipe(
         Effect.mapError(
           (cause) =>
             new DpopProofReplayPersistenceError({
               operation: "prune-expired",
-              expiresBefore: now,
+              expiresBefore: before,
               cause,
             }),
         ),
