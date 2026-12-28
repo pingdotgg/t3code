@@ -66,6 +66,51 @@ function makeWorkerLayer(
 }
 
 it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
+  it.effect("round-trips guarded detach session snapshots through JSON", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const now = yield* DateTime.now;
+      const createdAt = DateTime.subtractDuration(now, Duration.minutes(1));
+      const commandId = CommandId.make("command:outbox-guarded-detach-json");
+      const expectedRunId = RunId.make("run:outbox-guarded-detach-json");
+      const session = makeProviderSession(
+        ProviderSessionId.make("provider-session:outbox-guarded-detach-json"),
+        now,
+        { createdAt, updatedAt: now },
+      );
+
+      yield* outbox.enqueue([
+        {
+          id: "effect:outbox-guarded-detach-json",
+          commandId,
+          threadId: ThreadId.make("thread:outbox-guarded-detach-json"),
+          request: {
+            type: "provider-session.detach",
+            providerSessionId: session.id,
+            expectedRunId,
+            sessionToDetach: session,
+          },
+        },
+      ]);
+
+      const [stored] = yield* outbox.listByCommandId(commandId);
+      assert.isDefined(stored);
+      if (stored?.request.type !== "provider-session.detach") {
+        return assert.fail("Expected a guarded provider-session.detach effect");
+      }
+      assert.equal(stored.request.expectedRunId, expectedRunId);
+      assert.equal(stored.request.sessionToDetach?.id, session.id);
+      assert.equal(
+        DateTime.toEpochMillis(stored.request.sessionToDetach!.createdAt),
+        DateTime.toEpochMillis(createdAt),
+      );
+      assert.equal(
+        DateTime.toEpochMillis(stored.request.sessionToDetach!.updatedAt),
+        DateTime.toEpochMillis(now),
+      );
+    }).pipe(Effect.provide(layerIsolatedOutbox)),
+  );
+
   it.effect("keeps one durable effect across command retries and executes it once", () =>
     Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;

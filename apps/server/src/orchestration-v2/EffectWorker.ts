@@ -268,6 +268,7 @@ export const layerExecutor: Layer.Layer<
                 if (request.sessionToDetach !== undefined) {
                   const now = yield* DateTime.now;
                   yield* eventSink.write({
+                    commandId: effect.commandId,
                     events: [
                       {
                         id: yield* idAllocator.allocate.event({
