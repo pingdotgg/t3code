@@ -217,15 +217,23 @@ export function make(input: {
         ]);
         const launcher = native.read(input.launcherPid);
         const backend = native.read(backendPid);
+        const parent = native.parent(backendPid);
+        const backendExecutable = native.executable(backendPid);
         // A token and executable alone do not prove this desktop actually spawned this process.
-        if (
-          launcher === undefined ||
-          backend === undefined ||
-          native.parent(backendPid) !== input.launcherPid ||
-          native.executable(backendPid) !== executable ||
-          native.read(backendPid) !== backend
-        ) {
-          throw new Error("Could not verify desktop ownership of the backend");
+        const mismatch =
+          launcher === undefined
+            ? "the launcher's identity is unreadable"
+            : backend === undefined
+              ? "the backend's identity is unreadable"
+              : parent !== input.launcherPid
+                ? `its parent is ${parent}, not ${input.launcherPid}`
+                : backendExecutable !== executable
+                  ? `it runs ${backendExecutable}, not ${executable}`
+                  : native.read(backendPid) !== backend
+                    ? "its identity changed while it was checked"
+                    : undefined;
+        if (mismatch !== undefined) {
+          throw new Error(`Could not verify desktop ownership of the backend: ${mismatch}`);
         }
         await NodeFSP.mkdir(directory.path, { mode: 0o700 }).catch((error) => {
           if (!isErrorCode(error, "EEXIST")) throw error;
