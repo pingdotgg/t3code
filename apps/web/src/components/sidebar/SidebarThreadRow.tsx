@@ -1786,7 +1786,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       // Folder rows show the time in their own slot.
       (token) =>
         token.id !== "projectIcon" &&
-        token.id !== "projectName" &&
+        // A project folder's heading already names the project. A thread group can span several.
+        (token.id !== "projectName" || variant === "outline") &&
         token.id !== "title" &&
         token.id !== "time" &&
         !endsOutline(token),
@@ -1799,7 +1800,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const joinedLine = withoutStraySpacers(
     (["top", "middle", "bottom"] as const)
       .filter((line) => line !== titleLine)
-      .flatMap((line) => withoutFolderItems(props.layout[line]))
+      .flatMap((line) => {
+        const tokens = props.layout[line];
+        // A spacer that only pushed a line's closing time to the right goes with the time.
+        const endsInTime = tokens.at(-1)?.id === "time" && tokens.at(-2)?.id === "spacer";
+        return withoutFolderItems(endsInTime ? tokens.slice(0, -2) : tokens);
+      })
       .concat(outlineEnd),
   );
   // In the row layout an end sits right after a spacer, or after a title stretching on a line
