@@ -308,6 +308,8 @@ function ThreadFilesBrowser(props: {
   const { expandedPaths, directoryEntries, loadingDirectories } = treeState;
   const loadedDirsRef = useRef<Set<string>>(new Set());
   const pendingDirsRef = useRef<Map<string, AbortController>>(new Map());
+  // Listed folders a refresh has not read again yet. A closed one is read once it opens.
+  const staleDirsRef = useRef<Set<string>>(new Set());
   const activeWorkspaceRef = useRef(workspaceKey);
 
   // Abort pending listings and clear loaded-dir cache when workspace changes or unmounts.
@@ -315,17 +317,22 @@ function ThreadFilesBrowser(props: {
     activeWorkspaceRef.current = workspaceKey;
     const loaded = loadedDirsRef.current;
     const pending = pendingDirsRef.current;
+    const stale = staleDirsRef.current;
     return () => {
       for (const controller of pending.values()) controller.abort();
       pending.clear();
       loaded.clear();
+      stale.clear();
     };
   }, [workspaceKey]);
 
-  const loadDirectory = (directoryPath: string, force = false) => {
+  const loadDirectory = (directoryPath: string) => {
     if (readable === null || directoryPath === "") return;
-    if (!force && directoryEntries.has(directoryPath)) return;
-    if (pendingDirsRef.current.has(directoryPath)) return;
+    const refresh = staleDirsRef.current.delete(directoryPath);
+    const pending = pendingDirsRef.current.get(directoryPath);
+    if (!refresh && (pending || directoryEntries.has(directoryPath))) return;
+    // A read from before the refresh can miss what changed since.
+    pending?.abort();
 
     const controller = new AbortController();
     pendingDirsRef.current.set(directoryPath, controller);
@@ -340,7 +347,7 @@ function ThreadFilesBrowser(props: {
       input: { cwd: readable, directoryPath },
     });
     // A recreated folder can still have a query in flight for its old contents.
-    if (force || loadedDirsRef.current.delete(directoryPath)) {
+    if (loadedDirsRef.current.delete(directoryPath) || refresh) {
       appAtomRegistry.refresh(atom);
     } else if (appAtomRegistry.getNodes().has(atom.initialValueTarget ?? atom)) {
       // Reading a cold atom starts the request, so only inspect an existing listing.
@@ -371,7 +378,7 @@ function ThreadFilesBrowser(props: {
         const entries = new Map(current.directoryEntries);
         entries.set(directoryPath, res.value.entries);
         const next = { ...current, directoryEntries: entries, loadingDirectories: loading };
-        return force ? pruneMissingDirectories(next, directoryPath, res.value) : next;
+        return refresh ? pruneMissingDirectories(next, directoryPath, res.value) : next;
       });
     });
   };
@@ -559,7 +566,10 @@ function ThreadFilesBrowser(props: {
   const refresh = () => {
     if (rootAtom !== null) appAtomRegistry.refresh(rootAtom);
     if (searchAtom !== null) appAtomRegistry.refresh(searchAtom);
-    for (const dir of expandedPaths) loadDirectory(dir, true);
+    for (const paths of [directoryEntries.keys(), pendingDirsRef.current.keys(), expandedPaths]) {
+      for (const dir of paths) staleDirsRef.current.add(dir);
+    }
+    for (const dir of expandedPaths) loadDirectory(dir);
   };
 
   const title =

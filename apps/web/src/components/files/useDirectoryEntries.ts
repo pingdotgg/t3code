@@ -28,7 +28,8 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   const followUpRefreshes = useRef(new Map<string, Promise<void>>());
   const loaded = useRef(new Set<string>());
   const requested = useRef(new Set<string>());
-  // Listed folders a refresh has not read again yet. `revalidate` reads one once it is on screen.
+  // Listed folders a refresh has not read again yet. `revalidate` reads one once it is on screen,
+  // and `load` when something asks for it, such as revealing a file the old listing lacks.
   const stale = useRef(new Set<string>());
   const active = useRef(true);
   const running = useRef(0);
@@ -160,10 +161,11 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     return request;
   };
 
-  const load = function loadDirectory(directoryPath: string, refresh = false): Promise<void> {
+  const load = function loadDirectory(directoryPath: string, force = false): Promise<void> {
+    const refresh = force || stale.current.has(directoryPath);
     const existing = requests.current.get(directoryPath);
     if (existing) {
-      if (!refresh && !stale.current.has(directoryPath)) return existing;
+      if (!refresh) return existing;
       let followUp = followUpRefreshes.current.get(directoryPath);
       if (!followUp) {
         followUp = existing.then(() => {
@@ -176,8 +178,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
       }
       return followUp;
     }
-    if (!refresh && loaded.current.has(directoryPath) && !stale.current.has(directoryPath))
-      return Promise.resolve();
+    if (!refresh && loaded.current.has(directoryPath)) return Promise.resolve();
     setPending((count) => count + 1);
     if (!refresh) setLoadingDirectories((previous) => new Set(previous).add(directoryPath));
     return startRequest(directoryPath, refresh);
