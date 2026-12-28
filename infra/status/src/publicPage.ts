@@ -231,15 +231,18 @@ const describeDay = (value: Day) => {
   return `${shortDay(value.at)}: ${value.checks === 0 ? "not checked" : bad.join(", ") || "working"}`;
 };
 
-/** Rounds down, so any downtime shows. Slow minutes count as up. */
+/**
+ * Rounds down, so any downtime shows. Slow minutes count as up. A percentage of a few weeks swings
+ * with every outage, so until the history is complete this only says when it starts.
+ */
 const describeUptime = (days: ReadonlyArray<Day>) => {
   const first = days.find(({ checks }) => checks > 0);
   if (first === undefined) return "No checks yet";
+  if (first !== days[0]) return `Checked since ${shortDay(first.at)}`;
   const checks = days.reduce((sum, value) => sum + value.checks, 0);
   const down = days.reduce((sum, value) => sum + value.down, 0);
   const percent = Math.floor(((checks - down) / checks) * 10_000) / 100;
-  const since = first === days[0] ? `over ${HISTORY_DAYS} days` : `since ${shortDay(first.at)}`;
-  return `${percent}% uptime ${since}`;
+  return `${percent}% uptime over ${HISTORY_DAYS} days`;
 };
 
 const serviceRow = ({ name, days }: ServiceUptime, state: ServiceUptime["state"]) => {
