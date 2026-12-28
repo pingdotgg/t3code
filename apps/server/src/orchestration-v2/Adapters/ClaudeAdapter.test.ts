@@ -3572,14 +3572,20 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
   });
 
   it.effect.each([
-    { name: "unknown", version: undefined, resumesAtThinking: false },
-    { name: "malformed unknown", version: "unknown", resumesAtThinking: false },
-    { name: "malformed dev", version: "dev", resumesAtThinking: false },
-    { name: "older", version: "2.1.325", resumesAtThinking: false },
-    { name: "current", version: "2.1.326", resumesAtThinking: true },
+    { name: "unknown", version: undefined, resumesAtThinking: false, segmentOnly: false },
+    {
+      name: "malformed unknown",
+      version: "unknown",
+      resumesAtThinking: false,
+      segmentOnly: false,
+    },
+    { name: "malformed dev", version: "dev", resumesAtThinking: false, segmentOnly: false },
+    { name: "older", version: "2.1.325", resumesAtThinking: false, segmentOnly: false },
+    { name: "current", version: "2.1.326", resumesAtThinking: true, segmentOnly: false },
+    { name: "segment-only", version: "2.1.111", resumesAtThinking: false, segmentOnly: true },
   ] as const)(
     "does not retain obsolete thinking-only replies for $name Claude Code",
-    ({ version, resumesAtThinking }) =>
+    ({ version, resumesAtThinking, segmentOnly }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const configDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -3695,7 +3701,15 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
                       uuid: uuid(101),
                       parentUuid: null,
                       logicalParentUuid: uuid(100),
-                      compactMetadata: {},
+                      compactMetadata: segmentOnly
+                        ? {
+                            preservedSegment: {
+                              headUuid: uuid(1),
+                              anchorUuid: uuid(2),
+                              tailUuid: uuid(3),
+                            },
+                          }
+                        : {},
                       sessionId: copyId,
                     },
                     {
@@ -3779,6 +3793,18 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             modelSelection: CLAUDE_TEST_MODEL_SELECTION,
           });
           assert.isNotNull(applied);
+        } else if (segmentOnly) {
+          yield* fileSystem.writeFileString(sourcePath, transcript.join("\n") + "\n");
+          const closesBeforeSegment = h.claude.closeCount();
+          assert.isNull(
+            yield* h.runtime.applyPreparedCompaction!({
+              providerThread: h.providerThread,
+              prepared,
+              modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            }),
+          );
+          assert.equal(h.claude.closeCount(), closesBeforeSegment);
+          yield* h.runtime.discardPreparedCompaction!(prepared);
         } else {
           tailAfterClose = thinkingTail;
           yield* fileSystem.writeFileString(sourcePath, transcript.join("\n") + "\n");

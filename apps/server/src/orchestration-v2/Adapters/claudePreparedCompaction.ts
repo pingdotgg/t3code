@@ -736,6 +736,10 @@ export function claudePreparedCompactionTail(input: {
       retained: retained.length === keep.size ? retained.concat(tail) : undefined,
     };
   }
+  // Older Claude versions only identify the preserved splice by segment. Without the exact
+  // UUIDs, applying the copy could lose a retained thinking-only reply, so fall back to normal
+  // compaction instead of guessing the loader's splice.
+  if (field(metadata, "preservedSegment") !== undefined) return undefined;
   return {
     entries: tail,
     size: tail.length,
