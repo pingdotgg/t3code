@@ -50,6 +50,7 @@ import {
   resolveAttachmentPathById,
   threadHtmlRenderAttachmentIds,
 } from "../attachmentStore.ts";
+import { ATTACHMENT_FILE_MODE } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
@@ -506,6 +507,7 @@ const make = Effect.gen(function* () {
           yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
           yield* fileSystem.copyFile(uploads[index]!.path, path);
           stored.push(attachment);
+          yield* fileSystem.chmod(path, ATTACHMENT_FILE_MODE).pipe(Effect.ignore);
           yield* documents.ensure(path);
         }).pipe(Effect.mapError(() => uploadFailed)),
       { discard: true },

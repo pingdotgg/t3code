@@ -32,12 +32,12 @@ import {
   ClientWebDeployment,
   RpcClientId,
   ThreadId,
-  type MessageId,
 } from "@t3tools/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   ChatAttachmentId,
   PersistChatAttachmentsError,
+  type PersistChatAttachmentsInput,
 } from "@t3tools/contracts/chatAttachment";
 import {
   OrchestrationGetFullThreadDiffError,
@@ -295,6 +295,7 @@ import {
   chatAttachmentStableKey,
   createDeterministicAttachmentId,
 } from "./attachmentStore.ts";
+import { ATTACHMENT_FILE_MODE } from "./attachmentPaths.ts";
 import { parseBase64DataUrl } from "./imageMime.ts";
 import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
@@ -1079,17 +1080,9 @@ function unexpectedCompatibilityError(error: never): never {
   throw new Error(`Unhandled compatibility error: ${String(error)}`);
 }
 
-const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(function* (input: {
-  readonly threadId: ThreadId;
-  readonly messageId: MessageId;
-  readonly attachments: ReadonlyArray<{
-    readonly type: "image";
-    readonly name: string;
-    readonly mimeType: string;
-    readonly sizeBytes: number;
-    readonly dataUrl: string;
-  }>;
-}) {
+export const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(function* (
+  input: PersistChatAttachmentsInput,
+) {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1132,17 +1125,22 @@ const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(fun
         mimeType: attachment.mimeType,
         sizeBytes: attachment.sizeBytes,
       };
-      yield* fileSystem
-        .writeFile(path.join(config.attachmentsDir, attachmentRelativePath(persisted)!), bytes)
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new PersistChatAttachmentsError({
-                message: `Could not persist attachment ${attachment.name}.`,
-                cause,
-              }),
-          ),
-        );
+      const filePath = path.join(config.attachmentsDir, attachmentRelativePath(persisted)!);
+      const write = fileSystem.writeFile(filePath, bytes, { mode: ATTACHMENT_FILE_MODE });
+      yield* write.pipe(
+        // A retry keeps the id, so its read-only file may already be there.
+        Effect.catchIf(
+          (error) => error.reason._tag === "PermissionDenied",
+          () => fileSystem.remove(filePath, { force: true }).pipe(Effect.andThen(write)),
+        ),
+        Effect.mapError(
+          (cause) =>
+            new PersistChatAttachmentsError({
+              message: `Could not persist attachment ${attachment.name}.`,
+              cause,
+            }),
+        ),
+      );
       return persisted;
     }),
     { concurrency: 2 },

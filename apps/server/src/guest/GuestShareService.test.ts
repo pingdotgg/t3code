@@ -955,6 +955,7 @@ it.effect("refuses too many files, too many bytes, and images that are not what 
       attachment: message!.attachments![2]!,
     });
     assert.isNotNull(document);
+    assert.equal((yield* (yield* FileSystem.FileSystem).stat(document)).mode & 0o222, 0);
     const extracted = yield* DocumentText.resolveExtractedTextPath(document);
     assert.isDefined(extracted);
     assert.include(yield* (yield* FileSystem.FileSystem).readFileString(extracted), "Available");

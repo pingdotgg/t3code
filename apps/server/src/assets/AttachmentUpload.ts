@@ -28,7 +28,11 @@ import {
   resolveAttachmentPathById,
   sweepStalePendingAttachments,
 } from "../attachmentStore.ts";
-import { attachmentStoragePaths, resolveAttachmentRelativePath } from "../attachmentPaths.ts";
+import {
+  ATTACHMENT_FILE_MODE,
+  attachmentStoragePaths,
+  resolveAttachmentRelativePath,
+} from "../attachmentPaths.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import * as ServerConfig from "../config.ts";
@@ -258,7 +262,7 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
           return receivedBytes <= claims.sizeBytes;
         }),
       ),
-      fileSystem.sink(partPath),
+      fileSystem.sink(partPath, { mode: ATTACHMENT_FILE_MODE }),
     );
     if (receivedBytes !== claims.sizeBytes) {
       return {
