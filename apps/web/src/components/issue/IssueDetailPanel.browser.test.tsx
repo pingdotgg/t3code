@@ -213,6 +213,17 @@ describe("IssueDetailPanel", () => {
     await expect.element(description).toBeDisabled();
     await act(async () => savedAgain.resolve(AsyncResult.success(undefined)));
     await expect.element(description).toBeEnabled();
+
+    // Switching fields and reopening the same editor starts a new edit session.
+    const savedThird = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
+    state.update.mockImplementationOnce(() => savedThird.promise);
+    await userEvent.click(page.getByRole("button", { name: "Edit title" }));
+    await userEvent.type(input, " once more{Enter}");
+    await userEvent.click(editDescriptionButton);
+    await userEvent.click(page.getByRole("button", { name: "Edit title" }));
+    await expect.element(input).toBeDisabled();
+    await act(async () => savedThird.resolve(AsyncResult.success(undefined)));
+    await expect.element(input).toBeEnabled();
   });
 
   it("leaves a newly opened title editor alone when the description finishes saving", async () => {

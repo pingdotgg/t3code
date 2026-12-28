@@ -505,6 +505,7 @@ export function IssueDetailPanel({
   const editTitleButtonRef = useRef<HTMLButtonElement>(null);
   const titleFormRef = useRef<HTMLFormElement>(null);
   const editDescriptionButtonRef = useRef<HTMLButtonElement>(null);
+  const editSessionRef = useRef(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the issue scroller before paint, including when detail loads after a remount
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
@@ -606,7 +607,13 @@ export function IssueDetailPanel({
     }
   };
 
+  const openEditing = (target: "title" | "body") => {
+    editSessionRef.current += 1;
+    setEditing(target);
+  };
+
   const cancelEditing = (target: "title" | "body") => {
+    editSessionRef.current += 1;
     flushSync(() => setEditing(null));
     if (target === "title") {
       editTitleButtonRef.current?.focus({ preventScroll: true });
@@ -616,6 +623,7 @@ export function IssueDetailPanel({
   };
 
   const save = async (patch: { title?: string; body?: string }) => {
+    const saveSession = editSessionRef.current;
     setSaving(true);
     const result = await update({ environmentId, input: { ...reference, ...patch } });
     setSaving(false);
@@ -631,14 +639,15 @@ export function IssueDetailPanel({
       return;
     }
     refreshIssueLists(environmentId);
+    if (editSessionRef.current !== saveSession) return;
     // The disabled input drops focus to body while saving; don't steal it if the user moved on.
     const active = document.activeElement;
     const titleForm = titleFormRef.current;
     const focusHeld = active === document.body || titleForm?.contains(active) === true;
     if (patch.title !== undefined && titleForm !== null && focusHeld) cancelEditing("title");
     else {
-      const saved = patch.title === undefined ? "body" : "title";
-      setEditing((current) => (current === saved ? null : current));
+      editSessionRef.current += 1;
+      setEditing(null);
     }
   };
 
@@ -835,7 +844,7 @@ export function IssueDetailPanel({
                   aria-label={gt`Edit title`}
                   onClick={() => {
                     setTitleDraft(detail.title);
-                    setEditing("title");
+                    openEditing("title");
                   }}
                 />
               ) : null}
@@ -876,7 +885,7 @@ export function IssueDetailPanel({
               <PullRequestEditButton
                 ref={editDescriptionButtonRef}
                 aria-label={gt`Edit description`}
-                onClick={() => setEditing("body")}
+                onClick={() => openEditing("body")}
               />
             ) : null
           }
