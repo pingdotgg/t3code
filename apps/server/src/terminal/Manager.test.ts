@@ -2311,20 +2311,31 @@ it.layer(
     }),
   );
 
-  it.effect("gives terminal shells a UTF-8 character locale when the server has none", () =>
-    Effect.gen(function* () {
-      // launchd and systemd start the background service with no LANG or LC_*.
-      const { manager, ptyAdapter } = yield* createManager(5, {
-        env: { PATH: "/usr/bin:/bin", TEST_TERMINAL_KEEP: "keep-me" },
-      });
-      yield* manager.open(openInput());
-      const env = ptyAdapter.spawnInputs[0]?.env;
-      expect(env).toBeDefined();
-      if (!env) return;
-
-      const characterLocale = env.LC_ALL || env.LC_CTYPE || env.LANG;
-      expect(characterLocale).toMatch(/UTF-?8/i);
-    }).pipe(Effect.provide(layerWithHostPlatform("darwin"))),
+  it.effect.each([
+    ["darwin", false, "en_US.UTF-8"],
+    ["linux", true, "C.UTF-8"],
+    ["linux", false, undefined],
+  ] as const)(
+    "a %s server with no locale, C.UTF-8 installed: %s, gives terminal shells %s",
+    ([platform, installed, expected]) =>
+      Effect.gen(function* () {
+        // launchd and systemd start the background service with no LANG or LC_*.
+        const fs = yield* FileSystem.FileSystem;
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          env: { PATH: "/usr/bin:/bin" },
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            exists: (path) =>
+              path === "/usr/lib/locale/C.utf8/LC_CTYPE"
+                ? Effect.succeed(installed)
+                : fs.exists(path),
+          }),
+        );
+        yield* manager.open(openInput());
+        expect(ptyAdapter.spawnInputs).toHaveLength(1);
+        expect(ptyAdapter.spawnInputs[0]?.env.LC_CTYPE).toBe(expected);
+      }).pipe(Effect.provide(layerWithHostPlatform(platform))),
   );
 
   it.effect("strips AppImage runtime env from terminal sessions", () =>

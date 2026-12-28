@@ -4905,10 +4905,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       activityRunStatus: null,
       pendingBackgroundTasks: [{ taskId: "sleep-600", kind: "command", awaited: true }],
     },
-    {
-      ...shell("thread:a-archived", "project:a", false),
-      archivedAt: DateTime.makeUnsafe("2026-01-03T00:00:00Z"),
-    },
   ];
   const activePage =
     (
@@ -4943,16 +4939,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
           const threadIds = options?.threadIds ?? shells.map((thread) => thread.id);
           shellRequests.push(threadIds);
           const requested = shells.filter((thread) => threadIds.includes(thread.id));
-          // As the store does, archived shells come back in `archivedThreads`.
-          return Effect.succeed(
-            Effect.succeed({
-              ...makeShellSnapshot(requested.filter((thread) => thread.archivedAt === null)),
-              archivedThreads:
-                options?.location === "active"
-                  ? []
-                  : requested.filter((thread) => thread.archivedAt !== null),
-            }),
-          );
+          return Effect.succeed(Effect.succeed(makeShellSnapshot(requested)));
         },
       }),
     wrapProjects: (real) =>
@@ -5050,18 +5037,34 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
     }).pipe(Effect.provide(service)),
   );
 
-  it.effect("lists archived threads only when asked", () =>
+  it.effect("keeps tied archived threads on separate pages", () =>
     Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-      const archived = yield* mcp.listThreads(client, { allProjects: true, archived: true });
-      assert.equal(archived.total, 1);
-      assert.deepStrictEqual(
-        archived.threads.map((thread) => [thread.threadId, thread.archivedAt]),
-        [["thread:a-archived", "2026-01-03T00:00:00.000Z"]],
-      );
+      const ids = [ThreadId.make("thread:archive-Z"), ThreadId.make("thread:archive-a")];
+      for (const id of ids) {
+        yield* store.apply(
+          threadCreatedEvent(`create:${id}`, makeThread(id, EPOCH, { archivedAt: EPOCH })),
+        );
+      }
+      ids.sort((a, b) => b.localeCompare(a));
+      for (const [cursor, id] of ids.entries()) {
+        const page = yield* mcp.listThreads(client, {
+          allProjects: true,
+          archived: true,
+          limit: 1,
+          cursor,
+        });
+        assert.equal(page.total, ids.length);
+        assert.equal(page.nextCursor, cursor === 0 ? 1 : null);
+        assert.deepStrictEqual(
+          page.threads.map((thread) => [thread.threadId, thread.archivedAt]),
+          [[id, DateTime.formatIso(EPOCH)]],
+        );
+      }
       const active = yield* mcp.listThreads(client, { allProjects: true });
-      assert.isFalse(active.threads.some((thread) => thread.threadId === "thread:a-archived"));
-    }).pipe(Effect.provide(service)),
+      assert.isFalse(active.threads.some((thread) => ids.includes(thread.threadId)));
+    }).pipe(Effect.provide(layerOrchestratorMcp())),
   );
 
   it.effect("does not list the copy of a moved thread as an ordinary active thread", () => {

@@ -684,7 +684,7 @@ export function readHtmlRenderSelection(data: unknown) {
   const { jsonrpc, method, params } = data as Record<string, unknown>;
   if (jsonrpc !== "2.0" || method !== SELECTION_METHOD) return undefined;
   if (typeof params !== "object" || params === null) return undefined;
-  const { text, left, top, bottom } = params as Record<string, unknown>;
+  const { text, left, right, top, bottom } = params as Record<string, unknown>;
   if (
     typeof text !== "string" ||
     text.length > 8001 ||
@@ -696,7 +696,15 @@ export function readHtmlRenderSelection(data: unknown) {
     !Number.isFinite(bottom)
   )
     return undefined;
-  return text.trim() ? { text, left, top, bottom } : null;
+  if (!text.trim()) return null;
+  return {
+    text,
+    left,
+    // Older servers inject a script that does not report it.
+    right: typeof right === "number" && Number.isFinite(right) ? right : undefined,
+    top,
+    bottom,
+  };
 }
 
 /** Whether a selection message was sent because the page scrolled, not because it lost focus. */
