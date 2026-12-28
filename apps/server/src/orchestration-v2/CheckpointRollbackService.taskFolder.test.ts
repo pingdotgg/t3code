@@ -666,7 +666,9 @@ it.live("retries a provider rollback commit after projection commit", () =>
         last,
         yield* thread.run(last, "rev-parse", "--git-path", "index.lock"),
       );
-      yield* write(lock, "");
+      // A directory at the lock path cannot be cleared as a stale lock, so Git's index update
+      // fails consistently on every runner.
+      yield* fileSystem.makeDirectory(lock);
       const failedNewRewind = yield* thread.rewind(0).pipe(Effect.flip);
       assert.equal(failedNewRewind.reason, "unexpected-failure");
       assert.equal(rollbackThreadCalls(), 2);
