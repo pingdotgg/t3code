@@ -356,11 +356,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
-    it.effect("ranks exact matches across macOS normalization variants", () =>
+    it.effect("ranks exact matches before fuzzy matches across macOS variants", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-korean-ranking-" });
-        yield* writeTextFile(cwd, "fuzzy/시안-report.md", "fuzzy");
-        yield* writeTextFile(cwd, "exact/시안.md".normalize("NFD"), "exact");
+        yield* writeTextFile(cwd, "archive/보_고_서.md", "fuzzy");
+        yield* writeTextFile(cwd, "보고서.md".normalize("NFD"), "exact");
         const darwinLayer = Layer.effect(
           WorkspaceEntries.WorkspaceEntries,
           WorkspaceEntries.make,
@@ -372,7 +372,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
         );
 
-        for (const query of ["시안.md", "시안.md".normalize("NFD")]) {
+        for (const query of ["보고서.md", "보고서.md".normalize("NFD")]) {
           const result = yield* searchWorkspaceEntries({
             cwd,
             query,
@@ -380,8 +380,38 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
             kind: "file",
           }).pipe(Effect.provide(darwinLayer));
 
-          expect(result.entries).toEqual([{ path: "exact/시안.md", kind: "file" }]);
+          expect(result.entries).toEqual([{ path: "보고서.md", kind: "file" }]);
         }
+      }),
+    );
+
+    it.effect("preserves native ranking for single-form macOS queries", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-native-ranking-" });
+        yield* writeTextFile(cwd, "server.ts", "server");
+        yield* writeTextFile(cwd, "service/store.ts", "store");
+        const darwinLayer = Layer.effect(
+          WorkspaceEntries.WorkspaceEntries,
+          WorkspaceEntries.make,
+        ).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(WorkspacePaths.layer),
+          Layer.provide(VcsProcess.layer),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
+        );
+
+        const result = yield* searchWorkspaceEntries({
+          cwd,
+          query: "servre.ts",
+          limit: 2,
+          kind: "file",
+        }).pipe(Effect.provide(darwinLayer));
+
+        expect(result.entries.map((entry) => entry.path)).toEqual([
+          "server.ts",
+          "service/store.ts",
+        ]);
       }),
     );
 

@@ -449,6 +449,14 @@ export const make = Effect.gen(function* () {
           );
         }
         const queryVariants = searchQueryVariants(normalizedQuery);
+        if (queryVariants.length === 1) {
+          return yield* searchIndex.search(
+            queryVariants[0]!,
+            input.limit,
+            input.kind,
+            input.imageOnly,
+          );
+        }
         const results = yield* Effect.forEach(
           queryVariants,
           (query) => searchIndex.search(query, input.limit, input.kind, input.imageOnly),
