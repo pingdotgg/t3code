@@ -1634,6 +1634,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return yield* scanGitlinks(cwd);
   });
 
+  // Removing .gitmodules leaves populated submodules in the index. Every turn asks, so an index
+  // only Git can read falls back to that file instead of a scan.
+  const mayHaveSubmodules = Effect.fnUntraced(function* (topLevel: string) {
+    const meta = yield* inspectWorkspaceIndex(topLevel);
+    if (meta !== null) return meta.hasGitlinks;
+    return yield* fileSystem
+      .exists(path.join(topLevel, ".gitmodules"))
+      .pipe(Effect.orElseSucceed(() => true));
+  });
+
   // Status hides edits to assume-unchanged and skip-worktree entries; a capture reads them.
   const hasFlaggedIndexEntries = Effect.fn("GitVcsDriver.hasFlaggedIndexEntries")(function* (
     cwd: string,
@@ -3101,12 +3111,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       if (preparing) return null;
 
       // The tree records only each submodule's HEAD, so submodules keep their own ref.
-      const hasSubmodules =
-        topLevel === undefined ||
-        (yield* fileSystem
-          .exists(path.join(topLevel, ".gitmodules"))
-          .pipe(Effect.orElseSucceed(() => true)));
-      if (!hasSubmodules) return range;
+      if (topLevel !== undefined && !(yield* mayHaveSubmodules(topLevel))) return range;
       // A submodule that cannot be captured drops its ref, so restore leaves it alone.
       yield* listSubmodules(input.cwd).pipe(
         Effect.flatMap((submodules) =>
@@ -3531,10 +3536,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       });
       if (!unchanged) return false;
       // Submodules keep the checkpoint under the same ref, so each has to be unchanged as well.
-      const hasSubmodules = yield* fileSystem
-        .exists(path.join(topLevel, ".gitmodules"))
-        .pipe(Effect.orElseSucceed(() => true));
-      if (hasSubmodules) {
+      if (yield* mayHaveSubmodules(topLevel)) {
         for (const cwd of yield* listSubmodules(input.cwd)) {
           const copied = yield* checkpoints.copyCheckpointRefIfUnchanged({
             cwd,
