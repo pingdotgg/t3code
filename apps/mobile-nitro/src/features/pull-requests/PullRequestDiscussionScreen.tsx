@@ -50,6 +50,7 @@ function ReplyComposer(props: {
       placeholder={m(msg("Reply…"))}
       bottomInset={props.bottomInset}
       savedDraft={store.draft.comment}
+      draftLoading={!store.ready}
       draftError={store.error}
       onDraftChange={(comment) => store.update((draft) => ({ ...draft, comment }))}
       onSend={async (body) => {

@@ -1473,7 +1473,7 @@ export async function archiveCloudComposerDrafts(
   await flushComposerDrafts();
 }
 
-function sameDraftAttachmentIds(
+export function sameDraftAttachmentIds(
   left: ReadonlyArray<DraftComposerAttachment>,
   right: ReadonlyArray<DraftComposerAttachment>,
 ): boolean {

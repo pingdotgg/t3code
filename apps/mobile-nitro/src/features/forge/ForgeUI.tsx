@@ -131,6 +131,8 @@ export function CommentComposer(props: {
   readonly bottomInset?: number;
   /** The caller's saved text, which `onDraftChange` keeps up to date. */
   readonly savedDraft?: string;
+  /** Set while the saved text loads, so nothing typed can replace it. */
+  readonly draftLoading?: boolean;
   /** Why the caller could not read or save it. */
   readonly draftError?: string | null;
   readonly onDraftChange?: (text: string) => void;
@@ -229,6 +231,7 @@ export function CommentComposer(props: {
       >
         <TextInput
           ref={input}
+          isUserInteractionEnabled={props.draftLoading !== true}
           multiline
           defaultValue={draft}
           placeholder={props.placeholder}

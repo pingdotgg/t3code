@@ -283,7 +283,7 @@ export function deriveHomeEmptyState(
   const emptyState = deriveEmptyState(catalogState, projectCount, resolve);
   return {
     ...emptyState,
-    showsAddEnvironment: !emptyState.loading && !catalogState.hasReadyEnvironment,
+    showsAddEnvironment: !emptyState.loading && !catalogState.hasConnections,
   };
 }
 
