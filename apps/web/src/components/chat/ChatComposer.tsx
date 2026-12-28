@@ -618,6 +618,7 @@ export interface ChatComposerProps {
     readonly url: string | null;
     readonly contextIds?: ReadonlyArray<ComposerContextId> | undefined;
   }> | null;
+  queuedEditSendsNow: boolean;
   removedEditingQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding> | undefined;
   onRemoveEditingQueuedAttachment: (attachmentId: string) => void;
   onRestoreEditingQueuedAttachment?: ((attachment: ContractChatAttachment) => void) | undefined;
@@ -5598,6 +5599,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     canResume={showResumeAction}
                     preserveComposerFocusOnPointerDown={isMobileViewport}
                     isEditingQueuedMessage={isEditingQueuedMessage}
+                    queuedEditSendsNow={props.queuedEditSendsNow}
                     onSubmitMessage={handleSubmitMessageStable}
                     onResume={onResume}
                     onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}

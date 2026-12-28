@@ -582,6 +582,68 @@ describe("VoiceInputController", () => {
     expect(harness.controller.currentState.error).toContain("draft changed");
   });
 
+  it("follows what is being said into another draft when its own closes", async () => {
+    const transcription = deferred<string>();
+    const transcriptionEntered = deferred<void>();
+    const harness = createHarness({
+      getTranscriber: () => ({
+        prepare: async () =>
+          preparedTranscription(() => {
+            transcriptionEntered.resolve(undefined);
+            return transcription.promise;
+          }),
+      }),
+    });
+    await harness.controller.start();
+    const stopping = harness.controller.stop();
+    await transcriptionEntered.promise;
+    const thread = draft({
+      ownerKey: "environment:thread-draft",
+      text: "other work",
+      selection: { start: 10, end: 10 },
+    });
+    harness.setDraft(thread);
+    harness.controller.moveToDraft(thread);
+    transcription.resolve("late text");
+    await stopping;
+
+    expect(harness.commits.map(({ text }) => text)).toEqual(["other work late text"]);
+  });
+
+  it("retries a failed recording into the draft it moved to", async () => {
+    const failing = deferred<string>();
+    const entered = deferred<void>();
+    let attempts = 0;
+    const harness = createHarness({
+      retryFailedRecording: true,
+      getTranscriber: () => ({
+        prepare: async () =>
+          preparedTranscription(async () => {
+            attempts += 1;
+            if (attempts > 1) return "said once";
+            entered.resolve(undefined);
+            return failing.promise;
+          }),
+      }),
+    });
+    await harness.controller.start();
+    const stopping = harness.controller.stop();
+    await entered.promise;
+    const thread = draft({
+      ownerKey: "environment:thread-draft",
+      text: "",
+      selection: { start: 0, end: 0 },
+    });
+    harness.setDraft(thread);
+    harness.controller.moveToDraft(thread);
+    failing.reject(new Error("offline"));
+    await stopping;
+    await harness.controller.start();
+
+    expect(harness.recorder.record).toHaveBeenCalledOnce();
+    expect(harness.commits.map(({ text }) => text)).toEqual(["said once"]);
+  });
+
   it("discards recorder errors and audio interruptions without transcribing", async () => {
     const transcribe = vi.fn(async () => "ignored");
     const preparationEntered = deferred<AbortSignal>();

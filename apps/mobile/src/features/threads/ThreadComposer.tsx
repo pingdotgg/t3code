@@ -141,7 +141,7 @@ import {
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
-import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
+import { ComposerQueuedEditAttachments, useQueuedEditStatus } from "./ComposerQueuedEdit";
 import { watchShownPage } from "./threadForkNavigation";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
@@ -432,9 +432,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     fork: handlesFork && draftContext === undefined,
     freshSession: props.onFreshSession !== undefined && draftContext === undefined,
   });
+  const { agentReady: queuedEditSendsNow } = useQueuedEditStatus(
+    { environmentId: props.environmentId, threadId: props.selectedThread.id },
+    queuedEdit?.edit.runId ?? null,
+  );
   const sendPresentation = resolveComposerSendPresentation(
     {
       editingQueuedMessage: queuedEdit !== null,
+      queuedEditSendsNow,
       running: props.activeThreadBusy && !draftRunsLocally,
       canSteer: props.canSteerActiveTurn,
       followUpBehavior: props.followUpBehavior,
@@ -554,6 +559,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     findSelectedModel(selectedProviderStatus ?? undefined, currentModelSelection.model)
       ?.supportsAudioInput === true;
   const composerLocked = props.interactionLocked === true || queuedEdit?.saving === true;
+  const queuedEditIsOpen = () =>
+    queuedEdit !== null && getQueuedRunEdit(composerOwnerKey)?.runId === queuedEdit.edit.runId;
   const voiceInput = useVoiceInputController({
     disabled: composerLocked,
     ownerKey: composerDraftKey,
@@ -570,14 +577,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 })),
               capabilities: props.serverConfig?.environment.capabilities,
               durationMillis,
-              draftKey: composerDraftKey,
+              // A queued edit can close under its recording, which goes on in the thread's draft.
+              draftKey:
+                queuedEdit !== null && !queuedEditIsOpen() ? composerOwnerKey : composerDraftKey,
               uri,
               signal,
               maxBytes: maxAudioBytes,
               readExistingCount: () => {
-                if (!queuedEdit) return 0;
-                const edit = getQueuedRunEdit(composerOwnerKey);
-                if (edit?.runId !== queuedEdit.edit.runId) return null;
+                const edit = queuedEditIsOpen() ? getQueuedRunEdit(composerOwnerKey) : null;
+                if (edit === null) return 0;
                 return keptQueuedEditAttachments(
                   edit,
                   getComposerDraftSnapshot(composerDraftKey).context,

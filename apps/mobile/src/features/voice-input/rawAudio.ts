@@ -34,6 +34,8 @@ export async function attachVoiceRecording(input: {
   readonly readExistingCount: () => number | null;
 }) {
   const operation = startComposerDraftOperation(input.draftKey);
+  // A queued edit can close under its recording, which then follows it into the thread's draft.
+  operation.startAttachmentImport();
   const cancelled = () => input.signal.aborted || operation.signal.aborted;
   try {
     const maxBytes = clampFileAttachmentUploadBytes(input.maxBytes);
@@ -60,7 +62,7 @@ export async function attachVoiceRecording(input: {
       await removePersistedComposerAttachmentFile(attachment.fileUri);
       return "cancelled" as const;
     }
-    const rejected = appendComposerDraftAttachments(input.draftKey, [attachment], {
+    const rejected = appendComposerDraftAttachments(operation.draftKey(), [attachment], {
       maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - existingCount,
       addition: operation.addition,
     });

@@ -53,6 +53,7 @@ import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { toastManager } from "../ui/toast";
+import { isQueuedRunHeldElsewhere, queuedEditHoldsIdleAgent } from "./useQueuedRunEdit";
 
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -108,7 +109,8 @@ export function QueuedRunsControl({
   /** Set while something else holds the composer, such as an open question. */
   readonly workspaceMissing?: boolean;
   readonly editBlockedReason: string | null;
-  readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
+  /** Settles once the edit is open, or the server refused to hold its message. */
+  readonly onEditQueuedRun: (request: EditQueuedRunRequest) => Promise<void> | void;
   readonly onCancelEdit: () => void;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
@@ -141,6 +143,7 @@ export function QueuedRunsControl({
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
+  const agentAwaitsEdit = queuedEditHoldsIdleAgent(workflow, props.editingRunId);
   const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
     !props.workspaceMissing &&
     (workflow?.canSendNow === true ||
@@ -164,6 +167,7 @@ export function QueuedRunsControl({
       messageId: run.userMessageId,
       startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
       stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
+      heldElsewhere: isQueuedRunHeldElsewhere(run),
       serverIndex,
       text,
       // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
@@ -186,6 +190,7 @@ export function QueuedRunsControl({
       messageId: null,
       startsOwnTurn: false,
       stopBlocksPromotion: false,
+      heldElsewhere: false,
       serverIndex: null,
       text: message.text,
       editable: true,
@@ -228,6 +233,12 @@ export function QueuedRunsControl({
     }
   };
 
+  const edit = async (request: EditQueuedRunRequest) => {
+    setBusyRunId(request.runId);
+    await props.onEditQueuedRun(request);
+    setBusyRunId(null);
+  };
+
   useImperativeHandle(ref, () => ({
     steerNext(repeat) {
       const next = queued[0];
@@ -249,6 +260,7 @@ export function QueuedRunsControl({
       if (
         !latest ||
         latest.context?.guest !== undefined ||
+        isQueuedRunHeldElsewhere(latest.run) ||
         props.editingRunId !== null ||
         props.isSavingEdit === true ||
         props.editBlockedReason !== null ||
@@ -258,7 +270,7 @@ export function QueuedRunsControl({
       }
       if (!repeat) {
         setShowAll(true);
-        props.onEditQueuedRun({
+        void edit({
           runId: latest.run.id,
           messageId: latest.run.userMessageId,
           text: latest.text,
@@ -322,6 +334,9 @@ export function QueuedRunsControl({
             other: part`${{ count: items.length }} queued`,
           },
         )}`}
+        {items.some((item) => item.heldElsewhere)
+          ? ` ${gt`Another window or device is editing this message`}`
+          : null}
       </span>
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {
@@ -446,10 +461,24 @@ export function QueuedRunsControl({
                     <T>Saving</T>
                   </span>
                 ) : null}
+                {item.heldElsewhere && !isEditing ? (
+                  <span className="px-1">
+                    <T>Being edited elsewhere</T>
+                  </span>
+                ) : null}
                 {isEditing ? (
                   <>
-                    <span className="px-1 text-foreground">
-                      <T>Editing in the composer</T>
+                    <span className="flex items-center gap-1.5 px-1 text-foreground" role="status">
+                      {agentAwaitsEdit ? (
+                        <>
+                          <span aria-hidden className="size-1.5 rounded-full bg-success" />
+                          <T>Agent is ready, waiting for your edit</T>
+                        </>
+                      ) : item.heldElsewhere ? (
+                        <T>Being edited elsewhere</T>
+                      ) : (
+                        <T>Editing in the composer</T>
+                      )}
                     </span>
                     <Button
                       size="xs"
@@ -468,6 +497,9 @@ export function QueuedRunsControl({
                       render={<span className="flex shrink-0" />}
                       label={
                         props.editBlockedReason ??
+                        (item.heldElsewhere
+                          ? gt`Another window or device is editing this message`
+                          : null) ??
                         (item.serverIndex === queued.length - 1 && props.editShortcutLabel
                           ? gt`Edit in the composer (${{ shortcut: props.editShortcutLabel }})`
                           : gt`Edit in the composer`)
@@ -480,13 +512,14 @@ export function QueuedRunsControl({
                         disabled={
                           item.runId === null ||
                           !item.editable ||
+                          item.heldElsewhere ||
                           busyRunId !== null ||
                           props.isSavingEdit === true ||
                           props.editBlockedReason !== null
                         }
                         onClick={() => {
                           if (item.runId !== null && item.messageId !== null) {
-                            props.onEditQueuedRun({
+                            void edit({
                               runId: item.runId,
                               messageId: item.messageId,
                               text: item.text,

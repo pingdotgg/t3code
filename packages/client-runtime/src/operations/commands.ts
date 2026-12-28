@@ -313,6 +313,12 @@ export interface CancelQueuedRunInput extends ThreadCommandInput {
   readonly runId: RunId;
 }
 
+export interface HoldQueuedRunForEditInput extends ThreadCommandInput {
+  readonly runId: RunId;
+  readonly holdId: string;
+  readonly held: boolean;
+}
+
 export interface ReorderQueuedRunInput extends ThreadCommandInput {
   readonly runId: RunId;
   readonly beforeRunId: RunId | null;
@@ -325,6 +331,8 @@ export interface RetryWorkspacePreparationInput extends ThreadCommandInput {
 export interface EditQueuedRunInput extends ThreadCommandInput {
   readonly modelSelection?: ModelSelection;
   readonly runId: RunId;
+  /** The editor's hold; a server refuses to save over another editor's. */
+  readonly holdId?: string | undefined;
   readonly text: string;
   /**
    * Full replacement attachment list for the queued message. Omitted =
@@ -1378,6 +1386,23 @@ export const cancelQueuedRun = Effect.fn("EnvironmentCommands.cancelQueuedRun")(
   });
 });
 
+/** Succeeds with false when the server refused the hold, as it does once the run left the queue. */
+export const holdQueuedRunForEdit = Effect.fn("EnvironmentCommands.holdQueuedRunForEdit")(
+  function* (input: HoldQueuedRunForEditInput) {
+    return yield* dispatch({
+      type: "queued-run.edit-hold",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      runId: input.runId,
+      holdId: input.holdId,
+      held: input.held,
+    }).pipe(
+      Effect.as(true),
+      Effect.catchTags({ OrchestrationV2DispatchCommandError: () => Effect.succeed(false) }),
+    );
+  },
+);
+
 export const reorderQueuedRun = Effect.fn("EnvironmentCommands.reorderQueuedRun")(function* (
   input: ReorderQueuedRunInput,
 ) {
@@ -1414,6 +1439,7 @@ export const editQueuedRun = Effect.fn("EnvironmentCommands.editQueuedRun")(func
     threadId: input.threadId,
     runId: input.runId,
     text: input.text,
+    ...(input.holdId === undefined ? {} : { holdId: input.holdId }),
     ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
     ...(attachments === undefined ? {} : { attachments }),
     ...(input.edit?.context && attachments

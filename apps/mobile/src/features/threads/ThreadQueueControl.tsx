@@ -3,6 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunsAtom,
+  makeQueuedRunEditHolder,
   queuedRunEditBlockedReason,
 } from "@t3tools/client-runtime/queued-run-edit";
 import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
@@ -50,10 +51,12 @@ import { environmentServerConfigsAtom, serverEnvironment } from "../../state/ser
 import { useEnvironmentScope } from "../../state/session";
 import { useModelMentions } from "../../state/model-mentions";
 import { assetImageSource } from "../../lib/assetImageSource";
+import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   beginQueuedRunEdit,
   isQueuedRunEditSaving,
+  isQueuedRunHeldElsewhere,
   useQueuedRunEdit,
   useQueuedRunEditSaving,
 } from "../../state/queued-run-edit";
@@ -201,7 +204,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       if (editBlockedReason !== null || isSavingEdit || isQueuedRunEditSaving(threadKey)) return;
       const entry = queuedRuns[index]!;
       void Haptics.selectionAsync();
-      beginQueuedRunEdit(
+      busyRef.current = true;
+      setBusyRunId(runId);
+      const opened = await beginQueuedRunEdit(
         threadKey,
         {
           runId,
@@ -223,8 +228,22 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             (get) => get(environmentThreadDetails.quietThreadAtom(target))?.projection.runs ?? null,
           ),
         }),
+        makeQueuedRunEditHolder({
+          registry: appAtomRegistry,
+          command: threadEnvironment.holdQueuedRunForEdit,
+          sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
+          environmentId: target.environmentId,
+          threadId: target.threadId,
+          runId,
+        }),
       );
-      navigation.goBack();
+      busyRef.current = false;
+      setBusyRunId(null);
+      // The sheet may have been closed while the server answered.
+      if (opened === "opened" && navigation.isFocused()) navigation.goBack();
+      // A refused message was sent, removed or opened elsewhere, which its row shows by itself.
+      if (opened === "unreachable")
+        Dialog.alert(m(msg("Could not edit message")), m(msg("The environment is not connected.")));
       return;
     }
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
@@ -332,7 +351,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             !queuedRuns[index]!.stopBlocksPromotion &&
             (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
-          editBlocked: editBlockedReason !== null,
+          editBlocked: editBlockedReason !== null || isQueuedRunHeldElsewhere(run),
           isEditing: editing?.runId === run.id,
           isSavingEdit,
           isGuestMessage: context?.guest !== undefined,
@@ -432,6 +451,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         {gt({
                           context: "status badge on the queued message being edited",
                         })`Editing`.toUpperCase()}
+                      </Text>
+                    ) : isQueuedRunHeldElsewhere(run) ? (
+                      <Text className="shrink-0 text-2xs text-foreground-muted">
+                        <T>Being edited elsewhere</T>
                       </Text>
                     ) : null}
                   </Pressable>

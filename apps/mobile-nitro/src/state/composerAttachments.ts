@@ -653,7 +653,8 @@ function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
 const ATTACHMENT_LIMIT_MESSAGE = msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`;
 
 export async function addVoiceRecording(input: {
-  readonly key: string;
+  /** Read once the recording is saved: a queued edit can close under it, into the thread's draft. */
+  readonly destination: () => { readonly key: string; readonly existingCount: number };
   readonly environmentId: EnvironmentId;
   readonly path: string;
   readonly driver: string | undefined;
@@ -663,7 +664,6 @@ export async function addVoiceRecording(input: {
   readonly decode: () => Promise<ArrayBuffer>;
   readonly signal: AbortSignal;
   readonly maxBytes: number;
-  readonly existingCount: number;
 }): Promise<void> {
   if (input.signal.aborted) return;
   // The recording has ended: what joins the draft while it is saved goes behind it.
@@ -691,10 +691,11 @@ async function saveVoiceRecording(
   const attachment = name
     ? await copyM4aRecording(input.path, name, limit)
     : await saveWavRecording(await input.decode(), limit);
-  const existing = readDraftAttachments(input.key);
+  const { key, existingCount } = input.destination();
+  const existing = readDraftAttachments(key);
   if (
     input.signal.aborted ||
-    existing.length + input.existingCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+    existing.length + existingCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
   ) {
     await t3Platform().removeCacheFiles(attachment.path);
     if (input.signal.aborted) return;
@@ -703,7 +704,7 @@ async function saveVoiceRecording(
       message: mNow(ATTACHMENT_LIMIT_MESSAGE),
     });
   }
-  setDraft(input.key, input.environmentId, insertInAddedOrder(existing, [attachment], addition));
+  setDraft(key, input.environmentId, insertInAddedOrder(existing, [attachment], addition));
 }
 
 async function copyM4aRecording(

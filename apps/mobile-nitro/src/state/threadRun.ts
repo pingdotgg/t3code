@@ -3,6 +3,7 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
+  makeQueuedRunEditHolder,
   resolveQueuedEditExit,
   withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
@@ -271,7 +272,13 @@ export interface QueuedRunEdit {
 const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({
   registry: appAtomRegistry,
   label: "nitro-queued-run-edits",
+  createClientId: randomUUID,
 });
+
+/** Another window or device is editing this queued message. */
+export const isQueuedRunHeldElsewhere = queuedRunEdits.isHeldElsewhere;
+/** The agent is free and waits for the edit open here, so saving it sends it. */
+export const queuedEditHoldsIdleAgent = queuedRunEdits.holdsIdleAgent;
 
 const NO_EDIT = Atom.make<QueuedRunEdit | null>(null);
 const editAtomFamily = Atom.family((key: string) =>
@@ -360,13 +367,12 @@ function discardEditDraft(ref: ThreadRef, runId: RunId) {
 }
 
 /**
- * The run started or was removed elsewhere. A changed edit moves into the thread's own draft when
- * that is empty and is dropped otherwise; the message keeps its own attachments either way.
+ * The run was sent or removed elsewhere, or sent after this client lost its connection and with it
+ * the hold. A changed edit moves into the thread's own draft when that is empty, or follows it when
+ * it is only text, and is dropped otherwise; the message keeps its own attachments either way.
  */
 function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const key = threadKey(ref);
-  // Dictation begun in the edit would otherwise land in the thread's draft, and send it if queued.
-  globalVoiceSession.cancel(key);
   const editKey = queuedEditDraftKey(key, edit.runId);
   const draft = readComposerDraft(editKey);
   const attachments = readDraftAttachments(editKey);
@@ -374,25 +380,42 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   // The started message keeps its own attachments, so their chips must not follow the edit back.
   const recoveredText = withoutAttachmentChips(draft.text, edit);
   const pasting = draftPastePending(editKey);
-  const threadDraftEmpty =
-    isEmptyComposerDraft(threadDraft) &&
-    readDraftAttachments(key).length === 0 &&
-    !draftImportsPending(key);
+  const threadInUse =
+    !isEmptyComposerDraft(threadDraft) ||
+    readDraftAttachments(key).length > 0 ||
+    draftImportsPending(key);
+  const plainText =
+    attachments.length === 0 &&
+    !pasting &&
+    collectComposerContextReferences(recoveredText).length === 0;
   const exit = resolveQueuedEditExit({
-    editChanged: draft.text !== edit.originalText || attachments.length > 0 || pasting,
+    editChanged:
+      // Speech becomes text only once it stops, so until then the edit looks unchanged.
+      globalVoiceSession.isActive(key) ||
+      draft.text !== edit.originalText ||
+      attachments.length > 0 ||
+      pasting,
     // A cleared edit has nothing to put back, so it can only be discarded.
-    threadDraftEmpty:
-      (recoveredText.trim() !== "" || attachments.length > 0 || pasting) && threadDraftEmpty,
+    fitsThreadDraft:
+      (recoveredText.trim() !== "" || attachments.length > 0 || pasting) &&
+      (!threadInUse || plainText),
   });
   if (exit !== "kept") {
     // An open picker is no change yet, but what the user picks in it should still arrive.
-    if (exit === "clean" && threadDraftEmpty) moveDraftImports(editKey, key, ref.environmentId);
+    if (exit === "clean" && !threadInUse) moveDraftImports(editKey, key, ref.environmentId);
     discardEditDraft(ref, edit.runId);
-    return;
+  } else if (threadInUse) {
+    setComposerDraftText(
+      key,
+      [threadDraft.text.trimEnd(), recoveredText].filter(Boolean).join("\n\n"),
+    );
+    discardEditDraft(ref, edit.runId);
+  } else {
+    setComposerDraftText(editKey, recoveredText);
+    moveComposerDraft(editKey, key);
+    moveDraftAttachments(editKey, key, ref.environmentId);
   }
-  setComposerDraftText(editKey, recoveredText);
-  moveComposerDraft(editKey, key);
-  moveDraftAttachments(editKey, key, ref.environmentId);
+  globalVoiceSession.continueInDraft(key, readComposerDraft(key).text);
 }
 
 const unsentDraftKeysAtom = Atom.make((get) => {
@@ -439,15 +462,30 @@ export function installMovedThreadDrafts(): () => void {
 }
 
 /**
- * Opens a queued message in the composer, in a draft of its own; the edit ends by itself if the
- * run starts.
+ * Opens a queued message in the composer, in a draft of its own, once the server agrees to keep it
+ * queued; until then the composer stays as it was. The edit ends by itself if the run starts.
  */
-export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
+export async function beginQueuedRunEdit(
+  ref: ThreadRef,
+  edit: QueuedRunEdit,
+): Promise<"opened" | "refused" | "unreachable" | "busy"> {
   const key = threadKey(ref);
-  if (isQueuedRunEditSaving(ref)) return;
+  const hold = await queuedRunEdits.acquireHold(
+    key,
+    edit.runId,
+    makeQueuedRunEditHolder({
+      registry: appAtomRegistry,
+      command: threadEnvironment.holdQueuedRunForEdit,
+      sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
+      environmentId: ref.environmentId,
+      threadId: ref.threadId,
+      runId: edit.runId,
+    }),
+  );
+  if (typeof hold === "string") return hold;
   const previous = queuedRunEdits.get(key);
   // The queue's row for the open edit asks again; that edit keeps what was typed and attached.
-  if (previous?.runId === edit.runId) return;
+  if (previous?.runId === edit.runId) return "opened";
   globalVoiceSession.cancel(key);
   if (previous !== null) discardEditDraft(ref, previous.runId);
   discardEditDraft(ref, edit.runId);
@@ -471,8 +509,10 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
         (get) => get(environmentThreadDetails.quietThreadAtom(ref))?.projection.runs ?? null,
       ),
     }),
+    hold,
     onRunLeftQueue: (_key, left) => exitQueuedRunEdit(ref, left),
   });
+  return "opened";
 }
 
 /** Cancels the edit: its draft goes, and the composer is back on the thread's own. */
@@ -552,6 +592,7 @@ export async function saveQueuedRunEdit(
     input: {
       threadId: ref.threadId,
       runId: edit.runId,
+      holdId: queuedRunEdits.holdId(key),
       text: restoreAttachmentOnlyBootstrapPrompt(trimMessageText(text), attachments.length > 0),
       ...(edit.followsThreadSelection ? {} : { modelSelection: edit.modelSelection }),
       edit: {

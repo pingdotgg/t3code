@@ -3,9 +3,9 @@ import {
   VoiceInputController,
   resolveVoiceInputState,
   voiceInputBlocksSubmission,
+  VoiceTranscriptionError,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
-  type VoiceRecordingHandler,
   type VoiceInputFailure,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
@@ -22,7 +22,7 @@ import type {
   SpeechStreamText,
   SpeechTranscriptionOptions,
 } from "@t3tools/contracts/speech";
-import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
+import { encodeSpeechWav, resolveSpeechVocabulary } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
@@ -40,7 +40,12 @@ import {
   useRawAudioChoice,
 } from "./voiceConsent";
 import { getMessages, msg, useMessages } from "gt-react";
-import { translatableError } from "@t3tools/client-runtime/errors";
+import { translatableError, translatableMessage } from "@t3tools/client-runtime/errors";
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
 
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 
@@ -63,8 +68,13 @@ export type VoiceRecordingContext = {
   readonly partialText: boolean;
 };
 
+type AttachVoiceRecording = (
+  wav: Uint8Array<ArrayBuffer>,
+  addition: AttachmentAddition,
+) => Promise<void>;
+
 export type VoiceInputTarget = {
-  readonly attachRecording?: VoiceRecordingHandler | null;
+  readonly attachRecording?: AttachVoiceRecording | null;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
   readonly label: string | null;
@@ -76,6 +86,13 @@ export type VoiceInputTarget = {
   readonly readDraft: () => DraftInput | null;
   readonly commitDraft: (text: string, selection: DraftInput["selection"]) => void;
   readonly readContext: () => VoiceRecordingContext;
+};
+
+type StoredVoiceDraft = {
+  readonly ownerKey: string;
+  readonly readStoredText: () => string | null;
+  readonly commitStoredText: (text: string) => void;
+  readonly attachRecording: AttachVoiceRecording;
 };
 
 export type VoiceInputSessionSnapshot = {
@@ -253,11 +270,27 @@ export class VoiceInputSession {
       recorder: platform.recorder,
       canStart: () => !this.target?.attachRecording || readRawAudioChoice() === true,
       getRecordingHandler: () => {
-        const target = this.target;
-        const attach = target?.attachRecording;
-        if (!target || !attach) return null;
+        if (!this.target?.attachRecording) return null;
         return async (uri, options) => {
-          await attach(uri, options);
+          // The recording has ended: what joins the draft while it is read goes behind it.
+          const addition = beginAttachmentAddition();
+          let target: VoiceInputTarget | null;
+          try {
+            const response = await fetch(uri, { signal: options.signal });
+            const samples = new Float32Array(await response.arrayBuffer());
+            options.signal.throwIfAborted();
+            // Read late: a queued edit can close under its recording, into the thread's draft.
+            target = this.target;
+            if (!target?.attachRecording) {
+              throw new VoiceTranscriptionError({
+                code: "unavailable",
+                ...translatableMessage(msg("This draft is no longer available.")),
+              });
+            }
+            await target.attachRecording(encodeSpeechWav(samples), addition);
+          } finally {
+            endAttachmentAddition(addition);
+          }
           const waiting = this.pendingSubmission && target.waitForSubmission?.(options.signal);
           if (waiting) await waiting;
           if (!options.signal.aborted && this.pendingSubmission?.ownerKey === target.ownerKey) {
@@ -427,6 +460,28 @@ export class VoiceInputSession {
     this.controller.ownerChanged();
   }
 
+  /** The draft for `ownerKey` is closing, but what is being said goes on into `draft`. */
+  moveToDraft(ownerKey: string, draft: StoredVoiceDraft): void {
+    if (this.disposed || this.target?.ownerKey !== ownerKey || this.state.phase === "idle") return;
+    // A queued send was for the closed draft; the transcript waits for the user in this one.
+    this.pendingSubmission = null;
+    const readDraft = () => {
+      const text = draft.readStoredText() ?? "";
+      return { text, selection: { start: text.length, end: text.length } };
+    };
+    this.target = {
+      ...this.target,
+      ownerKey: draft.ownerKey,
+      readDraft,
+      commitDraft: draft.commitStoredText,
+      attachRecording: this.target.attachRecording ? draft.attachRecording : null,
+      waitForDraft: undefined,
+      waitForSubmission: undefined,
+    };
+    this.controller.moveToDraft({ ownerKey: draft.ownerKey, ...readDraft() });
+    this.publish({ ...this.snapshot, target: this.target, sendPending: false });
+  }
+
   dispose(): void {
     this.disposed = true;
     this.pendingSubmission = null;
@@ -460,6 +515,11 @@ export function hasActiveVoiceInput(ownerKey: string): boolean {
     if (session.ownerKey === ownerKey && voiceInputBlocksSubmission(session.state)) return true;
   }
   return false;
+}
+
+/** Moves voice input out of a closing draft. */
+export function moveVoiceInputToDraft(ownerKey: string, draft: StoredVoiceDraft): void {
+  for (const session of sessions.keys()) session.moveToDraft(ownerKey, draft);
 }
 
 export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boolean): boolean {

@@ -397,6 +397,7 @@ export class VoiceInputController {
   private transcriptionAbortController: AbortController | null = null;
   private postProcessingAbortController: AbortController | null = null;
   private skipPostProcessingRequested = false;
+  private startOwnerKey: string | null = null;
   private capturedDraft: VoiceDraftSnapshot | null = null;
   private recordingUri: string | null = null;
   private readonly ownedRecordingUris = new Set<string>();
@@ -423,6 +424,7 @@ export class VoiceInputController {
       this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
       return;
     }
+    this.startOwnerKey = initiatingDraft.ownerKey;
     let sessionToken: VoiceInputSession | null = null;
     const operationToken = ++this.operationToken;
     this.setState({ phase: "preparing", error: null, errorAction: null });
@@ -504,7 +506,7 @@ export class VoiceInputController {
       this.rememberRecordingUri(this.recordingUri);
 
       const capturedDraft = this.dependencies.readDraft();
-      if (!capturedDraft || capturedDraft.ownerKey !== initiatingDraft.ownerKey) {
+      if (!capturedDraft || capturedDraft.ownerKey !== this.startOwnerKey) {
         this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
         return;
       }
@@ -626,6 +628,15 @@ export class VoiceInputController {
     }
   }
 
+  /** Keeps voice input going into `draft` when the draft it started in closes under it. */
+  moveToDraft(draft: VoiceDraftSnapshot): void {
+    this.startOwnerKey = draft.ownerKey;
+    if (this.capturedDraft) this.capturedDraft = draft;
+    if (this.retryRecording) {
+      this.retryRecording = { ...this.retryRecording, ownerKey: draft.ownerKey };
+    }
+  }
+
   ownerChanged(): void {
     if (this.state.phase === "idle") return;
     this.cancel();
@@ -724,7 +735,7 @@ export class VoiceInputController {
           ) {
             this.retryRecording = {
               uri: recordingUri,
-              ownerKey: capturedDraft.ownerKey,
+              ownerKey: (this.capturedDraft ?? capturedDraft).ownerKey,
               transcription,
             };
           }
@@ -773,8 +784,10 @@ export class VoiceInputController {
         await pendingInput;
         if (!this.isCurrent(operationToken)) return;
       }
+      // Read again: `moveToDraft` may have replaced it while the transcript was on its way.
+      const commitDraft = this.capturedDraft ?? capturedDraft;
       const result = resolveTranscriptCommit(
-        capturedDraft,
+        commitDraft,
         this.dependencies.readDraft(),
         transcript,
         transcription.locale,
@@ -794,7 +807,7 @@ export class VoiceInputController {
 
       const { locale } = transcription;
       this.dependencies.commitDraft(result.text, result.selection, (draft, edit) =>
-        resolveTranscriptCommit(capturedDraft, draft, transcript, locale, edit),
+        resolveTranscriptCommit(commitDraft, draft, transcript, locale, edit),
       );
       this.dependencies.onDraftCommitted?.();
       this.setState(IDLE_STATE);

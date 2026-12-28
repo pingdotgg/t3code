@@ -54,8 +54,12 @@ interface RunStatus {
 }
 
 const mocks = await vi.hoisted(async () => {
-  const { Atom } = await import("effect/reactivity");
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  const Effect = await import("effect/Effect");
   return {
+    holdQueuedRun: vi.fn((_registry: unknown, _value: unknown) =>
+      Effect.succeed(AsyncResult.success(true)),
+    ),
     editQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     promoteQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
     promoteCommand: {},
@@ -83,17 +87,31 @@ vi.mock("../../hooks/useSettings", () => ({
 
 const runsKey = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
+vi.mock("../../connection/catalog", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../connection/catalog")>();
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...original,
+    environmentCatalog: {
+      ...original.environmentCatalog,
+      sessionGenerationAtom: () => Atom.make(1),
+    },
+  };
+});
+
 vi.mock("../../state/threads", async () => {
   const { Atom } = await import("effect/reactivity");
   const key = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
   return {
     threadEnvironment: {
       snapshotAtom: () => Atom.make(null),
+      holdQueuedRunForEdit: { label: "hold", run: mocks.holdQueuedRun },
       editQueuedRun: {},
       promoteQueuedRun: mocks.promoteCommand,
       cancelQueuedRun: mocks.cancelCommand,
     },
     environmentThreadDetails: {
+      queueWorkflowAtom: () => Atom.make(null),
       statusAtom: () => Atom.make("ready"),
       quietThreadAtom: (ref: ScopedThreadRef) =>
         Atom.make((get) => {

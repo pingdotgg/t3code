@@ -7,6 +7,7 @@ import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
+  makeQueuedRunEditHolder,
   withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -37,7 +38,9 @@ import { useEffect, type RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
 import {
   composerDraftHasUserContent,
+  composerTargetKey,
   queuedRunEditDraftId,
+  readComposerDraftPrompt,
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -60,6 +63,7 @@ import { readFileAsDataUrl } from "../../lib/imageCompression";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ComposerSubmissionIntent } from "../../composer-logic";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
+import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { readPreparedConnection } from "../../state/session";
@@ -68,7 +72,11 @@ import {
   environmentThreadShells,
   threadEnvironment,
 } from "../../state/threads";
+import { randomUUID } from "../../lib/utils";
+import { saveVoiceRecording } from "../../lib/voiceRecordingStore";
+import { hasActiveVoiceInput, moveVoiceInputToDraft } from "../../speech/voiceInputSession";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { recordingFile } from "../files/voiceWaveform";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
 import {
@@ -106,11 +114,20 @@ interface EditingQueuedRun {
   readonly lossyAnnotationIds: HydratedQueuedEditContext["lossyAnnotationIds"];
 }
 
+const NO_WORKFLOW = Atom.make(null);
+const NO_SESSION = Atom.make(0);
+
 // Keyed by the route thread, so an edit survives navigating away and back.
 const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
   registry: appAtomRegistry,
   label: "web-queued-run-edits",
+  createClientId: randomUUID,
 });
+
+/** Another window or device is editing this queued message. */
+export const isQueuedRunHeldElsewhere = queuedRunEdits.isHeldElsewhere;
+/** The agent is free and waits for the edit open here, so saving it sends it. */
+export const queuedEditHoldsIdleAgent = queuedRunEdits.holdsIdleAgent;
 
 interface QueuedRunEditContent {
   readonly modelSelection: ModelSelection;
@@ -151,6 +168,7 @@ async function submitQueuedRunEdit(input: {
   readonly editing: EditingQueuedRun;
   readonly content: QueuedRunEditContent;
   readonly modelSelection?: ModelSelection;
+  readonly holdId: string | undefined;
   readonly editQueuedRun: ReturnType<typeof useEditQueuedRunCommand>;
   readonly draftChanged: () => boolean;
 }): Promise<string | null> {
@@ -229,6 +247,7 @@ async function submitQueuedRunEdit(input: {
       input: {
         threadId: editing.threadId,
         runId: editing.runId,
+        holdId: input.holdId,
         text: restoreAttachmentOnlyBootstrapPrompt(editText, uploads.length > 0),
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
         edit: {
@@ -288,6 +307,11 @@ export function useQueuedRunEdit(input: {
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
   const editing = activeThreadId === null ? null : storedEdit;
   const isSaving = useAtomValue(queuedRunEdits.savingAtom)[editKey] === true;
+  const workflow = useAtomValue(
+    editing === null
+      ? NO_WORKFLOW
+      : environmentThreadDetails.queueWorkflowAtom({ environmentId, threadId: editing.threadId }),
+  );
   const draftTarget =
     editing === null ? threadDraftTarget : queuedRunEditDraftId(routeThreadRef, editing.runId);
 
@@ -353,7 +377,7 @@ export function useQueuedRunEdit(input: {
   const clearEditDraft = (runId: RunId) => {
     const target = queuedRunEditDraftId(routeThreadRef, runId);
     // A save in flight still sends these uploads.
-    if (isSaving) {
+    if (isSaveInFlight()) {
       const store = useComposerDraftStore.getState();
       store.clearComposerContent(target);
       store.clearDraftThread(target);
@@ -363,7 +387,7 @@ export function useQueuedRunEdit(input: {
   const isSaveInFlight = () => editKey in appAtomRegistry.get(queuedRunEdits.savingAtom);
 
   // `resume` reopens an edit whose draft outlived it, keeping what the draft holds.
-  const openEdit = (request: EditQueuedRunRequest, resume: boolean) => {
+  const openEdit = async (request: EditQueuedRunRequest, resume: boolean) => {
     if (activeThreadId === null || isSaveInFlight()) return;
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
     const savedDraft = useComposerDraftStore.getState().getComposerDraft(target);
@@ -373,13 +397,36 @@ export function useQueuedRunEdit(input: {
       (queuedRunEdits.get(editKey) !== null || !composerDraftHasUserContent(savedDraft))
     )
       return;
-    if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
+    const threadRef = { environmentId, threadId: activeThreadId };
+    const run = serverProjection?.runs.find((run) => run.id === request.runId);
+    // A resumed edit whose message left the queue only settles, so there is nothing to hold.
+    const hold =
+      resume && run?.status !== "queued"
+        ? null
+        : await queuedRunEdits.acquireHold(
+            editKey,
+            request.runId,
+            makeQueuedRunEditHolder({
+              registry: appAtomRegistry,
+              command: threadEnvironment.holdQueuedRunForEdit,
+              sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
+              ...threadRef,
+              runId: request.runId,
+            }),
+          );
+    if (typeof hold === "string") {
+      // A refused message was sent, removed or opened elsewhere, which its row shows by itself.
+      if (hold === "unreachable" && !resume)
+        toastManager.add({ type: "error", title: m(msg("The environment is not connected.")) });
+      return;
+    }
+    const openRunId = queuedRunEdits.get(editKey)?.runId;
+    if (openRunId !== undefined && openRunId !== request.runId) clearEditDraft(openRunId);
     const sentText = stripAttachmentOnlyBootstrapPrompt(request.text);
     const message = serverProjection?.messages.find((message) => message.id === request.messageId);
     const context = message?.context;
     const referenced = new Set(collectInlineContextIds(sentText));
     const hydrated = hydrateQueuedEditContext({ threadId: activeThreadId, sentText, context });
-    const run = serverProjection?.runs.find((run) => run.id === request.runId);
     const followsThreadSelection = message?.followsThreadSelection === true;
     const originalModelSelection = followsThreadSelection
       ? serverProjection?.thread.modelSelection
@@ -419,7 +466,6 @@ export function useQueuedRunEdit(input: {
             );
             return chips.length === 0 || chips.some((contextId) => savedChipIds.has(contextId));
           });
-    const threadRef = { environmentId, threadId: activeThreadId };
     queuedRunEdits.begin(
       editKey,
       {
@@ -447,14 +493,17 @@ export function useQueuedRunEdit(input: {
               get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection.runs ?? null,
           ),
         }),
-        // The run started or was cancelled from another client. A changed
-        // edit moves into the thread's own draft when that draft is empty;
-        // otherwise it is dropped. Edits outlive navigation, so the toast is
-        // unscoped and names the thread: the user may be anywhere by now.
-        onRunLeftQueue: (_, edit) => {
+        hold,
+        // Sent or cancelled from another client, or sent after this one lost
+        // its connection and with it the hold. What was typed or is still being
+        // said goes on in the thread's own draft. Edits outlive navigation, so
+        // the toast is unscoped and names the thread: the user may be anywhere.
+        onRunLeftQueue: (_, edit, originalSent) => {
+          const editTarget = queuedRunEditDraftId(routeThreadRef, edit.runId);
           const recovery = recoverQueuedMessageEdit({
-            editTarget: queuedRunEditDraftId(routeThreadRef, edit.runId),
+            editTarget,
             threadTarget: threadDraftTarget,
+            dictating: hasActiveVoiceInput(composerTargetKey(editTarget)),
             originalText: edit.originalText,
             ...(edit.originalModelSelection
               ? { originalModelSelection: edit.originalModelSelection }
@@ -469,22 +518,57 @@ export function useQueuedRunEdit(input: {
                 : [],
             ),
           });
+          moveVoiceInputToDraft(composerTargetKey(editTarget), {
+            ownerKey: composerTargetKey(threadDraftTarget),
+            readStoredText: () => readComposerDraftPrompt(threadDraftTarget),
+            commitStoredText: (text) =>
+              useComposerDraftStore.getState().setPrompt(threadDraftTarget, text),
+            attachRecording: async (wav, addition) => {
+              const file = recordingFile(wav);
+              const { addedIds } = useComposerDraftStore.getState().addFiles(
+                threadDraftTarget,
+                [
+                  {
+                    type: "file",
+                    id: randomUUID(),
+                    name: file.name,
+                    mimeType: file.type,
+                    sizeBytes: file.size,
+                    file,
+                  },
+                ],
+                { addition },
+              );
+              if (addedIds.length === 0) throw new Error("The thread draft has no room left.");
+              saveVoiceRecording(file);
+            },
+          });
           if (recovery === "clean") return;
           const title = appAtomRegistry.get(
             environmentThreadShells.threadShellAtom(threadRef),
           )?.title;
           toastManager.add(
             stackedThreadToast({
-              type: recovery === "kept" ? "info" : "warning",
-              title: m(msg("Queued message is no longer queued")),
+              type: recovery === "discarded" ? "warning" : "info",
+              title: !originalSent
+                ? m(msg("Queued message is no longer queued"))
+                : title === undefined
+                  ? m(msg("The original message was already sent"))
+                  : m(msg`The original message in “${{ title }}” was already sent`),
               description:
-                title === undefined
-                  ? recovery === "kept"
-                    ? m(msg("Your unsaved edit was kept in the composer."))
-                    : m(msg("Your unsaved edit was discarded."))
-                  : recovery === "kept"
-                    ? m(msg`Your unsaved edit in “${{ title }}” was kept in the composer.`)
-                    : m(msg`Your unsaved edit in “${{ title }}” was discarded.`),
+                recovery === "kept" && originalSent
+                  ? m(
+                      msg(
+                        "Your full edit is in the composer. Check it before you send, so the agent doesn't get the same text twice.",
+                      ),
+                    )
+                  : title === undefined
+                    ? recovery === "kept"
+                      ? m(msg("Your unsaved edit was kept in the composer."))
+                      : m(msg("Your unsaved edit was discarded."))
+                    : recovery === "kept"
+                      ? m(msg`Your unsaved edit in “${{ title }}” was kept in the composer.`)
+                      : m(msg`Your unsaved edit in “${{ title }}” was discarded.`),
             }),
           );
         },
@@ -516,17 +600,31 @@ export function useQueuedRunEdit(input: {
     savedEditRun !== undefined &&
     serverProjection !== null &&
     queuedRunEditBlockedReason({ openQuestionCount }) !== null;
+  // The saved draft can load before the connection its edit needs a hold over.
+  const sessionGeneration = useAtomValue(
+    savedEditRun === undefined
+      ? NO_SESSION
+      : environmentCatalog.sessionGenerationAtom(environmentId),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the saved draft and its message load from outside React
   useEffect(() => {
     if (savedEditRun === undefined || savedEditMessage === undefined) return;
     if (activeThreadId === null || resumeBlocked) return;
-    resumeEdit({
+    if (savedEditRun.status === "queued" && sessionGeneration === 0) return;
+    void resumeEdit({
       runId: savedEditRun.id,
       messageId: savedEditMessage.id,
       text: savedEditMessage.text,
       attachments: savedEditMessage.attachments,
     });
-  }, [savedEditRun, savedEditMessage, activeThreadId, resumeBlocked, resumeEdit]);
+  }, [
+    savedEditRun,
+    savedEditMessage,
+    activeThreadId,
+    resumeBlocked,
+    resumeEdit,
+    sessionGeneration,
+  ]);
 
   const cancelEdit = useStableCallback(() => {
     if (editing === null || isSaveInFlight()) return;
@@ -690,6 +788,7 @@ export function useQueuedRunEdit(input: {
       ...(!editing.followsThreadSelection || draftBeforeSave?.modelSelectionExplicit
         ? { modelSelection: content.modelSelection }
         : {}),
+      holdId: queuedRunEdits.holdId(editKey),
       editQueuedRun: editQueuedRunCommand,
       draftChanged,
     });
@@ -744,6 +843,8 @@ export function useQueuedRunEdit(input: {
   };
 
   return {
+    /** The agent is free and waits for this edit, so saving it sends it. */
+    holdsIdleAgent: queuedEditHoldsIdleAgent(workflow, editing?.runId ?? null),
     editingRunId: editing?.runId ?? null,
     isEditing: editing !== null,
     isSaving,

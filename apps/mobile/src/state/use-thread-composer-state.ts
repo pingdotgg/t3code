@@ -133,6 +133,7 @@ import {
   queuedEditDraftKey,
   removeQueuedRunEditAttachment,
   resolveQueuedEditPayload,
+  queuedRunEditHoldId,
   startQueuedRunEditSave,
   useQueuedRunEdit,
 } from "./queued-run-edit";
@@ -665,6 +666,7 @@ export function useThreadComposerState(input: {
       input: {
         threadId: thread.id,
         runId: edit.runId,
+        holdId: queuedRunEditHoldId(threadKey),
         text: restoreAttachmentOnlyBootstrapPrompt(text, payload.attachments.length > 0),
         ...(!edit.followsThreadSelection || draft.modelSelection
           ? { modelSelection: draft.modelSelection ?? thread.modelSelection }

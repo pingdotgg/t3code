@@ -30,6 +30,8 @@ const ACTION_LABEL: Record<ActiveTurnComposerAction, string | Msg> = {
 export function resolveComposerSendPresentation(
   input: {
     readonly editingQueuedMessage: boolean;
+    /** The agent is free and waits for the edit, so saving it sends it. */
+    readonly queuedEditSendsNow?: boolean;
     readonly running: boolean;
     readonly canSteer: boolean;
     readonly followUpBehavior: FollowUpBehavior;
@@ -39,8 +41,10 @@ export function resolveComposerSendPresentation(
 ): ComposerSendPresentation {
   if (input.editingQueuedMessage) {
     return {
-      label: resolve(msg("Update queued message")),
-      icon: "checkmark",
+      label: input.queuedEditSendsNow
+        ? resolve(msg("Save and send to the agent"))
+        : resolve(msg("Update queued message")),
+      icon: input.queuedEditSendsNow ? "arrow.up" : "checkmark",
       action: null,
       alternate: null,
       offersFollowUpChoice: false,

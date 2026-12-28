@@ -1,3 +1,5 @@
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Effect from "effect/Effect";
 import {
   EnvironmentId,
   MessageId,
@@ -217,10 +219,13 @@ it("drops a removed environment's unsent new chat, picks and files included", as
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
-vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
+vi.mock("../features/voice/voiceSession.ts", () => ({
+  globalVoiceSession: { cancel: vi.fn(), isActive: () => false, continueInDraft: () => {} },
+}));
 vi.mock("../i18n/messages.ts", () => ({}));
 vi.mock("./environments.ts", () => ({
   environmentCatalog: {
+    sessionGenerationAtom: () => Atom.make(1),
     catalogValueAtom: Atom.make({ entries: new Map([["destination", { enabled: true }]]) }),
   },
 }));
@@ -238,7 +243,10 @@ vi.mock("./threads.ts", () => ({
     threadRefsAtom: Atom.make([ref]),
     quietThreadShellAtom: () => shell,
   },
-  threadEnvironment: { snapshotAtom: () => Atom.make(null) },
+  threadEnvironment: {
+    snapshotAtom: () => Atom.make(null),
+    holdQueuedRunForEdit: { label: "hold", run: () => Effect.succeed(AsyncResult.success(true)) },
+  },
   environmentThreadDetails: {
     statusAtom: () => Atom.make("live"),
     quietThreadAtom: () => detail,
@@ -261,12 +269,12 @@ const {
   waitForReviewCommentsLoaded,
 } = await import("./reviewComments.ts");
 
-it("keeps a queued message's existing mention when the run starts during the edit", () => {
+it("keeps a queued message's existing mention when the run starts during the edit", async () => {
   const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
   const text = `Read ${formatComposerContextReference(record)}`;
   const target = { ...ref, threadId: ThreadId.make("queued-thread") };
   const threadKey = composerDraftKey(target);
-  beginQueuedRunEdit(target, {
+  await beginQueuedRunEdit(target, {
     runId,
     messageId: MessageId.make("message"),
     originalText: text,

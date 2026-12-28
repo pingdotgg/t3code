@@ -9349,6 +9349,34 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.equal(heldShell.status, "completed");
       }
 
+      // The queue waits at a message held for editing, so the one behind it presents no work.
+      const behindEdit = {
+        ...run,
+        status: "queued" as const,
+        requestedAt: later,
+        startedAt: null,
+        completedAt: null,
+      };
+      for (const payload of [
+        { ...behindEdit, id: RunId.make("run:clock:newer"), ordinal: 2, editHoldId: "edit" },
+        { ...behindEdit, id: RunId.make("run:clock:behind-edit"), ordinal: 3 },
+      ]) {
+        yield* projectionStore.apply(
+          runEvent(`event:clock:${payload.id}:edit-held`, "run.updated", payload, later),
+        );
+      }
+      const editHeldProjection = yield* projectionStore.getThreadProjection(threadId);
+      const editHeldSqlShell = (yield* projectionStore.getShellSnapshot()).threads.find(
+        (row) => row.id === threadId,
+      )!;
+      for (const heldShell of [
+        editHeldSqlShell,
+        ProjectionStore.threadShellFromProjection(editHeldProjection),
+      ]) {
+        assert.equal(heldShell.latestRunId, runId);
+        assert.equal(heldShell.status, "completed");
+      }
+
       yield* projectionStore.apply(
         runEvent(
           "event:projection-shell-interruptible:held-first",

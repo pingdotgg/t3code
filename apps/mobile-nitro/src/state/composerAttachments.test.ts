@@ -1,3 +1,4 @@
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { EditQueuedRunInput } from "@t3tools/client-runtime/operations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
@@ -85,6 +86,7 @@ vi.mock("./registry.ts", () => ({
   },
 }));
 vi.mock("./environments.ts", () => ({
+  environmentCatalog: { sessionGenerationAtom: () => Atom.make(1) },
   environmentPresentations: { connectionPhaseAtom: (id: string) => phaseAtoms.get(id) },
 }));
 vi.mock("./server.ts", () => ({
@@ -435,10 +437,13 @@ it("attaches a document pasted on iOS under its original name, within the server
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
-vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
+vi.mock("../features/voice/voiceSession.ts", () => ({
+  globalVoiceSession: { cancel: vi.fn(), isActive: () => false, continueInDraft: () => {} },
+}));
 vi.mock("./threads.ts", () => ({
   threadEnvironment: {
     snapshotAtom: () => Atom.make(null),
+    holdQueuedRunForEdit: { label: "hold", run: () => Effect.succeed(AsyncResult.success(true)) },
     editQueuedRun: {
       run: (_: unknown, { input }: { input: EditQueuedRunInput }) =>
         Effect.sync(() => {
@@ -481,7 +486,7 @@ it("saves without the queued file and mention whose chips were deleted", async (
   } as const;
   const mention = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Other");
   const originalText = `Summarize ${[record, mention].map(formatComposerContextReference).join(" ")}`;
-  beginQueuedRunEdit(ref, {
+  await beginQueuedRunEdit(ref, {
     runId,
     messageId: MessageId.make("message"),
     originalText,

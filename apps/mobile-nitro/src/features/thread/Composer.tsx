@@ -148,6 +148,8 @@ import {
   armLiveActivityForThread,
   composerDraftKey,
   endQueuedRunEdit,
+  isQueuedRunHeldElsewhere,
+  queuedEditHoldsIdleAgent,
   isCurrentQueuedRunEdit,
   keptQueuedEditAttachments,
   readQueuedEditAttachmentCount,
@@ -645,6 +647,8 @@ export function insertComposerCitation(ref: ScopedThreadRef, citation: Assistant
 }
 
 /** The thread's glass composer: a growing multi-line draft, dictation and send. */
+const NO_WORKFLOW = Atom.make(null);
+
 export const Composer = memo(function Composer(props: {
   readonly threadRef: ScopedThreadRef;
   readonly bottomInset: number;
@@ -717,6 +721,14 @@ export const Composer = memo(function Composer(props: {
   const pillRow = useRef<ViewRef | null>(null);
   const composerKey = draftKeyOf(props.threadRef);
   const queuedEdit = useQueuedRunEdit(props.run ? props.threadRef : null);
+  const queueWorkflow = useAtomValue(
+    queuedEdit === null ? NO_WORKFLOW : environmentThreadDetails.queueWorkflowAtom(props.threadRef),
+  );
+  const editHeldElsewhere =
+    queueWorkflow?.queuedRuns.some(
+      ({ run }) => run.id === queuedEdit?.runId && isQueuedRunHeldElsewhere(run),
+    ) === true;
+  const agentAwaitsEdit = queuedEditHoldsIdleAgent(queueWorkflow, queuedEdit?.runId ?? null);
   // A queued message is edited in a draft of its own, so the thread's unsent one comes back after.
   const draftKey =
     queuedEdit === null ? composerKey : queuedEditDraftKey(composerKey, queuedEdit.runId);
@@ -1068,7 +1080,10 @@ export const Composer = memo(function Composer(props: {
       acceptsAudio && rawAudioEnabled
         ? (path, { signal, durationMillis }) =>
             addVoiceRecording({
-              key: composerDraftKey(props.threadRef),
+              destination: () => {
+                const key = composerDraftKey(props.threadRef);
+                return { key, existingCount: readQueuedEditAttachmentCount(props.threadRef, key) };
+              },
               environmentId,
               path,
               driver: audioModel?.driver,
@@ -1078,7 +1093,6 @@ export const Composer = memo(function Composer(props: {
               decode: () => getNativeVoice().decodeRecording(path),
               signal,
               maxBytes: maxAudioBytes,
-              existingCount: keptAttachments.length,
             })
         : null,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
@@ -1253,6 +1267,7 @@ export const Composer = memo(function Composer(props: {
   const presentation = resolveComposerSendPresentation(
     {
       editingQueuedMessage: queuedEdit !== null,
+      queuedEditSendsNow: agentAwaitsEdit,
       running: controls?.busy === true && !draftRunsLocally,
       canSteer: controls?.canSteer === true,
       followUpBehavior: redirectsApproval ? "steer" : followUpBehavior,
@@ -2005,7 +2020,11 @@ export const Composer = memo(function Composer(props: {
             iosRenderer="core-text"
             layout={{ flex: 1 }}
           >
-            {m(msg("Editing queued message"))}
+            {agentAwaitsEdit
+              ? m(msg("Agent is ready, waiting for your edit"))
+              : editHeldElsewhere
+                ? m(msg("Being edited elsewhere"))
+                : m(msg("Editing queued message"))}
           </Text>
           <Pressable
             onPress={() => {

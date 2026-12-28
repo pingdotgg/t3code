@@ -31,6 +31,7 @@ import {
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import * as Equal from "effect/Equal";
 import {
+  composerDraftHasNonPromptContent,
   composerDraftHasUserContent,
   composerTargetKey,
   terminalContextDedupKey,
@@ -347,20 +348,16 @@ export function recoverQueuedMessageEdit(input: {
   readonly originalContextRecords?: ReadonlyArray<ComposerContextRecord> | undefined;
   readonly removedExistingAttachment?: boolean;
   readonly existingAttachmentContextIds?: ReadonlyArray<string>;
+  /** Speech becomes text only once it stops, so until then the edit looks unchanged. */
+  readonly dictating?: boolean;
 }): "kept" | "discarded" | "clean" {
   const store = useComposerDraftStore.getState();
   const draft = store.getComposerDraft(input.editTarget);
-  const strippedPrompt =
-    draft && (input.existingAttachmentContextIds?.length ?? 0) > 0
-      ? input.existingAttachmentContextIds!.reduce(
-          (prompt, contextId) => removeInlineContextReference(prompt, contextId).prompt,
-          draft.prompt,
-        )
-      : draft?.prompt;
-  const recoveredDraft =
-    draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt
-      ? { ...draft, prompt: strippedPrompt }
-      : draft;
+  const withoutSentAttachments = (text: string) =>
+    (input.existingAttachmentContextIds ?? []).reduce(
+      (prompt, contextId) => removeInlineContextReference(prompt, contextId).prompt,
+      text,
+    );
   const modelSelection = draft?.activeProvider
     ? draft.modelSelectionByProvider[draft.activeProvider]
     : undefined;
@@ -370,8 +367,20 @@ export function recoverQueuedMessageEdit(input: {
   const contextChanged =
     input.originalContextRecords !== undefined &&
     !Equal.equals(draft ? draftContextRecords(draft) : [], input.originalContextRecords);
+  const strippedPrompt = draft ? withoutSentAttachments(draft.prompt) : undefined;
+  const recoveredDraft =
+    draft && strippedPrompt !== undefined ? { ...draft, prompt: strippedPrompt } : draft;
+  const threadDraft = store.getComposerDraft(input.threadTarget);
+  const threadDraftInUse =
+    composerDraftHasUserContent(threadDraft) ||
+    countPreparingComposerImages(composerTargetKey(input.threadTarget)) > 0;
+  const plainText =
+    editPreparingImages === 0 &&
+    !composerDraftHasNonPromptContent(recoveredDraft) &&
+    collectInlineContextIds(recoveredDraft?.prompt ?? "").length === 0;
   const recovery = resolveQueuedEditExit({
     editChanged:
+      input.dictating === true ||
       modelChanged ||
       contextChanged ||
       input.removedExistingAttachment === true ||
@@ -380,17 +389,28 @@ export function recoverQueuedMessageEdit(input: {
       (draft !== null &&
         (draft.prompt !== input.originalText || draft.images.length > 0 || draft.files.length > 0)),
     // A cleared edit has nothing to put back, so it can only be discarded.
-    threadDraftEmpty:
+    fitsThreadDraft:
       (composerDraftHasUserContent(recoveredDraft) || editPreparingImages > 0) &&
-      !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)) &&
-      countPreparingComposerImages(composerTargetKey(input.threadTarget)) === 0,
+      (!threadDraftInUse || plainText),
   });
   // Keys can join an occupied draft without copying the original queued message back into it.
   const movedKeys = movePendingKeys(
     composerTargetKey(input.editTarget),
     composerTargetKey(input.threadTarget),
   );
-  if (recovery === "kept") {
+  if (recovery === "kept" && threadDraftInUse) {
+    store.setPrompt(
+      input.threadTarget,
+      [threadDraft?.prompt.trimEnd(), recoveredDraft?.prompt].filter(Boolean).join("\n\n"),
+    );
+    // The model picked in the edit comes along unless the thread draft has a pick of its own.
+    if (modelChanged && threadDraft?.modelSelectionExplicit !== true)
+      store.setModelSelection(input.threadTarget, modelSelection, {
+        explicit: true,
+        replaceOptions: true,
+      });
+    discardQueuedEditDraft(input.editTarget);
+  } else if (recovery === "kept") {
     if (draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt) {
       store.setPrompt(input.editTarget, strippedPrompt);
     }

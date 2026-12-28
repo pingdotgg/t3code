@@ -395,6 +395,7 @@ export const Thread = {
     indexOrRunId: number | RunId,
     input: {
       readonly text: string;
+      readonly holdId?: string;
       readonly modelSelection?: ModelSelection;
       readonly attachments?: ReadonlyArray<ChatAttachment>;
     },
@@ -413,8 +414,34 @@ export const Thread = {
         threadId: tid,
         runId,
         text: input.text,
+        ...(input.holdId === undefined ? {} : { holdId: input.holdId }),
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         ...(input.attachments === undefined ? {} : { attachments: [...input.attachments] }),
+      };
+    }),
+  }),
+
+  holdQueued: (
+    threadId: ThreadId,
+    indexOrRunId: number | RunId = 0,
+    held = true,
+    holdId = "editor",
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `queued-run.edit-hold ${held ? "on" : "off"} (${String(indexOrRunId)})`,
+    threadId,
+    build: Effect.fn("Story.Thread.holdQueued")(function* (ctx, tid) {
+      const runId = yield* orFail(
+        queuedRunId(yield* projectionOf(ctx.orchestrator, tid), indexOrRunId),
+        `Thread.holdQueued: no queued run ${String(indexOrRunId)} on ${tid}`,
+      );
+      return {
+        type: "queued-run.edit-hold" as const,
+        commandId: ctx.nextCommandId("hold-queued"),
+        threadId: tid,
+        runId,
+        holdId,
+        held,
       };
     }),
   }),

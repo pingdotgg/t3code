@@ -154,6 +154,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -163,7 +164,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
@@ -3273,6 +3274,41 @@ export const layerOrchestrationDispatchWsRpc = (options: {
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const analytics = yield* AnalyticsService.AnalyticsService;
+      const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
+      const connectionScope = yield* Effect.scope;
+      // The edit holds this connection keeps. A client that reloads, quits or loses its connection
+      // mid-edit must not leave the queue waiting.
+      const editHoldLeases = new Map<string, Scope.Closeable>();
+      const leaseEditHold = Effect.fnUntraced(function* (
+        hold: Parameters<typeof orchestrationEngine.leaseEditHold>[0],
+      ) {
+        if (editHoldLeases.has(hold.holdId)) return;
+        const lease = yield* Scope.fork(connectionScope);
+        editHoldLeases.set(hold.holdId, lease);
+        yield* orchestrationEngine.leaseEditHold(hold).pipe(Scope.provide(lease));
+      });
+      const endEditHoldLease = (holdId: string) =>
+        Effect.suspend(() => {
+          const lease = editHoldLeases.get(holdId);
+          editHoldLeases.delete(holdId);
+          return lease === undefined ? Effect.void : Scope.close(lease, Exit.void);
+        });
+      const withEditHoldLease = <A, E, R>(
+        command: OrchestrationV2Command,
+        dispatch: Effect.Effect<A, E, R>,
+      ) => {
+        if (command.type === "queued-run.edit-hold" && command.held) {
+          return leaseEditHold(command).pipe(
+            Effect.andThen(dispatch),
+            Effect.onError(() => endEditHoldLease(command.holdId)),
+          );
+        }
+        // A failed release keeps the lease, so the hold still ends with the connection.
+        return (command.type === "queued-run.edit-hold" || command.type === "queued-run.edit") &&
+          command.holdId !== undefined
+          ? dispatch.pipe(Effect.tap(() => endEditHoldLease(command.holdId!)))
+          : dispatch;
+      };
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
         const usage = commandFeatureUsage(command);
         return Effect.all(
@@ -3312,20 +3348,22 @@ export const layerOrchestrationDispatchWsRpc = (options: {
             Effect.andThen(
               startup
                 .enqueueCommand(
-                  (command.type === "prepared-run.retry"
-                    ? threadLaunch.retryPreparation(command)
-                    : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            ("creationSource" in command ? command.creationSource : undefined) ??
-                            "web",
-                        }),
-                        {
-                          managesProviders:
-                            currentSession.scopes.includes(AuthProvidersManageScope),
-                        },
-                      )
+                  withEditHoldLease(
+                    command,
+                    command.type === "prepared-run.retry"
+                      ? threadLaunch.retryPreparation(command)
+                      : ThreadMessageIntake.dispatchCommand(
+                          ThreadManagementService.withCreationProvenance(command, {
+                            createdBy: "user",
+                            creationSource:
+                              ("creationSource" in command ? command.creationSource : undefined) ??
+                              "web",
+                          }),
+                          {
+                            managesProviders:
+                              currentSession.scopes.includes(AuthProvidersManageScope),
+                          },
+                        ),
                   ).pipe(
                     Effect.provide(intakeContext),
                     Effect.provideService(
