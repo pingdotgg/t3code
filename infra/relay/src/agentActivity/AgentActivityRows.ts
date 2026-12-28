@@ -8,8 +8,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
+import { PLAN_SEPARATELY } from "../persistence/planSeparately.ts";
 import { relayAgentActivityRows, relayEnvironmentLinks } from "../persistence/schema.ts";
 import { MAX_AGENT_ACTIVITY_ROW_TTL_MS } from "./agentActivityPayloads.ts";
 
@@ -92,6 +94,22 @@ const encodeRelayAgentActivityStateJson = Schema.encodeEffect(
 );
 
 const decodeRelayAgentActivityState = Schema.decodeUnknownOption(RelayAgentActivityStateSchema);
+
+// Takes its table's name, so callers select from `relayAgentActivityRows`. Narrow by thread here:
+// Postgres cannot push an outer filter into a separately planned subquery.
+const rowsOfLinkedEnvironment = (threadId?: string) =>
+  new QueryBuilder()
+    .select()
+    .from(relayAgentActivityRows)
+    .where(
+      and(
+        eq(relayAgentActivityRows.environmentId, relayEnvironmentLinks.environmentId),
+        eq(relayAgentActivityRows.environmentPublicKey, relayEnvironmentLinks.environmentPublicKey),
+        threadId === undefined ? undefined : eq(relayAgentActivityRows.threadId, threadId),
+      ),
+    )
+    .offset(PLAN_SEPARATELY)
+    .as("relay_agent_activity_rows");
 
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
@@ -192,17 +210,8 @@ const make = Effect.gen(function* () {
     listForUser: Effect.fn("relay.agent_activity_rows.list_for_user")(function* (input) {
       return yield* db
         .select({ stateJson: relayAgentActivityRows.stateJson })
-        .from(relayAgentActivityRows)
-        .innerJoin(
-          relayEnvironmentLinks,
-          and(
-            eq(relayEnvironmentLinks.environmentId, relayAgentActivityRows.environmentId),
-            eq(
-              relayEnvironmentLinks.environmentPublicKey,
-              relayAgentActivityRows.environmentPublicKey,
-            ),
-          ),
-        )
+        .from(relayEnvironmentLinks)
+        .crossJoinLateral(rowsOfLinkedEnvironment())
         .where(
           and(
             eq(relayEnvironmentLinks.userId, input.userId),
@@ -228,23 +237,13 @@ const make = Effect.gen(function* () {
     getForUserThread: Effect.fn("relay.agent_activity_rows.get_for_user_thread")(function* (input) {
       return yield* db
         .select({ stateJson: relayAgentActivityRows.stateJson })
-        .from(relayAgentActivityRows)
-        .innerJoin(
-          relayEnvironmentLinks,
-          and(
-            eq(relayEnvironmentLinks.environmentId, relayAgentActivityRows.environmentId),
-            eq(
-              relayEnvironmentLinks.environmentPublicKey,
-              relayAgentActivityRows.environmentPublicKey,
-            ),
-          ),
-        )
+        .from(relayEnvironmentLinks)
+        .crossJoinLateral(rowsOfLinkedEnvironment(input.threadId))
         .where(
           and(
             eq(relayEnvironmentLinks.userId, input.userId),
+            eq(relayEnvironmentLinks.environmentId, input.environmentId),
             isNull(relayEnvironmentLinks.revokedAt),
-            eq(relayAgentActivityRows.environmentId, input.environmentId),
-            eq(relayAgentActivityRows.threadId, input.threadId),
           ),
         )
         .orderBy(desc(relayAgentActivityRows.updatedAt))
