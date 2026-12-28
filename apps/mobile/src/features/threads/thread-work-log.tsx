@@ -73,7 +73,12 @@ import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
-import { highlightCommand, type HighlightedLines, withTokenStarts } from "../../lib/highlights";
+import {
+  highlightCommand,
+  type HighlightedLines,
+  MAX_HIGHLIGHTED_DETAIL_LENGTH,
+  withTokenStarts,
+} from "../../lib/highlights";
 import { withVisibleControlCharacters } from "@t3tools/client-runtime/work-log/command-label";
 
 import { AppText as Text, type AppTextProps } from "../../components/ui/AppText";
@@ -1060,7 +1065,12 @@ function ToolCodeText({
   readonly language: "typescript" | "html" | "json";
   readonly theme: "light" | "dark";
 }) {
-  const lines = useMarkdownCodeHighlight({ code, language, theme, enabled: true });
+  const lines = useMarkdownCodeHighlight({
+    code,
+    language,
+    theme,
+    enabled: code.length <= MAX_HIGHLIGHTED_DETAIL_LENGTH,
+  });
   return <HighlightedCodeText code={code} lines={lines} />;
 }
 
