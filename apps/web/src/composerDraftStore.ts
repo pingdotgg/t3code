@@ -212,15 +212,37 @@ function mergeComposerDraftStates(
       stored.draftsByThreadKey,
       local.draftsByThreadKey,
       baseline.draftsByThreadKey,
-      // An edit that leaves this tab's images alone keeps the ones another tab added, replaced or
-      // removed. A message typed after a send has no images of its own and must not gain any.
-      (draft, previous, saved, key) =>
-        (draft.attachments.length > 0 || !cleared.has(key)) &&
-        persistedComposerDraftHasUserContent(previous) &&
-        persistedComposerDraftHasUserContent(draft) &&
-        Equal.equals(draft.attachments, previous.attachments)
-          ? { ...draft, attachments: saved?.attachments ?? [] }
-          : draft,
+      // A text edit keeps attachments saved elsewhere. A follow-up after a send must
+      // not inherit files from the previous message.
+      (draft, previous, saved, key) => {
+        if (
+          !persistedComposerDraftHasUserContent(previous) ||
+          !persistedComposerDraftHasUserContent(draft)
+        ) {
+          return draft;
+        }
+        const attachments =
+          (draft.attachments.length > 0 || !cleared.has(key)) &&
+          Equal.equals(draft.attachments, previous.attachments)
+            ? (saved?.attachments ?? [])
+            : draft.attachments;
+        const { files, ...rest } = draft;
+        const nextFiles =
+          (files !== undefined || !cleared.has(key)) && Equal.equals(files, previous.files)
+            ? saved?.files
+            : files;
+        if (attachments.length + (nextFiles?.length ?? 0) > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+          return draft;
+        }
+        const removed = files?.filter((file) => !nextFiles?.some((next) => next.id === file.id));
+        const prompt = removed?.length
+          ? removeInlineContextReference(
+              draft.prompt,
+              new Set(removed.map((file) => toKindScopedComposerContextId("file", file.id))),
+            ).prompt
+          : draft.prompt;
+        return { ...rest, prompt, attachments, ...(nextFiles ? { files: nextFiles } : {}) };
+      },
     ),
     draftThreadsByThreadKey: mergeTabRecord(
       stored.draftThreadsByThreadKey,

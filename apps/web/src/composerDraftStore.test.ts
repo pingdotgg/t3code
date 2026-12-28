@@ -757,6 +757,30 @@ describe("composerDraftStore context persistence", () => {
     const seedSettings = (uploader: DraftActions) =>
       uploader.setRuntimeMode(threadRef, "approval-required");
 
+    it("keeps uploaded files added or removed in another tab when editing text", async () => {
+      const { uploader, editor } = await openTabs(seedText);
+      uploader.addFiles(threadRef, [makeFile("file-1")], { appendReference: true });
+      uploader.setFileUpload(threadRef, "file-1", TEST_ENVIRONMENT_ID, "pending-report-pdf");
+      await vi.advanceTimersByTimeAsync(300);
+      editor.setPrompt(threadRef, "review this report");
+      await vi.advanceTimersByTimeAsync(300);
+      const reopened = await openStore();
+      const key = scopedThreadKey(threadRef);
+      const draft = reopened.getState().draftsByThreadKey[key]!;
+      expect(draft).toMatchObject({
+        prompt: expect.stringContaining("review this report [report.pdf]"),
+        files: [{ uploadedAttachmentId: "pending-report-pdf" }],
+      });
+      uploader.removeFile(threadRef, "file-1");
+      await vi.advanceTimersByTimeAsync(300);
+      reopened.getState().setPrompt(threadRef, draft.prompt.replace("this", "the"));
+      await vi.advanceTimersByTimeAsync(300);
+      expect((await openStore()).getState().draftsByThreadKey[key]).toMatchObject({
+        prompt: "review the report",
+        files: [],
+      });
+    });
+
     it("keeps the first image the other tab saved when this tab edits the prompt", async () => {
       const editor = await openEditorBeforeUpload(seedText);
       editor.setPrompt(threadRef, "edited draft");
