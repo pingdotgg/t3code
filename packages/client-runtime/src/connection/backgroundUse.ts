@@ -11,8 +11,8 @@ export function setBackgroundUse(
   work: "read-aloud" | "uploads" | "messages" | symbol,
   environmentIds: ReadonlyArray<EnvironmentId>,
 ): void {
-  if (environmentIds.length === 0) environmentsByWork.delete(work);
-  else environmentsByWork.set(work, new Set(environmentIds));
+  if (environmentIds.length > 0) environmentsByWork.set(work, new Set(environmentIds));
+  else if (!environmentsByWork.delete(work)) return;
   for (const listener of Array.from(listeners)) listener();
 }
 
