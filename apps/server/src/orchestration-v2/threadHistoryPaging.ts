@@ -432,6 +432,7 @@ type CompletedRunTurnFoldInfo<Row extends HistoryRow> = {
   readonly hasLiveSubagent: boolean;
   readonly hasTerminalAssistant: boolean;
   readonly terminalAssistantIndex: number;
+  readonly selectedReplies: ReadonlySet<string>;
   readonly retainedAssistantIds: ReadonlySet<string>;
 };
 
@@ -500,9 +501,8 @@ function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
         ? undefined
         : (entry: TurnFoldReplyEntry) =>
             onUnreadRow(runRows[replyEntryRowIndex[replyEntries.indexOf(entry)]!]!);
-    const retainedAssistantIds = new Set(
-      selectRetainedTurnFoldAssistantIds(replyEntries, onUnread),
-    );
+    const selectedReplies = selectRetainedTurnFoldAssistantIds(replyEntries, onUnread);
+    const retainedAssistantIds = new Set(selectedReplies);
     if (hasTerminalAssistant) {
       retainedAssistantIds.add(String(runRows[terminalAssistantIndex]!.sourceItemId));
     }
@@ -519,6 +519,7 @@ function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
       hasLiveSubagent,
       hasTerminalAssistant,
       terminalAssistantIndex,
+      selectedReplies,
       retainedAssistantIds,
     });
   }
@@ -689,15 +690,14 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
   const latestStartedRunId = options?.latestStartedRunId ?? null;
   const subagentMode = options?.subagentMode ?? "normal";
   const blocked = blockedTurnFoldRunIds(items, options?.unfoldedRunIds);
-  const runInfoByKey =
-    mode === "turn"
-      ? computeCompletedRunTurnFoldInfo(
-          items,
-          blocked,
-          options?.turnFoldRunKeys,
-          options?.onUnreadWorkRow,
-        )
-      : undefined;
+  // Work-only pages still remove context the client needs to classify a reply.
+  // Only turn mode may actually defer assistant rows below.
+  const runInfoByKey = computeCompletedRunTurnFoldInfo(
+    items,
+    blocked,
+    options?.turnFoldRunKeys,
+    options?.onUnreadWorkRow,
+  );
   const segments = new Map<string, number>();
   const groups = new Map<string, Row[]>();
   const retainedByGroup = new Map<string, Row[]>();
@@ -709,7 +709,7 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
     if (blocked.has(item.runId)) continue;
     let eligible = isFoldableWorkItem(item);
     if (!eligible && mode === "turn" && item.attemptStatus !== "superseded") {
-      const runInfo = runInfoByKey?.get(runKey);
+      const runInfo = runInfoByKey.get(runKey);
       const rowIndex = runInfo?.indexByRow.get(row);
       if (
         runInfo !== undefined &&
@@ -743,7 +743,7 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
     if (!eligible) {
       if (
         item.type === "assistant_message" &&
-        runInfoByKey?.get(runKey)?.retainedAssistantIds.has(String(row.sourceItemId))
+        runInfoByKey.get(runKey)?.selectedReplies.has(String(row.sourceItemId))
       ) {
         const replies = retainedByGroup.get(key) ?? [];
         replies.push(row);
@@ -764,7 +764,7 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
     if (rows.length <= inlineLimit) continue;
     planned.push({
       retainedReplies: (retainedByGroup.get(key) ?? []).filter(
-        (row) => row.position > rows[0]!.position && row.position < rows.at(-1)!.position,
+        (row) => row.position > rows[0]!.position,
       ),
       anchor: rows[0]!,
       rows,

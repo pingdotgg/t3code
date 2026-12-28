@@ -5066,7 +5066,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         string,
         NonNullable<OrchestrationV2TurnItem["deferredWork"]>
       >();
-      const planTurns = deferTurnEnabled && canFold && !longTurn && window.rowLimit !== 0;
+      const planTurns = deferWorkEnabled && canFold && !longTurn && window.rowLimit !== 0;
       let needsWorkFold = canFold;
       if (planTurns) {
         const candidateRuns = yield* sql<{ readonly run_id: string; readonly completed: number }>`
@@ -5244,7 +5244,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               plannedByRunId.set(
                 runId,
                 planDeferredWorkGroups(toPlanRows(runId, runMetaByRunId.get(runId)!), {
-                  mode: "turn",
+                  mode: deferWorkMode,
                   latestStartedRunId,
                   onUnreadWorkRow: (row) => {
                     unreadItemIds.add(row.sourceItemId);
@@ -5272,7 +5272,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               }
               const anchor = visibleRows[0]!;
               for (const reply of group.retainedReplies) {
-                if (reply.item.ordinal < visibleRows.at(-1)!.item.ordinal)
+                if (anchorCutoffOrdinal === undefined || reply.item.ordinal <= anchorCutoffOrdinal)
                   retainedReplyIds.add(reply.sourceItemId);
               }
               const last = visibleRows.at(-1)!;
@@ -12046,8 +12046,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? decodedCursor.success.ds !== false
               : undefined;
             const withWork = workMode !== undefined;
-            const withTurnFoldMeta =
-              (workMode === "deferred" && deferWorkMode === "turn") || isDeferredTurnWork;
+            const withTurnFoldMeta = workMode === "deferred" || isDeferredTurnWork;
             // A jump to a target entry selects from the whole index.
             const local =
               (workMode === "work") === (throughEntryId !== undefined)
@@ -12205,9 +12204,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     });
               const planningRows = yield* hydrateTurnFoldRuns(indexed, selectedRuns);
               const turnFoldRunKeys =
-                workMode === "deferred" && deferWorkMode === "turn"
-                  ? new Set(selectedRuns.map((run) => run.key))
-                  : undefined;
+                workMode === "deferred" ? new Set(selectedRuns.map((run) => run.key)) : undefined;
               return yield* Effect.try({
                 try: () => {
                   // A jump that cannot leave a gap loads every row between the window and its

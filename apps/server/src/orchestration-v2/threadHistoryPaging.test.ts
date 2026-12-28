@@ -1605,6 +1605,31 @@ describe("threadHistoryPaging", () => {
       assistantRow(166, statusText),
     ];
     for (const mode of ["work", "turn"] as const) {
+      const oneTool = deferWorkHistoryRows(
+        [...beforeStatus, assistantRow(163, statusText)],
+        undefined,
+        undefined,
+        mode,
+      );
+      expect(oneTool[2]!.item).toMatchObject({ retainedBeforeDeferredWork: true });
+      // Removing work before the answer makes it look adjacent to an earlier reply.
+      const prior = assistantRow(161, "x".repeat(1024));
+      const precedingContext = deferWorkHistoryRows(
+        [
+          ...beforeStatus.slice(0, 161),
+          { ...prior, item: { ...prior.item, phase: "final_answer" as const } },
+          workItem(162),
+          assistantRow(163, "x".repeat(1024)),
+          { ...workItem(164), item: { ...workItem(164).item, type: "proposed_plan" as const } },
+          assistantRow(165, statusText),
+        ],
+        undefined,
+        undefined,
+        mode,
+      );
+      expect(
+        precedingContext.find((row) => String(row.sourceItemId) === "item-163")?.item,
+      ).toMatchObject({ retainedBeforeDeferredWork: true });
       const page = deferWorkHistoryRows(fourTools, undefined, "item-161", mode);
       expect(idsOf(page)).toContain("item-161");
       expect(page.find((row) => String(row.sourceItemId) === "item-161")!.item).not.toHaveProperty(
