@@ -118,10 +118,12 @@ export function appendInlineContextReference(
 
 export function removeInlineContextReference(
   prompt: string,
-  contextId: string,
+  contextId: string | ReadonlySet<string>,
 ): { prompt: string; cursor: number } {
-  const occurrences = collectComposerContextReferences(prompt).filter(
-    (candidate) => candidate.contextId === contextId,
+  const occurrences = collectComposerContextReferences(prompt).filter((candidate) =>
+    typeof contextId === "string"
+      ? candidate.contextId === contextId
+      : contextId.has(candidate.contextId),
   );
   if (occurrences.length === 0) return { prompt, cursor: prompt.length };
   let result = prompt;
