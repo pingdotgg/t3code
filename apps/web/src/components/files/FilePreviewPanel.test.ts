@@ -532,6 +532,14 @@ describe("document preview contents", () => {
       [String.raw`{\rtf1\ansi\ansicpg28595 \'bf\'e0\'d8}`, "При"],
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg28592 I;}}\f0 \'e8}`, "č"],
       [String.raw`{\rtf1\mac\ansicpg10001 \'93\'fa\'96\'7b}`, "日本"],
+      [
+        String.raw`{\rtf1\mac\ansicpg10000{\fonttbl\f0\fcharset77 A;\f1\fcharset78 B;}\f0 \'8e\f1 \'93\'fa\'96\'7b}`,
+        "é日本",
+      ],
+      [
+        String.raw`{\rtf1\mac\ansicpg10000{\fonttbl\f0\fcharset102 C;}\f0 \'d6\'d0\'ce\'c4}`,
+        "中文",
+      ],
     ] as const) {
       const result = openRtf(bytes(source));
       if (result.type !== "document") throw new Error("Expected document");
