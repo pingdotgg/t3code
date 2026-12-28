@@ -24,6 +24,7 @@ import {
   applyOrchestrationV2ThreadVisit,
   IDLE_COMPACTION_TEXT,
   idleCompactionOf,
+  isPinnedDelegatedThread,
   isProviderNativeSubagentThread,
   isQueuedProviderThreadPlaceholder,
   OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
@@ -860,6 +861,8 @@ export interface ActiveShellIndexEntry extends Pick<
   readonly mayBeLive: boolean;
   /** Whether it delegated a task to a linked environment, whose clients nest that task under it. */
   readonly hasRemoteTasks: boolean;
+  /** Whether it is a subagent with a pin of its own, not one an older server copied to it. */
+  readonly isPinnedSubagent: boolean;
 }
 
 /** What thread listings filter and order an active thread by, without building its shell. */
@@ -14946,6 +14949,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly settled_at: string | null;
         readonly pinned_at: string | null;
         readonly pin_order_key: string | null;
+        readonly pinned_subagent_created_at: string | null;
         readonly snoozed_until: string | null;
         readonly may_be_live: number;
         readonly has_remote_tasks: number;
@@ -14965,6 +14969,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${indexedField("$.settledAt")} AS settled_at,
           ${indexedField("$.pinnedAt")} AS pinned_at,
           ${indexedField("$.pinOrderKey")} AS pin_order_key,
+          -- Not in the index, so only pinned subagents pay for the table row.
+          CASE WHEN ${indexedField("$.pinnedAt")} IS NOT NULL
+              AND ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+            THEN t.created_at END AS pinned_subagent_created_at,
           ${indexedField("$.snoozedUntil")} AS snoozed_until,
           -- A superset of isLiveSubagentShell: the sources of its run status, pending request,
           -- and pending background work. Each source is one list for the whole read, found
@@ -15007,6 +15015,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
         mayBeLive: row.may_be_live === 1,
         hasRemoteTasks: row.has_remote_tasks === 1,
+        isPinnedSubagent:
+          row.pinned_subagent_created_at !== null &&
+          isPinnedDelegatedThread({
+            lineage: shellIndexLineage(row),
+            createdAt: row.pinned_subagent_created_at,
+            pinnedAt: row.pinned_at,
+          }),
       }));
     }, Effect.mapError(shellSnapshotReadError));
 

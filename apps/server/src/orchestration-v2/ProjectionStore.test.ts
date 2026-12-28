@@ -32,6 +32,7 @@ import {
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadShellSnapshot,
   isLiveSubagentShell,
+  isPinnedDelegatedThread,
   isListedThreadLineage,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -203,6 +204,11 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
   assert.deepEqual(index.map(trimmed), shells.map(trimmed));
   shells.forEach((shell, position) => {
     if (isLiveSubagentShell(shell)) assert.isTrue(index[position]?.mayBeLive, shell.id);
+    assert.equal(
+      index[position]?.isPinnedSubagent,
+      shell.lineage.relationshipToParent === "subagent" && isPinnedDelegatedThread(shell),
+      shell.id,
+    );
   });
 });
 
@@ -15124,10 +15130,32 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ),
         );
 
+        const subagent = (name: string, pinnedAt: DateTime.Utc | null) => {
+          const id = ThreadId.make(`thread:active-shell-${name}`);
+          const lineage = {
+            parentThreadId: threadId,
+            rootThreadId: threadId,
+            relationshipToParent: "subagent" as const,
+          };
+          return store.apply(
+            threadCreatedEvent(
+              `event:active-shell-${name}:created`,
+              makeThread(id, now, { lineage, pinnedAt }),
+            ),
+          );
+        };
+        yield* subagent("pinned", DateTime.add(now, { minutes: 1 }));
+        yield* subagent("inherited-pin", DateTime.subtract(now, { minutes: 1 }));
+        yield* subagent("unpinned", null);
+
         const traced = traceSqlStatements();
         const entries = yield* store.listActiveShellIndex().pipe(Effect.withTracer(traced.tracer));
         const entry = entries.find((candidate) => candidate.id === threadId);
         assert.deepEqual(entry?.delegatedFrom, delegatedFrom);
+        assert.deepEqual(
+          entries.filter((candidate) => candidate.isPinnedSubagent).map(({ id }) => id),
+          [ThreadId.make("thread:active-shell-pinned")],
+        );
 
         const query = traced.statements.find((statement) =>
           statement.includes("FROM orchestration_v2_projection_threads t"),
@@ -15142,7 +15170,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const bytecode = yield* sql.unsafe<{ readonly p4: string | null }>(`EXPLAIN ${query}`);
         assert.isFalse(
           bytecode.some(
-            (op) => typeof op.p4 === "string" && /\$\.(delegatedFrom|lineage)/.test(op.p4),
+            (op) => typeof op.p4 === "string" && /\$\.(delegatedFrom|lineage|pinnedAt)/.test(op.p4),
           ),
         );
 

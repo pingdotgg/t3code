@@ -1384,6 +1384,7 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
                 ...row,
                 mayBeLive: row.activityRunStatus !== null,
                 hasRemoteTasks: false,
+                isPinnedSubagent: false,
               })),
             ),
           readShellSnapshot: (options) =>

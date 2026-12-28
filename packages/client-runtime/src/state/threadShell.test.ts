@@ -857,6 +857,30 @@ describe("v2 thread shell lists", () => {
         .map((thread) => `${thread.environmentId}/${thread.id}`);
     expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
 
+    const setPin = (pinnedAt: DateTime.Utc | null) =>
+      registry.set(snapshotAtom(remoteEnvironmentId), {
+        ...v2ShellSnapshot,
+        threads: [{ ...task, pinnedAt }, helper],
+      });
+    const filtered = () =>
+      filterVisibleThreadListThreads(registry.get(threads.threadShellsAtom), {
+        delegatedUnderParent: registry.get(threads.delegatedUnderParentAtom),
+      }).map((thread) => `${thread.environmentId}/${thread.id}`);
+    const helperRow = () =>
+      resolveListedAncestorThreadRef(
+        { environmentId: remoteEnvironmentId, threadId: helper.id },
+        registry.get(threads.threadShellsAtom),
+      );
+    setPin(v2Now);
+    const withTask = [`${environmentId}/${parent.id}`, `${remoteEnvironmentId}/${task.id}`];
+    expect(listed()).toEqual(withTask);
+    expect(filtered()).toEqual(withTask);
+    expect(helperRow()).toEqual({ environmentId: remoteEnvironmentId, threadId: task.id });
+    setPin(null);
+    expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
+    expect(filtered()).toEqual([`${environmentId}/${parent.id}`]);
+    expect(helperRow()).toEqual(parentRef);
+
     // The helper the task started there asks for approval: the parent here hears of it.
     registry.set(snapshotAtom(remoteEnvironmentId), {
       ...v2ShellSnapshot,

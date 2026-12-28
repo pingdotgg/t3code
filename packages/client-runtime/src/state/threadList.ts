@@ -43,6 +43,7 @@ export type VisibleThreadListThread = Pick<
   "archivedAt" | "createdAt" | "environmentId" | "id" | "lineage" | "pinnedAt"
 > & {
   readonly projectId: string;
+  readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"];
   readonly handoff?: EnvironmentThreadShell["handoff"];
   readonly movedFrom?: EnvironmentThreadShell["movedFrom"];
 };
@@ -119,7 +120,7 @@ export type ThreadListSectionSorters<T extends PartitionableThread> = ReturnType
 
 /**
  * Visible threads for a thread list: unarchived, not shown under a listed parent
- * (unpinned subagents, side chats, or delegated tasks in `delegatedUnderParent`), within
+ * (side chats, or unpinned subagents and delegated tasks in `delegatedUnderParent`), within
  * the optional environment/project scope, and without departed handoff copies
  * whose continuation is also listed.
  */

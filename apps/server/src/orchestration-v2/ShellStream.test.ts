@@ -560,6 +560,7 @@ describe("omitOlderSettledShells", () => {
               snoozedUntil: null,
               mayBeLive: false,
               hasRemoteTasks: thread.id.startsWith("remote-"),
+              isPinnedSubagent: thread.id === "pinned-child",
             })),
           ),
           readThreads: (threadIds) =>

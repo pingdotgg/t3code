@@ -15,7 +15,7 @@ import {
   type OrchestrationV2StoredEvent,
   isListedThreadLineage,
   isLiveSubagentShell,
-  isPinnedSubagent,
+  isPinnedDelegatedThread,
   isMovedThreadId,
   isOlderSettledThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
@@ -360,7 +360,7 @@ function omitIdleSubagentShellsWith(
     threads,
     (thread) =>
       isLiveSubagentShell(thread) ||
-      isPinnedSubagent(thread) ||
+      isPinnedDelegatedThread(thread) ||
       facts.remoteTaskParentIds.has(thread.id),
   );
   return threads.filter(
@@ -474,7 +474,7 @@ function selectSubscriberThreads(
     (entry) =>
       !options.omitIdleSubagents ||
       entry.mayBeLive ||
-      entry.pinnedAt != null ||
+      entry.isPinnedSubagent ||
       entry.hasRemoteTasks,
   );
   const ancestorIds = hiddenChildAncestorIds(
