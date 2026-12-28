@@ -4138,8 +4138,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           outcome === "failed" ? "failed" : outcome === "cancelled" ? "interrupted" : "completed",
           payload.text,
           // The job's run may have stopped listening once its row was first settled.
+          // Only a run accepts a child thread's items, so those keep their usual route.
           unreported !== undefined &&
-            rootOf(state).active?.input.runId !== unreported.turn.input.runId,
+            state.subagent === undefined &&
+            state.active?.input.runId !== unreported.turn.input.runId,
         );
         state.pendingScriptDiscovery?.add(id);
         state.reports.set(inboxId, {
