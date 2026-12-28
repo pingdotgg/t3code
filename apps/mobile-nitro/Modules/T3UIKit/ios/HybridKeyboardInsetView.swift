@@ -17,6 +17,22 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
   var contentRise: Double = 0 {
     didSet { view.contentRise = CGFloat(contentRise) }
   }
+
+  func appendChild(child: any HybridViewSpec) throws {
+    view.appendManagedChild(child.view)
+    child.parentReference = self
+  }
+
+  func insertBefore(child: any HybridViewSpec, beforeChild: any HybridViewSpec) throws {
+    if child === beforeChild { return }
+    view.insertManagedChild(child.view, before: beforeChild.view)
+    child.parentReference = self
+  }
+
+  func removeChild(child: any HybridViewSpec) throws {
+    view.removeManagedChild(child.view)
+    child.parentReference = nil
+  }
 }
 
 /// Follows `keyboardLayoutGuide` through a hidden tracker view. UIKit lays the tracker out inside the
@@ -35,8 +51,39 @@ final class KeyboardInsetHostView: UIView {
   private let scrollToEnd = KeyboardInsetHostView.makeScrollToEndButton()
   private var offsetObservation: NSKeyValueObservation?
   private var scrollToEndShown = false
+  /// React-owned children in tree order, separate from UIKit's own transient subviews (such as
+  /// `_UITextSelectionRangeAdjustmentContainerView` when selecting text inside the composer).
+  private var managedChildren: [UIView] = []
   /// The list painted with an ancestor's color so a theme change can repaint it.
   private weak var edgeFilledScrollView: UIScrollView?
+
+  func appendManagedChild(_ child: UIView) {
+    managedChildren.removeAll { $0 === child }
+    managedChildren.append(child)
+    addSubview(child)
+    setNeedsLayout()
+  }
+
+  func insertManagedChild(_ child: UIView, before sibling: UIView) {
+    managedChildren.removeAll { $0 === child }
+    if let index = managedChildren.firstIndex(where: { $0 === sibling }) {
+      managedChildren.insert(child, at: index)
+    } else {
+      managedChildren.append(child)
+    }
+    if sibling.superview === self {
+      insertSubview(child, belowSubview: sibling)
+    } else {
+      addSubview(child)
+    }
+    setNeedsLayout()
+  }
+
+  func removeManagedChild(_ child: UIView) {
+    managedChildren.removeAll { $0 === child }
+    child.removeFromSuperview()
+    setNeedsLayout()
+  }
 
   override var backgroundColor: UIColor? {
     didSet {
@@ -112,7 +159,7 @@ final class KeyboardInsetHostView: UIView {
     lastBottomSafeArea = safeAreaInsets.bottom
     // The children already sit above the home indicator, so only the keyboard beyond it counts.
     let overlap = max(0, tracker.frame.height - safeAreaInsets.bottom)
-    let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd }
+    let children = managedChildren.filter { $0.superview === self }
     let composer = children.last
     let targetTransform = CGAffineTransform(
       translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)
@@ -139,8 +186,12 @@ final class KeyboardInsetHostView: UIView {
     if scrollToEnd.frame != scrollToEndFrame {
       scrollToEnd.frame = scrollToEndFrame
     }
-    if subviews.last !== scrollToEnd {
-      bringSubviewToFront(scrollToEnd)
+    if let composer,
+      let composerIndex = subviews.firstIndex(where: { $0 === composer }),
+      let buttonIndex = subviews.firstIndex(where: { $0 === scrollToEnd }),
+      buttonIndex < composerIndex
+    {
+      insertSubview(scrollToEnd, aboveSubview: composer)
     }
     // Measure exact coverage from the composer's actual top edge (including its bottom margin,
     // any Duo railDrop, and keyboard overlap) above the scroll view's automatic bottom safe area.
