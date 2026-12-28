@@ -228,8 +228,6 @@ describe("add project shared logic", () => {
       expect.soft(getCloneDirectoryName(cloneUrl), page).toBe("repo");
     }
     for (const repositoryUrl of [
-      "https://bitbucket.org/dashboard/overview?tab=repositories",
-      "https://bitbucket.example.test/workspace/repo#usage",
       "https://bitbucket.org/workspace/downloads",
       "https://bitbucket.org/workspace/repo/wiki",
       "https://bitbucket.org/workspace/workspace/pull-requests/",

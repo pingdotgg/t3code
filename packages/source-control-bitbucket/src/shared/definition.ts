@@ -27,7 +27,7 @@ const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:src|pull-requests|commits)\/
 // Cloud has no context path, so a repository is two segments; a workspace lists its own pull requests.
 const CLOUD_PAGE_PATH =
   /^\/(?![^/]+\/workspace\/pull-requests\/?$)([^/]+\/[^/]+)\/(?:(?:src|pull-requests|commits|branch|branches|pipelines|deployments|jira|admin)(?:\/|$)|downloads\/?$)/u;
-
+// The repository's own page, which a README heading's link opens with a fragment.
 const CLOUD_REPOSITORY_HOME_PATH =
   /^\/(?!(?:account|dashboard|product|repo|site|socialauth)\/)([^/]+\/[^/]+)\/?$/u;
 
