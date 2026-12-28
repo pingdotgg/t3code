@@ -39,6 +39,7 @@ import {
   contextCompactionLabel,
   isCommandCompletion,
   providerErrorPresentation,
+  codexReasoningHeading,
   liveThoughtLine,
   workEntryDisplayIndicatesToolFailure,
   workEntryIsFoldableTrailingActivity,
@@ -306,6 +307,7 @@ type ThreadFeedEntryContent =
       readonly hasFailure: boolean;
       readonly live: boolean;
       readonly shimmer: boolean;
+      readonly inlineThought?: boolean;
       readonly thought?: string;
       readonly streamingThoughtItemId?: TurnItemId;
     }
@@ -3404,6 +3406,7 @@ function appendToolGroupRows(
     activities.at(-1)!;
   const shimmer = activeTail && (active || latestActivity.status === "success");
   const singleActivity = activities.length === 1 ? latestActivity : null;
+  const heading = codexReasoningHeading(latestActivity.projectedItem.item);
   const groupSummary = summarizeToolGroup(
     activities.map((activity) => activity.workEntry),
     resolve,
@@ -3454,14 +3457,16 @@ function appendToolGroupRows(
           ? singleActivity.workEntry.label
           : groupSummary.summary;
   const id = shimmer ? LIVE_ACTIVITY_ROW_ID : `${live ? "work-live" : "work-toggle"}:${groupId}`;
-  // Lone calls replace the header and disclose directly; lone thoughts retain the header to show text on expansion.
-  if (singleActivity !== null && singleActivity.workEntry.itemType !== "reasoning") {
+  // A heading-only thought has no separate body to disclose.
+  if (singleActivity !== null && (singleActivity.workEntry.itemType !== "reasoning" || heading)) {
     result.push({
       type: "activity-group",
       id,
       createdAt: singleActivity.createdAt,
       runId: singleActivity.runId,
-      activities: [{ ...singleActivity, live: shimmer, groupStandIn: { groupId, label: summary } }],
+      activities: [
+        { ...singleActivity, live: shimmer, groupStandIn: { groupId, label: heading ?? summary } },
+      ],
       // No trailing margin lets Thinking or a growing group replace the row without shifting the feed.
       continuesWorkLog: true,
     });
@@ -3501,7 +3506,8 @@ function appendToolGroupRows(
     groupId,
     hiddenCount: activities.length,
     expanded,
-    summary,
+    summary: heading && live ? (expanded ? groupSummary.summary : heading) : summary,
+    ...(heading && live && !expanded ? { inlineThought: true } : {}),
     summaryKind: toolGroupSummaryKind(headerActivities.map((activity) => activity.workEntry)),
     ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),
     ...(groupToolIcon ? { toolIcon: groupToolIcon } : {}),

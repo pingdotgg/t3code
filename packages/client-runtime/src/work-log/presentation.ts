@@ -1385,6 +1385,17 @@ const leadingHeadingPattern = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/;
 const headingLinePattern = /^ {0,3}\*\*([^*\r\n]+)\*\*[ \t]*\r?$/;
 const fenceLinePattern = /^( {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t]{1,4})+)? {0,3}(`{3,}|~{3,})/;
 
+export function codexReasoningHeading(
+  item: OrchestrationV2TurnItem | null | undefined,
+  currentText?: string | null,
+): string | undefined {
+  if (item?.type !== "reasoning" || item.nativeItemRef?.driver !== "codex" || item.textOmitted)
+    return undefined;
+  const text = currentText ?? item.text;
+  if (text.length > 200) return undefined;
+  return headingLinePattern.exec(text.trim())?.[1]?.trim() || undefined;
+}
+
 // Some providers concatenate every `**Heading**` section of a thought into one reasoning item;
 // track the newest completed heading outside fenced code blocks.
 function latestThoughtHeading(markdown: string): string | undefined {

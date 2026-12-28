@@ -322,6 +322,10 @@ Tool history shows the action alongside its search query, file path or issue num
 
 ![Repository searches, files and issue activity](./docs/screenshots/ak-tool-actions.png)
 
+Short Codex headings appear inline. Longer summaries still expand to show their details.
+
+![Codex headings alongside tool calls](./docs/screenshots/ak-codex-headings.png)
+
 ### CLI sessions and AI memory
 
 Choose **New thread**, open the project picker and select **Import CLI Session**. You can also find it in the command palette.

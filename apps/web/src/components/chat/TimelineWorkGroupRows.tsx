@@ -13,6 +13,7 @@ import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
 import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import {
+  codexReasoningHeading,
   liveThoughtLine,
   resolveViewedImageAsset,
   workEntriesViewedImagePaths,
@@ -730,6 +731,17 @@ export function LiveWorkEntryTimelineRow({
           live={row.active && item.type === "reasoning" && showsLiveDetail(row.entry)}
         />
       </WorkLogList>
+    );
+  }
+  const heading = codexReasoningHeading(item, row.entry.detail);
+  if (heading) {
+    return (
+      <WorkLogButton
+        aria-expanded={false}
+        onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
+        icon={null}
+        label={<LiveActivityLabel active={row.active}>{heading}</LiveActivityLabel>}
+      />
     );
   }
   const command = item?.type === "command_execution" && item.input.trim() ? item.input : null;

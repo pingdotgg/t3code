@@ -108,6 +108,7 @@ import {
   type ThreadWorkGroupScrollPosition,
 } from "./thread-feed-scroll-position";
 import {
+  codexReasoningHeading,
   resolveWorkEntryToolPresentation,
   toolGroupAction,
   type ToolGroupSummaryKind,
@@ -1390,7 +1391,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   // Signed in or turned off, the notice is an ordinary row again.
   const opensMcpSignIn = mcpSignInTarget !== null && !mcpSignedIn && !mcpTurnedOff;
   // A sign-in notice opens its sheet instead; a nested button would be out of VoiceOver's reach.
-  const canExpand = row.canExpand && notifiedSubagentThreadId === undefined && !opensMcpSignIn;
+  const heading = codexReasoningHeading(reasoning, liveReasoningText);
+  const canExpand =
+    !heading && row.canExpand && notifiedSubagentThreadId === undefined && !opensMcpSignIn;
   const fetchedItem = fetchedDetail.data?.item ?? null;
   const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
   const reasoningText = reasoning
@@ -1444,7 +1447,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     );
   const toolPresentation = resolveWorkEntryToolPresentation(workEntry, undefined, messages);
   const answer = workEntry.questionAnswer;
-  const rowLabel = readTitle ?? workRowCommandLabel(row);
+  const rowLabel = heading ?? readTitle ?? workRowCommandLabel(row);
   const previewText = rowLabel ?? workEntryRowLabel(workEntry, false, messages);
   const history = answer
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(row.projectedItem.item), messages)
@@ -1566,7 +1569,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           })
         }
       >
-        {row.live && !expanded ? (
+        {heading ? (
+          <Text className="min-w-0 flex-1 text-sm text-foreground-muted">{heading}</Text>
+        ) : row.live && !expanded ? (
           <ShimmeringWorkContent
             environmentId={props.environmentId}
             icon={icon}
@@ -1692,6 +1697,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       ) : null}
 
       {expanded &&
+      !heading &&
       (reasoning ||
         fullDetail ||
         call ||
@@ -1877,6 +1883,7 @@ export function ThreadWorkGroupToggle(props: {
   readonly toolSourceKey?: string | undefined;
   readonly hasFailure: boolean;
   readonly shimmer: boolean;
+  readonly inlineThought?: boolean | undefined;
   readonly thought?: string | undefined;
   readonly streamingThoughtItemId?: TurnItemId | undefined;
   readonly onToggle: () => void;
@@ -1888,14 +1895,14 @@ export function ThreadWorkGroupToggle(props: {
       ? environmentThreadDetails.reasoningTextAtom(props.detailRef, props.streamingThoughtItemId)
       : NO_STREAMING_TEXT,
   );
-  const thought =
+  const preview =
     liveReasoningText !== null
       ? formatLiveThoughtPreview(liveReasoningText) || props.thought
       : props.thought;
+  const thought = props.inlineThought ? undefined : preview;
+  const summary = props.inlineThought ? (preview ?? props.summary) : props.summary;
   const toolIcon = props.toolIcon ?? serverIcon;
-  const statusLabel = props.hasFailure
-    ? gt`${{ preview: props.summary }}, tool call failed`
-    : props.summary;
+  const statusLabel = props.hasFailure ? gt`${{ preview: summary }}, tool call failed` : summary;
   const accessibilityLabel = thought ? `${thought} ${statusLabel}` : statusLabel;
   const icon = props.summaryToolIcon
     ? toolSymbol(props.summaryToolIcon)
@@ -1958,11 +1965,13 @@ export function ThreadWorkGroupToggle(props: {
                 environmentId={props.environmentId}
                 icon={icon}
                 iconSubtleColor={props.iconSubtleColor}
-                label={props.summary}
-                showIcon
+                label={summary}
+                showIcon={!props.inlineThought}
                 themeAppearance={props.themeAppearance}
                 toolIcon={toolIcon}
               />
+            ) : props.inlineThought ? (
+              <WorkLogLabel>{summary}</WorkLogLabel>
             ) : (
               <>
                 <WorkLogIconSlot>
@@ -1974,7 +1983,7 @@ export function ThreadWorkGroupToggle(props: {
                     themeAppearance={props.themeAppearance}
                   />
                 </WorkLogIconSlot>
-                <WorkLogLabel>{props.summary}</WorkLogLabel>
+                <WorkLogLabel>{summary}</WorkLogLabel>
               </>
             )}
             <ThreadDisclosureChevron

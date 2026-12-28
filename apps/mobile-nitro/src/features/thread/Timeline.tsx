@@ -42,6 +42,7 @@ import {
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
+  codexReasoningHeading,
   resolveWorkEntryToolPresentation,
   type ToolGroupSummaryKind,
   toolGroupAction,
@@ -1158,14 +1159,14 @@ const SHRINK = { flexShrink: 1 } as const;
 function ShimmerWorkContent(props: {
   readonly active: boolean;
   readonly label: string;
-  readonly icon: string;
+  readonly icon: string | null;
   /** Sits in the work log's fixed-width icon column. */
   readonly iconSlot?: boolean;
 }) {
   const theme = useTheme();
   const copy = (highlighted: boolean) => (
     <View layout={SHIMMER_CONTENT}>
-      {props.iconSlot ? (
+      {props.icon === null ? null : props.iconSlot ? (
         <View layout={ICON_SLOT}>
           <Icon
             name={props.icon}
@@ -1255,7 +1256,7 @@ const WorkToggle = memo(function WorkToggle(props: {
     : summarySymbol(entry.summaryKind);
   return (
     <View layout={WORK_TOGGLE_OUTER}>
-      {thought ? (
+      {thought && !entry.inlineThought ? (
         <Pressable onPress={() => toggleGroup(entry.groupId)} layout={WORK_TOGGLE_THOUGHT}>
           <View layout={ICON_SLOT_TOP}>
             <Icon name="brain" size={14} color={theme.iconSubtle} />
@@ -1268,8 +1269,14 @@ const WorkToggle = memo(function WorkToggle(props: {
       <Pressable onPress={() => toggleGroup(entry.groupId)} layout={WORK_TOGGLE_ROW}>
         <ShimmerWorkContent
           active={entry.shimmer}
-          label={entry.summary}
-          icon={entry.summaryToolIcon ? SUMMARY_TOOL_SYMBOL[entry.summaryToolIcon] : icon}
+          label={entry.inlineThought ? (thought ?? entry.summary) : entry.summary}
+          icon={
+            entry.inlineThought
+              ? null
+              : entry.summaryToolIcon
+                ? SUMMARY_TOOL_SYMBOL[entry.summaryToolIcon]
+                : icon
+          }
           iconSlot
         />
         <Chevron expanded={entry.expanded} collapsed="down" size={11} />
@@ -1620,7 +1627,8 @@ const WorkRow = memo(function WorkRow(props: {
   const tone = usageLimit ? theme.warningForeground : destructive ? theme.closed : undefined;
   // A sign-in notice opens its sheet instead; signed in or turned off, it is an ordinary row again.
   const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn && !mcpSignIn.turnedOff;
-  const canExpand = row.canExpand && notifiedThreadId === undefined && !opensMcpSignIn;
+  const heading = codexReasoningHeading(item, liveReasoningText);
+  const canExpand = !heading && row.canExpand && notifiedThreadId === undefined && !opensMcpSignIn;
   const header = (
     <Pressable
       onPress={() => {
@@ -1669,7 +1677,11 @@ const WorkRow = memo(function WorkRow(props: {
       }}
       layout={readTarget !== null && readTitle ? WORK_READ_ROW : WORK_TOGGLE_ROW}
     >
-      {row.live && !expanded ? (
+      {heading ? (
+        <Text fontSize={14} color={theme.muted} layout={FLEX_ONE}>
+          {heading}
+        </Text>
+      ) : row.live && !expanded ? (
         <ShimmerWorkContent active label={label} icon={icon} iconSlot />
       ) : (
         <>
@@ -1762,7 +1774,7 @@ const WorkRow = memo(function WorkRow(props: {
       ) : (
         header
       )}
-      {!expanded ? null : row.fetchesDetail ? (
+      {!expanded || heading ? null : row.fetchesDetail ? (
         <FetchedWorkRowDetail row={row} />
       ) : (
         <WorkRowDetail row={row} fetched={null} liveReasoningText={liveReasoningText} />

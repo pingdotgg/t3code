@@ -2654,6 +2654,45 @@ describe("subagent continued by a later turn", () => {
   });
 });
 
+it("shows Codex headings once and keeps the disclosure when a body is available", () => {
+  const at = "2026-06-20T00:00:02.000Z";
+  const heading = {
+    ...base("heading", at, 1),
+    type: "reasoning",
+    nativeItemRef: {
+      driver: ProviderDriverKind.make("codex"),
+      strength: "strong",
+      nativeId: "heading",
+    },
+    status: "running",
+    completedAt: null,
+    streaming: true,
+    text: "**Tracking discovery failures**",
+  } as const;
+  const rows = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
+    deriveThreadFeedPresentation(
+      buildThreadFeed(items.map((item, position) => projected(item, position))),
+      { runId, status: "running", startedAt: at, completedAt: null },
+      new Set(),
+      new Set(),
+      at,
+    );
+  expect(rows([heading]).find((row) => row.type === "activity-group")).toMatchObject({
+    activities: [{ groupStandIn: { label: "Tracking discovery failures" } }],
+  });
+  expect(rows([command(at), heading]).find((row) => row.type === "work-toggle")).toMatchObject({
+    inlineThought: true,
+    summary: "Tracking discovery failures",
+  });
+  for (const item of [
+    { ...heading, text: heading.text + "\n\nDetails" },
+    { ...heading, textOmitted: true as const },
+    { ...heading, nativeItemRef: null },
+  ]) {
+    expect(rows([item]).find((row) => row.type === "work-toggle")).toBeDefined();
+  }
+});
+
 it("stops stranded thinking after a steer and follows the next thought or tool", () => {
   const at = "2026-06-20T00:00:02.000Z";
   const thought = (id: string): OrchestrationV2TurnItem => ({

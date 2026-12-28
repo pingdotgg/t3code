@@ -34,6 +34,7 @@ import { useSyncLayout } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  codexReasoningHeading,
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   toolGroupAction,
@@ -386,6 +387,19 @@ function ReasoningRow(props: WorkEntryRowProps) {
   const gt = useGT();
   const { workEntry: entry } = props;
   const { expanded, setExpanded } = useEntryDisclosure(props);
+  const item = entry.projectedItem?.item ?? entry.structuredPayload;
+  const heading = codexReasoningHeading(item, entry.detail);
+  if (heading) {
+    return (
+      <TraceLine data-work-entry-id={entry.id} data-v2-item-type="reasoning">
+        <TraceTitle wrap>
+          <LiveActivityLabel active={props.running === true} wrap>
+            {heading}
+          </LiveActivityLabel>
+        </TraceTitle>
+      </TraceLine>
+    );
+  }
   const line = (
     <TraceLine status={props.live ? "running" : undefined}>
       <TraceIcon>{props.live ? <CircleDotIcon /> : <CircleCheckIcon />}</TraceIcon>
@@ -396,7 +410,6 @@ function ReasoningRow(props: WorkEntryRowProps) {
       </TraceTitle>
     </TraceLine>
   );
-  const item = entry.projectedItem?.item;
   if (!entry.detail?.trim() && !(item?.type === "reasoning" && item.textOmitted)) return line;
   return (
     <TraceCollapsible
