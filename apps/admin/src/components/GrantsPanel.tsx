@@ -19,6 +19,7 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 import { Cell, EmptyRow, Table } from "./ui/table";
+import { toast } from "./ui/toast";
 
 type Environment = Pick<CabriCodeAdminEnvironment, "orgId" | "environmentId">;
 
@@ -46,6 +47,7 @@ function GrantForm({ environment }: { readonly environment: Environment }) {
   const [accessLevel, setAccessLevel] = useState<CabriCodeGrantAccessLevel>("connect");
   const grant = useMutation({
     mutationFn: (input: CabriCodeEnvironmentGrantCreateInput) => createGrant(environment, input),
+    onSuccess: () => toast.success("Access granted"),
   });
   return (
     <form
@@ -148,6 +150,7 @@ export function GrantsPanel({ environment }: { readonly environment: Environment
                     variant="danger"
                     title={`Revoke access of ${subjectName(grant)}?`}
                     description={`They can no longer find or connect to this environment, unless another grant covers them. ${REVOKE_EFFECT}`}
+                    successMessage="Access revoked"
                     onConfirm={() => revokeGrant(environment, grant.id)}
                   />
                 </Cell>

@@ -5,10 +5,10 @@ import { MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
 import { setTheme, type Theme, useTheme } from "../lib/theme";
 import { SEGMENTED_ITEM, SEGMENTED_LIST } from "./ui/segmented";
 
-const THEMES = [
-  { value: "light", label: "Light theme", icon: SunIcon },
-  { value: "dark", label: "Dark theme", icon: MoonIcon },
-  { value: "system", label: "System theme", icon: MonitorIcon },
+export const THEMES = [
+  { value: "light", name: "Light", icon: SunIcon },
+  { value: "dark", name: "Dark", icon: MoonIcon },
+  { value: "system", name: "System", icon: MonitorIcon },
 ] as const;
 
 export function ThemeToggle() {
@@ -23,12 +23,12 @@ export function ThemeToggle() {
         if (next) setTheme(next);
       }}
     >
-      {THEMES.map(({ value, label, icon: Icon }) => (
+      {THEMES.map(({ value, name, icon: Icon }) => (
         <Toggle
           key={value}
           value={value}
-          aria-label={label}
-          title={label}
+          aria-label={`${name} theme`}
+          title={`${name} theme`}
           className={`${SEGMENTED_ITEM} w-7 data-pressed:bg-background data-pressed:text-foreground data-pressed:shadow-xs/10 dark:data-pressed:bg-input/72`}
         >
           <Icon aria-hidden className="size-3.5" />

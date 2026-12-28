@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { errorMessage } from "../lib/adminApi";
 import { Alert } from "./ui/alert";
 import { Button } from "./ui/button";
+import { TableSkeleton } from "./ui/skeleton";
 
 export function ErrorNotice({
   error,
@@ -40,9 +41,12 @@ export function QueryState<Data>({
   const { data, error, refetch } = query;
   if (error === null && data === undefined) {
     return (
-      <p role="status" className="py-8 text-center text-muted-foreground">
-        Loading…
-      </p>
+      <div className="relative">
+        <span role="status" className="sr-only">
+          Loading…
+        </span>
+        <TableSkeleton />
+      </div>
     );
   }
   return (

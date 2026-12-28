@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/field";
 import { Select, type SelectOption } from "../ui/select";
 import { Cell, Table } from "../ui/table";
+import { toast } from "../ui/toast";
 
 const COLUMNS = ["State", "Kind", "Issues", ""];
 const MAX_STATES = 50;
@@ -89,6 +90,7 @@ export function WorkflowEditor({
   const [edited, setEdited] = useState<WorkflowDraft | null>(null);
   const save = useMutation({
     mutationFn: (input: CabriCodeAdminWorkflowStatesInput) => saveWorkflow(params, input),
+    onSuccess: () => toast.success("Workflow saved"),
   });
   const draft = edited ?? draftOf(saved);
   const locked = readOnly || save.isPending;

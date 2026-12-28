@@ -1,7 +1,10 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useMutation } from "@tanstack/react-query";
+import { XIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
+import { isModEnter } from "../lib/shortcuts";
+import { cn } from "../lib/utils";
 import { ErrorNotice } from "./QueryState";
 import { Button, type ButtonProps } from "./ui/button";
 import {
@@ -14,6 +17,7 @@ import {
   DIALOG_TITLE,
   DIALOG_VIEWPORT,
 } from "./ui/dialog-styles";
+import { toast } from "./ui/toast";
 
 /** A button that opens a form. It closes once saved; a refusal stays beside what was typed. */
 export function FormDialog<Result>({
@@ -23,6 +27,7 @@ export function FormDialog<Result>({
   title,
   description,
   submitLabel = label,
+  successMessage,
   onSubmit,
   onSaved,
   children,
@@ -35,13 +40,17 @@ export function FormDialog<Result>({
   readonly title: string;
   readonly description: ReactNode;
   readonly submitLabel?: string;
+  readonly successMessage: string;
   readonly onSubmit: (fields: FormData) => Promise<Result>;
   readonly onSaved?: (result: Result) => void;
   /** Uncontrolled fields: they mount with the dialog, so each opening starts over. */
   readonly children: ReactNode;
 } & Pick<ButtonProps, "variant" | "size" | "disabled">) {
   const [open, setOpen] = useState(false);
-  const save = useMutation({ mutationFn: onSubmit });
+  const save = useMutation({
+    mutationFn: onSubmit,
+    onSuccess: () => toast.success(successMessage),
+  });
   return (
     <Dialog.Root
       open={open}
@@ -62,6 +71,11 @@ export function FormDialog<Result>({
           <Dialog.Popup className={DIALOG_POPUP}>
             <form
               className="flex min-h-0 flex-col"
+              onKeyDown={(event) => {
+                if (!isModEnter(event.nativeEvent)) return;
+                event.preventDefault();
+                if (!save.isPending && !event.repeat) event.currentTarget.requestSubmit();
+              }}
               onSubmit={(event) => {
                 event.preventDefault();
                 save.mutate(new FormData(event.currentTarget), {
@@ -72,7 +86,7 @@ export function FormDialog<Result>({
                 });
               }}
             >
-              <div className={DIALOG_HEADER}>
+              <div className={cn(DIALOG_HEADER, "pr-12")}>
                 <Dialog.Title className={DIALOG_TITLE}>{title}</Dialog.Title>
                 <Dialog.Description className={DIALOG_DESCRIPTION}>
                   {description}
@@ -89,6 +103,13 @@ export function FormDialog<Result>({
                 </Button>
               </div>
             </form>
+            {/* After the form, so that opening it focuses the first field. */}
+            <Dialog.Close
+              render={<Button variant="ghost" size="icon" aria-label="Close" />}
+              className="absolute end-2 top-2"
+            >
+              <XIcon aria-hidden />
+            </Dialog.Close>
           </Dialog.Popup>
         </Dialog.Viewport>
       </Dialog.Portal>

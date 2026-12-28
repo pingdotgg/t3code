@@ -14,6 +14,7 @@ import {
   DIALOG_TITLE,
   DIALOG_VIEWPORT,
 } from "./ui/dialog-styles";
+import { toast } from "./ui/toast";
 
 /** A button whose action runs only once confirmed. A refusal stays in the dialog. */
 export function ConfirmButton({
@@ -21,6 +22,7 @@ export function ConfirmButton({
   accessibleLabel,
   title,
   description,
+  successMessage,
   onConfirm,
   children,
   ...button
@@ -30,12 +32,17 @@ export function ConfirmButton({
   readonly accessibleLabel: string;
   readonly title: string;
   readonly description: ReactNode;
+  readonly successMessage: string;
   /** Receives the fields passed as `children`. */
   readonly onConfirm: (fields: FormData) => Promise<unknown>;
   readonly children?: ReactNode;
 } & Pick<ButtonProps, "variant" | "disabled">) {
   const [open, setOpen] = useState(false);
-  const action = useMutation({ mutationFn: onConfirm });
+  const action = useMutation({
+    mutationFn: onConfirm,
+    // Not on `mutate`, whose callbacks are lost when the refreshed page no longer has this row.
+    onSuccess: () => toast.success(successMessage),
+  });
   return (
     <AlertDialog.Root
       open={open}

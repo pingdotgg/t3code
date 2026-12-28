@@ -19,6 +19,7 @@ import { Field, Input, NameField } from "../components/ui/field";
 import { Select } from "../components/ui/select";
 import { Cell, EmptyRow, Table } from "../components/ui/table";
 import { Tab, TabList } from "../components/ui/tabs";
+import { toast } from "../components/ui/toast";
 import { ORG_ROLES } from "../lib/access";
 import { useAdmin, useOrgFilter } from "../lib/admin";
 import { callAdmin } from "../lib/adminApi";
@@ -43,6 +44,7 @@ function CreateOrganization() {
           client.organizations.create({ payload: { name: text(fields, "name") } }),
         )
       }
+      successMessage="Organization created"
       onSaved={({ id }) => setOrgId(id)}
     >
       <NameField />
@@ -71,6 +73,7 @@ function SuspensionButton({ org }: { readonly org: CabriCodeAdminOrg }) {
         accessibleLabel={`Unsuspend ${org.name}`}
         title={`Unsuspend ${org.name}?`}
         description="Its members get their access back, and its machines can connect again."
+        successMessage="Organization unsuspended"
         onConfirm={() => unsuspendOrg(org.id)}
       />
     );
@@ -83,6 +86,7 @@ function SuspensionButton({ org }: { readonly org: CabriCodeAdminOrg }) {
       variant="danger"
       title={`Suspend ${org.name}?`}
       description="Its tunnels close now, and the sessions of everyone who was granted access to its machines are revoked. Nobody can open its issues or shared threads until you unsuspend it. Nothing is deleted."
+      successMessage="Organization suspended"
       onConfirm={(fields) => suspendOrg(org.id, fields)}
     >
       <Field label="Reason (optional)">
@@ -113,6 +117,7 @@ function MemberRow({
         }),
       ),
     onMutate: () => onRoleError(null),
+    onSuccess: () => toast.success("Role updated"),
     onError: onRoleError,
   });
   const locked = member.role === "owner" && !canManageOwners;
@@ -154,6 +159,7 @@ function MemberRow({
           disabled={locked}
           title={`Remove ${member.email}?`}
           description="They lose access to the organization's environments and issues. You can invite them again."
+          successMessage="Member removed"
           onConfirm={() =>
             callAdmin((client) =>
               client.organizations.removeMember({ params: { orgId, memberId: member.id } }),
@@ -218,6 +224,7 @@ function InviteForm({ orgId }: { readonly orgId: CabriCodeOrgId }) {
       callAdmin((client) =>
         client.organizations.invite({ params: { orgId }, payload: { email, role } }),
       ),
+    onSuccess: () => toast.success("Invitation created"),
   });
   return (
     <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-xs/5">
@@ -295,6 +302,7 @@ function Invitations({ orgId }: { readonly orgId: CabriCodeOrgId }) {
                     variant="danger"
                     title={`Revoke the invitation of ${invitation.email}?`}
                     description="Its link stops working. You can send a new one."
+                    successMessage="Invitation revoked"
                     onConfirm={() =>
                       callAdmin((client) =>
                         client.organizations.cancelInvitation({

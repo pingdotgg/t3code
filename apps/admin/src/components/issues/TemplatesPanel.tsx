@@ -123,6 +123,7 @@ export function TemplatesPanel({
         disabled={readOnly}
         title="Create template"
         description="People can start a new issue in this scope from it."
+        successMessage="Template created"
         onSubmit={(fields) => createTemplate(params, fields)}
       >
         <TemplateFields labels={labels} />
@@ -165,6 +166,7 @@ export function TemplatesPanel({
                     title={`Edit ${template.name}`}
                     description="Issues already made from it do not change."
                     submitLabel="Save"
+                    successMessage="Template updated"
                     onSubmit={(fields) => replaceTemplate(params, template.id, fields)}
                   >
                     <TemplateFields template={template} labels={labels} />
@@ -176,6 +178,7 @@ export function TemplatesPanel({
                     disabled={readOnly}
                     title={`Delete ${template.name}?`}
                     description="Issues already made from it do not change."
+                    successMessage="Template deleted"
                     onConfirm={() => deleteTemplate(params, template.id)}
                   />
                 </div>

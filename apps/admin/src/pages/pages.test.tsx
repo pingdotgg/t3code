@@ -17,6 +17,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { CopyLink } from "../components/CopyLink";
 import { createGrant, GrantsPanel, revokeGrant } from "../components/GrantsPanel";
+import { QueryState } from "../components/QueryState";
 import { SessionView } from "../components/SessionGate";
 import { inviteLink } from "../lib/inviteLink";
 import { auditLogsQuery } from "../lib/queries";
@@ -79,6 +80,16 @@ describe("who gets in", () => {
     expect(html).toContain("Only a superadmin can manage accounts.");
     expect(cloud.to("GET /v1/admin/users")).toEqual([]);
   });
+});
+
+it("announces that a page is loading, and hides its placeholder rows from screen readers", () => {
+  const html = renderToString(
+    <QueryState query={{ data: undefined, error: null, refetch: () => {} }}>
+      {() => "Rows"}
+    </QueryState>,
+  );
+  expect(html).toMatch(/<span role="status"[^>]*>Loading…<\/span><div aria-hidden="true"/u);
+  expect(html).not.toContain("Rows");
 });
 
 it("grants access, replaces nothing it was not told to, and revokes it", async () => {

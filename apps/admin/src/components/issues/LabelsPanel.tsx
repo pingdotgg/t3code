@@ -94,6 +94,7 @@ export function LabelsPanel({
         disabled={readOnly}
         title="Create label"
         description="Anyone who can edit issues in this scope can use it."
+        successMessage="Label created"
         onSubmit={(fields) => createLabel(params, fields)}
       >
         <LabelFields />
@@ -124,6 +125,7 @@ export function LabelsPanel({
                     title={`Edit ${label.name}`}
                     description="Every issue that has it shows the change."
                     submitLabel="Save"
+                    successMessage="Label updated"
                     onSubmit={(fields) => updateLabel(params, label.id, fields)}
                   >
                     <LabelFields label={label} />
@@ -135,6 +137,7 @@ export function LabelsPanel({
                     disabled={readOnly}
                     title={`Delete ${label.name}?`}
                     description={deletionEffect(label.issueCount)}
+                    successMessage="Label deleted"
                     onConfirm={() => deleteLabel(params, label.id)}
                   />
                 </div>

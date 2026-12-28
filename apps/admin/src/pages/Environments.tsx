@@ -105,6 +105,7 @@ function Row({ environment }: { readonly environment: CabriCodeAdminEnvironment 
             variant="danger"
             title={`Force unlink ${environment.label}?`}
             description="Its tunnel drops now, and every link to it in the organizations you manage is revoked, along with its access grants. Someone has to link the machine again to bring it back."
+            successMessage="Environment unlinked"
             onConfirm={() =>
               callAdmin((client) =>
                 client.environments.unlink({
