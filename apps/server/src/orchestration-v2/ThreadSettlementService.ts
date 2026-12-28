@@ -264,7 +264,7 @@ export function isAutoSettlementCandidate(
   if (thread.activityRunStatus != null) return false;
   const pendingTasks = thread.pendingBackgroundTasks ?? [];
   if (backgroundWorkHoldsCompletion(pendingTasks)) return false;
-  // Settling ends a watch, which would silently drop a reviewer's later comments.
+  // A watched pull request is still in progress, so only the user or its agent puts the thread away.
   if (pendingTasks.some(isPullRequestWatchTask)) return false;
   return !threadHasQueuedTurnStart(thread, nowMs);
 }

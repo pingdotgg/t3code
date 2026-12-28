@@ -1148,12 +1148,19 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       }),
   );
 
-  const wakeCases = ["single page", "page failure", "top-level truncated"];
-  it.effect.each(wakeCases)("wakes a watched thread once: %s", (mode) =>
+  const wakeCases = [
+    { mode: "single page", settled: false },
+    { mode: "single page", settled: true },
+    { mode: "page failure", settled: false },
+    { mode: "top-level truncated", settled: false },
+  ];
+  it.effect.each(wakeCases)("wakes a watched thread once: $mode, settled $settled", (testCase) =>
     Effect.gen(function* () {
+      const { mode, settled } = testCase;
+      const name = settled ? `${mode}-settled` : mode;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const threadId = ThreadId.make(`runtime-pull-request-watch-wake-${mode}`);
-      const projectId = ProjectId.make(`pr-watch-wake-project-${mode}`);
+      const threadId = ThreadId.make(`runtime-pull-request-watch-wake-${name}`);
+      const projectId = ProjectId.make(`pr-watch-wake-project-${name}`);
       yield* seedProject({
         projectId,
         title: "Watch wake",
@@ -1165,7 +1172,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         type: "thread.create",
         createdBy: "user",
         creationSource: "web",
-        commandId: CommandId.make(`pr-watch-wake-create-${mode}`),
+        commandId: CommandId.make(`pr-watch-wake-create-${name}`),
         threadId,
         projectId,
         title: "Watch wake",
@@ -1179,7 +1186,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       const url = "https://github.com/pingdotgg/t3code/pull/7";
       yield* orchestrator.dispatch({
         type: "thread.pull-request.link",
-        commandId: CommandId.make(`pr-watch-wake-link-${mode}`),
+        commandId: CommandId.make(`pr-watch-wake-link-${name}`),
         threadId,
         ...key,
         url,
@@ -1187,11 +1194,18 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       });
       yield* orchestrator.dispatch({
         type: "thread.pull-request.watch",
-        commandId: CommandId.make(`pr-watch-wake-start-${mode}`),
+        commandId: CommandId.make(`pr-watch-wake-start-${name}`),
         threadId,
         ...key,
         watching: true,
       });
+      if (settled) {
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make(`pr-watch-wake-settle-${name}`),
+          threadId,
+        });
+      }
 
       const at = "2026-10-02T12:00:00.000Z";
       const detail = watchedPullRequestDetail({ projectId, number: key.number, at });
@@ -1385,7 +1399,9 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         assert.include(wake?.text ?? "", "Eleventh reply.");
         assert.include(wake?.text ?? "", "Twelfth reply.");
       }
-      const watch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+      const thread = yield* orchestrator.getThreadShell(threadId);
+      assert.isNull(thread?.settledOverride);
+      const watch = thread?.pullRequests?.[0]?.watch;
       assert.equal(watch?.remarksThrough, remark.createdAt);
       assert.deepEqual(watch?.remarkIds, [remark.id]);
       assert.deepEqual(

@@ -177,7 +177,6 @@ type WatchEndReason =
   | "closed"
   | "unreadable"
   | "comment-limit"
-  | "settled"
   | "moved"
   | "subagent"
   | "stopped";
@@ -647,11 +646,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const endsWithoutRead = ({ thread }: WatchTarget): WatchEndReason | undefined =>
     thread.handoff?.state === "departed"
       ? "moved"
-      : thread.settledOverride === "settled" || thread.settledAt !== null
-        ? "settled"
-        : thread.lineage.relationshipToParent === "subagent"
-          ? "subagent"
-          : undefined;
+      : thread.lineage.relationshipToParent === "subagent"
+        ? "subagent"
+        : undefined;
 
   const eachTarget = <E>(
     group: WatchGroup,
