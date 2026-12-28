@@ -991,6 +991,8 @@ export const OrchestrationV2Run = Schema.Struct({
   queueHeld: Schema.optional(Schema.Boolean),
   /** The edit holding this queued message; the queue waits at it until that edit ends. */
   editHoldId: Schema.optional(TrimmedNonEmptyString),
+  /** The edit whose hold a Send now overrode. It is over and may not hold the message again. */
+  overriddenEditHoldId: Schema.optional(TrimmedNonEmptyString),
   /** The sender asked for a separate turn; it holds back later auto sends only once it has waited a while. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
   steerWhenReadyRunId: Schema.optional(RunId),

@@ -632,15 +632,20 @@ describe("Spec: Queue and Holds", () => {
       Story.runs(t1, ["running", "queued"]),
       Story.projection(t1, (p) => assert.isUndefined(p.runs[1]?.editHoldId)),
 
+      // The editor it overrode may still claim its hold over a new connection.
+      Story.when(Thread.holdQueued(t1, 0)),
+      Story.rejected("OrchestratorDispatchError", /sent while it was being edited/),
+
       // Send now moved it to the first position, so a second one has no move to save with.
-      Story.when(Thread.holdQueued(t1, 0), Thread.promoteQueued(t1, 0)),
+      Story.when(Thread.holdQueued(t1, 0, true, "reopened"), Thread.promoteQueued(t1, 0)),
       Story.projection(t1, (p) => assert.isUndefined(p.runs[1]?.editHoldId)),
 
       // A hold whose editor went away with the server does not survive the next start.
-      Story.when(Thread.holdQueued(t1, 0)),
+      Story.when(Thread.holdQueued(t1, 0, true, "left")),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["completed", "queued"]),
       Story.reconcile("startup"),
+      Story.advance("1 minute"),
       Story.projection(t1, (p) => assert.isUndefined(p.runs[1]?.editHoldId)),
     );
   });

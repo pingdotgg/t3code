@@ -490,11 +490,11 @@ const run = Effect.fn("Story.run")(function* (
         yield* recovery
           .reconcile(step.trigger)
           .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
-        // Server startup also releases the edit holds of clients the last server lost.
-        if (step.trigger === "startup")
-          yield* orchestrator.recoverDelegatedTasks.pipe(
-            Effect.andThen(orchestrator.releaseEditHolds),
-          );
+        if (step.trigger === "startup") {
+          yield* orchestrator.recoverDelegatedTasks;
+          // Like the server, which does this in the background.
+          yield* Effect.forkScoped(orchestrator.releaseEditHolds);
+        }
         return yield* settle;
       }
     }

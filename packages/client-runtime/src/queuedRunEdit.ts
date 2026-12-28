@@ -19,6 +19,7 @@ export interface QueuedRunStatus {
   readonly id: RunId;
   readonly status: string;
   readonly editHoldId?: string | undefined;
+  readonly overriddenEditHoldId?: string | undefined;
 }
 
 /** The thread's runs, or null while they are unknown (detail not loaded yet). */
@@ -163,8 +164,6 @@ interface ExitWatch<E> {
   readonly runId: RunId;
   /** Null for an edit of a message that already left the queue, which only settles. */
   readonly hold: QueuedRunEditHold | null;
-  /** The hold last seen on the run, so losing it (a dropped connection) is noticed. */
-  seen: string | undefined;
   /** The last claim made after opening, while the server has not answered it. */
   claiming: Promise<unknown> | null;
   readonly onRunLeftQueue: (threadKey: string, edit: E, originalSent: boolean) => void;
@@ -237,21 +236,13 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
   const isHeldElsewhere = (run: { readonly editHoldId?: string | undefined }) =>
     run.editHoldId !== undefined && !run.editHoldId.startsWith(ownPrefix());
 
-  // Asks again for a hold the server may drop: it lasts only as long as the connection it came over.
+  // Asks again for a hold over a new connection: it lasts only as long as the one it came over.
   const claim = (watch: ExitWatch<E>) => {
     if (watch.hold === null) return;
     const claiming = watch.hold.set(watch.hold.id, true).then(() => {
       if (watch.claiming === claiming) watch.claiming = null;
     });
     watch.claiming = claiming;
-  };
-
-  const keepHold = (runs: ReadonlyArray<QueuedRunStatus> | null, watch: ExitWatch<E>) => {
-    const run = runs?.find((candidate) => candidate.id === watch.runId);
-    if (run === undefined) return;
-    const lost = run.editHoldId === undefined && watch.seen !== undefined;
-    watch.seen = run.editHoldId;
-    if (lost) claim(watch);
   };
 
   // The server also releases it after the connection closes, so this only outlasts a passing error.
@@ -283,15 +274,16 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
   const subscribe = (threadKey: string, watch: ExitWatch<E>) => {
     const check = (runs: ReadonlyArray<QueuedRunStatus> | null) => {
       if (watches.get(threadKey) !== watch || watch.cancel === null) return;
-      if (!runLeftQueue(runs, watch.runId)) {
-        keepHold(runs, watch);
-        return;
-      }
+      const left = runs?.find((run) => run.id === watch.runId);
+      // Someone used Send now on it: the message may stay queued, but this edit is over.
+      const overridden = watch.hold !== null && left?.overriddenEditHoldId === watch.hold.id;
+      if (!overridden && !runLeftQueue(runs, watch.runId)) return;
       stopWatch(threadKey);
+      // The hold is gone, but the server keeps this connection's record of it until told.
+      releaseHold(watch);
       const edit = get(threadKey);
       if (edit === null || edit.runId !== watch.runId) return;
       write(threadKey, null);
-      const left = runs?.find((run) => run.id === watch.runId);
       // A failed run may have ended before the agent read it, so it does not count as sent.
       const originalSent =
         left !== undefined && left.status !== "cancelled" && left.status !== "failed";
@@ -377,7 +369,6 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       const next: ExitWatch<E> = {
         ...watch,
         runId: edit.runId,
-        seen: undefined,
         claiming: null,
         cancel: null,
         stopSession: null,

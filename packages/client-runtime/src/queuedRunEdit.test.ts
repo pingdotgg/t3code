@@ -148,18 +148,29 @@ describe("the hold on an edited message", () => {
     },
   );
 
-  it("claims the hold again over a new connection, and when it was lost", async () => {
+  it("claims the hold again over a new connection", async () => {
     const { registry, runs, sessionGeneration, store, holds, open } = setup();
     await open();
     registry.set(runs, queued("queued", "me:1"));
     registry.set(sessionGeneration, 2);
     expect(holds).toEqual(["hold run-1 me:1", "hold run-1 me:1"]);
-    registry.set(runs, queued());
-    expect(holds).toHaveLength(3);
     store.end("env:thread");
-    expect(holds.slice(3)).toEqual(["release run-1 me:1"]);
+    expect(holds.slice(2)).toEqual(["release run-1 me:1"]);
     registry.set(sessionGeneration, 3);
-    expect(holds).toHaveLength(4);
+    expect(holds).toHaveLength(3);
+  });
+
+  it("ends the edit, without taking the hold back, when Send now overrode it", async () => {
+    const { registry, runs, sessionGeneration, store, exits, holds, open } = setup();
+    await open();
+    registry.set(runs, queued("queued", "me:1"));
+    registry.set(runs, [{ id: RUN, status: "queued", overriddenEditHoldId: "me:1" }]);
+    expect(store.get("env:thread")).toBeNull();
+    expect(exits).toEqual([{ threadKey: "env:thread", text: "draft" }]);
+    registry.set(sessionGeneration, 2);
+    expect(holds).toEqual(["hold run-1 me:1", "release run-1 me:1"]);
+    // The message can be opened again with a hold of its own.
+    expect(await open()).toBe(true);
   });
 
   it("releases a claim that can land after the save it raced", async () => {

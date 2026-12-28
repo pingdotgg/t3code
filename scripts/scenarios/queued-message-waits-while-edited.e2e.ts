@@ -38,39 +38,34 @@ test(
       await expect(screen.getByText("Editing in the composer")).toBeVisible();
       await screen.getByRole("textbox").fill("Edited queued message");
 
-      const databasePath = await runPromise(
-        Effect.map(Path.Path, (path) => path.join(T3_HOME, "userdata", "statev2.sqlite")),
-      );
-      using db = new NodeSqlite.DatabaseSync(databasePath);
-      const runStatus = db.prepare(`
-        SELECT status FROM orchestration_v2_projection_runs WHERE thread_id = ? AND ordinal = ?
-      `);
-      const capture = db.prepare(`
-        SELECT status FROM orchestration_v2_effect_outbox
-        WHERE thread_id = ? AND effect_type = 'checkpoint.capture'
-        ORDER BY created_at LIMIT 1
-      `);
-      const userTexts = db.prepare(`
-        SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages
-        WHERE thread_id = ? AND role = 'user' ORDER BY created_at
-      `);
       await screen.getByRole("button", "Approve", { exact: true }).tap();
-      await expect.poll(() => runStatus.get(thread.threadId, 1)?.status).toBe("completed");
-      // The queue advances once the turn-end checkpoint capture settles.
-      await expect
-        .poll(() => capture.get(thread.threadId)?.status)
-        .toMatch(/^(succeeded|failed)$/u);
+      await expect(screen.getByText("Agent is ready, waiting for your edit")).toBeVisible({
+        timeout: 60_000,
+      });
       await app.screenshot("turn-ended-during-queued-edit");
-      expect(runStatus.get(thread.threadId, 2)?.status).toBe("queued");
-      await expect(screen.getByText("Agent is ready, waiting for your edit")).toBeVisible();
 
       // Enter saves the edit; the queued message must not have been sent with its old text.
       await screen.getByRole("textbox").tap();
       await browser.keyboard.press("Enter");
-      await expect.poll(() => runStatus.get(thread.threadId, 2)?.status).not.toBe("queued");
-      await expect
-        .poll(() => userTexts.all(thread.threadId).map((row) => row.text))
-        .toEqual(["Change the file", "Edited queued message"]);
+      // The edited message's own turn asks for approval.
+      await expect(screen.getByRole("button", "Approve", { exact: true })).toBeVisible({
+        timeout: 60_000,
+      });
+      const databasePath = await runPromise(
+        Effect.map(Path.Path, (path) => path.join(T3_HOME, "userdata", "statev2.sqlite")),
+      );
+      using db = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
+      const userTexts = db
+        .prepare(`
+          SELECT json_extract(payload_json, '$.text') AS text
+          FROM orchestration_v2_projection_messages
+          WHERE thread_id = ? AND role = 'user' ORDER BY created_at
+        `)
+        .all(thread.threadId);
+      expect(userTexts.map((row) => row.text)).toEqual([
+        "Change the file",
+        "Edited queued message",
+      ]);
       await app.screenshot("saved-edit-sent");
     } finally {
       await updateRuntimeMode("full-access");

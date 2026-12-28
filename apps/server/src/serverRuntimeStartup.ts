@@ -687,11 +687,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       ).pipe(Effect.map((targets): AutoBootstrapWelcomeTargets => targets)),
     });
     yield* Effect.logInfo("V2 orchestration recovery completed", recovery);
-    // An editor that was open when the last server stopped gets the time to claim its hold again.
-    yield* orchestrator.releaseEditHolds.pipe(
-      Effect.delay(Orchestrator.EDIT_HOLD_GRACE),
-      forkParked,
-    );
+    yield* forkParked(orchestrator.releaseEditHolds);
     // Runs after activation: the status check fetches every enabled project's
     // remote, and awaiting it here held command readiness for that long.
     const projectStore = yield* ProjectStore.ProjectStoreV2;
