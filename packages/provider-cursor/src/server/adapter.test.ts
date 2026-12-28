@@ -253,6 +253,17 @@ describe("CursorAdapter", () => {
       failure: { class: "usage_limit", message: "You've hit your usage limit" },
     },
     {
+      reason: "a server rate limit that reports no exhausted quota",
+      runError: {
+        message: "Unable to reach the model provider. This might be temporary.",
+        code: "RESOURCE_EXHAUSTED",
+      },
+      failure: {
+        class: "provider_error",
+        message: "Unable to reach the model provider. This might be temporary.",
+      },
+    },
+    {
       reason: "the error Cursor's run ended with",
       runError: {
         message: "Model Blocked Please ask your admin to enable access to Claude Fable 5.",
