@@ -10,6 +10,7 @@ import { expect as expectElement } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { MarkdownHostPaths } from "../../lib/markdown/serverOrigin.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { LargeTextPreview } from "./LargeTextPreview.ts";
@@ -191,6 +192,69 @@ it.live("Find counts a file link's chip in a piece not drawn, as apps/web (#5095
     yield* Effect.promise(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
     yield* Effect.promise(() => userEvent.keyboard("zanzibar.md"));
     const status = page.getByRole("search", { name: "Find in file" }).getByRole("status");
+    yield* Effect.promise(() =>
+      expectElement.poll(() => status.element().textContent, { timeout: 20_000 }).toBe("1/2"),
+    );
+  }).pipe(Effect.provide(TestLayer)),
+);
+
+const LoadMessage = UiSchema.TaggedEnum({ LoadedHostPaths: {} });
+
+// The thread's host settings arrive after the file is drawn and searched.
+const LateHostPaths = Html.component({
+  name: "ChunkedMarkdownLateHostPaths",
+  props: Schema.Struct({ url: Schema.String, text: Schema.String }),
+  model: Schema.NullOr(Schema.Boolean),
+  message: LoadMessage,
+})
+  .make({
+    init: () => null,
+    update: { LoadedHostPaths: () => false },
+    view: (h, windowsDrivePaths) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          Toast.Provider(h, {
+            children: [
+              h.button.on("click", () => LoadMessage.LoadedHostPaths()).children("Load host"),
+              MarkdownHostPaths(h, {
+                props: { windowsDrivePaths, homeDirectory: null },
+                view: () => Preview(h, { props: h.props }),
+              }),
+            ],
+          }),
+      }),
+  })
+  .pipe(Component.provide(ImageLightbox.layer));
+
+it.live("Find counts again when the host's link settings load, as apps/web (#66976)", () =>
+  Effect.gen(function* () {
+    const linked = Array.from(
+      { length: PARAGRAPHS },
+      (_, index) =>
+        `Paragraph ${index} says ${index === NEAR || index === FAR ? "see C:\\repo\\zanzibar.md" : "nothing"} here.\n\n`,
+    ).join("");
+    const url = yield* Effect.acquireRelease(
+      Effect.sync(() => URL.createObjectURL(new Blob([linked], { type: "text/markdown" }))),
+      (url) => Effect.sync(() => URL.revokeObjectURL(url)),
+    );
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (container) => Effect.sync(() => container.remove()),
+    );
+    yield* Layer.build(BrowserHost.mount(LateHostPaths, { url, text: linked }, container));
+    const viewport = () =>
+      container.querySelector<HTMLElement>("[data-virtual-list-viewport]") ?? undefined;
+    yield* Effect.promise(() => expectElement.poll(viewport, { timeout: 20_000 }).toBeDefined());
+    viewport()?.focus();
+    yield* Effect.promise(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
+    const status = page.getByRole("search", { name: "Find in file" }).getByRole("status");
+    // Until the host says it can't open drive paths, each path is a chip named by its file.
+    yield* Effect.promise(() => userEvent.keyboard("repo"));
+    yield* Effect.promise(() =>
+      expectElement.poll(() => status.element().textContent, { timeout: 20_000 }).toBe("0/0"),
+    );
+    yield* Effect.promise(() => userEvent.click(page.getByRole("button", { name: "Load host" })));
     yield* Effect.promise(() =>
       expectElement.poll(() => status.element().textContent, { timeout: 20_000 }).toBe("1/2"),
     );

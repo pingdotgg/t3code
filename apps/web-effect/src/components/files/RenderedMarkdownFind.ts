@@ -55,11 +55,17 @@ const FindMatch = Schema.Struct({ row: Schema.Number, occurrence: Schema.Number 
 /** Rows that can be outside the DOM: how many, and the shown text of each. */
 export interface FindRows {
   readonly count: number;
+  /** Names what the rows' text was read from; a new key counts them again. */
+  readonly key: string;
   readonly text: (row: number) => string;
 }
 const FindRowsSchema = Schema.declare(
   (input: unknown): input is FindRows =>
-    typeof input === "object" && input !== null && "count" in input && "text" in input,
+    typeof input === "object" &&
+    input !== null &&
+    "count" in input &&
+    "key" in input &&
+    "text" in input,
 );
 
 const countRows = Effect.fn("RenderedMarkdownFind.countRows")(function* (
@@ -223,6 +229,8 @@ const FindRenderedMarkdown = Mount.makeStream(
       query: Schema.String,
       active: Schema.NullOr(FindMatch),
       revealId: Schema.Number,
+      /** Every row is counted: a reveal with no match by then is dropped. */
+      complete: Schema.Boolean,
     },
   },
   (surface: HTMLElement, initial, changes) =>
@@ -272,6 +280,12 @@ const FindRenderedMarkdown = Mount.makeStream(
             }
           }
           if (revealed === args.revealId) return;
+          // Later counts, such as for links that resolve once the host's settings load, find
+          // matches the reader never asked to be taken to.
+          if (!match) {
+            if (args.complete) revealed = args.revealId;
+            return;
+          }
           if (match && !row) {
             if (requestedRow !== match.row) {
               requestedRow = match.row;
@@ -574,7 +588,7 @@ export const RenderedMarkdownFind = Html.component({
       ),
       rows !== undefined &&
         searching &&
-        Subscription.make("count-rows", [model.query, rows.count], ([query]) =>
+        Subscription.make("count-rows", [model.query, rows.count, rows.key], ([query]) =>
           Stream.fromEffect(
             Effect.map(countRows(rows, query), (counts) =>
               RenderedMarkdownFindMessage.CountedRows({ query, counts }),
@@ -715,6 +729,7 @@ export const RenderedMarkdownFind = Html.component({
             query: searching ? model.query : "",
             active: search.active,
             revealId: search.revealId,
+            complete: !counting,
           }).pipe(
             Mount.map((measured) =>
               measured._tag === "missing"
