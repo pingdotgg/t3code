@@ -2,6 +2,7 @@ import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -9,6 +10,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
@@ -378,7 +380,20 @@ export const make = Effect.gen(function* () {
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const routeOrder = yield* ConnectionRouteOrder;
   const httpClient = yield* HttpClient.HttpClient;
-  const { appState } = yield* ConnectionWakeups.ConnectionWakeups;
+  const { appState, changes: wakeups } = yield* ConnectionWakeups.ConnectionWakeups;
+
+  // One subscription for as long as the driver lives: a new one first has to learn which network
+  // the device is on, and misses a change until then.
+  let networkChange = yield* Deferred.make<void>();
+  yield* wakeups.pipe(
+    Stream.filter((wakeup) => wakeup === "network-changed"),
+    Stream.runForEach(() => {
+      const changed = networkChange;
+      networkChange = Deferred.makeUnsafe();
+      return Deferred.succeed(changed, undefined);
+    }),
+    Effect.forkScoped,
+  );
 
   const appClosed =
     appState === undefined
@@ -541,16 +556,28 @@ export const make = Effect.gen(function* () {
       ),
       Effect.forkIn(ticketScope, { startImmediately: true }),
     );
+    const socketScope = yield* Scope.fork(headerScope);
     const headerSocket = yield* Effect.gen(function* () {
       const prepared = yield* withHeaders;
       // Counts as failed until it is ready, so an interruption at any point is remembered.
       ticketAddresses.set(address, yield* Clock.monotonicTimeNanos);
-      const session = yield* sessions.connect(prepared).pipe(Scope.provide(headerScope));
+      const session = yield* sessions.connect(prepared).pipe(Scope.provide(socketScope));
       first = { prepared, session };
       yield* reportProgress({ stage: "opening", prepared, session });
       yield* session.socketOpened;
-      return first;
-    }).pipe(Effect.forkIn(headerScope, { startImmediately: true }));
+      return Option.some(first);
+    }).pipe(
+      // The address may be another machine's now, so a token that has not arrived stays here. The
+      // ticket path sends none after its request.
+      Effect.raceFirst(
+        Deferred.await(networkChange).pipe(
+          Effect.andThen(Scope.close(socketScope, Exit.void)),
+          Effect.as(Option.none()),
+        ),
+      ),
+      Effect.flatMap(Effect.fromOption),
+      Effect.forkIn(headerScope, { startImmediately: true }),
+    );
 
     const inTime = Effect.timeoutOption(HEADER_SOCKET_PATIENCE);
     const failedOrSlow = Fiber.join(headerSocket).pipe(

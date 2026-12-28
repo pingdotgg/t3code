@@ -265,6 +265,40 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     );
   });
 
+  it.effect("a socket that is not open yet keeps its token when the network changes", () => {
+    const box = Story.Host.define("env-moved-network", {
+      label: "Moved Network",
+      httpBaseUrl: "http://192.168.1.64:3773",
+      dpopEnabled: true,
+    });
+    return Story.make({
+      name: "header-upgrade-network-change",
+      connection: { directWebSocketHeaders: "dpop" },
+      hosts: [box],
+    })(
+      Story.Client.pair(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Story.do("signing takes a while", (state) => {
+        state.dpopSigner.socketProofDelay = "500 millis";
+      }),
+      Story.Host.dropSockets(box, { code: 1012 }),
+      Story.Client.awaitPhase(box, "backoff"),
+      Connection.stepUntil(box, { step: "50 millis", maxSteps: 20, phase: "connecting" }),
+      Connection.expectTransport(box, {
+        httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 2 },
+      }),
+
+      // The address may be another machine's now, and only the old one has shown who it is.
+      Story.Network.wakeup("network-changed"),
+      Connection.stepUntil(box, { step: "50 millis", maxSteps: 40, connected: true }),
+      Story.do("the next socket used a ticket", (state) => {
+        const [, ...later] = state.host(box).sockets;
+        expect(later.map((socket) => socket.headers)).toEqual([undefined]);
+      }),
+      Connection.expectState(box, { phase: "connected" }),
+    );
+  });
+
   // A ticket for a new token has 10 s, one for a cached token 3 s. The header socket mints the
   // token, and its ticket must not count that as cached.
   it.effect(
