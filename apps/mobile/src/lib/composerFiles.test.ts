@@ -514,7 +514,7 @@ describe("composer file attachments", () => {
       expect(mocks.delete.mock.calls).toEqual([[stagedPdf]]);
     });
 
-    it.each([false])("fits a large PNG with oversized output: %s", async (oversized) => {
+    it("fits a large PNG when the resized image is within the limit", async () => {
       const header = Buffer.alloc(24);
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header);
       header.write("IHDR", 12);
@@ -529,9 +529,7 @@ describe("composer file attachments", () => {
         height: 3000,
         release: vi.fn(),
         saveAsync: vi.fn(async () => {
-          const base64 = oversized
-            ? Buffer.alloc(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1).toString("base64")
-            : "YWJj";
+          const base64 = "YWJj";
           imageFiles.set("file:///cache/fitted.png", base64);
           return { uri: "file:///cache/fitted.png", base64 };
         }),
@@ -560,13 +558,13 @@ describe("composer file attachments", () => {
           expect.objectContaining({
             type: "image",
             mimeType: "image/png",
-            sizeBytes: oversized ? header.length : 3,
+            sizeBytes: 3,
             fileUri: `${STORED}-photo.png`,
           }),
         ],
         error: null,
       });
-      expect(imageFiles.get(`${STORED}-photo.png`)).toBe(oversized ? original : "YWJj");
+      expect(imageFiles.get(`${STORED}-photo.png`)).toBe("YWJj");
     });
   });
 
