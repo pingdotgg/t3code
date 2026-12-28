@@ -1,3 +1,4 @@
+import { BUILT_IN_THEMES, getThemeColorsForAppearance } from "@t3tools/shared/themePalettes";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -159,6 +160,28 @@ describe("theme files", () => {
       expect(warnGreen).toBeGreaterThan(warnBlue);
     }
   });
+
+  it.each(["dark", "light"] as const)(
+    "keeps muted text readable on raised and selected surfaces in built-in %s themes",
+    (appearance) => {
+      const pairs = [
+        ["secondaryLabel", "sidebarRowSelected"],
+        ["sidebarMutedForeground", "sidebarRowSelected"],
+        ["sidebarMutedForeground", "sidebarControlSurface"],
+        ["textMuted", "surfaceOverlay"],
+        ["mutedForeground", "messageSurface"],
+        ["mutedForeground", "secondary"],
+      ] as const;
+      const failures = BUILT_IN_THEMES.flatMap((theme) => {
+        const colors = getThemeColorsForAppearance(theme, appearance)!;
+        return pairs.flatMap(([text, surface]) => {
+          const ratio = contrastRatio(colors[text], colors[surface]);
+          return ratio < 4.5 ? [`${theme.id} ${text}/${surface} ${ratio.toFixed(2)}`] : [];
+        });
+      });
+      expect(failures).toEqual([]);
+    },
+  );
 
   it("keeps optional light and dark palettes under one theme id", () => {
     const theme = parseThemeFile({
