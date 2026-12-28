@@ -155,6 +155,11 @@ export const VcsListRefsInput = Schema.Struct({
   includeMatchingRemoteRefs: Schema.optional(Schema.Boolean),
   refKind: Schema.optional(Schema.Literals(["all", "local", "remote"])),
   refresh: Schema.optional(Schema.Boolean),
+  /**
+   * For a list that is shown: a refreshed query is added only under a spelling Git lists. An
+   * exact-name lookup leaves this out, since Git may resolve a name it lists in another case.
+   */
+  listedNamesOnly: Schema.optional(Schema.Boolean),
   limit: Schema.optional(
     PositiveInt.check(Schema.isLessThanOrEqualTo(GIT_LIST_BRANCHES_MAX_LIMIT)),
   ),

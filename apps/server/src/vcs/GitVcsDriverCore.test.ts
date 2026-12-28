@@ -2246,124 +2246,47 @@ it.effect("matches an ASCII query against accented and differently cased branche
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
-// A case-insensitive filesystem resolves a loose ref under any spelling, which Linux does not.
-const resolveBranchSpelling = (spelling: string, listing: "listed" | "unreadable") =>
-  Effect.gen(function* () {
-    const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const ref = `refs/heads/${spelling}`;
-    return ChildProcessSpawner.make((command) => {
-      if (!ChildProcess.isStandardCommand(command) || !command.args.includes(ref)) {
-        return delegate.spawn(command);
-      }
-      if (command.args.includes("show-ref")) return Effect.succeed(makeSuccessfulHandle(""));
-      return listing === "unreadable" && command.args.includes("for-each-ref")
-        ? Effect.succeed(makeFailedHandle("fatal: cannot list refs"))
-        : delegate.spawn(command);
-    });
-  });
-
-it.effect("lists a branch once when the query is another spelling the filesystem resolves", () =>
+it.effect("lists a branch once when a shown search is another spelling Git resolves", () =>
   Effect.gen(function* () {
     const cwd = yield* makeTmpDir();
     const worktree = (yield* Path.Path).join(cwd, "release checkout");
     yield* initRepoWithCommit(cwd);
     yield* git(cwd, ["worktree", "add", "-b", "Release", worktree]);
-    const driver = yield* makeGitVcsDriverCore().pipe(
-      Effect.provideService(
-        ChildProcessSpawner.ChildProcessSpawner,
-        yield* resolveBranchSpelling("release", "listed"),
-      ),
-    );
-
-    const list = yield* driver.listRefs({ cwd, refresh: true, query: "release" });
-
-    assert.deepStrictEqual(
-      list.refs.map((ref) => [ref.name, ref.worktreePath]),
-      [["release", worktree]],
-    );
-    assert.equal(list.totalCount, 1);
-  }).pipe(Effect.provide(layerTest), Effect.scoped),
-);
-
-it.effect("lists another spelling first, ahead of newer matches on later pages", () =>
-  Effect.gen(function* () {
-    const cwd = yield* makeTmpDir();
-    yield* initRepoWithCommit(cwd);
-    yield* git(cwd, ["branch", "Release"]);
     yield* git(cwd, ["commit", "--allow-empty", "-m", "newer"], {
       GIT_COMMITTER_DATE: "@4102444800 +0000",
     });
     yield* git(cwd, ["branch", "release-1"]);
     yield* git(cwd, ["branch", "release-2"]);
+    // A case-insensitive filesystem resolves a loose ref under any spelling, which Linux does not.
+    const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
     const driver = yield* makeGitVcsDriverCore().pipe(
       Effect.provideService(
         ChildProcessSpawner.ChildProcessSpawner,
-        yield* resolveBranchSpelling("release", "listed"),
+        ChildProcessSpawner.make((command) =>
+          ChildProcess.isStandardCommand(command) &&
+          command.args.includes("show-ref") &&
+          command.args.includes("refs/heads/release")
+            ? Effect.succeed(makeSuccessfulHandle(""))
+            : delegate.spawn(command),
+        ),
       ),
     );
+    const names = (list: VcsListRefsResult) => list.refs.map((ref) => ref.name);
     const page = { cwd, query: "release", limit: 2 };
 
-    const first = yield* driver.listRefs({ ...page, refresh: true });
+    const first = yield* driver.listRefs({ ...page, refresh: true, listedNamesOnly: true });
     const rest = yield* driver.listRefs({ ...page, cursor: first.nextCursor ?? 0 });
+    assert.sameMembers([...names(first), ...names(rest)], ["release-1", "release-2", "Release"]);
+    assert.equal(first.totalCount, 3);
+    assert.equal(rest.refs.find((ref) => ref.name === "Release")?.worktreePath, worktree);
 
-    assert.equal(first.refs[0]?.name, "release");
-    assert.deepStrictEqual(
-      rest.refs.map((ref) => ref.name),
-      ["Release"],
-    );
+    // An exact-name lookup still finds the spelling Git resolves.
+    const lookup = yield* driver.listRefs({ cwd, query: "release", refresh: true });
+    assert.include(names(lookup), "release");
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
-it.effect("hides a remote named like the spelling a local branch is listed under", () =>
-  Effect.gen(function* () {
-    const cwd = yield* makeTmpDir();
-    const worktree = (yield* Path.Path).join(cwd, "release checkout");
-    yield* initRepoWithCommit(cwd);
-    yield* git(cwd, ["remote", "add", "origin", cwd]);
-    yield* git(cwd, ["update-ref", "refs/remotes/origin/release", "HEAD"]);
-    yield* git(cwd, ["worktree", "add", "-b", "origin/Release", worktree]);
-    const driver = yield* makeGitVcsDriverCore().pipe(
-      Effect.provideService(
-        ChildProcessSpawner.ChildProcessSpawner,
-        yield* resolveBranchSpelling("origin/release", "listed"),
-      ),
-    );
-
-    const list = yield* driver.listRefs({ cwd, refresh: true, query: "origin/release" });
-
-    assert.deepStrictEqual(
-      list.refs.map((ref) => [ref.name, ref.isRemote, ref.worktreePath]),
-      [["origin/release", false, worktree]],
-    );
-  }).pipe(Effect.provide(layerTest), Effect.scoped),
-);
-
-it.effect("keeps a queried branch apart from its case variant when Git cannot list it", () =>
-  Effect.gen(function* () {
-    const cwd = yield* makeTmpDir();
-    const worktree = (yield* Path.Path).join(cwd, "release checkout");
-    yield* initRepoWithCommit(cwd);
-    yield* git(cwd, ["worktree", "add", "-b", "Release", worktree]);
-    const driver = yield* makeGitVcsDriverCore().pipe(
-      Effect.provideService(
-        ChildProcessSpawner.ChildProcessSpawner,
-        yield* resolveBranchSpelling("release", "unreadable"),
-      ),
-    );
-
-    const list = yield* driver.listRefs({ cwd, refresh: true, query: "release" });
-
-    assert.sameDeepMembers(
-      list.refs.map((ref) => [ref.name, ref.worktreePath]),
-      [
-        ["release", null],
-        ["Release", worktree],
-      ],
-    );
-  }).pipe(Effect.provide(layerTest), Effect.scoped),
-);
-
-it.effect("lists a branch made outside T3 Code next to its case variant", () =>
+it.effect("lists a branch made outside T3 Code next to its case variant in a shown search", () =>
   Effect.gen(function* () {
     const cwd = yield* makeTmpDir();
     yield* initRepoWithCommit(cwd);
@@ -2374,7 +2297,12 @@ it.effect("lists a branch made outside T3 Code next to its case variant", () =>
     yield* driver.listRefs({ cwd, refresh: true });
     yield* git(cwd, ["branch", "release"]);
 
-    const list = yield* driver.listRefs({ cwd, refresh: true, query: "release" });
+    const list = yield* driver.listRefs({
+      cwd,
+      refresh: true,
+      listedNamesOnly: true,
+      query: "release",
+    });
 
     assert.sameMembers(
       list.refs.map((ref) => ref.name),

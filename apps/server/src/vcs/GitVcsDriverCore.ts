@@ -563,8 +563,6 @@ interface RemoteRefsByPriority {
 interface SnapshotRefViews {
   readonly localNames: ReadonlySet<string>;
   readonly remotes: Map<RemoteRefsView, RemoteRefsByPriority>;
-  // Built on first use; null marks a lowercased name that several local branches share.
-  localsByLowerName: Map<string, VcsRef | null> | null;
 }
 
 // Derived from a snapshot's own names only, so each entry is collected with its snapshot.
@@ -576,24 +574,10 @@ function snapshotRefViews(snapshot: GitRefsSnapshot): SnapshotRefViews {
     views = {
       localNames: new Set(snapshot.localBranches.map((ref) => ref.name)),
       remotes: new Map(),
-      localsByLowerName: null,
     };
     refViewsBySnapshot.set(snapshot, views);
   }
   return views;
-}
-
-// The snapshot's only local branch whose name differs from this one in case alone, if any.
-function snapshotCaseVariant(snapshot: GitRefsSnapshot, name: string): VcsRef | null {
-  const views = snapshotRefViews(snapshot);
-  if (views.localsByLowerName === null) {
-    views.localsByLowerName = new Map();
-    for (const ref of snapshot.localBranches) {
-      const key = ref.name.toLowerCase();
-      views.localsByLowerName.set(key, views.localsByLowerName.has(key) ? null : ref);
-    }
-  }
-  return views.localsByLowerName.get(name.toLowerCase()) ?? null;
 }
 
 // A mixed list follows checkout's precedence for ambiguous short names and hides exact local
@@ -2487,7 +2471,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       },
     ).pipe(Effect.map((result) => result.exitCode === 0));
 
-  // Git lists a ref under the spelling it is stored with, whatever the filesystem resolves.
+  // A case-insensitive filesystem lets show-ref resolve a loose ref under any spelling; this
+  // matches only the spelling Git lists.
   const branchIsListed = (cwd: string, refName: string): Effect.Effect<boolean, GitCommandError> =>
     runGitStdoutWithOptions(
       "GitVcsDriver.branchIsListed",
@@ -10862,36 +10847,39 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // A refresh coalesces into a snapshot that still misses a branch created outside T3 Code
       // without a checkout, so a refreshed query reads its exact name from Git.
       const queriedName = input.refresh === true ? input.query : undefined;
-      const unlistedQueriedName =
+      const unlistedQueriedBranch: ReadonlyArray<VcsRef> =
         queriedName !== undefined &&
         queriedName !== currentBranch &&
         !views.localNames.has(queriedName) &&
-        (yield* branchExists(input.cwd, queriedName).pipe(Effect.orElseSucceed(() => false)))
-          ? queriedName
-          : undefined;
-      // A case-insensitive filesystem also resolves a loose ref under another spelling, which
-      // is a listed branch and not a new one. That branch then takes the queried row's name and
-      // place, which callers compare exactly. A failed check proves nothing, so both rows stay.
-      const caseVariant =
-        unlistedQueriedName === undefined
-          ? null
-          : snapshotCaseVariant(snapshot, unlistedQueriedName);
-      const queriedAlias =
-        unlistedQueriedName !== undefined &&
-        caseVariant !== null &&
-        !(yield* branchIsListed(input.cwd, unlistedQueriedName).pipe(
-          Effect.orElseSucceed(() => true),
-        ))
-          ? caseVariant
-          : null;
+        (yield* (input.listedNamesOnly === true ? branchIsListed : branchExists)(
+          input.cwd,
+          queriedName,
+        ).pipe(Effect.orElseSucceed(() => false)))
+          ? [
+              {
+                name: queriedName,
+                current: false,
+                isRemote: false,
+                isDefault: queriedName === snapshot.defaultBranch,
+                worktreePath: null,
+              },
+            ]
+          : [];
       // A detached checkout still holds the branch it is rebasing or bisecting.
       const operationBranch =
         currentBranch === null && worktreeRoot !== null
           ? yield* readOperationBranch(worktreeRoot)
           : null;
-      const inThisCheckout = (ref: VcsRef): VcsRef => {
+      const currentLocals: Array<VcsRef> = [];
+      const defaultLocals: Array<VcsRef> = [];
+      const otherLocals: Array<VcsRef> = [];
+      const addLocal = (ref: VcsRef) =>
+        (ref.current ? currentLocals : ref.isDefault ? defaultLocals : otherLocals).push(ref);
+      unlistedCurrentBranch.forEach(addLocal);
+      unlistedQueriedBranch.forEach(addLocal);
+      for (const ref of snapshot.localBranches) {
         const current = ref.name === currentBranch;
-        return {
+        addLocal({
           ...ref,
           worktreePath:
             worktreeRoot === null
@@ -10902,31 +10890,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   ? null
                   : ref.worktreePath,
           current,
-        };
-      };
-      const unlistedQueriedBranch: ReadonlyArray<VcsRef> =
-        unlistedQueriedName === undefined
-          ? []
-          : [
-              queriedAlias === null
-                ? {
-                    name: unlistedQueriedName,
-                    current: false,
-                    isRemote: false,
-                    isDefault: unlistedQueriedName === snapshot.defaultBranch,
-                    worktreePath: null,
-                  }
-                : { ...inThisCheckout(queriedAlias), name: unlistedQueriedName },
-            ];
-      const currentLocals: Array<VcsRef> = [];
-      const defaultLocals: Array<VcsRef> = [];
-      const otherLocals: Array<VcsRef> = [];
-      const addLocal = (ref: VcsRef) =>
-        (ref.current ? currentLocals : ref.isDefault ? defaultLocals : otherLocals).push(ref);
-      unlistedCurrentBranch.forEach(addLocal);
-      unlistedQueriedBranch.forEach(addLocal);
-      for (const ref of snapshot.localBranches) {
-        if (ref !== queriedAlias) addLocal(inThisCheckout(ref));
+        });
       }
       const remoteView: RemoteRefsView = input.includeMatchingRemoteRefs
         ? "all"

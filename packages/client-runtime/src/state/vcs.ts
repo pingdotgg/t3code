@@ -170,7 +170,7 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
       expectedRevision > registry.get(revisionAtom);
     const refs = yield* request(
       WS_METHODS.vcsListRefs,
-      bypassServerSnapshot ? { ...input, refresh: true } : input,
+      bypassServerSnapshot ? { ...input, refresh: true, listedNamesOnly: true } : input,
     ).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
     const persist = cache.saveVcsRefs(environmentId, input.cwd, refs).pipe(
       Effect.catch((error) =>
