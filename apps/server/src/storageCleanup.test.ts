@@ -950,6 +950,47 @@ describe("checkpoint ref cleanup", () => {
     ),
   );
 
+  it.live("skips deleted checkpoint metadata with invalid JSON", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, sql, addThread, listRefs } = yield* checkpointCleanupFixture();
+        yield* addThread("healthy", { deleted: true });
+        const damagedThread = yield* addThread("damaged-thread", { deleted: true });
+        const damagedScope = yield* addThread("damaged-scope", { deleted: true });
+        const damagedAncestor = yield* addThread("damaged-ancestor", { deleted: true });
+        const liveFork = yield* addThread("live-fork", { source: "damaged-ancestor" });
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET payload_json = ''
+          WHERE thread_id IN ('damaged-thread', 'damaged-ancestor')
+        `;
+        yield* sql`
+          UPDATE orchestration_v2_projection_checkpoint_scopes
+          SET payload_json = ''
+          WHERE thread_id = 'damaged-scope'
+        `;
+
+        yield* service.runNow;
+        yield* service.runNow;
+
+        expect(yield* listRefs()).toEqual(
+          [...damagedThread, ...damagedScope, ...damagedAncestor, ...liveFork].sort(),
+        );
+        const remaining = sql<{ readonly threadId: string }>`
+          SELECT DISTINCT thread_id AS "threadId"
+          FROM orchestration_v2_projection_checkpoint_scopes
+          ORDER BY thread_id
+        `.pipe(Effect.map((rows) => rows.map((row) => row.threadId)));
+        expect(yield* remaining).toEqual([
+          "damaged-ancestor",
+          "damaged-scope",
+          "damaged-thread",
+          "live-fork",
+        ]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
   it.live("keeps a deinitialized submodule's scope until its refs can be listed", () =>
     runCleanupTest(
       Effect.gen(function* () {
