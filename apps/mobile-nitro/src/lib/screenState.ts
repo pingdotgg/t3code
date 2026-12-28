@@ -43,3 +43,8 @@ export function useIsFocused(): boolean {
 export function useAppForeground(): boolean {
   return useSyncExternalStore(onAppStateChange, () => currentAppState() !== "background");
 }
+
+/** Whether the app is active and able to present the screen to the user. */
+export function useAppActive(): boolean {
+  return useSyncExternalStore(onAppStateChange, () => currentAppState() === "active");
+}

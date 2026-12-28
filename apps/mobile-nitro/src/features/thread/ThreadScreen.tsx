@@ -101,7 +101,7 @@ import {
 } from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
-import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
+import { useAppActive, useIsFocused } from "../../lib/screenState.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import {
   SplitInspector,
@@ -502,15 +502,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   );
   const [threadRef] = useState<ScopedThreadRef>(() => ({ environmentId, threadId }));
   const focused = useIsFocused();
-  const foreground = useAppForeground();
+  const active = useAppActive();
   const [viewingAtom] = useState(() => Atom.make(false));
   const [threadVisitTracker] = useState(() => createNitroThreadVisitTracker(viewingAtom));
-  // `useAtomMount` subscribes in a passive effect. Read the flag during render so its
-  // subscription is installed before this layout write can be evicted from the registry.
-  useAtomValue(viewingAtom);
   useLayoutEffect(() => {
-    appAtomRegistry.set(viewingAtom, focused && foreground && inspectorPreview === undefined);
-  }, [focused, foreground, inspectorPreview, viewingAtom]);
+    // Subscribe before the write: an unsubscribed node is removed on a later task.
+    const unsubscribe = appAtomRegistry.subscribe(viewingAtom, () => {}, { immediate: false });
+    appAtomRegistry.set(viewingAtom, focused && active && inspectorPreview === undefined);
+    return unsubscribe;
+  }, [focused, active, inspectorPreview, viewingAtom]);
   useAtomMount(
     inspectorPreview === undefined ? threadVisitTracker(threadRef) : threadVisitTracker(null),
   );

@@ -190,10 +190,11 @@ it("keeps the viewing atom alive through mount and releases the tracker on unmou
   });
   t.setViewing(false);
   const unmount = t.mount();
+  t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
   expect(t.visits).toEqual([]);
 
   t.setViewing(true);
-  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20), opened: true }]);
 
   unmount();
   vi.advanceTimersByTime(1);
