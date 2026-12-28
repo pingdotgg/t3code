@@ -1,11 +1,14 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as RelayConfiguration from "../Config.ts";
+import * as CloudflareApiPause from "./CloudflareApiPause.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 
 /** One expired tunnel the reaper found; the consumer re-checks it with Cloudflare before deleting. */
@@ -30,9 +33,13 @@ export class ManagedEndpointReleaseQueueSender extends Context.Service<
 
 // A Worker invocation holds at most six connections, shared by Cloudflare API calls and Hyperdrive.
 const RELEASE_CONCURRENCY = 4;
+// Hosts share the Cloudflare limit and retry at most 5 minutes apart. Deletions wait out this long
+// after a rate limit pause ends, so hosts get their tunnels back first.
+const RATE_LIMIT_QUIET_PERIOD = Duration.minutes(10);
 // A 429 pauses every Cloudflare call for up to two minutes; a retry inside the pause is refused
 // and spends one of the message's retries.
 const RATE_LIMITED_RETRY_DELAY_SECONDS = 120;
+export const RELEASE_MAX_RETRIES = 5;
 
 const decodeJob = Schema.decodeUnknownOption(ReleaseJob);
 
@@ -41,12 +48,15 @@ export const processBatch = Effect.fn("relay.managed_endpoint_reaper.release_bat
 ) {
   const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
   const config = yield* RelayConfiguration.RelayConfiguration;
+  const pause = yield* CloudflareApiPause.CloudflareApiPause;
   const messages = yield* Stream.runCollect(stream);
   let deleted = 0;
   let deletedLegacy = 0;
   let skipped = 0;
   let disabled = 0;
+  let deferred = 0;
   let failed = 0;
+  let quiet = false;
   let rateLimited = false;
 
   // Cloudflare keeps the first ack/retry decision; decide before Alchemy acknowledges the batch.
@@ -70,6 +80,22 @@ export const processBatch = Effect.fn("relay.managed_endpoint_reaper.release_bat
         message.ack();
         disabled += 1;
         return;
+      }
+      // Dropped, not retried: the next sweep queues the tunnel again, and retries would pile up as
+      // duplicates. Legacy jobs and retries never wait here: a legacy tunnel can be deleted without
+      // being marked released, and then only its queued jobs can repair that.
+      if (!legacy && message.attempts === 1) {
+        // Reread for every deletion: a batch can outlast a pause that another isolate recorded.
+        if (!quiet) {
+          const quietUntil =
+            (yield* pause.pausedUntilMillis) + Duration.toMillis(RATE_LIMIT_QUIET_PERIOD);
+          if ((yield* Clock.currentTimeMillis) < quietUntil) quiet = true;
+        }
+        if (quiet) {
+          message.ack();
+          deferred += 1;
+          return;
+        }
       }
       // One 429 pauses every Cloudflare call, so the rest of the batch would only fail too.
       if (rateLimited) {
@@ -117,6 +143,7 @@ export const processBatch = Effect.fn("relay.managed_endpoint_reaper.release_bat
     deletedLegacy,
     skipped,
     disabled,
+    deferred,
     failed,
     rateLimited,
   };
