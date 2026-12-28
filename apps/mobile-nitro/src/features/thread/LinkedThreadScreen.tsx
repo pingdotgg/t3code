@@ -10,7 +10,8 @@ import {
   createThreadFeedCache,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -34,6 +35,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 /** One feed entry, reading rows only: what needs the thread's environment is left out. */
 function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
   const theme = useTheme();
+  const m = useMessages();
   const { entry } = props;
   if (entry.type === "activity-group") {
     return (
@@ -52,7 +54,9 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
       </View>
     );
   }
-  if (entry.type === "sent-message") return <Markdown text={entry.text} />;
+  if (entry.type === "sent-message") {
+    return <Markdown text={markdownWithCodexArtifactTemplateNames(entry.text, m)} />;
+  }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (
     <View
@@ -71,7 +75,7 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
       </Text>
     </View>
   ) : (
-    <Markdown text={entry.message.text} />
+    <Markdown text={markdownWithCodexArtifactTemplateNames(entry.message.text, m)} />
   );
 }
 

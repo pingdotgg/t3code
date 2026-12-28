@@ -2,26 +2,23 @@ import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceReg
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   DEFAULT_TERMINAL_ID,
-  EventId,
   TERMINAL_BRACKETED_PASTE_START,
   TERMINAL_BRACKETED_PASTE_END,
-  type TerminalWriteInput,
-  ProjectId,
-  ThreadId,
   TerminalCwdNotFoundError,
   TerminalAttachStreamEvent,
-  type TerminalEvent,
-  type TerminalOpenInput,
-  ProviderDriverKind,
-  ProviderInstanceId,
   retainedTerminalHistory,
-  SecretProviderId,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
-} from "@t3tools/contracts";
+  type TerminalWriteInput,
+  type TerminalEvent,
+  type TerminalOpenInput,
+} from "@t3tools/contracts/terminal";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as FfiRs from "ffi-rs";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -2281,20 +2278,64 @@ it.layer(
     }),
   );
 
-  it.effect("gives terminal shells a UTF-8 character locale when the server has none", () =>
+  it.effect.each([
+    {
+      name: "drops the npm prefix of the nvm Node that started T3",
+      platform: "linux" as const,
+      execPath: "/home/user/.nvm/versions/node/v22/bin/node",
+      prefix: "/home/user/.nvm/versions/node/v22",
+      kept: false,
+    },
+    {
+      name: "drops the npm prefix of the Homebrew Node that started T3",
+      platform: "darwin" as const,
+      execPath: "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      prefix: "/opt/homebrew",
+      kept: false,
+    },
+    {
+      name: "keeps an npm prefix the user set",
+      platform: "linux" as const,
+      execPath: "/home/user/.nvm/versions/node/v22/bin/node",
+      prefix: "/home/user/custom-prefix",
+      kept: true,
+    },
+  ])("$name", ({ platform, execPath, prefix, kept }) =>
     Effect.gen(function* () {
-      // launchd and systemd start the background service with no LANG or LC_*.
       const { manager, ptyAdapter } = yield* createManager(5, {
-        env: { PATH: "/usr/bin:/bin", TEST_TERMINAL_KEEP: "keep-me" },
-      });
+        env: { npm_node_execpath: execPath, npm_config_prefix: prefix },
+      }).pipe(Effect.provide(layerWithHostPlatform(platform)));
       yield* manager.open(openInput());
       const env = ptyAdapter.spawnInputs[0]?.env;
-      expect(env).toBeDefined();
-      if (!env) return;
+      expect(env?.npm_config_prefix).toBe(kept ? prefix : undefined);
+    }),
+  );
 
-      const characterLocale = env.LC_ALL || env.LC_CTYPE || env.LANG;
-      expect(characterLocale).toMatch(/UTF-?8/i);
-    }).pipe(Effect.provide(layerWithHostPlatform("darwin"))),
+  it.effect.each([
+    ["darwin", false, "en_US.UTF-8"],
+    ["linux", true, "C.UTF-8"],
+    ["linux", false, undefined],
+  ] as const)(
+    "a %s server with no locale, C.UTF-8 installed: %s, gives terminal shells %s",
+    ([platform, installed, expected]) =>
+      Effect.gen(function* () {
+        // launchd and systemd start the background service with no LANG or LC_*.
+        const fs = yield* FileSystem.FileSystem;
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          env: { PATH: "/usr/bin:/bin" },
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            exists: (path) =>
+              path === "/usr/lib/locale/C.utf8/LC_CTYPE"
+                ? Effect.succeed(installed)
+                : fs.exists(path),
+          }),
+        );
+        yield* manager.open(openInput());
+        expect(ptyAdapter.spawnInputs).toHaveLength(1);
+        expect(ptyAdapter.spawnInputs[0]?.env.LC_CTYPE).toBe(expected);
+      }).pipe(Effect.provide(layerWithHostPlatform(platform))),
   );
 
   it.effect("strips AppImage runtime env from terminal sessions", () =>
