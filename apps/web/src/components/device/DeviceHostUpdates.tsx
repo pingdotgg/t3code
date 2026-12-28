@@ -39,7 +39,7 @@ export function DeviceHostUpdates({
                       ? gt`Installing device tools…`
                       : gt`Starting device tools…`)}
               </p>
-              {failed ? (
+              {failed && !status.missingRequirement ? (
                 <p className="mt-1 text-muted-foreground">
                   <T>
                     Check the host connection and network access, then retry. Your device settings

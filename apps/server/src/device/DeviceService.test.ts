@@ -1518,6 +1518,7 @@ it.effect("retrying an SSH host without Android Emulator names the missing compo
     const state = yield* service.retryHost(hostId);
     expect(state.hostStatuses[hostId]?.status).toBe("failed");
     expect(state.hostStatuses[hostId]?.detail).toContain("Android Emulator is missing");
+    expect(state.hostStatuses[hostId]?.missingRequirement).toBe(true);
   }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
 );
 

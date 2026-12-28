@@ -257,6 +257,8 @@ export const DeviceHostStatuses = Schema.Record(
   Schema.Struct({
     status: DeviceHostStatus,
     detail: Schema.optional(Schema.String),
+    /** A failed host lacks what `detail` names, so checking its connection cannot help. */
+    missingRequirement: Schema.optional(Schema.Boolean),
     androidDiscoveryIncomplete: Schema.optional(Schema.Boolean),
     incompletePlatforms: Schema.optional(Schema.Array(DevicePlatform)),
   }),

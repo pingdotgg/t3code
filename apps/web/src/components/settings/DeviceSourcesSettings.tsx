@@ -482,7 +482,9 @@ export function DeviceSourcesSettings(props: {
             status?.tone === "error" && member.state?.supportsHostRetry
               ? {
                   ...status,
-                  label: gt`Can't connect`,
+                  label: member.state.hostStatuses[held.host.id]?.missingRequirement
+                    ? status.label
+                    : gt`Can't connect`,
                   action: {
                     label: gt`Retry`,
                     run: () => retry(member.environmentId, held.host.id),

@@ -105,6 +105,23 @@ const sshProbePrerequisites = new Map([
   ],
 ]);
 
+// Opens the bootstrap script's line for a host where neither platform can run; each part is also a
+// platform reason the probe already shows.
+const SSH_NO_PLATFORM_PREFIX = "iOS needs macOS with Xcode and working xcrun simctl. ";
+
+const sshMissingRequirement = (cause: unknown): string | undefined => {
+  if (!isSshCommandError(cause) || cause.exitCode !== 1) return undefined;
+  return cause.stderr
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .map(
+      (line) =>
+        sshProbePrerequisites.get(line) ??
+        (line.startsWith(SSH_NO_PLATFORM_PREFIX) ? line : undefined),
+    )
+    .find((message) => message !== undefined);
+};
+
 const sshProbeFailureMessage = (error: DeviceHost.DeviceHostError): string => {
   if (SshDeviceHost.isSshConnectError(error.cause)) return error.cause.message;
   const windows = SshDeviceHost.isSshWindowsHostError(error.cause) ? error.cause : null;
@@ -116,15 +133,6 @@ const sshProbeFailureMessage = (error: DeviceHost.DeviceHostError): string => {
     (cause.exitCode > 254 && cause.exitCode !== 9009)
   )
     return "Could not connect to this host over SSH.";
-
-  const prerequisite =
-    cause.exitCode === 1
-      ? cause.stderr
-          .split(/\r?\n/u)
-          .map((line) => sshProbePrerequisites.get(line.trim()))
-          .find((message) => message !== undefined)
-      : undefined;
-  if (prerequisite) return prerequisite;
   if (windows) return windows.message;
 
   return `Connected over SSH, but the device host check failed (exit code ${cause.exitCode}).`;
@@ -132,11 +140,28 @@ const sshProbeFailureMessage = (error: DeviceHost.DeviceHostError): string => {
 
 const isToolchainInstallError = Schema.is(DeviceToolchainInstallError);
 
-const actionableHostFailure = (error: DeviceHost.DeviceHostError): string | undefined => {
-  if (error.step === "probe") return sshProbeFailureMessage(error);
-  if (isToolchainInstallError(error.cause) && error.cause.reason === "npm_not_found")
-    return error.cause.message;
-  return undefined;
+const missingHostRequirement = ({ cause }: DeviceHost.DeviceHostError): string | undefined =>
+  isToolchainInstallError(cause) && cause.reason === "npm_not_found"
+    ? cause.message
+    : sshMissingRequirement(SshDeviceHost.isSshWindowsHostError(cause) ? cause.cause : cause);
+
+const actionableHostFailure = (error: DeviceHost.DeviceHostError): string | undefined =>
+  missingHostRequirement(error) ??
+  (error.step === "probe" ? sshProbeFailureMessage(error) : undefined);
+
+const isDeviceHostError = Schema.is(DeviceHost.DeviceHostError);
+const isDeviceHostUnavailableError = Schema.is(DeviceHostUnavailableError);
+
+const failedHostStatus = (error: Error): DeviceServiceState["hostStatuses"][string] => {
+  const failure = isDeviceHostUnavailableError(error) ? error.cause : error;
+  const known = isDeviceHostError(failure) ? failure : undefined;
+  return {
+    status: "failed",
+    detail: isDeviceHostUnavailableError(error)
+      ? error.reason
+      : ((known && actionableHostFailure(known)) ?? error.message),
+    ...(known && missingHostRequirement(known) !== undefined ? { missingRequirement: true } : {}),
+  };
 };
 
 export interface DeviceScreenshot {
@@ -573,13 +598,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           setHostStatus(host.id, { status, detail }).pipe(Effect.asVoid),
         )
         .pipe(
-          Effect.tapError((error) =>
-            setHostStatus(host.id, {
-              status: "failed",
-              detail:
-                (error._tag === "DeviceHostError" && actionableHostFailure(error)) || error.message,
-            }),
-          ),
+          Effect.tapError((error) => setHostStatus(host.id, failedHostStatus(error))),
           Effect.mapError(
             (error) =>
               new DeviceHostUnavailableError({
@@ -633,13 +652,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           setHostStatus(host.id, { status: phase, detail }).pipe(Effect.asVoid),
         )
         .pipe(
-          Effect.tapError((error) =>
-            setHostStatus(host.id, {
-              status: "failed",
-              detail:
-                (error._tag === "DeviceHostError" && actionableHostFailure(error)) || error.message,
-            }),
-          ),
+          Effect.tapError((error) => setHostStatus(host.id, failedHostStatus(error))),
           Effect.mapError(
             (error) =>
               new DeviceHostUnavailableError({
@@ -824,7 +837,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               if (error._tag === "DeviceHostUnavailableError") {
                 yield* recordListingFailure(host, detail, startedAt);
               }
-              return yield* setHostStatus(host.id, { status: "failed", detail });
+              return yield* setHostStatus(host.id, failedHostStatus(error));
             }),
           ),
         );
@@ -890,7 +903,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             if (!agentFailed && error._tag === "DeviceHostUnavailableError") {
               yield* recordListingFailure(host, detail, startedAt);
             }
-            return yield* setHostStatus(hostId, { status: "failed", detail });
+            return yield* setHostStatus(hostId, failedHostStatus(error));
           }),
         ),
       );
@@ -1991,9 +2004,12 @@ export const make = Effect.gen(function* () {
                     }),
                 ),
               ),
-            (status, detail) =>
+            (status, detail, failure) =>
               service
-                .setHostStatus(host.id, { status, ...(detail ? { detail } : {}) })
+                .setHostStatus(
+                  host.id,
+                  failure ? failedHostStatus(failure) : { status, ...(detail ? { detail } : {}) },
+                )
                 .pipe(Effect.asVoid),
           ).pipe(Effect.provideService(Scope.Scope, hostScope), Effect.provide(hostContext));
           hosts.set(host.id, instance);

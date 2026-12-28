@@ -262,6 +262,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
   onStatus: (
     status: "starting" | "ready" | "failed",
     detail?: string,
+    failure?: DeviceHost.DeviceHostError,
   ) => Effect.Effect<void> = () => Effect.void,
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -587,7 +588,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
             const result = yield* connect().pipe(Effect.asVoid, Effect.result);
             if (result._tag === "Success") return false;
             if (stopped || ready !== null || reconnectScope !== scope) return false;
-            yield* onStatus("failed", result.failure.message);
+            yield* onStatus("failed", result.failure.message, result.failure);
             return true;
           }),
         );

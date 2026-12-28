@@ -108,7 +108,6 @@ vi.mock("~/rightPanelStore", () => ({
 vi.mock("~/components/preview/agentOpenedPreviews", () => ({
   trackUserDeviceOpen: () => () => undefined,
 }));
-vi.mock("~/components/device/DeviceHostUpdates", () => ({ DeviceHostUpdates: () => null }));
 vi.mock("~/components/device/DeviceWorkspace", () => ({
   DeviceWorkspace: ({ onPowerOff }: { onPowerOff: () => void }) => (
     <button onClick={onPowerOff}>Power off</button>
@@ -245,5 +244,49 @@ describe("DevicePanel stopping devices", () => {
     await vi.waitFor(() =>
       expect(mocks.shutdown.mock.calls).toEqual([shutdownOf(runningPhone), shutdownOf(tablet)]),
     );
+  });
+});
+
+describe("DevicePanel failed hosts", () => {
+  const buildBox = {
+    id: "build-box",
+    kind: "ssh",
+    label: "Build box",
+    platforms: [],
+    hubInstalled: false,
+    agentDeviceInstalled: false,
+  } as const;
+  const withFailure = (missingRequirement: boolean): DeviceServiceState => ({
+    ...deviceState,
+    hosts: [...deviceState.hosts, buildBox],
+    hostStatuses: {
+      ...deviceState.hostStatuses,
+      "build-box": { status: "failed", detail: "Host failure detail", missingRequirement },
+    },
+  });
+
+  it.each([
+    ["advises checking the connection", false],
+    ["names only the missing requirement", true],
+  ])("%s", async (_, missingRequirement) => {
+    setup();
+    currentState = withFailure(missingRequirement);
+    await using _screen = await render(devicePanel(threadA), { container });
+
+    expect(container.textContent).toContain("Build box");
+    expect(container.textContent).toContain("Host failure detail");
+    expect(container.textContent!.includes("network access")).toBe(!missingRequirement);
+  });
+
+  it("keeps another host's failure off the device being viewed", async () => {
+    setup();
+    currentState = withFailure(true);
+    await using _screen = await render(
+      devicePanel(threadA, { ...picker, target: phoneTarget } as typeof picker),
+      { container },
+    );
+
+    expect(container.textContent).toContain("Power off");
+    expect(container.textContent).not.toContain("Build box");
   });
 });
