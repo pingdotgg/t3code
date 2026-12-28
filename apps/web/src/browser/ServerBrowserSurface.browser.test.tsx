@@ -32,7 +32,7 @@ vi.mock(import("@t3tools/client-runtime/preview/server-browser-stream"), async (
 
 vi.mock(import("~/state/previewStream"), async (original) => ({
   ...(await original()),
-  usePreviewStreamAccess: () => mocks.access as never,
+  usePreviewViewerAccess: () => ({ access: mocks.access as never, renew: () => undefined }),
 }));
 
 import { ServerBrowserSurface } from "./ServerBrowserSurface";
@@ -47,6 +47,7 @@ function setup() {
     send: (input: PreviewStreamInput) => mocks.sent.push(input),
     setPaused: mocks.setPaused,
     setFrameCap: mocks.setFrameCap,
+    verify: () => undefined,
     stop: mocks.stopClient,
   }));
 }

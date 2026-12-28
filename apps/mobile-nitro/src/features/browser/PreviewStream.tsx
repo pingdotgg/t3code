@@ -1,11 +1,14 @@
 import {
   previewStreamControlLabel,
+  previewStreamFileUrl,
   previewStreamHostSetupMessage,
   type PreviewStreamControl,
   type PreviewStreamDownload,
   type PreviewStreamFileChooser,
   type PreviewStreamInput,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
+import type { DeviceHubAccess } from "@t3tools/client-runtime/device/hub-access";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewStreamHostSetup } from "@t3tools/contracts/preview";
 import { msg } from "gt-i18n";
@@ -77,32 +80,51 @@ type StreamProps = StreamBridge & {
 const MAX_REFUSALS = 3;
 
 // The page's file input. Picking files to upload is not ported yet, so the page hears a cancel.
-async function answerFileChooser(chooser: PreviewStreamFileChooser) {
+async function answerFileChooser(
+  chooser: PreviewStreamFileChooser,
+  readAccess: () => Promise<DeviceHubAccess>,
+) {
   await showAlert(
     chooser.multiple ? m(msg("The page asks for files.")) : m(msg("The page asks for a file.")),
     m(msg("Choosing files for a page is not available in this app yet.")),
     [{ title: m(msg("Cancel")), style: "cancel" }],
   );
-  const response = await fetch(chooser.uploadUrl, {
-    method: "POST",
-    body: new FormData(),
-    credentials: chooser.credentials ? "include" : "omit",
-  }).catch(() => null);
+  const response = await readAccess()
+    .then((access) =>
+      fetch(previewStreamFileUrl(access, chooser), {
+        method: "POST",
+        body: new FormData(),
+        credentials: access.credentials ? "include" : "omit",
+      }),
+    )
+    .catch(() => null);
   if (response !== null && !response.ok) {
     void showAlert(m(msg("Could not send the files to the page")), await response.text());
   }
 }
 
-async function offerDownload(download: PreviewStreamDownload) {
+async function offerDownload(
+  download: PreviewStreamDownload,
+  readAccess: () => Promise<DeviceHubAccess>,
+) {
   const index = await showAlert(m(msg`Downloaded ${{ fileName: download.fileName }}`), "", [
     { title: m(msg("Not now")), style: "cancel" },
     { title: m(msg("Save or share")) },
   ]);
-  if (index === 1) shareUrl(download.url);
+  if (index !== 1) return;
+  try {
+    shareUrl(previewStreamFileUrl(await readAccess(), download));
+  } catch (cause) {
+    void showAlert(
+      m(msg("Could not save the download")),
+      cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : "",
+    );
+  }
 }
 
 export function PreviewStream(props: StreamProps) {
-  const { access, error, refresh, retryAfter } = usePreviewStreamAccess(props.environmentId);
+  const { access, error, refresh, retryAfter, onReconnect, readTransferAccess } =
+    usePreviewStreamAccess(props.environmentId);
   const theme = useTheme();
   const m = useMessages();
   if (access && !props.paused) {
@@ -112,6 +134,8 @@ export function PreviewStream(props: StreamProps) {
         access={access}
         onUnauthorized={refresh}
         onRefused={retryAfter}
+        onReconnect={onReconnect}
+        readTransferAccess={readTransferAccess}
       />
     );
   }
@@ -145,6 +169,8 @@ function AuthorizedPreviewStream(
     readonly access: PreviewStreamConfiguration["access"];
     readonly onUnauthorized: () => void;
     readonly onRefused: (delayMs: number) => void;
+    readonly onReconnect: (listener: () => void) => () => void;
+    readonly readTransferAccess: () => Promise<DeviceHubAccess>;
   },
 ) {
   const m = useMessages();
@@ -205,6 +231,10 @@ function PreviewStreamDocumentView(
     readonly configuration: string;
     readonly background: string;
     readonly onUnauthorizedMessage: () => boolean;
+    /** Runs the listener each time the app connects; returns the unsubscribe. */
+    readonly onReconnect: (listener: () => void) => () => void;
+    /** New access for one upload or download; the open stream keeps its own. */
+    readonly readTransferAccess: () => Promise<DeviceHubAccess>;
     readonly onRetry: () => void;
     readonly onStreaming: () => void;
     readonly onRecoverProcess: () => boolean;
@@ -270,10 +300,15 @@ function PreviewStreamDocumentView(
         failRef.current(resolveNow(msg("Browser viewer could not start. Reconnect to try again."))),
       15_000,
     );
+    const stopReconnect = handlers.current.onReconnect(() => {
+      if (failed.current) handlers.current.onRetry();
+      else run.current?.("window.T3PreviewStream?.verify();");
+    });
     return () => {
       if (bootstrapTimer.current !== null) clearTimeout(bootstrapTimer.current);
       bootstrapTimer.current = null;
       active.current = false;
+      stopReconnect();
       run.current?.("window.T3PreviewStream?.stop();");
       handlers.current.onStreamingChange?.(false);
       handlers.current.onControl?.(null);
@@ -398,10 +433,11 @@ function PreviewStreamDocumentView(
         copyText(message.text);
         return;
       case "download":
-        void offerDownload(message);
+        void offerDownload(message, current.readTransferAccess);
         return;
       case "fileChooser":
-        if (message.chooser !== null && !compact) void answerFileChooser(message.chooser);
+        if (message.chooser !== null && !compact)
+          void answerFileChooser(message.chooser, current.readTransferAccess);
         return;
       case "selectMenu": {
         const menu = message.menu;

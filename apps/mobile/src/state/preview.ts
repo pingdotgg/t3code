@@ -1,23 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/preview";
-import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
+import { createPreviewStreamAccessAtoms } from "@t3tools/client-runtime/state/previewStreamAccess";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   PreviewEvent,
   PreviewListResult,
   PreviewSessionSnapshot,
 } from "@t3tools/contracts/preview";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { useId } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
 import { useEnvironmentQuery } from "./query";
-import { environmentSession, usePreparedConnection } from "./session";
+import { environmentSession } from "./session";
 
 export const previewEnvironment = createPreviewEnvironmentAtoms(connectionAtomRuntime);
 
@@ -192,40 +190,27 @@ export function useThreadServerBrowserTabCount(input: {
   );
 }
 
-// The earliest time the next access request may go out.
-const previewStreamNotBeforeAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make(0).pipe(Atom.withLabel(`mobile-preview-stream-retry:${environmentId}`)),
-);
+const { viewerAccessAtom, renewViewerAccess, readFreshAccess, onReconnect } =
+  createPreviewStreamAccessAtoms({
+    runtime: connectionAtomRuntime,
+    preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
+  });
 
-const previewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
-  connectionAtomRuntime
-    .atom((get) => {
-      const prepared = Option.getOrNull(
-        get(environmentSession.preparedConnectionValueAtom(environmentId)),
-      );
-      const notBefore = get(previewStreamNotBeforeAtom(environmentId));
-      if (prepared === null) return Effect.never;
-      const resolve = resolveDeviceHubAccess({ prepared, hubBasePath: PREVIEW_STREAM_BASE_PATH });
-      // A recompute interrupts the wait, so only the newest retry resolves.
-      const wait = notBefore - Date.now();
-      return wait > 0 ? Effect.andThen(Effect.sleep(wait), resolve) : resolve;
-    })
-    .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`mobile-preview-stream-access:${environmentId}`)),
-);
-
-/** Resolves fresh stream access once `delayMs` has passed. */
-function retryPreviewStreamAccess(environmentId: EnvironmentId, delayMs: number) {
-  appAtomRegistry.set(previewStreamNotBeforeAtom(environmentId), Date.now() + delayMs);
-}
-
+/** One open stream's own access, and ways to replace it without touching other streams. */
 export function usePreviewStreamAccess(environmentId: EnvironmentId) {
-  const prepared = usePreparedConnection(environmentId);
-  const query = useEnvironmentQuery(previewStreamAccessAtom(environmentId));
-  const access = query.data && query.error === null && Option.isSome(prepared) ? query.data : null;
+  const viewer = useId();
+  const query = useEnvironmentQuery(viewerAccessAtom(environmentId)(viewer));
+  const renew = (delayMs?: number) =>
+    renewViewerAccess(appAtomRegistry, environmentId, viewer, delayMs);
+  const access = query.error === null ? query.data : null;
   return {
     access,
     error: query.error,
-    refresh: query.refresh,
-    retryAfter: (delayMs: number) => retryPreviewStreamAccess(environmentId, delayMs),
+    refresh: () => renew(),
+    retryAfter: renew,
+    /** New access for one upload or download; the open stream keeps its own. */
+    readTransferAccess: () => readFreshAccess(appAtomRegistry, environmentId),
+    /** Runs `listener` each time the app connects; returns the unsubscribe. */
+    onReconnect: (listener: () => void) => onReconnect(appAtomRegistry, environmentId, listener),
   };
 }

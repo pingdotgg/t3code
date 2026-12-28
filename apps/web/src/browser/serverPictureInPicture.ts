@@ -8,7 +8,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { useSyncExternalStore } from "react";
 
-import { readPreviewStreamAccess } from "~/state/previewStream";
+import { readFreshPreviewAccess } from "~/state/previewStream";
 import { readPreparedConnection } from "~/state/session";
 import { previewStateAtom, type ThreadPreviewState } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -99,11 +99,19 @@ export async function openServerPictureInPicture(input: {
   const onLeave = () => {
     if (active === current) closeServerPictureInPicture();
   };
-  const connect = async (refresh: boolean) => {
-    const access = await readPreviewStreamAccess(input.environmentId, refresh);
+  const retry = () => {
+    if (stopped) return;
+    if (refusals >= 5) {
+      onLeave();
+      return;
+    }
+    retryTimer = setTimeout(() => void connect(), 1_000 * 2 ** refusals++);
+  };
+  const connect = async () => {
+    const access = await readFreshPreviewAccess(input.environmentId).catch(() => null);
     if (stopped) return;
     if (!access) {
-      closeServerPictureInPicture();
+      retry();
       return;
     }
     client = createPreviewStreamClient(
@@ -122,14 +130,7 @@ export async function openServerPictureInPicture(input: {
         },
         onViewport: () => undefined,
         onConnectedChange: () => undefined,
-        onUnauthorized: () => {
-          if (stopped) return;
-          if (refusals >= 5) {
-            onLeave();
-            return;
-          }
-          retryTimer = setTimeout(() => void connect(true), 1_000 * 2 ** refusals++);
-        },
+        onUnauthorized: retry,
         onGone: onLeave,
         onHostSetup: onLeave,
         onUnavailable: onLeave,
@@ -200,6 +201,6 @@ export async function openServerPictureInPicture(input: {
     // PDFs render in the client and cannot appear in the server's video stream.
     stopWatchingPreview = appAtomRegistry.subscribe(atom, closeForPdf);
     closeForPdf(appAtomRegistry.get(atom));
-    if (active === current) void connect(false);
+    if (active === current) void connect();
   }
 }

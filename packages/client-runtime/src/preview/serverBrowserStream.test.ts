@@ -109,6 +109,32 @@ describe("preview stream control", () => {
     }
   });
 
+  it("keeps an answering stream after the app reconnects and replaces a silent one", () => {
+    vi.useFakeTimers();
+    try {
+      const { client, socket } = connect();
+      socket.dispatchEvent(new Event("open"));
+      client.verify();
+      expect(socket.sent).toEqual(['{"type":"pause"}', '{"type":"resume"}']);
+      socket.message(new ArrayBuffer(4));
+      vi.advanceTimersByTime(60_000);
+      expect(FakeSocket.current).toBe(socket);
+
+      // A hidden viewer is sent no frames, so it is checked once it shows again.
+      client.setPaused(true);
+      client.verify();
+      vi.advanceTimersByTime(60_000);
+      expect(FakeSocket.current).toBe(socket);
+      client.setPaused(false);
+      vi.advanceTimersByTime(60_000);
+      expect(FakeSocket.current).not.toBe(socket);
+      expect(socket.readyState).toBe(3);
+      client.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("changes the frame cap in place only on a server that supports it", () => {
     vi.useFakeTimers();
     try {
@@ -239,7 +265,7 @@ describe("preview stream downloads", () => {
     }
   });
 
-  it("offers a download at a URL carrying the stream's ticket", () => {
+  it("offers a download without the stream's ticket, which may expire before it is saved", () => {
     const onDownload = vi.fn();
     createPreviewStreamClient(
       {
@@ -260,7 +286,7 @@ describe("preview stream downloads", () => {
     expect(onDownload).toHaveBeenCalledExactlyOnceWith({
       fileName: "a b.csv",
       sizeBytes: 3,
-      url: "http://preview.test/api/preview-stream/download?threadId=thread&tabId=tab&id=d1&wsTicket=ticket",
+      path: "/download?threadId=thread&tabId=tab&id=d1",
     });
   });
 });

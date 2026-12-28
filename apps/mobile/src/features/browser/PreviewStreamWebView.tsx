@@ -5,6 +5,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import previewStreamScript from "@t3tools/mobile-preview-stream";
 import {
   previewStreamControlLabel,
+  previewStreamFileUrl,
   previewStreamHostSetupMessage,
   type PreviewStreamControl,
   type PreviewStreamDownload,
@@ -12,6 +13,7 @@ import {
   type PreviewStreamInput,
   type PreviewStreamSelectMenu,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
+import type { DeviceHubAccess } from "@t3tools/client-runtime/device/hub-access";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewStreamHostSetup } from "@t3tools/contracts/preview";
 import {
@@ -60,6 +62,10 @@ type NativeStreamBridge = {
   readonly onUnauthorized: () => void;
   /** Asks for fresh access after a refusal, once `delayMs` has passed. */
   readonly onRefused: (delayMs: number) => void;
+  /** Runs the listener each time the app connects; returns the unsubscribe. */
+  readonly onReconnect: (listener: () => void) => () => void;
+  /** New access for one upload or download; the open stream keeps its own. */
+  readonly readTransferAccess: () => Promise<DeviceHubAccess>;
   readonly onGone?: () => void;
   readonly onViewport?: (viewport: { readonly width: number; readonly height: number }) => void;
   /** The direction a drag scrolls the page, every few dozen pixels of it. */
@@ -72,7 +78,11 @@ type NativeStreamBridge = {
   readonly pdfUri?: string | null;
 };
 
-async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean) {
+async function sendFilesToPage(
+  chooser: PreviewStreamFileChooser,
+  pick: boolean,
+  readAccess: () => Promise<DeviceHubAccess>,
+) {
   const body = new FormData();
   const stagedUris: string[] = [];
   if (pick) {
@@ -94,10 +104,11 @@ async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean)
     }
   }
   try {
-    const response = await fetch(chooser.uploadUrl, {
+    const access = await readAccess();
+    const response = await fetch(previewStreamFileUrl(access, chooser), {
       method: "POST",
       body,
-      credentials: chooser.credentials ? "include" : "omit",
+      credentials: access.credentials ? "include" : "omit",
     });
     if (!response.ok)
       throw new Error(
@@ -108,22 +119,30 @@ async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean)
   }
 }
 
-function offerDownload(download: PreviewStreamDownload, m: M) {
+function offerDownload(
+  download: PreviewStreamDownload,
+  readAccess: () => Promise<DeviceHubAccess>,
+  m: M,
+) {
   Dialog.alert(m(msg`Downloaded ${{ fileName: download.fileName }}`), undefined, [
     { text: m(msg("Not now")), style: "cancel" },
     {
       text: m(msg("Save or share")),
       onPress: () =>
-        void downloadAndShareAttachment({
-          url: download.url,
-          attachment: { name: download.fileName, mimeType: "application/octet-stream" },
-          signal: new AbortController().signal,
-        }).catch((cause: unknown) =>
-          Dialog.alert(
-            m(msg("Could not save the download")),
-            cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : undefined,
+        void readAccess()
+          .then((access) =>
+            downloadAndShareAttachment({
+              url: previewStreamFileUrl(access, download),
+              attachment: { name: download.fileName, mimeType: "application/octet-stream" },
+              signal: new AbortController().signal,
+            }),
+          )
+          .catch((cause: unknown) =>
+            Dialog.alert(
+              m(msg("Could not save the download")),
+              cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : undefined,
+            ),
           ),
-        ),
     },
   ]);
 }
@@ -132,12 +151,16 @@ const MAX_REFUSALS = 3;
 
 export function PreviewStreamWebView(
   props: Omit<PreviewStreamConfiguration, "access" | "labels"> &
-    Omit<NativeStreamBridge, "onUnauthorized" | "onRefused"> & {
+    Omit<
+      NativeStreamBridge,
+      "onUnauthorized" | "onRefused" | "onReconnect" | "readTransferAccess"
+    > & {
       readonly environmentId: EnvironmentId;
       readonly paused?: boolean;
     },
 ) {
-  const { access, error, refresh, retryAfter } = usePreviewStreamAccess(props.environmentId);
+  const { access, error, refresh, retryAfter, onReconnect, readTransferAccess } =
+    usePreviewStreamAccess(props.environmentId);
   const gt = useGT();
   if (access && !props.paused) {
     return (
@@ -146,6 +169,8 @@ export function PreviewStreamWebView(
         access={access}
         onUnauthorized={refresh}
         onRefused={retryAfter}
+        onReconnect={onReconnect}
+        readTransferAccess={readTransferAccess}
       />
     );
   }
@@ -251,6 +276,8 @@ function PreviewStreamDocumentView({
   onControl,
   onPictureInPicture,
   onStreamingChange,
+  onReconnect,
+  readTransferAccess,
   onRetry,
   onStreaming,
   onRecoverProcess,
@@ -285,7 +312,7 @@ function PreviewStreamDocumentView({
     if (!chooser || fileChooserBusy) return;
     setUploadingChooser(chooser);
     // A rejected upload leaves the page's chooser open, so keep offering it until one succeeds.
-    void sendFilesToPage(chooser, pick)
+    void sendFilesToPage(chooser, pick, readTransferAccess)
       .then(
         () => setFileChooser((current) => (current === chooser ? null : current)),
         (cause: unknown) =>
@@ -337,16 +364,23 @@ function PreviewStreamDocumentView({
     onStreamingChange?.(false);
     onControl?.(null);
   });
+  const reconnected = useEffectEvent(() => {
+    if (failed.current) onRetry();
+    else webView.current?.injectJavaScript("window.T3PreviewStream?.verify(); true;");
+  });
+  const watchReconnect = useEffectEvent(() => onReconnect(() => reconnected()));
   // The stream lives exactly as long as this view.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the bootstrap timeout and stops the WebView stream when this view unmounts
   useLayoutEffect(() => {
     active.current = true;
     const view = webView.current;
     bootstrapTimer.current = setTimeout(bootstrapTimedOut, 15_000);
+    const stopReconnect = watchReconnect();
     return () => {
       if (bootstrapTimer.current !== null) clearTimeout(bootstrapTimer.current);
       bootstrapTimer.current = null;
       active.current = false;
+      stopReconnect();
       view?.injectJavaScript("window.T3PreviewStream?.stop(); true;");
       streamEnded();
     };
@@ -459,7 +493,7 @@ function PreviewStreamDocumentView({
                 void Clipboard.setStringAsync(message.text).catch(() => undefined);
                 return;
               case "download":
-                offerDownload(message, messages);
+                offerDownload(message, readTransferAccess, messages);
                 return;
               case "fileChooser":
                 setFileChooser(message.chooser);

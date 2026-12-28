@@ -1,10 +1,9 @@
-import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/preview";
 import { createPreviewTunnelUrlReader } from "@t3tools/client-runtime/state/previewTunnel";
-import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
+import { createPreviewStreamAccessAtoms } from "@t3tools/client-runtime/state/previewStreamAccess";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
 import type {
@@ -13,10 +12,9 @@ import type {
   PreviewSessionSnapshot,
 } from "@t3tools/contracts/preview";
 import * as Cause from "effect/Cause";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { useId } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { useMessages } from "../i18n/messages.ts";
@@ -220,34 +218,19 @@ export function readEnvironmentPreviewTunnelOff(environmentId: EnvironmentId): b
   return config !== null && !allowsPreviewTunnel(config);
 }
 
-// The earliest time the next access request may go out.
-const previewStreamNotBeforeAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make(0).pipe(Atom.withLabel(`nitro-preview-stream-retry:${environmentId}`)),
-);
+const { viewerAccessAtom, renewViewerAccess, readFreshAccess, onReconnect } =
+  createPreviewStreamAccessAtoms({
+    runtime: connectionAtomRuntime,
+    preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
+  });
 
-const previewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
-  connectionAtomRuntime
-    .atom((get) => {
-      const prepared = Option.getOrNull(
-        get(environmentSession.preparedConnectionValueAtom(environmentId)),
-      );
-      const notBefore = get(previewStreamNotBeforeAtom(environmentId));
-      if (prepared === null) return Effect.never;
-      const resolve = resolveDeviceHubAccess({ prepared, hubBasePath: PREVIEW_STREAM_BASE_PATH });
-      // A recompute interrupts the wait, so only the newest retry resolves.
-      const wait = notBefore - Date.now();
-      return wait > 0 ? Effect.andThen(Effect.sleep(wait), resolve) : resolve;
-    })
-    .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`nitro-preview-stream-access:${environmentId}`)),
-);
-
-/** The stream's access for the environment, with its error text and ways to ask again. */
+/** One open stream's own access, its error text and ways to replace it without touching others. */
 export function usePreviewStreamAccess(environmentId: EnvironmentId) {
-  const atom = previewStreamAccessAtom(environmentId);
-  const result = useAtomValue(atom);
-  const refresh = useAtomRefresh(atom);
+  const viewer = useId();
+  const result = useAtomValue(viewerAccessAtom(environmentId)(viewer));
+  const renew = (delayMs?: number) =>
+    renewViewerAccess(appAtomRegistry, environmentId, viewer, delayMs);
   const m = useMessages();
-  const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
   const failure = result._tag === "Failure" ? Cause.squash(result.cause) : null;
   const error =
     failure === null
@@ -257,12 +240,15 @@ export function usePreviewStreamAccess(environmentId: EnvironmentId) {
         : String(failure);
   const data = AsyncResult.getOrElse(result, () => null);
   return {
-    access: data !== null && error === null && Option.isSome(prepared) ? data : null,
+    access: error === null ? data : null,
     error,
-    refresh,
-    /** Resolves fresh stream access once `delayMs` has passed. */
-    retryAfter: (delayMs: number) =>
-      appAtomRegistry.set(previewStreamNotBeforeAtom(environmentId), Date.now() + delayMs),
+    refresh: () => renew(),
+    /** Replaces the stream's access once `delayMs` has passed. */
+    retryAfter: renew,
+    /** New access for one upload or download; the open stream keeps its own. */
+    readTransferAccess: () => readFreshAccess(appAtomRegistry, environmentId),
+    /** Runs `listener` each time the app connects; returns the unsubscribe. */
+    onReconnect: (listener: () => void) => onReconnect(appAtomRegistry, environmentId, listener),
   };
 }
 

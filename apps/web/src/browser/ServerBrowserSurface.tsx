@@ -43,8 +43,13 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
-import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
+import {
+  onPreviewStreamReconnect,
+  readFreshPreviewAccess,
+  usePreviewViewerAccess,
+} from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
+import { savePreviewDownload } from "./savePreviewDownload";
 
 export interface ServerBrowserHandle {
   readonly navigate: (url: string) => void;
@@ -174,7 +179,7 @@ async function copyPageText(text: string) {
   }
 }
 
-function offerDownload(download: PreviewStreamDownload, m: M) {
+function offerDownload(environmentId: EnvironmentId, download: PreviewStreamDownload, m: M) {
   const id = toastManager.add({
     type: "info",
     title: m(msg`Downloaded ${{ fileName: download.fileName }}`),
@@ -182,10 +187,7 @@ function offerDownload(download: PreviewStreamDownload, m: M) {
       children: m(msg({ context: "verb, saves a downloaded file" })`Save`),
       onClick: () => {
         toastManager.close(id);
-        const anchor = document.createElement("a");
-        anchor.href = download.url;
-        anchor.download = download.fileName;
-        anchor.click();
+        void savePreviewDownload(environmentId, download, m);
       },
     },
   });
@@ -252,7 +254,8 @@ export function ServerBrowserSurface(props: {
     if (!chooser || fileChooserBusy) return;
     setUploadingChooser(chooser);
     // A rejected upload leaves the page's chooser open, so keep offering it until one succeeds.
-    void uploadPreviewStreamFiles(chooser, files)
+    void readFreshPreviewAccess(environmentId)
+      .then((access) => uploadPreviewStreamFiles(chooser, files, access))
       .then(
         () => setFileChooser((current) => (current === chooser ? null : current)),
         (cause: unknown) =>
@@ -273,7 +276,10 @@ export function ServerBrowserSurface(props: {
     getDocumentHidden,
     getServerDocumentHidden,
   );
-  const access = usePreviewStreamAccess(environmentId, { retry: visible && !accessDenied });
+  const { access, renew } = usePreviewViewerAccess(environmentId, {
+    retry: visible && !accessDenied,
+  });
+  const accessRefused = useEffectEvent(renew);
   const [hostSetup, setHostSetup] = useState<PreviewStreamHostSetup | null>(null);
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const pendingMoveRef = useRef<MouseInput | null>(null);
@@ -294,7 +300,7 @@ export function ServerBrowserSurface(props: {
   const probeRef = useRef<TouchProbe | null>(null);
   const lastProbeRef = useRef<{ x: number; y: number; editable: boolean; at: number } | null>(null);
   const downloadReady = useEffectEvent((download: PreviewStreamDownload) =>
-    offerDownload(download, resolve),
+    offerDownload(environmentId, download, resolve),
   );
   const firstFrame = useEffectEvent(() => onFirstFrame?.());
   const [framesStalled, setFramesStalled] = useState(false);
@@ -642,14 +648,16 @@ export function ServerBrowserSurface(props: {
             return;
           }
           refreshTimer = setTimeout(
-            () => refreshPreviewStreamAccess(environmentId),
+            () => accessRefused(),
             refusals === 1 ? 0 : 1_000 * 2 ** (refusals - 1),
           );
         },
       },
     );
     clientRef.current = client;
+    const stopReconnect = onPreviewStreamReconnect(environmentId, client.verify);
     return () => {
+      stopReconnect();
       painter.stop();
       connectedRef.current = false;
       syncNoFrameTimer(true);
@@ -1254,7 +1262,7 @@ export function ServerBrowserSurface(props: {
             onClick={() => {
               unauthorizedRef.current = 0;
               setAccessDenied(false);
-              refreshPreviewStreamAccess(environmentId);
+              renew();
             }}
           >
             <T>Reconnect</T>
