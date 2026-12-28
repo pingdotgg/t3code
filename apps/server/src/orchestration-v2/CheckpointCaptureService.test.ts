@@ -1250,14 +1250,13 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         yield* thread.git(api, "commit", "-m", "earlier work");
         yield* Ref.set(thread.folders, [{ name: "api", path: api, isGitRepository: true }]);
         yield* TestClock.setTime(
-          DateTime.toEpochMillis(DateTime.makeUnsafe("2090-01-01T00:00:00Z")),
+          DateTime.toEpochMillis(DateTime.makeUnsafe("2030-01-01T00:00:00Z")),
         );
         const listed = (ordinal: number, edits: Effect.Effect<void>) =>
           thread
             .turn(ordinal, edits)
             .pipe(Effect.map((recorded) => recorded.flatMap((entry) => entry.files ?? [])));
 
-        // Each turn ends with nothing uncommitted, except the last.
         assert.deepEqual(yield* listed(1, thread.gitLater(api, "switch", "main")), []);
         assert.deepEqual(yield* listed(2, thread.gitLater(api, "switch", "feature")), []);
         assert.deepEqual(
@@ -1297,6 +1296,26 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           ),
           ["left.txt"],
         );
+        // Work left uncommitted before the turn is not the turn's when it commits it.
+        assert.deepEqual(
+          yield* listed(
+            7,
+            Effect.gen(function* () {
+              yield* thread.git(api, "add", ".");
+              yield* thread.gitLater(api, "commit", "-m", "the work left over");
+              yield* thread.gitLater(api, "switch", "main");
+              yield* thread.gitLater(api, "switch", "feature");
+            }),
+          ),
+          [],
+        );
+        // Nor are the commits a rebase copies, or the ones it copies them onto.
+        const revisitRebased = Effect.gen(function* () {
+          yield* thread.gitLater(api, "rebase", "main");
+          yield* thread.gitLater(api, "switch", "main");
+          yield* thread.gitLater(api, "switch", "feature");
+        });
+        assert.deepEqual(yield* listed(8, revisitRebased), []);
       }),
     ),
   );
