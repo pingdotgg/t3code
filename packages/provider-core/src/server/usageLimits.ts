@@ -58,6 +58,8 @@ const probes = new WeakMap<
   ServerProviderUsageLimits | null
 >();
 const updateTimes = new WeakMap<ServerProviderUsageWindow, string>();
+// Without an explicit live decision, eligibility dates from the snapshot's probe.
+const liveOverageTimes = new WeakMap<ServerProviderUsageWindow, string>();
 // A usage or health check can omit the workspace id. Its windows are fresh, but
 // the retained id still dates from the last probe that supplied it.
 const retainedWorkspaceTime = new WeakMap<ServerProviderUsageLimits["windows"], string>();
@@ -121,8 +123,13 @@ export function applyUsageLimitsUpdate(input: {
         ? { windowDurationMins: existing.windowDurationMins }
         : {}),
     };
-    if (existing === undefined || !usageWindowEquals(existing, next)) {
+    const explicitOverage = window.overageAllowed !== undefined;
+    if (explicitOverage || !existing || !usageWindowEquals(existing, next)) {
       updateTimes.set(next, input.checkedAt);
+      const overageAt = explicitOverage
+        ? input.checkedAt
+        : existing && liveOverageTimes.get(existing);
+      if (overageAt) liveOverageTimes.set(next, overageAt);
       merged.set(window.id, next);
       changed = true;
     }
@@ -199,16 +206,17 @@ export function resolveUsageLimitsAfterProbe(input: {
       const merged = new Map(probed.windows.map((window) => [window.id, window]));
       for (const window of published.windows) {
         const updatedAt = updateTimes.get(window);
-        if (updatedAt && updatedAt > probed.checkedAt) {
-          const fromProbe = merged.get(window.id);
-          if (window.overageAllowed === undefined && fromProbe?.overageAllowed !== undefined) {
-            const next = { ...window, overageAllowed: fromProbe.overageAllowed };
-            updateTimes.set(next, updatedAt);
-            merged.set(window.id, next);
-          } else {
-            merged.set(window.id, window);
-          }
+        if (!updatedAt || updatedAt <= probed.checkedAt) continue;
+        const overageAt = liveOverageTimes.get(window);
+        if (overageAt && overageAt > probed.checkedAt) {
+          merged.set(window.id, window);
+          continue;
         }
+        const overageAllowed = merged.get(window.id)?.overageAllowed;
+        const { overageAllowed: _prior, ...usage } = window;
+        const next = overageAllowed === undefined ? usage : { ...usage, overageAllowed };
+        updateTimes.set(next, updatedAt);
+        merged.set(window.id, next);
       }
       const windows = sortWindows(merged.values());
       probes.set(windows, probed);

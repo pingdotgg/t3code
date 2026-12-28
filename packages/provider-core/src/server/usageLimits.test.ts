@@ -110,7 +110,7 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: sameTime })).toEqual(sameTime);
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: newer })).toEqual(newer);
 
-    // A partial tick during a probe keeps the probe's overageAllowed and update time.
+    // The tick's utilization survives both probes, but its inherited eligibility does not.
     const liveTick = applyUsageLimitsUpdate({
       previous: undefined,
       checkedAt: "2026-09-03T12:00:05.000Z",
@@ -128,12 +128,30 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(
       resolveUsageLimitsAfterProbe({
         published: mergedTick,
-        probed: {
-          checkedAt: "2026-09-03T12:00:01.000Z",
-          windows: [{ ...weekly, usedPercent: 50, overageAllowed: true }],
-        },
-      })?.windows[0]?.usedPercent,
-    ).toBe(100);
+        probed: { checkedAt: "2026-09-03T12:00:01.000Z", windows: [weekly] },
+      })?.windows,
+    ).toStrictEqual([{ ...weekly, usedPercent: 100 }]);
+  });
+
+  it("keeps the time of a repeated overage denial through a later usage tick", () => {
+    const denied = { ...weekly, overageAllowed: false };
+    const repeated = applyUsageLimitsUpdate({
+      previous: { checkedAt, windows: [denied] },
+      checkedAt: "2026-09-03T12:00:02.000Z",
+      update: { windows: [denied] },
+    });
+    const tick = applyUsageLimitsUpdate({
+      previous: repeated,
+      checkedAt: "2026-09-03T12:00:04.000Z",
+      update: { windows: [{ ...weekly, usedPercent: 100 }] },
+    });
+    const probeAt = (checkedAt: string) =>
+      resolveUsageLimitsAfterProbe({
+        published: tick,
+        probed: { checkedAt, windows: [{ ...weekly, overageAllowed: true }] },
+      })?.windows[0]?.overageAllowed;
+    expect(probeAt("2026-09-03T12:00:01.000Z")).toBe(false);
+    expect(probeAt("2026-09-03T12:00:03.000Z")).toBe(true);
   });
 
   it("keeps the last good windows through a failed probe but not an unsupported one", () => {
