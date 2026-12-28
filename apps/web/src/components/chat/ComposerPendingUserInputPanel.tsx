@@ -320,8 +320,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       <CollapsiblePanel>
         {/* A new question starts at the top, not at the previous question's scroll offset. */}
         <ComposerBanner.ScrollGroup key={activeQuestion.id}>
-          {/* The options get their room first. A longer question shrinks to this height and scrolls; `basis-[content]` keeps a shorter one at its own. */}
-          <div className="flex h-20 shrink-999 basis-[content] flex-col">
+          {/* The options get their room first. A longer question shrinks to this height, at most half of the group, and scrolls; `basis-[content]` keeps a shorter one at its own. */}
+          <div className="flex h-[min(5rem,20dvh)] shrink-999 basis-[content] flex-col">
             <ComposerBanner.Scroll className="flex flex-col">
               <ComposerBanner.Body
                 id={questionTextId}
