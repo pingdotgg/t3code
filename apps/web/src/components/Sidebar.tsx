@@ -565,9 +565,11 @@ function useSidebarThreads(input: {
     keepEmptyFolders: keepEmpty,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
-  // Folders already separate the work, so boring mode has no Working shelf.
+  // Folders already separate the work, so boring mode has status sections only on request.
+  const folderStatusSections = useClientSettings((s) => s.boringSidebarStatusSections);
+  const statusSections = folderGroups === null || folderStatusSections;
   const workingShelfEnabled =
-    useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
+    useClientSettings((s) => s.sidebarWorkingShelfEnabled) && statusSections;
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -619,21 +621,21 @@ function useSidebarThreads(input: {
 
   const { pinnedThreads, workingThreads, snoozedThreads, settledThreads } = partition;
   const localVisits = useUiStateStore((store) => store.threadLastVisitedAtById);
-  // Groups keep their members, and their headings say what one of them needs.
-  const needsThreads =
-    folderGroups === null
-      ? partition.activeThreads.filter(
-          (thread) =>
-            !thread.group &&
-            threadNeedsUser({
-              ...thread,
-              lastVisitedAt: resolveThreadLastVisitedAt(
-                thread.lastVisitedAt,
-                localVisits[threadShellKey(thread)],
-              ),
-            }),
-        )
-      : EMPTY_THREADS;
+  // Groups keep their members, and their headings say what one of them needs. Folders show no
+  // groups, so there a member moves up on its own.
+  const needsThreads = statusSections
+    ? partition.activeThreads.filter(
+        (thread) =>
+          (!thread.group || folderGroups !== null) &&
+          threadNeedsUser({
+            ...thread,
+            lastVisitedAt: resolveThreadLastVisitedAt(
+              thread.lastVisitedAt,
+              localVisits[threadShellKey(thread)],
+            ),
+          }),
+      )
+    : EMPTY_THREADS;
   const activeThreads =
     needsThreads.length === 0
       ? partition.activeThreads
@@ -707,7 +709,7 @@ function useSidebarThreads(input: {
           ...visibleWorkingThreads,
           ...activeThreads.filter((thread) => !thread.group),
         ]
-      : projectFolders.flatMap((folder) => folder.threads)),
+      : [...visibleWorkingThreads, ...projectFolders.flatMap((folder) => folder.threads)]),
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
   ];
@@ -727,6 +729,8 @@ function useSidebarThreads(input: {
     activeThreads,
     needsThreads,
     workingShelfEnabled,
+    // With status sections above them, folders rest at the bottom, right over Snoozed and Settled.
+    foldersAtBottom: folderStatusSections && projectFolders !== null && projectFolders.length > 0,
     threads,
     searchableThreads:
       optimisticDrop === null
@@ -1547,6 +1551,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     workingShelfExpanded,
     toggleWorkingShelf,
     projectFolders,
+    foldersAtBottom,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
     renderedSettledThreads,
@@ -1589,7 +1594,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     orderedThreadKeys,
   } = useSidebarOutlines({
     sections: [
-      ["working", workingShelfExpanded ? visibleWorkingThreads : []],
+      ["working", projectFolders === null && workingShelfExpanded ? visibleWorkingThreads : []],
       ["pinned", pinnedThreads],
       ["active", projectFolders === null ? activeThreads : []],
       ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
@@ -2652,12 +2657,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
       if (groupRows.length > 0) items.push({ kind: "marker", marker: "groups-header" });
       items.push(...groupRows);
-      if (workingThreads.length > 0) {
-        items.push({ kind: "marker", marker: "working-header" });
-        items.push(...rowsOf(visibleWorkingThreads, "working"));
-      }
-      items.push({ kind: "marker", marker: "idle-header" });
     }
+    if (workingThreads.length > 0) {
+      items.push({ kind: "marker", marker: "working-header" });
+      items.push(...rowsOf(visibleWorkingThreads, "working"));
+    }
+    if (projectFolders === null) items.push({ kind: "marker", marker: "idle-header" });
     items.push({ kind: "marker", marker: "active-placeholder" });
     items.push(
       ...rowsOf(
@@ -3897,7 +3902,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             className={cn(
               "z-[1]",
               // A section title brings its own space above; without this the two would add up.
-              projectFolders === null &&
+              (projectFolders === null || needsThreads.length > 0) &&
                 !isSearchingThreads &&
                 draftIds.length === 0 &&
                 sidebarListItems.length > 0 &&
@@ -4294,6 +4299,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     };
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
+                    const needsThreadKeys = new Set(needsThreads.map(threadShellKey));
                     const items: ReactNode[] = [
                       <SidebarDraftBlock
                         key="draft-sessions"
@@ -4398,12 +4404,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
-                        if (projectFolders !== null && item.section === "active") continue;
+                        if (
+                          projectFolders !== null &&
+                          item.section === "active" &&
+                          !needsThreadKeys.has(item.key)
+                        ) {
+                          continue;
+                        }
                         if (!item.hidden)
                           items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
+                        if (foldersAtBottom) {
+                          items.push(
+                            <li key="folders-spacer" role="presentation" className="mt-auto" />,
+                          );
+                        }
                         for (const folder of projectFolders) {
                           const folderRow = sidebarFolderRowId(folder.group.projectKey);
                           const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
@@ -4567,7 +4584,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionHeader
                               key="snoozed-shelf-header"
                               marker="snoozed-header"
-                              className="mt-auto"
+                              className={cn(!foldersAtBottom && "mt-auto")}
                               label={gt({ context: "sidebar section" })`Snoozed`}
                               count={snoozedThreads.length}
                               toggle={{
@@ -4583,7 +4600,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               key="settled-shelf-header"
                               marker="settled-header"
                               className={cn(
-                                snoozedThreads.length === 0 && "mt-auto",
+                                snoozedThreads.length === 0 && !foldersAtBottom && "mt-auto",
                                 // An empty shelf shows only as a place to drop on.
                                 from === null && settledCount === 0 && "invisible",
                               )}

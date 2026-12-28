@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 describe("clientPersistenceStorage", () => {
-  it("keeps dithering when the desktop app drops settings it does not know", async () => {
+  it("keeps Better T3 settings when the desktop app drops settings it does not know", async () => {
     getTestWindow();
     const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");
     const { readDesktopClientSettings, writeDesktopClientSettings } =
@@ -46,13 +46,20 @@ describe("clientPersistenceStorage", () => {
     const bridge = {
       getClientSettings: async () => saved,
       setClientSettings: async (settings: typeof saved) => {
-        saved = { ...settings, usageDither: DEFAULT_CLIENT_SETTINGS.usageDither };
+        saved = {
+          ...settings,
+          usageDither: DEFAULT_CLIENT_SETTINGS.usageDither,
+          boringSidebarStatusSections: DEFAULT_CLIENT_SETTINGS.boringSidebarStatusSections,
+        };
       },
     };
-    const usageDither = !DEFAULT_CLIENT_SETTINGS.usageDither;
-    await writeDesktopClientSettings(bridge, { ...DEFAULT_CLIENT_SETTINGS, usageDither });
+    const own = {
+      usageDither: !DEFAULT_CLIENT_SETTINGS.usageDither,
+      boringSidebarStatusSections: !DEFAULT_CLIENT_SETTINGS.boringSidebarStatusSections,
+    };
+    await writeDesktopClientSettings(bridge, { ...DEFAULT_CLIENT_SETTINGS, ...own });
 
-    expect((await readDesktopClientSettings(bridge))?.usageDither).toBe(usageDither);
+    expect(await readDesktopClientSettings(bridge)).toMatchObject(own);
   });
 
   it.each(['{"wordWrap":"invalid"}'])(

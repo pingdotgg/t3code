@@ -4,6 +4,7 @@ The newest change first, one line each. These lines appear in the sidebar's upda
 who installed Better T3, so write what a person will notice, in a few plain words. Leave out changes
 nobody sees. Don't reword a line once it is published: it would show up as new again.
 
+- Keep Needs you and Working above project folders in Settings → Sidebar
 - Choose rounded or edge-to-edge pages in Settings → Appearance → Layout
 - Put the page links left of the sidebar or at its bottom
 - Read usage charts with the keyboard or by touch

@@ -57,7 +57,7 @@ export function SidebarSettingsPanel() {
           id="working-shelf"
           settingKey="sidebarWorkingShelfEnabled"
           description={
-            settings.boringSidebarEnabled
+            settings.boringSidebarEnabled && !settings.boringSidebarStatusSections
               ? gt`Has no effect while threads are in project folders.`
               : gt`Move running threads out of the inbox until they need you.`
           }
@@ -113,12 +113,20 @@ export function SidebarSettingsPanel() {
           description={gt`Threads sit in project folders. Pinned threads stay on top, snoozed and settled ones below.`}
         />
         {settings.boringSidebarEnabled ? (
-          <DeviceSwitchRow
-            id="boring-sidebar-multiline"
-            settingKey="boringSidebarMultilineRows"
-            badge={<BetaBadge />}
-            description={gt`The title, then the items you put on the thread rows above.`}
-          />
+          <>
+            <DeviceSwitchRow
+              id="boring-sidebar-status-sections"
+              settingKey="boringSidebarStatusSections"
+              badge={<BetaBadge />}
+              description={gt`Threads that need you or are running move above the folders, then go back.`}
+            />
+            <DeviceSwitchRow
+              id="boring-sidebar-multiline"
+              settingKey="boringSidebarMultilineRows"
+              badge={<BetaBadge />}
+              description={gt`The title, then the items you put on the thread rows above.`}
+            />
+          </>
         ) : null}
         <EmbeddedEnvironmentScope>
           <ThreadGroupsRow />

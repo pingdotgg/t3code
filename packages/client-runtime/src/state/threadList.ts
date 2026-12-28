@@ -274,12 +274,13 @@ export function partitionThreadList<T extends PartitionableThread>(
       settled: isSettled,
       pinned: isPinned,
       // A group stays in place while its members work, so its threads never wait in Working.
+      // Project folders show no groups, so there each thread moves on its own.
       working:
         !isSnoozed &&
         !isSettled &&
         !isPinned &&
         workingShelfEnabled &&
-        !thread.group &&
+        (!thread.group || input.sortActiveBySend === true) &&
         checkWorking(thread),
     });
     pushToSection(section, thread, pinned, active, working, snoozed, settled);

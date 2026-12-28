@@ -657,6 +657,14 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("beta thread group tint colour background highlight sidebar")],
   },
   {
+    id: "boring-sidebar-status-sections",
+    title: msg("Needs you and Working above folders"),
+    to: "/settings/sidebar",
+    // Shown only while the boring sidebar is on, so search lands on the parent.
+    targetId: "boring-sidebar",
+    searchTerms: [msg("beta boring sidebar folders status sections top running attention")],
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/sidebar",
