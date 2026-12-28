@@ -110,7 +110,8 @@ const SearchRequest = Schema.Struct({
   projectIds: Schema.NullOr(TokenList),
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
-  onlyUnindexedLinks: Schema.optional(Schema.Boolean),
+  /** Read only messages the index holds with their link addresses. */
+  onlyRawLinks: Schema.optional(Schema.Boolean),
 });
 const SearchRow = Schema.Struct({
   messageId: MessageId,
@@ -234,9 +235,11 @@ function buildMessageSearch(query: string, hasIndex: boolean, hasCjkIndex: boole
     exact && long.length > 1
       ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
+  const nearMatch = near === null ? null : `NEAR(${phrases}, ${near})`;
   return {
-    match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
-    linkMatch: indexed && near !== null ? phrases : null,
+    match: indexed ? (nearMatch ?? phrases) : null,
+    // The index holds a plain link's address, which can push a phrase's words past NEAR.
+    rawLinkMatch: indexed && nearMatch !== null ? `(${phrases}) NOT ${nearMatch}` : null,
     cjkMatch: cjkPairs.length === 0 ? null : quoted(cjkPairs),
     // The matcher drops most hits that hold a phrase's words but not together, so a
     // phrase reads every candidate: the newest ones would otherwise hide an older match.
@@ -482,7 +485,7 @@ export const messageHitsQuery = (
     hitLimit,
     projectIds,
     excludedThreadIds,
-    onlyUnindexedLinks,
+    onlyRawLinks,
   }: typeof SearchRequest.Encoded,
 ) => {
   const index = sql.literal(
@@ -601,7 +604,7 @@ export const messageHitsQuery = (
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
           WHERE ${deferToEligible ? sql`CASE WHEN eligible.thread_id IS NOT NULL AND` : sql``}
             ${nonPlaceholderMessageCondition(sql)}
-            ${onlyUnindexedLinks ? sql`AND messages.search_text IS NULL AND instr(json_extract(messages.payload_json, '$.text'), '](') > 0` : sql``}
+            ${onlyRawLinks ? sql`AND messages.search_text IS NULL AND instr(json_extract(messages.payload_json, '$.text'), '](') > 0` : sql``}
         `
     }
       -- Answers to an agent's question show inside its question card, where
@@ -1008,21 +1011,20 @@ export const make = Effect.gen(function* () {
           has("orchestration_v2_message_cjk_search"),
         );
         if (messageSearch === null) return [];
-        const { linkMatch, ...request } = messageSearch;
+        const { rawLinkMatch, ...request } = messageSearch;
         const scoped = {
           ...request,
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
         };
-        const primary = yield* searchRows(scoped);
-        if (linkMatch === null) return primary;
-        const seen = new Set(primary.map((row) => row.messageId));
-        const linkHits = yield* searchRows({
+        const hits = yield* searchRows(scoped);
+        if (rawLinkMatch === null) return hits;
+        const rawLinkHits = yield* searchRows({
           ...scoped,
-          match: linkMatch,
-          onlyUnindexedLinks: true,
+          match: rawLinkMatch,
+          onlyRawLinks: true,
         });
-        return [...primary, ...linkHits.filter((row) => !seen.has(row.messageId))];
+        return [...hits, ...rawLinkHits];
       }),
     );
     const best = new Map<ThreadId, Hit>();
