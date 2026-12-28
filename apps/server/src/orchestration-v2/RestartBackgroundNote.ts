@@ -3,6 +3,7 @@ import type { MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   isDeliveredProviderTurn,
   latestProviderTurnForAttempt,
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
@@ -455,6 +456,41 @@ export function cancelledBeforeStart(
   return run.status === "cancelled" && neverStarted(run);
 }
 
+/**
+ * A follow-up another agent's message started on a finished child. The parent tracks it and can
+ * read it, but its result wakes the parent only after the parent opts into wakes. It has no wake
+ * policy: restart recovery turns "settled_only", a blocking wait, into a wake.
+ */
+export function isQuietFollowup(
+  task: Pick<OrchestrationV2Subagent, "id" | "completionWake">,
+  child: Pick<OrchestrationV2AppThread, "forkedFrom">,
+): boolean {
+  return (
+    task.completionWake === undefined &&
+    child.forkedFrom?.type === "node" &&
+    task.id !== child.forkedFrom.nodeId
+  );
+}
+
+/** The parent or the user also wrote into a follow-up's runs, so the parent is owed its result. */
+export function parentJoinedFollowup(
+  messages: ReadonlyArray<
+    Pick<
+      OrchestrationV2ConversationMessage,
+      "role" | "createdBy" | "senderThreadId" | "notification" | "delegatedCompletion"
+    >
+  >,
+  parentThreadId: OrchestrationV2AppThread["id"],
+): boolean {
+  return messages.some(
+    (message) =>
+      message.role === "user" &&
+      message.notification === undefined &&
+      message.delegatedCompletion === undefined &&
+      (message.createdBy === "user" || message.senderThreadId === parentThreadId),
+  );
+}
+
 /** A follow-up task's runs: those tagged with it, and the untagged wakes for subagents they started. */
 export function delegatedTaskRuns(
   projection: {
@@ -594,7 +630,8 @@ const DELEGATED_DELIVERY_START_RETRY_DELAYS_MS = [5_000, 30_000];
 
 export interface DelegatedDeliveryStartRetryPlan {
   readonly retryTaskIds: ReadonlySet<NodeId>;
-  readonly delayMs: number;
+  /** Absent once a background-work refusal has used up the timed retries. */
+  readonly delayMs?: number;
 }
 
 /** The provider never accepted this delegated completion wake's prompt, so retrying repeats nothing. */
@@ -633,7 +670,8 @@ export function delegatedDeliveryStartRetry(
 ): DelegatedDeliveryStartRetryPlan | undefined {
   if (!delegatedDeliveryFailedBeforePrompt(deliveryRun, projection.providerTurns)) return;
   // These fail the same way however often they start.
-  const failureClass = latestRootProviderFailure(deliveryRun, projection.turnItems)?.class;
+  const failure = latestRootProviderFailure(deliveryRun, projection.turnItems);
+  const failureClass = failure?.class;
   if (
     failureClass === "usage_limit" ||
     failureClass === "permission_error" ||
@@ -641,6 +679,7 @@ export function delegatedDeliveryStartRetry(
   ) {
     return;
   }
+  const blockedByBackgroundWork = failure?.code === ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE;
   const messageTaskIdsById = new Map<MessageId, ReadonlySet<NodeId>>();
   for (const message of projection.messages) {
     if (message.delegatedCompletion?.parentRunId === parentRunId) {
@@ -662,15 +701,16 @@ export function delegatedDeliveryStartRetry(
     }
   }
   const retryTaskIds = new Set<NodeId>();
-  let delayMs = 0;
+  let delayMs: number | undefined;
   for (const taskId of deliveryTaskIds) {
     const failedStarts = failedStartsByTaskId.get(taskId) ?? 0;
     const taskDelay = DELEGATED_DELIVERY_START_RETRY_DELAYS_MS[failedStarts - 1];
-    if (taskDelay === undefined) continue;
+    if (taskDelay === undefined && !blockedByBackgroundWork) continue;
     retryTaskIds.add(taskId);
-    if (taskDelay > delayMs) delayMs = taskDelay;
+    if (taskDelay !== undefined) delayMs = Math.max(delayMs ?? 0, taskDelay);
   }
-  return retryTaskIds.size === 0 ? undefined : { retryTaskIds, delayMs };
+  if (retryTaskIds.size === 0) return;
+  return { retryTaskIds, ...(delayMs === undefined ? {} : { delayMs }) };
 }
 
 export function latestRestartContinuation(
