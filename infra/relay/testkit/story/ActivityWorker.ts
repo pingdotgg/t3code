@@ -53,6 +53,7 @@ export const makeFakeActivityWorker = Effect.gen(function* () {
   const comparisons: Array<{ readonly userId: string; readonly comparison: PublishComparison }> =
     [];
   const refusedTokens: Array<{ readonly userId: string; readonly refused: number }> = [];
+  const failedObservations: Array<string> = [];
   const unreachable = new Set<string>();
 
   const reach = <A>(
@@ -94,13 +95,13 @@ export const makeFakeActivityWorker = Effect.gen(function* () {
       reach(
         "observe-publish",
         userId,
-        accounts
-          .run(userId, observePublish(observation))
-          .pipe(
-            Effect.tap((comparison) =>
-              Effect.sync(() => void comparisons.push({ userId, comparison })),
-            ),
+        accounts.run(userId, observePublish(observation)).pipe(
+          Effect.tap((comparison) =>
+            Effect.sync(() => void comparisons.push({ userId, comparison })),
           ),
+          // The relay only logs this, so a story would pass without comparing anything.
+          Effect.onError(() => Effect.sync(() => void failedObservations.push(userId))),
+        ),
       ),
     advanceWatermark: (watermark) =>
       watermarks.run("permissions", PermissionWatermarkStore.advance(watermark)),
@@ -110,6 +111,7 @@ export const makeFakeActivityWorker = Effect.gen(function* () {
     accounts,
     watermark: watermarks.run("permissions", PermissionWatermarkStore.read),
     comparisons,
+    failedObservations,
     refusedTokens,
     tokenHolder: (platform: "ios" | "android", kind: TokenKind, token: string) =>
       tokenDigest(platform, kind, token).pipe(

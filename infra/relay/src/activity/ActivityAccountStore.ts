@@ -133,7 +133,9 @@ export const applyCopy = Effect.fn("ActivityAccountStore.applyCopy")(function* (
             proof_jtis: encodeStrings(thread.proofJtis),
             previous_proof_jtis: encodeStrings(thread.previousProofJtis),
           })}
-          ON CONFLICT DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at
+          ON CONFLICT DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at,
+              proof_window_start = excluded.proof_window_start, proof_jtis = excluded.proof_jtis,
+              previous_proof_jtis = excluded.previous_proof_jtis
             WHERE excluded.updated_at > threads.updated_at
               OR (excluded.updated_at = threads.updated_at AND threads.state = 'null')
         `;
