@@ -248,6 +248,52 @@ export function CrystalPanel(
           </ul>
         </section>
       ) : null}
+      <section className="space-y-2">
+        <h2 className="font-semibold text-sm">
+          <T>Formal crystals</T>
+        </h2>
+        {overview.data?.formal.length === 0 ? (
+          <p className="text-sm text-secondary-label">
+            <T>No formal crystals yet.</T>
+          </p>
+        ) : null}
+        {overview.data?.formal.map((item) => {
+          const uri = formatReferenceUri("crystal", item.id);
+          const summaryField = item.type ? CHECKLIST_SPECS[item.type][0] : undefined;
+          const summary = summaryField ? item.checklist[summaryField]?.value : undefined;
+          return (
+            <div key={item.id} className="space-y-1 rounded-lg border border-border p-1.5">
+              <div className="flex items-center gap-1">
+                <div className="mr-auto min-w-0">
+                  <Button size="sm" variant="ghost" onClick={() => props.onSelect(item.id)}>
+                    <Gem aria-hidden className="size-3.5" />
+                    <span className="truncate" dir="auto">
+                      {item.name}
+                    </span>
+                  </Button>
+                </div>
+                {item.type ? <Badge variant="secondary">{m(typeLabels[item.type])}</Badge> : null}
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={gt`View links for ${{ name: item.name }}`}
+                  onClick={() => props.onGraph(uri)}
+                >
+                  <GitFork aria-hidden className="size-3.5" />
+                </Button>
+                <Button size="xs" variant="outline" onClick={() => props.insert(item.name, uri)}>
+                  <T>Insert @</T>
+                </Button>
+              </div>
+              {summary ? (
+                <p className="line-clamp-2 px-2 pb-1 text-sm text-secondary-label" dir="auto">
+                  {summary}
+                </p>
+              ) : null}
+            </div>
+          );
+        })}
+      </section>
       {detail.data ? (
         <CrystalEditor
           key={`${detail.data.crystal.id}:${detail.data.crystal.updatedAt}`}
@@ -261,43 +307,6 @@ export function CrystalPanel(
           }}
         />
       ) : null}
-      <section className="space-y-2">
-        <h2 className="font-semibold text-sm">
-          <T>Formal crystals</T>
-        </h2>
-        {overview.data?.formal.length === 0 ? (
-          <p className="text-sm text-secondary-label">
-            <T>No formal crystals yet.</T>
-          </p>
-        ) : null}
-        {overview.data?.formal.map((item) => {
-          const uri = formatReferenceUri("crystal", item.id);
-          return (
-            <div
-              key={item.id}
-              className="flex items-center gap-1 rounded-lg border border-border p-1.5"
-            >
-              <div className="mr-auto min-w-0">
-                <Button size="sm" variant="ghost" onClick={() => props.onSelect(item.id)}>
-                  <Gem aria-hidden className="size-3.5" />
-                  <span className="truncate">{item.name}</span>
-                </Button>
-              </div>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt`View links for ${{ name: item.name }}`}
-                onClick={() => props.onGraph(uri)}
-              >
-                <GitFork aria-hidden className="size-3.5" />
-              </Button>
-              <Button size="xs" variant="outline" onClick={() => props.insert(item.name, uri)}>
-                <T>Insert @</T>
-              </Button>
-            </div>
-          );
-        })}
-      </section>
     </div>
   );
 }

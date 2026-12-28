@@ -15,6 +15,9 @@ const silentLogger = { debug: noop, trace: noop, info: noop, warn: noop, error: 
 export function makeFeishuTransport(options: {
   readonly appId: string;
   readonly appSecret: string;
+  readonly domain?: string;
+  readonly verificationToken?: string;
+  readonly encryptKey?: string;
   readonly onError: (stage: string) => void;
 }) {
   defaultHttpInstance.defaults.timeout = 10_000;
@@ -22,6 +25,7 @@ export function makeFeishuTransport(options: {
   const sdk = {
     appId: options.appId,
     appSecret: options.appSecret,
+    ...(options.domain === undefined ? {} : { domain: options.domain }),
     logger: silentLogger,
     loggerLevel: LoggerLevel.fatal,
   };
@@ -65,7 +69,13 @@ export function makeFeishuTransport(options: {
       });
       const pending = new Set<Promise<void>>();
       let stopped = false;
-      const dispatcher = new EventDispatcher(sdk).register({
+      const dispatcher = new EventDispatcher({
+        ...sdk,
+        ...(options.verificationToken === undefined
+          ? {}
+          : { verificationToken: options.verificationToken }),
+        ...(options.encryptKey === undefined ? {} : { encryptKey: options.encryptKey }),
+      }).register({
         "im.message.receive_v1": (event: unknown) => {
           if (stopped) return;
           const delivery = receive(event)

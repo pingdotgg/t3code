@@ -3,6 +3,8 @@ import { defineConfig } from "vite-plus";
 export default defineConfig({
   pack: {
     entry: ["src/bin.ts"],
-    deps: { alwaysBundle: [/^@t3tools\/contracts\//] },
+    deps: { alwaysBundle: (id) => !id.startsWith("node:"), onlyBundle: false },
+    outputOptions: { codeSplitting: false },
+    shims: true,
   },
 });

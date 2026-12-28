@@ -608,6 +608,7 @@ const signWindowsExecutable = Effect.fn("signWindowsExecutable")(function* (
 const HASHED_WEB_ASSET = /^client\/assets\/[^/]+-[\w-]{8}(\.[^/]+)?$/;
 const changesEveryRelease = (name: string) =>
   name === "t3" ||
+  name === "pipeline" ||
   (/^client\/(?!assets$)/.test(name) &&
     (!HASHED_WEB_ASSET.test(name) || /\.(js|css|json)$/.test(name)));
 const changesOften = (name: string) => /^node_modules\/@cursor(\/|$)/.test(name);
@@ -758,6 +759,9 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   }
   if (input.platform !== "win") {
     yield* fs.chmod(executablePath, 0o755);
+    yield* fs.symlink(executableName, path.join(contentDir, "pipeline"));
+  } else {
+    yield* fs.copyFile(executablePath, path.join(contentDir, "pipeline.exe"));
   }
 
   yield* fs.makeDirectory(input.outputDir, { recursive: true });

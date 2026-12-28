@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // oxlint-disable effecttsgo/global-console -- standalone Node CLI
-import * as NodeProcess from "node:process";
+// oxlint-disable-next-line t3code/namespace-node-imports -- process event methods live on the default export
+import NodeProcess from "node:process";
 
 import { cosAttachmentStore } from "./attachments.ts";
 import { makeFeishuTransport } from "./feishuTransport.ts";
@@ -19,11 +20,28 @@ const list = (value: string | undefined) =>
     .filter(Boolean) ?? [];
 const onError = (stage: string) => console.error("Feishu relay:", stage);
 
+function apiOrigin(value: string | undefined) {
+  if (value === undefined) return undefined;
+  const url = URL.parse(value);
+  if (
+    !url ||
+    (url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "127.0.0.1")) ||
+    url.origin + "/" !== url.href
+  ) {
+    throw new Error("Invalid Feishu API origin");
+  }
+  return url.origin;
+}
+
 async function main() {
   const appId = required("FEISHU_APP_ID");
+  const domain = apiOrigin(env.FEISHU_API_ORIGIN);
   const feishu = makeFeishuTransport({
     appId,
     appSecret: required("FEISHU_APP_SECRET"),
+    ...(domain === undefined ? {} : { domain }),
+    ...(env.FEISHU_VERIFICATION_TOKEN ? { verificationToken: env.FEISHU_VERIFICATION_TOKEN } : {}),
+    ...(env.FEISHU_ENCRYPT_KEY ? { encryptKey: env.FEISHU_ENCRYPT_KEY } : {}),
     onError,
   });
   const attachments = env.COS_BUCKET
@@ -37,8 +55,8 @@ async function main() {
     : undefined;
   await using relay = await startFeishuRelay({
     host: env.FEISHU_RELAY_HOST ?? "127.0.0.1",
-    port: Number(env.FEISHU_RELAY_PORT ?? 8787),
-    databasePath: env.FEISHU_RELAY_DB ?? "feishu-relay.sqlite",
+    port: Number(env.FEISHU_RELAY_PORT ?? env.PORT ?? 8787),
+    databasePath: env.FEISHU_RELAY_DB ?? env.PIPELINE_RELAY_DB_PATH ?? "feishu-relay.sqlite",
     token: required("PIPELINE_RELAY_TOKEN"),
     botOpenId: required("FEISHU_BOT_OPEN_ID"),
     appId,

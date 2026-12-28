@@ -8,6 +8,23 @@ Pipeline 是面向多仓库的本地编码智能体工作台。每项任务都�
 
 **独立开源项目。** Pipeline 基于 MIT 许可的 T3 Code 源码。结晶系统与双链图谱的设计借鉴 MIT 许可的 Alma。Pipeline 与 T3 Tools, Inc. 无关联，也未获其背书。
 
+## Downloads & Releases / 安装包下载与自动构建
+
+[Download from GitHub Releases / 前往 GitHub Releases 下载](https://github.com/carlye0304/pipeline-open/releases). Each release includes `SHA256SUMS.txt` for verifying its assets. 每个版本提供 SHA-256 校验文件。
+
+[![Pipeline Release](https://github.com/carlye0304/pipeline-open/actions/workflows/pipeline-release.yml/badge.svg)](https://github.com/carlye0304/pipeline-open/actions/workflows/pipeline-release.yml)
+[![CI](https://github.com/carlye0304/pipeline-open/actions/workflows/ci.yml/badge.svg)](https://github.com/carlye0304/pipeline-open/actions/workflows/ci.yml)
+
+| Platform / 平台                        | Desktop / 桌面端                                                   | Standalone / 独立运行                    |
+| -------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------- |
+| macOS (Apple Silicon `arm64`)          | `Pipeline-<version>-arm64.dmg` or `Pipeline-<version>-arm64.zip`   | `pipeline-<version>-darwin-arm64.tar.gz` |
+| Linux (`x86_64`)                       | `Pipeline-<version>-x86_64.AppImage` or `Pipeline-<version>-*.deb` | `pipeline-<version>-linux-x64.tar.gz`    |
+| Feishu Cloud Sentinel / 飞书云端薄哨兵 |                                                                    | `pipeline-feishu-relay-<version>.tar.gz` |
+
+For the ad-hoc signed macOS build, move Pipeline to Applications before first launch and run `xattr -cr /Applications/Pipeline.app` if macOS quarantines it. macOS 首次启动时，先将应用拖入「应用程序」。如遇隔离提示，运行同一命令后再打开。
+
+Extract the CLI archive and run `./pipeline --help`. For the Feishu relay, follow the bundled quickstart. 解压命令行工具后运行 `./pipeline --help`。飞书哨兵请按包内双语说明启动。
+
 ## What you can use now
 
 | Feature                                                                        | What it does                                                                                                                                                                                                                         |
@@ -17,6 +34,52 @@ Pipeline 是面向多仓库的本地编码智能体工作台。每项任务都�
 | Alma-style Crystals, bidirectional reference graph, and 30-minute Scratch tray | Capture temporary material, promote reviewed knowledge to formal Crystals, and navigate links in both directions. 在暂存托盘收集材料，将确认过的知识转为正式结晶，并查看双向引用。                                                   |
 | PR and local-branch Reading Chains                                             | Review a GitHub PR or a local checkout in reading order. Pipeline tracks which hunks you reviewed and flags changes that need another look. 按阅读链评审 PR 和本地分支，变更后的代码块会提示重读。                                   |
 | Feishu relay and Mac read-only bridge                                          | Answer Feishu Topics from local project evidence, queue questions while the Mac is offline, and turn intake tickets into linked multi-repo threads. Mac 离线时先回执并排队，上线后根据本地项目资料只读答复，也可从工单开启多仓会话。 |
+
+## Visual Tour / 功能实测界面截图
+
+These Retina screenshots come from an isolated Pipeline server, two Git repositories, and a local Feishu relay. 截图来自独立运行的 Pipeline 服务端、两个 Git 仓库及本地飞书哨兵。
+
+### Workspace / 多仓工作台
+
+The coupon-ledger thread runs in a linked Git worktree with a live diff summary. 优惠券账本会话使用独立 worktree，右侧显示实际变更统计。
+
+![Pipeline workspace with a linked worktree and diff summary](docs/screenshots/01-pipeline-workspace.png)
+
+### Bitwarden key picker / Bitwarden 密钥选择
+
+The picker resolves `bws://WECHAT_PAY_MCH_KEY` and displays the key name and note. 选择器解析 BWS 引用，卡片显示键名与备注。
+
+![Bitwarden key resolution in the Add a secret dialog](docs/screenshots/02-bws-secret-picker.png)
+
+### Seed slots and Formal Crystals / 种子槽与正式结晶
+
+An active seed shows its checklist and evidence beside the confirmed coupon-ledger definition. 待整理种子展示清单与证据，已确认的优惠券账本结晶同时展示定义。
+
+![An active seed slot and the confirmed coupon-ledger Crystal](docs/screenshots/03-crystal-formal.png)
+
+### Reference graph and backlinks / 引用图谱与反向链接
+
+The graph connects the Crystal, a kept snippet, and a BWS key, with the incoming reference highlighted in context. 图谱连接结晶、已保留片段和 BWS 键，同时高亮反向引用的上下文。
+
+![Coupon-ledger reference graph with a highlighted backlink and Bitwarden outlink](docs/screenshots/04-reference-graph-backlinks.png)
+
+### 30-minute Scratch tray / 30 分钟暂存托盘
+
+A live capture and a kept snippet sit beside the composer's secret chip and `@crystal:` suggestions. 暂存托盘同时显示倒计时与已保留片段，输入框展示密钥标签和结晶补全。
+
+![Scratch tray countdown and kept item beside reference autocomplete](docs/screenshots/05-scratch-30m-tray.png)
+
+### Reading Path / 阅读路径
+
+The branch review shows a cross-file call tree, linked tests, outside changes, read progress, and a quoted diff. 分支评审显示跨文件调用链、关联测试、链外变更、已读进度与引用的差异片段。
+
+![Reading Path with file progress, linked tests, and a quoted checkout diff](docs/screenshots/06-reading-path-review.png)
+
+### Feishu intake / 飞书工单
+
+The Mac drains a queued question, replies with Crystal and source evidence, and offers to start a multi-repo thread. Mac 上线后处理离线工单，引用结晶和源码答复，并提供多仓会话入口。
+
+![Feishu relay connected with an answered ticket and a multi-repo thread action](docs/screenshots/07-feishu-relay-intake.png)
 
 ## Run from source
 
@@ -73,3 +136,10 @@ Optional screenshot mirroring uses `COS_BUCKET`, `COS_REGION`, `COS_SECRET_ID`, 
 ## Contributing · 参与开发
 
 The fork runs CI on standard GitHub-hosted runners. Upstream publication, signing, and preview jobs are gated to the upstream repository. For a local check, run `vp run check:changed` and `vp run i18n:check`. See the [development guide](docs/operations/00_development.md) and [contribution instructions](CONTRIBUTING.md).
+
+To refresh the visual tour, install the bundled Playwright Chromium and run the showcase capture from the repository root. 更新实测截图时，可在仓库根目录运行以下命令。
+
+```sh
+node scripts/node_modules/playwright-core/cli.js install --only-shell chromium
+node scripts/capture-pipeline-showcase.ts
+```

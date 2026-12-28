@@ -1,3 +1,4 @@
+import { getFiletypeFromFileName } from "@pierre/diffs";
 import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -26,17 +27,20 @@ import {
 import { formatReferenceToken, formatReferenceUri } from "@t3tools/shared/pipelineReferences";
 import { ArrowDownRight, ArrowLeft, AtSign, Check, ChevronRight, Quote } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { Suspense, useEffect, useId, useRef, useState } from "react";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { useRenderedAppearance } from "~/hooks/useTheme";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { HighlightedTokens } from "../chat/HighlightedTokens";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -559,6 +563,7 @@ function ReadingReview(
                 <DiffLines
                   key={nodeId + ":" + full}
                   rows={full ? (fullFile.data ?? []) : node.rows}
+                  syntaxPath={full ? undefined : node.path}
                   highlight={full ? { line: node.line, side: node.side } : undefined}
                 />
               ) : (
@@ -731,12 +736,15 @@ function ReadingNavigation(props: {
 
 function DiffLines({
   rows,
+  syntaxPath,
   highlight,
 }: {
   readonly rows: readonly ReadingRow[];
+  readonly syntaxPath?: string | undefined;
   readonly highlight?: { readonly line: number; readonly side: "base" | "head" } | undefined;
 }) {
   const gt = useGT();
+  const theme = useRenderedAppearance();
   const viewer = useRef<HTMLDivElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveal the chosen hunk in the full-file scroller after its rows mount
   useEffect(() => {
@@ -746,6 +754,8 @@ function DiffLines({
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [rows, highlight]);
   const blockSize = 128;
+  const language =
+    syntaxPath && rows.length <= blockSize ? getFiletypeFromFileName(syntaxPath) : "text";
   return (
     <div
       ref={viewer}
@@ -791,7 +801,17 @@ function DiffLines({
                 >
                   {row.t === "add" ? "+" : row.t === "del" ? "-" : ""}
                 </span>
-                <code className="pe-4">{row.code || " "}</code>
+                <code className="pe-4">
+                  {language !== "text" && row.code.length > 0 && row.code.length <= 1000 ? (
+                    <RenderErrorBoundary fallback={row.code}>
+                      <Suspense fallback={row.code}>
+                        <HighlightedTokens code={row.code} language={language} theme={theme} />
+                      </Suspense>
+                    </RenderErrorBoundary>
+                  ) : (
+                    row.code || " "
+                  )}
+                </code>
               </div>
             ))}
           </div>

@@ -1,0 +1,310 @@
+name: Pipeline Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        type: string
+        required: true
+        default: "v0.1.0"
+        description: "Release tag (e.g. v0.1.0)"
+      prerelease:
+        type: boolean
+        required: false
+        default: false
+        description: "Mark this GitHub Release as a prerelease"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipeline-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build_linux:
+    if: github.repository == 'carlye0304/pipeline-open'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.version.outputs.sha }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Resolve release version
+        id: version
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: &release_version |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$ ]]; then
+            echo 'Expected a tag such as v0.1.0' >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && git show-ref --verify --quiet "refs/tags/$TAG"; then
+            git checkout --detach "refs/tags/$TAG"
+          fi
+          VERSION="${TAG#v}"
+          printf 'VERSION=%s\nAPP_VERSION=%s\n' "$VERSION" "$VERSION" >> "$GITHUB_ENV"
+          printf 'sha=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux packaging and launch dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsecret-1-dev pkg-config patchelf libatomic1 imagemagick rpm xvfb \
+            libgtk-3-0t64 libnotify4 libnss3 libxss1 libxtst6 libasound2t64 libgbm1 libatspi2.0-0t64 xdg-utils
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/resource-monitor
+      - uses: ./.github/actions/setup-ci-deps
+
+      - name: Build desktop and relay bundles
+        run: |
+          vp run build:desktop
+          vp run --filter @t3tools/feishu-relay build
+
+      - name: Package AppImage and Debian installer
+        run: vp run dist:desktop:artifact --platform linux --target AppImage --arch x64 --build-version "$VERSION" --skip-build
+
+      - name: Launch-check AppImage
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          appimages=("$GITHUB_WORKSPACE"/release/*.AppImage)
+          [[ ${#appimages[@]} == 1 ]]
+          chmod +x "${appimages[0]}"
+          (cd "$RUNNER_TEMP" && "${appimages[0]}" --appimage-extract >/dev/null)
+          xvfb-run -a node scripts/smoke-desktop-app.ts \
+            --executable "$RUNNER_TEMP/squashfs-root/t3code" \
+            --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
+
+      - name: Build and smoke-test Linux standalone CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=x86_64-unknown-linux-gnu
+          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "$target"
+          mkdir -p apps/server/dist/resource-monitor
+          cp "native/resource-monitor/target/$target/release/t3-resource-monitor" apps/server/dist/resource-monitor/
+          node apps/server/scripts/cli.ts build-exe
+          node scripts/build-cli-archive.ts --platform linux --arch x64 --version "$VERSION" --output-dir release-cli
+          node scripts/smoke-cli-archive.ts --archive "release-cli/t3-$VERSION-linux-x64.tar.gz" --expect-version "$VERSION"
+
+      - name: Build and smoke-test Feishu relay archive
+        run: node scripts/build-feishu-relay-archive.ts --version "$VERSION" --output-dir release-feishu
+
+      - name: Collect Linux release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir release-out
+          appimages=(release/*.AppImage)
+          [[ ${#appimages[@]} == 1 ]]
+          manifests=(release/*-linux*.yml)
+          versioned="Pipeline-$VERSION-x86_64.AppImage"
+          cp "${appimages[0]}" "release-out/$versioned"
+          # Keep the update feed's original filename alongside the versioned download.
+          if (( ${#manifests[@]} )) && [[ "${appimages[0]##*/}" != "$versioned" ]]; then
+            cp "${appimages[0]}" release-out/
+          fi
+          for asset in release/*.deb release/*.blockmap "${manifests[@]}"; do
+            cp "$asset" release-out/
+          done
+          cp "release-cli/t3-$VERSION-linux-x64.tar.gz" "release-out/pipeline-$VERSION-linux-x64.tar.gz"
+          cp "release-feishu/pipeline-feishu-relay-$VERSION.tar.gz" release-out/
+
+      - name: Upload Linux release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pipeline-release-linux
+          path: release-out/*
+          if-no-files-found: error
+          compression-level: 0
+
+  build_macos:
+    if: github.repository == 'carlye0304/pipeline-open'
+    runs-on: macos-14
+    timeout-minutes: 45
+    continue-on-error: true
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.version.outputs.sha }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Resolve release version
+        id: version
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: *release_version
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/resource-monitor
+      - uses: ./.github/actions/setup-ci-deps
+
+      - name: Package Apple Silicon DMG and ZIP
+        run: vp run dist:desktop:artifact --platform mac --target dmg --arch arm64 --build-version "$VERSION"
+
+      - name: Launch-check DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mount=$(mktemp -d "$RUNNER_TEMP/pipeline-dmg.XXXXXX")
+          dmgs=(release/*.dmg)
+          [[ ${#dmgs[@]} == 1 ]]
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "${dmgs[0]}"
+          trap 'hdiutil detach "$mount" -force >/dev/null' EXIT
+          apps=("$mount"/*.app)
+          [[ ${#apps[@]} == 1 ]]
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${apps[0]}/Contents/Info.plist")
+          node scripts/smoke-desktop-app.ts --executable "${apps[0]}/Contents/MacOS/$executable" \
+            --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
+
+      - name: Build and smoke-test Apple Silicon standalone CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=aarch64-apple-darwin
+          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "$target"
+          mkdir -p apps/server/dist/resource-monitor
+          cp "native/resource-monitor/target/$target/release/t3-resource-monitor" apps/server/dist/resource-monitor/
+          node apps/server/scripts/cli.ts build-exe
+          node scripts/build-cli-archive.ts --platform mac --arch arm64 --version "$VERSION" --output-dir release-cli
+          node scripts/smoke-cli-archive.ts --archive "release-cli/t3-$VERSION-darwin-arm64.tar.gz" --expect-version "$VERSION"
+
+      - name: Collect macOS release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir release-out
+          cp "release/Pipeline-$VERSION-arm64.dmg" "release/Pipeline-$VERSION-arm64.zip" release-out/
+          for asset in release/*.blockmap release/*-mac*.yml; do
+            cp "$asset" release-out/
+          done
+          cp "release-cli/t3-$VERSION-darwin-arm64.tar.gz" "release-out/pipeline-$VERSION-darwin-arm64.tar.gz"
+
+      - name: Upload macOS release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pipeline-release-macos
+          path: release-out/*
+          if-no-files-found: error
+          compression-level: 0
+
+  publish_release:
+    if: always() && needs.build_linux.result == 'success'
+    needs: [build_linux, build_macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pipeline-release-*
+          path: assets
+          merge-multiple: true
+
+      - name: Publish checksums and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          PRERELEASE: ${{ inputs.prerelease || false }}
+          SOURCE_SHA: ${{ needs.build_linux.outputs.sha }}
+          MAC_SHA: ${{ needs.build_macos.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$ ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ -z "$MAC_SHA" || "$MAC_SHA" == "$SOURCE_SHA" ]]
+          VERSION="${TAG#v}"
+          for asset in "Pipeline-$VERSION-x86_64.AppImage" "pipeline-$VERSION-linux-x64.tar.gz" "pipeline-feishu-relay-$VERSION.tar.gz"; do
+            test -s "assets/$asset"
+          done
+
+          mkdir checksum-all
+          cp -- assets/* checksum-all/
+          existing=false
+          if count=$(gh release view "$TAG" --json assets --jq '.assets | length'); then
+            existing=true
+            if (( count > 0 )); then
+              gh release download "$TAG" --dir checksum-all --skip-existing
+            fi
+          fi
+          rm -f checksum-all/SHA256SUMS.txt
+          (cd checksum-all && LC_ALL=C sha256sum -- *) > assets/SHA256SUMS.txt
+
+          tour="https://raw.githubusercontent.com/$GH_REPO/$SOURCE_SHA/docs/screenshots"
+          printf '%s\n' \
+            "## Downloads / 安装包下载" \
+            "" \
+            "- **macOS (Apple Silicon \`arm64\`)** — \`Pipeline-$VERSION-arm64.dmg\` / \`Pipeline-$VERSION-arm64.zip\` + standalone CLI \`pipeline-$VERSION-darwin-arm64.tar.gz\`（首次打开无签名构建若提示隔离，可执行 \`xattr -cr /Applications/Pipeline.app\`）" \
+            "- **Linux (\`x86_64\`)** — \`Pipeline-$VERSION-x86_64.AppImage\` / \`.deb\` + standalone CLI \`pipeline-$VERSION-linux-x64.tar.gz\`" \
+            "- **Feishu Cloud Sentinel / 飞书云端薄哨兵** — \`pipeline-feishu-relay-$VERSION.tar.gz\`（零依赖单文件 Node 服务，解压后按包内双语 README 启动）" \
+            "- **Integrity / 完整性校验** — \`SHA256SUMS.txt\`" \
+            "" \
+            "## Visual Tour / 全链路实测截图" \
+            "" \
+            "### 1. Multi-Repo Workspace / 多仓库与 Worktree 工作台" \
+            "![Pipeline Workspace]($tour/01-pipeline-workspace.png)" \
+            "" \
+            "### 2. Bitwarden Blind-Proxy Key Picker / BWS 盲代理密钥卡" \
+            "![BWS Secret Picker]($tour/02-bws-secret-picker.png)" \
+            "" \
+            "### 3. Alma-Parity Seed Slots & Formal Crystals / 种子槽与正式结晶清单" \
+            "![Crystals]($tour/03-crystal-formal.png)" \
+            "" \
+            "### 4. Bi-Directional Reference Graph & ±90-Char Backlinks / 双链图谱与反向链接上下文高亮" \
+            "![Reference Graph and Backlinks]($tour/04-reference-graph-backlinks.png)" \
+            "" \
+            "### 5. 30-Minute Scratch Tray & @ Autocomplete / 30 分钟临时引用托盘与补全" \
+            "![Scratch Tray]($tour/05-scratch-30m-tray.png)" \
+            "" \
+            "### 6. PR & Local Branch Reading-Chain Review / 阅读链路分支与 PR 评审" \
+            "![Reading Path Review]($tour/06-reading-path-review.png)" \
+            "" \
+            "### 7. Feishu Cloud Sentinel & Local Read-Only Sandbox / 飞书薄哨兵与本地只读沙箱桥" \
+            "![Feishu Relay Intake]($tour/07-feishu-relay-intake.png)" \
+            > release-notes.md
+
+          if [[ "$existing" == true ]]; then
+            gh release upload "$TAG" assets/* --clobber
+            gh release edit "$TAG" --title "Pipeline v$VERSION" --notes-file release-notes.md --prerelease="$PRERELEASE" --draft=false
+          else
+            gh release create "$TAG" assets/* --target "$SOURCE_SHA" --title "Pipeline v$VERSION" \
+              --notes-file release-notes.md --prerelease="$PRERELEASE"
+          fi

@@ -77,6 +77,17 @@ test("release deploys give the Vercel token to the deploy step only", () => {
   }
 });
 
+test("Pipeline release packaging has read-only credentials and publishing runs without a checkout", () => {
+  const { publish_release: publish, ...builds } = jobs("workflows/pipeline-release.yml");
+  for (const [name, block] of Object.entries(builds)) {
+    assert.match(block, /^ {4}permissions:\n {6}contents: read\n(?= {0,4}\S)/m, name);
+    assert.doesNotMatch(block, /contents: write|write-all|create-github-app-token/);
+  }
+  assert.match(publish, /^ {4}permissions:\n {6}contents: write\n(?= {0,4}\S)/m);
+  assert.doesNotMatch(publish, /actions\/checkout|^ +uses: \.\//m);
+  assert.ok(!runsProjectCode(publish), "the write token is isolated from the build");
+});
+
 test("the version override token covers this repository only", () => {
   const { version, production } = jobs("workflows/mobile-eas-production.yml");
   const mint = steps(version).find((step) => step.includes("create-github-app-token"));

@@ -15,6 +15,9 @@ build/
 .logs/
 release/
 release-mock/
+/release-cli/
+/release-feishu/
+/release-out/
 .t3
 .idea/
 apps/web/.playwright
