@@ -30,7 +30,7 @@ Sidebars, the right panel, and the terminal drawer open immediately by default. 
 
 ## Dithering
 
-On web and desktop, charts, usage meters, loading images, and the Planet version of the Horizon theme are smooth. Turn on **Settings → Appearance → Dithering** to draw all of them in fine dots.
+On web and desktop, charts, usage meters, loading images, and the Planet version of the Better T3 theme are smooth. Turn on **Settings → Appearance → Dithering** to draw all of them in fine dots.
 
 ## Custom themes
 

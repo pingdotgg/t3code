@@ -322,10 +322,10 @@ const HORIZON_PLANET_CSS = `/* A dithered Earth limb behind the conversation. */
 export const HORIZON_THEME: ThemeDefinition = {
   id: "horizon-default",
   // oxlint-disable-next-line t3code/no-untranslated-copy -- a theme name, like the other built-in themes
-  label: "Horizon",
+  label: "Better T3",
   // Settings shows a collection as one card, with its themes as variants.
   // oxlint-disable-next-line t3code/no-untranslated-copy -- the theme name again
-  collection: { id: "horizon", label: "Horizon" },
+  collection: { id: "horizon", label: "Better T3" },
   appearance: "light",
   colors: HORIZON_LIGHT_COLORS,
   variants: { dark: HORIZON_DARK_COLORS },
