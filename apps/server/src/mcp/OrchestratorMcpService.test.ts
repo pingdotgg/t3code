@@ -5978,3 +5978,197 @@ describe("OrchestratorMcpService thread stop", () => {
       }),
   );
 });
+
+it.effect("[#67638] a result stays owed when the server stops before task_status returns it", () =>
+  Effect.gen(function* () {
+    const driver = ProviderDriverKind.make("codex");
+    const instanceId = ProviderInstanceId.make("codex");
+    const modelSelection = { instanceId, model: "gpt-5.4" };
+    const cwd = yield* checkpointWorkspace("task-status-stop");
+    const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+    const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
+      instanceId,
+      driver,
+      model: modelSelection.model,
+      cwd,
+      capabilities: CodexProviderCapabilities,
+      turns,
+    });
+    const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    const databaseLayer = SqlitePersistence.layerFromPath(`${directory}/state.sqlite`).pipe(
+      Layer.provide(NodeServices.layer),
+    );
+    yield* Effect.provide(Effect.void, databaseLayer);
+    const acknowledged = yield* Deferred.make<void>();
+    // The server stops here: the acknowledgement is committed and the call never returns.
+    const layerStopAfterAcknowledge = Layer.effect(
+      ThreadManagementService.ThreadManagementService,
+      Effect.map(ThreadManagementService.ThreadManagementService, (threads) => ({
+        ...threads,
+        dispatch: (command: Parameters<typeof threads.dispatch>[0]) =>
+          command.type === "delegated_task.completion-delivery.acknowledge"
+            ? threads
+                .dispatch(command)
+                .pipe(
+                  Effect.andThen(Deferred.succeed(acknowledged, undefined)),
+                  Effect.andThen(Effect.never),
+                )
+            : threads.dispatch(command),
+      })),
+    );
+    // Each build is a server on the same database; the second runs startup recovery.
+    const makeLayerServer = (restarted: boolean) =>
+      OrchestratorMcpService.layer.pipe(
+        Layer.provideMerge(layerStopAfterAcknowledge),
+        Layer.provideMerge(
+          McpToolkitSupport.makeMcpTestBaseLayer({
+            prefix: "t3-task-status-stop-",
+            name: "task-status-stop",
+            databaseLayer,
+            adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
+            environmentDescriptor: defaultEnvDescriptor,
+            recoverOnStartup: restarted,
+          }),
+        ),
+        Layer.fresh,
+      );
+    const parentThreadId = ThreadId.make("thread:task-status-stop");
+    const owedTaskIds = Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { runs } = yield* orchestrator.getThreadProjection(parentThreadId);
+      return runs.flatMap((run) => run.delegatedCompletion?.delivery?.taskIds ?? []);
+    });
+
+    const taskId = yield* Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const watch = Effect.fnUntraced(function* (
+        predicate: (event: OrchestrationV2StoredEvent["event"]) => boolean,
+      ) {
+        const afterSequence = yield* eventSink.latestSequence();
+        return yield* eventSink.stream({ afterSequence }).pipe(
+          Stream.filter(({ event }) => predicate(event)),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      });
+      const turnRunning = watch(
+        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-parent"),
+        threadId: parentThreadId,
+        projectId: ProjectId.make("project:task-status-stop"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const parentRunning = yield* turnRunning;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start-parent"),
+        threadId: parentThreadId,
+        messageId: MessageId.make("message:start-parent"),
+        text: "Delegate a review",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(parentRunning);
+      const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+      const childRunning = yield* turnRunning;
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Review the change",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(childRunning);
+      const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+      const child = turns.find((entry) => entry.turn.threadId === task.childThreadId)!;
+      const childTurn = (yield* orchestrator.getThreadProjection(task.childThreadId!))
+        .providerTurns[0]!;
+      const reserved = yield* watch(
+        (event) =>
+          event.type === "subagent.updated" &&
+          event.payload.completionDelivery?.state === "claimed",
+      );
+      const childSettled = yield* watch(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.id === child.turn.runId &&
+          event.payload.status === "completed",
+      );
+      const now = yield* DateTime.now;
+      for (const event of [
+        {
+          type: "provider_turn.updated",
+          driver,
+          providerTurn: { ...childTurn, status: "completed", completedAt: now },
+        },
+        {
+          type: "turn.terminal",
+          driver,
+          providerThreadId: childTurn.providerThreadId,
+          providerTurnId: childTurn.id,
+          runOrdinal: child.turn.runOrdinal,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        },
+      ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) {
+        yield* Queue.offer(child.events, event);
+      }
+      yield* Fiber.join(childSettled);
+      yield* worker.drain();
+      yield* Fiber.join(reserved);
+      assert.deepEqual(yield* owedTaskIds, [task.id]);
+
+      yield* Effect.raceFirst(
+        service.taskStatus(
+          {
+            environmentId: defaultEnvDescriptor.environmentId,
+            requestNamespace: "provider-session:task-status-stop",
+            thread: {
+              threadId: parentThreadId,
+              providerSessionId: "provider-session:task-status-stop",
+              providerInstanceId: instanceId,
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 1,
+          },
+          task.id,
+        ),
+        Deferred.await(acknowledged),
+      );
+      return task.id;
+    }).pipe(Effect.provide(makeLayerServer(false)));
+
+    const owed = yield* Effect.gen(function* () {
+      yield* (yield* Orchestrator.OrchestratorV2).recoverDelegatedTasks;
+      return yield* owedTaskIds;
+    }).pipe(Effect.provide(makeLayerServer(true)));
+    assert.deepEqual(owed, [taskId], "the parent never got the result, so it is still owed");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
