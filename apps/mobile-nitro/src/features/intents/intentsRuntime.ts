@@ -36,7 +36,8 @@ type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: Thr
 const catalogSourceAtom = Atom.make((get): IntentCatalogSource => {
   const labels = new Map<EnvironmentId, string>();
   const scheduledTasks: Array<IntentCatalogSource["scheduledTasks"][number]> = [];
-  for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
+  const presentations = get(environmentPresentations.presentationsAtom);
+  for (const [environmentId, presentation] of presentations) {
     labels.set(environmentId, presentation.entry.target.label);
     if (presentation.connection.phase !== "connected") continue;
     const tasks = get(serverEnvironment.scheduledTasksLive({ environmentId, input: {} }));
@@ -47,7 +48,12 @@ const catalogSourceAtom = Atom.make((get): IntentCatalogSource => {
   }
   return {
     labels,
-    threads: get(environmentThreadShells.threadShellsAtom),
+    // Rows keep a running thread's status while the opened app connects. Siri counts it only on a
+    // connected machine.
+    threads: get(environmentThreadShells.threadShellsAtom).map((thread) => ({
+      ...thread,
+      connectionPhase: presentations.get(thread.environmentId)?.connection.phase,
+    })),
     projects: get(environmentProjects.projectsAtom),
     scheduledTasks,
   };

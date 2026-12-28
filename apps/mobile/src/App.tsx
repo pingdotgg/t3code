@@ -64,7 +64,7 @@ import {
 } from "./state/use-composer-drafts";
 import {
   environmentThreadShells,
-  appOpenAtom,
+  appOpenedAtAtom,
   foregroundReturnsAtom,
   installIdleThreadPages,
   threadEnvironment,
@@ -259,9 +259,11 @@ declare const module: { readonly hot?: FoundationHotModule } | undefined;
 /** Counts returns from the background, not Control Center or the app switcher. */
 function installForegroundReturns(): () => void {
   let backgrounded = AppState.currentState === "background";
-  appAtomRegistry.set(appOpenAtom, !backgrounded);
+  appAtomRegistry.set(appOpenedAtAtom, backgrounded ? null : 0);
   const subscription = AppState.addEventListener("change", (state) => {
-    appAtomRegistry.set(appOpenAtom, state !== "background");
+    appAtomRegistry.update(appOpenedAtAtom, (openedAt) =>
+      state === "background" ? null : (openedAt ?? Date.now()),
+    );
     if (state === "background") backgrounded = true;
     if (state !== "active" || !backgrounded) return;
     backgrounded = false;

@@ -10,6 +10,7 @@ import {
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
 import {
+  createAppReturningAtom,
   createShownConnectionPhaseAtom,
   createSteadyShellAtoms,
 } from "@t3tools/client-runtime/state/shell";
@@ -47,15 +48,19 @@ export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAt
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
-/** False while the app is in the background; `App.tsx` sets it. */
-export const appOpenAtom = Atom.make(true).pipe(Atom.keepAlive, Atom.withLabel("mobile-app-open"));
+/** When the app was last opened: null in the background, 0 since its launch. `App.tsx` sets it. */
+export const appOpenedAtAtom = Atom.make<number | null>(0).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile-app-opened-at"),
+);
+export const appReturningAtom = createAppReturningAtom(appOpenedAtAtom);
 export const shownConnectionPhaseAtom = createShownConnectionPhaseAtom({
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
-  appOpenAtom,
+  appReturningAtom,
 });
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
-  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  connectionPhaseAtom: shownConnectionPhaseAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
@@ -93,7 +98,7 @@ const steadyShells = createSteadyShellAtoms({
   connectionStateAtom: environmentCatalog.stateAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
   foregroundAtom: foregroundReturnsAtom,
-  appOpenAtom,
+  appOpenedAtAtom,
   onScreenAtom: Atom.make((get) => get(threadListOnScreen.flag) && !get(liveThreadRowView.flag)),
 });
 /**

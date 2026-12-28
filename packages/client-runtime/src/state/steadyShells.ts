@@ -63,38 +63,48 @@ export interface SteadyShellInput {
   readonly confirmedResumes: number;
 }
 
+const now = () => {
+  // oxlint-disable-next-line effecttsgo/global-date -- The release window and the app's return are wall-clock times.
+  return Date.now();
+};
+
+/** When the app was last opened: null while it is closed, 0 while it is open since its launch. */
+type AppOpenedAt = number | null;
+
 /** How long a return of the app keeps a reconnect out of status labels. */
 const RECONNECTING_SHOW_DELAY_MS = 800;
 
 /**
- * The connection phase to show in thread rows and drafts. A closed app rests its lost connections,
- * so opening it always finds them connecting, and that shows only once it takes longer than a
- * moment. Code that acts on the connection reads the real phase.
+ * True while the app is closed and for a moment after it is opened. A closed app rests its lost
+ * connections, so opening it always finds them connecting, and that says nothing about them yet.
+ */
+export function createAppReturningAtom(appOpenedAtAtom: Atom.Atom<AppOpenedAt>) {
+  return Atom.make((get) => {
+    const openedAt = get(appOpenedAtAtom);
+    if (openedAt === null) return true;
+    const remaining = openedAt + RECONNECTING_SHOW_DELAY_MS - now();
+    if (remaining <= 0) return false;
+    const timer = setTimeout(() => get.refreshSelf(), remaining);
+    get.addFinalizer(() => clearTimeout(timer));
+    return true;
+  }).pipe(Atom.withLabel("app-returning"));
+}
+
+/**
+ * The connection phase to show in thread rows and drafts: a machine that connects again right
+ * after the app is opened reads connected. Code that acts on the connection reads the real phase.
  */
 export function createShownConnectionPhaseAtom(input: {
   readonly connectionPhaseAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<EnvironmentConnectionPhase | undefined>;
-  readonly appOpenAtom: Atom.Atom<boolean>;
+  readonly appReturningAtom: Atom.Atom<boolean>;
 }) {
-  let wasClosed = false;
-  const returningAtom = Atom.make((get) => {
-    if (!get(input.appOpenAtom)) {
-      wasClosed = true;
-      return true;
-    }
-    if (!wasClosed) return false;
-    wasClosed = false;
-    const timer = setTimeout(() => get.setSelf(false), RECONNECTING_SHOW_DELAY_MS);
-    get.addFinalizer(() => clearTimeout(timer));
-    return true;
-  }).pipe(Atom.withLabel("shown-connection-returning"));
   return Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const phase = get(input.connectionPhaseAtom(environmentId));
       const connecting = phase === "connecting" || phase === "reconnecting";
-      // Read on every pass, so the return is noticed while the connection is still up.
-      return get(returningAtom) && connecting ? "connected" : phase;
+      return connecting && get(input.appReturningAtom) ? "connected" : phase;
     }).pipe(Atom.withLabel(`shown-connection-phase:${environmentId}`)),
   );
 }
@@ -508,8 +518,8 @@ export function createSteadyShellAtoms<E>(input: {
   readonly serverConfigValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>;
   /** Counts returns of the app from the background. Without it, there are none. */
   readonly foregroundAtom?: Atom.Atom<number>;
-  /** False while the app is closed. Without it, the app is always open. */
-  readonly appOpenAtom?: Atom.Atom<boolean>;
+  /** Without it, the app is open since its launch. */
+  readonly appOpenedAtAtom?: Atom.Atom<AppOpenedAt>;
   /** Whether a list shows the rows. Without it, one always does. */
   readonly onScreenAtom?: Atom.Atom<boolean>;
 }) {
@@ -517,10 +527,6 @@ export function createSteadyShellAtoms<E>(input: {
   const alwaysOnAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => get(input.serverConfigValueAtom(environmentId))?.environment.alwaysOn),
   );
-  const now = () => {
-    // oxlint-disable-next-line effecttsgo/global-date -- The release window is wall-clock time.
-    return Date.now();
-  };
   const latestRequestsAtom = Atom.make(0).pipe(
     Atom.keepAlive,
     Atom.withLabel("steady-shells-latest-requests"),
@@ -628,10 +634,8 @@ export function createSteadyShellAtoms<E>(input: {
     // Kept outside the atom, like `state`: when each environment's current run of matches began.
     const since = new Map<EnvironmentId, number>();
     return Atom.make((get): ReadonlySet<EnvironmentId> => {
-      if (input.appOpenAtom !== undefined && !get(input.appOpenAtom)) {
-        since.clear();
-        return NO_ENVIRONMENTS;
-      }
+      const openedAt = input.appOpenedAtAtom === undefined ? 0 : get(input.appOpenedAtAtom);
+      if (openedAt === null) return NO_ENVIRONMENTS;
       const at = now();
       const matched = new Set<EnvironmentId>();
       const ids = new Set<EnvironmentId>();
@@ -639,7 +643,7 @@ export function createSteadyShellAtoms<E>(input: {
       for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
         if (!matches(get, environmentId)) continue;
         matched.add(environmentId);
-        const start = since.get(environmentId) ?? at;
+        const start = Math.max(since.get(environmentId) ?? at, openedAt);
         since.set(environmentId, start);
         const showAt = start + SYNCING_SHOW_DELAY_MS;
         if (at >= showAt) ids.add(environmentId);
