@@ -217,7 +217,10 @@ function knownProviderKind(
 }
 
 export function normalizePastedCloneUrl(input: string, known?: KnownSourceControlHosts): string {
-  const trimmed = input.trim();
+  // Commands with options, a target folder or a local path stay as typed.
+  const trimmed = input
+    .trim()
+    .replace(/^git\s+clone\s+(?=(?:https?:\/\/|ssh:\/\/|git@)[^\s"'&;|]+$)/, "");
   if (REPOSITORY_SHORTHAND.test(trimmed)) return defaultHostCloneUrl(trimmed) ?? trimmed;
   return (
     sourceControlClients.repositoryUrlFromPage(
