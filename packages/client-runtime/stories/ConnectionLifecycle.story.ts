@@ -1,8 +1,10 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
 import type * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
 
 import { setBackgroundUse } from "../src/connection/backgroundUse.ts";
+import * as ClientCapabilities from "../src/platform/capabilities.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection } = Story;
@@ -132,14 +134,15 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Client.awaitConnected(paired, { minGeneration: 1 }),
         Connection.expectTransport(paired, { socketCount: 1, ...tickets(1) }),
 
-        Connection.setEndpoint(paired, { headerSockets: "refused" }),
+        Connection.setEndpoint(paired, { headerSockets: "refused", httpDelay: "20 millis" }),
         Auth.setHostFault(paired, { wsTicket: { status: 503, once: true } }),
         Story.Host.dropSockets(paired, { code: 1012 }),
         Story.Client.awaitPhase(paired, "backoff"),
         Story.Client.retryNow(paired),
-        Story.settle(),
-        Story.Client.awaitPhase(paired, "backoff"),
+        Connection.stepUntil(paired, { step: "10 millis", maxSteps: 10, phase: "connecting" }),
+        Connection.stepUntil(paired, { step: "10 millis", maxSteps: 10, phase: "backoff" }),
         Connection.expectTransport(paired, { socketCount: 2, ...tickets(2) }),
+        Connection.setEndpoint(paired, { httpDelay: null }),
 
         // The address is remembered even though the ticket failed too, so the next connects do
         // not repeat the refused upgrade.
@@ -211,7 +214,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       hosts: [box],
     })(
       Story.Client.pair(box),
-      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Connection.stepUntil(box, { step: "100 millis", maxSteps: 10, connected: true }),
       Connection.setEndpoint(box, { httpSilent: true }),
       Story.Host.dropSockets(box, { code: 1012 }),
       Story.advance("65 minutes"),
@@ -224,15 +227,20 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.Network.setStatus("online"),
       Story.Client.awaitPhase(box, "connecting"),
 
-      // The descriptor and a new token take 14.5 of the 15 s for setup. The ticket is still in
-      // time, so its socket may open after them.
+      // The descriptor, a new token, a ticket and the device id take 14.9 of the 15 s for setup.
+      // The ticket is requested without waiting for what the headers need, so it is in time, and
+      // then its socket may open later than that.
       Story.advance("5 seconds"),
-      Connection.setEndpoint(box, { httpDelay: "5500 millis" }),
+      Connection.setEndpoint(box, { httpDelay: "5400 millis" }),
       Story.advance("4 seconds"),
-      Connection.setEndpoint(box, { httpDelay: null }),
-      Story.advance("5500 millis"),
-      Connection.stepUntil(box, { step: "100 millis", maxSteps: 12, connected: true }),
+      Connection.setEndpoint(box, { httpDelay: "300 millis" }),
+      Story.advance("5400 millis"),
+      Connection.stepUntil(box, { step: "100 millis", maxSteps: 14, connected: true }),
       Connection.expectState(box, { phase: "connected" }),
+    ).pipe(
+      Effect.provideService(ClientCapabilities.AnalyticsDevice, {
+        id: Effect.delay(Effect.succeedNone, "200 millis"),
+      }),
     );
   });
 

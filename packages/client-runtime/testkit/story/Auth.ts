@@ -8,6 +8,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import type * as RemoteEnvironmentAuthorization from "../../src/authorization/service.ts";
 import * as TokenStore from "../../src/authorization/tokenStore.ts";
 import { DpopConnectionCredential } from "../../src/connection/catalog.ts";
 import type {
@@ -143,6 +144,9 @@ const COUNT_KEYS = [
   ["relayConnects", "relayConnectsDelta"],
   ["sockets", "socketsDelta"],
 ] as const;
+
+const firstSocket = (socket: RemoteEnvironmentAuthorization.AuthorizedSocket) =>
+  "withHeaders" in socket ? socket.withHeaders : Effect.succeed(socket);
 
 export const Auth = {
   setIdentity(
@@ -352,12 +356,15 @@ export const Auth = {
         case "direct-dpop": {
           const connectionId = options.connectionId ?? defaultConnectionId(ref);
           return runAuthCall(
-            state.auth().authorizeDirectDpop({
-              connectionId,
-              expectedEnvironmentId: ref.environmentId,
-              httpBaseUrl: host.httpBaseUrl,
-              wsBaseUrl: host.wsBaseUrl,
-            }),
+            state
+              .auth()
+              .authorizeDirectDpop({
+                connectionId,
+                expectedEnvironmentId: ref.environmentId,
+                httpBaseUrl: host.httpBaseUrl,
+                wsBaseUrl: host.wsBaseUrl,
+              })
+              .pipe(Effect.flatMap(firstSocket)),
             options.expectFailure,
             (prepared) => {
               if (options.expectHttpAuthTag !== undefined) {
@@ -371,12 +378,15 @@ export const Auth = {
         }
         case "dpop":
           return runAuthCall(
-            state.auth().authorizeDpop({
-              expectedEnvironmentId: ref.environmentId,
-              ...(options.directEndpoint === undefined
-                ? {}
-                : { directEndpoint: options.directEndpoint }),
-            }),
+            state
+              .auth()
+              .authorizeDpop({
+                expectedEnvironmentId: ref.environmentId,
+                ...(options.directEndpoint === undefined
+                  ? {}
+                  : { directEndpoint: options.directEndpoint }),
+              })
+              .pipe(Effect.flatMap(firstSocket)),
             options.expectFailure,
             (prepared) => {
               if (options.expectHttpBaseUrl !== undefined)
