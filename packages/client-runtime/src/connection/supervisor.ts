@@ -1281,6 +1281,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
               return true;
             }
             networkChangeDeadline = floorAt;
+            // The attempt can fail before the floor, and the retry must still be a quick one.
+            wokeDuringSetup = true;
             break;
           }
           // Let a slow setup finish. If it fails on the old path, remember the wake it consumed.
