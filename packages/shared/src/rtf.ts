@@ -75,7 +75,10 @@ const MAC_CYRILLIC = "x-mac-cyrillic";
 const FONT_CODE_PAGES = new Map([
   [0, "windows-1252"],
   [77, "macintosh"],
+  [78, "shift_jis"],
   [89, MAC_CYRILLIC],
+  // TextEdit's number for Simplified Chinese.
+  [102, "gbk"],
   [128, "shift_jis"],
   [129, "euc-kr"],
   [134, "gbk"],
