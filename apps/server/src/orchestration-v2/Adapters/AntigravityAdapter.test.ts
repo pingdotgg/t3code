@@ -2026,6 +2026,34 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #49150 a wake an earlier turn left unread holds every later turn for two minutes
+  it.effect("ends a turn at once when an unread inbox wake predates its prompt", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-orphan-");
+      yield* profile.writeJson(SESSION_ID, "messages", "orphan.json", {
+        id: "orphan",
+        priority: "MESSAGE_PRIORITY_HIGH",
+        sender: `${SESSION_ID}/task-2297`,
+        timestamp: "1969-12-31T00:00:00.000Z",
+      });
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onPrompt: (_payload, _options, ctrl) =>
+            ctrl
+              .emitSessionUpdate(u.msg("OK"))
+              .pipe(Effect.andThen(ctrl.emitSessionUpdate(AGY_USAGE)), Effect.as(END_TURN)),
+        },
+      });
+      const turn = yield* agy.thread.startTurn("reply with OK");
+      const outcome = yield* Effect.raceFirst(
+        turn.awaitTerminal().pipe(Effect.map((terminal) => terminal.status)),
+        Queue.take(agy.scheduledFinalizes),
+      );
+      assert.equal(outcome, "completed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("ends the run when t3_background_wait releases a running command", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
