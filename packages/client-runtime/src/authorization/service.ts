@@ -66,7 +66,7 @@ export interface RemoteEnvironmentAuthorizationOptions {
   /**
    * Authenticate the WebSocket upgrade with headers instead of a ticket, on direct addresses.
    * Needs a `Socket.WebSocketConstructor` that accepts `{ headers }`. `"dpop"` leaves Bearer
-   * tokens on tickets: only a DPoP upgrade that never opens is tried again with a ticket.
+   * tokens on tickets: only a refused DPoP upgrade is tried again with a ticket.
    */
   readonly directWebSocketHeaders?: boolean | "dpop";
 }
