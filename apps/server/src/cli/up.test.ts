@@ -20,6 +20,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
 import { CLOUD_LINKED_USER_ID } from "../cloud/config.ts";
+import { hostShellWord } from "./invocation.ts";
 import { upsertServiceEnv } from "./service.ts";
 import { connectEnabled, planRoutes, statusCommand, upCommand, UpConnectHooks } from "./up.ts";
 
@@ -154,7 +155,7 @@ it.layer(
     /** Runs as if in a terminal, answering each question with this text. */
     readonly answer?: string;
     readonly mismatchedLink?: boolean;
-    /** Lines the run prints, with `<baseDir>` standing for the test's home. */
+    /** Lines the run prints, with `<baseDir>` standing for the CLI arguments for this home. */
     readonly prints?: ReadonlyArray<string>;
     readonly omits?: string;
     readonly json?: object;
@@ -175,7 +176,7 @@ it.layer(
     },
     {
       label: "the local network opens",
-      prints: ["Run `t3 pair --base-dir <baseDir>`."],
+      prints: ["Run `t3 pair <baseDir>`."],
       installed: true,
       env: "T3CODE_LAN=false\n",
       args: ["--lan"],
@@ -205,7 +206,7 @@ it.layer(
     {
       label: "a failed update keeps service.env matching the old service",
       // The old service still runs, so no foreground server is offered.
-      prints: ["Fix that, then run `t3 up --base-dir <baseDir>` again."],
+      prints: ["Fix that, then run `t3 up <baseDir>` again."],
       installed: true,
       status: { current: false },
       installFails: true,
@@ -262,9 +263,7 @@ it.layer(
       installed: true,
       mismatchedLink: true,
       reportStatus: true,
-      prints: [
-        "on · linked to a different T3 account. Run `t3 connect status --base-dir <baseDir>`.",
-      ],
+      prints: ["on · linked to a different T3 account. Run `t3 connect status <baseDir>`."],
       omits: "your T3 account",
       env: "T3CODE_LAN=false\n",
       args: [],
@@ -369,11 +368,13 @@ it.layer(
           ),
         ),
       );
+      const platform = yield* HostProcess.Platform;
+      const homeArgs = ["--base-dir", baseDir].map((arg) => hostShellWord(platform, arg)).join(" ");
       if (input.mismatchedLink && Exit.isFailure(exit)) {
-        expect(String(exit.cause)).toContain(`connect unlink --base-dir ${baseDir}`);
+        expect(String(exit.cause)).toContain(`connect unlink ${homeArgs}`);
       }
       for (const line of input.prints ?? []) {
-        expect(lines.join("\n")).toContain(line.replace("<baseDir>", baseDir));
+        expect(lines.join("\n")).toContain(line.replace("<baseDir>", homeArgs));
       }
       if (input.omits !== undefined) {
         expect(lines.join("\n")).not.toContain(input.omits);
