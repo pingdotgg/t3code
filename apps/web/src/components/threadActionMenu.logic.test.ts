@@ -82,6 +82,30 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
+
+  it("locks add-folder when read-only or unavailable", () => {
+    const enabledItems = buildThreadActionMenuItems({
+      ...baseState,
+      canAddFolder: true,
+    });
+    const enabledAddFolder = enabledItems.find((item) => item.id === "add-folder");
+    expect(enabledAddFolder).toBeDefined();
+    expect(enabledAddFolder?.disabled).toBeUndefined();
+
+    const readOnlyItems = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      canAddFolder: true,
+    });
+    expect(readOnlyItems.find((item) => item.id === "add-folder")?.disabled).toBe(true);
+
+    const unavailableItems = buildThreadActionMenuItems({
+      ...baseState,
+      canAddFolder: true,
+      addFolderDisabled: true,
+    });
+    expect(unavailableItems.find((item) => item.id === "add-folder")?.disabled).toBe(true);
+  });
 });
 
 describe("buildSidebarThreadMenuItems", () => {

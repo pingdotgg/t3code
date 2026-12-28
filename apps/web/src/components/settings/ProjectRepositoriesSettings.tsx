@@ -1,21 +1,13 @@
 import {
-  filterFilesystemBrowseEntries,
-  getFilesystemBrowsePath,
-} from "@t3tools/client-runtime/state/filesystem";
-import { projectPathWhitespaceMessage } from "@t3tools/client-runtime/operations/projects";
-import {
-  appendBrowsePathSegment,
-  ensureBrowseDirectoryPath,
-  getBrowseParentPath,
+  isTrackedFolderLimitReached,
   suggestedTrackedFolders,
 } from "@t3tools/client-runtime/state/projects";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
+import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
 import type { WorkspaceFolderState } from "@t3tools/contracts/workspaceFolders";
-import { FolderIcon, PlusIcon } from "lucide-react";
-import { msg, Plural, T, useGT, useMessages, Var, type Msg } from "gt-react";
-import { useId, useState } from "react";
+import { PlusIcon } from "lucide-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { useState } from "react";
 
 import { checkProjectAccess, reportProjectFailure } from "../../hooks/useProjectGroupUpdate";
 import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
@@ -27,25 +19,14 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { textDirection } from "../../textDirection";
+import { AddTrackedFolderDialog } from "../AddTrackedFolderDialog";
 import { getEnvironmentBrowsePlatform } from "../CommandPalette.logic";
-import { resolveTrackedFolderInput, trackedFolderDisplayPath } from "./trackedFolders.logic";
+import { trackedFolderDisplayPath } from "./trackedFolders.logic";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 const NO_TRACKED_FOLDERS: ReadonlyArray<ProjectTrackedFolder> = [];
-const BROWSE_SUGGESTION_LIMIT = 100;
 
 const FOLDER_STATE_LABELS: Record<WorkspaceFolderState, string | Msg> = {
   git: msg("Git repository"),
@@ -150,7 +131,7 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
           <Button
             size="xs"
             variant="outline"
-            disabled={disabled || folders.length >= PROJECT_TRACKED_FOLDERS_MAX}
+            disabled={disabled || isTrackedFolderLimitReached(folders)}
             onClick={() => setIsAddingFolder(true)}
           >
             <PlusIcon className="size-3.5" />
@@ -258,163 +239,5 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
         />
       ) : null}
     </>
-  );
-}
-
-function AddTrackedFolderDialog(props: {
-  readonly environmentId: EnvironmentId;
-  readonly workspaceRoot: string;
-  readonly platform: string;
-  readonly canBrowse: boolean;
-  readonly busy: boolean;
-  readonly onAdd: (folder: ProjectTrackedFolder) => Promise<void>;
-  readonly onClose: () => void;
-}) {
-  const inputId = useId();
-  // `props.busy` is also true while the folder list refreshes, which must not lock the path field.
-  const [submitting, setSubmitting] = useState(false);
-  const busy = submitting || props.busy;
-  const m = useMessages();
-  // Repositories next to the project folder are the common case, so the listing starts there.
-  const [query, setQuery] = useState(
-    () =>
-      getBrowseParentPath(props.workspaceRoot) ?? ensureBrowseDirectoryPath(props.workspaceRoot),
-  );
-  const browsePath = getFilesystemBrowsePath(query, props.platform, props.canBrowse);
-  const browseQuery = useEnvironmentQuery(
-    browsePath.isBrowsing && browsePath.directoryPath.length > 0
-      ? filesystemEnvironment.browse({
-          environmentId: props.environmentId,
-          input: { partialPath: browsePath.directoryPath, cwd: props.workspaceRoot },
-        })
-      : null,
-  );
-  const { visibleEntries, exactEntry } = filterFilesystemBrowseEntries(
-    browseQuery.data?.entries ?? [],
-    browsePath.filterQuery,
-  );
-  const resolved = resolveTrackedFolderInput({
-    query,
-    listedDirectoryPath: browseQuery.data?.parentPath ?? null,
-    exactEntryPath: exactEntry?.fullPath ?? null,
-    platform: props.platform,
-    workspaceRoot: props.workspaceRoot,
-  });
-  const endsInWhitespace = resolved === "ends-in-whitespace";
-  const folder = endsInWhitespace ? null : resolved;
-  const parentPath = browsePath.canBrowseUp ? browsePath.parentPath : null;
-  const hiddenCount = Math.max(0, visibleEntries.length - BROWSE_SUGGESTION_LIMIT);
-  const rowClassName =
-    "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-muted/50 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50";
-
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) props.onClose();
-      }}
-    >
-      <DialogPopup>
-        <form
-          className="flex min-h-0 flex-col"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!folder || busy) return;
-            setSubmitting(true);
-            void props.onAdd(folder).finally(() => setSubmitting(false));
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>
-              <T>Add folder</T>
-            </DialogTitle>
-            <DialogDescription>
-              <T>Track a repository or folder anywhere on this project's machine.</T>
-            </DialogDescription>
-            <div className="flex flex-col gap-2 pt-1">
-              <Label htmlFor={inputId}>
-                <T>Folder path</T>
-              </Label>
-              <Input
-                id={inputId}
-                font="mono"
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="/path/to/repository"
-                value={query}
-                readOnly={submitting}
-                onChange={(event) => setQuery(event.currentTarget.value)}
-              />
-            </div>
-          </DialogHeader>
-          <DialogPanel>
-            <div className="-mx-2 flex min-h-40 flex-col">
-              {parentPath !== null ? (
-                <button
-                  type="button"
-                  disabled={submitting}
-                  className={rowClassName}
-                  onClick={() => setQuery(parentPath)}
-                >
-                  <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
-                  ..
-                </button>
-              ) : null}
-              {visibleEntries.slice(0, BROWSE_SUGGESTION_LIMIT).map((entry) => (
-                <button
-                  key={entry.fullPath}
-                  disabled={submitting}
-                  type="button"
-                  className={rowClassName}
-                  onClick={() =>
-                    setQuery(appendBrowsePathSegment(browsePath.directoryPath, entry.name))
-                  }
-                >
-                  <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 truncate" dir={textDirection(entry.name)}>
-                    {entry.name}
-                  </span>
-                </button>
-              ))}
-              {endsInWhitespace ? (
-                <p role="alert" className="px-2 py-1.5 text-sm text-muted-foreground">
-                  {m(projectPathWhitespaceMessage)}
-                </p>
-              ) : browseQuery.error ? (
-                <p role="alert" className="px-2 py-1.5 text-sm text-muted-foreground">
-                  {browseQuery.error}
-                </p>
-              ) : browseQuery.isPending && browseQuery.data === null ? (
-                <p role="status" className="px-2 py-1.5 text-sm text-muted-foreground">
-                  <T>Loading folders…</T>
-                </p>
-              ) : hiddenCount > 0 ? (
-                <p className="px-2 py-1.5 text-xs text-muted-foreground">
-                  <T>
-                    <Var>{hiddenCount}</Var>{" "}
-                    <Plural n={hiddenCount} one="more">
-                      more
-                    </Plural>
-                    . Keep typing to narrow the list.
-                  </T>
-                </p>
-              ) : !props.canBrowse ? (
-                <p className="px-2 py-1.5 text-sm text-muted-foreground">
-                  <T>This connection cannot browse folders. Enter an absolute path.</T>
-                </p>
-              ) : null}
-            </div>
-          </DialogPanel>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={props.onClose}>
-              <T>Cancel</T>
-            </Button>
-            <Button type="submit" disabled={folder === null || busy}>
-              <T>Add folder</T>
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogPopup>
-    </Dialog>
   );
 }

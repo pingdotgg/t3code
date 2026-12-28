@@ -39,3 +39,20 @@ export function appendTrackedFolders(
   }
   return next.length > PROJECT_TRACKED_FOLDERS_MAX ? null : next;
 }
+
+/**
+ * Whether the project already tracks the maximum number of explicitly added folders.
+ * Discovered repositories inside the project folder do not count against this limit.
+ */
+export function isTrackedFolderLimitReached(
+  tracked: ReadonlyArray<Pick<ProjectTrackedFolder, "discovered">> | undefined,
+): boolean {
+  let added = 0;
+  for (const folder of tracked ?? []) {
+    if (folder.discovered !== true) {
+      added += 1;
+      if (added >= PROJECT_TRACKED_FOLDERS_MAX) return true;
+    }
+  }
+  return false;
+}

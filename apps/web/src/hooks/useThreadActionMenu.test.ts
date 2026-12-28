@@ -84,6 +84,16 @@ vi.mock("../state/threadHandoff", () => ({
   openThreadHandoffDialog: () => {},
   readCanMoveThreads: () => false,
 }));
+vi.mock("../state/addTrackedFolder", () => ({
+  resolveGroupedAddFolderProjects: ({
+    project,
+  }: {
+    project: { isScratch?: boolean } | null | undefined;
+  }) => (project != null && !project.isScratch ? [project] : []),
+  canAddFolderToProjectNow: ({ environmentId }: { environmentId: string }) =>
+    state.granted.has(environmentId),
+  openAddTrackedFolderDialog: () => recordEffect("add-folder"),
+}));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
 vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
 vi.mock("../state/use-atom-command", () => ({
