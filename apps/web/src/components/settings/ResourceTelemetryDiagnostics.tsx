@@ -61,6 +61,7 @@ import {
   formatDurationSeconds,
   formatHistoryWindowLabel,
   formatSamplingStatus,
+  isStaleProcessSignalMessage,
   processIdentityKey,
   resourceHistoryBarHeight,
   resourceHistoryCpuScaleMax,
@@ -986,13 +987,22 @@ function ResourceTelemetryDiagnosticsBody({
           throw squashAtomCommandFailure(result);
         }
         if (result.value.signaled) return;
+        const message = Option.getOrUndefined(result.value.message);
+        if (isStaleProcessSignalMessage(message)) {
+          telemetry.refresh();
+          toastManager.add({
+            type: "info",
+            title: gt`Process already exited`,
+            description: gt`The process is not a child of the T3 Server. It might already have exited.`,
+          });
+          return;
+        }
         toastManager.add({
           type: "error",
           title: gt`Could not send ${{ signal }}`,
-          description: Option.getOrElse(
-            result.value.message,
-            () => gt`Failed to send ${{ signal }} to process ${{ pid: process.identity.pid }}.`,
-          ),
+          description:
+            message ??
+            gt`Failed to send ${{ signal }} to process ${{ pid: process.identity.pid }}.`,
         });
       })
       .catch((error: unknown) => {

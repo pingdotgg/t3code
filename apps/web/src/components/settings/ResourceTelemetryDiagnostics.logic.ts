@@ -8,6 +8,13 @@ import type { MessageResolver } from "../../i18n/messages";
 import { getFormattingLocale } from "../../i18n/runtime";
 import { formatFixed } from "../../lib/formatBytes";
 
+export function isStaleProcessSignalMessage(message: string | undefined): boolean {
+  return (
+    message?.includes("not a live descendant") === true ||
+    message?.includes("no longer matches the selected process identity") === true
+  );
+}
+
 export function processIdentityKey(process: Pick<ResourceTelemetryProcess, "identity">): string {
   return `${process.identity.pid}:${process.identity.startTimeMs}`;
 }

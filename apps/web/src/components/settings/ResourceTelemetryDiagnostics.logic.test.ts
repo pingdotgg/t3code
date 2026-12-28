@@ -8,6 +8,7 @@ import {
   formatDurationSeconds,
   formatHistoryWindowLabel,
   formatSamplingStatus,
+  isStaleProcessSignalMessage,
 } from "./ResourceTelemetryDiagnostics.logic";
 
 const runtime = vi.hoisted(() => ({ formattingLocale: "en" as string | undefined }));
@@ -76,5 +77,17 @@ describe("formatHistoryWindowLabel", () => {
     runtime.formattingLocale = "ar-EG";
     expect(formatHistoryWindowLabel(15 * 60_000, mSource)).toBe("١٥m");
     expect(formatHistoryWindowLabel(60 * 60_000, mSource)).toBe("١h");
+  });
+});
+
+describe("isStaleProcessSignalMessage", () => {
+  it("recognizes current and legacy stale-process responses", () => {
+    expect(isStaleProcessSignalMessage("Process 1 is not a live descendant.")).toBe(true);
+    expect(
+      isStaleProcessSignalMessage("Process 1 no longer matches the selected process identity."),
+    ).toBe(true);
+    expect(
+      isStaleProcessSignalMessage("Process 1 is not a signalable T3 backend descendant."),
+    ).toBe(false);
   });
 });
