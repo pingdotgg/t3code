@@ -11,6 +11,7 @@ import { readThreadPreviewState, resetPreviewStateForTests } from "./previewStat
 import { planNextReopen, type ReopenOwnerState, reopenClosedView } from "./reopenClosedView";
 import {
   selectThreadRightPanelState,
+  showPanelOnPage,
   type ThreadRightPanelState,
   useRightPanelStore,
 } from "./rightPanelStore";
@@ -89,6 +90,24 @@ describe("reopenClosedView", () => {
       expect(openPreview).not.toHaveBeenCalled();
     },
   );
+
+  it("leaves going to the reopened view's thread to its caller, also from a workflow run", async () => {
+    let shown = 0;
+    using _page = {
+      [Symbol.dispose]: showPanelOnPage(threadRef, () => (shown += 1)),
+    };
+    const reopen = (view: Parameters<typeof reopenClosedView>[0]) =>
+      reopenClosedView(view, {
+        openPreview: vi.fn(async () => AsyncResult.success({ ...snapshot, tabId: "new-tab" })),
+        workspaceAvailable: true,
+      });
+    await reopen({ kind: "panel-tab", threadRef, surface: { id: "diff", kind: "diff" } });
+    await reopen({ kind: "browser", threadRef, snapshot });
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).surfaces,
+    ).toHaveLength(2);
+    expect(shown).toBe(0);
+  });
 
   it("recreates a server browser tab with its saved URL, viewport, profile, zoom and appearance, then selects its new ID", async () => {
     using _runtime = vi.spyOn(previewRuntime, "previewRuntimeFor").mockReturnValue("server");
