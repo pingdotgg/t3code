@@ -9,6 +9,7 @@ interface FileTreeDragTransfer {
 
 export interface FileTreeDragStartEvent {
   readonly dataTransfer: FileTreeDragTransfer | null;
+  readonly defaultPrevented?: boolean;
   composedPath(): ReadonlyArray<unknown>;
 }
 
@@ -21,7 +22,7 @@ export interface FileTreeDragMentionController {
   isDragInProgress(): boolean;
   handleSelectionChange(selectedPaths: ReadonlyArray<string>): void;
   handleDragStart(event: FileTreeDragStartEvent): void;
-  handleDragEnd(deselect: (treePath: string) => void): void;
+  handleDragEnd(deselect: (treePath: string) => void, select: (treePath: string) => void): void;
 }
 
 const itemPathOf = (node: unknown): string | null => {
@@ -37,6 +38,7 @@ export function createFileTreeDragMentionController(
 ): FileTreeDragMentionController {
   let selection: ReadonlyArray<string> = [];
   let draggedPaths: ReadonlyArray<string> = [];
+  let selectionBeforeDrag: ReadonlySet<string> = new Set();
   return {
     isDragInProgress: () => draggedPaths.length > 0,
     handleSelectionChange(selectedPaths) {
@@ -69,17 +71,27 @@ export function createFileTreeDragMentionController(
       if (mentions.length === 0) {
         return;
       }
+      selectionBeforeDrag = new Set(selection);
       draggedPaths = dragged;
       event.dataTransfer.setData(COMPOSER_MENTION_DRAG_TYPE, mentions.join(" "));
+      queueMicrotask(() => {
+        if (!event.defaultPrevented) return;
+        draggedPaths = [];
+        selectionBeforeDrag = new Set();
+      });
     },
-    handleDragEnd(deselect) {
+    handleDragEnd(deselect, select) {
       if (draggedPaths.length === 0) {
         return;
       }
       for (const path of draggedPaths) {
-        deselect(path);
+        if (!selectionBeforeDrag.has(path)) deselect(path);
+      }
+      if (draggedPaths.some((path) => !selectionBeforeDrag.has(path))) {
+        for (const path of selectionBeforeDrag) select(path);
       }
       draggedPaths = [];
+      selectionBeforeDrag = new Set();
     },
   };
 }

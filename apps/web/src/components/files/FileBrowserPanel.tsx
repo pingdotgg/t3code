@@ -697,7 +697,12 @@ export default function FileBrowserPanel({
       }}
       // Capture dragstart before the tree selects the row so selection sees the drag flag.
       onDragStartCapture={(event) => dragMention.handleDragStart(event.nativeEvent)}
-      onDragEnd={() => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect())}
+      onDragEnd={() =>
+        dragMention.handleDragEnd(
+          (path) => model.getItem(path)?.deselect(),
+          (path) => model.getItem(path)?.select(),
+        )
+      }
       onWheel={stopFollowingReveal}
       onPointerDown={stopFollowingReveal}
       onTouchStart={stopFollowingReveal}
