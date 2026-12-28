@@ -309,7 +309,10 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
             (handoff) => handoff.strategy === "fork_delta_summary",
           );
           assert.lengthOf(mergeBacks, 1);
-          assert.equal(mergeBacks[0]?.targetRunId, p.runs.at(-1)?.id);
+          const mergeBack = mergeBacks[0]!;
+          const editedRun = p.runs.at(-1)!;
+          assert.equal(mergeBack.targetRunId, editedRun.id);
+          assert.equal(editedRun.contextHandoffId, mergeBack.id);
         }),
 
         // The replaced first message was written before the merge.
@@ -362,6 +365,79 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
       );
     },
   );
+
+  it.effect("drops merged side-chat context when rewinding before the merge point", () => {
+    const parent = Thread.ref("merge-before-point-parent");
+    const side = Thread.ref("merge-before-point-side");
+    return story(
+      Story.runningTurn(parent, "base feature"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(Thread.send(side, "which cache?")),
+      Story.call(Provider.forkThread, { threadId: side }),
+      Story.succeed(Provider.forkThread),
+      Story.turnStarts(side, /which cache\?$/),
+      Story.emit(Provider.assistantMessage(side, "SIDE_RESULT")),
+      Story.emit(Provider.turnCompleted(side)),
+      Story.when(Thread.mergeBack(side, parent)),
+      Story.when(Thread.send(parent, "use it")),
+      Story.turnStarts(parent, /SIDE_RESULT[\s\S]*use it$/),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      // Rewind past the run that consumed the merge-back. The discarded side-chat result must not
+      // be revived in a new conversation.
+      Story.advance("1 second"),
+      Story.when(Thread.rollback(parent, 0, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, { threadId: parent }),
+      Story.succeed(Provider.rollbackThread),
+      Story.when(Thread.send(parent, "start over")),
+      Story.turnStarts(parent, "start over"),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
+
+  it.effect("ignores an older rollback when editing a later merged side chat", () => {
+    const parent = Thread.ref("merge-historical-rollback-parent");
+    const side = Thread.ref("merge-historical-rollback-side");
+    const rewindTo = (ordinal: number) => [
+      Story.advance("1 second"),
+      Story.when(Thread.rollback(parent, ordinal, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, { threadId: parent }),
+      Story.succeed(Provider.rollbackThread),
+    ];
+    return story(
+      Story.runningTurn(parent, "first attempt"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.send(parent, "second attempt")),
+      Story.turnStarts(parent, "second attempt"),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      // This rollback predates the later side-chat merge and is unrelated to its edit.
+      ...rewindTo(0),
+      Story.when(Thread.send(parent, "replacement attempt")),
+      Story.turnStarts(parent, "replacement attempt"),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(Thread.send(side, "which cache?")),
+      Story.call(Provider.forkThread, { threadId: side }),
+      Story.succeed(Provider.forkThread),
+      Story.turnStarts(side, /which cache\?$/),
+      Story.emit(Provider.assistantMessage(side, "SIDE_RESULT")),
+      Story.emit(Provider.turnCompleted(side)),
+      Story.when(Thread.mergeBack(side, parent)),
+      Story.when(Thread.send(parent, "use it")),
+      Story.turnStarts(parent, /SIDE_RESULT[\s\S]*use it$/),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      // Only the merge-consuming run is rewound, so editing it must retain the handoff despite the
+      // older rollback still being present in the audit history.
+      ...rewindTo(3),
+      Story.when(Thread.send(parent, "use it, but smaller")),
+      Story.turnStarts(parent, /SIDE_RESULT[\s\S]*use it, but smaller$/),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
 
   it.effect(
     "keeps a fork's inherited history visible after the source rolls back, and excludes turns rewound before the fork",

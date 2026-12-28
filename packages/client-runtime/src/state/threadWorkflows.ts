@@ -118,7 +118,12 @@ export function resolveMergeBackState(
     (handoff) =>
       handoff.strategy === "fork_delta_summary" &&
       handoff.status === "ready" &&
-      projection.runs.some((run) => run.id === handoff.targetRunId && run.status !== "rolled_back"),
+      projection.runs.some(
+        (run) =>
+          run.id === handoff.targetRunId &&
+          run.status !== "rolled_back" &&
+          run.contextHandoffId === handoff.id,
+      ),
   )
     ? "attached"
     : "none";

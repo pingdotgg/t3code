@@ -3378,7 +3378,9 @@ export const layer: Layer.Layer<
       };
       const runningRun: OrchestrationV2Run = {
         ...run,
-        ...(rewoundHandoff === undefined ? {} : { contextHandoffId: rewoundHandoff.id }),
+        ...(rewoundHandoff === undefined && movedMergeBacks.length === 0
+          ? {}
+          : { contextHandoffId: (rewoundHandoff ?? movedMergeBacks[0])!.id }),
         status: "running",
         startedAt: run.startedAt ?? now,
       };
