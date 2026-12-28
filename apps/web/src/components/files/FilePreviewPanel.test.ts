@@ -372,7 +372,7 @@ describe("document preview contents", () => {
     );
   });
 
-  it("shows the chosen entry of an RTF drop-down form field that caches no result", () => {
+  it("shows the choice of an RTF drop-down or check box form field that caches no result", () => {
     const field = (form: string, result: string) =>
       String.raw`{\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2${form}}}}}{\fldrslt ${result}}}`;
     const html = (source: string) => {
@@ -392,6 +392,17 @@ describe("document preview contents", () => {
     ).toBe(
       "<p data-rtf-whitespace>Colour Grün, size Large, cached <strong>New</strong>, hidden end<br></p>",
     );
+    const box = (state: string) =>
+      String.raw`{\field{\*\fldinst FORMCHECKBOX {\*\formfield{\fftype1${state}}}}{\fldrslt }}`;
+    expect(
+      html(
+        [
+          `Paid ${box(String.raw`\ffres1\ffdefres0`)}`,
+          `sent ${box(String.raw`\ffres0\ffdefres1`)}`,
+          `default ${box(String.raw`\ffres25\ffdefres1`)}${box("")}`,
+        ].join(", "),
+      ),
+    ).toBe("<p data-rtf-whitespace>Paid ☒, sent ☐, default ☒☐<br></p>");
     // A damaged length in the cached result is reported, as it is outside a drop-down field.
     expect(() => html(field(String.raw`\ffres0{\*\ffl Red}`, String.raw`\bin-6 `))).toThrow(
       expect.objectContaining({ code: "rtf-binary-data" }),

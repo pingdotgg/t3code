@@ -1452,7 +1452,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   };
 
   const captureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path);
-  const timedOutIndexes = new Map<string, true>();
+  const failedPreparations = new Map<string, true>();
 
   // Index metadata (assume-unchanged / skip-worktree flags, gitlinks) keyed by cwd and the
   // checksum Git writes at the end of the index over its whole content. A stat can match a
@@ -2048,11 +2048,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           sparseCheckout = /--(?:\[no-\])?sparse\b/.test(`${help.stdout}${help.stderr}`);
         }
         const captureIndex =
-          preparing ||
-          head === undefined ||
-          topLevel === undefined ||
-          sparseCheckout ||
-          workspaceIgnored
+          head === undefined || topLevel === undefined || sparseCheckout || workspaceIgnored
             ? undefined
             : {
                 location: captureIndexes.locate({
@@ -2072,7 +2068,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const claimed =
           captureIndex === undefined ||
           input.rebuildIndex === true ||
-          timedOutIndexes.has(captureIndex.location.directory)
+          failedPreparations.has(captureIndex.location.directory)
             ? undefined
             : yield* captureIndexes.claim({
                 ...captureIndex,
@@ -2588,13 +2584,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }).pipe(
             Effect.tapErrorTag("VcsProcessTimeoutError", () =>
               Effect.sync(() => {
-                // After a stat-only change the user's index may already be fresh.
-                // Don't run clean filters on the stale one again, even in the status probe.
-                if (captureIndex) {
-                  const { directory } = captureIndex.location;
-                  if (claimed) setBounded(timedOutIndexes, directory, true);
-                  // A rebuild can be slower for untracked files. Don't force it forever.
-                  else timedOutIndexes.delete(directory);
+                // Rebuilding can be slower for untracked files. Allow the saved index again.
+                if (captureIndex && !preparing && !claimed) {
+                  failedPreparations.delete(captureIndex.location.directory);
                 }
                 input.onStagingTimeout?.(
                   capture
@@ -2603,6 +2595,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                       checkpointRef: input.checkpointRef,
                       ...(input.excludePaths ? { excludePaths: input.excludePaths } : {}),
                       prepareObjectsIn: gitCommonDir,
+                      // The kept index is what staging just timed out on.
+                      rebuildIndex: true,
                     })
                     .pipe(
                       Effect.catchTags({ StaleCaptureIndex: (error) => Effect.die(error) }),
@@ -2702,10 +2696,34 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           });
         }
 
-        // Files can change while preparing. Only a new capture at a turn boundary may
-        // write a tree, a kept index or a ref. LFS runs its own filter again on that capture.
+        // Files can change while preparing, so only a new capture at a turn boundary may write a
+        // ref. The index is safe to keep: that capture checks its stat data against the files.
         if (preparing) {
+          if (captureIndex === undefined) {
+            yield* publishObjects;
+            return null;
+          }
+          const tree = (yield* execute({
+            operation,
+            cwd: input.cwd,
+            args: [...indexConfig, ...durableWrite, "write-tree"],
+            env: commitEnv,
+          })).stdout.trim();
+          // A capture trusting this index does not filter its files again, so their Git LFS
+          // objects have to be stored now.
+          yield* publishLfsObjects;
           yield* publishObjects;
+          // A failed save can leave the very index that timed out on disk. Even a
+          // status probe against it can run the same expensive clean filters again.
+          const saved = yield* captureIndexes.save({
+            ...captureIndex,
+            indexFile: tempIndexPath,
+            tree,
+            excludePaths: input.excludePaths ?? [],
+          });
+          const { directory } = captureIndex.location;
+          if (saved) failedPreparations.delete(directory);
+          else setBounded(failedPreparations, directory, true);
           return null;
         }
 
@@ -2951,12 +2969,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           setBounded(capturedRefTrees, refTreeKey(input.cwd, input.checkpointRef), treeOid);
         }
         if (captureIndex !== undefined && keptIndex) {
-          yield* captureIndexes.save({
+          const saved = yield* captureIndexes.save({
             ...captureIndex,
             indexFile: keptIndexPath,
             tree: treeOid,
+            excludePaths: input.excludePaths ?? [],
           });
-          timedOutIndexes.delete(captureIndex.location.directory);
+          if (saved) failedPreparations.delete(captureIndex.location.directory);
         }
         if (previous === null) return null;
         // A turn start is committed at the previous checkpoint's time, after `landedOn`.
@@ -3389,7 +3408,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         checkpointRef: input.toCheckpointRef,
         cwd: input.cwd,
       });
-      if (timedOutIndexes.has(location.directory)) return false;
+      if (failedPreparations.has(location.directory)) return false;
       const unchanged = yield* captureIndexes.unchanged({
         location,
         fingerprint: Effect.gen(function* () {
