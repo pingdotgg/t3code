@@ -21,6 +21,31 @@ interface WorkspaceSearch {
   readonly entries: ReadonlyArray<WorkspaceEntryCandidate>;
 }
 
+/**
+ * Searches other projects once per root, two at a time. Null once a root has no index yet:
+ * its files are unknown, so no match elsewhere can be proven unique.
+ */
+export async function searchProjectsForFileLink<
+  Search extends WorkspaceSearch & { readonly unindexed?: boolean },
+>(
+  roots: ReadonlyArray<string>,
+  searchRoot: (root: string) => Promise<Search>,
+): Promise<ReadonlyArray<Search> | null> {
+  const pending = [...new Set(roots)].entries();
+  const results: Array<Search> = [];
+  let complete = true;
+  async function searchNext(): Promise<void> {
+    for (const [index, root] of pending) {
+      if (!complete) return;
+      const search = await searchRoot(root);
+      if (search.unindexed) complete = false;
+      results[index] = search;
+    }
+  }
+  await Promise.all([searchNext(), searchNext()]);
+  return complete ? results : null;
+}
+
 function basenameOfPath(path: string): string {
   const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
