@@ -106,7 +106,7 @@ export function DesktopToolsSettings() {
       {island?.supported ? (
         <SettingsRow
           {...setting("notch-media-controls")}
-          description={gt`Control Music, Spotify and system volume in the expanded notch. macOS may ask for permission to control playback.`}
+          description={gt`Control Now Playing and system volume in the expanded notch. macOS may ask for Accessibility access to send media keys.`}
           control={
             <Switch
               aria-label={gt`Notch media controls`}

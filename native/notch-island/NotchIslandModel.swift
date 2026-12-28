@@ -242,12 +242,13 @@ struct NotchIslandLabels: Decodable, Equatable {
     var loadingChat = "Loading chat"
     var send = "Send"
     var stop = "Stop"
-    var mediaIdle = "Play music in Music or Spotify"
-    var mediaPermission = "Allow access in System Settings → Privacy & Security → Automation"
+    var mediaIdle = "Now Playing"
+    var mediaPermission = "Allow media keys in Privacy & Security → Accessibility"
     var mediaPrevious = "Previous track"
     var mediaNext = "Next track"
     var mediaPlay = "Play"
     var mediaPause = "Pause"
+    var mediaToggle = "Play or pause"
     var mediaMute = "Mute"
     var mediaUnmute = "Unmute"
     var mediaVolume = "System volume"
@@ -259,7 +260,7 @@ struct NotchIslandLabels: Decodable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case mediaMute, mediaUnmute
-        case mediaIdle, mediaPermission, mediaPrevious, mediaNext, mediaPlay, mediaPause, mediaVolume, mediaFixedVolume
+        case mediaIdle, mediaPermission, mediaPrevious, mediaNext, mediaPlay, mediaPause, mediaToggle, mediaVolume, mediaFixedVolume
         case empty, openApp, needYou, working, approval, input, plan
         case stateWorking, completed, stateFailed, review, needsYouTitle, readyForReview
         case chats, reply, queue, steer, sendFailed, allow, deny, popOut, loadingChat, send, stop
@@ -304,6 +305,7 @@ struct NotchIslandLabels: Decodable, Equatable {
         mediaNext = try read(.mediaNext, base.mediaNext)
         mediaPlay = try read(.mediaPlay, base.mediaPlay)
         mediaPause = try read(.mediaPause, base.mediaPause)
+        mediaToggle = try read(.mediaToggle, base.mediaToggle)
         mediaMute = try read(.mediaMute, base.mediaMute)
         mediaUnmute = try read(.mediaUnmute, base.mediaUnmute)
         mediaVolume = try read(.mediaVolume, base.mediaVolume)

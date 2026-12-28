@@ -1157,7 +1157,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/general",
     desktopOnly: true,
     macOnly: true,
-    searchTerms: [msg("Music Spotify volume playback")],
+    searchTerms: [msg("Now Playing media keys Chrome Music Spotify volume playback")],
   },
   {
     id: "keep-awake-on-ac",

@@ -1,55 +1,44 @@
 import AppKit
 import AudioToolbox
 import CoreAudio
+import IOKit.hidsystem
 import SwiftUI
 
 @available(macOS 13.0, *)
 struct NotchIslandMediaView: View {
     let labels: NotchIslandLabels
     let reduceMotion: Bool
-    @State private var playback = IslandPlayback()
-    @State private var command: IslandPlayer.Command?
-    @State private var commandFailed = false
-    @State private var refresh = 0
+    @StateObject private var player = IslandPlayer()
 
     var body: some View {
+        let track = player.track
+        let playing = track?.playing
+        let title = player.denied ? labels.mediaPermission : (track?.title ?? player.source ?? labels.mediaIdle)
         HStack(spacing: 10) {
-            if let track = playback.track {
-                Image(systemName: commandFailed ? "exclamationmark.triangle" : (track.playing ? "waveform" : "music.note"))
-                    .font(.system(size: 16, weight: .semibold))
-                    .frame(width: 34, height: 34)
-                    .foregroundStyle(.white)
-                    .background(track.player.tint.gradient, in: RoundedRectangle(cornerRadius: 8))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title).font(.system(size: 13, weight: .medium))
-                    Text(track.artist.isEmpty ? track.player.name : track.artist)
-                        .font(.system(size: 11))
+            Image(systemName: player.denied ? "lock.fill" : (playing == true ? "waveform" : "music.note"))
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 34, height: 34)
+                .foregroundStyle(.white)
+                .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: player.denied ? 11 : 13, weight: .medium))
+                    .lineLimit(player.denied ? 2 : 1)
+                if !player.denied, let artist = track?.artist, !artist.isEmpty {
+                    Text(artist).font(.system(size: 11)).lineLimit(1)
                         .foregroundStyle(NotchIslandPalette.muted)
                 }
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                .help([track.title, track.artist, track.player.name].filter { !$0.isEmpty }.joined(separator: " · "))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .help(player.denied ? title : [title, track?.artist].compactMap { $0 }.joined(separator: " · "))
 
-                HStack(spacing: 0) {
-                    button(.previous, "backward.fill", labels.mediaPrevious)
-                    button(
-                        track.playing ? .pause : .play, track.playing ? "pause.fill" : "play.fill",
-                        track.playing ? labels.mediaPause : labels.mediaPlay
-                    )
-                    button(.next, "forward.fill", labels.mediaNext)
-                }
-                .disabled(command != nil)
-            } else {
-                Image(systemName: playback.denied ? "lock.fill" : "music.note")
-                    .frame(width: 24)
-                    .accessibilityHidden(true)
-                Text(playback.denied ? labels.mediaPermission : labels.mediaIdle)
-                    .font(.system(size: 12))
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .help(playback.denied ? labels.mediaPermission : labels.mediaIdle)
+            HStack(spacing: 0) {
+                button(.previous, "backward.fill", labels.mediaPrevious)
+                button(.toggle, playing.map { $0 ? "pause.fill" : "play.fill" } ?? "playpause.fill",
+                       playing.map { $0 ? labels.mediaPause : labels.mediaPlay } ?? labels.mediaToggle)
+                button(.next, "forward.fill", labels.mediaNext)
             }
             IslandVolumeView(labels: labels)
         }
@@ -58,40 +47,17 @@ struct NotchIslandMediaView: View {
         .foregroundStyle(NotchIslandPalette.ink)
         .background(NotchIslandPalette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .padding(.vertical, 4)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: playback)
-        .task(id: refresh) {
-            while !Task.isCancelled {
-                let snapshot = await IslandPlayer.shared.read(preferred: playback.track?.player)
-                guard !Task.isCancelled, command == nil else { return }
-                if playback != snapshot { playback = snapshot }
-                try? await Task.sleep(for: .seconds(2))
-            }
-        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: track)
+        .onAppear { player.start() }
+        .onDisappear { player.stop() }
     }
 
     private func button(_ action: IslandPlayer.Command, _ icon: String, _ label: String) -> some View {
         Button {
-            guard let track = playback.track, command == nil else { return }
-            commandFailed = false
-            command = action
-            // The island can collapse as soon as the pointer leaves. A user's
-            // command must outlive the view's cancellable polling task.
-            Task {
-                do {
-                    try await IslandPlayer.shared.send(action, to: track)
-                } catch {
-                    if IslandPlayer.permissionDenied(error) {
-                        playback = IslandPlayback(denied: true)
-                    } else {
-                        commandFailed = true
-                    }
-                }
-                command = nil
-                refresh += 1
-            }
+            player.send(action)
         } label: {
             Image(systemName: icon)
-                .font(.system(size: (action == .play || action == .pause) ? 16 : 12, weight: .semibold))
+                .font(.system(size: action == .toggle ? 16 : 12, weight: .semibold))
                 .frame(width: 28, height: 32)
                 .contentShape(Rectangle())
         }
@@ -101,106 +67,135 @@ struct NotchIslandMediaView: View {
     }
 }
 
-private struct IslandPlayback: Equatable {
+@MainActor
+private final class IslandPlayer: ObservableObject {
     struct Track: Equatable {
-        let player: IslandPlayer.App
-        let pid: pid_t
-        let playing: Bool
         let title: String
-        let artist: String
+        let artist: String?
+        let playing: Bool?
+
+        init?(_ info: NSDictionary?) {
+            guard let title = info?["kMRMediaRemoteNowPlayingInfoTitle"] as? String,
+                  !title.isEmpty else { return nil }
+            self.title = title
+            artist = info?["kMRMediaRemoteNowPlayingInfoArtist"] as? String
+            playing = (info?["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? NSNumber).map { $0.doubleValue != 0 }
+        }
     }
 
-    var track: Track?
-    var denied = false
+    enum Command: UInt32 {
+        case toggle = 2, next = 4, previous = 5
+
+        var key: Int {
+            switch self {
+            case .toggle: return Int(NX_KEYTYPE_PLAY)
+            case .next: return Int(NX_KEYTYPE_NEXT)
+            case .previous: return Int(NX_KEYTYPE_PREVIOUS)
+            }
+        }
+    }
+
+    @Published private(set) var track: Track?
+    @Published private(set) var source: String?
+    private var audioWatch: Task<Void, Never>?
+    @Published private(set) var denied = false
+    private var observers: [NSObjectProtocol] = []
+    private var revision = 0
+
+    func start() {
+        if #available(macOS 14.2, *), audioWatch == nil {
+            audioWatch = Task { [weak self] in
+                for await name in AudioSources.names() {
+                    guard !Task.isCancelled else { return }
+                    if self?.source != name { self?.source = name }
+                }
+            }
+        }
+        guard observers.isEmpty, let remote = MediaRemote.shared else { return }
+        for name in ["kMRMediaRemoteNowPlayingInfoDidChangeNotification",
+                     "kMRMediaRemoteNowPlayingApplicationDidChangeNotification",
+                     "kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification"] {
+            observers.append(NotificationCenter.default.addObserver(
+                forName: Notification.Name(name), object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refresh() }
+            })
+        }
+        remote.register(.main)
+        refresh()
+    }
+
+    func stop() {
+        audioWatch?.cancel()
+        audioWatch = nil
+        source = nil
+        guard !observers.isEmpty else { return }
+        revision += 1
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers.removeAll()
+        MediaRemote.shared?.unregister()
+        track = nil
+    }
+
+    private func refresh() {
+        revision += 1
+        let request = revision
+        MediaRemote.shared?.read(.main) { [weak self] info in
+            guard let self, self.revision == request else { return }
+            let current = Track(info)
+            if self.track != current { self.track = current }
+        }
+    }
+
+    func send(_ command: Command) {
+        // Restricted MediaRemote can acknowledge a command without delivering it.
+        // Use it only after receiving metadata, otherwise send one hardware-key pair.
+        if track != nil, MediaRemote.shared?.send(command.rawValue, nil) == true {
+            denied = false
+            return
+        }
+        guard CGPreflightPostEventAccess() || CGRequestPostEventAccess() else {
+            denied = true
+            return
+        }
+        denied = false
+        func event(_ state: Int) -> CGEvent? {
+            NSEvent.otherEvent(
+                with: .systemDefined, location: .zero, modifierFlags: .init(rawValue: UInt(state)),
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+                subtype: Int16(NX_SUBTYPE_AUX_CONTROL_BUTTONS),
+                data1: (command.key << 16) | state, data2: -1
+            )?.cgEvent
+        }
+        guard let down = event(0xA00), let up = event(0xB00) else { return }
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+    }
 }
 
-// Apple events can wait for a permission dialog. Serialize them away from both
-// the panel and the volume slider, targeting only an already running process.
-private actor IslandPlayer {
-    static let shared = IslandPlayer()
-    enum Command: String { case previous = "Prev", play = "Play", pause = "Paus", next = "Next" }
-    enum App: String, CaseIterable {
-        case music = "com.apple.Music", spotify = "com.spotify.client"
+// This private framework is optional. Resolve its entry points once and keep
+// the library loaded for the lifetime of any outstanding callback.
+private struct MediaRemote {
+    typealias Read = @convention(c) (DispatchQueue, @escaping @convention(block) (NSDictionary?) -> Void) -> Void
+    typealias Register = @convention(c) (DispatchQueue) -> Void
+    typealias Unregister = @convention(c) () -> Void
+    typealias Send = @convention(c) (UInt32, NSDictionary?) -> Bool
+    let read: Read
+    let register: Register
+    let unregister: Unregister
+    let send: Send
 
-        var name: String { self == .music ? "Apple Music" : "Spotify" }
-        var tint: Color { self == .music ? Color(hex: 0xF53858) : Color(hex: 0x168746) }
-        var pid: pid_t? {
-            NSRunningApplication.runningApplications(withBundleIdentifier: rawValue)
-                .first { $0.isFinishedLaunching && !$0.isTerminated }?.processIdentifier
-        }
-    }
-
-    func read(preferred: App?) -> IslandPlayback {
-        var result = IslandPlayback()
-        var hasPausedTrack = false
-        let players = preferred.map { first in [first] + App.allCases.filter { $0 != first } } ?? App.allCases
-        for player in players {
-            guard !Task.isCancelled, let pid = player.pid else { continue }
-            do {
-                let state = try get(pid, "pPlS")?.enumCodeValue
-                let playing = state == code("kPSP")
-                let paused = state == code("kPSp")
-                guard playing || paused || state == code("kPSS") else { continue }
-                guard playing || result.track == nil || (paused && !hasPausedTrack) else { continue }
-                // Some streams have no track metadata. Transport still works.
-                let title = (try? get(pid, "pnam", ofTrack: true)?.stringValue) ?? ""
-                guard playing || paused || !title.isEmpty else { continue }
-                let artist = try? get(pid, "pArt", ofTrack: true)?.stringValue
-                hasPausedTrack = paused
-                result.track = .init(player: player, pid: pid, playing: playing,
-                                     title: title.isEmpty ? player.name : title, artist: artist ?? "")
-                if playing { break }
-            } catch {
-                if Self.permissionDenied(error) { result.denied = true }
-            }
-        }
-        return result
-    }
-
-    static func permissionDenied(_ error: Error) -> Bool {
-        [-1743, -1744].contains((error as NSError).code)
-    }
-
-    func send(_ command: Command, to track: IslandPlayback.Track) throws {
-        guard track.player.pid == track.pid else { return }
-        _ = try event(track.pid, track.player == .music ? "hook" : "spfy", command.rawValue)
-    }
-
-    // Music and Spotify share the property codes in their scripting dictionaries.
-    private func get(_ pid: pid_t, _ name: String, ofTrack: Bool = false) throws -> NSAppleEventDescriptor? {
-        func property(_ key: String, of container: NSAppleEventDescriptor) throws -> NSAppleEventDescriptor {
-            let record = NSAppleEventDescriptor.record()
-            record.setDescriptor(.init(typeCode: code("prop")), forKeyword: code("want"))
-            record.setDescriptor(.init(enumCode: code("prop")), forKeyword: code("form"))
-            record.setDescriptor(.init(typeCode: code(key)), forKeyword: code("seld"))
-            record.setDescriptor(container, forKeyword: code("from"))
-            guard let descriptor = record.coerce(toDescriptorType: code("obj ")) else {
-                throw CocoaError(.coderInvalidValue)
-            }
-            return descriptor
-        }
-        let container = ofTrack ? try property("pTrk", of: .null()) : .null()
-        return try event(pid, "core", "getd", object: property(name, of: container))
-    }
-
-    private func event(_ pid: pid_t, _ suite: String, _ id: String,
-                       object: NSAppleEventDescriptor? = nil) throws -> NSAppleEventDescriptor? {
-        try Task.checkCancellation()
-        let request = NSAppleEventDescriptor(
-            eventClass: code(suite), eventID: code(id), targetDescriptor: .init(processIdentifier: pid),
-            returnID: -1, transactionID: 0
-        )
-        if let object { request.setParam(object, forKeyword: code("----")) }
-        let reply = try request.sendEvent(options: .waitForReply, timeout: 1)
-        if let error = reply.paramDescriptor(forKeyword: code("errn"))?.int32Value, error != 0 {
-            throw NSError(domain: NSOSStatusErrorDomain, code: Int(error))
-        }
-        return reply.paramDescriptor(forKeyword: code("----"))
-    }
-
-    private func code(_ string: String) -> OSType {
-        string.utf8.reduce(0) { ($0 << 8) | OSType($1) }
-    }
+    static let shared: MediaRemote? = {
+        guard let handle = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY),
+              let read = dlsym(handle, "MRMediaRemoteGetNowPlayingInfo"),
+              let register = dlsym(handle, "MRMediaRemoteRegisterForNowPlayingNotifications"),
+              let unregister = dlsym(handle, "MRMediaRemoteUnregisterForNowPlayingNotifications"),
+              let send = dlsym(handle, "MRMediaRemoteSendCommand") else { return nil }
+        return MediaRemote(read: unsafeBitCast(read, to: Read.self),
+                           register: unsafeBitCast(register, to: Register.self),
+                           unregister: unsafeBitCast(unregister, to: Unregister.self),
+                           send: unsafeBitCast(send, to: Send.self))
+    }()
 }
 
 @available(macOS 13.0, *)
@@ -248,19 +243,19 @@ private struct IslandVolumeView: View {
             .help(volumeLabel)
         }
         .frame(width: 108)
-        .task {
-            while !Task.isCancelled {
+        .task(id: editing ? nil : output?.device) {
+            guard !editing else { return }
+            let changes = await IslandVolume.shared.changes(on: output?.device)
+            for await _ in changes {
                 let before = revision
                 let current = await IslandVolume.shared.read()
                 guard !Task.isCancelled else { return }
                 if !editing, pending == nil, revision == before, current != output { output = current }
-                try? await Task.sleep(for: .seconds(1))
             }
         }
     }
 
-    // Keep drag samples in order and discard stale readbacks. Modal permission
-    // requests from a player never block this independent Core Audio actor.
+    // Keep drag samples in order and discard stale readbacks.
     private func change(_ action: IslandVolume.Action, on device: AudioDeviceID) {
         revision += 1
         let request = revision
@@ -316,6 +311,30 @@ private actor IslandVolume {
             ?? writable(kAudioDevicePropertyVolumeScalar, on: device)
     }
 
+    func changes(on device: AudioDeviceID?) -> AsyncStream<Void> {
+        var properties = [(AudioObjectID(kAudioObjectSystemObject), AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain
+        ))]
+        if let device {
+            if let volume = volumeAddress(device) { properties.append((device, volume)) }
+            if let mute = writable(kAudioDevicePropertyMute, on: device) { properties.append((device, mute)) }
+        }
+        return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            let listener: AudioObjectPropertyListenerBlock = { _, _ in continuation.yield(()) }
+            let registered = properties.filter { object, address in
+                var address = address
+                return AudioObjectAddPropertyListenerBlock(object, &address, .main, listener) == noErr
+            }
+            continuation.onTermination = { _ in
+                for (object, var address) in registered {
+                    AudioObjectRemovePropertyListenerBlock(object, &address, .main, listener)
+                }
+            }
+            continuation.yield(())
+        }
+    }
+
     func read() -> Output? {
         guard let device = output() else { return nil }
         var result = Output(device: device)
@@ -346,5 +365,81 @@ private actor IslandVolume {
             var value = level
             AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<Float32>.size), &value)
         }
+    }
+}
+
+// macOS may withhold Now Playing metadata. Only show an application when one audio
+// source is unambiguous. Never inspect browser tabs or window titles.
+@available(macOS 14.2, *)
+@MainActor
+private final class AudioSources {
+    private let system = AudioObjectID(kAudioObjectSystemObject)
+    private var listeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+    private var processes: [AudioObjectID] = []
+    private let sink: AsyncStream<String?>.Continuation
+
+    private init(_ sink: AsyncStream<String?>.Continuation) { self.sink = sink }
+
+    static func names() -> AsyncStream<String?> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { sink in
+            let watch = AudioSources(sink)
+            sink.onTermination = { _ in Task { @MainActor in watch.clear() } }
+            watch.reload()
+        }
+    }
+
+    private func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                                   mElement: kAudioObjectPropertyElementMain)
+    }
+
+    private func clear() {
+        for (id, var query, block) in listeners {
+            AudioObjectRemovePropertyListenerBlock(id, &query, .main, block)
+        }
+        listeners.removeAll()
+    }
+
+    private func listen(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) {
+        var query = address(selector)
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self, !self.listeners.isEmpty else { return }
+                if id == self.system { self.reload() } else { self.publish() }
+            }
+        }
+        if AudioObjectAddPropertyListenerBlock(id, &query, .main, block) == noErr {
+            listeners.append((id, query, block))
+        }
+    }
+
+    private func reload() {
+        clear()
+        listen(system, kAudioHardwarePropertyProcessObjectList)
+        var query = address(kAudioHardwarePropertyProcessObjectList)
+        var bytes: UInt32 = 0
+        processes = []
+        defer { publish() }
+        guard AudioObjectGetPropertyDataSize(system, &query, 0, nil, &bytes) == noErr, bytes > 0 else { return }
+        var ids = [AudioObjectID](repeating: 0, count: Int(bytes)/MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &query, 0, nil, &bytes, &ids) == noErr else { return }
+        processes = ids.filter { $0 != kAudioObjectUnknown }
+        for id in processes { listen(id, kAudioProcessPropertyIsRunningOutput) }
+    }
+
+    private func publish() {
+        var names = Set<String>()
+        for id in processes {
+            var query = address(kAudioProcessPropertyIsRunningOutput)
+            var running: UInt32 = 0
+            var size = UInt32(MemoryLayout<UInt32>.size)
+            guard AudioObjectGetPropertyData(id, &query, 0, nil, &size, &running) == noErr, running != 0 else { continue }
+            query = address(kAudioProcessPropertyPID)
+            var pid: pid_t = 0
+            guard AudioObjectGetPropertyData(id, &query, 0, nil, &size, &pid) == noErr,
+                  let app = NSRunningApplication(processIdentifier: pid), let name = app.localizedName else { continue }
+            names.insert(name.components(separatedBy: " Helper").first ?? name)
+        }
+        sink.yield(names.count == 1 ? names.first : nil)
     }
 }
