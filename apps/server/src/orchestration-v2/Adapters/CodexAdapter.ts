@@ -3557,6 +3557,27 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (nativeThreadId != null) rootProviderThreads.set(nativeThreadId, updated);
           return updated;
         });
+        // Runs before the terminal event: the run's last write would drop a roster it does not hold.
+        const reportWorkersAtTurnEnd = Effect.fn("CodexAdapter.reportWorkersAtTurnEnd")(
+          function* (context: ActiveCodexTurnContext) {
+            const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
+            const updated = yield* updateDetachedWorkers(
+              (nativeThreadId == null ? undefined : rootProviderThreads.get(nativeThreadId)) ??
+                context.providerThread,
+              yield* readShellProcesses,
+            );
+            if (updated === undefined) return;
+            yield* emitProviderEvent({
+              type: "provider_thread.updated",
+              driver: CODEX_PROVIDER,
+              providerThread: updated,
+            });
+          },
+          // A failed native read must not keep the run from settling.
+          Effect.catchCause((cause) =>
+            Effect.logWarning("orchestration-v2.codex-worker-read-failed", { cause }),
+          ),
+        );
         const refreshIdleWorkers = Effect.fn("CodexAdapter.refreshIdleWorkers")(function* () {
           const processes = yield* readShellProcesses;
           let changed = false;
@@ -8386,19 +8407,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           context: ActiveCodexTurnContext,
           event: CodexRootTerminalEvent,
         ) {
-          const nativeId = context.providerThread.nativeThreadRef?.nativeId;
-          const withWorkers = yield* updateDetachedWorkers(
-            (nativeId == null ? undefined : rootProviderThreads.get(nativeId)) ??
-              context.providerThread,
-            yield* readShellProcesses,
-          );
-          if (withWorkers !== undefined) {
-            yield* emitProviderEvent({
-              type: "provider_thread.updated",
-              driver: CODEX_PROVIDER,
-              providerThread: withWorkers,
-            });
-          }
+          yield* reportWorkersAtTurnEnd(context);
           let awaitsReset = false;
           if (event.status === "failed" && context.latestProviderFailure?.needsQuotaCheck) {
             const limit = activeCodexUsageLimit(

@@ -806,9 +806,12 @@ describe("CodexAdapter session lifecycle & initialize", () => {
   it.effect("tracks the workers a thread's shells leave in the shared Windows job", () =>
     Effect.gen(function* () {
       const processes = yield* Ref.make<ReadonlyArray<CodexWindowsShellProcess>>([]);
+      let readFails = false;
       const { harness, thread, nativeThreadId, hasPendingBackgroundWork } = yield* openCodexHarness(
         {
-          windowsShellProcesses: Ref.get(processes),
+          windowsShellProcesses: Effect.suspend(() =>
+            readFails ? Effect.die("native read failed") : Ref.get(processes),
+          ),
         },
       );
       const rosters = () =>
@@ -852,6 +855,9 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         (event) => event.backgroundTasksOnly === true,
       );
       assert.deepEqual(rosters().slice(1), [{ tasks: [], sessionScoped: true }]);
+
+      readFails = true;
+      yield* thread.turn("still settles");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
