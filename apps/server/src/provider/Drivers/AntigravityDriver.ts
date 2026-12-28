@@ -1317,7 +1317,8 @@ export const AntigravityDriver: ProviderDriver<
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
-          Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
+          Effect.tapError(() => Effect.logWarning("Could not save Antigravity permission modes.")),
+          Effect.isSuccess,
         ),
       ...(rememberedMetadata ? { rememberedMetadata } : {}),
       supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(

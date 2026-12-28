@@ -165,8 +165,10 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
+    readonly clearUsage?: Effect.Effect<void>;
     readonly rememberedRuntimeModes?: RememberedRuntimeModes;
     readonly rememberedMetadata?: ServerProvider;
+    readonly runtimeModesWriteAvailable?: Effect.Effect<boolean>;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<RememberedRuntimeModes>>([]);
@@ -184,11 +186,17 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
       ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
+      ...(options.clearUsage ? { clearUsage: options.clearUsage } : {}),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
         : {}),
       ...(options.rememberedMetadata ? { rememberedMetadata: options.rememberedMetadata } : {}),
-      rememberRuntimeModes: (modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes]),
+      rememberRuntimeModes: (modes) =>
+        (options.runtimeModesWriteAvailable ?? Effect.succeed(true)).pipe(
+          Effect.tap((available) =>
+            available ? Ref.update(savedRuntimeModes, (saved) => [...saved, modes]) : Effect.void,
+          ),
+        ),
       probe: Ref.update(probeCalls, (count) => count + 1).pipe(
         Effect.andThen(Ref.get(probe)),
         Effect.flatten,
@@ -409,9 +417,13 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           auth: { email: "second@example.com" },
           supportedRuntimeModes: withAuto,
         });
+        yield* Ref.set(email, undefined);
         yield* restarted.provider.onSessionStarted(degraded);
         expect((yield* restarted.provider.snapshot.getSnapshot).supportedRuntimeModes).toEqual(
           expected,
+        );
+        expect((yield* Ref.get(restarted.savedRuntimeModes)).map(({ modes }) => modes)).toEqual(
+          expected === withoutAuto ? [withoutAuto] : [],
         );
       }
 
@@ -429,6 +441,31 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       );
       const saved = (yield* Ref.get(legacy.savedRuntimeModes)).at(-1)!;
       expect(saved.modes).toEqual(withoutAuto);
+    }),
+  );
+
+  it.effect("retries a failed permission-mode write during the next session", () =>
+    Effect.gen(function* () {
+      const available = yield* Ref.make(false);
+      const harness = yield* makeHarness({
+        rememberedRuntimeModes: {
+          modes: ["approval-required", "auto"],
+          accountEmail: "first@example.com",
+        },
+        runtimeModesWriteAvailable: Ref.get(available),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSignedOut;
+      expect(yield* Ref.get(harness.savedRuntimeModes)).toEqual([]);
+
+      yield* Ref.set(available, true);
+      yield* harness.provider.onSessionStarted(started);
+      expect(yield* Ref.get(harness.savedRuntimeModes)).toEqual([
+        {
+          modes: ["approval-required", "auto-accept-edits", "full-access"],
+          accountEmail: undefined,
+        },
+      ]);
     }),
   );
 
@@ -506,6 +543,41 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
 
         const snapshot = yield* harness.provider.snapshot.getSnapshot;
         expect(snapshot.supportedRuntimeModes?.includes("auto")).toBe(expectedAuto);
+      }),
+  );
+
+  it.effect.each([
+    { read: "person@example.com", expectedAuto: true },
+    { read: undefined, expectedAuto: false },
+    { read: "other@example.com", expectedAuto: false },
+  ])(
+    "checks Auto when a health check identifies a starting session and its read returns $read",
+    ({ read, expectedAuto }) =>
+      Effect.gen(function* () {
+        const email = yield* Ref.make<string | undefined>(undefined);
+        const clears = yield* Ref.make(0);
+        const harness = yield* makeHarness({
+          readAccountEmail: Ref.get(email),
+          clearUsage: Ref.update(clears, (count) => count + 1),
+        });
+        yield* harness.initialize;
+
+        yield* harness.provider.observeSessionStart(
+          Effect.gen(function* () {
+            yield* Ref.set(email, "person@example.com");
+            yield* harness.provider.snapshot.refresh;
+            yield* Ref.set(email, read);
+            return startedWithModes(["default", "auto"]);
+          }),
+        );
+
+        const snapshot = yield* harness.provider.snapshot.getSnapshot;
+        expect(snapshot.auth.email).toBe("person@example.com");
+        expect(snapshot.supportedRuntimeModes?.includes("auto")).toBe(expectedAuto);
+        expect((yield* Ref.get(harness.savedRuntimeModes)).at(-1)?.accountEmail).toBe(
+          expectedAuto ? "person@example.com" : undefined,
+        );
+        expect(yield* Ref.get(clears)).toBe(0);
       }),
   );
 
@@ -1205,9 +1277,19 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const accountEmail = yield* Ref.make<Effect.Effect<string | undefined>>(
           Effect.succeed("person@example.com"),
         );
+        const writeStarted = yield* Deferred.make<void>();
+        const finishWrite = yield* Deferred.make<void>();
         const harness = yield* makeHarness({
           usageAccess: Effect.sync(() => allowed),
           readAccountEmail: Effect.flatten(Ref.get(accountEmail)),
+          rememberedRuntimeModes: {
+            modes: ["approval-required", "auto"],
+            accountEmail: "person@example.com",
+          },
+          runtimeModesWriteAvailable: Deferred.succeed(writeStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(finishWrite)),
+            Effect.as(true),
+          ),
           probeUsage: Ref.update(reads, (count) => count + 1).pipe(
             Effect.andThen(Ref.get(usage)),
             Effect.flatten,
@@ -1257,10 +1339,16 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const denied = yield* harness.nextPublish(
           (snapshot) => snapshot.usageLimits?.needsUsageAccess === true,
         );
+        const publishedDenial = yield* denied.pipe(Effect.forkChild({ startImmediately: true }));
         const refreshUsage = harness.provider.snapshot.refreshUsage!;
         // Forked and fresh, as the registry runs it when the permission changes.
-        yield* refreshUsage({ fresh: true }).pipe(Effect.forkChild);
-        expect((yield* denied)?.usageLimits?.windows).toEqual([]);
+        const revocation = yield* refreshUsage({ fresh: true }).pipe(Effect.forkChild);
+        yield* Deferred.await(writeStarted);
+        yield* TestClock.adjust(0);
+        expect(publishedDenial.pollUnsafe()).toBeDefined();
+        expect((yield* Fiber.join(publishedDenial))?.usageLimits?.windows).toEqual([]);
+        yield* Deferred.succeed(finishWrite, undefined);
+        yield* Fiber.join(revocation);
         yield* Deferred.succeed(emailResult, "person@example.com");
         yield* Fiber.join(session);
         yield* Ref.set(accountEmail, Effect.undefined);

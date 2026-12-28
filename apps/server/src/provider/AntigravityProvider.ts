@@ -304,7 +304,7 @@ interface AntigravityProviderOptions {
   readonly auth?: { readonly type: string; readonly label: string };
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: RememberedRuntimeModes;
-  readonly rememberRuntimeModes?: (remembered: RememberedRuntimeModes) => Effect.Effect<void>;
+  readonly rememberRuntimeModes?: (remembered: RememberedRuntimeModes) => Effect.Effect<boolean>;
   /** Last saved values, because passive health checks do not open an ACP session to observe slash commands, thinking levels, or unversioned overrides. */
   readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands" | "models">;
 }
@@ -409,13 +409,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     if (
       !modes ||
       !options.rememberRuntimeModes ||
-      (savedRuntimeModes.modes.join() === modes.join() &&
+      (Equal.equals(savedRuntimeModes.modes, modes) &&
         savedRuntimeModes.accountEmail === accountEmail)
     ) {
       return;
     }
-    yield* options.rememberRuntimeModes({ modes, accountEmail });
-    savedRuntimeModes = { modes, accountEmail };
+    const remembered = { modes, accountEmail };
+    if (yield* options.rememberRuntimeModes(remembered)) savedRuntimeModes = remembered;
   }).pipe(
     runtimeModesWrite.withPermits(1),
     Effect.withSpan("AntigravityProvider.rememberRuntimeModes"),
@@ -537,8 +537,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ] as const;
     });
     if (!changed) return;
-    yield* rememberRuntimeModes;
     yield* (yield* Deferred.await(managedProvider)).applyUsageLimits(denied);
+    yield* rememberRuntimeModes;
   });
 
   const checkProvider = Effect.fn("checkAntigravityProvider")(function* () {
@@ -708,38 +708,45 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const offeredRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const sessionEmail = yield* readAccountEmail;
+    const startedEmail = startDraft.auth.email?.toLowerCase();
+    const readEmail = sessionEmail?.toLowerCase();
+    const sessionIdentity = (state: AntigravityProviderState) => {
+      const { draft } = state;
+      const publishedEmail = draft.auth.email?.toLowerCase();
+      const freshRead = state.authRevision === before.authRevision;
+      // A passive health check can identify the account without advancing authRevision.
+      const startupEmail =
+        startedEmail ?? (state.authRevision === authRevision ? readEmail : undefined);
+      const staleModes =
+        publishedEmail !== undefined &&
+        (startupEmail !== publishedEmail ||
+          (!freshRead && readEmail !== undefined && readEmail !== publishedEmail));
+      // Access can be revoked while this session reads the address.
+      const email = draft.usageLimits?.needsUsageAccess
+        ? undefined
+        : staleModes || !freshRead
+          ? draft.auth.email
+          : sessionEmail;
+      return { email, publishedEmail, staleModes };
+    };
     const current = yield* SubscriptionRef.get(metadata);
     if (current.authResetRevision > authRevision) return;
-    const accountChanged =
-      current.authRevision === before.authRevision && isOtherAccount(current.draft, sessionEmail);
+    const accountChanged = isOtherAccount(current.draft, sessionIdentity(current).email);
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.update(metadata, (state) => {
       if (state.authResetRevision > authRevision) return state;
       if (fresh && modelSlug) defaultModelSlug = modelSlug;
       observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
       const { message: _previousMessage, ...draft } = state.draft;
-      // Access can be revoked while this session reads the address.
-      const email = draft.usageLimits?.needsUsageAccess
-        ? undefined
-        : state.authRevision === before.authRevision
-          ? sessionEmail
-          : draft.auth.email;
-      // An incomplete session can omit Auto while agy cannot load the account.
+      const { email, publishedEmail, staleModes } = sessionIdentity(state);
       const modeEmail = email?.toLowerCase();
-      const publishedEmail = draft.auth.email?.toLowerCase();
-      const startedEmail = startDraft.auth.email?.toLowerCase();
-      const readEmail = sessionEmail?.toLowerCase();
-      const staleModes =
-        publishedEmail !== undefined &&
-        (startedEmail !== publishedEmail ||
-          (state.authRevision !== before.authRevision &&
-            readEmail !== undefined &&
-            readEmail !== publishedEmail));
+      const knownEmail = modeEmail ?? publishedEmail;
+      const canRetainModes = knownEmail === undefined || knownEmail === state.runtimeModesEmail;
+      const confirmedModes = staleModes ? undefined : offeredRuntimeModes;
+      // An incomplete session can omit Auto while agy cannot load the account.
       const supportedRuntimeModes =
-        (staleModes ? undefined : offeredRuntimeModes) ??
-        (modeEmail !== undefined && modeEmail !== state.runtimeModesEmail
-          ? RUNTIME_MODES_WITHOUT_AUTO
-          : draft.supportedRuntimeModes);
+        confirmedModes ??
+        (canRetainModes ? draft.supportedRuntimeModes : RUNTIME_MODES_WITHOUT_AUTO);
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
@@ -749,7 +756,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return {
         ...state,
         runtimeModesEmail: supportedRuntimeModes?.includes("auto")
-          ? (modeEmail ?? state.runtimeModesEmail)
+          ? ((confirmedModes && modeEmail) ??
+            (canRetainModes ? state.runtimeModesEmail : undefined))
           : undefined,
         authRevision: state.authRevision + 1,
         supportsAudioInput,
