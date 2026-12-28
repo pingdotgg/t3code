@@ -517,6 +517,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  // How the provider shows the call is not evidence: these inputs never spell out the task's id.
   it.effect.each([
     { through: "tool", answered: false },
     { through: "terminal", answered: false },
@@ -526,17 +527,17 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     ({ through, answered }) => {
       const parent = Thread.ref("cut-read-parent");
       const child = Thread.ref("cut-read-child");
-      const taskId = "node:delegated-task:delegated-restart-regressions-on%3Adelegate%3A3";
       const readResult = (status: "running" | "completed") =>
         Story.emit(
           Provider.turnItem(parent, {
             id: "read-result",
             status,
             ...(through === "tool"
-              ? { type: "dynamic_tool", toolName: "mcp__t3-code__task_status", input: { taskId } }
+              ? { type: "dynamic_tool", toolName: "t3-code__task_status", input: {} }
               : {
                   type: "command_execution",
-                  input: `'{"taskId":"${taskId}"}' | & $env:T3_ACP_MCP_CALL task_status -`,
+                  input:
+                    "@{taskId=$id} | ConvertTo-Json -Compress | & $env:T3_ACP_MCP_CALL task_status -",
                   ...(status === "completed" ? { output: "REVIEW_RESULT" } : {}),
                 }),
           }),
@@ -552,10 +553,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.runs(parent, ["running", "queued"]),
 
         // task_status commits its acknowledgement before it answers.
-        Story.projection(parent, (p) => assert.equal(p.subagents[0]?.id, taskId)),
         readResult("running"),
         Story.when(Thread.acknowledgeDelegated(parent, child)),
-        ...(answered ? [readResult("completed")] : []),
+        ...(answered ? [Story.advance("1 second"), readResult("completed")] : []),
         Story.reconcile("startup", { abortInFlightCalls: true }),
         Story.turnStarts(parent, /Continue where you left off/),
         Story.emit(Provider.turnCompleted(parent)),

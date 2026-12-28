@@ -915,6 +915,11 @@ export const OrchestrationV2DelegatedCompletionCohort = Schema.Struct({
   reopenedAfterStop: Schema.optionalKey(Schema.Literal(true)),
   nextGeneration: PositiveInt,
   delivery: Schema.NullOr(OrchestrationV2DelegatedCompletionDelivery),
+  /**
+   * Results this run last asked for, from its own tasks or an earlier run's, and when in epoch
+   * milliseconds. A restart that cuts the run can still lose the answers.
+   */
+  reads: Schema.optionalKey(Schema.Array(Schema.Struct({ taskId: NodeId, at: Schema.Number }))),
 });
 export type OrchestrationV2DelegatedCompletionCohort =
   typeof OrchestrationV2DelegatedCompletionCohort.Type;

@@ -2665,6 +2665,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ? undefined
       : projection.messages.find((candidate) => candidate.id === delivery.messageId);
 
+  const MAX_RECORDED_READS = 20;
+
   const isUnobservedAcknowledgement = (
     command: OrchestrationV2ServerCommand,
   ): command is Extract<
@@ -4845,11 +4847,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : { state: "disposed" as const, observedByRunId: null };
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
-    const {
-      runs: [parentRun],
-    } = yield* loadProjectionForCommand(command, ["runs"], {
-      runIds: task.runId === null ? [] : [task.runId],
+    const observedByRunId = resolution.observedByRunId;
+    const { runs: involvedRuns } = yield* loadProjectionForCommand(command, ["runs"], {
+      runIds: [task.runId, observedByRunId].filter((id) => id !== null),
     });
+    let parentRun = involvedRuns.find((run) => run.id === task.runId);
     // A late wait can arrive after finalization held the result for its still-live spawning run.
     if (isUnobservedAcknowledgement(command)) {
       if (
@@ -4929,6 +4931,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: updatedTask,
     });
+
+    // The answer leaves after this commit. Recovery offers the result again if a restart cuts it;
+    // a delivered result already reached the parent in a wake.
+    const observer = involvedRuns.find((run) => run.id === observedByRunId);
+    if (observer !== undefined && task.completionDelivery?.state !== "delivered") {
+      const observed: OrchestrationV2Run = {
+        ...observer,
+        delegatedCompletion: {
+          disposition: "open",
+          nextGeneration: 1,
+          delivery: null,
+          ...observer.delegatedCompletion,
+          // Only calls made together can still be unanswered, so older reads are dropped.
+          reads: [
+            ...(observer.delegatedCompletion?.reads ?? []),
+            { taskId: task.id, at: DateTime.toEpochMillis(now) },
+          ].slice(-MAX_RECORDED_READS),
+        },
+      };
+      if (parentRun?.id === observed.id) parentRun = observed;
+      yield* emitEvent({
+        type: "run.updated",
+        threadId: command.parentThreadId,
+        runId: observed.id,
+        ...(observed.rootNodeId === null ? {} : { nodeId: observed.rootNodeId }),
+        providerInstanceId: observed.providerInstanceId,
+        occurredAt: now,
+        payload: observed,
+      });
+    }
 
     const cohort = parentRun?.delegatedCompletion;
     const delivery = cohort?.delivery;
@@ -19834,7 +19866,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
         readonly reason: string;
       };
-      readonly updateDelegatedCompletionOnlyRunId?: RunId;
+      readonly updateDelegatedCompletionOnlyRunIds?: ReadonlyArray<RunId>;
       readonly startsQueuedRun?: boolean;
     },
     OrchestratorV2Error
@@ -20486,9 +20518,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       events: yield* Ref.get(events),
       effects: yield* Ref.get(effects),
       ...(cancelUnsettledEffects === undefined ? {} : { cancelUnsettledEffects }),
-      ...(updateDelegatedCompletionOnlyRunId === undefined
-        ? {}
-        : { updateDelegatedCompletionOnlyRunId }),
+      updateDelegatedCompletionOnlyRunIds: [
+        updateDelegatedCompletionOnlyRunId,
+        command.type === "delegated_task.completion-delivery.acknowledge"
+          ? command.observedByRunId
+          : undefined,
+      ].filter((id) => id != null),
       startsQueuedRun: yield* Ref.get(startsQueuedRun),
     };
   });
@@ -20828,9 +20863,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(plan.cancelUnsettledEffects === undefined
           ? {}
           : { cancelUnsettledEffects: plan.cancelUnsettledEffects }),
-        ...(plan.updateDelegatedCompletionOnlyRunId === undefined
+        ...(plan.updateDelegatedCompletionOnlyRunIds === undefined
           ? {}
-          : { updateDelegatedCompletionOnlyRunId: plan.updateDelegatedCompletionOnlyRunId }),
+          : { updateDelegatedCompletionOnlyRunIds: plan.updateDelegatedCompletionOnlyRunIds }),
       })
       .pipe(
         Effect.mapError(
