@@ -115,13 +115,15 @@ function plainText(node: Nodes): string {
   return node.children.map(plainText).join("");
 }
 
-type Content = Pick<MarkdownPiece, "tree" | "source" | "start">;
+type Content = Pick<MarkdownPiece, "tree" | "source" | "start"> & { readonly hasMath: boolean };
 
 function toContent(tree: Root, file: string): Content {
   const positioned: Nodes[] = [];
   let first = file.length;
   let last = 0;
+  let hasMath = false;
   const visit = (node: Nodes) => {
+    if (node.type === "element" && node.properties.dataThreadFindMath !== undefined) hasMath = true;
     if (node.position) {
       positioned.push(node);
       first = Math.min(first, node.position.start.offset!);
@@ -145,7 +147,7 @@ function toContent(tree: Root, file: string): Content {
       end: point(position!.end.offset!),
     };
   }
-  return { tree, source: file.slice(start, end), start };
+  return { tree, source: file.slice(start, end), start, hasMath };
 }
 
 function treeIds(node: Nodes): string[] {
@@ -183,6 +185,7 @@ class LazyPiece implements MarkdownPiece {
     return this.#built.start;
   }
   get findTree() {
+    if (!this.#built.hasMath) return this.tree;
     return (this.#findTree ??= this.#read(true).tree);
   }
   get ids() {
@@ -211,14 +214,19 @@ export function markdownPieces(markdown: string, math: boolean): readonly Markdo
     blocks[index]!.tagName === undefined || isLargeWrapper(blocks[index]!);
   return groups(blocks, isCut).flatMap(([first, last]): MarkdownPiece[] => {
     if (isCut(first)) {
-      const parts = cut(read(first, last, math).children);
-      return parts.map((children) => {
+      const parts = cut(read(first, last, false).children);
+      let findParts: RootContent[][] | undefined;
+      return parts.map((children, index) => {
         const tree: Root = { type: "root", children };
         const size = hastSize(tree);
         const content = toContent(tree, text);
         return new LazyPiece(
           size,
-          () => content,
+          (mathSearch) => {
+            if (!mathSearch) return content;
+            findParts ??= cut(read(first, last, true).children);
+            return toContent({ type: "root", children: findParts[index]! }, text);
+          },
           () => null,
         );
       });
