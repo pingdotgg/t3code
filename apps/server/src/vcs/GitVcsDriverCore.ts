@@ -1153,7 +1153,7 @@ function isSshConnectionDrop(stderr: string): boolean {
   return stderr
     .split(/\r?\n/)
     .some((line) =>
-      /^(?:(?:kex|ssh)_exchange_identification: .*\bConnection (?:closed|reset) by\b|Connection (?:closed|reset) by \S+ port \d+|Connection to \S+ closed by remote host\b|client_loop: send disconnect: )/i.test(
+      /^(?:(?:kex|ssh)_exchange_identification: .*\bConnection (?:closed|reset) by\b|Connection (?:closed|reset) by \S+ port \d+|Connection to \S+ closed by remote host\b|Read from remote host \S+: Connection reset by peer\b|client_loop: (?:send disconnect|ssh_packet_write_poll): )/i.test(
         line.trim(),
       ),
     );
