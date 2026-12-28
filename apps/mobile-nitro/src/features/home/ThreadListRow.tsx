@@ -1469,6 +1469,7 @@ function ThreadListRowView(props: ThreadRowData) {
   };
 
   const menuItems = () => {
+    if (denied) return [];
     const swipeActions = resolveSwipeActions();
     const config = appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId);
     const sharePermitted = appAtomRegistry.get(
