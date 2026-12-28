@@ -112,6 +112,23 @@ describe("connectDeviceNotice", () => {
     expect(settle([host("b", [device("phone", 5_000)])], revoked).announced).toEqual(["phone"]);
   });
 
+  it("announces a key that returns to the host it was revoked on while another still lists it", () => {
+    const start = settle([host("a", []), host("b", [])], fresh);
+    const onB = device("x", 20);
+    const answered = settle([host("a", [device("x", 10)]), host("b", [onB])], start);
+    const revoked = settle([host("a", []), host("b", [onB])], answered);
+    const returned = settle([host("a", [device("x", 30)]), host("b", [onB])], revoked);
+
+    expect(answered).toMatchObject({ announced: ["x"], on: ["a", "b"] });
+    expect(revoked.announced).toEqual([]);
+    expect(returned).toMatchObject({ announced: ["x"], on: ["a"] });
+    // The same when this client never saw A without the key.
+    expect(settle([host("a", [device("x", 30)]), host("b", [onB])], answered)).toMatchObject({
+      announced: ["x"],
+      on: ["a"],
+    });
+  });
+
   it("does not let an alert answered after its key was revoked vouch for the key", () => {
     const start = settle([host("a", []), host("b", [])], fresh);
     const shown = connectDeviceNotice(

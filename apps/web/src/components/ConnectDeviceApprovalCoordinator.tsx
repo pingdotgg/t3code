@@ -151,8 +151,9 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
         {},
         ConnectDevicesSeenThrough,
       );
-    const remembered = answeredDevices ?? readAnswered();
-    if (pruneConnectDevicesAnswered(remembered, watched) !== remembered) {
+    // Nothing is read from storage for a client that watches no T3 Connect host.
+    const remembered = watched.length === 0 ? null : (answeredDevices ?? readAnswered());
+    if (remembered !== null && pruneConnectDevicesAnswered(remembered, watched) !== remembered) {
       updateAnswered((current) => pruneConnectDevicesAnswered(current, watched));
     }
     const { quiet, ...notice } = connectDeviceNotice(watched, seen, ownKey ?? null, readAnswered);

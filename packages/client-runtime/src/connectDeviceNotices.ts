@@ -70,22 +70,26 @@ const lists = (host: ListedHost | undefined, thumbprint: string, approvedAt: num
   ) === true;
 
 /**
- * Forgets answered keys that a loaded host no longer lists with that approval time, so a revoked
- * key is announced again. Returns the same record when nothing changed.
+ * Forgets a key on every host once a loaded host no longer lists it with the approval time it was
+ * answered at: after a revocation the key's return is announced, whatever other hosts still list.
+ * Returns the same record when nothing changed.
  */
 export function pruneConnectDevicesAnswered(
   answered: ConnectDevicesAnswered,
   hosts: ReadonlyArray<ListedHost>,
 ): ConnectDevicesAnswered {
-  let next: Record<string, number> | undefined;
+  const thumbprintOf = (entry: string) => entry.slice(entry.lastIndexOf(":") + 1);
+  const revoked = new Set<string>();
   for (const entry in answered) {
-    const split = entry.lastIndexOf(":");
-    const host = hosts.find(({ environmentId }) => environmentId === entry.slice(0, split));
-    if (host === undefined || lists(host, entry.slice(split + 1), answered[entry]!)) continue;
-    next ??= { ...answered };
-    delete next[entry];
+    const thumbprint = thumbprintOf(entry);
+    const environmentId = entry.slice(0, -thumbprint.length - 1);
+    const host = hosts.find((listed) => listed.environmentId === environmentId);
+    if (host !== undefined && !lists(host, thumbprint, answered[entry]!)) revoked.add(thumbprint);
   }
-  return next ?? answered;
+  if (revoked.size === 0) return answered;
+  return Object.fromEntries(
+    Object.entries(answered).filter(([entry]) => !revoked.has(thumbprintOf(entry))),
+  );
 }
 
 /** Remembers an answered notice's keys, those its host still lists: an alert can outlive them. */
