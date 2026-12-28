@@ -365,7 +365,7 @@ describe("scan cache round trip", () => {
     },
   );
 
-  it("re-parses a v14 Codex entry that skipped records and restarts a clean one when it grows", () => {
+  it("re-parses older Codex entries that skipped records and restarts a clean v14 one when it grows", () => {
     const codex = (malformedRecords: readonly number[]): CachedFile => ({
       size: 10,
       mtimeMs: 100,
@@ -389,6 +389,9 @@ describe("scan cache round trip", () => {
       size: -1,
       position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
     });
+    const v23 = decodeScanCache({ ...v14, version: 23 }, TEST_FORMAT_MAP);
+    expect(v23.get("/skipped-codex.jsonl")).toEqual(restored.get("/skipped-codex.jsonl"));
+    expect(v23.get("/clean-codex.jsonl")).toEqual(codex([]));
     // Served while unchanged, but its state predates the latest snapshot time, so it cannot resume.
     expect(restored.get("/clean-codex.jsonl")).toEqual({
       ...codex([]),

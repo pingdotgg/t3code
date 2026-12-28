@@ -321,6 +321,17 @@ describe("parseCodexLine", () => {
 
     expect(parsed.map((record) => record.totals.outputTokens)).toEqual([111, 95, 116, 56, 58, 60]);
     expect(state.malformedRecords).toBe(0);
+
+    // A process repeating its latest snapshot after the other one wrote is not a new request.
+    const repeats = [
+      at("41.000", counters(9531, 58), counters(37498, 264)),
+      at("41.100", counters(16435, 60), counters(60746, 343)),
+      at("42.000", counters(100, 7), counters(37598, 271)),
+      at("42.100", counters(16435, 60), counters(60746, 343)),
+      at("43.000", counters(200, 9), counters(60946, 352)),
+    ].flatMap((line) => parseCodexRecords(line, state));
+    expect(repeats.map((record) => record.totals.outputTokens)).toEqual([7, 9]);
+    expect(state.malformedRecords).toBe(0);
   });
 
   // A forked/subagent rollout opens with the parent's history copied in and

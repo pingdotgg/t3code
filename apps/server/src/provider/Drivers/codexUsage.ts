@@ -69,6 +69,13 @@ function rebaseCodexUsage(state: CodexScanState, cumulative: CodexTokenUsage, ti
   if (cumulative.input_tokens + cumulative.output_tokens === 0) delete state.sequenceStartSignature;
 }
 
+function sameCodexUsage(left: CodexTokenUsage, right: CodexTokenUsage) {
+  return CODEX_USAGE_FIELDS.every((key) => left[key] === right[key]);
+}
+
+// Far more than the Codex processes that ever share one rollout; bounds the saved state.
+const MAX_PAUSED_SEQUENCES = 8;
+
 function advanceCodexUsage(previous: CodexTokenUsage | null, last: CodexTokenUsage) {
   return readCodexTokenUsage(
     Object.fromEntries(CODEX_USAGE_FIELDS.map((key) => [key, (previous?.[key] ?? 0) + last[key]])),
@@ -144,6 +151,9 @@ export const CodexScanState = Schema.Struct({
   // Optional so scan states cached before these fields existed stay valid.
   sequenceStartSignature: Schema.mutableKey(Schema.optionalKey(Schema.String)),
   latestCumulativeAtMs: Schema.mutableKey(Schema.optionalKey(Schema.Finite)),
+  // Codex before 0.151 lets two processes append to one rollout, each with its own counters. These
+  // are the latest counters of the sequences other than the one `lastCumulativeUsage` follows.
+  pausedSequences: Schema.mutableKey(Schema.optionalKey(Schema.Array(CodexTokenUsage))),
   // `token_usage_record` usage since the last cumulative snapshot, one entry per record.
   unreportedRequests: Schema.mutableKey(
     Schema.optionalKey(Schema.mutable(Schema.Array(CodexUnreportedRequest))),
@@ -347,11 +357,7 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
     return [];
   }
 
-  if (
-    cumulative !== null &&
-    previous !== null &&
-    CODEX_USAGE_FIELDS.every((key) => cumulative[key] === previous[key])
-  ) {
+  if (cumulative !== null && previous !== null && sameCodexUsage(cumulative, previous)) {
     return [];
   }
 
@@ -364,7 +370,7 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
   let unreported: readonly CodexUnreportedRequest[] = [];
   if (cumulative !== null) {
     // A session resumed in a new Codex process restarts its cumulative counters at this request.
-    const restarted = CODEX_USAGE_FIELDS.every((key) => cumulative[key] === last[key]);
+    const restarted = sameCodexUsage(cumulative, last);
     const sequenceStart = JSON.stringify([timestampMs, last]);
     // Only the same event is a replay; a later request can restart with identical counters.
     if (restarted && sequenceStart === state.sequenceStartSignature) {
@@ -373,20 +379,33 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
       if (latestCumulativeAtMs === undefined) delete state.latestCumulativeAtMs;
       return [];
     }
+    const paused = state.pausedSequences ?? [];
+    // Another process repeating its latest snapshot reports no new request.
+    if (!restarted && paused.some((counters) => sameCodexUsage(counters, cumulative))) {
+      state.lastCumulativeUsage = previous;
+      if (pending !== undefined) state.unreportedRequests = pending;
+      return [];
+    }
     // Forks and paginated continuations can inherit totals without copying a counter snapshot, and
     // a later request can continue from an earlier snapshot; a re-emitted old snapshot is not later.
     // Only bill the latest request, and require the unseen prefix to be valid usage too. A baseline
     // of unknown age (a scan state cached before every move dated it) cannot order the snapshot.
     const lowered =
       previous !== null && CODEX_USAGE_FIELDS.some((key) => cumulative[key] < previous[key]);
+    const start = readCodexTokenUsage(
+      Object.fromEntries(CODEX_USAGE_FIELDS.map((key) => [key, cumulative[key] - last[key]])),
+    );
+    const resumed =
+      start === null ? undefined : paused.find((counters) => sameCodexUsage(counters, start));
+    // A request that starts below the baseline cannot follow it, even when its total is higher.
     const rewound =
-      lowered && latestCumulativeAtMs !== undefined && timestampMs > latestCumulativeAtMs;
-    const reconciled =
-      previous === null || rewound
-        ? readCodexTokenUsage(
-            Object.fromEntries(CODEX_USAGE_FIELDS.map((key) => [key, cumulative[key] - last[key]])),
-          ) !== null
-        : CODEX_USAGE_FIELDS.every((key) => cumulative[key] - previous[key] === last[key]);
+      previous !== null &&
+      CODEX_USAGE_FIELDS.some((key) => cumulative[key] - last[key] < previous[key]) &&
+      latestCumulativeAtMs !== undefined &&
+      timestampMs > latestCumulativeAtMs;
+    const continued = previous !== null && start !== null && sameCodexUsage(start, previous);
+    const switched = !continued && (rewound || resumed !== undefined);
+    const reconciled = start !== null && (previous === null || continued || switched);
     if (!restarted && !reconciled) {
       const bridged = unreportedRequests(previous, cumulative, last, pending);
       if (bridged === null) {
@@ -406,8 +425,14 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
         return [];
       }
       unreported = bridged;
-    } else if (!restarted && rewound) {
+    } else if (!restarted && switched) {
       noteMalformedRecord(state, timestampMs, discardedRequests(pending, last));
+    }
+    if (previous !== null && (restarted || switched)) {
+      state.pausedSequences = [
+        ...paused.filter((counters) => counters !== resumed),
+        previous,
+      ].slice(-MAX_PAUSED_SEQUENCES);
     }
     if (restarted) state.sequenceStartSignature = sequenceStart;
   } else {

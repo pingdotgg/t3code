@@ -11,7 +11,7 @@ import { CLAUDE_SYNTHETIC_MODEL } from "../provider/Drivers/claudeUsage.ts";
 import { mergeUsageCopies } from "./usageAggregation.ts";
 import { GUARD_LENGTH, type TranscriptParsePosition } from "./usageTranscriptReader.ts";
 
-const USAGE_SCAN_CACHE_VERSION = 23 as const;
+const USAGE_SCAN_CACHE_VERSION = 24 as const;
 const SPEED_COMPATIBLE_SINCE_VERSION = 4;
 
 /**
@@ -19,9 +19,10 @@ const SPEED_COMPATIBLE_SINCE_VERSION = 4;
  * replace it, dropping saved usage for deleted transcripts. Separate files keep
  * the newer one; older files are removed once it is saved.
  */
-export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v23.json";
+export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v24.json";
 /** Older versions that saved a `.changes` file next to their snapshot. */
 export const LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES = [
+  "usage-scan-cache-v23.json",
   "usage-scan-cache-v22.json",
   "usage-scan-cache-v21.json",
   "usage-scan-cache-v20.json",
@@ -561,7 +562,7 @@ export function decodeScanCache(
       continue;
     }
     // Keep history for deleted rollouts, but re-parse incompatible reducer state: v13 1h cache
-    // writes, v14 Codex ledgers, v15 rewound Codex counters, v17 time-keyed Grok turns, v18 Grok
+    // writes, v14 Codex ledgers, v24 interleaved Codex counters, v17 time-keyed Grok turns, v18 Grok
     // modelCalls, v19 Claude thinking tokens, v21 Grok negative model costs, `grokTurnFallback`
     // all-zero Grok model counts, `piCacheWrite1h` Pi one-hour cache writes.
     const legacy =
@@ -570,7 +571,7 @@ export function decodeScanCache(
       (entry.p === "pi" && root.piCacheWrite1h !== true) ||
       (format.state !== undefined &&
         (version < 6 ||
-          (entry.p === "codex" && (version < 14 || (version < 15 && malformedCount > 0)))));
+          (entry.p === "codex" && (version < 14 || (version < 24 && malformedCount > 0)))));
     // A corrupt state disqualifies the entry: resuming with it would attach
     // appended usage to the wrong model or replay fork-copied history.
     if (!legacy && !isValidState.get(entry.p)?.(entry.cs)) continue;
