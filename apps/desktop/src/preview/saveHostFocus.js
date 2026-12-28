@@ -31,4 +31,21 @@
       active && active !== document.body && active.tagName !== "WEBVIEW" ? active : null;
   }
   state.presses.push(guestId);
+  if (state.stopHiding) return;
+  // Fields save or close on blur, so hide the focus a press borrows and gives back.
+  // Focus moving into a guest has no relatedTarget; a person moving to another field has one.
+  const types = ["blur", "focusout", "focus", "focusin"];
+  const hide = (event) => {
+    if (event.target !== state.saved) return;
+    if (event.type === "blur" || event.type === "focusout") {
+      state.hidden = !state.restored && !event.relatedTarget;
+    }
+    if (state.hidden) event.stopImmediatePropagation();
+    if (event.type === "focusin") state.hidden = false;
+    if (state.restored && !state.hidden) state.stopHiding();
+  };
+  state.stopHiding = () => {
+    for (const type of types) window.removeEventListener(type, hide, true);
+  };
+  for (const type of types) window.addEventListener(type, hide, true);
 })(__guestId__);
