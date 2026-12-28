@@ -505,10 +505,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const foreground = useAppForeground();
   const [viewingAtom] = useState(() => Atom.make(false));
   const [threadVisitTracker] = useState(() => createNitroThreadVisitTracker(viewingAtom));
+  // `useAtomMount` subscribes in a passive effect. Read the flag during render so its
+  // subscription is installed before this layout write can be evicted from the registry.
+  useAtomValue(viewingAtom);
   useLayoutEffect(() => {
     appAtomRegistry.set(viewingAtom, focused && foreground && inspectorPreview === undefined);
   }, [focused, foreground, inspectorPreview, viewingAtom]);
-  useAtomMount(threadVisitTracker(threadRef));
+  useAtomMount(
+    inspectorPreview === undefined ? threadVisitTracker(threadRef) : threadVisitTracker(null),
+  );
   useAtomMount(threadStreamHaptics(threadRef));
 
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));

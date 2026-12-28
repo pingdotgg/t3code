@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
 import {
   createAppReturningAtom,
@@ -14,6 +15,7 @@ import {
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
+import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
@@ -147,6 +149,27 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+});
+
+// A scheduled wake can happen without a newer server update. Refresh at the wake time so a
+// visible thread records the wake watermark and clears its Woke state immediately.
+const wakeAwareVisitShell = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get) => {
+    const shell = get(environmentThreadShells.threadShellAtom(ref));
+    if (shell === null) return null;
+    const nowMs = Date.now();
+    const wokeAt = threadWokeAt(shell, { now: new Date(nowMs).toISOString() });
+    const wakeAtMs = shell.snoozedUntil == null ? NaN : Date.parse(shell.snoozedUntil);
+    if (wokeAt === null && wakeAtMs > nowMs) {
+      const timer = setTimeout(
+        () => get.refreshSelf(),
+        Math.min(wakeAtMs - nowMs + 50, 2_147_483_647),
+      );
+      get.addFinalizer(() => clearTimeout(timer));
+    }
+    return { ...shell, wokeAt };
+  }).pipe(Atom.withLabel(`nitro-thread-visit-shell:${key}`));
 });
 
 // Kept outside the atom, so a rebuild of it does not look like a return to the steady rows.
@@ -499,7 +522,7 @@ export function sendMessage(
 export function createNitroThreadVisitTracker(viewingAtom: Atom.Atom<boolean>) {
   return createThreadVisitTracker({
     threadOpens: appThreadOpens,
-    threadShellAtom: environmentThreadShells.threadShellAtom,
+    threadShellAtom: (ref) => wakeAwareVisitShell(threadKey(ref)),
     sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
     visit: threadEnvironment.visit,
     viewingAtom,

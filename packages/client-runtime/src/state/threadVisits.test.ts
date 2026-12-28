@@ -1,5 +1,6 @@
 import { it as effectIt } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ShellStreamItem,
@@ -65,11 +66,13 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   let pendingResult: Effect.Effect<void, string> | undefined;
   const attempts: Array<VisitThreadInput> = [];
   const sessionGenerationAtom = Atom.make(1);
+  const viewingAtom = Atom.make(true);
   const threadOpens = makeThreadOpenLedger();
   const tracker = createThreadVisitTracker({
     threadOpens,
     threadShellAtom: () => shellAtom,
     sessionGenerationAtom: () => sessionGenerationAtom,
+    viewingAtom,
     visit: {
       label: "test-visit",
       run: (_registry, value) =>
@@ -99,6 +102,8 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
     },
     reconnect: () => registry.set(sessionGenerationAtom, registry.get(sessionGenerationAtom) + 1),
     mount: () => registry.mount(tracker(ref)),
+    mountTarget: (target: ScopedThreadRef | null) => registry.mount(tracker(target)),
+    setViewing: (value: boolean) => registry.set(viewingAtom, value),
     setOnline: (value: boolean) => {
       online = value;
     },
@@ -175,6 +180,52 @@ it("drops a pending visit when the thread is no longer viewed", () => {
   unmount();
   vi.advanceTimersByTime(VISIT_DISPATCH_THROTTLE_MS);
   expect(t.visits).toHaveLength(1);
+});
+
+it("keeps the viewing atom alive through mount and releases the tracker on unmount", () => {
+  using t = setup("thread-viewing-lifecycle", {
+    updatedAt: at(10),
+    lastVisitedAt: at(0),
+    latestRun: null,
+  });
+  t.setViewing(false);
+  const unmount = t.mount();
+  expect(t.visits).toEqual([]);
+
+  t.setViewing(true);
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+
+  unmount();
+  vi.advanceTimersByTime(1);
+  t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
+  expect(t.visits).toHaveLength(1);
+});
+
+it("does not claim an open for an inspector preview, then sends opened on expansion", () => {
+  using t = setup("thread-preview-expansion", {
+    updatedAt: at(10),
+    lastVisitedAt: at(0),
+    latestRun: null,
+  });
+  const previewUnmount = t.mountTarget(null);
+  expect(t.visits).toEqual([]);
+  previewUnmount();
+
+  t.mountTarget(t.ref);
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+});
+
+it("uses a newer wokeAt as the visit watermark even when updatedAt has not advanced", () => {
+  using t = setup("thread-wake-watermark", {
+    updatedAt: at(10),
+    lastVisitedAt: at(10),
+    latestRun: null,
+  });
+  t.mount();
+  vi.advanceTimersByTime(1_000);
+  t.update({ wokeAt: at(15) });
+
+  expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(15) }]);
 });
 
 it("retries a failed visit when the same shell returns after reconnect", async () => {
