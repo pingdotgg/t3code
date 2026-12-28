@@ -400,3 +400,62 @@ it("adds a folder typed in New thread on the active draft's machine", async () =
   await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
   expect(scopes.addProject.mock.calls[0]?.[0]).toMatchObject({ environmentId: "remote" });
 });
+
+it("adds a folder typed in New thread on the highlighted project's machine", async () => {
+  setup();
+  scopes.hasRemote = true;
+  const local: EnvironmentProject = {
+    id: ProjectId.make("local-app"),
+    environmentId,
+    title: "local-app",
+    workspaceRoot: "/workspace/local-app",
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: "2026-12-13T00:00:00.000Z",
+    updatedAt: "2026-12-13T00:00:00.000Z",
+  };
+  scopes.projects = [
+    local,
+    {
+      ...local,
+      id: ProjectId.make("remote-app"),
+      environmentId: EnvironmentId.make("remote"),
+      title: "remote-app",
+      workspaceRoot: "/remote/remote-app",
+    },
+  ];
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "new-thread-in" }));
+  const remote = page.getByRole("option", { name: /remote-app/ });
+  await expect.element(remote).toBeVisible();
+  // Whichever order the rows are in, two rows wrap onto the remote one.
+  await userEvent.keyboard("{ArrowDown}");
+  if (!remote.element().hasAttribute("data-highlighted")) await userEvent.keyboard("{ArrowDown}");
+  await expect.element(remote).toHaveAttribute("data-highlighted");
+  await userEvent.keyboard("~/app{Enter}");
+
+  await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+  expect(scopes.addProject.mock.calls[0]?.[0]).toMatchObject({ environmentId: "remote" });
+});
+
+it("forgets the machine typed on in Add project after going back to New thread", async () => {
+  setup();
+  scopes.hasRemote = true;
+  scopes.activeDraftThread = { environmentId: "local", projectId: "demo" };
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "new-thread-in" }));
+  await page.getByRole("option", { name: /Add project/ }).click();
+  const remote = page.getByRole("option", { name: /Build machine/ });
+  await expect.element(remote).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(remote).toHaveAttribute("data-highlighted");
+  await userEvent.keyboard("/{Backspace}");
+  await expect.element(remote).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("option", { name: /Add project/ })).toBeVisible();
+  await page.getByRole("combobox").fill("/workspace/app");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+  expect(scopes.addProject.mock.calls[0]?.[0]).toMatchObject({ environmentId: "local" });
+});

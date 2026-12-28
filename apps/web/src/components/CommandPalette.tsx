@@ -313,9 +313,8 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
+const ADD_PROJECT_ENVIRONMENTS_GROUP = "environments";
 const NEW_THREAD_IN_GROUP = "projects";
-const addProjectEnvironmentItemValue = (environmentId: EnvironmentId) =>
-  `action:add-project:environment:${environmentId}`;
 const latestProjectOpen = new Map<DraftId | null, symbol>();
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
@@ -632,6 +631,8 @@ function OpenCommandPaletteDialog(props: {
   const [addProjectEnvironmentId, setAddProjectEnvironmentId] = useState<EnvironmentId | null>(
     null,
   );
+  // The machine highlighted when a path was typed; it belongs to the view it was typed in.
+  const [typedPathEnvironmentId, setTypedPathEnvironmentId] = useState<EnvironmentId | null>(null);
   const [isPickingProjectFolder, setIsPickingProjectFolder] = useState(false);
   const [addProjectCloneFlow, setAddProjectCloneFlow] = useState<AddProjectCloneFlow | null>(null);
   const [newProjectFlow, setNewProjectFlow] = useState<{
@@ -849,11 +850,12 @@ function OpenCommandPaletteDialog(props: {
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const browseEnvironmentId =
     workspaceFolder?.thread.environmentId ??
+    typedPathEnvironmentId ??
     addProjectEnvironmentId ??
-    addProjectEnvironmentOptions.find(
-      (option) => option.isConnected && option.environmentId === currentProjectEnvironmentId,
-    )?.environmentId ??
-    defaultAddProjectEnvironmentId;
+    (currentProjectEnvironmentId !== null &&
+    connectedEnvironmentIds.has(currentProjectEnvironmentId)
+      ? currentProjectEnvironmentId
+      : defaultAddProjectEnvironmentId);
   const canCreateProject = useEnvironmentScope(browseEnvironmentId, AuthOrchestrationOperateScope);
   const browseEnvironment =
     environments.find((environment) => environment.environmentId === browseEnvironmentId) ?? null;
@@ -872,11 +874,16 @@ function OpenCommandPaletteDialog(props: {
       desktopLocalBootstraps.find((bootstrap) => bootstrap.httpBaseUrl === displayUrl)?.id ?? null
     );
   })();
+  // Typing a path never shows sources, so it does not move this query to another machine.
+  const discoveryEnvironmentId =
+    workspaceFolder?.thread.environmentId ??
+    addProjectEnvironmentId ??
+    defaultAddProjectEnvironmentId;
   const sourceControlDiscovery = useEnvironmentQuery(
-    browseEnvironmentId === null
+    discoveryEnvironmentId === null
       ? null
       : sourceControlEnvironment.discovery({
-          environmentId: browseEnvironmentId,
+          environmentId: discoveryEnvironmentId,
           input: {},
         }),
   );
@@ -1152,6 +1159,7 @@ function OpenCommandPaletteDialog(props: {
     viewGeneration.current += 1;
     browseNavigation.invalidate();
     setPendingBrowseItemValue(null);
+    setTypedPathEnvironmentId(null);
     dispatchSearch({ type: "push", view });
     highlightClearedRef.current = true;
     setHighlightedItemValue(null);
@@ -1165,7 +1173,8 @@ function OpenCommandPaletteDialog(props: {
     setIsRemoteProjectLookingUp(false);
     setAddProjectCloneFlow(null);
     setNewProjectFlow(null);
-    if (viewStack.length <= 1) {
+    setTypedPathEnvironmentId(null);
+    if (viewStack.length <= 1 || currentView?.groups[0]?.value === ADD_PROJECT_ENVIRONMENTS_GROUP) {
       setAddProjectEnvironmentId(null);
     } else if (newProjectFlow?.sourcesEnvironmentId) {
       setAddProjectEnvironmentId(newProjectFlow.sourcesEnvironmentId);
@@ -1174,27 +1183,26 @@ function OpenCommandPaletteDialog(props: {
     setHighlightedItemValue(null);
   });
 
+  function chooseTypedPathEnvironment(nextQuery: string): void {
+    const viewGroup = currentView?.groups[0]?.value;
+    const isMachineList =
+      viewGroup === ADD_PROJECT_ENVIRONMENTS_GROUP || viewGroup === ADD_PROJECT_ENTRY_GROUP;
+    if (isBrowsing || (!isMachineList && viewGroup !== NEW_THREAD_IN_GROUP)) return;
+    const highlightedValue = highlight.getState().value;
+    // "~" matches no row, so "~/" keeps the machine chosen at its first character.
+    const startsOver = query === "" || !nextQuery.startsWith(query);
+    if (highlightedValue === null && !startsOver) return;
+    // Only the machine list targets its first row by default; New thread uses the active machine.
+    const item =
+      highlightedValue !== null || isMachineList ? findActiveItem(highlightedValue) : null;
+    const environmentId = (item?.kind === "action" && item.environmentId) || null;
+    if (environmentId !== null || startsOver) setTypedPathEnvironmentId(environmentId);
+  }
+
   function handleQueryChange(nextQuery: string, source: EventTarget | null): void {
     browseNavigation.invalidate();
     setPendingBrowseItemValue(null);
-    const highlightedValue = highlight.getState().value;
-    // "~" and "C:" match no machine, so a path keeps the machine chosen before its first character.
-    const typedOnMachine =
-      query === "" || highlightedValue !== null || !nextQuery.startsWith(query)
-        ? addProjectEnvironmentOptions.find(
-            (option) =>
-              addProjectEnvironmentItemValue(option.environmentId) ===
-              findActiveItem(highlightedValue)?.value,
-          )
-        : undefined;
-    if (typedOnMachine) setAddProjectEnvironmentId(typedOnMachine.environmentId);
-    const typedPlatform = typedOnMachine
-      ? getEnvironmentBrowsePlatform(
-          environments.find(
-            (environment) => environment.environmentId === typedOnMachine.environmentId,
-          )?.serverConfig?.environment.platform.os,
-        )
-      : browseEnvironmentPlatform;
+    chooseTypedPathEnvironment(nextQuery);
     clearTypedHighlight();
     if (isRemoteProjectRepositoryStep && nextQuery !== query) {
       cloneLookupGeneration.current += 1;
@@ -1205,7 +1213,8 @@ function OpenCommandPaletteDialog(props: {
     if (
       source instanceof HTMLInputElement &&
       resolvedQuery === nextQuery &&
-      (canBrowsePaths && isFilesystemBrowseQuery(resolvedQuery, typedPlatform)) !== isBrowsing
+      (canBrowsePaths && isFilesystemBrowseQuery(resolvedQuery, browseEnvironmentPlatform)) !==
+        isBrowsing
     ) {
       remountSelectionRef.current = {
         value: resolvedQuery,
@@ -1428,7 +1437,7 @@ function OpenCommandPaletteDialog(props: {
       groups: buildAddProjectSourceGroups(
         environmentId,
         buildPaletteRemoteSourceReadiness(
-          browseEnvironmentId === environmentId ? sourceControlDiscovery.data : null,
+          discoveryEnvironmentId === environmentId ? sourceControlDiscovery.data : null,
           messages,
         ),
       ),
@@ -1442,6 +1451,7 @@ function OpenCommandPaletteDialog(props: {
   ): CommandPaletteActionItem => ({
     kind: "action",
     value,
+    environmentId: option.environmentId,
     searchTerms: [option.label, option.environmentId, option.isPrimary ? "this device" : ""],
     title: option.label,
     description: option.isConnected
@@ -1469,7 +1479,7 @@ function OpenCommandPaletteDialog(props: {
   const addProjectEnvironmentItems = orderedAddProjectEnvironmentOptions.map((option) =>
     buildEnvironmentItem(
       option,
-      addProjectEnvironmentItemValue(option.environmentId),
+      `action:add-project:environment:${option.environmentId}`,
       startAddProjectSourceSelection,
     ),
   );
@@ -1479,7 +1489,7 @@ function OpenCommandPaletteDialog(props: {
 
   const addProjectEnvironmentGroups = [
     {
-      value: "environments",
+      value: ADD_PROJECT_ENVIRONMENTS_GROUP,
       label: gt`Environments`,
       items: addProjectEnvironmentItems,
     },
@@ -1542,7 +1552,7 @@ function OpenCommandPaletteDialog(props: {
         return buildAddProjectSourceGroups(
           addProjectEntry.environmentId,
           buildPaletteRemoteSourceReadiness(
-            browseEnvironmentId === addProjectEntry.environmentId
+            discoveryEnvironmentId === addProjectEntry.environmentId
               ? sourceControlDiscovery.data
               : null,
             messages,
@@ -2195,7 +2205,7 @@ function OpenCommandPaletteDialog(props: {
         )
       : currentView?.groups[0]?.value === ADD_PROJECT_ENTRY_GROUP
         ? addProjectEntryGroups()
-        : currentView?.groups[0]?.value === "environments"
+        : currentView?.groups[0]?.value === ADD_PROJECT_ENVIRONMENTS_GROUP
           ? addProjectEnvironmentGroups
           : currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP
             ? [
