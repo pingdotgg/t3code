@@ -284,3 +284,9 @@ export function sourceControlInstallHintText(hint: string, resolve: M = mSource)
   const known = INSTALL_HINTS.find((entry) => mSource(entry) === hint);
   return known === undefined ? hint : resolve(known);
 }
+
+export function linuxMigrationConfirmation(hosts: string, resolve: M = mSource): string {
+  return resolve(
+    msg`Install AK Code on ${{ hosts }} using the connected terminal? The Linux user service will restart. Chats, settings and pairings stay in place. Finish active runs first.`,
+  );
+}

@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  AuthTerminalOperateScope,
   AuthEnvironmentMaintainScope,
   sessionGrantsScope,
   type AuthSessionState,
@@ -11,9 +12,12 @@ import type {
   ServerSelfUpdateCapability,
 } from "@t3tools/contracts/environment";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
-import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  linuxMigrationConfirmation,
+  managedUpdatesDenial,
+} from "@t3tools/client-runtime/contract-labels";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
-import { environmentSession } from "~/state/session";
+import { environmentSession, useEnvironmentScope } from "~/state/session";
 import {
   refusedUpdateReason,
   serverUpdateFailureText,
@@ -42,7 +46,6 @@ import { environmentPresentations } from "~/state/presentation";
 import { ManagedControl } from "./ManagedPolicy";
 import { manualServerUpdateCommand } from "~/versionSkew";
 import {
-  AKCODE_ARCH_INSTALL_COMMAND,
   AKCODE_RELEASES_LATEST_URL,
   crossesReleaseTrack,
   isAkCodeReleaseVersion,
@@ -329,6 +332,60 @@ export function ServerUpdateProgress({
 }
 
 /** client-runtime owns self-updates so unmounting during reconnect preserves operation state. */
+export function LinuxMigrationButton({
+  environmentId,
+  serverLabel,
+  size = "xs",
+  variant = "outline",
+  className,
+  appearance,
+}: Pick<ServerUpdateTarget, "environmentId" | "serverLabel"> & UpdateButtonProps) {
+  const m = useMessages();
+  const gt = useGT();
+  const [busy, setBusy] = useState(false);
+  const canMaintain = useAtomValue(
+    serverEnvironment.installAndMigrate.permissionAtom(environmentId),
+  );
+  const canOperate = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
+  const migrate = useAtomCommand(serverEnvironment.installAndMigrate, { reportFailure: true });
+  const onClick = async () => {
+    if (
+      pendingUpdateEnvironmentIds.has(environmentId) ||
+      !(await requestConfirmDialog(linuxMigrationConfirmation(serverLabel, m)))
+    )
+      return;
+    if (pendingUpdateEnvironmentIds.has(environmentId)) return;
+    pendingUpdateEnvironmentIds.add(environmentId);
+    setBusy(true);
+    const runMigration = async () => {
+      const result = await migrate({ environmentId, input: { track: "akcode" } });
+      if (result._tag === "Success")
+        toastManager.add({
+          type: "success",
+          title: gt`Migrated to AK Code`,
+          description: serverLabel,
+        });
+    };
+    await runMigration().finally(() => {
+      pendingUpdateEnvironmentIds.delete(environmentId);
+      setBusy(false);
+    });
+  };
+  const text = busy ? gt`Installing…` : gt`Migrate to AK Code`;
+  return (
+    <Button
+      size={appearance === "icon" ? "icon-xs" : size}
+      variant={variant}
+      className={className}
+      disabled={busy || !canMaintain || !canOperate}
+      aria-label={gt`${{ action: text }} for ${{ serverLabel }}`}
+      onClick={() => void onClick()}
+    >
+      {appearance === "icon" ? <CircleArrowUpIcon className="size-3.5" /> : text}
+    </Button>
+  );
+}
+
 export function ServerUpdateAction({
   environmentId,
   serverLabel,
@@ -385,16 +442,12 @@ export function ServerUpdateAction({
       toastManager.add({
         type: "success",
         title: requiresAkCodeMigration
-          ? isLinuxHost
-            ? gt`AK Code installer copied`
-            : gt`AK Code download link copied`
+          ? gt`AK Code download link copied`
           : updatesInstall
             ? gt`Update command copied`
             : gt`Relaunch command copied`,
         description: requiresAkCodeMigration
-          ? isLinuxHost
-            ? gt`Run \`${{ command }}\` on ${{ serverLabel }} to switch it to AK Code while keeping your data and pairing.`
-            : gt`Open ${{ command }} on ${{ serverLabel }} to install AK Code while keeping your data and pairing.`
+          ? gt`Open ${{ command }} on ${{ serverLabel }} to install AK Code while keeping your data and pairing.`
           : updatesInstall
             ? gt`Run \`${{ command }}\` on ${{ serverLabel }}, then restart t3 with your usual options.`
             : gt`Stop t3 on ${{ serverLabel }}, then relaunch with \`${{ command }}\` using the same subcommand and options. This does not update an installed t3 command.`,
@@ -471,21 +524,25 @@ export function ServerUpdateAction({
     );
   }
 
+  if (requiresAkCodeMigration && isLinuxHost) {
+    return (
+      <LinuxMigrationButton
+        {...{ environmentId, serverLabel, size, variant, className, appearance }}
+      />
+    );
+  }
+
   if (refusedCrossing({ selfUpdate, targetVersion, channel }, serverVersion)) {
     return <CrossTrackNote />;
   }
 
   const manualCommand = requiresAkCodeMigration
-    ? isLinuxHost
-      ? AKCODE_ARCH_INSTALL_COMMAND
-      : AKCODE_RELEASES_LATEST_URL
+    ? AKCODE_RELEASES_LATEST_URL
     : selfUpdate === null
       ? manualServerUpdateCommand(targetVersion, installation)
       : null;
   const actionLabel = requiresAkCodeMigration
-    ? isLinuxHost
-      ? gt`Copy AK Code installer`
-      : gt`Copy AK Code link`
+    ? gt`Copy AK Code link`
     : manualCommand !== null
       ? updatesInstall
         ? gt`Copy update command`
@@ -567,10 +624,8 @@ export function OutdatedServerUpdateAction({
     onCopy: ({ command }) => {
       toastManager.add({
         type: "success",
-        title: isLinuxHost ? gt`AK Code installer copied` : gt`AK Code download link copied`,
-        description: isLinuxHost
-          ? gt`Run \`${{ command }}\` on ${{ serverLabel }} to switch it to AK Code while keeping your data and pairing.`
-          : gt`Open ${{ command }} on ${{ serverLabel }} to install AK Code while keeping your data and pairing.`,
+        title: gt`AK Code download link copied`,
+        description: gt`Open ${{ command }} on ${{ serverLabel }} to install AK Code while keeping your data and pairing.`,
       });
     },
     onError: (error) => {
@@ -608,11 +663,13 @@ export function OutdatedServerUpdateAction({
         : {}),
     });
   };
+  if (requiresAkCodeMigration && isLinuxHost)
+    return <LinuxMigrationButton environmentId={environmentId} serverLabel={serverLabel} />;
   if (requiresAkCodeMigration) {
-    const command = isLinuxHost ? AKCODE_ARCH_INSTALL_COMMAND : AKCODE_RELEASES_LATEST_URL;
+    const command = AKCODE_RELEASES_LATEST_URL;
     return (
       <Button size="xs" variant="outline" onClick={() => copyToClipboard(command, { command })}>
-        {isLinuxHost ? gt`Copy AK Code installer` : gt`Copy AK Code link`}
+        {gt`Copy AK Code link`}
       </Button>
     );
   }

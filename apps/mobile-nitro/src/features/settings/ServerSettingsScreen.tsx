@@ -1,3 +1,5 @@
+import { linuxMigrationConfirmation } from "@t3tools/client-runtime/contract-labels";
+import { isAkCodeServer } from "@t3tools/shared/cliRelease";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import {
   T3_TOOLS_TITLE,
@@ -44,7 +46,7 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { prompt } from "../../ui/uikit.ts";
+import { alert, confirmAlert, prompt } from "../../ui/uikit.ts";
 import { ChoiceRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
@@ -1018,6 +1020,40 @@ function MaintenanceSections(props: {
   readonly onOpenEnvironment: (environmentId: SettingsTarget["environmentId"]) => void;
 }) {
   const m = useMessages();
+  const [migrating, setMigrating] = useState(false);
+  const linuxHosts = props.targets.filter(
+    (t) =>
+      t.serverConfig.environment.platform?.os === "linux" &&
+      !isAkCodeServer(t.serverConfig.environment),
+  );
+  const migrate = async () => {
+    if (
+      linuxHosts.length &&
+      !(await confirmAlert({
+        title: m(msg("Migrate to AK Code")),
+        message: linuxMigrationConfirmation(linuxHosts.map((t) => t.label).join(", "), m),
+        confirmTitle: m(msg("Migrate to AK Code")),
+      }))
+    )
+      return;
+    setMigrating(true);
+    const runMigration = async () => {
+      for (const target of props.targets) {
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          linuxHosts.includes(target)
+            ? serverEnvironment.installAndMigrate
+            : serverEnvironment.migrateTrack,
+          { environmentId: target.environmentId, input: { track: "akcode" } },
+        );
+        if (result._tag === "Failure")
+          alert(target.label, m(msg("Headless runtime install failed")));
+      }
+    };
+    await runMigration().finally(() => {
+      setMigrating(false);
+    });
+  };
   const symbolOf = useEnvironmentSymbol();
   const feedback = props.projectSelected
     ? []
@@ -1086,13 +1122,10 @@ function MaintenanceSections(props: {
             title={m(msg("Migrate to AK Code"))}
             subtitle={m(msg("Use shared data and disable official auto-updates"))}
             onPress={() => {
-              for (const target of props.targets) {
-                void runAtomCommand(appAtomRegistry, serverEnvironment.migrateTrack, {
-                  environmentId: target.environmentId,
-                  input: { track: "akcode" },
-                });
-              }
+              if (migrating) return;
+              void migrate();
             }}
+            disabled={migrating}
           />
           <GroupedRow
             icon="arrow.uturn.backward"

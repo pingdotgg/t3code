@@ -1,3 +1,5 @@
+import { linuxMigrationConfirmation } from "@t3tools/client-runtime/contract-labels";
+import { isAkCodeServer } from "@t3tools/shared/cliRelease";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
@@ -867,6 +869,28 @@ function MobileAkCodeMigrationSection(props: { readonly targets: readonly Settin
   const gt = useGT();
   const migrateTrack = useAtomCommand(serverEnvironment.migrateTrack, { reportFailure: true });
   const moveDataDir = useAtomCommand(serverEnvironment.moveDataDirectory, { reportFailure: true });
+  const m = useMessages();
+  const installAndMigrate = useAtomCommand(serverEnvironment.installAndMigrate, {
+    reportFailure: true,
+  });
+  const [migrating, setMigrating] = useState(false);
+  const linuxHosts = props.targets.filter(
+    (t) =>
+      t.serverConfig.environment.platform?.os === "linux" &&
+      !isAkCodeServer(t.serverConfig.environment),
+  );
+  const migrate = async () => {
+    setMigrating(true);
+    const runMigration = async () => {
+      for (const target of props.targets) {
+        const switchHost = linuxHosts.includes(target) ? installAndMigrate : migrateTrack;
+        await switchHost({ environmentId: target.environmentId, input: { track: "akcode" } });
+      }
+    };
+    await runMigration().finally(() => {
+      setMigrating(false);
+    });
+  };
   const primary = props.targets[0];
   if (!primary) return null;
   return (
@@ -880,13 +904,19 @@ function MobileAkCodeMigrationSection(props: { readonly targets: readonly Settin
         value={gt`Use shared data and disable official auto-updates`}
         valuePosition="below"
         onPress={() => {
-          for (const target of props.targets) {
-            void migrateTrack({
-              environmentId: target.environmentId,
-              input: { track: "akcode" },
-            });
+          if (migrating) return;
+          if (linuxHosts.length === 0) {
+            void migrate();
+            return;
           }
+          void Dialog.confirm({
+            title: gt`Migrate to AK Code`,
+            message: linuxMigrationConfirmation(linuxHosts.map((t) => t.label).join(", "), m),
+            confirmText: gt`Migrate to AK Code`,
+            onConfirm: () => void migrate(),
+          });
         }}
+        disabled={migrating}
       />
       <View className="border-t border-border-subtle">
         <SettingsRow

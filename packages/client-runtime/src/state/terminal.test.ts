@@ -33,6 +33,7 @@ import {
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
+import { createEnvironmentSessionAtoms } from "./session.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
@@ -500,6 +501,7 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
     Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
   );
   return {
+    session: createEnvironmentSessionAtoms(runtime).sessionStateAtom(environmentId),
     atoms: createTerminalEnvironmentAtoms(runtime),
     attachInputs,
     observeInputs,
@@ -550,7 +552,24 @@ effectIt.effect("attach waits for a pending open of the same terminal", () =>
         return Stream.never;
       },
     });
-    const registry = AtomRegistry.make();
+    const registry = AtomRegistry.make({
+      initialValues: [
+        [
+          harness.session,
+          AsyncResult.success({
+            authenticated: true,
+            auth: {
+              policy: "remote-reachable",
+              bootstrapMethods: [],
+              sessionMethods: [],
+              sessionCookieName: "t3_session",
+            },
+            scopes: ["terminal:operate"],
+          }),
+          { skipInitialRun: true },
+        ],
+      ],
+    });
     const opened = runAtomCommand(registry, harness.atoms.open, {
       environmentId,
       input: { threadId, terminalId: "term-1", cwd: "/repo" },

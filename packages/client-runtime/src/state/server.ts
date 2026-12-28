@@ -1,3 +1,4 @@
+import { migrateConnectedHost } from "./linuxMigration.ts";
 import {
   errorI18nMessage,
   type MarkedText,
@@ -1803,6 +1804,11 @@ export function createServerEnvironmentAtoms<R, E>(
     migrateTrack: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:migrate-track",
       tag: WS_METHODS.serverMigrateTrack,
+    }),
+    installAndMigrate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:install-and-migrate",
+      tag: WS_METHODS.serverMigrateTrack,
+      execute: (input) => migrateConnectedHost(input),
     }),
     moveDataDirectory: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:move-data-directory",
