@@ -27,7 +27,7 @@ export function IssueCandidatesSheet(props: {
   readonly onQueryChange: (query: string) => void;
   readonly candidates: ReadonlyArray<Candidate>;
   readonly allowed: boolean;
-  readonly notice: string | null;
+  readonly notice?: string | null;
   readonly pending: boolean;
   readonly loadError: string | null;
   readonly onRetry: () => void;
@@ -37,6 +37,7 @@ export function IssueCandidatesSheet(props: {
   const gt = useGT();
   const labels = props.noun === "labels";
   const searching = props.query.trim().length > 0;
+  const inlineError = props.candidates.length > 0 ? props.loadError : null;
   return (
     <PullRequestSearchSheet
       title={props.title}
@@ -62,11 +63,16 @@ export function IssueCandidatesSheet(props: {
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom }}
           ListHeaderComponent={
-            props.notice ? (
+            props.notice || inlineError ? (
               <View className="items-start gap-2 pb-3">
-                <Text className="text-xs text-foreground-muted">{props.notice}</Text>
-                {props.loadError && props.candidates.length > 0 ? (
-                  <Button label={gt`Retry`} size="compact" onPress={props.onRetry} />
+                {props.notice ? (
+                  <Text className="text-xs text-foreground-muted">{props.notice}</Text>
+                ) : null}
+                {inlineError ? (
+                  <>
+                    <Text className="text-sm text-danger-foreground">{inlineError}</Text>
+                    <Button label={gt`Retry`} size="compact" onPress={props.onRetry} />
+                  </>
                 ) : null}
               </View>
             ) : undefined

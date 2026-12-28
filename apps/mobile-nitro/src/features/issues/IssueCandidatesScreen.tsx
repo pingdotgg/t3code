@@ -79,7 +79,7 @@ export function IssueCandidatesScreen(props: {
   readonly onQueryChange: (query: string) => void;
   readonly candidates: ReadonlyArray<IssueCandidate>;
   readonly allowed: boolean;
-  readonly notice: string | null;
+  readonly notice?: string | null;
   readonly pending: boolean;
   readonly loadError: string | null;
   readonly onRetry: () => void;
@@ -109,9 +109,14 @@ export function IssueCandidatesScreen(props: {
             <Text fontSize={13} color={theme.secondary} numberOfLines={0}>
               {props.notice}
             </Text>
-            {props.loadError && count > 0 ? (
-              <TextButton label={m(msg("Retry"))} onPress={props.onRetry} />
-            ) : null}
+          </View>
+        ) : null}
+        {props.loadError && count > 0 ? (
+          <View key="error" layout={{ gap: 8, paddingBottom: 12, alignItems: "flex-start" }}>
+            <Text fontSize={14} color={theme.danger} numberOfLines={0}>
+              {props.loadError}
+            </Text>
+            <TextButton label={m(msg("Retry"))} onPress={props.onRetry} />
           </View>
         ) : null}
         {count === 0 ? (

@@ -73,7 +73,6 @@ export function IssueFilterSearchScreen() {
       onQueryChange={setQuery}
       candidates={candidates}
       allowed
-      notice={candidates.length > 0 ? error : null}
       pending={known.isPending && !loaded}
       loadError={error}
       onRetry={() => mergedIssueCandidates.retry(appAtomRegistry, scopes)}
