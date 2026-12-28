@@ -257,6 +257,22 @@ describe("server browser element refs", () => {
     expect(await page.getByRole("textbox", { name: "parent" }).inputValue()).toBe("");
   });
 
+  // regression: #67661 focusing the already focused iframe again lost the keys that followed
+  it("types into an iframe inside a shadow root by ref and by focus", async () => {
+    await page.setContent("<div></div>");
+    await page.evaluate(
+      `document.querySelector("div").attachShadow({ mode: "open" }).innerHTML = '<iframe srcdoc="<textarea></textarea>"></iframe>'`,
+    );
+    const field = page.frameLocator("iframe").getByRole("textbox");
+    await field.waitFor();
+    const tree = String((await takeSnapshot()).accessibilityTree).split("\n");
+    const locator = locators(tree.find((line) => line.includes("textbox")))[0]!;
+
+    await ServerBrowserPage.type(page, { locator, text: "hello" });
+    await ServerBrowserPage.type(page, { text: " world" });
+    expect(await field.inputValue()).toBe("hello world");
+  });
+
   it("reports iframe element boxes where a click by coordinates reaches them", async () => {
     await page.setContent(
       `<body style="margin:0"><header style="height:48px"></header>

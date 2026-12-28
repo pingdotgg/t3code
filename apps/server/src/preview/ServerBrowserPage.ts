@@ -1186,9 +1186,10 @@ const focusFrameChain = async (page: Page, frame: Frame, remaining: () => number
       frameElement.evaluate((element) => {
         const target = element as unknown as {
           focus?: () => void;
-          ownerDocument: FrameFocus;
+          getRootNode: () => FrameFocus;
         };
-        if (target.ownerDocument.activeElement === target) return false;
+        // In a shadow root, the document names only the host as focused.
+        if (target.getRootNode().activeElement === target) return false;
         target.focus?.();
         return true;
       }),
