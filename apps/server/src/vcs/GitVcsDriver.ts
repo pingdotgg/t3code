@@ -1452,6 +1452,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   };
 
   const captureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path);
+  const timedOutIndexes = new Map<string, true>();
 
   // Index metadata (assume-unchanged / skip-worktree flags, gitlinks) keyed by cwd and the
   // checksum Git writes at the end of the index over its whole content. A stat can match a
@@ -2069,7 +2070,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 }),
               };
         const claimed =
-          captureIndex === undefined || input.rebuildIndex === true
+          captureIndex === undefined ||
+          input.rebuildIndex === true ||
+          timedOutIndexes.has(captureIndex.location.directory)
             ? undefined
             : yield* captureIndexes.claim({
                 ...captureIndex,
@@ -2585,6 +2588,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }).pipe(
             Effect.tapErrorTag("VcsProcessTimeoutError", () =>
               Effect.sync(() => {
+                // After a stat-only change the user's index may already be fresh.
+                // Don't run clean filters on the stale one again, even in the status probe.
+                if (captureIndex) {
+                  const { directory } = captureIndex.location;
+                  if (claimed) setBounded(timedOutIndexes, directory, true);
+                  // A rebuild can be slower for untracked files. Don't force it forever.
+                  else timedOutIndexes.delete(directory);
+                }
                 input.onStagingTimeout?.(
                   capture
                     .once({
@@ -2945,6 +2956,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             indexFile: keptIndexPath,
             tree: treeOid,
           });
+          timedOutIndexes.delete(captureIndex.location.directory);
         }
         if (previous === null) return null;
         // A turn start is committed at the previous checkpoint's time, after `landedOn`.
@@ -3372,12 +3384,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ] = lines;
       // A capture keeps no index for an ignored folder; one left from before must not be read.
       if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
+      const location = captureIndexes.locate({
+        gitCommonDir,
+        checkpointRef: input.toCheckpointRef,
+        cwd: input.cwd,
+      });
+      if (timedOutIndexes.has(location.directory)) return false;
       const unchanged = yield* captureIndexes.unchanged({
-        location: captureIndexes.locate({
-          gitCommonDir,
-          checkpointRef: input.toCheckpointRef,
-          cwd: input.cwd,
-        }),
+        location,
         fingerprint: Effect.gen(function* () {
           const config = yield* readCaptureConfig(input.cwd);
           return yield* captureIndexes.fingerprint({

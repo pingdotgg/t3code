@@ -2203,6 +2203,65 @@ it.effect("restores empty checkpoints without changing paths outside the workspa
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("checkpoint retry skips the stale clean filter pass after a staging timeout", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const live = yield* VcsProcess.VcsProcess;
+    let timeout = false;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) =>
+          timeout &&
+          input.operation === VcsProcess.CHECKPOINT_CAPTURE_OPERATION &&
+          input.args.includes("add")
+            ? Effect.fail(
+                new VcsProcessTimeoutError({
+                  operation: input.operation,
+                  command: "git",
+                  cwd,
+                  timeoutMs: 30_000,
+                }),
+              )
+            : live.run(input),
+      }),
+    );
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* git(["config", "filter.record.clean", "echo cleaned >> .git/cleaned && cat"]);
+    yield* fs.writeFileString(path.join(cwd, ".gitattributes"), "*.bin filter=record\n");
+    const file = path.join(cwd, "asset.bin");
+    yield* fs.writeFileString(file, "unchanged");
+    yield* fs.utimes(file, 946_684_800, 946_684_800);
+    yield* git(["add", ".gitattributes", "asset.bin"]);
+    yield* git(["commit", "-m", "tracked asset"]);
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    const record = path.join(cwd, ".git", "cleaned");
+    yield* fs.remove(record);
+
+    // Touch the file and refresh only the user's index, leaving the capture's stat stale.
+    yield* fs.utimes(file, 946_684_820, 946_684_820);
+    yield* git(["add", "asset.bin"]);
+    assert.isTrue(yield* fs.exists(record));
+    yield* fs.remove(record);
+
+    timeout = true;
+    const error = yield* Effect.flip(driver.checkpoints.captureCheckpoint({ cwd, checkpointRef }));
+    assert.strictEqual(error._tag, "VcsProcessTimeoutError");
+    timeout = false;
+
+    yield* fs.writeFileString(path.join(cwd, "file.txt"), "after timeout\n");
+    const next = CheckpointRef.make("refs/t3/checkpoints/next");
+    const copy = (fromCheckpointRef: CheckpointRef, toCheckpointRef: CheckpointRef) =>
+      driver.checkpoints.copyCheckpointRefIfUnchanged({ cwd, fromCheckpointRef, toCheckpointRef });
+    assert.isFalse(yield* copy(checkpointRef, next));
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: next });
+    assert.isFalse(yield* fs.exists(record));
+    assert.strictEqual((yield* git(["show", `${next}:file.txt`])).stdout.trim(), "after timeout");
+    assert.isTrue(yield* copy(next, CheckpointRef.make("refs/t3/checkpoints/later")));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("a timed-out first checkpoint prepares blobs without publishing a stale snapshot", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
