@@ -1603,21 +1603,26 @@ describe("pullCurrentBranch", () => {
         const remote = yield* makeTmpDir();
         const dep = yield* makeTmpDir();
         const addedDep = yield* makeTmpDir();
+        const offlineDep = yield* makeTmpDir();
         yield* initRepoWithCommit(dep);
         yield* initRepoWithCommit(addedDep);
+        yield* initRepoWithCommit(offlineDep);
         const { initialBranch } = yield* initRepoWithCommit(remote);
         yield* git(remote, ["submodule", "add", NodeURL.pathToFileURL(dep).href, "lib"]);
-        yield* git(remote, ["commit", "-m", "Add lib"]);
+        yield* git(remote, ["submodule", "add", NodeURL.pathToFileURL(offlineDep).href, "offline"]);
+        yield* git(remote, ["commit", "-m", "Add submodules"]);
         yield* git(cwd, ["clone", remote, "."]);
         yield* git(cwd, ["submodule", "update", "--init"]);
         yield* git(cwd, ["config", "submodule.recurse", "true"]);
         yield* git(cwd, ["config", "submodule.active", "."]);
-        yield* git(cwd, ["config", "fetch.recurseSubmodules", "false"]);
+        yield* git(cwd, ["config", "fetch.recurseSubmodules", "on-demand"]);
         yield* writeTextFile(dep, "README.md", "updated");
         yield* git(dep, ["commit", "-am", "Update lib"]);
         yield* git(NodePath.join(remote, "lib"), ["pull", "--ff-only"]);
         yield* git(remote, ["submodule", "add", NodeURL.pathToFileURL(addedDep).href, "added"]);
         yield* git(remote, ["commit", "-am", "Bump lib"]);
+        // An unreachable remote of a submodule the pull does not change must not matter.
+        yield* fs.remove(offlineDep, { recursive: true });
         yield* git(cwd, ["fetch", "origin"]);
         const target = yield* driver.prepareFastForward(cwd, initialBranch);
         assert.isNotNull(target);

@@ -237,7 +237,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
   const git = yield* GitVcsDriver.GitVcsDriver;
   const fileSystem = yield* FileSystem.FileSystem;
 
-  const autoPullsBlockedByChanges = new Set<string>();
+  const skippedAutoPulls = new Set<string>();
 
   // Nested projects and path aliases must share the checkout's branch-mutation lease.
   const checkoutRoot = (rootPath: string) =>
@@ -501,9 +501,9 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
           if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
           return local;
         });
-        // The scan under the lease decides. Scan before it only to spare a checkout that keeps its
-        // local changes a fetch on every poll.
-        if (autoPullsBlockedByChanges.has(cwd)) {
+        // The scan under the lease decides. Scan before it only to spare a checkout that stays dirty
+        // or on another branch a fetch on every poll.
+        if (skippedAutoPulls.has(cwd)) {
           const before = yield* readCandidate;
           if (typeof before === "string") return before;
         }
@@ -516,9 +516,11 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
           repository.rootPath,
           Effect.gen(function* () {
             const current = yield* readCandidate;
-            if (current === "working-tree-changes") autoPullsBlockedByChanges.add(cwd);
-            else autoPullsBlockedByChanges.delete(cwd);
-            if (typeof current === "string") return current;
+            if (typeof current === "string") {
+              skippedAutoPulls.add(cwd);
+              return current;
+            }
+            skippedAutoPulls.delete(cwd);
             if (
               (yield* git.resolveCommit({ cwd, revision: "@{upstream}" })).commitSha !==
               target.commitSha

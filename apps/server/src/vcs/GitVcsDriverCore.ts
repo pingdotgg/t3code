@@ -146,6 +146,11 @@ const FETCH_REMOTE_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 // Without these, curl waits on a dead HTTP(S) socket until the fetch timeout.
 const FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND = "1000";
 const FETCH_REMOTE_LOW_SPEED_SECONDS = "30";
+// Ends only a dead HTTP(S) transfer. A slow one, or a remote still preparing its pack, continues.
+const AUTO_PULL_STALL_ENV = {
+  GIT_HTTP_LOW_SPEED_LIMIT: "1",
+  GIT_HTTP_LOW_SPEED_TIME: "300",
+};
 const WORKTREE_INDEX_REFRESH_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 const DRIVE_INDEX_REFRESH_WAIT = Duration.seconds(3);
 // On macOS, APFS serializes metadata writes in the kernel; checkout.workers=0 spawns one worker
@@ -11653,7 +11658,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const fetchRefCommit = Effect.fn("GitVcsDriver.fetchRefCommit")(function* (
     input: GitVcsDriver.GitFetchRefInput,
-    pull?: { readonly exclusions: string[]; readonly recurseSubmodules: boolean },
+    pull?: { readonly exclusions: string[] },
   ) {
     const remoteName = input.remoteName ?? (yield* resolvePrimaryRemoteName(input.cwd));
     // A private ref, not a branch (it may be checked out elsewhere) and not FETCH_HEAD (any
@@ -11675,7 +11680,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // A pull follows tags unless the remote's tagOpt says otherwise.
           ...(pull ? [] : ["--no-tags"]),
           "--no-write-fetch-head",
-          ...(pull?.recurseSubmodules ? ["--recurse-submodules=yes"] : []),
           "--",
           remoteName,
           `+${input.ref}:${fetchedRef}`,
@@ -11683,7 +11687,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ],
         {
           ...(pull
-            ? { env: yield* upstreamRefreshEnvironment, timeoutMs: FETCH_REMOTE_TIMEOUT_MS }
+            ? {
+                env: { ...(yield* upstreamRefreshEnvironment), ...AUTO_PULL_STALL_ENV },
+                timeoutMs: null,
+              }
             : {}),
           fallbackErrorDetail: "git fetch ref failed",
         },
@@ -11707,11 +11714,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const options = {
         env: {
           ...(yield* upstreamRefreshEnvironment),
+          ...AUTO_PULL_STALL_ENV,
           GIT_DIR: gitDir.replace(/\r?\n$/, ""),
           GIT_WORK_TREE: workTree,
           GIT_INDEX_FILE: path.join(directory, "index"),
         },
-        timeoutMs: FETCH_REMOTE_TIMEOUT_MS,
+        timeoutMs: null,
       };
       yield* executeGit(
         "GitVcsDriver.prefetchCheckoutBlobs.index",
@@ -11769,10 +11777,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       .map((r) => r.slice(prefix.length));
     const recurse = lastConfigValue(config, "submodule.recurse");
     const recurseSubmodules = recurse !== undefined && gitBool(recurse);
-    const { commitSha } = yield* fetchRefCommit(
-      { cwd, remoteName, ref },
-      { exclusions, recurseSubmodules },
-    );
+    const { commitSha } = yield* fetchRefCommit({ cwd, remoteName, ref }, { exclusions });
     if (
       records.some((r) =>
         /^(extensions\.partialclone|remote\..+\.(promisor|partialclonefilter))(\n|$)/.test(r),
@@ -12903,10 +12908,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ),
       );
       if (target.recurseSubmodules) {
-        // The fetch already brought existing submodules' commits. One this pull adds is cloned under
-        // the caller's lease, because Git writes its files in the same step and could overwrite a
-        // new turn's.
-        // The low-speed limit ends a stalled HTTP transfer without a deadline on the checkout.
+        // Fetches bring existing submodules' commits unless fetch.recurseSubmodules is off. Git gets
+        // those, and submodules this pull adds, here under the caller's lease: it writes the files
+        // in the same step, which could otherwise overwrite a new turn's.
         yield* executeGit(
           "GitVcsDriver.fastForward.submodules",
           cwd,
@@ -12916,8 +12920,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             appendTruncationMarker: true,
             env: {
               ...(yield* upstreamRefreshEnvironment),
-              GIT_HTTP_LOW_SPEED_LIMIT: FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND,
-              GIT_HTTP_LOW_SPEED_TIME: FETCH_REMOTE_LOW_SPEED_SECONDS,
+              ...AUTO_PULL_STALL_ENV,
             },
           },
         );
