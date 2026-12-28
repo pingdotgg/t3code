@@ -39,6 +39,7 @@ import {
 } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
+import { isMacPlatform } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 
 import { serverEnvironment } from "../../state/server";
@@ -49,6 +50,12 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group"
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SecretSourceSelect } from "../settings/SecretSourceInput";
+import {
+  secretAfterEdit,
+  secretAfterReplacement,
+  secretMask,
+  type SecretMaskRange,
+} from "./secretMask";
 import { WorkLogRow } from "./WorkLog";
 
 export function SecretRequestCard(props: {
@@ -436,6 +443,32 @@ function SecretRequestField(props: {
   const [revealed, setRevealed] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const masked = input.secret && !revealed;
+  // See secretMask.ts: on macOS the field is never a password input.
+  const textOnly = input.secret && isMacPlatform(navigator.platform);
+  const bullets = masked && textOnly;
+  const selection = useRef<SecretMaskRange>({ start: 0, end: 0 });
+  // While a dead key or an input method composes, the browser owns the field's text.
+  const [composition, setComposition] = useState<{
+    readonly secret: string;
+    readonly replaced: SecretMaskRange;
+    readonly field: string;
+  } | null>(null);
+  const placeCaret = (field: HTMLInputElement, caret: number) => {
+    field.setSelectionRange(caret, caret);
+    selection.current = { start: caret, end: caret };
+  };
+  const onBulletsChange = (field: HTMLInputElement, inputType: string) => {
+    if (composition !== null) {
+      setComposition({ ...composition, field: field.value });
+      props.onChange(secretAfterReplacement(composition.secret, composition.replaced, field.value));
+      return;
+    }
+    const caret = field.selectionStart ?? field.value.length;
+    const next = secretAfterEdit(props.value, selection.current, field.value, caret, inputType);
+    // Writing the bullets back moves the caret to the end.
+    flushSync(() => props.onChange(next));
+    placeCaret(field, Math.min(caret, next.length));
+  };
   const toggleRevealed = () => {
     const field = inputRef.current;
     const start = field?.selectionStart ?? null;
@@ -453,7 +486,7 @@ function SecretRequestField(props: {
         ref={inputRef}
         id={props.id}
         // A CSS-masked text field still exposes its value to screen readers.
-        type={masked ? "password" : "text"}
+        type={masked && !textOnly ? "password" : "text"}
         autoComplete="off"
         autoCorrect="off"
         autoCapitalize="off"
@@ -461,14 +494,49 @@ function SecretRequestField(props: {
         data-1p-ignore
         data-lpignore="true"
         data-bwignore
-        // Edge adds its own reveal button to password inputs; this field has its own toggle.
-        className="[&_input::-ms-reveal]:hidden"
+        className={
+          bullets
+            ? // Draws the bullets, and a character being composed, as a password input does.
+              "[&:has(input:not(:placeholder-shown))]:[-webkit-text-security:disc] [&:has(input:not(:placeholder-shown))]:[text-security:disc]"
+            : // Edge adds its own reveal button to password inputs; this field has its own toggle.
+              "[&_input::-ms-reveal]:hidden"
+        }
         placeholder={input.placeholder}
-        value={props.value}
+        value={composition?.field ?? (bullets ? secretMask(props.value) : props.value)}
         disabled={props.disabled}
         aria-invalid={props.invalid || undefined}
         aria-describedby={props.describedBy}
-        onChange={(event) => props.onChange(event.currentTarget.value)}
+        onChange={(event) => {
+          if (!bullets) return props.onChange(event.currentTarget.value);
+          const native = event.nativeEvent;
+          onBulletsChange(
+            event.currentTarget,
+            "inputType" in native && typeof native.inputType === "string" ? native.inputType : "",
+          );
+        }}
+        onSelect={(event) => {
+          selection.current = {
+            start: event.currentTarget.selectionStart ?? 0,
+            end: event.currentTarget.selectionEnd ?? 0,
+          };
+        }}
+        onCompositionStart={(event) => {
+          if (!bullets) return;
+          const field = event.currentTarget;
+          const start = field.selectionStart ?? field.value.length;
+          setComposition({
+            secret: props.value,
+            replaced: { start, end: field.selectionEnd ?? start },
+            field: field.value,
+          });
+        }}
+        onCompositionEnd={(event) => {
+          if (composition === null) return;
+          const field = event.currentTarget;
+          const caret = field.selectionStart ?? field.value.length;
+          flushSync(() => setComposition(null));
+          placeCaret(field, caret);
+        }}
       />
       {input.secret ? (
         <InputGroupAddon align="inline-end">
