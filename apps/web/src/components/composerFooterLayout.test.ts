@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { resolveRestingComposerControlsLayout } from "./composerFooterLayout";
+import {
+  resolveDraftHeroEditorMaxHeight,
+  resolveRestingComposerControlsLayout,
+} from "./composerFooterLayout";
 
 describe("progressive composer controls", () => {
   const measurement = {
@@ -25,5 +28,19 @@ describe("progressive composer controls", () => {
         previous = next;
       }
     }
+  });
+});
+
+describe("new thread heading room", () => {
+  // A 318px stack around a 208px editor, under a 68px heading.
+  const composer = { stackHeight: 318, headlineHeight: 68, editorHeight: 208 };
+
+  it("stops the editor where the heading would leave the pane", () => {
+    expect(resolveDraftHeroEditorMaxHeight({ ...composer, availableHeight: 345 })).toBe(167);
+  });
+
+  it("gives the same limit once the editor has shrunk to it", () => {
+    const shrunk = { ...composer, stackHeight: 277, editorHeight: 167 };
+    expect(resolveDraftHeroEditorMaxHeight({ ...shrunk, availableHeight: 345 })).toBe(167);
   });
 });

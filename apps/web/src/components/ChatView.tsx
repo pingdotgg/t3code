@@ -397,7 +397,10 @@ import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
-import { resolveScrollToEndClearance } from "./composerFooterLayout";
+import {
+  resolveDraftHeroEditorMaxHeight,
+  resolveScrollToEndClearance,
+} from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -2798,17 +2801,39 @@ export default function ChatView(props: ChatViewProps) {
     }
     // Reserve the expanded composer height for the terminal drawer and empty placeholder.
     // Keep it while the mobile strip collapses, but allow growth from approvals or tasks.
-    // A hero overlay fills the pane, so reserve only its stack.
+    // A hero overlay fills the pane, so reserve only its stack and the headline above it.
     const stack = composerOverlayElement?.querySelector<HTMLElement>(
       '[data-chat-composer-stack="true"]',
     );
+    const heroStackHeight = isDraftHeroState ? stack?.getBoundingClientRect().height : undefined;
+    const heroHeadlineHeight = isDraftHeroState
+      ? (stack?.querySelector("[data-draft-hero-headline]")?.getBoundingClientRect().height ?? 0)
+      : 0;
+    const heroEditor = isDraftHeroState
+      ? stack?.querySelector<HTMLElement>("[data-composer-rich-text]")
+      : null;
+    // The terminal drawer gives way to the composer, so the editor is held to the pane without it.
+    const heroEditorMaxHeight =
+      composerOverlayElement && heroStackHeight !== undefined && heroEditor
+        ? resolveDraftHeroEditorMaxHeight({
+            availableHeight:
+              (
+                composerOverlayElement.closest("[data-chat-column]") ?? composerOverlayElement
+              ).getBoundingClientRect().bottom - composerOverlayElement.getBoundingClientRect().top,
+            stackHeight: heroStackHeight,
+            headlineHeight: heroHeadlineHeight,
+            editorHeight: heroEditor.getBoundingClientRect().height,
+          })
+        : null;
     const expandedComposerHeight =
-      isDraftHeroState && stack ? Math.ceil(stack.getBoundingClientRect().height) : nextHeight;
+      heroStackHeight === undefined ? nextHeight : Math.ceil(heroStackHeight);
     const mobileCollapsed = Boolean(
       stack?.querySelector('[data-chat-composer-mobile-collapsed="true"]'),
     );
     if (!mobileCollapsed) composerExpandedHeightRef.current = expandedComposerHeight;
-    const reservedHeight = Math.max(composerExpandedHeightRef.current, expandedComposerHeight);
+    const reservedHeight =
+      Math.max(composerExpandedHeightRef.current, expandedComposerHeight) +
+      Math.ceil(heroHeadlineHeight);
     if (composerReservedHeightRef.current !== reservedHeight) {
       composerReservedHeightRef.current = reservedHeight;
       setComposerReservedHeight(reservedHeight);
@@ -2833,6 +2858,18 @@ export default function ChatView(props: ChatViewProps) {
           })
         : nextHeight;
     setScrollToEndClearance(clearance);
+    // Written after every read above, so none of them lays the page out again.
+    const setOverlayLength = (name: string, value: number | null) => {
+      const next = value === null ? "" : `${value}px`;
+      if (composerOverlayElement?.style.getPropertyValue(name) !== next) {
+        composerOverlayElement?.style.setProperty(name, next);
+      }
+    };
+    setOverlayLength("--composer-editor-max-height", heroEditorMaxHeight);
+    setOverlayLength(
+      "--draft-hero-headline-height",
+      heroHeadlineHeight > 0 ? Math.ceil(heroHeadlineHeight) : null,
+    );
   };
   const publishComposerOverlayHeightStable = useStableCallback(publishComposerOverlayHeight);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the composer overlay element before paint for a new thread or composer mount
@@ -2859,12 +2896,16 @@ export default function ChatView(props: ChatViewProps) {
     };
 
     updateHeight();
-    // The hero overlay fills the pane, so the composer's own growth only shows on its stack.
+    // The hero overlay fills the pane, so the composer's own growth only shows on its stack, and
+    // the headline hangs outside both.
     const stack = isDraftHeroState
       ? composerOverlayElement.querySelector<HTMLElement>('[data-chat-composer-stack="true"]')
       : null;
+    const headline = stack?.querySelector<HTMLElement>("[data-draft-hero-headline]");
     return observeResize(
-      stack ? [composerOverlayElement, stack] : composerOverlayElement,
+      stack
+        ? [composerOverlayElement, stack, ...(headline ? [headline] : [])]
+        : composerOverlayElement,
       updateHeight,
     );
   }, [
@@ -4471,7 +4512,7 @@ export default function ChatView(props: ChatViewProps) {
               className={cn(
                 TIMELINE_SELECTION_DRAG_LOCK_CLASS,
                 isDraftHeroState
-                  ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
+                  ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:min-h-(--draft-hero-headline-height) before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
                   : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
               )}
             >
@@ -4481,7 +4522,7 @@ export default function ChatView(props: ChatViewProps) {
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
                 >
                   {isDraftHeroState ? (
-                    <div className="absolute inset-x-0 bottom-full">
+                    <div data-draft-hero-headline className="absolute inset-x-0 bottom-full">
                       <div
                         // The dictation level pill floats in the same spot, so the headline steps up for it.
                         className="pb-4 group-has-data-[composer-shoulder-tab]/composer-stack:pb-0 group-has-data-[chat-composer-dictation-pill]/composer-stack:pb-14"

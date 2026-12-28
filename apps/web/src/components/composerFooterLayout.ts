@@ -132,3 +132,17 @@ export function resolveScrollToEndClearance(input: {
   }
   return Math.ceil(input.overlayHeight - (top - contentTop));
 }
+
+/**
+ * A new thread's heading hangs above the composer, so the editor may only grow until the heading
+ * meets the top of the pane; past that it scrolls. The editor's own min-height still wins in CSS.
+ */
+export function resolveDraftHeroEditorMaxHeight(input: {
+  availableHeight: number;
+  stackHeight: number;
+  headlineHeight: number;
+  editorHeight: number;
+}): number {
+  const aroundEditor = input.stackHeight - input.editorHeight + input.headlineHeight;
+  return Math.max(0, Math.floor(input.availableHeight - aroundEditor));
+}
