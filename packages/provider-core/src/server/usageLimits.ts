@@ -78,6 +78,16 @@ export function usageProbeTime(provider: ServerProvider, field: "usage" | "works
     : probe.checkedAt;
 }
 
+/** True when a window's reset passed after the read that last covered it. */
+export function hasUnreadUsageReset(provider: ServerProvider, now: number): boolean {
+  const probedAt = Date.parse(usageProbeTime(provider) ?? "") || 0;
+  return (provider.usageLimits?.windows ?? []).some((window) => {
+    const resetsAt = Date.parse(window.resetsAt ?? "");
+    const readAt = Math.max(probedAt, Date.parse(updateTimes.get(window) ?? "") || 0);
+    return resetsAt <= now && resetsAt > readAt;
+  });
+}
+
 export function usageReports(provider: ServerProvider): UsageReport[] {
   const limits = provider.usageLimits;
   if (!limits) return [provider];

@@ -1140,4 +1140,63 @@ describe("makeManagedServerProvider", () => {
         }),
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
+
+  it.effect("rereads usage once a window resets on a healthy provider the interval skips", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const session = { id: "session", kind: "session" as const, label: "Session" };
+        const spent = {
+          checkedAt: "1970-01-01T00:00:00.000Z",
+          windows: [{ ...session, usedPercent: 100, resetsAt: "1970-01-01T00:01:30.000Z" }],
+        };
+        const refilled = {
+          checkedAt: "1970-01-01T00:03:00.000Z",
+          windows: [{ ...session, usedPercent: 0, resetsAt: "1970-01-01T05:01:30.000Z" }],
+        };
+        const reads = yield* Ref.make(0);
+        const declined = yield* Ref.make(0);
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: () => false,
+          refreshOnInterval: (snapshot) => snapshot.status !== "ready",
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Effect.succeed({ ...refreshedSnapshot, usageLimits: spent }),
+          checkUsageLimits: Ref.updateAndGet(reads, (count) => count + 1).pipe(
+            Effect.map((count) =>
+              count === 1
+                ? {
+                    checkedAt: "1970-01-01T00:02:00.000Z",
+                    windows: [],
+                    unavailable: { reason: "probeFailed" as const },
+                  }
+                : refilled,
+            ),
+          ),
+          // Stands for a provider that will not start a server only to reread limits.
+          refreshUsageOnInterval: Ref.update(declined, (count) => count + 1).pipe(
+            Effect.as(undefined),
+          ),
+          refreshInterval: "1 minute",
+        });
+        yield* provider.streamChanges.pipe(Stream.take(1), Stream.runDrain);
+
+        yield* TestClock.adjust("1 minute");
+        assert.deepStrictEqual([yield* Ref.get(reads), yield* Ref.get(declined)], [0, 1]);
+
+        // The failed read keeps the spent reading, so the next interval tries again.
+        yield* TestClock.adjust("1 minute");
+        assert.strictEqual(yield* Ref.get(reads), 1);
+        assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, spent);
+
+        yield* TestClock.adjust("1 minute");
+        assert.strictEqual(yield* Ref.get(reads), 2);
+        assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, refilled);
+
+        yield* TestClock.adjust("2 minutes");
+        assert.deepStrictEqual([yield* Ref.get(reads), yield* Ref.get(declined)], [2, 3]);
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
+  );
 });
