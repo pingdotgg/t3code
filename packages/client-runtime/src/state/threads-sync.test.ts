@@ -1435,6 +1435,61 @@ describe("EnvironmentThreads", () => {
       }),
     );
 
+    it.effect("does not save a copy that may lack items after a snapshot replaced it", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          loadCached: Effect.succeedSome({
+            snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+            projection: cached,
+            mayMissItems: true as const,
+          }),
+          completionMarker: true,
+          ...serverItems({ "cached-command": command("cached-command", "completed", 0) }),
+        });
+        yield* Queue.offer(harness.inputs, synchronized());
+        yield* awaitSubscriptionCount(harness, 2);
+        // An active run keeps the replacement itself out of the cache.
+        const running: OrchestrationV2ThreadProjection = {
+          ...cached,
+          thread: { ...cached.thread, title: "Replacement" },
+          runs: [
+            {
+              id: RunId.make("run-running"),
+              threadId: THREAD_ID,
+              ordinal: 1,
+              providerInstanceId: cached.thread.providerInstanceId,
+              modelSelection: cached.thread.modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("message-running"),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "running",
+              requestedAt: v2Now,
+              startedAt: v2Now,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          ],
+        };
+        yield* Queue.offerAll(harness.inputs, [
+          snapshot(running, CACHED_SNAPSHOT_SEQUENCE),
+          synchronized(),
+        ]);
+        yield* awaitThreadState(
+          harness.observed,
+          (value) =>
+            value.status === "live" && Option.getOrThrow(value.data).thread.title === "Replacement",
+        );
+
+        yield* harness.reconcilePendingWork;
+        yield* TestClock.adjust("500 millis");
+
+        expect(statuses(yield* SubscriptionRef.get(harness.threadState)).pending).toEqual([]);
+        expect(yield* Ref.get(harness.savedThreads)).toEqual([]);
+      }),
+    );
+
     it.effect("keeps items the server still runs or does not return", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({
