@@ -114,7 +114,6 @@ export interface ContextHandoffServiceV2Shape {
     readonly toProviderInstanceId: ProviderInstanceId;
     readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
     readonly parentItems: ReadonlyArray<string | OrchestrationV2TurnItem>;
-    readonly copiedMidTurn?: boolean;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
 }
@@ -363,15 +362,9 @@ export const readSideChatDigest = Effect.fn("orchestrationV2.contextHandoff.read
 export function makeSideChatContext(input: {
   readonly parentThreadId: ThreadId;
   readonly digest: ReadonlyArray<string | OrchestrationV2TurnItem>;
-  /** The native history was forked while the main thread's turn was still running. */
-  readonly copiedMidTurn?: boolean;
 }): string {
-  const sideChatFraming =
+  const framing =
     "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
-  // Providers close the unfinished turn in the copy, which reads as the main thread having stopped.
-  const framing = input.copiedMidTurn
-    ? `${sideChatFraming}\nThe main thread's turn was still running when this side chat started. If the history above shows that turn as interrupted, or its last tool calls without a result, that is because it was copied mid-turn, not because the main thread stopped.`
-    : sideChatFraming;
   const header = "Main thread activity since this side chat's starting point:";
   const truncated = "- Earlier items truncated.";
   const footer = `Use t3_thread_read on thread ${input.parentThreadId} to see the main thread's live state.`;
@@ -398,6 +391,13 @@ export function makeSideChatContext(input: {
     footer,
   ].join("\n");
 }
+
+/**
+ * For a native fork of a running turn: providers close that turn in the copy, which reads as the
+ * main thread having stopped.
+ */
+export const withCopiedMidTurnNote = (sideChatContext: string): string =>
+  `${sideChatContext}\nThe main thread's turn was still running when this side chat started. If the history above shows that turn as interrupted, or its last tool calls without a result, that is because it was copied mid-turn, not because the main thread stopped.`;
 
 /** Side chat context is prepended to the provider prompt, never replayed as budgeted history. */
 export const isSideChatContextHandoff = (handoff: OrchestrationV2ContextHandoff): boolean =>
@@ -903,7 +903,6 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         summaryText: makeSideChatContext({
           parentThreadId: input.parentThreadId,
           digest: input.parentItems,
-          ...(input.copiedMidTurn === undefined ? {} : { copiedMidTurn: input.copiedMidTurn }),
         }),
         createdByProviderInstanceId: null,
         createdAt: input.createdAt,

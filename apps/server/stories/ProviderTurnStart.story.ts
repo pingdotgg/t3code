@@ -154,7 +154,13 @@ describe("Spec: Provider turn startup", () => {
       Story.when(Thread.send(side, "What did the first command print?")),
       Story.call(Provider.forkThread, { threadId: side }),
       Story.succeed(Provider.forkThread),
-      ...Story.turnStarts(side, /What did the first command print\?$/),
+      Story.call(Provider.startTurn, { threadId: side, text: /copied mid-turn/ }),
+      Story.fail(
+        Provider.startTurn,
+        Provider.startError("Prompt refused", { refusedBeforePrompt: true }),
+      ),
+      Story.when(Thread.send(side, "What did the first command print?")),
+      ...Story.turnStarts(side, /copied mid-turn[\s\S]*What did the first command print\?$/),
       Story.runs(parent, ["running"]),
       Story.projection(side, ({ contextTransfers }) => {
         assert.equal(contextTransfers[0]?.resolution?.strategy, "native_fork");
@@ -168,18 +174,25 @@ describe("Spec: Provider turn startup", () => {
       const parent = Thread.ref("unforkable-parent");
       const side = Thread.ref("unforkable-side");
       return story(
-        Story.runningTurn(parent, "Investigate the workspace"),
-        Story.emit(Provider.assistantMessage(parent, "EARLY_FINDING")),
+        Story.runningTurn(parent, "Keep the billing client on v2."),
+        // Digest lines that leave 60 characters of the cap, less than the mid-turn note needs.
+        ...Array.from({ length: 30 }, (_, index) =>
+          Story.emit(
+            Provider.commandItem(parent, {
+              id: `cmd:${index}`,
+              command: `${index}`.padEnd(239, "x"),
+              status: "completed",
+            }),
+          ),
+        ),
         Story.when(Thread.fork(parent, side, { sideChat: true })),
-        Story.when(Thread.send(side, "What did the parent find?")),
-        ...Array.from({ length: 4 }, () => [
-          Story.call(Provider.forkThread, { threadId: side }),
-          Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
-          Story.advance("1 second"),
-        ]).flat(),
+        Story.when(Thread.send(side, "Which version?")),
         Story.call(Provider.forkThread, { threadId: side }),
         Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
-        ...Story.turnStarts(side, /EARLY_FINDING[\s\S]*What did the parent find\?$/),
+        ...Story.turnStarts(
+          side,
+          /^(?![\s\S]*copied mid-turn)[\s\S]*Keep the billing client on v2[\s\S]*Which version\?$/,
+        ),
         Story.projection(side, ({ contextTransfers, contextHandoffs, turnItems }) => {
           assert.equal(contextTransfers[0]?.resolution?.strategy, "portable_context");
           assert.lengthOf(contextHandoffs, 1);
@@ -191,6 +204,31 @@ describe("Spec: Provider turn startup", () => {
             ),
           );
         }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#55369] a side chat leaves out a turn the parent's rewind left in native history",
+    () => {
+      const parent = Thread.ref("rewound-parent");
+      const side = Thread.ref("rewound-side");
+      return story(
+        Story.runningTurn(parent, "KEPT_PROMPT"),
+        Story.emit(Provider.assistantMessage(parent, "KEPT_HISTORY")),
+        Story.emit(Provider.turnInterrupted(parent)),
+        Story.when(Thread.send(parent, "DISCARDED_PROMPT")),
+        Story.turnStarts(parent, "DISCARDED_PROMPT"),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.rollback(parent, 1, { restoreFiles: false })),
+        Story.call(Provider.rollbackThread, { threadId: parent }),
+        Story.succeed(Provider.rollbackThread),
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "What happened so far?")),
+        ...Story.turnStarts(
+          side,
+          /^(?![\s\S]*DISCARDED_PROMPT)[\s\S]*KEPT_HISTORY[\s\S]*What happened so far\?$/,
+        ),
       );
     },
   );

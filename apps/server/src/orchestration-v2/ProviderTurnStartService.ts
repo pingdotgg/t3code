@@ -1295,7 +1295,7 @@ export const layer: Layer.Layer<
       const carriedSideChatHandoffs = activeSideChatHandoffs.filter(
         (handoff) => handoff.delivery === undefined && isPendingForRun(handoff, true),
       );
-      const sideChatHandoff = run.freshContext === true ? undefined : carriedSideChatHandoffs[0];
+      let sideChatHandoff = run.freshContext === true ? undefined : carriedSideChatHandoffs[0];
       const nativeForkTransfer = projection.contextTransfers.find(
         (transfer) =>
           transfer.type === "fork" &&
@@ -2572,6 +2572,7 @@ export const layer: Layer.Layer<
       let resumedRetryHandoff: Effect.Success<ReturnType<typeof prepareRetryHandoff>> | undefined;
       let resumedHandoffContext: ReturnType<typeof handoffContextForThread> | undefined;
       let portableForkFallback: OrchestrationV2ContextHandoff | undefined;
+      let copiedMidTurnHandoff: OrchestrationV2ContextHandoff | undefined;
       let recoveryTurnItem: OrchestrationV2TurnItem | undefined;
       // The summary handoff, its transfer and the item showing it, for a turn moved to a fresh session.
       const recoveryRecords = Effect.fn("ProviderTurnStartService.recoveryRecords")(function* () {
@@ -2678,6 +2679,7 @@ export const layer: Layer.Layer<
             ["runs", "providerThreads", "attempts", "providerTurns"],
             forksSourceHead
               ? {
+                  latestStartedRunOnly: true,
                   providerThreadIds:
                     providerThread.forkedFrom == null
                       ? []
@@ -2688,14 +2690,14 @@ export const layer: Layer.Layer<
               : { forkSource: { point: { type: "run", runId: sourceRunId }, withLaterWork: true } },
           );
           const sourceRun = forksSourceHead
-            ? sourceProjection.runs.findLast(
-                (candidate) =>
-                  candidate.startedAt !== null &&
-                  candidate.providerThreadId === providerThread.forkedFrom?.providerThreadId,
-              )
+            ? sourceProjection.runs[0]
             : sourceProjection.runs.find((candidate) => candidate.id === sourceRunId);
           const sourceProviderThread = sourceProjection.providerThreads.find(
-            (candidate) => candidate.id === sourceRun?.providerThreadId,
+            (candidate) =>
+              candidate.id ===
+              (forksSourceHead
+                ? providerThread.forkedFrom?.providerThreadId
+                : sourceRun?.providerThreadId),
           );
           const sourceAttempt = sourceProjection.attempts.find(
             (candidate) => candidate.id === sourceRun?.activeAttemptId,
@@ -2718,7 +2720,10 @@ export const layer: Layer.Layer<
           let nativeForkFailure: string | undefined;
           if (
             forksSourceHead
-              ? session.providerSession.capabilities.threads.canForkWhileSourceRunning === true
+              ? session.providerSession.capabilities.threads.canForkWhileSourceRunning === true &&
+                // The source may have been rewound, cleared or switched since dispatch.
+                sourceRun.providerThreadId === sourceProviderThread.id &&
+                sourceProviderThread.nativeConversationHeadRef === null
               : (sourceRun.status === "completed" || sourceRun.status === "waiting") &&
                 (!sourceBusy ||
                   canForkBusySourceNatively(
@@ -2726,11 +2731,14 @@ export const layer: Layer.Layer<
                     sourceProviderTurn?.nativeTurnRef != null,
                   ))
           ) {
-            const sourceMessage = (yield* projectionStore.getThreadRecords(
-              nativeForkTransfer.sourceThreadId,
-              ["messages"],
-              { messageIds: [sourceRun.userMessageId] },
-            )).messages.find((message) => message.id === sourceRun.userMessageId);
+            // Adapters read the message only to locate a turn boundary.
+            const sourceMessage = forksSourceHead
+              ? undefined
+              : (yield* projectionStore.getThreadRecords(
+                  nativeForkTransfer.sourceThreadId,
+                  ["messages"],
+                  { messageIds: [sourceRun.userMessageId] },
+                )).messages.find((message) => message.id === sourceRun.userMessageId);
             const forked = yield* Effect.result(
               session.forkThread({
                 sourceProviderThread,
@@ -2754,8 +2762,20 @@ export const layer: Layer.Layer<
                 ...(sourceMessage === undefined ? {} : { message: sourceMessage }),
               }),
             );
-            if (forked._tag === "Success") return forked.success;
-            if (input.willRetry === true) return yield* forked.failure;
+            if (forked._tag === "Success") {
+              if (forksSourceHead && isActiveRun(sourceRun) && sideChatHandoff !== undefined) {
+                sideChatHandoff = {
+                  ...sideChatHandoff,
+                  summaryText: ContextHandoffService.withCopiedMidTurnNote(
+                    sideChatHandoff.summaryText ?? "",
+                  ),
+                };
+                copiedMidTurnHandoff = sideChatHandoff;
+              }
+              return forked.success;
+            }
+            // A live-head fork already has its digest stored, so it falls back without a retry delay.
+            if (input.willRetry === true && !forksSourceHead) return yield* forked.failure;
             if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
             // Retries are spent (e.g. the source's native session is gone): start fresh with portable history.
             yield* Effect.logWarning("Starting a native fork in a fresh native session", {
@@ -3428,6 +3448,20 @@ export const layer: Layer.Layer<
                   updatedAt: now,
                   consumedAt: now,
                 },
+              },
+            ]),
+        // Stored with the fork, so a refused first prompt does not lose the note.
+        ...(copiedMidTurnHandoff === undefined
+          ? []
+          : [
+              {
+                id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+                type: "context-handoff.updated" as const,
+                threadId: projection.thread.id,
+                runId: run.id,
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: now,
+                payload: { ...copiedMidTurnHandoff, updatedAt: now },
               },
             ]),
         // Shown only once the replacement session commits with the running transition.

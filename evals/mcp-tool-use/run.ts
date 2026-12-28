@@ -71,7 +71,10 @@ import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
-import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
+import {
+  makeSideChatContext,
+  withCopiedMidTurnNote,
+} from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import {
   scheduledResponseContext,
   withInlineContext,
@@ -1409,13 +1412,12 @@ export const buildMessages = (sample: Sample) => {
   const sideChatContext =
     sideChat === undefined
       ? undefined
-      : makeSideChatContext({
-          parentThreadId: ThreadId.make(sideChat.parentThreadId),
-          digest: sideChat.digest,
-          ...(sideChat.copiedMidTurn === undefined
-            ? {}
-            : { copiedMidTurn: sideChat.copiedMidTurn }),
-        });
+      : (sideChat.copiedMidTurn === true ? withCopiedMidTurnNote : String)(
+          makeSideChatContext({
+            parentThreadId: ThreadId.make(sideChat.parentThreadId),
+            digest: sideChat.digest,
+          }),
+        );
   const native = role === "native-subagent";
   const notes = [
     native

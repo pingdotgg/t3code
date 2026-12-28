@@ -11161,7 +11161,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               pendingForkTransfer.sourceThreadId,
               ["runs", "attempts", "providerThreads", "providerTurns", "providerSessions"],
               pendingForkTransfer.sourcePoint.runId === undefined
-                ? { supersededAttemptsOnly: true, providerTurnIds: [] }
+                ? { supersededAttemptsOnly: true, providerThreadIds: [], providerTurnIds: [] }
                 : {
                     forkSource: {
                       point: { type: "run", runId: pendingForkTransfer.sourcePoint.runId },
@@ -11184,22 +11184,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : (sourceProjection.runs.find(
             (candidate) => candidate.id === pendingForkTransfer.sourcePoint.runId,
           ) ?? null);
-    // Without a finished run, a side chat can fork the parent's live conversation. A fresh-context
-    // run may own a private session or have cleared that conversation, so it keeps the digest.
-    const sourceHeadRun =
-      sourceRun ??
-      (sourceProjection === null || sourceProjection.runs.some((run) => run.freshContext === true)
-        ? undefined
-        : sourceProjection.runs.findLast(
-            (run) =>
-              run.startedAt !== null &&
-              run.providerThreadId !== null &&
-              run.status !== "rolled_back",
-          ));
     const sourceProviderThread =
-      sourceProjection === null || sourceHeadRun === undefined
+      sourceProjection === null || sourceRun === null
         ? undefined
-        : providerThreadForRun(sourceProjection, sourceHeadRun);
+        : providerThreadForRun(sourceProjection, sourceRun);
     const sourceProviderTurnId =
       sourceProjection === null || sourceRun === null || sourceRun.activeAttemptId === null
         ? undefined
@@ -11330,11 +11318,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               sourceBusy: sourceRunsAfterFork.some(isActiveRun),
             }),
           );
-    const forksSourceHead =
+    // Without a finished run, a side chat can fork the parent's live conversation. A fresh-context
+    // run may own a private session or have cleared that conversation, so it keeps the digest.
+    const sourceHeadThreadId =
       sideChatWithoutSource &&
-      sourceProviderThread?.providerInstanceId === modelSelection.instanceId &&
-      sourceProviderThread.nativeThreadRef?.strength === "strong" &&
-      forkCapabilities.threads.canForkWhileSourceRunning === true;
+      sourceProjection !== null &&
+      capabilities.threads.canForkWhileSourceRunning === true &&
+      pendingForkTransfer.sourceProviderInstanceId === modelSelection.instanceId &&
+      !sourceProjection.runs.some((run) => run.freshContext === true)
+        ? sourceProjection.runs.findLast(
+            (run) => run.startedAt !== null && run.status !== "rolled_back",
+          )?.providerThreadId
+        : undefined;
+    const sourceHeadThread =
+      sourceHeadThreadId == null || sourceProjection === null
+        ? undefined
+        : (yield* projectionStore
+            .getThreadRecords(sourceProjection.thread.id, ["providerThreads"], {
+              providerThreadIds: [sourceHeadThreadId],
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestratorProjectionError({ threadId: sourceProjection.thread.id, cause }),
+              ),
+            )).providerThreads.find((candidate) => candidate.id === sourceHeadThreadId);
+    const forksSourceHead =
+      sourceHeadThread?.providerInstanceId === modelSelection.instanceId &&
+      sourceHeadThread.nativeThreadRef?.strength === "strong" &&
+      // A pinned head means a rewind may have left discarded turns in the native history.
+      sourceHeadThread.nativeConversationHeadRef === null;
+    const forkedProviderThread = forksSourceHead ? sourceHeadThread : sourceProviderThread;
     const canResolveForkNatively = forksSourceHead || forkExecution === "native_fork";
     const requiresPortableFork = forkExecution === "portable_context";
 
@@ -11366,9 +11380,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             lastRunOrdinal: ordinal,
             handoffIds: [],
             forkedFrom:
-              canResolveForkNatively && sourceProviderThread !== undefined
+              canResolveForkNatively && forkedProviderThread !== undefined
                 ? {
-                    providerThreadId: sourceProviderThread.id,
+                    providerThreadId: forkedProviderThread.id,
                     ...(sourceProviderTurnId === undefined
                       ? {}
                       : { providerTurnId: sourceProviderTurnId }),
@@ -11485,8 +11499,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ...sideChatInheritedItems.flatMap((item) => ("unread" in item ? [] : [item])),
                 ...sideChatDigest.map(({ line }) => line),
               ],
-              copiedMidTurn:
-                forksSourceHead && sourceHeadRun !== undefined && isActiveRun(sourceHeadRun),
               createdAt: now,
             })
             .pipe(mapDispatchError(command));

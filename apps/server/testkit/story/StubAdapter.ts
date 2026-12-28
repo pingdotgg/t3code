@@ -360,6 +360,11 @@ export const make = (input: {
                   snapshot ?? {
                     providerThread: {
                       ...rollback.providerThread,
+                      // Codex and Claude pin the kept turn; a rewind to the start leaves no pin.
+                      nativeConversationHeadRef:
+                        rollback.target.type === "provider_turn"
+                          ? rollback.target.providerTurn.nativeTurnRef
+                          : null,
                       ...(input.config.rollbackKeepsBackgroundWork === true
                         ? { rollbackKeptBackgroundWork: true as const }
                         : {}),
