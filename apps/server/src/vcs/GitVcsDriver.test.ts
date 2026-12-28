@@ -2396,6 +2396,8 @@ it.effect("a capture after a timed-out one does not filter unchanged files again
     const copied = yield* copy(3, 5);
     assert.strictEqual(yield* fs.readFileString(filtered), "");
     assert.isFalse(copied);
+    // A new thread must not borrow the failed scope's stale index either.
+    yield* checkpoint(1, "new-thread");
     yield* checkpoint(5);
     assert.isTrue(yield* copy(5, 6));
     assert.strictEqual(yield* fs.readFileString(filtered), "");

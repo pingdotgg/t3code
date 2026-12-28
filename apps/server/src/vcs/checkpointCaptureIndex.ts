@@ -813,17 +813,19 @@ export const make = (
       if (lastSaved.size > MAX_REMEMBERED_FOLDERS) {
         lastSaved.delete(lastSaved.keys().next().value!);
       }
+      // Publication is complete. A failed cleanup must not invalidate the new index.
       yield* Effect.forEach(
-        (yield* fileSystem.readDirectory(directory)).filter(
+        (yield* fileSystem.readDirectory(directory).pipe(Effect.orElseSucceed(() => []))).filter(
           (entry) => entry.startsWith("index.") && entry !== indexName,
         ),
-        (entry) => fileSystem.remove(path.join(directory, entry), { force: true }),
+        (entry) =>
+          fileSystem.remove(path.join(directory, entry), { force: true }).pipe(Effect.ignore),
         { discard: true },
       );
 
       const now = yield* Clock.currentTimeMillis;
       const others = yield* Effect.forEach(
-        (yield* fileSystem.readDirectory(root)).filter(
+        (yield* fileSystem.readDirectory(root).pipe(Effect.orElseSucceed(() => []))).filter(
           (entry) => path.join(root, entry) !== directory,
         ),
         (entry) =>
@@ -849,6 +851,13 @@ export const make = (
     },
     (effect, input) =>
       effect.pipe(
+        // Another thread must not borrow the previous index after a failed replacement.
+        Effect.tapError(() =>
+          Effect.sync(() => {
+            const { cwd, directory } = input.location;
+            if (lastSaved.get(cwd)?.directory === directory) lastSaved.delete(cwd);
+          }),
+        ),
         Effect.isSuccess,
         Effect.ensuring(fileSystem.remove(input.indexFile, { force: true }).pipe(Effect.ignore)),
       ),
