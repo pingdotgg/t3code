@@ -152,8 +152,15 @@ export const CodexScanState = Schema.Struct({
   sequenceStartSignature: Schema.mutableKey(Schema.optionalKey(Schema.String)),
   latestCumulativeAtMs: Schema.mutableKey(Schema.optionalKey(Schema.Finite)),
   // Codex before 0.151 lets two processes append to one rollout, each with its own counters. These
-  // are the latest counters of the sequences other than the one `lastCumulativeUsage` follows.
-  pausedSequences: Schema.mutableKey(Schema.optionalKey(Schema.Array(CodexTokenUsage))),
+  // are the latest counters of the sequences other than the one `lastCumulativeUsage` follows, each
+  // with the signature of the request that reached them.
+  pausedSequences: Schema.mutableKey(
+    Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({ total: CodexTokenUsage, lastSignature: Schema.NullOr(Schema.String) }),
+      ),
+    ),
+  ),
   // `token_usage_record` usage since the last cumulative snapshot, one entry per record.
   unreportedRequests: Schema.mutableKey(
     Schema.optionalKey(Schema.mutable(Schema.Array(CodexUnreportedRequest))),
@@ -387,13 +394,16 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
     const paused = state.pausedSequences ?? [];
     // Another process repeating its latest snapshot reports no new request. Requests that explain
     // the total from the active baseline are real even when they land on a paused one.
-    if (
-      !restarted &&
-      !continued &&
-      bridged === null &&
-      paused.some((counters) => sameCodexUsage(counters, cumulative))
-    ) {
-      state.lastCumulativeUsage = previous;
+    const repeated =
+      restarted || continued || bridged !== null
+        ? undefined
+        : paused.find(
+            ({ total, lastSignature }) =>
+              lastSignature === signature && sameCodexUsage(total, cumulative),
+          );
+    if (repeated !== undefined) {
+      pauseActiveSequence(state, previous, repeated);
+      state.lastUsageSignature = signature;
       if (pending !== undefined) state.unreportedRequests = pending;
       return [];
     }
@@ -404,7 +414,7 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
     const lowered =
       previous !== null && CODEX_USAGE_FIELDS.some((key) => cumulative[key] < previous[key]);
     const resumed =
-      start === null ? undefined : paused.find((counters) => sameCodexUsage(counters, start));
+      start === null ? undefined : paused.find(({ total }) => sameCodexUsage(total, start));
     // A request that starts below the baseline cannot follow it, even when its total is higher.
     const rewound =
       previous !== null &&
@@ -434,12 +444,7 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
     } else if (!restarted && switched) {
       noteMalformedRecord(state, timestampMs, discardedRequests(pending, last));
     }
-    if (previous !== null && (restarted || switched)) {
-      state.pausedSequences = [
-        ...paused.filter((counters) => counters !== resumed),
-        previous,
-      ].slice(-MAX_PAUSED_SEQUENCES);
-    }
+    if (restarted || switched) pauseActiveSequence(state, previous, resumed);
     if (restarted) state.sequenceStartSignature = sequenceStart;
   } else {
     if (signature === state.lastUsageSignature) return [];
@@ -458,6 +463,18 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
     ...unreported.map((request) => codexRequestRecord(state, request.usage, request)),
     codexRequestRecord(state, last, codexAttribution(state, timestampMs)),
   ];
+}
+
+function pauseActiveSequence(
+  state: CodexScanState,
+  active: CodexTokenUsage | null,
+  resumed: NonNullable<CodexScanState["pausedSequences"]>[number] | undefined,
+) {
+  if (active === null) return;
+  state.pausedSequences = [
+    ...(state.pausedSequences ?? []).filter((sequence) => sequence !== resumed),
+    { total: active, lastSignature: state.lastUsageSignature },
+  ].slice(-MAX_PAUSED_SEQUENCES);
 }
 
 function noteMalformedRecord(state: CodexScanState, timestampMs: number, count = 1) {

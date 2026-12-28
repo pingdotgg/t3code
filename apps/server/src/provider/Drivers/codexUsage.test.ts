@@ -353,6 +353,32 @@ describe("parseCodexLine", () => {
     ].flatMap((line) => parseCodexRecords(line, state));
     expect(repeats.map((record) => record.totals.outputTokens)).toEqual([7, 9]);
     expect(state.malformedRecords).toBe(0);
+
+    // A different request from an earlier checkpoint can reach the total another sequence stopped at.
+    const collided = initialCodexScanState();
+    parseCodexLine(turnContext, collided);
+    const requests = [
+      at("50.000", counters(40, 8), counters(40, 8)),
+      at("51.000", counters(30, 5), counters(70, 13)),
+      at("52.000", counters(30, 7), counters(100, 20)),
+      at("53.000", counters(150, 30), counters(150, 30)),
+      at("54.000", counters(60, 12), counters(100, 20)),
+    ].flatMap((line) => parseCodexRecords(line, collided));
+    expect(requests.map((record) => record.totals.outputTokens)).toEqual([8, 5, 7, 30, 12]);
+    expect(collided.malformedRecords).toBe(0);
+
+    // A repeat makes its sequence current again, so a rewind within that sequence still counts.
+    const repeated = initialCodexScanState();
+    parseCodexLine(turnContext, repeated);
+    const rewinds = [
+      at("55.000", counters(30, 2), counters(30, 2)),
+      at("56.000", counters(30, 3), counters(60, 5)),
+      at("57.000", counters(10, 1), counters(10, 1)),
+      at("58.000", counters(30, 3), counters(60, 5)),
+      at("59.000", counters(20, 4), counters(50, 6)),
+    ].flatMap((line) => parseCodexRecords(line, repeated));
+    expect(rewinds.map((record) => record.totals.outputTokens)).toEqual([2, 3, 1, 4]);
+    expect(repeated.malformedRecords).toBe(0);
   });
 
   // A forked/subagent rollout opens with the parent's history copied in and
