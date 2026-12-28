@@ -9240,8 +9240,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const queuedDestination =
       command.modelSelection === undefined ? queueTailModelSelection(projection) : destination;
     // The client chose this /compact from its own copy of the thread, which can be behind while
-    // it syncs. The message it sends next goes out as it is.
+    // it syncs. The message it sends next goes out as it is. A /compact retried after a restart
+    // already passed this check, and that message now waits behind it.
     if (
+      command.restartContinuationOfRunId === undefined &&
       command.idleCompaction === "onReturn" &&
       isStaleReturnCompaction(projection, DateTime.toEpochMillis(yield* DateTime.now))
     ) {
