@@ -630,6 +630,15 @@ const make = Effect.gen(function* () {
             if (account?.mode !== "returning" || account.movedAt === null) return;
             if (account.generation !== generation) return;
             if (state !== "never_started") {
+              // Postgres still has the threads from before the move. The object deletes finished
+              // ones, so it can't name them. Their proof ids stay until they expire.
+              yield* db.execute(sql`
+                update ${relayAgentActivityRows} as threads set state_json = 'null'::jsonb
+                from ${relayEnvironmentLinks} as links
+                where links.user_id = ${userId} and links.revoked_at is null
+                  and links.environment_id = threads.environment_id
+                  and links.environment_public_key = threads.environment_public_key
+              `);
               yield* storeThreads(state.threads, now);
               yield* storeDevices(userId, state.devices, account.movedAt);
             }

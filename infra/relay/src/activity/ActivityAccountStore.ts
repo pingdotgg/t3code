@@ -232,6 +232,9 @@ export const applyCopy = Effect.fn("ActivityAccountStore.applyCopy")(function* (
         )
       `;
       if (copy.state === null) return true;
+      // The shadow can miss the end of a thread. Postgres may have deleted it since, and then the
+      // copy doesn't name it.
+      if (copy.mode === "active") yield* sql`DELETE FROM threads WHERE state <> 'null'`;
       for (const thread of copy.state.threads) {
         const row = sql.insert({
           environment_id: thread.environmentId,

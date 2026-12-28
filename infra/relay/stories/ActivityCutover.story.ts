@@ -34,6 +34,15 @@ const expectAlerts = (label: string, expected: ReadonlyArray<string>) =>
   Story.expect(label, (state) => {
     expect(alertsTo(state).toSorted()).toEqual([...expected].toSorted());
   });
+/** The threads on the last card that was sent. */
+const expectCard = (label: string, titles: ReadonlyArray<string>) =>
+  Story.expect(`the card ${label}`, ({ ctx }) => {
+    const card = decode(ctx.http.apnsRequests.at(-1)!.bodyText).aps["content-state"]!.props;
+    const { activities } = JSON.parse(card) as {
+      readonly activities: ReadonlyArray<{ readonly threadTitle: string }>;
+    };
+    expect(activities.map((activity) => activity.threadTitle)).toEqual(titles);
+  });
 /** APNs takes the request, but the connection drops before its answer arrives. */
 const lostAnswer = () =>
   new Response(
@@ -569,6 +578,67 @@ describe("Spec: Moving Accounts to Activity Objects and Back", () => {
       waits("one", "One"),
       ...deliver(),
       expectAlerts("the alert arrives on the card", ["la-card: One", "push-plain: One"]),
+    ),
+  );
+
+  it.effect("forgets a question that was answered while the phones were signed out", () =>
+    story(
+      ...setUp,
+      Story.Host.publishActivity(box, "two", { threadTitle: "Two", phase: "waiting_for_approval" }),
+      Story.ok(),
+      ...deliver(),
+      Story.User.unregisterDevice(alice, card),
+      Story.ok(),
+      Story.User.unregisterDevice(alice, plain),
+      Story.ok(),
+      // Nobody is to be told, so the shadow hears of neither.
+      Story.Host.publishActivity(box, "two", { threadTitle: "Two" }),
+      Story.ok(),
+      Story.Host.publishActivity(box, "two", { threadTitle: "Two", phase: "completed" }),
+      Story.ok(),
+      // By now Postgres has deleted the finished thread, so the start copy can't name it.
+      Story.advance("31 minutes"),
+      Story.cron(),
+      Story.User.exchangeDpop(alice),
+      Story.ok(),
+      Story.User.registerDevice(alice, card),
+      Story.ok(),
+      Story.User.registerLiveActivity(alice, card, "la-card"),
+      Story.ok(),
+      Story.Activity.moveAccountsTo("objects"),
+      forgetPushes,
+      Story.advance("4 minutes"),
+      Story.Host.publishActivity(box, "one", { threadTitle: "One" }),
+      Story.ok(),
+      ...deliver(),
+      expectCard("shows only what still runs", ["One"]),
+    ),
+  );
+
+  it.effect("doesn't bring back a question that was answered while the object sent", () =>
+    story(
+      ...setUp,
+      Story.Host.publishActivity(box, "two", { threadTitle: "Two", phase: "waiting_for_approval" }),
+      Story.ok(),
+      ...deliver(),
+      Story.Activity.moveAccountsTo("objects"),
+      Story.Host.publishActivity(box, "two", { threadTitle: "Two" }),
+      Story.ok(),
+      Story.Host.publishActivity(box, "two", { threadTitle: "Two", phase: "completed" }),
+      Story.ok(),
+      ...deliver(),
+      // By now the object has deleted the finished thread, so it hands nothing back for it.
+      Story.advance("61 minutes"),
+      ...deliver(),
+      Story.Activity.moveAccountsTo("postgres"),
+      ...deliver(),
+      forgetPushes,
+      Story.advance("1 minute"),
+      Story.Host.publishActivity(box, "one", { threadTitle: "One" }),
+      Story.ok(),
+      ...deliver(),
+      expectAlerts("nothing rings again", []),
+      expectCard("shows only what still runs", ["One"]),
     ),
   );
 
