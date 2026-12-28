@@ -7,6 +7,7 @@ import { openUrl } from "../../platform/native.ts";
 import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
+import { useUnadjustedBottomInset } from "../../ui/bottomInsets.ts";
 import { PdfView } from "../../ui/PdfView.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { FilePasswordPrompt } from "./FilePasswordPrompt.tsx";
@@ -31,6 +32,7 @@ function PdfDocument(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const bottomInset = useUnadjustedBottomInset();
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -87,7 +89,7 @@ function PdfDocument(props: {
   }
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: theme.card }}>
+    <View layout={{ flex: 1, paddingBottom: bottomInset }} style={{ background: theme.card }}>
       <PdfView
         key={`${props.url}:${attempt}`}
         url={props.url}
