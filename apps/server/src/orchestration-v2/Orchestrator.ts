@@ -9664,10 +9664,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         dispatchMode = { type: "start_immediately" };
       }
     }
-    // Stop leaves the run reading as running until its provider stops. A plain
-    // send or user composer steer in that window queues behind the stopped
-    // queue instead of steering text the agent never receives, and like any
-    // user send it releases the hold; target-run and agent steers still fail below.
+    // Stop leaves the run reading as running until its provider stops. A plain send, user
+    // composer steer or async answer in that window queues behind the stopped queue, or the
+    // agent never receives it. Like any user send it releases the hold, except an answer.
+    // Target-run and agent steers still fail below.
     const sentByUserFromClient =
       command.steerFollowUpOfRunId === undefined &&
       command.createdBy === "user" &&
@@ -9677,6 +9677,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let runWithoutStop: RunId | undefined;
     if (
       (command.deliveryIntent === "auto" ||
+        options?.preserveQueueHold ||
         (command.deliveryIntent === "steer" &&
           command.dispatchMode.type !== "steer_active" &&
           sentByUserFromClient)) &&
@@ -14665,8 +14666,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
           if (
             Option.isSome(activeSession) &&
-            activeSession.value.providerSession.capabilities.turns.supportsActiveSteering &&
-            !(yield* stopReachedRun(command, command.threadId, activeRun.id))
+            activeSession.value.providerSession.capabilities.turns.supportsActiveSteering
           ) {
             dispatchMode = { type: "steer_active", targetRunId: activeRun.id };
           }
