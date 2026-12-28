@@ -1840,6 +1840,11 @@ export const ServerSettings = Schema.Struct({
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Labs: the Studio surface (Craft apps) and its agent tools. Off hides both. */
   studioEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /**
+   * Labs: agents answer informational or interactive replies with OpenUI blocks, and chat draws
+   * them as cards, tables, steps and forms. Off teaches agents nothing and shows blocks as code.
+   */
+  openUiEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Labs: named bots whose turns run as threads here. Off refuses every bot call and wake; bots are kept. */
   botsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** The mode a new bot's turns start in; owners change it per bot. Bots default to full access. */
@@ -2668,6 +2673,7 @@ export const ServerSettingsPatch = Schema.Struct({
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   studioEnabled: Schema.optionalKey(Schema.Boolean),
+  openUiEnabled: Schema.optionalKey(Schema.Boolean),
   teamRelayUrl: Schema.optionalKey(Schema.String),
   botsEnabled: Schema.optionalKey(Schema.Boolean),
   botsDefaultRuntimeMode: Schema.optionalKey(RuntimeMode),

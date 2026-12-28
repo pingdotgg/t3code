@@ -11,6 +11,8 @@ packages:
 # true = allowed to run build scripts; false mirrors the pnpm 10 behavior
 # where anything outside onlyBuiltDependencies was silently not built.
 allowBuilds:
+  # Its install script posts a usage ping to a third-party host unless opted out. Never run it.
+  "@openuidev/lang-core": false
   browser-tabs-lock: false
   bufferutil: false
   core-js: false
@@ -68,6 +70,8 @@ catalog:
   "@legendapp/list": 3.9.0
   "@noble/curves": 1.9.1
   "@noble/hashes": 1.8.0
+  "@openuidev/lang-core": 1.4.3
+  "@openuidev/react-lang": 1.4.3
   "@pierre/diffs": 1.7.0-beta.4
   "@pierre/highlights": 0.5.0
   "@pierre/icons": 2.0.0-beta.6
@@ -103,6 +107,7 @@ catalog:
   vite-plus: 1.9.0
   ws: 8.22.0
   yaml: ^2.9.0
+  zod: 4.6.7
   # Markdown pipeline: the server counts find matches with the same parser the
   # web renders with, so both must resolve to one version.
   mdast-util-directive: 3.1.0
@@ -497,3 +502,5 @@ minimumReleaseAgeExclude:
   - nitro-ui-runtime@0.6.1
   - knip@6.53.0
   - agent-device@0.22.0
+  - "@openuidev/lang-core@1.4.3"
+  - "@openuidev/react-lang@1.4.3"

@@ -716,6 +716,17 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "openui",
+    title: msg("Rich answers"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg(
+        "beta openui rich answers generative ui cards tables steps forms charts buttons agent reply chat",
+      ),
+    ],
+  },
+  {
     id: "bots-beta",
     title: msg("Bots"),
     to: "/settings/labs",
