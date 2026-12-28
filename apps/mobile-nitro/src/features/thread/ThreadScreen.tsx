@@ -44,12 +44,8 @@ import {
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
-  isConfirmedThreadDeletion,
-  resolveThreadPlaceholder,
-  type ThreadDeletionEvidence,
-} from "@t3tools/client-runtime/state/thread-deletion";
-import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
+  isThreadDeletionConfirmed,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -236,6 +232,7 @@ import {
   worktreeSetupHandedOff,
 } from "./WorktreeSetupCard.tsx";
 import { resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
+
 // UIKit reuses a cell only for items of its type. One type per entry kind hands a scrolled-in
 // message a cell that already holds a message tree, so React updates it instead of rebuilding
 // every native view (markdown text views included) on the main thread.
@@ -507,29 +504,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useAtomMount(threadStreamHaptics(threadRef));
 
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
-  const threadStatus = useAtomValue(environmentThreadDetails.statusAtom(threadRef));
-  const pendingFirstMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
-  const [threadWasLoaded, setThreadWasLoaded] = useState(() => thread !== null);
-  if (thread !== null && !threadWasLoaded) setThreadWasLoaded(true);
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
-  const [heldFirstMessage, setHeldFirstMessage] = useState<PendingThreadMessage | null>(null);
-  const heldFirstMessageListed =
-    heldFirstMessage !== null &&
-    thread?.projection.messages.some((message) => message.id === heldFirstMessage.messageId) ===
-      true;
-  const nextHeldFirstMessage =
-    pendingFirstMessage ?? (heldFirstMessageListed ? null : heldFirstMessage);
-  if (nextHeldFirstMessage !== heldFirstMessage) setHeldFirstMessage(nextHeldFirstMessage);
-  const threadDeletionEvidence: ThreadDeletionEvidence = {
-    hasLoadedThread: threadWasLoaded,
-    hasPendingOrHeldFirstMessage: pendingFirstMessage !== null || heldFirstMessage !== null,
-    hasPreparingWorktree: shell?.runtime?.status === "preparing",
-    hasWorktreeSetup: shell?.source.status === "preparing",
-  };
-  const threadDeleted = isConfirmedThreadDeletion({
-    status: threadStatus,
-    ...threadDeletionEvidence,
+  const [wasLoaded, setWasLoaded] = useState(thread !== null);
+  if (thread !== null && !wasLoaded) setWasLoaded(true);
+  const threadDeleted = isThreadDeletionConfirmed({
+    status: useAtomValue(environmentThreadDetails.statusAtom(threadRef)),
+    wasLoaded,
+    firstMessagePending: useAtomValue(
+      threadPendingMessageAtom(scopedThreadKey(threadRef)),
+      (message) => message !== null,
+    ),
+    shellExists: shell !== null,
   });
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
@@ -1554,7 +1540,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             threadRef={threadRef}
             bottomInset={bottomInset}
             threadDeleted={threadDeleted}
-            threadDeletionEvidence={threadDeletionEvidence}
             workspaceMissing={missingWorkspace !== null}
             run={composerRun}
             accessory={composerAccessory}
@@ -2265,17 +2250,22 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     pendingEntry === null &&
     !historyLoading &&
     !hasMoreHistory;
-  const placeholderKind = resolveThreadPlaceholder({
-    loadError,
-    hasPendingEntry: pendingEntry !== null,
-    threadDeleted,
-    showEmptyPlaceholder,
-  });
+
+  // In place of the list, which can still hold the first message or its worktree setup.
+  if (threadDeleted) {
+    return (
+      <ThreadPlaceholder
+        title={m(msg("This thread was deleted."))}
+        left={contentSidesLeft}
+        right={contentSidesRight}
+      />
+    );
+  }
 
   return (
     <TimelineContext.Provider value={actions}>
       {timeline}
-      {placeholderKind === "load-error" && loadError !== null ? (
+      {loadError !== null && pendingEntry === null ? (
         <ThreadPlaceholder
           title={m(msg("Could not load conversation"))}
           detail={loadError}
@@ -2283,14 +2273,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           right={contentSidesRight}
         />
       ) : null}
-      {placeholderKind === "deleted" ? (
-        <ThreadPlaceholder
-          title={m(msg("This thread was deleted."))}
-          left={contentSidesLeft}
-          right={contentSidesRight}
-        />
-      ) : null}
-      {placeholderKind === "empty" ? (
+      {showEmptyPlaceholder ? (
         <ThreadPlaceholder
           title={m(msg("No conversation yet"))}
           detail={m(
@@ -2304,7 +2287,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   );
 });
 
-/** Mounted only when the thread has no messages to show or was deleted, so reading top safe area never runs during timeline scroll. */
+/** Mounted only when the thread has no messages to show, so reading top safe area never runs during timeline scroll. */
 function ThreadPlaceholder(props: {
   readonly title: string;
   readonly detail?: string;

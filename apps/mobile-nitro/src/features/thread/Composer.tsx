@@ -25,10 +25,6 @@ import type {
   ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { isBackgroundWorkRefusal } from "@t3tools/client-runtime/state/thread-execution";
-import {
-  resolveThreadSendFailure,
-  type ThreadDeletionEvidence,
-} from "@t3tools/client-runtime/state/thread-deletion";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
   pastedTextDisposition,
@@ -665,8 +661,6 @@ export const Composer = memo(function Composer(props: {
   readonly placeholder?: string;
   /** Blocks sending; the draft stays, so its text can still be copied. */
   readonly threadDeleted?: boolean;
-  /** Launch state used to distinguish a provisional missing detail from a deleted thread. */
-  readonly threadDeletionEvidence?: ThreadDeletionEvidence;
   /** True when the thread's workspace folder is missing; blocks sending new messages. */
   readonly workspaceMissing?: boolean;
   /** Shown above the draft, like apps/mobile's new-task context controls. */
@@ -746,10 +740,11 @@ export const Composer = memo(function Composer(props: {
   // Changes only when the `/`, `$` or `@` word under the caret does, not on every keystroke.
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const latestThreadDeletionEvidence = useRef(props.threadDeletionEvidence);
+  // A send reads it after its uploads, when the thread may have been deleted meanwhile.
+  const threadDeletedRef = useRef(false);
   useLayoutEffect(() => {
-    latestThreadDeletionEvidence.current = props.threadDeletionEvidence;
-  });
+    threadDeletedRef.current = props.threadDeleted === true;
+  }, [props.threadDeleted]);
   const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
   const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -1540,24 +1535,11 @@ export const Composer = memo(function Composer(props: {
     });
     const failure =
       result === null
-        ? (() => {
-            const failureKind = resolveThreadSendFailure({
-              status: appAtomRegistry.get(environmentThreadDetails.statusAtom(props.threadRef)),
-              hasThreadError:
-                appAtomRegistry.get(environmentThreadDetails.errorAtom(props.threadRef)) !== null,
-              ...(latestThreadDeletionEvidence.current ?? {
-                hasLoadedThread: props.threadDeleted === true,
-                hasPendingOrHeldFirstMessage: false,
-                hasPreparingWorktree: false,
-                hasWorktreeSetup: false,
-              }),
-            });
-            return failureKind === "deleted"
-              ? m(msg("This thread was deleted."))
-              : failureKind === "load-error"
-                ? m(msg("Could not load conversation"))
-                : m(msg("This thread is still loading."));
-          })()
+        ? threadDeletedRef.current
+          ? m(msg("This thread was deleted."))
+          : appAtomRegistry.get(environmentThreadDetails.errorAtom(props.threadRef)) === null
+            ? "This thread is still loading."
+            : m(msg("Could not load conversation"))
         : result._tag === "Failure"
           ? atomCommandFailureMessage(result, m)
           : null;
