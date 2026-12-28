@@ -64,10 +64,17 @@ export function versionControlRows(
   });
 }
 
+/** "2.54.0" of "git version 2.54.0 (Apple Git-156)". */
+const versionNumber = (version: string): string | Msg =>
+  /\d+(?:\.\d+)+/u.exec(version)?.[0] ?? version;
+
 function versionState(item: VcsDiscoveryItem): MatrixState {
   if (!item.implemented) return { kind: "none", text: msg("Coming soon") };
   return item.status === "available"
-    ? { kind: "on", text: Option.getOrElse(item.version, (): string | Msg => msg("Installed")) }
+    ? {
+        kind: "on",
+        text: Option.match(item.version, { onNone: () => msg("Installed"), onSome: versionNumber }),
+      }
     : { kind: "none", text: msg("Not installed") };
 }
 
