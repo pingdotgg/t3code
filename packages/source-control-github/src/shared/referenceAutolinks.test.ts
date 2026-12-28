@@ -34,6 +34,19 @@ describe("gitHubReferenceAutolinks", () => {
     ).toEqual([]);
   });
 
+  it("leaves scoped packages with a version alone and links teams followed by punctuation", () => {
+    expect(
+      linked(
+        "Updated dependencies: @sveltejs/kit@3.7.0, @types/node@^24.1.0, @astrojs/react@latest, @scope/pkg@workspace:*",
+      ),
+    ).toEqual([]);
+    expect(linked("Thanks @team/mobile. Ask @team/web or (@team/docs).")).toEqual([
+      ["@team/mobile", "https://github.com/orgs/team/teams/mobile", "mention"],
+      ["@team/web", "https://github.com/orgs/team/teams/web", "mention"],
+      ["@team/docs", "https://github.com/orgs/team/teams/docs", "mention"],
+    ]);
+  });
+
   it("links commits followed by sentence punctuation", () => {
     expect(
       linked("Fixed in abcdef1. (see abcdef2). Fixed in abcdef3... other/project@abcdef7."),
