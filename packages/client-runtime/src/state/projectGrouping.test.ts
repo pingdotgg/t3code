@@ -511,6 +511,19 @@ describe("a new chat moving between machines", () => {
     expect(moveTo(lowercase, "windows", withLowercase, byPath)).toBe(windows);
   });
 
+  it("returns from a Windows machine to the folder spelled the same, not the first in any case", () => {
+    const lowercase = at("server", "/repo", "/apps/web");
+    const capital = at("server", "/repo", "/apps/Web");
+    const windowsRoot = at("windows", "C:\\repo", "");
+    const windows = at("windows", "C:\\repo", "\\apps\\Web");
+    const projects = [lowercase, capital, windowsRoot, windows];
+
+    expect(moveTo(lowercase, "windows", projects)).toBe(windows);
+    expect(moveTo(windows, "server", projects)).toBe(capital);
+    expect(findSameRepositoryFolderProject(windows, [lowercase, capital])).toBe(capital);
+    expect(findSameRepositoryFolderProject(windows, [lowercase])).toBe(lowercase);
+  });
+
   it("passes over an archived checkout of the folder for a live one", () => {
     const macRoot = at("mac", "/work/demo", "");
     const retired = at("server", "/srv/demo-old", "", true);
