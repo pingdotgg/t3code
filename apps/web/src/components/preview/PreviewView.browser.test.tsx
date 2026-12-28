@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
   streamedServerTab: false,
   serverEpoch: null as string | null,
   servers: [] as PreviewableServer[],
+  recentEntries: [] as { url: string; lastVisitedAt: number; title?: string }[],
   recordingTabIds: new Set<string>(),
   recordingRuntimeTabId: null as string | null,
   recordVisitForThread: vi.fn(),
@@ -91,6 +92,7 @@ vi.mock(import("./previewBridge"), async (original) => ({
 vi.mock(import("~/browserHistoryStore"), async (original) => ({
   ...(await original()),
   recordVisitForThread: mocks.recordVisitForThread,
+  useThreadRecentHistory: () => mocks.recentEntries,
 }));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
@@ -255,6 +257,7 @@ function setup() {
   mocks.streamedServerTab = false;
   mocks.serverEpoch = null;
   mocks.servers = [];
+  mocks.recentEntries = [];
   mocks.recordingTabIds = new Set();
   mocks.recordingRuntimeTabId = null;
   useComposerDraftStore.setState({
@@ -338,6 +341,13 @@ describe("PreviewView", () => {
   it("disables empty-state browser cards until a server tab is controllable", async () => {
     setup();
     mocks.idleServerTab = true;
+    mocks.recentEntries = [
+      {
+        url: "https://example.com/docs",
+        lastVisitedAt: 1_752_384_000_000,
+        title: "Example docs",
+      },
+    ];
     mocks.servers = [
       {
         source: "scanner",
@@ -351,6 +361,11 @@ describe("PreviewView", () => {
       },
     ];
     await using _screen = await render(view());
+    const recentCard = page.getByRole("button", { name: /Example docs/ });
+    await expect.element(recentCard).toBeDisabled();
+    await expect.element(recentCard).toHaveClass("disabled:pointer-events-none");
+    await expect.element(recentCard).toHaveClass("disabled:opacity-64");
+    await expect.element(recentCard).toHaveStyle({ pointerEvents: "none", opacity: "0.64" });
     await expect.element(page.getByRole("button", { name: /Vite/ })).toBeDisabled();
   });
 });
