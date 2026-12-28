@@ -134,14 +134,16 @@ export const notificationKindOf = (
   if (request !== null && !prev.approval) return request === "action" ? "input" : request;
   // apps/web's coordinator also announces a run that failed or hit a usage limit, and a guest's
   // new message waiting for the host.
-  if (threadFailed(thread) && !prev.failed) {
+  const newRun =
+    thread.latestRunCompletedAt != null && thread.latestRunCompletedAt !== prev.completedAt;
+  // A run that fails after one that failed is news too, such as a side chat's follow-up.
+  if (threadFailed(thread) && (!prev.failed || newRun)) {
     return thread.lastErrorClass === "usage_limit" ? "limited" : "failed";
   }
   if (!sideChat && (thread.pendingGuestMessageCount ?? 0) > prev.guestMessages) return "request";
   // A run that newly completed, as apps/web's coordinator hears it; marking unread is no news.
   const completed =
-    thread.latestRunCompletedAt != null &&
-    thread.latestRunCompletedAt !== prev.completedAt &&
+    newRun &&
     thread.status !== "interrupted" &&
     thread.status !== "cancelled" &&
     // A run parked on awaited background work is not done yet, as apps/web's coordinator hears it.
