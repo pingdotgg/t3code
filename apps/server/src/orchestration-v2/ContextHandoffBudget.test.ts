@@ -20,6 +20,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
+  contextUsageAfterCompaction,
   contextUsageForHandoff,
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffBudget,
@@ -1198,4 +1199,103 @@ describe("handoff delivery", () => {
       assert.notMatch(result.context, /(?:^|\s)\/(?:goal|swarm|teamwork)\b/u);
     }),
   );
+
+  it("clears stale pre-compaction occupancy after a bare /compact without fresh telemetry", () => {
+    const preCompactRunId = RunId.make("run:pre-compact");
+    const compactRunId = RunId.make("run:compact");
+    const followUpRunId = RunId.make("run:follow-up");
+    const preCompactMsgId = MessageId.make("msg:pre-compact");
+    const compactMsgId = MessageId.make("msg:compact");
+    const followUpMsgId = MessageId.make("msg:follow-up");
+    const baseRun = (id: RunId, ordinal: number, userMessageId: MessageId) => ({
+      id,
+      threadId,
+      ordinal,
+      userMessageId,
+      providerThreadId: providerThread.id,
+      status: "completed" as const,
+      startedAt: now,
+    });
+    const baseMsg = (
+      id: MessageId,
+      text: string,
+      attachments: ReadonlyArray<ChatAttachment> = [],
+    ) => ({
+      id,
+      role: "user" as const,
+      text,
+      attachments,
+    });
+    const fullUsage = { usedTokens: 195_000, maxTokens: 200_000 };
+
+    // Bare /compact with no fresh telemetry clears usedTokens while keeping maxTokens.
+    const cleared = contextUsageAfterCompaction(
+      fullUsage,
+      {
+        runs: [
+          baseRun(preCompactRunId, 1, preCompactMsgId),
+          baseRun(compactRunId, 2, compactMsgId),
+        ],
+        messages: [
+          baseMsg(preCompactMsgId, "Long debugging session"),
+          baseMsg(compactMsgId, "/compact"),
+        ],
+      },
+      providerThread.id,
+      preCompactRunId,
+    );
+    assert.deepEqual(cleared, { usedTokens: 0, maxTokens: 200_000 });
+    const clearedBudget = handoffBudget({
+      tokenCap: 16_000,
+      userText: "Continue",
+      attachments: [],
+      providerThread: { ...providerThread, contextUsage: cleared },
+      nativeContextEstimate: 0,
+      modelContextWindow: 200_000,
+    });
+    assert.isAbove(clearedBudget, 0);
+
+    // If the /compact turn itself reported post-compaction usage, keep it.
+    const measured = { usedTokens: 24_000, maxTokens: 200_000 };
+    assert.deepEqual(
+      contextUsageAfterCompaction(
+        measured,
+        {
+          runs: [
+            baseRun(preCompactRunId, 1, preCompactMsgId),
+            baseRun(compactRunId, 2, compactMsgId),
+          ],
+          messages: [
+            baseMsg(preCompactMsgId, "Long debugging session"),
+            baseMsg(compactMsgId, "/compact"),
+          ],
+        },
+        providerThread.id,
+        compactRunId,
+      ),
+      measured,
+    );
+
+    // A later normal turn keeps its usage untouched.
+    assert.deepEqual(
+      contextUsageAfterCompaction(
+        fullUsage,
+        {
+          runs: [
+            baseRun(preCompactRunId, 1, preCompactMsgId),
+            baseRun(compactRunId, 2, compactMsgId),
+            baseRun(followUpRunId, 3, followUpMsgId),
+          ],
+          messages: [
+            baseMsg(preCompactMsgId, "Long debugging session"),
+            baseMsg(compactMsgId, "/compact"),
+            baseMsg(followUpMsgId, "Follow-up work"),
+          ],
+        },
+        providerThread.id,
+        preCompactRunId,
+      ),
+      fullUsage,
+    );
+  });
 });

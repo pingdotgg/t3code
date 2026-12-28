@@ -91,6 +91,7 @@ import {
   handoffWindow,
   attachmentTokenAllowance,
   estimateTextTokens,
+  contextUsageAfterCompaction,
   contextUsageForHandoff,
   historicalMessage,
   latestNativeContextUsage,
@@ -2268,9 +2269,12 @@ export const layer: Layer.Layer<
           loadedProviderThread.nativeThreadRef?.nativeId ===
           providerThread.nativeThreadRef?.nativeId;
         const threadUsage = loadedProviderThread.contextUsage ?? providerThread.contextUsage;
-        const previousUsage = measuredContext
-          ? { ...threadUsage, ...measuredContext.usage }
-          : threadUsage;
+        const previousUsage = contextUsageAfterCompaction(
+          measuredContext ? { ...threadUsage, ...measuredContext.usage } : threadUsage,
+          projection,
+          providerThread.id,
+          measuredContext?.runId,
+        );
         const reuseTelemetry =
           sameSelection ||
           (previousSelection !== undefined &&
