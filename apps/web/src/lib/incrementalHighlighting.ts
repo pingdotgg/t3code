@@ -77,7 +77,7 @@ export function createIncrementalHighlightedDocument(
 
   function highlight(code: string) {
     // ANSI and partial CRLF sequences need the full-source normalization path.
-    if (language.toLowerCase() === "ansi" || code.includes("\r")) {
+    if (language === "ansi" || code.includes("\r")) {
       dispose();
       return highlightCodeToHast(highlighter, code, language, theme);
     }
