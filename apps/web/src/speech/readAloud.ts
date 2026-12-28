@@ -71,7 +71,15 @@ async function systemPlayback(
       started = true;
       speech.speak();
     },
-    pause: () => speechSynthesis.pause(),
+    pause: () => {
+      if (!navigator.userAgent.includes("Linux")) return speechSynthesis.pause();
+      // On Linux and Android a paused voice talks on for seconds or never resumes, so playing
+      // speaks again from the current place.
+      started = false;
+      speech.interrupt();
+      speechSynthesis.cancel();
+      utterances.length = 0;
+    },
     stop: () => {
       speech.interrupt();
       speechSynthesis.cancel();
