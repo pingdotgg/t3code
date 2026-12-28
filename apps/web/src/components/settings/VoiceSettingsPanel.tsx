@@ -132,7 +132,7 @@ import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceC
 import { orderSpeechLanguages, useSpeechModelSizeFormatter } from "./SpeechModelComparison";
 import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, speechModelFigures, type SpeechModelSort } from "./speechModelBrowser";
-import { ModelCancelButton, ModelRemoveButton } from "./ModelCatalog";
+import { ModelCancelButton, ModelProgress, ModelRemoveButton } from "./ModelCatalog";
 import {
   ModelFromDisk,
   ModelOrderMenu,
@@ -206,40 +206,16 @@ type ModelCardProps = {
   readonly onSelect: () => void;
   readonly onCancel: () => void;
   readonly onDelete: () => void;
+  /** Whether the environment says which models are the person's own files. */
+  readonly canReadFiles: boolean;
+  /** Nothing else is downloaded to take over. */
+  readonly onlyModel: boolean;
   readonly testControls?: ReactNode;
   readonly children?: ReactNode;
 };
 
-function ModelDownloadProgress(props: {
-  readonly name: string;
-  readonly percent: number;
-  readonly verifying: boolean;
-}) {
-  const gt = useGT();
-  const { name, percent } = props;
-  return (
-    <div className="mt-2">
-      <div
-        role="progressbar"
-        aria-label={gt`${{ name }} download progress`}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
-        className="h-1 overflow-hidden rounded-full bg-muted forced-colors:border"
-      >
-        <div
-          className="h-full bg-primary transition-[width] duration-200 motion-reduce:transition-none forced-colors:bg-[Highlight]"
-          style={{ width: `${percent}%` }}
-        />
-      </div>
-      <p className="mt-1 text-xs tabular-nums text-muted-foreground">
-        {props.verifying ? gt`Verifying download…` : gt`${{ percent }}% downloaded`}
-      </p>
-    </div>
-  );
-}
-
 function ModelCard(props: ModelCardProps) {
+  const formatSize = useSpeechModelSizeFormatter();
   const gt = useGT();
   const { model } = props.row;
   return (
@@ -275,9 +251,17 @@ function ModelCard(props: ModelCardProps) {
               <ModelRemoveButton
                 name={model.name}
                 size="icon-xs"
-                linked={model.linkedFrom !== undefined}
+                linked={props.canReadFiles ? model.linkedFrom !== undefined : undefined}
+                space={formatSize(model.size)}
+                consequence={
+                  !model.active
+                    ? undefined
+                    : props.onlyModel
+                      ? gt`Dictation stops working until you choose another model.`
+                      : gt`Dictation switches to another model you’ve downloaded.`
+                }
                 disabled={props.busy}
-                onClick={props.onDelete}
+                onRemove={props.onDelete}
               />
             </span>
             {model.active ? (
@@ -1073,11 +1057,13 @@ function SpeechModelSummaryRow({
       }
     >
       {downloading ? (
-        <ModelDownloadProgress
-          name={model.name}
-          percent={speechModelDownloadPercent(model.downloaded, model.size)}
-          verifying={model.state === "verifying"}
-        />
+        <div className="mt-2">
+          <ModelProgress
+            name={model.name}
+            percent={speechModelDownloadPercent(model.downloaded, model.size)}
+            verifying={model.state === "verifying"}
+          />
+        </div>
       ) : null}
     </SettingsRow>
   );
@@ -1172,6 +1158,8 @@ function SpeechModelsSection(props: {
       sort,
       busy: controlsDisabled,
       canCancel,
+      canReadFiles,
+      onlyModel: downloaded.length === 1,
       onDownload: () =>
         void run(
           gt`Could not download the model`,
@@ -1193,7 +1181,24 @@ function SpeechModelsSection(props: {
     };
   };
   return (
-    <SettingsSection {...setting("speech-models")}>
+    <SettingsSection
+      {...setting("speech-models")}
+      headerAction={
+        status.supported && status.supportsModelLinking && canReadFiles ? (
+          <ModelFromDisk
+            disabled={controlsDisabled}
+            onSubmit={async (path) => {
+              let taken = false;
+              await run(gt`Could not use a model from that path`, async () => {
+                await runEnvironmentSpeech(linkEnvironmentSpeechModels(prepared, path));
+                taken = true;
+              });
+              return taken;
+            }}
+          />
+        ) : undefined
+      }
+    >
       {!status.supported ? (
         <SettingsEmpty>
           {gt`This environment can’t transcribe audio: ${{ reason: status.reason }}.`}
@@ -1253,21 +1258,6 @@ function SpeechModelsSection(props: {
             }
             sort={sort}
             onSort={(column) => setOrder(column === order ? "recommended" : column)}
-            footer={
-              status.supportsModelLinking && canReadFiles ? (
-                <ModelFromDisk
-                  disabled={controlsDisabled}
-                  onSubmit={async (path) => {
-                    let taken = false;
-                    await run(gt`Could not use a model from that path`, async () => {
-                      await runEnvironmentSpeech(linkEnvironmentSpeechModels(prepared, path));
-                      taken = true;
-                    });
-                    return taken;
-                  }}
-                />
-              ) : null
-            }
             hardware={benchmarkTier === "cpu" ? "CPU" : "GPU"}
             renderRow={(row) =>
               row.model.active ? (

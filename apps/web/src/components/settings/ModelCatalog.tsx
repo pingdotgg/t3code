@@ -1,9 +1,17 @@
 import { CheckIcon, DownloadIcon, StarIcon, Trash2Icon, UnplugIcon, XIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
-import { cn } from "~/lib/utils";
 import { UsageMeter } from "../chat/UsageMeter";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SettingsRow } from "./settingsLayout";
@@ -30,12 +38,9 @@ export function ModelProgress(
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}
-        className={cn(
-          "relative h-1 rounded-full text-foreground forced-colors:border",
-          props.compact ? "w-16" : "w-40",
-        )}
+        className="relative h-2 w-16 rounded-xs text-foreground forced-colors:border"
       >
-        <UsageMeter track fill={percent} />
+        <UsageMeter track length="short" fill={percent} />
       </span>
       <span className="tabular-nums">
         {props.compact
@@ -162,32 +167,73 @@ export function ModelCancelButton(props: {
   );
 }
 
+/** Deletes a model, or lets go of the person's own file, once they have said so. */
 export function ModelRemoveButton(props: {
   name: string;
   size?: "icon-xs";
-  /** The person's own file, which is only let go. */
-  linked: boolean;
+  /** The person's own file, which is only let go. Undefined where the environment won't say. */
+  linked: boolean | undefined;
+  /** The space it takes, in words. */
+  space: string;
+  /** What else stops working. */
+  consequence?: string | undefined;
   disabled: boolean;
-  onClick: () => void;
+  onRemove: () => void;
 }) {
   const gt = useGT();
-  const label = props.linked
-    ? gt`Stop using your ${{ name: props.name }} file; the file stays on disk`
-    : gt`Delete ${{ name: props.name }}`;
+  const [asking, setAsking] = useState(false);
+  const { name, linked, space } = props;
+  const label = linked
+    ? gt`Stop using your ${{ name }} file; the file stays on disk`
+    : gt`Delete ${{ name }}`;
   return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          size={props.size ?? "icon-sm"}
-          variant="ghost-muted"
-          disabled={props.disabled}
-          aria-label={label}
-          onClick={props.onClick}
-        />
-      }
-      label={label}
-    >
-      {props.linked ? <UnplugIcon /> : <Trash2Icon />}
-    </SharedTooltipTrigger>
+    <>
+      <SharedTooltipTrigger
+        render={
+          <Button
+            size={props.size ?? "icon-sm"}
+            variant="ghost-muted"
+            disabled={props.disabled}
+            aria-label={label}
+            onClick={() => setAsking(true)}
+          />
+        }
+        label={label}
+      >
+        {linked ? <UnplugIcon /> : <Trash2Icon />}
+      </SharedTooltipTrigger>
+      <AlertDialog open={asking} onOpenChange={setAsking}>
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {linked ? gt`Stop using ${{ name }}?` : gt`Delete ${{ name }}?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {linked
+                ? gt`Your file stays on disk.`
+                : linked === false
+                  ? gt`This frees ${{ space }}. To use it again, you’ll have to download it again.`
+                  : gt`To use it again, you’ll have to download it again. If it’s your own file, that file stays on disk.`}
+              {props.consequence ? ` ${props.consequence}` : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="ghost" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button
+              variant="destructive"
+              disabled={props.disabled}
+              onClick={() => {
+                setAsking(false);
+                props.onRemove();
+              }}
+            >
+              {linked ? gt`Stop using` : gt({ context: "verb" })`Delete`}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+    </>
   );
 }

@@ -334,8 +334,6 @@ export function ModelTable(props: {
   onSort: (sort: SpeechModelSort) => void;
   /** The hardware the speeds were measured on. */
   hardware: string;
-  /** Shares the last line with what unfolds the table. */
-  footer?: ReactNode;
   renderRow: (row: ModelTableEntry) => ReactNode;
 }) {
   const gt = useGT();
@@ -432,23 +430,18 @@ export function ModelTable(props: {
           </tbody>
         ) : null}
       </table>
-      {folds || props.footer ? (
-        <div className="flex items-center justify-between gap-2 pt-1">
-          {folds ? (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              className="-ms-2"
-              aria-expanded={expanded}
-              onClick={() => setExpanded(!expanded)}
-            >
-              <ChevronDownIcon className={cn(expanded && "rotate-180")} />
-              {expanded ? gt`Show less` : gt`Show ${{ count: hidden }} more`}
-            </Button>
-          ) : (
-            <span />
-          )}
-          {props.footer}
+      {folds ? (
+        <div className="pt-1">
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            className="-ms-2"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            <ChevronDownIcon className={cn(expanded && "rotate-180")} />
+            {expanded ? gt`Show less` : gt`Show ${{ count: hidden }} more`}
+          </Button>
         </div>
       ) : null}
     </>

@@ -39,7 +39,7 @@ import { useEnvironments } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import { readAloudController } from "../../speech/readAloud";
-import { DownloadIcon, KeyRoundIcon, Trash2Icon, XIcon } from "lucide-react";
+import { DownloadIcon, KeyRoundIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
@@ -65,6 +65,7 @@ import { CatalogCombobox } from "./CatalogCombobox";
 import {
   ModelCancelButton,
   ModelDownloadButton,
+  ModelProgress,
   ModelRemoveButton,
   ModelRow,
 } from "./ModelCatalog";
@@ -77,7 +78,6 @@ import {
 import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages";
 import { ReadAloudKeyDialog } from "./ReadAloudKeyDialog";
 import { SpeechProviderIcon } from "./SpeechProviderIcon";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 function LocalSpeechModel({
   prepared,
@@ -105,6 +105,7 @@ function LocalSpeechModel({
   const formatSize = useSpeechModelSizeFormatter();
   const gt = useGT();
   const canManage = useEnvironmentScope(prepared.environmentId, AuthSettingsWriteScope);
+  const canReadFiles = useEnvironmentScope(prepared.environmentId, AuthFilesystemReadScope);
   const [requesting, setRequesting] = useState(false);
   const [error, setError] = useState("");
   const install = model.install;
@@ -165,9 +166,10 @@ function LocalSpeechModel({
             <span className="flex opacity-0 transition-opacity group-focus-within/settings-row:opacity-100 group-hover/settings-row:opacity-100 pointer-coarse:opacity-100">
               <ModelRemoveButton
                 name={model.name}
-                linked={install.linkedFrom !== undefined}
+                linked={canReadFiles ? install.linkedFrom !== undefined : undefined}
+                space={formatSize(install.size)}
                 disabled={!canManage || requesting}
-                onClick={() => void run("remove")}
+                onRemove={() => void run("remove")}
               />
             </span>
           ) : null}
@@ -269,11 +271,11 @@ function WordTimingRow({
             {error}
           </span>
         ) : downloading ? (
-          install.state === "verifying" ? (
-            gt`Verifying download…`
-          ) : (
-            gt`${{ percent: Math.round(progress) }}% downloaded`
-          )
+          <ModelProgress
+            name={gt`Word timing`}
+            percent={Math.round(progress)}
+            verifying={install.state === "verifying"}
+          />
         ) : (
           gt`Highlights each word exactly as it is spoken. For non-commercial use only.`
         )
@@ -290,20 +292,13 @@ function WordTimingRow({
             <XIcon className="size-3.5" />
           </Button>
         ) : install.state === "installed" ? (
-          <SharedTooltipTrigger
-            render={
-              <Button
-                size="icon-sm"
-                variant="outline"
-                disabled={!canManage || requesting}
-                aria-label={gt`Delete the word timing model`}
-                onClick={() => void run("remove")}
-              />
-            }
-            label={gt`Delete the word timing model`}
-          >
-            <Trash2Icon />
-          </SharedTooltipTrigger>
+          <ModelRemoveButton
+            name={gt`Word timing`}
+            linked={false}
+            space={formatSize(install.size)}
+            disabled={!canManage || requesting}
+            onRemove={() => void run("remove")}
+          />
         ) : (
           <Button
             size="sm"
