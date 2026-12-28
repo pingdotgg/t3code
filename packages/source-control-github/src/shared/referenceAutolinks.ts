@@ -45,9 +45,9 @@ export function gitHubReferenceAutolinks(
       });
     } else if (mention) {
       const end = match.index + matched.length;
-      // As on GitHub, `@pytest.mark`, `@angular/*` and `x[bot]@users.noreply.github.com` name no user.
-      if (!mention.includes("/") && /^(?:\[bot\]|\/|\.\w)/u.test(text.slice(end, end + 5)))
-        continue;
+      if (text[end] === "/") continue;
+      // As on GitHub, `@pytest.mark` and `x[bot]@users.noreply.github.com` name no user.
+      if (!mention.includes("/") && /^(?:\[bot\]|\.\w)/u.test(text.slice(end, end + 5))) continue;
       const [organization, team] = mention.split("/");
       links.push({
         index: match.index,
