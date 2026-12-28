@@ -150,29 +150,30 @@ it("keeps load-more failures retryable", async () => {
   expect(probe.latest.continued).toBe(true);
 });
 
+const row = (number: number, repository = "org/repo"): PullRequestListEntry => ({
+  number,
+  provider: SourceControlProviderKind.make("github"),
+  host: "github.com",
+  repository,
+  projectId: "project" as PullRequestListEntry["projectId"],
+  projectTitle: "Project",
+  title: `Change ${number}`,
+  url: `https://github.com/${repository}/pull/${number}`,
+  author: null,
+  headBranch: `branch-${number}`,
+  baseBranch: "main",
+  state: "open",
+  isDraft: false,
+  mergeability: "unknown",
+  additions: 1,
+  deletions: 1,
+  createdAt: "2026-10-01T00:00:00Z",
+  updatedAt: `2026-10-0${number}T00:00:00Z`,
+  viewerReviewRequested: false,
+  labels: [],
+});
+
 it("reloads the later pages of every environment whose head refreshed, however they arrive", async () => {
-  const row = (number: number): PullRequestListEntry => ({
-    number,
-    provider: SourceControlProviderKind.make("github"),
-    host: "github.com",
-    repository: "org/repo",
-    projectId: "project" as PullRequestListEntry["projectId"],
-    projectTitle: "Project",
-    title: `Change ${number}`,
-    url: `https://github.com/org/repo/pull/${number}`,
-    author: null,
-    headBranch: `branch-${number}`,
-    baseBranch: "main",
-    state: "open",
-    isDraft: false,
-    mergeability: "unknown",
-    additions: 1,
-    deletions: 1,
-    createdAt: "2026-10-01T00:00:00Z",
-    updatedAt: `2026-10-0${number}T00:00:00Z`,
-    viewerReviewRequested: false,
-    labels: [],
-  });
   // #2 of environment "b" merges on the host after both lists loaded two pages.
   let merged = false;
   let answerReload = () => {};
@@ -199,4 +200,38 @@ it("reloads the later pages of every environment whose head refreshed, however t
   expect(
     probe.latest.entries.map((entry) => `${entry.environmentId}#${entry.number}`).toSorted(),
   ).toEqual(["a#1", "a#2", "a#3", "a#4", "b#1", "b#3", "b#4"]);
+});
+
+it("continues only the repository a re-read left short, and keeps the other's cursor", async () => {
+  const keys = { a: "github.com org/a", b: "github.com org/b" };
+  let merged = false;
+  const continued: Array<PullRequestListInput["cursors"]> = [];
+  using probe = setup(["env"], (input) => {
+    if (input.limit === undefined && !input.cursors)
+      return {
+        entries: [row(4, "org/a"), row(3, "org/b")],
+        nextCursors: { [keys.a]: "a1", [keys.b]: "b1" },
+        truncated: true,
+      };
+    if (!merged) return { entries: [row(2, "org/a"), row(1, "org/b")] };
+    if (!input.cursors)
+      return {
+        entries: [row(4, "org/a"), row(3, "org/b"), row(1, "org/b")],
+        nextCursors: { [keys.a]: "a2", [keys.b]: "b2" },
+        truncated: true,
+      };
+    continued.push(input.cursors);
+    // Answered later, as a host does: a read that answers at once is read again on refresh.
+    return Promise.resolve({ entries: [] });
+  });
+  await act(async () => probe.latest.onRefresh());
+  await act(async () => probe.latest.loadMore());
+  expect(probe.latest.entries).toHaveLength(4);
+
+  // #2 merged on the host; one search reads both repositories and says both go on.
+  merged = true;
+  await act(async () => probe.refreshHead());
+  expect(continued).toEqual([{ [keys.a]: "a2" }]);
+  expect(probe.latest.entries.map((entry) => entry.number).toSorted()).toEqual([1, 3, 4]);
+  expect(probe.latest.hasMore).toBe(true);
 });

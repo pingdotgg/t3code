@@ -2189,7 +2189,7 @@ export const make = Effect.gen(function* () {
    * GitHub's rollup is green while a required check has never reported, where the pull request's
    * own page says pending. Only green open rows on a branch that requires checks are read again,
    * after the list, so nothing is asked about a pull request this host and account did not list.
-   * A row that cannot be settled keeps the rollup's answer.
+   * Where the branch requires checks and the read cannot tell, the row's checks are unknown.
    */
   const withRequiredChecks = Effect.fn("GitHubPullRequestApi.withRequiredChecks")(function* <
     Item extends GitHubPullRequestListItem,
@@ -2269,18 +2269,18 @@ export const make = Effect.gen(function* () {
         .flat()
         .flatMap((node) => (node?.__typename === "PullRequest" ? [[node.id, node] as const] : [])),
     );
-    const pending = new Set<string>();
+    // The branch requires checks, so a read that cannot tell leaves the row unknown, not green.
+    const verdicts = new Map<string, "pending" | null>();
     for (const { nodeId, names, key } of unsettled) {
       const node = answered.get(nodeId);
       const unreported = node && hasUnreportedRequiredCheck(names, node);
       if (unreported === false) yield* Cache.set(reportedRequiredChecks, key, undefined);
-      else if (unreported) pending.add(nodeId);
+      else verdicts.set(nodeId, unreported ? "pending" : null);
     }
-    return items.map((item) =>
-      item.nodeId !== undefined && pending.has(item.nodeId)
-        ? { ...item, checksState: "pending" as const }
-        : item,
-    );
+    return items.map((item) => {
+      const verdict = item.nodeId === undefined ? undefined : verdicts.get(item.nodeId);
+      return verdict === undefined ? item : { ...item, checksState: verdict };
+    });
   });
 
   const readHeadChecks = (subject: {

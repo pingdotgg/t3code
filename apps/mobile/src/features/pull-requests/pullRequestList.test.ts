@@ -191,6 +191,41 @@ describe("mobile PR list pagination", () => {
     expect(reloaded.entries).toHaveLength(129);
     expect(reloaded.entries.map((row) => row.number)).not.toContain(50);
   });
+  it("drops a row of a repository that ended while another still has more", () => {
+    const a = { repository: "org/a" };
+    const b = { repository: "org/b" };
+    const keys = { a: "github.com org/a", b: "github.com org/b" };
+    const first = pullRequestListHead(
+      null,
+      page([entry(9, a), entry(8, b)], { [keys.a]: "a1", [keys.b]: "b1" }),
+    );
+    const continued = appendPullRequestListPage(
+      first,
+      page([entry(7, a), entry(6, b)], { [keys.b]: "b2" }),
+      { state: "open", cursors: first.nextCursors },
+    );
+    const stale = pullRequestListHead(
+      continued,
+      page([entry(9, a), entry(8, b)], { [keys.a]: "a1", [keys.b]: "b1" }),
+    );
+    // #7 merged. Read on their own, "a" ended one row short and only "b" goes on.
+    const apart = page([entry(9, a), entry(8, b), entry(6, b), entry(5, b)], { [keys.b]: "b3" });
+    expect(continuedReloadPullRequestListInput(stale, apart, { state: "open" })).toBeNull();
+    expect(reloadedPullRequestListPages(stale, apart, 30).entries.map((row) => row.number)).toEqual(
+      [9, 8, 6, 5],
+    );
+    // Read in one search, both go on: only "a", which is short, is continued.
+    const together = page([entry(9, a), entry(8, b), entry(6, b)], {
+      [keys.a]: "a2",
+      [keys.b]: "b3",
+    });
+    expect(continuedReloadPullRequestListInput(stale, together, { state: "open" })).toEqual({
+      state: "open",
+      limit: 30,
+      cursors: { [keys.a]: "a2" },
+    });
+    expect(reloadedPullRequestListPages(stale, together, 30).entries).toHaveLength(4);
+  });
 });
 
 describe("all-environment PR list", () => {

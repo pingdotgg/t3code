@@ -308,11 +308,19 @@ export async function reloadStalePullRequestListPages<
         const next = continuedReloadPullRequestListInput(stale, answer, target.input);
         if (next === null || signal.aborted) break;
         const page = await read(target, next);
-        if (page === null || page.entries.length === 0) break;
+        if (page === null) break;
+        const sent = next.cursors ?? {};
+        const stuck =
+          page.entries.length === 0 &&
+          Object.entries(sent).every(([key, cursor]) => page.nextCursors[key] === cursor);
+        if (stuck) break;
+        // Only the repositories read too short were continued; the others keep their cursors.
+        const others = Object.entries(answer.nextCursors).filter(([key]) => !(key in sent));
+        const nextCursors = { ...Object.fromEntries(others), ...page.nextCursors };
         answer = {
           entries: mergePullRequestListEntries(answer.entries, page.entries),
-          nextCursors: page.nextCursors,
-          truncated: page.truncated,
+          nextCursors,
+          truncated: page.truncated || Object.keys(nextCursors).length > 0,
         };
       }
       const pages = shown(target);

@@ -561,46 +561,81 @@ export function reloadPullRequestListInput(
   return { ...input, limit: Math.min(Math.max(loaded, PR_LIST_PAGE_SIZE), PR_LIST_MAX_LIMIT) };
 }
 
-/** The read that follows {@link reloadPullRequestListInput} when its answer stopped short. */
-export function continuedReloadPullRequestListInput(
-  pages: PullRequestListPages,
-  answer: Pick<PullRequestListResult, "entries" | "nextCursors">,
-  input: PullRequestListInput,
-): PullRequestListInput | null {
-  const missing = pages.entries.length - answer.entries.length;
-  if (missing <= 0 || Object.keys(answer.nextCursors).length === 0) return null;
-  const limit = Math.ceil(missing / PR_LIST_PAGE_SIZE) * PR_LIST_PAGE_SIZE;
-  return { ...input, limit: Math.min(limit, PR_LIST_MAX_LIMIT), cursors: answer.nextCursors };
-}
+type ReloadAnswer = Pick<PullRequestListResult, "entries" | "nextCursors" | "truncated">;
+
+/** The server continues each repository under `host repository`, lower-cased here. */
+const cursorKeyOf = (entry: PullRequestListEntry) =>
+  `${entry.host} ${entry.repository}`.toLowerCase();
 
 /**
- * The pages after the re-read answered: a row it lacks has left the list. An answer that says
- * more follows only vouches for as many rows of a repository as it has, so a repository it read
- * less far than was loaded keeps its rows.
+ * How far a re-read vouches for what was loaded, per repository: `short` are the repositories it
+ * read less far than was loaded and that can still continue, with the cursors that continue them.
+ * A cursor that names no listed repository may stand for any of them.
  */
-export function reloadedPullRequestListPages(
-  previous: PullRequestListPages,
-  answer: Pick<PullRequestListResult, "entries" | "nextCursors" | "truncated">,
-  limit: number,
-): PullRequestListPages {
-  const listed = new Set(answer.entries.map(pullRequestListKey));
-  const more = answer.truncated || Object.keys(answer.nextCursors).length > 0;
-  const rows = (entries: ReadonlyArray<PullRequestListEntry>) => {
+function reloadCoverage(pages: PullRequestListPages, answer: ReloadAnswer) {
+  const count = (entries: ReadonlyArray<PullRequestListEntry>) => {
     const counts = new Map<string, number>();
     for (const entry of entries) {
-      counts.set(repositoryOf(entry), (counts.get(repositoryOf(entry)) ?? 0) + 1);
+      counts.set(cursorKeyOf(entry), (counts.get(cursorKeyOf(entry)) ?? 0) + 1);
     }
     return counts;
   };
-  const loaded = rows(previous.entries);
-  const read = rows(answer.entries);
+  const loaded = count(pages.entries);
+  const read = count(answer.entries);
+  const cursors = Object.entries(answer.nextCursors).map(
+    ([key, cursor]) => [key, cursor, key.toLowerCase()] as const,
+  );
+  const unnamed = cursors.filter(([, , key]) => !loaded.has(key) && !read.has(key));
+  // A host without cursors says only that more follows, which may be any repository's rows.
+  const anywhere = unnamed.length > 0 || (answer.truncated && cursors.length === 0);
+  const short = new Set<string>();
+  for (const [repository, rows] of loaded) {
+    if ((read.get(repository) ?? 0) >= rows) continue;
+    if (anywhere || cursors.some(([, , key]) => key === repository)) short.add(repository);
+  }
+  return {
+    short,
+    cursors: Object.fromEntries(
+      cursors.filter(([, , key]) => short.has(key) || unnamed.some(([, , other]) => other === key)),
+    ),
+    missing: Math.max(
+      0,
+      ...[...short].map((repository) => loaded.get(repository)! - (read.get(repository) ?? 0)),
+    ),
+  };
+}
+
+/**
+ * The read that follows {@link reloadPullRequestListInput} when its answer stopped short of a
+ * repository's loaded rows: only those repositories are continued.
+ */
+export function continuedReloadPullRequestListInput(
+  pages: PullRequestListPages,
+  answer: ReloadAnswer,
+  input: PullRequestListInput,
+): PullRequestListInput | null {
+  const { short, cursors, missing } = reloadCoverage(pages, answer);
+  if (short.size === 0 || Object.keys(cursors).length === 0) return null;
+  const limit = Math.ceil(missing / PR_LIST_PAGE_SIZE) * PR_LIST_PAGE_SIZE;
+  return { ...input, limit: Math.min(limit, PR_LIST_MAX_LIMIT), cursors };
+}
+
+/**
+ * The pages after the re-read answered: a row it lacks has left the list, unless the row's
+ * repository was read less far than it was loaded and still has more to give.
+ */
+export function reloadedPullRequestListPages(
+  previous: PullRequestListPages,
+  answer: ReloadAnswer,
+  limit: number,
+): PullRequestListPages {
+  const listed = new Set(answer.entries.map(pullRequestListKey));
+  const { short } = reloadCoverage(previous, answer);
   const { stale: _reloaded, ...pages } = previous;
   return {
     ...pages,
     entries: mergePullRequestListEntries(previous.entries, answer.entries).filter(
-      (entry) =>
-        listed.has(pullRequestListKey(entry)) ||
-        (more && (read.get(repositoryOf(entry)) ?? 0) < (loaded.get(repositoryOf(entry)) ?? 0)),
+      (entry) => listed.has(pullRequestListKey(entry)) || short.has(cursorKeyOf(entry)),
     ),
     nextCursors: answer.nextCursors,
     truncated: answer.truncated,

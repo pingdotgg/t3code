@@ -1713,7 +1713,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
   it.effect("does not list checks as passing while a required check has not reported", () =>
     Effect.gen(function* () {
-      const answer = (...reported: ReadonlyArray<string>) =>
+      const answer = (...reported: ReadonlyArray<string | null>) =>
         route(
           [
             "PullRequestSearch",
@@ -1741,21 +1741,25 @@ layer("GitHubPullRequestApi.layer", (it) => {
             "PullRequestReportedChecks",
             {
               data: {
-                nodes: [
-                  {
-                    __typename: "PullRequest",
-                    id: "PR_7",
-                    state: "OPEN",
-                    statusCheckRollup: {
-                      state: "SUCCESS",
-                      contexts: {
-                        nodes: reported.map((name) => checkRun({ name, conclusion: "SUCCESS" })),
-                        pageInfo: lastPage,
+                nodes: reported.includes(null)
+                  ? [null]
+                  : [
+                      {
+                        __typename: "PullRequest",
+                        id: "PR_7",
+                        state: "OPEN",
+                        statusCheckRollup: {
+                          state: "SUCCESS",
+                          contexts: {
+                            nodes: reported.map((name) =>
+                              checkRun({ name, conclusion: "SUCCESS" }),
+                            ),
+                            pageInfo: lastPage,
+                          },
+                        },
+                        potentialMergeCommit: null,
                       },
-                    },
-                    potentialMergeCommit: null,
-                  },
-                ],
+                    ],
               },
             },
           ],
@@ -1773,6 +1777,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
         })
         .pipe(Effect.map((batch) => batch.items.map((item) => item.checksState)));
 
+      // The branch requires a check and the read of what reported came back without the row.
+      answer(null);
+      expect(yield* listed).toEqual([null]);
       answer("Label");
       expect(yield* listed).toEqual(["pending"]);
       answer("Label", "Check");
@@ -1781,6 +1788,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       // The rules are read once, and a row whose required checks all reported is not read again.
       expect(variablesOf("PullRequestBaseMergeRules")).toHaveLength(1);
       expect(variablesOf("PullRequestReportedChecks")).toEqual([
+        { ids: ["PR_7"] },
         { ids: ["PR_7"] },
         { ids: ["PR_7"] },
       ]);
