@@ -24,6 +24,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Record from "effect/Record";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -72,6 +74,7 @@ import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { decodeUtf16, utf16ReviewDiff } from "./utf16ReviewDiff.ts";
+import { GitRemoteEnvironment } from "./GitRemoteEnvironment.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
@@ -913,6 +916,8 @@ const GIT_FAILURE_REASON_PATTERNS: ReadonlyArray<readonly [RegExp, GitCommandFai
 
 // Reasons the user can act on get a sentence in place of the generic detail.
 const GIT_FAILURE_REASON_DETAILS: Partial<Record<GitCommandFailureReason, string>> = {
+  remote_unreachable:
+    "Git could not access the remote repository. Check the remote URL and that the server's Git account can access it.",
   push_rejected_by_remote:
     "The remote rejected the push. Push this branch from a terminal to see the server's message.",
   push_rejected_non_fast_forward:
@@ -957,6 +962,22 @@ const GIT_DIAGNOSTIC_LINE_PATTERN = /^(?:fatal|error):|^!\s|^\s+!\s/;
 // SSH credential refusals are unprefixed; Git's later generic error would otherwise misclassify them as unreachable.
 const SSH_TRANSPORT_REFUSAL_PATTERN =
   /Permission denied \((?:publickey|password|keyboard-interactive)|Permission denied, please try again|Host key verification failed/i;
+
+/** What a Git command contacts; null for one that stays local. */
+function contactedRemote(args: ReadonlyArray<string>) {
+  let index = 0;
+  while (args[index]?.startsWith("-")) {
+    index += ["-c", "-C", "--git-dir", "--work-tree"].includes(args[index]!) ? 2 : 1;
+  }
+  const command = args[index] ?? "";
+  const contacts =
+    ["push", "fetch", "pull", "ls-remote", "clone"].includes(command) ||
+    (command === "remote" && args.includes("--auto"));
+  if (!contacts) return null;
+  const separator = args.indexOf("--", index);
+  const name = separator === -1 ? undefined : args[separator + 1];
+  return { globalArgs: args.slice(0, index), push: command === "push", name };
+}
 
 function classifyGitFailure(stderr: string): GitCommandFailureReason | null {
   const diagnostics = stderr
@@ -1719,6 +1740,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // re-read the whole checkout on every poll.
   const failedDriveRefreshes = new Map<string, string>();
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
+  const remoteEnvironment = yield* GitRemoteEnvironment;
   // WSL Git reading an index Git for Windows wrote on a drive mount sees every inode, owner and
   // ctime differ and re-reads every file, which can outlast a status poll.
   const driveMountInfo =
@@ -2263,7 +2285,40 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // subfolders of one repository) fail with "Cannot fast-forward to multiple branches".
   const withPullLock = makeRepositoryLock();
 
-  const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (input) =>
+  /** Without a name, `ls-remote --get-url` answers for the remote a bare fetch or push uses. */
+  const contactedUrl = (
+    cwd: string,
+    { globalArgs, push, name }: NonNullable<ReturnType<typeof contactedRemote>>,
+  ) =>
+    executeRaw({
+      operation: "GitVcsDriver.contactedUrl",
+      cwd,
+      args: [
+        ...globalArgs,
+        ...(push && name !== undefined
+          ? ["remote", "get-url", "--push", "--", name]
+          : ["ls-remote", "--get-url", ...(name === undefined ? [] : ["--", name])]),
+      ],
+      timeoutMs: 5_000,
+    }).pipe(
+      Effect.map(({ stdout }) => trimAsciiWhitespace(stdout) || null),
+      Effect.orElseSucceed(() => null),
+    );
+
+  const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (input) => {
+    const remote = contactedRemote(input.args);
+    if (remote === null) return executeLocal(input);
+    return remoteEnvironment.forRemote(input.cwd, contactedUrl(input.cwd, remote)).pipe(
+      Effect.flatMap((variables) =>
+        executeLocal({
+          ...input,
+          env: { ...Record.map(variables, (value) => Redacted.value(value)), ...input.env },
+        }),
+      ),
+    );
+  };
+
+  const executeLocal: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (input) =>
     executeRaw(input).pipe(
       withMetrics({
         counter: gitCommandsTotal,

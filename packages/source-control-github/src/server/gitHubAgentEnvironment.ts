@@ -1,7 +1,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import {
-  type HostAccountChoice,
+  choosesLogin,
   hostAccountsFor,
   readSourceControlHostSettings,
 } from "@t3tools/source-control-core/shared/definition";
@@ -17,9 +17,6 @@ import {
 } from "./gitHubRepositoryResolution.ts";
 
 const NONE: Readonly<Record<string, Redacted.Redacted<string>>> = {};
-
-const choosesLogin = ({ account, owners = {}, repositories = {} }: HostAccountChoice) =>
-  account !== undefined || Object.keys(owners).length > 0 || Object.keys(repositories).length > 0;
 
 /**
  * `GH_TOKEN` for an agent in a checkout whose repository Settings read as a chosen `gh` login,
@@ -63,7 +60,12 @@ export const make = Effect.gen(function* () {
     return resolveGitHubRepository({ remotes, resolved, hostHint: undefined, defaultHost }).locator;
   });
 
-  return Effect.fn("GitHubAgentEnvironment.forCheckout")(function* (cwd: string) {
+  return Effect.fn("GitHubAgentEnvironment.forCheckout")(function* (
+    cwd: string,
+    remoteUrl?: string,
+  ) {
+    // For Git, only its `gh auth git-credential` helper reads GH_TOKEN, and SSH never asks it.
+    if (remoteUrl !== undefined && !/^https:\/\//i.test(remoteUrl)) return NONE;
     const settings = yield* sourceControlHost.settings.get.pipe(Effect.option);
     if (Option.isNone(settings)) return NONE;
     const { hosts } = readSourceControlHostSettings(
@@ -75,7 +77,10 @@ export const make = Effect.gen(function* () {
       ([host, choice]) => GitHubCredentials.isGitHubDotCom(host) && choosesLogin(choice),
     );
     if (!mayApply) return NONE;
-    const locator = yield* repositoryOf(cwd);
+    const locator =
+      remoteUrl === undefined
+        ? yield* repositoryOf(cwd)
+        : parseGitHubRepositorySelector(remoteUrl, "github.com");
     if (locator === null || !GitHubCredentials.isGitHubDotCom(locator.host)) return NONE;
     const repository = `${locator.owner}/${locator.name}`;
     const chosen = hostAccountsFor(hosts[locator.host], repository);

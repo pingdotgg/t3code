@@ -278,6 +278,10 @@ export function hostAccountsFor(
 }
 export type HostAccountChoice = typeof HostAccountChoice.Type;
 
+/** Whether Settings choose a login for anything on a host. */
+export const choosesLogin = ({ account, owners = {}, repositories = {} }: HostAccountChoice) =>
+  account !== undefined || Object.keys(owners).length > 0 || Object.keys(repositories).length > 0;
+
 /** Per-hostname settings of a host with `credentials`, keyed by lower-case hostname. */
 export const hostCredentialSettingsFields = {
   hosts: Schema.Record(SourceControlHostName, HostAccountChoice).pipe(

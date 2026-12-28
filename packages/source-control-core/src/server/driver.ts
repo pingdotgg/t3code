@@ -79,10 +79,12 @@ export interface SourceControlDriverInstance {
   readonly starRepository?: (host: string, repository: string) => Effect.Effect<boolean>;
   /**
    * Variables an agent working in the checkout at `cwd` gets, so the host's CLI acts as the
-   * account Settings chose for the repository there. Empty when nothing was chosen.
+   * account Settings chose for the repository there. Empty when nothing was chosen. Given a
+   * `remoteUrl`, they are for a Git command that contacts it, whichever repository `cwd` is.
    */
   readonly agentEnvironment?: (
     cwd: string,
+    remoteUrl?: string,
   ) => Effect.Effect<Readonly<Record<string, Redacted.Redacted<string>>>>;
 }
 
