@@ -6,10 +6,6 @@ import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import { useClientSettings } from "../../hooks/useSettings";
 import { readAloudButtonAction } from "@t3tools/client-runtime/read-aloud";
 import { readAloudController, warmReadAloud } from "../../speech/readAloud";
-import {
-  useVoiceInputPlaybackBlocked,
-  useVoiceInputRecording,
-} from "../../speech/voiceInputSession";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
@@ -50,8 +46,7 @@ function EnabledReadAloudButton({
     const state = readAloudController.getSnapshot();
     return state.id === id ? state.error : undefined;
   });
-  const voiceInputRecording = useVoiceInputRecording();
-  const voiceInputPlaybackBlocked = useVoiceInputPlaybackBlocked();
+  const held = useSyncExternalStore(readAloudController.subscribe, readAloudController.isHeld);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loading the environment's local model while replies are on screen hides its startup from the first click.
   useEffect(() => warmReadAloud(settings), [settings]);
   const gt = useGT();
@@ -73,10 +68,7 @@ function EnabledReadAloudButton({
             variant={reading ? "ghost" : "ghost-muted"}
             aria-label={label}
             aria-pressed={reading}
-            disabled={
-              (voiceInputPlaybackBlocked || voiceInputRecording) &&
-              (action === "read" || action === "resume")
-            }
+            disabled={held}
             onClick={async () => {
               await readAloudController.toggle(id, text, settings, {
                 windowsDrivePaths,

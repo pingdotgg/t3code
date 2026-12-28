@@ -64,6 +64,8 @@ export type VoiceInputSessionDependencies = Omit<
   readonly publishAudioLevels: (levels: ReadonlyArray<number>) => void;
   /** Holds the screen awake while recording; returns the release. */
   readonly keepAwake: () => () => void;
+  /** Keeps read aloud silent; the release says whether it reads on by itself. */
+  readonly holdReadAloud: () => (resume: boolean) => void;
 };
 
 export function createVoiceInputTarget(
@@ -120,6 +122,7 @@ export class VoiceInputSession {
   private readonly listeners = new Set<() => void>();
   private audioLevels = SILENT_LEVELS;
   private releaseKeepAwake: (() => void) | null = null;
+  private releaseReadAloud: ((resume: boolean) => void) | null = null;
   private meteringInterval: ReturnType<typeof setInterval> | null = null;
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -260,10 +263,10 @@ export class VoiceInputSession {
     return true;
   }
 
-  start(target: VoiceInputTarget): Promise<void> {
+  async start(target: VoiceInputTarget): Promise<void> {
     const rawAudio = Boolean(target.recordingHandler);
-    if (!this.dependencies.canStart(rawAudio)) return Promise.resolve();
-    if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
+    if (!this.dependencies.canStart(rawAudio)) return;
+    if (voiceInputBlocksSubmission(this.controller.currentState)) return;
     this.pendingSend = null;
     this.transcript = null;
     this.target = target;
@@ -274,7 +277,12 @@ export class VoiceInputSession {
       rawAudio,
       draftHadText: (draft?.text.trim().length ?? 0) > 0,
     });
-    return this.controller.start();
+    const releaseReadAloud = this.dependencies.holdReadAloud();
+    this.releaseReadAloud = releaseReadAloud;
+    await this.controller.start();
+    // A failed start has given the audio session back only now; before that, speech cannot play.
+    if (this.controller.currentState.phase !== "recording") releaseReadAloud(true);
+    else if (this.releaseReadAloud !== releaseReadAloud) releaseReadAloud(false);
   }
 
   dispose(): void {
@@ -331,6 +339,8 @@ export class VoiceInputSession {
   }
 
   private stopRecordingActivity(): void {
+    this.releaseReadAloud?.(false);
+    this.releaseReadAloud = null;
     if (this.meteringInterval !== null) clearInterval(this.meteringInterval);
     this.meteringInterval = null;
     this.releaseKeepAwake?.();

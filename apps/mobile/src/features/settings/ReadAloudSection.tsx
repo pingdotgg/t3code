@@ -97,6 +97,7 @@ export function ReadAloudSection() {
     readAloudController.subscribe,
     readAloudController.getSnapshot,
   );
+  const held = useSyncExternalStore(readAloudController.subscribe, readAloudController.isHeld);
   const change = (patch: Partial<ReadAloudSettings>) => {
     readAloudController.stop();
     const readAloud = { ...settings, ...patch };
@@ -333,6 +334,7 @@ export function ReadAloudSection() {
                   ? gt`Stop preview`
                   : gt`Play preview`
               }
+              disabled={held}
               onPress={() =>
                 state.id === "preview" && state.status !== "error"
                   ? readAloudController.stop()

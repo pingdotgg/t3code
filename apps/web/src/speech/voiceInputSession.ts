@@ -108,6 +108,7 @@ const SILENT_ACTIVITY: VoiceInputSessionActivity = { level: 0, levels: 0, previe
 /** More levels than any meter draws at once, newest last. */
 const VOICE_LEVEL_HISTORY = 512;
 export const SILENT_LEVEL_HISTORY: Float32Array = new Float32Array(VOICE_LEVEL_HISTORY);
+
 function cleanupContext({ text, selection }: DraftInput): DraftInput {
   const limit = 1_024;
   const start = Math.max(0, Math.min(selection.start, text.length));
@@ -147,8 +148,8 @@ export class VoiceInputSession {
   private readonly activityListeners = new Set<() => void>();
   private readonly levelListeners = new Set<() => void>();
   private disposed = false;
+  private releaseReadAloud: ReturnType<typeof readAloudController.hold> | null = null;
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
-  private startAttempt = 0;
 
   constructor(key: SessionKey) {
     this.key = key;
@@ -305,6 +306,9 @@ export class VoiceInputSession {
       },
       onStateChange: (state) => {
         if (this.disposed) return;
+        const wasPreparing = this.snapshot.state.phase === "preparing";
+        if (state.phase === "preparing") this.releaseReadAloud ??= readAloudController.hold();
+        else if (state.phase !== "recording") this.endReadAloudHold(wasPreparing);
         const recordingStartedAt =
           state.phase !== "recording" ? null : (this.snapshot.recordingStartedAt ?? Date.now());
         this.publish({
@@ -313,7 +317,9 @@ export class VoiceInputSession {
           recordingStartedAt,
           sendPending: voiceInputBlocksSubmission(state) && this.pendingSubmission !== null,
         });
-        for (const listener of registryListeners) listener();
+        if (this.target?.attachRecording) {
+          for (const listener of registryListeners) listener();
+        }
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
         if (state.phase === "error") {
@@ -361,7 +367,7 @@ export class VoiceInputSession {
   readonly getLevelHistory = (): Float32Array => this.levelHistory;
 
   /** Starts recording into `target`, or does nothing while another draft holds the microphone. */
-  async start(
+  start(
     target: VoiceInputTarget,
     onSpeechStatus?: (status: EnvironmentSpeechStatus) => void,
   ): Promise<void> {
@@ -370,12 +376,6 @@ export class VoiceInputSession {
       voiceInputBlocksSubmission(this.controller.currentState) &&
       this.target?.ownerKey !== target.ownerKey;
     if (busyElsewhere) return Promise.resolve();
-    if (
-      this.controller.currentState.phase !== "idle" &&
-      this.controller.currentState.phase !== "error"
-    )
-      return Promise.resolve();
-    const attempt = ++this.startAttempt;
     this.pendingSubmission = null;
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
@@ -384,22 +384,7 @@ export class VoiceInputSession {
     this.publishActivity(SILENT_ACTIVITY);
     const draftHadText = (target.readDraft()?.text.trim().length ?? 0) > 0;
     this.publish({ ...this.snapshot, target, draftHadText });
-    const readAloud = readAloudController.getSnapshot();
-    const wasReading = readAloud.status === "loading" || readAloud.status === "playing";
-    let pausedReadAloud: ReturnType<typeof readAloudController.getSnapshot> | null = null;
-    if (wasReading) {
-      readAloudController.pause();
-      pausedReadAloud = readAloudController.getSnapshot();
-    }
-    await this.controller.start();
-    const stateAfterStart = this.controller.currentState;
-    if (
-      attempt === this.startAttempt &&
-      pausedReadAloud !== null &&
-      stateAfterStart.phase !== "recording" &&
-      readAloudController.getSnapshot() === pausedReadAloud
-    )
-      await readAloudController.resume();
+    return this.controller.start();
   }
 
   /** A newly mounted editor for the recording's draft replaces the target that started it. */
@@ -449,11 +434,17 @@ export class VoiceInputSession {
 
   dispose(): void {
     this.disposed = true;
-    this.startAttempt++;
+    this.endReadAloudHold(this.snapshot.state.phase === "preparing");
     this.pendingSubmission = null;
     this.controller.dispose();
     this.listeners.clear();
     this.activityListeners.clear();
+  }
+
+  /** Reading goes on by itself only when dictation ended before it recorded. */
+  private endReadAloudHold(resume: boolean): void {
+    this.releaseReadAloud?.(resume);
+    this.releaseReadAloud = null;
   }
 
   private publish(snapshot: VoiceInputSessionSnapshot): void {
@@ -533,32 +524,6 @@ function retainVoiceInputSession(key: SessionKey): () => void {
 function subscribeRegistry(listener: () => void): () => void {
   registryListeners.add(listener);
   return () => registryListeners.delete(listener);
-}
-
-export function isVoiceInputRecording(): boolean {
-  for (const session of sessions.keys()) if (session.state.phase === "recording") return true;
-  return false;
-}
-
-function voiceInputPreparationInProgress(): boolean {
-  for (const session of sessions.keys()) {
-    if (session.state.phase === "preparing") return true;
-  }
-  return false;
-}
-
-export function isVoiceInputPlaybackBlocked(): boolean {
-  return isVoiceInputRecording() || voiceInputPreparationInProgress();
-}
-
-export function useVoiceInputRecording(): boolean {
-  return useSyncExternalStore(subscribeRegistry, isVoiceInputRecording);
-}
-
-export function useVoiceInputPlaybackBlocked(): boolean {
-  const recording = useVoiceInputRecording();
-  const preparing = useSyncExternalStore(subscribeRegistry, voiceInputPreparationInProgress);
-  return recording || preparing;
 }
 
 // A raw recording and its error belong to the draft until it finishes or is dismissed.

@@ -734,6 +734,54 @@ it("toggles a reply's reading: read, cancel while speech is made, stop, and resu
   expect(controller.getSnapshot().status).toBe("idle");
 });
 
+it("stays silent while held, even for a reply whose formulas were still loading", async () => {
+  const math = deferred<(tex: string) => string>();
+  const play = vi.fn(async () => {});
+  const controller = createReadAloudController(
+    async () => {
+      const finished = deferred<void>();
+      return { play, pause: () => {}, stop: () => finished.resolve(), finished: finished.promise };
+    },
+    undefined,
+    () => math.promise,
+  );
+  const until = (status: string) =>
+    new Promise<void>((resolve) => {
+      const unsubscribe = controller.subscribe(() => {
+        if (controller.getSnapshot().status !== status) return;
+        unsubscribe();
+        resolve();
+      });
+    });
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
+  const run = controller.start("1", "Formula: $x$.", settings);
+  const failedStart = controller.hold();
+  const waiting = until("paused");
+  math.resolve((tex) => tex);
+  await waiting;
+  await controller.resume();
+  expect(controller.jump("1", 0)).toBeNull();
+  expect(controller.getSnapshot().status).toBe("paused");
+  expect(play).not.toHaveBeenCalled();
+
+  const playing = until("playing");
+  failedStart(true);
+  await playing;
+
+  const recorded = controller.hold();
+  expect(controller.getSnapshot().status).toBe("paused");
+  recorded(false);
+  expect(controller.getSnapshot().status).toBe("paused");
+
+  // What the user paused stays paused.
+  controller.hold()(true);
+  expect(controller.getSnapshot().status).toBe("paused");
+  await controller.resume();
+  expect(controller.getSnapshot().status).toBe("playing");
+  controller.stop();
+  await run;
+});
+
 it("keeps reading for the reply's host when a reading jumps to another place", async () => {
   const spoken: string[] = [];
   const controller = createReadAloudController(async (text) => {

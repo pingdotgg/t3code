@@ -1,12 +1,12 @@
 import { useLayoutEffect } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
+import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type {
   EnvironmentSpeechModel,
   SpeechCustomWords,
@@ -16,11 +16,8 @@ import type {
 
 import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
-import { ReadAloudBar } from "../components/chat/ReadAloudBar";
-import { ReadAloudButton } from "../components/chat/ReadAloudButton";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
-import { jumpReadAloudOnClick } from "./readAloudHighlight";
 import { readAloudController } from "./readAloud";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
 import {
@@ -50,11 +47,9 @@ const mocks = vi.hoisted(() => ({
   download: vi.fn<(modelId: string) => Promise<boolean | void>>(),
   selected: [] as string[],
   selectionFails: false,
-  prepareFails: false,
-  prepareGate: false,
-  prepareRelease: undefined as (() => void) | undefined,
   platforms: [] as string[],
   microphoneRequests: [] as string[],
+  microphoneFails: false,
   transcribeCalls: [] as string[],
   cleanupCalls: [] as string[],
   cleanupDraft: vi.fn(),
@@ -66,11 +61,6 @@ const mocks = vi.hoisted(() => ({
   draft: "",
   appleSpeech: false,
   storedDraft: "" as string | null,
-  readAloud: {
-    state: { id: null as string | null, status: "idle" as "idle" | "playing" | "paused" },
-    pause: vi.fn(),
-    resume: vi.fn(),
-  },
   renders: 0,
   onLevel: undefined as ((level: number) => void) | undefined,
 }));
@@ -78,7 +68,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../components/sidebar/mainAppLocation", () => ({
   useCloseAppModal: () => () => Promise.resolve(),
 }));
-vi.mock("../components/chat/MarkdownThreadLink", () => ({ threadLinkOrigins: () => [] }));
 vi.mock("../state/session", () => ({
   useEnvironmentScope: (id: string) => mocks.canDictate.has(id),
   usePreparedConnection: (environmentId: string | null) => {
@@ -151,28 +140,6 @@ vi.mock("../hooks/useSettings", () => ({
     }),
 }));
 vi.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: Effect.runPromise }));
-vi.mock("./readAloud", () => ({
-  warmReadAloud: vi.fn(),
-  readAloudController: {
-    subscribe: () => () => {},
-    subscribeLevel: () => () => {},
-    getSnapshot: () => mocks.readAloud.state,
-    toggle: vi.fn(),
-    isReading: vi.fn(
-      (id: string) => mocks.readAloud.state.id === id && mocks.readAloud.state.status !== "idle",
-    ),
-    jump: vi.fn(),
-    seek: vi.fn(),
-    pause: () => {
-      mocks.readAloud.pause();
-      mocks.readAloud.state = { ...mocks.readAloud.state, status: "paused" };
-    },
-    resume: () => {
-      mocks.readAloud.resume();
-      mocks.readAloud.state = { ...mocks.readAloud.state, status: "playing" };
-    },
-  },
-}));
 vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/voice-input")>()),
@@ -232,6 +199,21 @@ vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
 vi.mock("./appleSpeech", () => ({
   useAppleSpeechLocales: () => (mocks.appleSpeech ? ["en-US"] : []),
 }));
+vi.mock(import("./readAloud"), async () => {
+  const { createReadAloudController } = await import("@t3tools/client-runtime/read-aloud");
+  return {
+    warmReadAloud: () => {},
+    readAloudController: createReadAloudController(async () => {
+      const finished = Promise.withResolvers<void>();
+      return {
+        play: async () => {},
+        pause: () => {},
+        stop: () => finished.resolve(),
+        finished: finished.promise,
+      };
+    }),
+  };
+});
 vi.mock("./browserVoiceInput", () => ({
   createAppleSpeechVoiceInputPlatform: (
     input: Omit<Parameters<typeof createBrowserVoiceInputPlatform>[0], "prepared">,
@@ -250,12 +232,8 @@ function mockPlatform(
     recorder: {
       uri: `blob:${environmentId}`,
       prepareToRecordAsync: async () => {
-        if (mocks.prepareGate)
-          await new Promise<void>((resolve) => {
-            mocks.prepareRelease = resolve;
-          });
-        if (mocks.prepareFails) throw new Error("recording failed");
         mocks.microphoneRequests.push(environmentId);
+        if (mocks.microphoneFails) throw new Error("No microphone");
       },
       record() {},
       stop: async () => {},
@@ -306,11 +284,9 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.download.mockReset();
   mocks.selected = [];
   mocks.selectionFails = false;
-  mocks.prepareFails = false;
-  mocks.prepareGate = false;
-  mocks.prepareRelease = undefined;
   mocks.platforms = [];
   mocks.microphoneRequests = [];
+  mocks.microphoneFails = false;
   mocks.transcribeCalls = [];
   mocks.cleanupCalls = [];
   mocks.cleanupDraft.mockClear();
@@ -322,9 +298,6 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.draft = "";
   mocks.appleSpeech = false;
   mocks.storedDraft = "";
-  mocks.readAloud.state = { id: null, status: "idle" };
-  mocks.readAloud.pause.mockClear();
-  mocks.readAloud.resume.mockClear();
 }
 
 function setDestination(environmentId: string | null) {
@@ -792,117 +765,33 @@ it("does not re-render the recording editor for microphone levels", async () => 
   expect(mocks.renders).toBe(renders);
 });
 
-it("pauses read aloud when dictation starts and leaves it paused", async () => {
+it("holds read aloud while dictation records and reads on when it cannot start", async () => {
   setup({ destination: THREAD_ENV });
-  mocks.readAloud.state = { id: "reply", status: "playing" };
-  await using _screen = await render(<Probe />);
-  await act(() => mocks.voice.start());
-  expect(mocks.voice.state.phase).toBe("recording");
-  expect(mocks.readAloud.pause).toHaveBeenCalledOnce();
-  expect(mocks.readAloud.state.status).toBe("paused");
-  await act(() => mocks.voice.stop());
-  expect(mocks.readAloud.resume).not.toHaveBeenCalled();
-});
-
-it("resumes read aloud when dictation cannot start", async () => {
-  setup({ destination: THREAD_ENV });
-  mocks.readAloud.state = { id: "reply", status: "playing" };
-  mocks.prepareFails = true;
-  await using _screen = await render(<Probe />);
-  await act(() => mocks.voice.start());
-  expect(mocks.voice.state.phase).toBe("error");
-  expect(mocks.readAloud.pause).toHaveBeenCalledOnce();
-  expect(mocks.readAloud.resume).toHaveBeenCalledOnce();
-  expect(mocks.readAloud.state.status).toBe("playing");
-});
-
-it("does not resume a newer read-aloud operation after preparation fails", async () => {
-  setup({ destination: THREAD_ENV });
-  mocks.readAloud.state = { id: "reply-a", status: "playing" };
-  mocks.prepareGate = true;
-  mocks.prepareFails = true;
-  await using _screen = await render(<Probe />);
-  const starting = mocks.voice.start();
-  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("preparing"));
-  mocks.readAloud.state = { id: "reply-b", status: "playing" };
-  readAloudController.pause();
-  mocks.prepareRelease?.();
-  await act(() => starting);
-  expect(mocks.voice.state.phase).toBe("error");
-  expect(mocks.readAloud.resume).not.toHaveBeenCalled();
-  expect(mocks.readAloud.state).toEqual({ id: "reply-b", status: "paused" });
-});
-
-it("does not let a canceled start resume speech during a newer start", async () => {
-  setup({ destination: THREAD_ENV });
-  mocks.readAloud.state = { id: "reply", status: "playing" };
-  mocks.prepareGate = true;
-  await using _screen = await render(<Probe />);
-  const first = mocks.voice.start();
-  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("preparing"));
-  const releaseFirst = mocks.prepareRelease;
-  mocks.voice.cancel();
-  mocks.prepareGate = false;
-  const second = mocks.voice.start();
-  releaseFirst?.();
-  await act(async () => {
-    await first;
-    await second;
+  const status = () => readAloudController.getSnapshot().status;
+  void readAloudController.start("reply", "A reply.", {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
   });
-  expect(mocks.voice.state.phase).toBe("recording");
-  expect(mocks.readAloud.resume).not.toHaveBeenCalled();
-  expect(mocks.readAloud.state).toEqual({ id: "reply", status: "paused" });
-  await act(() => mocks.voice.stop());
-});
+  onTestFinished(() => readAloudController.stop());
+  await vi.waitFor(() => expect(status()).toBe("playing"));
+  await using screen = await render(<Probe />);
 
-it("does not jump read aloud while dictation is recording", async () => {
-  setup({ destination: THREAD_ENV });
-  mocks.readAloud.state = { id: "reply", status: "paused" };
-  await using _screen = await render(<Probe />);
+  mocks.microphoneFails = true;
   await act(() => mocks.voice.start());
-  const target = document.createElement("p");
-  target.textContent = "A reply.";
-  document.body.append(target);
-  const event = new MouseEvent("click", { bubbles: true, button: 0 });
-  target.dispatchEvent(event);
-  jumpReadAloudOnClick("reply", "A reply.", event);
-  expect(readAloudController.isReading).not.toHaveBeenCalled();
-  expect(readAloudController.jump).not.toHaveBeenCalled();
-  target.remove();
-});
+  expect(mocks.voice.state.phase).toBe("error");
+  await vi.waitFor(() => expect(status()).toBe("playing"));
 
-it("disables read aloud while dictation is preparing or recording", async () => {
-  setup({ destination: THREAD_ENV });
-  mocks.settings = {
-    readAloud: { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" },
-  };
-  mocks.readAloud.state = { id: "reply", status: "paused" };
-  mocks.prepareGate = true;
-  await using _screen = await render(
-    <>
-      <Probe />
-      <ReadAloudBar />
-      <ReadAloudButton
-        id="reply"
-        text="A reply."
-        environmentId={THREAD_ENV as EnvironmentId}
-        windowsDrivePaths={undefined}
-      />
-    </>,
-  );
-  const buttons = _screen.getByRole("button", { name: "Resume reading" });
-  await expect.element(buttons).toHaveLength(2);
-  const starting = mocks.voice.start();
-  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("preparing"));
-  await expect.element(buttons.first()).toBeDisabled();
-  await expect.element(buttons.nth(1)).toBeDisabled();
-  mocks.prepareRelease?.();
-  await act(() => starting);
-  await expect.element(buttons.first()).toBeDisabled();
-  await expect.element(buttons.nth(1)).toBeDisabled();
-  await act(() => mocks.voice.stop());
-  await expect.element(buttons.first()).not.toBeDisabled();
-  await expect.element(buttons.nth(1)).not.toBeDisabled();
+  mocks.microphoneFails = false;
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  await readAloudController.resume();
+  expect(status()).toBe("paused");
+
+  // Revoking consent disposes the recording's session, which must not leave speech held.
+  setDestination(null);
+  await screen.rerender(<Probe />);
+  expect(readAloudController.isHeld()).toBe(false);
+  expect(status()).toBe("paused");
 });
 
 it("retries the saved dictation after switching to an audio model", async () => {

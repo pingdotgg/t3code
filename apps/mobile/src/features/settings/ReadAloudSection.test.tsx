@@ -106,7 +106,12 @@ vi.mock("../../components/ui/Button", () => ({
   ),
 }));
 vi.mock("../read-aloud/playback", () => ({
-  readAloudController: { subscribe: () => () => {}, getSnapshot: () => mocks.playback, stop() {} },
+  readAloudController: {
+    subscribe: () => () => {},
+    getSnapshot: () => mocks.playback,
+    isHeld: () => false,
+    stop() {},
+  },
 }));
 vi.mock("@t3tools/client-runtime/voice-input", () => ({
   getSpeechSynthesisModels: () => "catalog",

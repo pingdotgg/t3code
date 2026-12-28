@@ -619,6 +619,7 @@ export function ReadAloudSettingsSection() {
     readAloudController.subscribe,
     readAloudController.getSnapshot,
   );
+  const held = useSyncExternalStore(readAloudController.subscribe, readAloudController.isHeld);
   const remote = settings.provider !== "off" && settings.provider !== "system";
   const change = (patch: Partial<ReadAloudSettings>) => {
     readAloudController.stop();
@@ -1018,6 +1019,7 @@ export function ReadAloudSettingsSection() {
               <Button
                 size="sm"
                 variant="outline"
+                disabled={held}
                 onClick={() =>
                   state.id === "read-aloud-preview" && state.status !== "error"
                     ? readAloudController.stop()

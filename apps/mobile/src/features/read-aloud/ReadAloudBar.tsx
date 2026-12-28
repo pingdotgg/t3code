@@ -73,6 +73,7 @@ function ReadAloudBarControls(props: {
   const gt = useGT();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const settings = useReadAloudSettings();
+  const held = useSyncExternalStore(readAloudController.subscribe, readAloudController.isHeld);
   const away = useSyncExternalStore(subscribeReadAloudAway, getReadAloudAway);
   const levels = useSharedValue(SILENT_LEVELS);
   const silent = useSharedValue(SILENT_LEVELS);
@@ -114,6 +115,7 @@ function ReadAloudBarControls(props: {
           <BarButton
             label={status === "playing" ? gt`Pause reading` : gt`Resume reading`}
             icon={status === "playing" ? "pause.fill" : "play.fill"}
+            disabled={held}
             onPress={() => {
               if (status === "playing") return readAloudController.pause();
               void readAloudController.resume().then(reportError);
@@ -190,13 +192,16 @@ function ReadAloudBarControls(props: {
 function BarButton(props: {
   readonly label: string;
   readonly icon: AppSymbolName;
+  readonly disabled?: boolean;
   readonly onPress: () => void;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.label}
-      className="h-11 w-11 items-center justify-center active:opacity-70"
+      accessibilityState={{ disabled: props.disabled }}
+      className="h-11 w-11 items-center justify-center active:opacity-70 disabled:opacity-50"
+      disabled={props.disabled}
       onPress={props.onPress}
     >
       <SymbolView
