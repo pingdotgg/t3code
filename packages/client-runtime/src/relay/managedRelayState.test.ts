@@ -194,6 +194,7 @@ describe("createManagedRelayQueryManager", () => {
       expect(await listsDuring(60_000)).toBe(6);
 
       says(1);
+      expect(await listsDuring(1_000)).toBe(1);
       expect(await listsDuring(9 * 60_000)).toBe(0);
       says(2);
       expect(await listsDuring(1_000)).toBe(1);

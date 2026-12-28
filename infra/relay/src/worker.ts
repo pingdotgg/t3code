@@ -339,17 +339,17 @@ export const layer = Api.make(
       publish: Effect.fn("ActivityObjects.publish")(({ userId, publish }) =>
         accountObject(userId).publish(publish).pipe(activityCall("publish")),
       ),
-      registerDevice: Effect.fn("ActivityObjects.registerDevice")(({ userId, registration }) =>
-        accountObject(userId).registerDevice(registration).pipe(activityCall("register-device")),
+      registerDevice: Effect.fn("ActivityObjects.registerDevice")(({ userId, ...input }) =>
+        accountObject(userId).registerDevice(input).pipe(activityCall("register-device")),
       ),
       registerLiveActivity: Effect.fn("ActivityObjects.registerLiveActivity")(
-        ({ userId, deviceId, activityPushToken }) =>
+        ({ userId, ...input }) =>
           accountObject(userId)
-            .registerLiveActivity({ deviceId, activityPushToken })
+            .registerLiveActivity(input)
             .pipe(activityCall("register-live-activity")),
       ),
-      unregisterDevice: Effect.fn("ActivityObjects.unregisterDevice")(({ userId, deviceId }) =>
-        accountObject(userId).unregisterDevice(deviceId).pipe(activityCall("unregister-device")),
+      unregisterDevice: Effect.fn("ActivityObjects.unregisterDevice")(({ userId, ...input }) =>
+        accountObject(userId).unregisterDevice(input).pipe(activityCall("unregister-device")),
       ),
       readAccount: Effect.fn("ActivityObjects.readAccount")(({ userId }) =>
         accountObject(userId).read().pipe(activityCall("read-account")),

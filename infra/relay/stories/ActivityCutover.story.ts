@@ -2,7 +2,12 @@ import { describe, expect, it } from "@effect/vitest";
 import { eq } from "drizzle-orm";
 import * as Effect from "effect/Effect";
 
-import { relayActivityAccounts, relayMobileDevices } from "../src/persistence/schema.ts";
+import { rolloutPlace } from "../src/activity/accountCopy.ts";
+import {
+  relayActivityAccounts,
+  relayAgentActivityRows,
+  relayMobileDevices,
+} from "../src/persistence/schema.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 interface Push {
@@ -197,7 +202,7 @@ describe("Spec: Moving Accounts to Activity Objects and Back", () => {
         Story.ok(),
         ...deliver(),
         forgetPushes,
-        Story.External.setApnsResponder(() => Effect.die(new Error("object restarted"))),
+        Story.External.setApnsResponder(() => Effect.interrupt),
         Story.Host.publishActivity(box, "two", {
           threadTitle: "Two",
           phase: "waiting_for_approval",
@@ -426,6 +431,323 @@ describe("Spec: Moving Accounts to Activity Objects and Back", () => {
       Story.ok(),
       ...deliver(),
       expectAlerts("Postgres sends it", ["la-card: Two", "push-plain: Two"]),
+    ),
+  );
+
+  /** Changes the rollout without letting the feed run until everyone has moved. */
+  const rollout = (percent: number) =>
+    Story.do(`${percent}% of accounts belong on objects`, ({ ctx }) =>
+      Effect.gen(function* () {
+        ctx.rollout.objectsPercent = percent;
+        yield* ctx.copyAccounts();
+      }),
+    );
+  /** Runs steps at one exact moment of the next copy. */
+  const during = (
+    moment: "beforeCopy" | "afterHandBack",
+    ...steps: ReadonlyArray<Story.StoryStep>
+  ) =>
+    Story.do("something happens while the next copy is under way", (state) =>
+      Effect.sync(() => {
+        state.ctx.activity.faults[moment] = Effect.gen(function* () {
+          state.ctx.activityFeed.stopped = true;
+          for (const step of steps) yield* step.run(state);
+          state.ctx.activityFeed.stopped = false;
+        }).pipe(Effect.orDie);
+      }),
+    );
+  const refusing = Story.External.setApnsResponder(() => new Response("{}", { status: 503 }));
+  const working = Story.External.setApnsResponder(undefined);
+  const waits = (threadId: string, threadTitle: string, options = {}) =>
+    Story.Host.publishActivity(box, threadId, {
+      threadTitle,
+      phase: "waiting_for_approval",
+      ...options,
+    });
+  const devicesInPostgres = (label: string, expected: ReadonlyArray<string>) =>
+    Story.expect(label, ({ ctx }) =>
+      Effect.promise(() => ctx.db.select().from(relayMobileDevices)).pipe(
+        Effect.map((rows) =>
+          expect(
+            rows.map((row) => `${row.userId} ${row.deviceId} ${row.pushToken}`).toSorted(),
+          ).toEqual(expected),
+        ),
+      ),
+    );
+  const late = Story.Device.ios("ios-late", { label: "Late phone", pushToken: "push-late" });
+
+  it.effect("keeps an alert until the phone rang, whatever else happens", () =>
+    story(
+      ...setUp,
+      Story.Activity.moveAccountsTo("objects"),
+      ...deliver(),
+      forgetPushes,
+
+      Story.do("a token's owner restarts", ({ ctx }) => {
+        ctx.activity.faults.ownerFailures = 1;
+      }),
+      waits("two", "Two"),
+      Story.ok(),
+      ...deliver(),
+      Story.advance("5 seconds"),
+      ...deliver(),
+      expectAlerts("both devices ring", ["la-card: Two", "push-plain: Two"]),
+
+      // The thread waits for something else before the first alert got through.
+      Story.Host.publishActivity(box, "two", { threadTitle: "Two" }),
+      ...deliver(),
+      forgetPushes,
+      refusing,
+      waits("two", "Two"),
+      ...deliver(),
+      Story.Host.publishActivity(box, "two", { threadTitle: "Two", phase: "waiting_for_input" }),
+      ...deliver(),
+      working,
+      forgetPushes,
+      Story.advance("1 minute"),
+      ...deliver(),
+      expectAlerts("both ring for what it waits for now", ["la-card: Two", "push-plain: Two"]),
+
+      // A busy thread doesn't use up another thread's attempts.
+      Story.Host.publishActivity(box, "two", { threadTitle: "Two" }),
+      ...deliver(),
+      refusing,
+      waits("two", "Two"),
+      ...Array.from({ length: 12 }, () => [
+        Story.Host.publishActivity(box, "busy", { threadTitle: "Busy" }),
+        ...deliver(),
+        Story.advance("500 millis"),
+      ]).flat(),
+      working,
+      forgetPushes,
+      Story.advance("1 minute"),
+      ...deliver(),
+      expectAlerts("both ring once Apple answers", ["la-card: Two", "push-plain: Two"]),
+
+      // After a long outage, an alert that never had its turn isn't too old to try.
+      refusing,
+      ...["Three", "Four", "Five"].flatMap((title) => [
+        waits(title, title),
+        Story.advance("1 second"),
+      ]),
+      ...Array.from({ length: 5 }, () => [Story.advance("40 seconds"), ...deliver()]).flat(),
+      working,
+      forgetPushes,
+      ...Array.from({ length: 2 }, () => [Story.advance("1 minute"), ...deliver()]).flat(),
+      Story.expect("the phone rings for the ones that waited behind it", (state) => {
+        expect(pushesTo(state, ["push-plain"])).toEqual(["push-plain: Four", "push-plain: Five"]);
+      }),
+    ),
+  );
+
+  it.effect("rings for a result that the card can't show", () =>
+    story(
+      Story.User.link(alice, box, { managedTunnelsEnabled: false, liveActivitiesEnabled: false }),
+      Story.User.registerDevice(alice, card),
+      Story.Activity.moveAccountsTo("objects"),
+      Story.User.registerLiveActivity(alice, card, "la-card"),
+      Story.Host.publishActivity(box, "one", { threadTitle: "One", phase: "completed" }),
+      ...deliver(),
+      expectAlerts("at once", ["push-card: One"]),
+      Story.advance("3 minutes"),
+      ...deliver(),
+      Story.expect("and the empty card ends", (state) => {
+        expect(pushesTo(state)).toEqual(["push-card: One", "la-card: ended"]);
+      }),
+    ),
+  );
+
+  it.effect("keeps updating a card that the app registered again before the move", () =>
+    story(
+      ...setUp,
+      Story.advance("5 minutes"),
+      Story.User.registerLiveActivity(alice, card, "la-card"),
+      Story.ok(),
+      Story.Activity.moveAccountsTo("objects"),
+      ...deliver(),
+      forgetPushes,
+      waits("one", "One"),
+      ...deliver(),
+      expectAlerts("the alert arrives on the card", ["la-card: One", "push-plain: One"]),
+    ),
+  );
+
+  it.effect("goes back without a trace when an account never started", () =>
+    story(
+      ...setUp,
+      rollout(100),
+      Story.User.registerDevice(alice, late),
+      Story.ok(),
+      Story.User.unregisterDevice(alice, plain),
+      Story.ok(),
+      Story.Activity.moveAccountsTo("postgres"),
+      devicesInPostgres("Postgres kept its own devices", [
+        "user_move ios-card push-card",
+        "user_move ios-late push-late",
+      ]),
+      forgetPushes,
+      waits("one", "One"),
+      Story.ok(),
+      ...deliver(),
+      expectAlerts("the next alert rings", ["la-card: One", "push-late: One"]),
+    ),
+  );
+
+  it.effect("remembers phones that sign in or out while the account moves", () =>
+    story(
+      ...setUp,
+      rollout(100),
+      Story.advance("50 seconds"),
+      during(
+        "beforeCopy",
+        Story.User.registerDevice(alice, late),
+        Story.User.unregisterDevice(alice, plain),
+      ),
+      Story.Activity.moveAccountsTo("objects"),
+      ...deliver(),
+      forgetPushes,
+      waits("one", "One"),
+      ...deliver(),
+      expectAlerts("the object has both changes", ["la-card: One", "push-late: One"]),
+
+      // On the way back, with an alert that Apple still refuses.
+      Story.advance("1 second"),
+      Story.Host.publishActivity(box, "one", { threadTitle: "One" }),
+      ...deliver(),
+      forgetPushes,
+      refusing,
+      waits("one", "One"),
+      ...deliver(),
+      rollout(0),
+      Story.User.unregisterDevice(alice, late),
+      Story.User.registerDevice(alice, plain),
+      working,
+      forgetPushes,
+      Story.advance("1 minute"),
+      ...deliver(),
+      expectAlerts("a phone that signed out stays silent", ["la-card: One"]),
+      during("afterHandBack", Story.User.unregisterDevice(alice, card)),
+      Story.Activity.moveAccountsTo("postgres"),
+      devicesInPostgres("and doesn't come back", ["user_move ios-plain push-plain"]),
+    ),
+  );
+
+  it.effect("never takes a phone from the account it signed in to last", () => {
+    const bob = Story.User.ref("user_on_postgres");
+    const signedInByBob = Story.Device.ios("ios-plain", { label: "iPad", pushToken: "push-plain" });
+    return story(
+      ...setUp,
+      Story.Activity.moveAccountsTo("objects"),
+      Story.advance("1 second"),
+      // Alice's sign-out never reached T3 Connect.
+      Story.User.registerDevice(bob, signedInByBob),
+      Story.ok(),
+      Story.Activity.moveAccountsTo("postgres"),
+      devicesInPostgres("bob keeps the token", [
+        "user_move ios-card push-card",
+        "user_move ios-plain null",
+        "user_on_postgres ios-plain push-plain",
+      ]),
+      forgetPushes,
+      waits("one", "Secret"),
+      Story.ok(),
+      ...deliver(),
+      expectAlerts("only alice's own phone rings", ["la-card: Secret"]),
+    );
+  });
+
+  it.effect("never sends to a phone whose new account has its own object", () => {
+    // The account with the later place goes back first.
+    const [second, first] = [
+      Story.User.ref("user_place_a"),
+      Story.User.ref("user_place_b"),
+    ].toSorted((a, b) => rolloutPlace(a.userId) - rolloutPlace(b.userId)) as [
+      Story.UserRef,
+      Story.UserRef,
+    ];
+    const other = Story.Host.ref("env-other");
+    const shared = (deviceId: string) =>
+      Story.Device.ios(deviceId, { label: "Shared iPad", pushToken: "push-shared" });
+    return story(
+      Story.User.link(first, box, { managedTunnelsEnabled: false }),
+      Story.User.link(second, other, { managedTunnelsEnabled: false }),
+      Story.Activity.moveAccountsTo("objects"),
+      Story.User.registerDevice(first, shared("ios-first")),
+      Story.ok(),
+      Story.advance("1 second"),
+      Story.User.registerDevice(second, shared("ios-second")),
+      Story.ok(),
+      rollout(rolloutPlace(first.userId)),
+      Story.advance("10 seconds"),
+      Story.Activity.sendDue(),
+      devicesInPostgres("the first account comes back without the token", [
+        `${first.userId} ios-first null`,
+      ]),
+      waits("one", "Secret"),
+      Story.ok(),
+      ...deliver(),
+      expectAlerts("so its alerts reach nobody else", []),
+    );
+  });
+
+  it.effect("leaves a machine's threads and proofs with the account that has it now", () => {
+    const users = [Story.User.ref("user_place_a"), Story.User.ref("user_place_b")].toSorted(
+      (a, b) => rolloutPlace(a.userId) - rolloutPlace(b.userId),
+    );
+    const [moved, stays] = [users[0]!, users[1]!];
+    return story(
+      Story.User.link(moved, box, { managedTunnelsEnabled: false }),
+      Story.Host.publishActivity(box, "one", { threadTitle: "One" }),
+      Story.do("only the first account moves", ({ ctx }) => {
+        ctx.rollout.objectsPercent = rolloutPlace(moved.userId) + 1;
+      }),
+      ...Array.from({ length: 8 }, () => [
+        Story.advance("10 seconds"),
+        Story.Activity.sendDue(),
+      ]).flat(),
+      Story.Host.publishActivity(box, "one", { threadTitle: "One", jti: "at-object" }),
+      Story.ok(),
+      Story.User.link(stays, box, { managedTunnelsEnabled: false }),
+      Story.Host.publishActivity(box, "one", { threadTitle: "One", jti: "at-object" }),
+      Story.status(429),
+      Story.advance("2 minutes"),
+      Story.Host.publishActivity(box, "one", { threadTitle: "Now", jti: "at-postgres" }),
+      Story.ok(),
+      Story.Activity.moveAccountsTo("postgres"),
+      Story.Host.publishActivity(box, "one", { threadTitle: "Now", jti: "at-postgres" }),
+      Story.status(401, { reason: "replayed_nonce" }),
+      Story.expect("the thread is still there", ({ ctx }) =>
+        Effect.promise(() => ctx.db.select().from(relayAgentActivityRows)).pipe(
+          Effect.map((rows) =>
+            expect(rows.map((row) => row.stateJson?.threadTitle)).toEqual(["Now"]),
+          ),
+        ),
+      ),
+    );
+  });
+
+  it.effect("brings an account back even after its alarm got lost", () =>
+    story(
+      ...setUp,
+      Story.Activity.moveAccountsTo("objects"),
+      ...deliver(),
+      forgetPushes,
+      refusing,
+      waits("one", "One"),
+      ...deliver(),
+      Story.do("the platform gives up on the alarm", ({ ctx }) => {
+        ctx.activity.alarms.clear();
+      }),
+      working,
+      forgetPushes,
+      Story.advance("1 minute"),
+      Story.Activity.moveAccountsTo("postgres"),
+      expectAlerts("the owed alerts were sent", ["la-card: One", "push-plain: One"]),
+      Story.expect("and Postgres sends again", ({ ctx }) =>
+        Effect.promise(() => ctx.db.select().from(relayActivityAccounts)).pipe(
+          Effect.map((rows) => expect(rows.map((row) => row.mode)).toEqual(["shadow"])),
+        ),
+      ),
     ),
   );
 });

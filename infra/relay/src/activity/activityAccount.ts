@@ -6,6 +6,7 @@ import {
   RelayPresencePublish,
   RelayPresencePublishAnswer,
 } from "@t3tools/contracts/relay";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -25,6 +26,7 @@ import type {
 } from "../environments/EnvironmentPublishSignatures.ts";
 import {
   type AccountCopy,
+  CLOCK_TOLERANCE_MS,
   type ActivityState,
   type DeviceCopy,
   isCopyFresh,
@@ -41,14 +43,18 @@ import type { TokenHolder } from "./PushTokenOwnerStore.ts";
 import { observePublish, type PublishObservation } from "./shadowPublish.ts";
 import { claimDeviceTokens, releaseDroppedTokens, tokenDigest } from "./tokenClaims.ts";
 
-const CLOCK_TOLERANCE_MS = 60_000;
 const PRUNE_INTERVAL_MS = 60 * 60_000;
+// The platform gives up on an alarm that keeps failing, so it never sees one fail.
+const ALARM_RETRY_MS = 30_000;
 
 export interface AppliedCopy {
   /** The generation held afterwards. */
   readonly generation: number;
-  /** Set once an account that is returning has nothing left to send. */
-  readonly handedBack?: ActivityState | null;
+  /**
+   * Set once an account that is returning has nothing left to send. `never_started` when it didn't
+   * send at all, so Postgres already has the latest.
+   */
+  readonly handedBack?: ActivityState | "never_started" | null;
 }
 
 export interface AccountPublish {
@@ -109,6 +115,12 @@ export const migrate: Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient
     Effect.andThen(PresenceStore.migrate),
   );
 
+/** The object knows this account's phones better than Postgres does. */
+const isKeeper = (mode: AccountCopy["mode"]) => mode === "active" || mode === "returning";
+
+/** What Postgres still has to do about a registration: nothing, keep it too, or everything. */
+export type RegistrationAnswer = "registered" | "returning" | "not_sender";
+
 /** One account's activity, independent of Durable Objects so tests can run the same code. */
 export const makeActivityAccount = <R>(host: AccountHost<R>) => {
   const { run, userId } = host;
@@ -132,6 +144,30 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
   const refreshDevice = Effect.fnUntraced(function* (deviceId: string) {
     const now = yield* Clock.currentTimeMillis;
     yield* wakeBy(yield* ActivityDeliveryStore.markDue(deviceId, now, { resend: true }));
+  });
+
+  const knownDevice = Effect.fnUntraced(function* (deviceId: string) {
+    const changed = (yield* ActivityAccountStore.deviceChanges).find(
+      (change) => change.deviceId === deviceId,
+    );
+    if (changed !== undefined) return changed.device ?? undefined;
+    return (yield* ActivityAccountStore.devices).find((device) => device.device_id === deviceId);
+  });
+  /** Stores a registration where this object will need it, and says who else has to know. */
+  const keepDevice = Effect.fnUntraced(function* (
+    mode: AccountCopy["mode"],
+    device: DeviceCopy,
+    changedAt: number,
+  ) {
+    if (!isKeeper(mode)) {
+      const change = { deviceId: device.device_id, device, changedAt };
+      if (mode === "shadow") yield* ActivityAccountStore.recordDeviceChange(change);
+      return "not_sender" as const;
+    }
+    yield* ActivityAccountStore.putDevice(device);
+    if (mode === "returning") return "returning" as const;
+    yield* refreshDevice(device.device_id);
+    return "registered" as const;
   });
 
   /** For a sender, which hears of every registration first and so knows its tokens are its own. */
@@ -158,6 +194,37 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
     });
   });
 
+  const ownsToken = Effect.fnUntraced(function* (input: {
+    readonly device: DeviceCopy;
+    readonly kind: "push" | "activity";
+  }) {
+    const { device, kind } = input;
+    const token = kind === "push" ? device.push_token : device.activity_push_token;
+    if (token === null) return false;
+    const digest = yield* tokenDigest(device.platform, kind, token);
+    return yield* host.tokenOwner(digest).isHeldBy(holderOf(device.device_id));
+  });
+
+  /** What Postgres needs to send again, or null while something is unfinished. */
+  const handOver = Effect.gen(function* () {
+    if (yield* run(ActivityDeliveryStore.hasUnfinishedSends)) return null;
+    // Postgres would take a token back from the account that has it now.
+    for (const device of yield* run(ActivityAccountStore.devices)) {
+      for (const kind of ["push", "activity"] as const) {
+        const sentTo = kind === "push" ? device.push_token : device.activity_push_token;
+        if (sentTo === null || (yield* ownsToken({ device, kind }))) continue;
+        yield* run(ActivityAccountStore.dropToken({ deviceId: device.device_id, kind, sentTo }));
+      }
+    }
+    return yield* inTransaction(
+      Effect.gen(function* () {
+        const { mode } = yield* ActivityAccountStore.account;
+        if (mode !== "returning" || (yield* ActivityDeliveryStore.hasUnfinishedSends)) return null;
+        return yield* ActivityDeliveryStore.handOver;
+      }),
+    );
+  });
+
   const applyCopy = Effect.fn("relay.activity_account.apply_copy")(function* (copy: AccountCopy) {
     const before = yield* run(ActivityAccountStore.account);
     const linkedBefore = (yield* run(ActivityAccountStore.links)).map((link) => link.environmentId);
@@ -172,33 +239,58 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
         release: (digest, release) => host.tokenOwner(digest).release(release),
       });
     }
-    const claimed = copy.state === null ? null : yield* claimCopied(copy.state);
-    // In shadow the copy stays exactly what Postgres has. A sender uses only tokens it owns.
-    const accepted: AccountCopy =
-      copy.mode === "active" && copy.state !== null && claimed !== null
-        ? { ...copy, state: { ...copy.state, devices: claimed.devices } }
-        : copy;
+    let refused = 0;
+    let isApplied = false;
+    while (!isApplied) {
+      const starts = copy.mode === "active" && copy.state !== null;
+      const changes = starts ? yield* run(ActivityAccountStore.deviceChanges) : [];
+      let state = copy.state;
+      if (state !== null) {
+        const devices = ActivityAccountStore.withDeviceChanges(state.devices, changes);
+        const claimed = yield* claimCopied({ ...state, devices });
+        refused = claimed.refused;
+        // In shadow the copy stays exactly what Postgres has. A sender uses only tokens it owns.
+        if (starts) state = { ...state, devices: claimed.devices };
+      }
+      isApplied = yield* inTransaction(
+        Effect.gen(function* () {
+          // A phone that signed in or out while the tokens were claimed counts too.
+          const latest = starts ? yield* ActivityAccountStore.deviceChanges : [];
+          const isUnchanged =
+            latest.length === changes.length &&
+            latest.every(({ deviceId, changedAt }, index) => {
+              const seen = changes[index];
+              return seen?.deviceId === deviceId && seen.changedAt === changedAt;
+            });
+          if (!isUnchanged) return false;
+          const now = yield* Clock.currentTimeMillis;
+          const current = (yield* ActivityAccountStore.account).mode;
+          // If the feed never heard that this object started, it sends the state from before the
+          // move again. By now the object knows better.
+          if (starts && current === "active") state = null;
+          // An object that never started has nothing to finish or hand back.
+          const mode = copy.mode === "returning" && current === "shadow" ? current : copy.mode;
+          if (!(yield* ActivityAccountStore.applyCopy({ ...copy, mode, state }))) return true;
+          if (mode === "active" && state !== null) {
+            yield* ActivityDeliveryStore.startFrom(state.devices, now);
+          } else if (mode === "active") {
+            // The change may have taken a machine off the cards.
+            for (const device of yield* ActivityAccountStore.devices) {
+              yield* ActivityDeliveryStore.markDue(device.device_id, now);
+            }
+          } else if (mode !== "returning") {
+            yield* ActivityDeliveryStore.clear;
+          }
+          if (state !== null && state.threads.length > 0) yield* wakeForPruning;
+          return true;
+        }),
+      );
+    }
+    // On every copy, so work whose alarm got lost runs again.
     yield* inTransaction(
       Effect.gen(function* () {
-        // If the feed never heard that this object started, it sends the state from before the move
-        // again. By now the object knows better.
-        const isSending = (yield* ActivityAccountStore.account).mode === "active";
-        const state = accepted.mode === "active" && isSending ? null : accepted.state;
-        if (!(yield* ActivityAccountStore.applyCopy({ ...accepted, state }))) return;
-        const now = yield* Clock.currentTimeMillis;
-        if (accepted.mode === "active" && state !== null) {
-          yield* ActivityDeliveryStore.startFrom(state.devices, now);
-          yield* wakeBy(now);
-        } else if (accepted.mode === "active") {
-          // The change may have taken a machine off the cards.
-          for (const device of yield* ActivityAccountStore.devices) {
-            yield* ActivityDeliveryStore.markDue(device.device_id, now);
-          }
-          yield* wakeBy(now);
-        } else if (accepted.mode !== "returning") {
-          yield* ActivityDeliveryStore.clear;
-        }
-        if (state !== null && state.threads.length > 0) yield* wakeForPruning;
+        const dueAt = yield* ActivityDeliveryStore.nextDueAt;
+        if (dueAt !== null) yield* wakeBy(dueAt);
       }),
     );
     yield* presence.linksChanged(linkedBefore);
@@ -207,17 +299,17 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
     yield* Effect.annotateCurrentSpan({
       "relay.activity_account.mode": mode,
       "relay.activity_account.moved": before.mode !== mode,
-      "relay.activity_shadow.tokens_refused": claimed?.refused ?? 0,
+      "relay.activity_shadow.tokens_refused": refused,
     });
-    const handedBack =
-      mode === "returning" && !(yield* run(ActivityDeliveryStore.hasOwedAlerts))
-        ? yield* run(ActivityDeliveryStore.exportState)
-        : null;
+    if (copy.mode !== "returning") return { generation, handedBack: null } satisfies AppliedCopy;
+    const handedBack = mode === "shadow" ? "never_started" : yield* handOver;
     return { generation, handedBack } satisfies AppliedCopy;
   });
 
   const publish = Effect.fn("relay.activity_account.publish")(function* (input: AccountPublish) {
-    const answer = yield* run(
+    // Asked first, because the account can start its way back while the answer is under way.
+    const hasFreshCopy = yield* run(isFresh);
+    const answer = yield* inTransaction(
       Effect.gen(function* () {
         const { mode } = yield* ActivityAccountStore.account;
         if (mode === "returning") return "retry";
@@ -227,14 +319,13 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
         );
         // Postgres just accepted this credential, so a copy without it is about to be replaced.
         if (
+          !hasFreshCopy ||
           link?.environmentPublicKey !== input.environmentPublicKey ||
-          !link.credentials.some((credential) => credential.id === input.credentialId) ||
-          !(yield* isFresh)
+          !link.credentials.some((credential) => credential.id === input.credentialId)
         ) {
           return "retry";
         }
-        // The previous account may have seen this proof, and this object can't know. Hosts sign with
-        // clocks up to a minute ahead.
+        // The previous account may have seen this proof, and this object can't know.
         const { leftOtherAccountAt } = link;
         if (
           leftOtherAccountAt !== null &&
@@ -242,21 +333,16 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
         ) {
           return "retry";
         }
-        const sql = yield* SqlClient.SqlClient;
-        return yield* sql.withTransaction(
-          Effect.gen(function* () {
-            const written = yield* ActivityAccountStore.writeThread(input);
-            if (written === null) return "replayed";
-            const dueAt = yield* ActivityDeliveryStore.decidePublish({
-              previous: written.previous,
-              state: input.state,
-              notificationsEnabled: link.notificationsEnabled,
-              liveActivitiesEnabled: link.liveActivitiesEnabled,
-            });
-            yield* dueAt === null ? wakeForPruning : wakeBy(dueAt);
-            return "accepted";
-          }),
-        );
+        const written = yield* ActivityAccountStore.writeThread(input);
+        if (written === null) return "replayed";
+        const dueAt = yield* ActivityDeliveryStore.decidePublish({
+          previous: written.previous,
+          state: input.state,
+          notificationsEnabled: link.notificationsEnabled,
+          liveActivitiesEnabled: link.liveActivitiesEnabled,
+        });
+        yield* dueAt === null ? wakeForPruning : wakeBy(dueAt);
+        return "accepted";
       }),
     );
     yield* Effect.annotateCurrentSpan({ "relay.activity_account.answer": answer });
@@ -301,6 +387,26 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
     return answer === "replayed" ? { answer: "invalid" } : retry;
   });
 
+  const deliverAndPrune = Effect.fn("relay.activity_account.alarm")(function* () {
+    yield* isKeeper((yield* run(ActivityAccountStore.account)).mode)
+      ? run(deliverDue({ copyIsFresh: isFresh, sender: { ...host.transport, ownsToken } }))
+      : // A send that ended after the account stopped sending leaves work that nobody will do.
+        run(ActivityDeliveryStore.clear);
+    const threadsLeft = yield* run(
+      ActivityDeliveryStore.pruneAlerts.pipe(Effect.andThen(ActivityAccountStore.pruneThreads)),
+    );
+    const pruneAt = (yield* Clock.currentTimeMillis) + PRUNE_INTERVAL_MS;
+    // In one transaction, or a publish in between could have its earlier alarm overwritten.
+    yield* inTransaction(
+      Effect.gen(function* () {
+        const dueAt = yield* ActivityDeliveryStore.nextDueAt;
+        yield* host.setAlarm(
+          dueAt === null ? (threadsLeft ? pruneAt : null) : Math.min(dueAt, pruneAt),
+        );
+      }),
+    );
+  });
+
   return {
     presence,
     applyCopy,
@@ -328,107 +434,137 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
       return comparison;
     }),
 
-    /** False when Postgres still keeps this account's devices. */
-    registerDevice: Effect.fn("relay.activity_account.register_device")(function* (
-      registration: RelayDeviceRegistrationRequest,
-    ) {
-      if ((yield* run(ActivityAccountStore.account)).mode !== "active") return false;
-      const now = yield* DateTime.now;
+    registerDevice: Effect.fn("relay.activity_account.register_device")(function* ({
+      registration,
+      registeredAt,
+    }: {
+      readonly registration: RelayDeviceRegistrationRequest;
+      readonly registeredAt: number;
+    }) {
       const { deviceId, platform, pushToken } = registration;
-      const holder = holderOf(deviceId);
-      const claimed =
-        pushToken === undefined ||
-        (yield* host
-          .tokenOwner(yield* tokenDigest(platform, "push", pushToken))
-          .claim({ holder, registeredAt: now.epochMilliseconds }));
-      const replaced = yield* inTransaction(
-        Effect.gen(function* () {
-          const existing = (yield* ActivityAccountStore.devices).find(
-            (device) => device.device_id === deviceId,
-          );
-          // Older builds leave out routing fields that a newer one registered.
-          yield* ActivityAccountStore.putDevice({
-            device_id: deviceId,
-            platform,
-            label: registration.label,
-            ios_major_version: registration.iosMajorVersion ?? null,
-            android_api_level: registration.androidApiLevel ?? null,
-            app_version: registration.appVersion ?? null,
-            bundle_id: registration.bundleId ?? existing?.bundle_id ?? null,
-            aps_environment: registration.apsEnvironment ?? existing?.aps_environment ?? null,
-            push_token: (claimed ? pushToken : undefined) ?? existing?.push_token ?? null,
-            push_to_start_token:
-              registration.pushToStartToken ?? existing?.push_to_start_token ?? null,
-            preferences_json: encodePreferences(registration.preferences),
-            registered_at: DateTime.formatIso(now),
-            activity_push_token: existing?.activity_push_token ?? null,
-            remote_started_at: existing?.remote_started_at ?? null,
-            last_aggregate_json: null,
-            last_live_activity_delivery_at: null,
-          });
-          yield* refreshDevice(deviceId);
-          return existing;
-        }),
-      );
-      const hasNewToken = pushToken !== undefined && pushToken !== replaced?.push_token;
-      if (replaced !== undefined && claimed && hasNewToken) {
-        yield* releaseTokens({ ...replaced, activity_push_token: null });
+      while (true) {
+        const { mode } = yield* run(ActivityAccountStore.account);
+        const claimed =
+          pushToken === undefined ||
+          !isKeeper(mode) ||
+          (yield* host
+            .tokenOwner(yield* tokenDigest(platform, "push", pushToken))
+            .claim({ holder: holderOf(deviceId), registeredAt }));
+        const done = yield* inTransaction(
+          Effect.gen(function* () {
+            // The account may have moved while the token was claimed.
+            if ((yield* ActivityAccountStore.account).mode !== mode) return null;
+            const existing = yield* knownDevice(deviceId);
+            // Older builds leave out routing fields that a newer one registered.
+            const device: DeviceCopy = {
+              device_id: deviceId,
+              platform,
+              label: registration.label,
+              ios_major_version: registration.iosMajorVersion ?? null,
+              android_api_level: registration.androidApiLevel ?? null,
+              app_version: registration.appVersion ?? null,
+              bundle_id: registration.bundleId ?? existing?.bundle_id ?? null,
+              aps_environment: registration.apsEnvironment ?? existing?.aps_environment ?? null,
+              push_token: (claimed ? pushToken : undefined) ?? existing?.push_token ?? null,
+              push_to_start_token:
+                registration.pushToStartToken ?? existing?.push_to_start_token ?? null,
+              preferences_json: encodePreferences(registration.preferences),
+              registered_at: DateTime.formatIso(DateTime.makeUnsafe(registeredAt)),
+              activity_push_token: existing?.activity_push_token ?? null,
+              remote_started_at: existing?.remote_started_at ?? null,
+              card_registered_at: existing?.card_registered_at ?? null,
+              last_aggregate_json: existing?.last_aggregate_json ?? null,
+              last_live_activity_delivery_at: existing?.last_live_activity_delivery_at ?? null,
+            };
+            return { existing, answer: yield* keepDevice(mode, device, registeredAt) };
+          }),
+        );
+        if (done === null) continue;
+        const { existing, answer } = done;
+        const hasNewToken = pushToken !== undefined && pushToken !== existing?.push_token;
+        if (existing !== undefined && isKeeper(mode) && claimed && hasNewToken) {
+          yield* releaseTokens({ ...existing, activity_push_token: null });
+        }
+        yield* presence.tellHosts();
+        return answer;
       }
-      yield* presence.tellHosts();
-      return true;
     }),
 
     registerLiveActivity: Effect.fn("relay.activity_account.register_live_activity")(
-      function* (input: { readonly deviceId: string; readonly activityPushToken: string }) {
-        if ((yield* run(ActivityAccountStore.account)).mode !== "active") return "not_sender";
-        const now = yield* DateTime.now;
-        const { deviceId, activityPushToken } = input;
-        const find = Effect.map(ActivityAccountStore.devices, (devices) =>
-          devices.find((device) => device.device_id === deviceId),
-        );
-        const device = yield* run(find);
-        if (device === undefined) return "device_not_registered";
-        yield* host
-          .tokenOwner(yield* tokenDigest(device.platform, "activity", activityPushToken))
-          .claim({ holder: holderOf(deviceId), registeredAt: now.epochMilliseconds });
-        yield* inTransaction(
-          Effect.gen(function* () {
-            const current = yield* find;
-            if (current === undefined) return;
-            // The app registers the same card again when it opens. That doesn't restart the card.
-            const armedAt =
-              current.activity_push_token === activityPushToken ? current.remote_started_at : null;
-            yield* ActivityAccountStore.putDevice({
-              ...current,
-              activity_push_token: activityPushToken,
-              remote_started_at: armedAt ?? DateTime.formatIso(now),
-            });
-            yield* ActivityDeliveryStore.forgetCard(deviceId);
-            yield* refreshDevice(deviceId);
-          }),
-        );
-        if (device.activity_push_token !== activityPushToken) {
-          yield* releaseTokens({ ...device, push_token: null });
+      function* (input: {
+        readonly deviceId: string;
+        readonly activityPushToken: string;
+        readonly registeredAt: number;
+      }) {
+        const { deviceId, activityPushToken, registeredAt } = input;
+        while (true) {
+          const { mode } = yield* run(ActivityAccountStore.account);
+          const known = yield* run(knownDevice(deviceId));
+          if (known === undefined)
+            return mode === "active" ? "device_not_registered" : "not_sender";
+          if (isKeeper(mode)) {
+            yield* host
+              .tokenOwner(yield* tokenDigest(known.platform, "activity", activityPushToken))
+              .claim({ holder: holderOf(deviceId), registeredAt });
+          }
+          const done = yield* inTransaction(
+            Effect.gen(function* () {
+              if ((yield* ActivityAccountStore.account).mode !== mode) return null;
+              const existing = yield* knownDevice(deviceId);
+              if (existing === undefined) return null;
+              const isSameCard = existing.activity_push_token === activityPushToken;
+              const at = DateTime.formatIso(DateTime.makeUnsafe(registeredAt));
+              const answer = yield* keepDevice(
+                mode,
+                {
+                  ...existing,
+                  activity_push_token: activityPushToken,
+                  // The app registers the same card again when it opens. That doesn't restart it.
+                  remote_started_at: (isSameCard ? existing.remote_started_at : null) ?? at,
+                  card_registered_at: at,
+                  last_aggregate_json: null,
+                  last_live_activity_delivery_at: null,
+                },
+                registeredAt,
+              );
+              if (isKeeper(mode)) yield* ActivityDeliveryStore.forgetCard(deviceId);
+              return { existing, answer };
+            }),
+          );
+          if (done === null) continue;
+          if (isKeeper(mode) && done.existing.activity_push_token !== activityPushToken) {
+            yield* releaseTokens({ ...done.existing, push_token: null });
+          }
+          return done.answer;
         }
-        return "registered";
       },
     ),
 
-    unregisterDevice: Effect.fn("relay.activity_account.unregister_device")(function* (
-      deviceId: string,
-    ) {
-      if ((yield* run(ActivityAccountStore.account)).mode !== "active") return false;
-      const device = (yield* run(ActivityAccountStore.devices)).find(
-        (candidate) => candidate.device_id === deviceId,
+    /** Remembered in every mode, because a copy or a hand-back may be under way. */
+    unregisterDevice: Effect.fn("relay.activity_account.unregister_device")(function* (input: {
+      readonly deviceId: string;
+      readonly removedAt: number;
+    }) {
+      const { deviceId, removedAt } = input;
+      const removed = yield* inTransaction(
+        Effect.gen(function* () {
+          const { mode } = yield* ActivityAccountStore.account;
+          if (!isKeeper(mode)) {
+            yield* ActivityAccountStore.recordDeviceChange({
+              deviceId,
+              device: null,
+              changedAt: removedAt,
+            });
+            return undefined;
+          }
+          const device = yield* knownDevice(deviceId);
+          yield* ActivityAccountStore.removeDevice(deviceId);
+          yield* ActivityDeliveryStore.forgetDevice(deviceId);
+          return device;
+        }),
       );
-      if (device !== undefined) yield* releaseTokens(device);
-      yield* run(
-        ActivityAccountStore.removeDevice(deviceId).pipe(
-          Effect.andThen(ActivityDeliveryStore.forgetDevice(deviceId)),
-        ),
-      );
+      if (removed !== undefined) yield* releaseTokens(removed);
       yield* presence.tellHosts();
-      return true;
     }),
 
     /** Null when Postgres still keeps this account's devices and threads. */
@@ -445,37 +581,16 @@ export const makeActivityAccount = <R>(host: AccountHost<R>) => {
       return { aggregate, devices: yield* run(ActivityAccountStore.devices) };
     }),
 
-    alarm: Effect.fn("relay.activity_account.alarm")(function* () {
-      const { mode } = yield* run(ActivityAccountStore.account);
-      if (mode === "active" || mode === "returning") {
-        yield* run(
-          deliverDue({
-            copyIsFresh: isFresh,
-            sender: {
-              ...host.transport,
-              ownsToken: Effect.fnUntraced(function* ({ device, kind }) {
-                const token = kind === "push" ? device.push_token : device.activity_push_token;
-                if (token === null) return false;
-                const digest = yield* tokenDigest(device.platform, kind, token);
-                return yield* host.tokenOwner(digest).isHeldBy(holderOf(device.device_id));
-              }),
-            },
-          }),
-        );
-      }
-      const threadsLeft = yield* run(
-        ActivityDeliveryStore.pruneAlerts.pipe(Effect.andThen(ActivityAccountStore.pruneThreads)),
-      );
-      const pruneAt = (yield* Clock.currentTimeMillis) + PRUNE_INTERVAL_MS;
-      // In one transaction, or a publish in between could have its earlier alarm overwritten.
-      yield* inTransaction(
-        Effect.gen(function* () {
-          const dueAt = yield* ActivityDeliveryStore.nextDueAt;
-          yield* host.setAlarm(
-            dueAt === null ? (threadsLeft ? pruneAt : null) : Math.min(dueAt, pruneAt),
-          );
-        }),
-      );
-    }),
+    alarm: () =>
+      deliverAndPrune().pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterrupts(cause)
+            ? Effect.interrupt
+            : Effect.logError("Activity alarm failed", { cause }).pipe(
+                Effect.andThen(Clock.currentTimeMillis),
+                Effect.flatMap((now) => host.setAlarm(now + ALARM_RETRY_MS)),
+              ),
+        ),
+      ),
   };
 };

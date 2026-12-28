@@ -77,7 +77,7 @@ describe("Spec: Presence", () => {
       Story.expect("the unlinked host is cut off", () => {
         expect(socket("laptop").closedWith).toBe(PRESENCE_UNLINKED);
         expect(socket("phone").received.at(-1)).toMatchObject({ online: [], offline: [] });
-        expect(socket("other phone").received).toHaveLength(1);
+        expect(socket("other phone").received).toEqual([]);
       }),
 
       Story.advance("13 hours"),
@@ -111,6 +111,27 @@ describe("Spec: Presence", () => {
         authorization: `Bearer ${state.ensureUser(alice).sessionToken}`,
       })),
       expectState("a native client is a client", "native app", { online: [], offline: [] }),
+    ),
+  );
+
+  it.effect("says nothing about an account whose changes it doesn't hear", () =>
+    story(
+      connectClient("early phone", alice),
+      Story.Host.requestEnrollment(Story.Host.ref("env-first"), { address: "alice@example.test" }),
+      Story.expect("so the app keeps asking", () => {
+        expect(socket("early phone").received).toEqual([]);
+      }),
+      Story.User.link(alice, laptop, manual),
+      expectState("until the account is copied", "early phone", { offline: [], online: [] }),
+      Story.User.unlink(alice, laptop),
+      Story.do("a host that was just unlinked", (state) =>
+        state.ctx
+          .connectPresence({
+            upgrade: "websocket",
+            authorization: `Bearer ${state.getLinkedHost(laptop).environmentCredential}`,
+          })
+          .pipe(Effect.map(({ status }) => expect(status, "gets no socket").toBe(401))),
+      ),
     ),
   );
 

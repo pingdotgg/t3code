@@ -23,6 +23,9 @@ export const tokenDigest = Effect.fnUntraced(
 const epochMs = (iso: string) =>
   Option.match(DateTime.make(iso), { onNone: () => 0, onSome: (at) => at.epochMilliseconds });
 
+const cardRegisteredAt = (device: DeviceCopy) =>
+  device.card_registered_at ?? device.remote_started_at ?? device.registered_at;
+
 /**
  * Claims every token of a copied account as of when its device registered it. Returns the devices
  * without the tokens that have moved on to another account.
@@ -53,7 +56,7 @@ export const claimDeviceTokens = Effect.fn("relay.activity_account.claim_device_
     Effect.gen(function* () {
       const { push_token: push, activity_push_token: activity, registered_at: at } = device;
       const ownsPush = yield* claimToken(device, "push", push, at);
-      const cardAt = device.remote_started_at ?? at;
+      const cardAt = cardRegisteredAt(device);
       const ownsActivity = yield* claimToken(device, "activity", activity, cardAt);
       return {
         ...device,
@@ -70,7 +73,7 @@ const tokensOf = (device: DeviceCopy) =>
   (
     [
       ["push", device.push_token, device.registered_at],
-      ["activity", device.activity_push_token, device.remote_started_at ?? device.registered_at],
+      ["activity", device.activity_push_token, cardRegisteredAt(device)],
     ] as const
   ).flatMap(([kind, token, registeredAt]) =>
     token === null ? [] : [{ kind, token, registeredAt: epochMs(registeredAt), device }],

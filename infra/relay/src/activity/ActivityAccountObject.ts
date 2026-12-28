@@ -75,12 +75,19 @@ export class ActivityAccountObject extends Cloudflare.DurableObject<
     readonly publish: (
       publish: ActivityAccount.AccountPublish,
     ) => Call<ActivityAccount.PublishAnswer>;
-    readonly registerDevice: (registration: RelayDeviceRegistrationRequest) => Call<boolean>;
+    readonly registerDevice: (input: {
+      readonly registration: RelayDeviceRegistrationRequest;
+      readonly registeredAt: number;
+    }) => Call<ActivityAccount.RegistrationAnswer>;
     readonly registerLiveActivity: (input: {
       readonly deviceId: string;
       readonly activityPushToken: string;
-    }) => Call<"registered" | "device_not_registered" | "not_sender">;
-    readonly unregisterDevice: (deviceId: string) => Call<boolean>;
+      readonly registeredAt: number;
+    }) => Call<ActivityAccount.RegistrationAnswer | "device_not_registered">;
+    readonly unregisterDevice: (input: {
+      readonly deviceId: string;
+      readonly removedAt: number;
+    }) => Call<void>;
     readonly hostRequestsChanged: () => Call<void>;
     readonly read: () => Call<{
       readonly aggregate: RelayAgentActivityAggregateState | null;

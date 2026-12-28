@@ -504,10 +504,10 @@ export function createManagedRelayQueryManager(
           presenceAtom,
           (presence) => {
             if (presence === null) return;
+            // The first one too: a request may have arrived just before it.
             const isNews =
-              seen !== null &&
-              (seen.hostRequests !== presence.hostRequests ||
-                seen.environments !== presence.environments);
+              seen?.hostRequests !== presence.hostRequests ||
+              seen.environments !== presence.environments;
             seen = presence;
             if (isNews) get.registry.refresh(list);
           },

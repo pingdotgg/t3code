@@ -41,7 +41,8 @@ export const handlePresence = Effect.gen(function* () {
   let visitor: PresenceVisitor = { role: "client" };
   if (token.startsWith(EnvironmentCredentials.ENVIRONMENT_CREDENTIAL_PREFIX)) {
     const { authenticate } = yield* EnvironmentCredentials.EnvironmentCredentials;
-    const host = Option.getOrUndefined(yield* authenticate(token));
+    // The socket outlives any cache, so an unlinked host must not get one from it.
+    const host = Option.getOrUndefined(yield* authenticate(token, { fresh: true }));
     if (host === undefined) return refuse(401);
     userId = host.userId;
     const { environmentId, credentialId } = host;

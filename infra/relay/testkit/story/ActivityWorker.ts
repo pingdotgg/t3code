@@ -98,6 +98,14 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
   const unreachable = new Set<string>();
   /** Accounts whose object applies copies, but whose replies never arrive. */
   const losesReplies = new Set<string>();
+  const faults: {
+    /** This many token owners fail to answer before a send, as while they restart. */
+    ownerFailures: number;
+    /** Runs once, after a copy left Postgres and before its object has it. */
+    beforeCopy: Effect.Effect<void> | null;
+    /** Runs once, after an object handed its account back and before Postgres has it. */
+    afterHandBack: Effect.Effect<void> | null;
+  } = { ownerFailures: 0, beforeCopy: null, afterHandBack: null };
 
   const pushClients = yield* Layer.build(
     Layer.mergeAll(
@@ -133,7 +141,14 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
       tokenOwner: (digest) => ({
         claim: (claim) => tokenOwners.run(digest, PushTokenOwnerStore.claim(claim)),
         release: (release) => tokenOwners.run(digest, PushTokenOwnerStore.release(release)),
-        isHeldBy: (holder) => tokenOwners.run(digest, PushTokenOwnerStore.isHeldBy(holder)),
+        isHeldBy: (holder) =>
+          Effect.suspend(() => {
+            if (faults.ownerFailures === 0) {
+              return tokenOwners.run(digest, PushTokenOwnerStore.isHeldBy(holder));
+            }
+            faults.ownerFailures -= 1;
+            return Effect.die(new Error("the token's owner restarted"));
+          }),
       }),
       transport: yield* makePushTransport({ userId, apns: config.apns }).pipe(
         Effect.provide(pushClients),
@@ -154,7 +169,15 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
 
   const service = ActivityObjects.ActivityObjects.of({
     applyCopy: Effect.fnUntraced(function* ({ userId, copy }) {
+      const { beforeCopy } = faults;
+      faults.beforeCopy = null;
+      if (beforeCopy !== null) yield* beforeCopy;
       const applied = yield* call("apply-copy", userId, (account) => account.applyCopy(copy));
+      const { afterHandBack } = faults;
+      if (applied.handedBack && afterHandBack !== null) {
+        faults.afterHandBack = null;
+        yield* afterHandBack;
+      }
       if (!losesReplies.has(userId)) return applied;
       return yield* new ActivityObjects.ActivityObjectError({
         operation: "apply-copy",
@@ -175,12 +198,12 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
       watermarks.run("permissions", PermissionWatermarkStore.advance(watermark)),
     publish: ({ userId, publish }) =>
       call("publish", userId, (account) => account.publish(publish)),
-    registerDevice: ({ userId, registration }) =>
-      call("register-device", userId, (account) => account.registerDevice(registration)),
+    registerDevice: ({ userId, ...input }) =>
+      call("register-device", userId, (account) => account.registerDevice(input)),
     registerLiveActivity: ({ userId, ...input }) =>
       call("register-live-activity", userId, (account) => account.registerLiveActivity(input)),
-    unregisterDevice: ({ userId, deviceId }) =>
-      call("unregister-device", userId, (account) => account.unregisterDevice(deviceId)),
+    unregisterDevice: ({ userId, ...input }) =>
+      call("unregister-device", userId, (account) => account.unregisterDevice(input)),
     readAccount: ({ userId }) => call("read-account", userId, (account) => account.read()),
     openPresence: ({ userId, visitor }) =>
       call("open-presence", userId, (account) =>
@@ -258,6 +281,7 @@ export const makeFakeActivityWorker = Effect.fnUntraced(function* (
     comparisons,
     unreachable,
     losesReplies,
+    faults,
     layer: Layer.merge(
       Layer.succeed(ActivityObjects.ActivityObjects, service),
       // Runs before the response, so a step sees its effects.

@@ -78,7 +78,10 @@ import * as LiveActivities from "../agentActivity/LiveActivities.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as AgentActivityPublisher from "../agentActivity/AgentActivityPublisher.ts";
-import { AGENT_ACTIVITY_PUBLISH_RATE_LIMIT } from "../agentActivity/publishRateLimit.ts";
+import {
+  AGENT_ACTIVITY_PUBLISH_RATE_LIMIT,
+  OBJECT_RETRY_SECONDS,
+} from "../agentActivity/publishRateLimit.ts";
 import * as ActivityObjects from "../activity/ActivityObjects.ts";
 import * as PermissionOutbox from "../activity/PermissionOutbox.ts";
 import { isAgentActivityPublish, makePublishShedder } from "../agentActivity/publishShedding.ts";
@@ -1481,6 +1484,7 @@ export const layerServerApi = HttpApiBuilder.group(
     const publishRateLimiter = yield* AgentActivityPublisher.AgentActivityPublishRateLimiter;
     const publishSignatures = yield* EnvironmentPublishSignatures.EnvironmentPublishSignatures;
     const heldHooks = yield* HeldHooks.HeldHooks;
+    const outbox = yield* PermissionOutbox.PermissionOutbox;
     const requireOwnEnvironment =
       /* Request instrumentation already owns the span; keep this helper in that context. */
       Effect.fnUntraced(function* (environmentId: string) {
@@ -1526,13 +1530,23 @@ export const layerServerApi = HttpApiBuilder.group(
             proofJti: proof.jti,
           };
           const credential = yield* EnvironmentCredentials.CurrentEnvironmentCredential;
-          return yield* credential?.sender === "object"
-            ? publisher.publishToObject({
-                ...publish,
-                proofIssuedAtSeconds: proof.issuedAtSeconds,
-                credential,
-              })
-            : publisher.publish(publish);
+          const proofIssuedAtSeconds = proof.issuedAtSeconds;
+          if (credential?.sender === "object") {
+            return yield* publisher.publishToObject({
+              ...publish,
+              proofIssuedAtSeconds,
+              credential,
+            });
+          }
+          if (
+            credential !== null &&
+            (yield* outbox.mayBeUsed({ ...credential, proofIssuedAtSeconds }))
+          ) {
+            return yield* new AgentActivityPublisher.AgentActivityPublishRateLimited({
+              retryAfterSeconds: OBJECT_RETRY_SECONDS,
+            });
+          }
+          return yield* publisher.publish(publish);
         },
         mapErrorTags({
           AgentActivityPublishReplayed: (_error, traceId) =>

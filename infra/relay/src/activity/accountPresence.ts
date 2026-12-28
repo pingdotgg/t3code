@@ -38,7 +38,12 @@ const encodeHostState = Schema.encodeSync(Schema.fromJsonString(RelayPresenceHos
 export const makeAccountPresence = <R>(host: PresenceHost<R>) => {
   const { run } = host;
 
+  /**
+   * Null for an account without a copy. Its object hears of no change, and clients that got a state
+   * would stop asking for one.
+   */
   const describe = Effect.fnUntraced(function* (sockets: ReadonlyArray<PresenceSocket>) {
+    if ((yield* run(ActivityAccountStore.account)).generation === 0) return null;
     const connected = new Set(
       sockets.flatMap(({ visitor }) => (visitor.role === "host" ? [visitor.environmentId] : [])),
     );
@@ -51,9 +56,11 @@ export const makeAccountPresence = <R>(host: PresenceHost<R>) => {
     if (clients.length === 0) return;
     const message = yield* describe(sockets);
     for (const client of clients) {
-      yield* now - client.openedAt > CLIENT_SOCKET_LIFETIME_MS
-        ? client.close(PRESENCE_EXPIRED, "Sign in again")
-        : client.send(message);
+      if (now - client.openedAt > CLIENT_SOCKET_LIFETIME_MS) {
+        yield* client.close(PRESENCE_EXPIRED, "Sign in again");
+      } else if (message !== null) {
+        yield* client.send(message);
+      }
     }
   });
 
@@ -72,7 +79,11 @@ export const makeAccountPresence = <R>(host: PresenceHost<R>) => {
         "relay.presence.role": socket.visitor.role,
         "relay.presence.sockets": sockets.length,
       });
-      if (socket.visitor.role === "client") return yield* socket.send(yield* describe(sockets));
+      if (socket.visitor.role === "client") {
+        const message = yield* describe(sockets);
+        if (message !== null) yield* socket.send(message);
+        return;
+      }
       const { environmentId } = socket.visitor;
       const others = sockets.filter(
         ({ visitor }) => visitor.role === "host" && visitor.environmentId === environmentId,

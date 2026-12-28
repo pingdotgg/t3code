@@ -28,6 +28,9 @@ const CredentialsJson = Schema.fromJsonString(
 const decodeCredentials = Schema.decodeUnknownSync(CredentialsJson);
 const encodeCredentials = Schema.encodeSync(CredentialsJson);
 
+// Longer than a start copy can be under way.
+const DEVICE_CHANGE_KEPT_MS = 10 * 60_000;
+
 // Written and read only by this object, in one shape.
 const encodeDevice = (device: DeviceCopy) => JSON.stringify(device);
 const decodeDevice = (json: string) => JSON.parse(json) as DeviceCopy;
@@ -55,6 +58,15 @@ export const migrate = Effect.gen(function* () {
     CREATE TABLE IF NOT EXISTS devices (
       device_id TEXT PRIMARY KEY,
       device TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+  // What phones told this object while it wasn't the sender yet. A start copy read before that
+  // doesn't know about it. `device` is null for a phone that signed out.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS device_changes (
+      device_id TEXT PRIMARY KEY,
+      device TEXT,
+      changed_at INTEGER NOT NULL
     ) WITHOUT ROWID
   `;
   // No secondary indexes: each one is billed as another row on every publish.
@@ -121,6 +133,63 @@ export const removeDevice = Effect.fn("ActivityAccountStore.removeDevice")(funct
   yield* sql`DELETE FROM devices WHERE device_id = ${deviceId}`;
 });
 
+export interface DeviceChange {
+  readonly deviceId: string;
+  readonly device: DeviceCopy | null;
+  readonly changedAt: number;
+}
+
+export const recordDeviceChange = Effect.fn("ActivityAccountStore.recordDeviceChange")(function* (
+  change: DeviceChange,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    INSERT OR REPLACE INTO device_changes ${sql.insert({
+      device_id: change.deviceId,
+      device: change.device === null ? null : encodeDevice(change.device),
+      changed_at: change.changedAt,
+    })}
+  `;
+});
+
+export const deviceChanges = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{
+    readonly device_id: string;
+    readonly device: string | null;
+    readonly changed_at: number;
+  }>`SELECT * FROM device_changes ORDER BY device_id`;
+  return rows.map((row): DeviceChange => ({
+    deviceId: row.device_id,
+    device: row.device === null ? null : decodeDevice(row.device),
+    changedAt: row.changed_at,
+  }));
+});
+
+/** Copied devices, with every change that Postgres didn't have yet when it was read. */
+export const withDeviceChanges = (
+  copied: ReadonlyArray<DeviceCopy>,
+  changes: ReadonlyArray<DeviceChange>,
+) => {
+  const merged = new Map(copied.map((device) => [device.device_id, device]));
+  for (const { deviceId, device, changedAt } of changes) {
+    const known = merged.get(deviceId);
+    if (known !== undefined && Date.parse(known.registered_at) > changedAt) continue;
+    if (device === null) {
+      merged.delete(deviceId);
+      continue;
+    }
+    // Postgres knows best what the card last showed.
+    const isSameCard = known?.activity_push_token === device.activity_push_token;
+    merged.set(deviceId, {
+      ...device,
+      last_aggregate_json: isSameCard ? known.last_aggregate_json : null,
+      last_live_activity_delivery_at: isSameCard ? known.last_live_activity_delivery_at : null,
+    });
+  }
+  return [...merged.values()];
+};
+
 /** Applies a copy if it is newer. Returns whether it was. */
 export const applyCopy = Effect.fn("ActivityAccountStore.applyCopy")(function* (copy: AccountCopy) {
   const sql = yield* SqlClient.SqlClient;
@@ -149,6 +218,7 @@ export const applyCopy = Effect.fn("ActivityAccountStore.applyCopy")(function* (
       if (copy.mode === "deleted") {
         yield* sql`DELETE FROM threads`;
         yield* sql`DELETE FROM devices`;
+        yield* sql`DELETE FROM device_changes`;
         return true;
       }
       // A machine that left the account takes its content along. The proof ids stay until they
@@ -186,12 +256,19 @@ export const applyCopy = Effect.fn("ActivityAccountStore.applyCopy")(function* (
       }
       yield* sql`DELETE FROM devices`;
       yield* Effect.forEach(copy.state.devices, putDevice, { discard: true });
+      const settled = (yield* Clock.currentTimeMillis) - DEVICE_CHANGE_KEPT_MS;
+      yield* copy.mode === "active"
+        ? sql`DELETE FROM device_changes`
+        : sql`DELETE FROM device_changes WHERE changed_at < ${settled}`;
       return true;
     }),
   );
 });
 
-/** Everything Postgres needs to send for this account again. */
+/**
+ * Everything Postgres needs to send for this account again. Without the machines that left: their
+ * threads and proofs belong to another account by now.
+ */
 export const exportState = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const threads = yield* sql<{
@@ -203,7 +280,11 @@ export const exportState = Effect.gen(function* () {
     readonly proof_window_start: number;
     readonly proof_jtis: string;
     readonly previous_proof_jtis: string;
-  }>`SELECT * FROM threads`;
+  }>`
+    SELECT threads.* FROM threads
+    JOIN links ON links.environment_id = threads.environment_id
+      AND links.environment_public_key = threads.environment_public_key
+  `;
   return {
     devices: yield* devices,
     threads: threads.map((row) => ({
