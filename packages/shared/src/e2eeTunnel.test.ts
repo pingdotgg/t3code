@@ -14,7 +14,7 @@ describe("connectApprovalCode", () => {
 
   it("differs when a relay answers with its own host key or nonce", () => {
     const real = connectApprovalCode(thumbprint, pin, deviceNonce, hostNonce);
-    expect(real).toMatch(/^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
+    expect(real).toMatch(/^[2-9A-HJ-NP-Z]{3}(?:-[2-9A-HJ-NP-Z]{3}){3}$/);
     expect(connectApprovalCode(thumbprint, pin, deviceNonce, hostNonce)).toBe(real);
     expect(connectApprovalCode(thumbprint, `AAAA${pin.slice(4)}`, deviceNonce, hostNonce)).not.toBe(
       real,
