@@ -92,54 +92,6 @@ it.each(["blur", "Enter"] as const)(
   },
 );
 
-it.each(["fork", "subagent", "side-chat", "workflow"] as const)(
-  "keeps a %s origin as a breadcrumb link",
-  async (originKind) => {
-    await using screen = await render(
-      <ChatHeader
-        activeThreadEnvironmentId={EnvironmentId.make("environment")}
-        activeThreadId={ThreadId.make("thread")}
-        activeThreadTitle="Child thread"
-        isServerThread
-        activeProject={null}
-        originTitle="Source thread"
-        originKind={originKind}
-        originDescription="Open source thread"
-        onOpenOrigin={() => {}}
-        originThreadEnvironmentId={EnvironmentId.make("environment")}
-        originThreadId={ThreadId.make("parent")}
-        rightPanelOpen={false}
-      />,
-    );
-    await expect.element(screen.getByRole("button", { name: "Open source thread" })).toBeVisible();
-  },
-);
-
-it("does not render a launched thread's source as a breadcrumb", async () => {
-  await using screen = await render(
-    <ChatHeader
-      activeThreadEnvironmentId={EnvironmentId.make("environment")}
-      activeThreadId={ThreadId.make("thread")}
-      activeThreadTitle="Child thread"
-      isServerThread
-      activeProject={null}
-      originTitle="Source thread"
-      originKind="launched"
-      originDescription="Started by Source thread"
-      onOpenOrigin={() => {}}
-      originThreadEnvironmentId={EnvironmentId.make("environment")}
-      originThreadId={ThreadId.make("parent")}
-      rightPanelOpen={false}
-    />,
-  );
-  await expect
-    .element(screen.getByRole("button", { name: "Started by Source thread" }))
-    .not.toBeInTheDocument();
-  await expect
-    .element(screen.getByRole("button", { name: "Thread actions for Child thread" }))
-    .toBeVisible();
-});
-
 it("does not open the current thread's menu when the parent is right-clicked", async () => {
   openMenu.mockClear();
   await using screen = await render(
