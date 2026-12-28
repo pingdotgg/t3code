@@ -6,7 +6,7 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts/environment";
 import type { SidebarProjectGroupingMode, ClientSettings } from "@t3tools/contracts/settings";
-import { isUncPath } from "@t3tools/shared/path";
+import { isUncPath, isWindowsAbsolutePath } from "@t3tools/shared/path";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
@@ -92,7 +92,12 @@ export function sameRepositoryFolder(
   )
     return false;
   const folder = deriveRepositoryRelativeProjectPath(source);
-  return folder !== null && folder === deriveRepositoryRelativeProjectPath(target);
+  const targetFolder = deriveRepositoryRelativeProjectPath(target);
+  if (folder === null || targetFolder === null) return false;
+  // Windows paths are already lowercased for comparison, so the other side has to match that.
+  return isWindowsAbsolutePath(source.workspaceRoot) || isWindowsAbsolutePath(target.workspaceRoot)
+    ? folder.toLowerCase() === targetFolder.toLowerCase()
+    : folder === targetFolder;
 }
 
 /** The project's workspace root is its repository's git top-level, not a sub-folder. */
