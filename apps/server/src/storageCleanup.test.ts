@@ -1154,6 +1154,29 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
     ),
 );
 
+it.live.each([
+  ["t3.json ignores", "t3.json", '{"ignoreRepositories":["deps"]}\n'],
+  ["Mix cloned into deps", "mix.exs", "defmodule Demo.MixProject do\nend\n"],
+] as const)("removes a clean worktree holding a repository %s", ([, file, contents]) =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, command, setPolicy } = yield* cleanupFixture();
+      setPolicy("tracked-changes");
+      yield* fs.writeFileString(`${repo}/${file}`, contents);
+      yield* fs.writeFileString(`${repo}/.gitignore`, "/deps/\n");
+      yield* command(repo, ["add", "."]);
+      yield* command(repo, ["commit", "-m", "exclude deps"]);
+      yield* command(worktree, ["merge", "--ff-only", "main"]);
+      yield* command(repo, ["clone", "--no-hardlinks", repo, `${worktree}/deps/heroicons`]);
+      expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
+      const report = yield* service.runNow;
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "removed",
+      });
+    }),
+  ),
+);
+
 it.live("removes a clean worktree whose bare-repository fixture is tracked by the parent", () =>
   runCleanupTest(
     Effect.gen(function* () {
