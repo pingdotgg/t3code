@@ -2,7 +2,7 @@
 
 ## Purpose & scope
 
-CabriCode is an unofficial, custom-branded, self-hosted fork of the MIT-licensed [`pingdotgg/t3code`](https://github.com/pingdotgg/t3code) source code (baseline `ae6273d66a`). It pairs T3 Code's per-machine local execution server and multi-surface UI with a self-hosted Docker control, tunnel, and state plane (`apps/cloud` + PostgreSQL + Better Auth) to provide:
+CabriCode is an unofficial, custom-branded, self-hosted fork of the MIT-licensed [`pingdotgg/t3code`](https://github.com/pingdotgg/t3code) source code (baseline `cbaa5325c4`). It pairs T3 Code's per-machine local execution server and multi-surface UI with a self-hosted Docker control, tunnel, and state plane (`apps/cloud` + PostgreSQL + Better Auth) to provide:
 
 1. **Self-hosted remote connectivity without Cloudflare:** machines behind NAT connect via a built-in outbound reverse tunnel terminated by `apps/cloud`.
 2. **Native, conflict-free issue tracking across machines:** an authoritative PostgreSQL issue database exposed to all clients and coding-agent MCP tools through upstream's `StandaloneIssueTrackerApi` seam (`packages/issue-tracker-cabricode`), correlating issues with `(canonicalRepoKey, environmentId, threadId)`.
@@ -19,7 +19,7 @@ CabriCode is an unofficial, custom-branded, self-hosted fork of the MIT-licensed
 
 ## Stack
 
-Baseline inherited from upstream `t3code` (`ae6273d66a`) plus CabriCode's self-hosted additions. Every deviation from the global `AGENTS.md` default stack is called out with its reason.
+Baseline inherited from upstream `t3code` (`cbaa5325c4`) plus CabriCode's self-hosted additions. Every deviation from the global `AGENTS.md` default stack is called out with its reason.
 
 | Layer                                                                    | Technology                                                                                                                                                                                                                                                                 | Deviation from global default & reason                                                                                                                                                                                                       |
 | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
