@@ -1885,6 +1885,7 @@ export function createServerEnvironmentAtoms<R, E>(
         Option.isSome(saved) &&
         saved.value.fromThreads !== 1 &&
         saved.value.namesRetired === 1 &&
+        saved.value.countsPaths === 1 &&
         saved.value.spend?.byDay !== undefined &&
         saved.value.spend.items.every(({ d }) => d !== undefined)
           ? Effect.succeed(saved.value)
