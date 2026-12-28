@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Start a user-requested service from the originating AK Code shell. Never put
+# the bearer token into argv, the manager environment or a unit's Environment=.
+set -euo pipefail
+set +x
+
+if [[ ${1-} == --worker ]]; then
+  shift
+  # Fixed names and NUL-delimited values. No sourcing or evaluating shell input.
+  while IFS= read -r -d '' value; do
+    case "$value" in
+      T3CODE_PROGRESS_URL=*|T3CODE_PROGRESS_TOKEN=*|T3CODE_THREAD_ID=*|T3CODE_TERMINAL_ID=*|T3CODE_HOST=*|T3CODE_PORT=*)
+        export "${value?}" ;;
+      *) exit 2 ;;
+    esac
+  done < "${CREDENTIALS_DIRECTORY:?}/akcode-progress"
+  : "${T3CODE_PROGRESS_URL:?}" "${T3CODE_PROGRESS_TOKEN:?}" "${T3CODE_THREAD_ID:?}"
+  export AKCODE_PROGRESS=1 AKCODE_PROGRESS_VERSION=2 AKCODE_THREAD_ID="$T3CODE_THREAD_ID"
+  if [[ -n ${T3CODE_TERMINAL_ID-} ]]; then export AKCODE_TERMINAL_ID="$T3CODE_TERMINAL_ID"; fi
+  exec "$@"
+fi
+
+if (( $# < 2 )); then
+  echo "Usage: scripts/fork/progress-service UNIT COMMAND [ARG...]" >&2
+  exit 2
+fi
+unit=$1
+shift
+url=${T3CODE_PROGRESS_URL:-${AKCODE_PROGRESS_URL-}}
+token=${T3CODE_PROGRESS_TOKEN:-${AKCODE_PROGRESS_TOKEN-}}
+thread=${T3CODE_THREAD_ID:-${AKCODE_THREAD_ID-}}
+if [[ -z $url || -z $token || -z $thread ]]; then
+  echo 'Start progress-service in the AK Code thread that should receive the reports.' >&2
+  exit 2
+fi
+umask 077
+credential=$(mktemp "${XDG_RUNTIME_DIR:?}/akcode-progress.XXXXXXXX")
+trap 'rm -f -- "$credential"' EXIT
+printf '%s\0' "T3CODE_PROGRESS_URL=$url" "T3CODE_PROGRESS_TOKEN=$token" "T3CODE_THREAD_ID=$thread" \
+  "T3CODE_TERMINAL_ID=${T3CODE_TERMINAL_ID:-${AKCODE_TERMINAL_ID-}}" > "$credential"
+if [[ -n ${T3CODE_HOST-} && -n ${T3CODE_PORT-} ]]; then
+  printf '%s\0' "T3CODE_HOST=$T3CODE_HOST" "T3CODE_PORT=$T3CODE_PORT" >> "$credential"
+fi
+# Type=exec waits for credential loading before the EXIT trap removes the source.
+systemd-run --user --collect --unit="$unit" --service-type=exec --expand-environment=no \
+  --working-directory="$PWD" --property="LoadCredential=akcode-progress:$credential" \
+  -- "$(realpath "$0")" --worker "$@"

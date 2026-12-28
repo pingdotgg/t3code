@@ -80,12 +80,19 @@ export class BuildProgressReporter {
   private readonly terminalId: string | null;
   private readonly emitOsc: boolean;
   private readonly minIntervalMs: number;
+  private readonly inService: boolean;
   private readonly lanes = new Map<string, LaneState>();
-  private readonly pending = new Set<Promise<void>>();
+  private delivery: Promise<void> | undefined;
+  private queuedBody: string | undefined;
+  private heartbeat: NodeJS.Timeout | undefined;
+  private deadline: number | undefined;
+  private warned = false;
+  private retryFinal = false;
   private lastOscAt = 0;
 
   constructor(options: BuildProgressReporterOptions) {
     const env = options.env ?? process.env;
+    this.inService = Boolean(env.INVOCATION_ID);
     this.id = options.id;
     this.label = options.label;
     this.groupId = options.groupId ?? null;
@@ -128,28 +135,17 @@ export class BuildProgressReporter {
         lastSentAt: 0,
       });
     }
-    this.post({
-      id: this.id,
-      label: this.label,
-      groupId: this.groupId,
-      threadId: this.threadId,
-      terminalId: this.terminalId,
-      pid: process.pid,
-      state: "normal",
-      etaSeconds: expectedSeconds ?? null,
-      lanes: [...this.lanes.values()].map((lane) => ({
-        id: lane.id,
-        label: lane.label,
-        detail: lane.detail,
-        percent: lane.percent,
-        state: lane.state,
-        current: lane.current,
-        total: lane.total,
-        unit: lane.unit,
-        etaSeconds: lane.etaSeconds,
-        pid: lane.pid,
-      })),
-    });
+    if (this.url && this.token) {
+      this.deadline = expectedSeconds ? Date.now() + expectedSeconds * 1000 : undefined;
+      // Native compiles can stay silent longer than the server's ten-minute active TTL.
+      // oxlint-disable-next-line effecttsgo/global-timers -- shared with the standalone Node pacman CLI, never keep its process alive
+      this.heartbeat ??= setInterval(() => this.report(), 60_000).unref();
+      this.report();
+    } else if (this.inService && !this.emitOsc) {
+      this.warn(
+        "No progress context in this service. Launch it with scripts/fork/progress-service from the originating AK Code thread.",
+      );
+    }
     this.writeOsc(1, 0, this.label);
   }
 
@@ -216,23 +212,7 @@ export class BuildProgressReporter {
     }
     existing.lastSentAt = now;
 
-    this.post({
-      id: this.id,
-      label: this.label,
-      groupId: this.groupId,
-      threadId: this.threadId,
-      terminalId: this.terminalId,
-      laneId: existing.id,
-      laneLabel: existing.label,
-      detail: existing.detail,
-      percent: existing.percent,
-      state: existing.state,
-      current: existing.current,
-      total: existing.total,
-      unit: existing.unit,
-      etaSeconds: existing.etaSeconds,
-      pid: existing.pid,
-    });
+    this.report();
     this.emitRollupOsc(now);
   }
 
@@ -270,18 +250,17 @@ export class BuildProgressReporter {
   }
 
   async finish(state: "completed" | "error", detail?: string): Promise<void> {
-    this.post({
-      id: this.id,
-      label: this.label,
-      groupId: this.groupId,
-      threadId: this.threadId,
-      terminalId: this.terminalId,
-      pid: process.pid,
-      state,
-      percent: state === "completed" ? 100 : null,
-      etaSeconds: state === "completed" ? 0 : null,
-      detail: detail ?? (state === "completed" ? "Build complete" : "Build failed"),
-    });
+    clearInterval(this.heartbeat);
+    this.heartbeat = undefined;
+    if (state === "completed") {
+      for (const lane of this.lanes.values()) {
+        lane.state = "completed";
+        lane.percent = 100;
+        lane.etaSeconds = 0;
+      }
+    }
+    this.retryFinal = true;
+    this.report(state, detail ?? (state === "completed" ? "Build complete" : "Build failed"));
     if (state === "completed") {
       this.writeOsc(0, 100, this.label);
     } else {
@@ -291,8 +270,7 @@ export class BuildProgressReporter {
   }
 
   async flush(): Promise<void> {
-    if (this.pending.size === 0) return;
-    await Promise.allSettled(this.pending);
+    await this.delivery;
   }
 
   private emitRollupOsc(now: number): void {
@@ -330,24 +308,68 @@ export class BuildProgressReporter {
     }
   }
 
-  private post(payload: Record<string, unknown>): void {
+  private warn(message: string): void {
+    if (this.warned) return;
+    this.warned = true;
+    process.stderr.write("[AK Code progress] " + message + "\n");
+  }
+
+  // A single in-flight request and one latest snapshot keep noisy subprocesses bounded.
+  // A delayed registration cannot overwrite a later lane update. Each heartbeat repairs
+  // missed requests, including the initial registration, without restarting the build.
+  private report(state: ProgressTaskState = "normal", detail?: string): void {
     if (!this.url || !this.token) return;
-    const task = fetch(this.url, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${this.token}`,
-        "x-akcode-progress-token": this.token,
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(1500),
-    })
-      .then(() => undefined)
-      .catch(() => undefined);
-    this.pending.add(task);
-    void task.finally(() => {
-      this.pending.delete(task);
+    const remaining = this.deadline ? Math.ceil((this.deadline - Date.now()) / 1000) : 0;
+    this.queuedBody = JSON.stringify({
+      id: this.id,
+      label: this.label,
+      groupId: this.groupId,
+      threadId: this.threadId,
+      terminalId: this.terminalId,
+      pid: process.pid,
+      state,
+      detail,
+      percent: state === "completed" ? 100 : null,
+      etaSeconds:
+        state === "completed" ? 0 : state === "normal" && remaining > 0 ? remaining : null,
+      lanes: [...this.lanes.values()].map(({ lastSentAt: _, ...lane }) => lane),
     });
+    this.delivery ??= this.deliver(this.url, this.token);
+  }
+
+  private async deliver(url: string, token: string): Promise<void> {
+    try {
+      while (this.queuedBody !== undefined) {
+        const body = this.queuedBody;
+        this.queuedBody = undefined;
+        const response = await fetch(url, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: "Bearer " + token,
+            "x-akcode-progress-token": token,
+          },
+          body,
+          redirect: "error",
+          signal: AbortSignal.timeout(5000),
+        }).catch(() => undefined);
+        if (!response?.ok) {
+          // No heartbeat follows the final snapshot. Give transient failures one bounded retry.
+          if (this.retryFinal && !this.queuedBody && (!response || response.status >= 500)) {
+            this.retryFinal = false;
+            this.queuedBody = body;
+          }
+          this.warn(
+            response
+              ? "Progress endpoint returned HTTP " + response.status
+              : "Could not reach the progress endpoint.",
+          );
+        }
+        await response?.body?.cancel().catch(() => undefined);
+      }
+    } finally {
+      this.delivery = undefined;
+    }
   }
 }
 

@@ -78,6 +78,14 @@ Use a clean checkout with the dependencies installed. Pick a new `-fork.N` versi
 scripts/fork/release --build-version 0.1.18-fork.2
 ```
 
+For a release that needs to run as a systemd user service, start it from the AK Code thread that should receive progress. A plain `systemd-run --user` starts without the thread's reporting context.
+
+```sh
+scripts/fork/progress-service akcode-release scripts/fork/release --build-version 0.1.18-fork.2 --jobs 2
+```
+
+The launcher hands the reporting context to this unit through a private systemd credential. It does not copy your shell environment. Configure any signing inputs in your existing build wrapper and pass its path as the command. Keep secrets out of command arguments. Use `journalctl --user -fu akcode-release` for the service log.
+
 The command runs up to four jobs at once. Nitro Android uses two C++ compiler jobs by default. Set `T3_FORK_NITRO_JOBS` to a value from 1 to 8 to tune its CPU and memory use independently of `--jobs`. Desktop and CLI builds share one versioned web and server build and one set of native helpers per architecture. Android builds use a snapshot of the same commit. The command never installs the apps, restarts a service or publishes a GitHub release.
 
 Use `--dry-run` to see the plan. Repeat `--target` to build a subset. For example, on a busy machine you can limit the release to two parallel jobs.
