@@ -159,8 +159,10 @@ const stripGitSuffix = (path: string) => path.replace(/\.git$/i, "");
 
 function canonicalPathSegment(segment: string): string {
   try {
+    // Git keeps a `%` that starts no escape as typed, so it names the same path as `%25`.
+    const decoded = decodeURIComponent(segment.replace(/%(?![\da-f]{2})/gi, "%25"));
     // Lowercase before encoding: lowercasing the escape `%C3%84` never reaches the `Ä` it names.
-    return encodeURIComponent(decodeURIComponent(segment).toLowerCase()).toLowerCase();
+    return encodeURIComponent(decoded.toLowerCase()).toLowerCase();
   } catch {
     return segment.toLowerCase();
   }
@@ -174,11 +176,20 @@ export function canonicalRepositoryPath(path: string): string {
   return path.split("/").map(canonicalPathSegment).join("/");
 }
 
+export function canonicalScpRepositoryPath(host: string, path: string): string {
+  // Git sends SCP paths literally, but Azure's v3 clone addresses use URL escapes for names.
+  const azureV3 =
+    (host === "ssh.dev.azure.com" || host === "vs-ssh.visualstudio.com") && path.startsWith("v3/");
+  return canonicalRepositoryPath(azureV3 ? path : path.replaceAll("%", "%25"));
+}
+
 /** Git's `<helper>::<address>` remote form, which names a transport helper rather than a host. */
 const GIT_REMOTE_HELPER = /^\s*([a-z][a-z0-9+.-]*)::([\s\S]*)$/i;
 
-function lowerCaseRemote(value: string): string {
-  return value.trim().replace(/\/+$/g, "").toLowerCase();
+function normalizeRemoteForParsing(value: string): string {
+  const remote = value.trim().replace(/\/+$/g, "").toLowerCase();
+  // Git sends a literal # in an ssh:// path. URL would discard it and the rest of the name.
+  return remote.startsWith("ssh://") ? remote.replaceAll("#", "%23") : remote;
 }
 
 /** A non-ASCII host in punycode, as `URL` spells it for https; SCP keeps it raw and ssh:// escapes it. */
@@ -203,12 +214,12 @@ export function parseGitRemoteRepository(
 ): { readonly host: string; readonly path: string } | null {
   if (GIT_REMOTE_HELPER.test(value)) return null;
   const dropSuffix = options?.keepGitSuffix ? (path: string) => path : stripGitSuffix;
-  const normalized = lowerCaseRemote(value);
+  const normalized = normalizeRemoteForParsing(value);
 
   if (/^(?:ssh|https?|git):\/\//i.test(normalized)) {
     try {
       // Apply suffix policy to the path: `.git` may sit before a query or fragment.
-      const url = new URL(value.trim().toLowerCase());
+      const url = new URL(normalized);
       const path = canonicalRepositoryPath(url.pathname.replace(/\/+$/, ""));
       const repositorySegments = path.split("/").filter((segment) => segment.length > 0);
       if (url.hostname && repositorySegments.length > 1) {
@@ -231,10 +242,9 @@ export function parseGitRemoteRepository(
   const scpHost = scpStyleHostAndPath?.[1];
   const scpPath = scpStyleHostAndPath?.[2];
   if (!scpHost || !scpPath) return null;
-  const path = dropSuffix(canonicalRepositoryPath(scpPath.replace(/\/+/g, "/"))).replace(
-    /\/+$/,
-    "",
-  );
+  const path = dropSuffix(
+    canonicalScpRepositoryPath(scpHost, scpPath.replace(/\/+/g, "/")),
+  ).replace(/\/+$/, "");
   if (!scpHost.startsWith("[")) return { host: asciiHost(scpHost), path };
   try {
     // Spell an IPv6 host as the URL branch does, so `[::1]:a/b` and `ssh://[::1]/a/b` share a key.
@@ -257,14 +267,14 @@ export function normalizeGitRemoteUrl(value: string): string {
   if (repository !== null) return `${repository.host}/${repository.path}`;
   // The key is shown to clients and persisted, so a URL it cannot parse keeps only what names the
   // repository: no password, query or fragment, and a user only over SSH, where it is a login name.
-  const remote = lowerCaseRemote(value);
+  const remote = normalizeRemoteForParsing(value);
   const url = /^([a-z][a-z0-9+.-]*):\/\/(?:([^/?#]*)@)?([^?#]*)/.exec(remote);
   if (url === null) return stripGitSuffix(remote);
   const [, scheme = "", userinfo = "", rest = ""] = url;
   const colonIndex = userinfo.indexOf(":");
   const user = colonIndex === -1 ? userinfo : userinfo.slice(0, colonIndex);
   return stripGitSuffix(
-    lowerCaseRemote(`${scheme}://${scheme === "ssh" && user ? `${user}@` : ""}${rest}`),
+    normalizeRemoteForParsing(`${scheme}://${scheme === "ssh" && user ? `${user}@` : ""}${rest}`),
   ).replace(/\/+$/, "");
 }
 
