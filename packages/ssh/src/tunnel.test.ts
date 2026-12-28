@@ -1191,12 +1191,12 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
       const { fs, home, fakeServer, sshAsLocalShell } = yield* prepare("an unrelated process");
       let t3Home = `${home}/.t3`;
       if (homeKind === "the background service's T3 home") {
-        t3Home = `${home}/T3 data 100%`;
+        t3Home = `${home}/T3 "data"\t100%`;
         const unitDir = `${home}/.config/systemd/user`;
         yield* fs.makeDirectory(unitDir, { recursive: true });
         yield* fs.writeFileString(
           `${unitDir}/t3code.service`,
-          `[Service]\nEnvironment=T3CODE_HOME="${t3Home}%"\n`,
+          `[Service]\nEnvironment=T3CODE_HOME="${home}/T3 \\"data\\"\t100%%"\n`,
         );
       }
       const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;

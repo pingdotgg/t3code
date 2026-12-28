@@ -137,7 +137,6 @@ interface SshTunnelEntry {
   readonly target: DesktopSshEnvironmentTarget;
   readonly remotePort: number;
   readonly remoteServerKind: "external" | "managed" | null;
-  readonly serverHome: string | undefined;
   readonly localPort: number;
   readonly httpBaseUrl: string;
   readonly wsBaseUrl: string;
@@ -217,7 +216,7 @@ const RemoteLaunchResult = Schema.Struct({
   remotePort: Schema.Number,
   remoteHost: Schema.optional(Schema.Literals(["127.0.0.1", "::1"])),
   serverKind: Schema.optional(Schema.Literals(["external", "managed"])),
-  serverHome: Schema.optional(Schema.String),
+  serverHome: Schema.optional(Schema.StringFromHex),
 });
 
 const RemotePairingResult = Schema.Struct({
@@ -840,7 +839,10 @@ service_home() {
     [ -r "$UNIT_FILE" ] || continue
     sed -n -e '/^Environment=T3CODE_HOME=/{
       s///
-      s/^"\\(.*\\)"$/\\1/
+      /^".*"$/{
+        s/^"\\(.*\\)"$/\\1/
+        s/\\\\\\(["\\\\]\\)/\\1/g
+      }
       s/%%/%/g
       p
     }' -e '/<key>T3CODE_HOME<\\/key>/{
@@ -1400,8 +1402,8 @@ REMOTE_HOST_FIELD=""
 if [ "$REMOTE_HOST" = "::1" ]; then
   REMOTE_HOST_FIELD='"remoteHost":"::1",'
 fi
-SERVER_HOME_JSON="$(printf '%s\\n' "$DEFAULT_SERVER_HOME" | sed 's/[\\"]/\\\\&/g')"
-printf '{"remotePort":%s,%s"serverKind":"%s","serverHome":"%s"}\\n' "$REMOTE_PORT" "$REMOTE_HOST_FIELD" "\${REMOTE_MANAGED:-managed}" "$SERVER_HOME_JSON"
+SERVER_HOME_HEX="$(printf '%s' "$DEFAULT_SERVER_HOME" | od -An -v -tx1 | tr -d ' \\n')"
+printf '{"remotePort":%s,%s"serverKind":"%s","serverHome":"%s"}\\n' "$REMOTE_PORT" "$REMOTE_HOST_FIELD" "\${REMOTE_MANAGED:-managed}" "$SERVER_HOME_HEX"
 exit 0
 }
 `;
@@ -2046,7 +2048,6 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     target: input.resolvedTarget,
     remotePort: input.remotePort,
     remoteServerKind: input.remoteServerKind,
-    serverHome: input.serverHome,
     localPort: input.localPort,
     httpBaseUrl: input.httpBaseUrl,
     wsBaseUrl: input.wsBaseUrl,
@@ -2185,6 +2186,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const managerScope = yield* Scope.Scope;
   const tunnels = new Map<string, SshTunnelEntry>();
   const preferredPorts = new Map<string, number>();
+  /** Kept until a stop succeeds, so retrying a failed stop still looks in the launch's home. */
+  const serverHomes = new Map<string, string | undefined>();
   const tunnelClaims = new Map<string, SshTunnelEntry>();
   const pendingClaims = new Map<SshTunnelEntry, { claims: Set<string>; retained: boolean }>();
   const targetLocks = yield* KeyedLock.make<string>();
@@ -2394,6 +2397,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       operation: (authOptions) =>
         launchOrReuseRemoteServer(input.resolvedTarget, authOptions, input.runner, launcherId),
     });
+    serverHomes.set(input.key, remoteLaunch.serverHome);
     const remotePort = remoteLaunch.remotePort;
     yield* Effect.logDebug("ssh.environment.remotePort.ready", {
       ...sshTargetLogFields(input.resolvedTarget),
@@ -2491,7 +2495,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
                 interactiveAuth: true,
               },
           launcherId,
-          tunnelEntry.serverHome,
+          serverHomes.get(tunnelEntry.key),
         ).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawnerService),
           Effect.provideService(Digest.Digest, digestService),
@@ -2667,7 +2671,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
               key,
               target: entry.target,
               operation: (authOptions) =>
-                issueRemotePairingToken(entry.target, authOptions, runner, entry.serverHome),
+                issueRemotePairingToken(entry.target, authOptions, runner, serverHomes.get(key)),
             }).pipe(
               Effect.onExit((exit) =>
                 Exit.isFailure(exit) && claim !== undefined
@@ -2733,8 +2737,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           key,
           target: resolvedTarget,
           operation: (authOptions) =>
-            stopRemoteServer(resolvedTarget, authOptions, launcherId, entry?.serverHome),
+            stopRemoteServer(resolvedTarget, authOptions, launcherId, serverHomes.get(key)),
         });
+        serverHomes.delete(key);
         yield* Effect.logInfo("ssh.environment.disconnect.succeeded", {
           ...sshTargetLogFields(resolvedTarget),
           key,
