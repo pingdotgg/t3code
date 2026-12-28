@@ -1448,9 +1448,9 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
       nativeThreadId: TrimmedNonEmptyString,
       notes: Schema.Record(Schema.String, Schema.String),
       /** Prompts still queued when this was saved; one cancelled since never delivered its notes. */
-      unreadPromptIds: Schema.optional(Schema.Array(Schema.String)),
+      unreadPromptIds: Schema.Array(Schema.String),
       /** OpenCode's epoch milliseconds up to which T3 saw every compaction; a later one voids this. */
-      checkedAt: Schema.optional(Schema.Number),
+      checkedAt: Schema.Number,
     }),
   ),
   /** Digests of the T3 instructions already in this native conversation's history. */

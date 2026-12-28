@@ -401,7 +401,7 @@ interface ThreadState {
   /** Prompts carrying recorded notes that OpenCode has not yet read from its inbox. */
   readonly unreadNotePrompts: Set<string>;
   /** OpenCode's clock when it last read a T3 prompt or compacted. A later compaction went unseen. */
-  appNotesCheckedAt?: number;
+  appNotesCheckedAt: number;
 }
 
 type AskedRequest =
@@ -1183,6 +1183,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       subagentInstructions: undefined,
       deliveredAppNotes: new Map(),
       unreadNotePrompts: new Set(),
+      appNotesCheckedAt: 0,
     });
 
     const rootOf = (state: ThreadState): ThreadState => {
@@ -1311,41 +1312,35 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const hasBackground = (thread: ThreadState) => sessionsOf(thread).some(owesWork);
 
-    // Stored only while nothing runs: a run that outlives T3 Code can compact the session unseen.
+    // Anything that can void the record unseen, such as a crash mid-run, is caught when it is loaded.
     const withDeliveredAppNotes = (state: ThreadState): OrchestrationV2ProviderThread => {
       const { openCodeDeliveredAppContext: recorded, ...nativeMetadata } =
         state.providerThread.nativeMetadata ?? {};
-      const stored =
-        state.active === undefined &&
-        !state.wakes.some((wake) => wake.running) &&
-        state.deliveredAppNotes.size > 0;
-      if (!stored && recorded === undefined) return state.providerThread;
+      if (state.deliveredAppNotes.size === 0) {
+        return recorded === undefined
+          ? state.providerThread
+          : { ...state.providerThread, nativeMetadata };
+      }
       return {
         ...state.providerThread,
         nativeMetadata: {
           ...nativeMetadata,
-          ...(stored
-            ? {
-                openCodeDeliveredAppContext: {
-                  nativeThreadId: state.sessionId,
-                  notes: Object.fromEntries(state.deliveredAppNotes),
-                  ...(state.unreadNotePrompts.size === 0
-                    ? {}
-                    : { unreadPromptIds: [...state.unreadNotePrompts] }),
-                  ...(state.appNotesCheckedAt === undefined
-                    ? {}
-                    : { checkedAt: state.appNotesCheckedAt }),
-                },
-              }
-            : {}),
+          openCodeDeliveredAppContext: {
+            nativeThreadId: state.sessionId,
+            notes: Object.fromEntries(state.deliveredAppNotes),
+            unreadPromptIds: [...state.unreadNotePrompts],
+            checkedAt: state.appNotesCheckedAt,
+          },
         },
       };
     };
 
-    const emitProviderThread = Effect.fnUntraced(function* (
-      state: ThreadState,
-      sessionScoped = state.sessionScopedBackground === true,
-    ) {
+    const forgetAppNotes = (state: ThreadState) => {
+      state.deliveredAppNotes.clear();
+      state.unreadNotePrompts.clear();
+    };
+
+    const emitProviderThread = Effect.fnUntraced(function* (state: ThreadState) {
       const pendingBackgroundWork = hasBackground(state);
       state.publishedBackgroundWork = pendingBackgroundWork;
       yield* emit({
@@ -1353,17 +1348,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         driver,
         providerThread: withDeliveredAppNotes(state),
         pendingBackgroundWork,
-        ...(sessionScoped ? { sessionScoped: true } : {}),
+        ...(state.sessionScopedBackground === true ? { sessionScoped: true } : {}),
       });
-    });
-
-    // Between turns the stored record goes too, since the thread can be unloaded before the next one.
-    // No run listens then, so only a session-scoped update is saved.
-    const forgetAppNotes = Effect.fnUntraced(function* (state: ThreadState) {
-      state.unreadNotePrompts.clear();
-      if (state.deliveredAppNotes.size === 0) return;
-      state.deliveredAppNotes.clear();
-      if (state.active === undefined) yield* emitProviderThread(state, true);
     });
 
     // Goal changes share the event stream, so do not create a span per notification.
@@ -4038,7 +4024,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ended: new Map(),
       };
       state.wakes.push(wake);
-      if (state.deliveredAppNotes.size > 0) yield* emitProviderThread(state, true);
       yield* Effect.logInfo("OpenCode started a turn on its own; asking for a continuation.", {
         providerThreadId: state.providerThread.id,
       });
@@ -4558,11 +4543,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         return;
       }
-      if (event.type === "session.compaction.ended") {
-        const compacted = threads.get(event.data.sessionID);
-        if (compacted !== undefined) {
-          compacted.appNotesCheckedAt = event.created;
-          yield* forgetAppNotes(compacted);
+      if (event.type === "session.compaction.ended" || event.type === "session.compaction.failed") {
+        const state = threads.get(event.data.sessionID);
+        if (state !== undefined) {
+          // OpenCode lists failed compactions too, so a seen one must not look new after a reload.
+          state.appNotesCheckedAt = event.created;
+          if (event.type === "session.compaction.ended") forgetAppNotes(state);
         }
       }
       const sessionId = sessionOfEvent(event);
@@ -4737,9 +4723,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         // A stopped prompt stays queued and still delivers its notes, unless another client cancels it.
         if (
           event.type === "session.inbox.cancelled" &&
-          event.data.inboxID.startsWith("msg_t3_turn_")
+          state.unreadNotePrompts.has(event.data.inboxID)
         ) {
-          yield* forgetAppNotes(state);
+          forgetAppNotes(state);
         }
         state.unreadNotePrompts.delete(event.data.inboxID);
         if (event.type === "session.inbox.delivered" && isOwnPrompt(event.data.inboxID)) {
@@ -5279,7 +5265,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         state.mcp = undefined;
         state.directoryInvalidation = Symbol();
         // The gap may have hidden a compaction.
-        yield* forgetAppNotes(state);
+        forgetAppNotes(state);
         state.goalFresh = false;
         state.goalRefreshing = false;
         state.goalRevision += 1;
@@ -5575,8 +5561,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         for (const [key, digest] of Object.entries(recorded.notes)) {
           state.deliveredAppNotes.set(key, digest);
         }
-        for (const id of recorded.unreadPromptIds ?? []) state.unreadNotePrompts.add(id);
-        if (recorded.checkedAt !== undefined) state.appNotesCheckedAt = recorded.checkedAt;
+        for (const id of recorded.unreadPromptIds) state.unreadNotePrompts.add(id);
+        state.appNotesCheckedAt = recorded.checkedAt;
       }
       state.model = native.model;
       state.agent = native.agent ?? state.agent;
@@ -5674,8 +5660,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const sessionID = Session.ID.make(sessionId);
       const state = threads.get(sessionId);
-      state?.deliveredAppNotes.clear();
-      state?.unreadNotePrompts.clear();
+      if (state !== undefined) forgetAppNotes(state);
       // Bound each step so unresponsive servers cannot hold the gate and block the next turn.
       yield* client.session.revert.stage({ sessionID, messageID: boundary, files: false }).pipe(
         Effect.timeout(REQUEST_REPLY_TIMEOUT),
@@ -5716,7 +5701,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             .pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT));
           for (const id of state.unreadNotePrompts) {
             if (inbox.some((item) => item.id === id)) continue;
-            if (!(yield* isPrompt(state.sessionId, id))) return yield* forgetAppNotes(state);
+            if (!(yield* isPrompt(state.sessionId, id))) return forgetAppNotes(state);
             state.unreadNotePrompts.delete(id);
           }
         }
@@ -5724,16 +5709,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           .list({ sessionID, type: "compaction", order: "desc", limit: 1 })
           .pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT));
         const compactedAt = data[0] && DateTime.toEpochMillis(data[0].time.created);
-        if (compactedAt !== undefined && compactedAt > (state.appNotesCheckedAt ?? 0)) {
+        // A compaction is dated by its start, which can share the millisecond its prompt was read.
+        if (compactedAt !== undefined && compactedAt >= state.appNotesCheckedAt) {
           state.appNotesCheckedAt = compactedAt;
-          yield* forgetAppNotes(state);
+          forgetAppNotes(state);
         }
       },
       (effect, state) =>
         effect.pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("Could not confirm OpenCode still holds its app notes.", cause).pipe(
-              Effect.andThen(forgetAppNotes(state)),
+              Effect.andThen(Effect.sync(() => forgetAppNotes(state))),
             ),
           ),
         ),
@@ -6863,9 +6849,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (!loaded) {
             state.loadedAt = providerThread.updatedAt;
             latestLoads.set(sessionId, state.loadedAt);
-            yield* stopLeftoverRequests(state);
-            yield* releaseLeftoverChildren(state);
-            yield* confirmAppNotes(state);
+            // Beside the other reads, so a thread with notes does not load slower.
+            yield* Effect.all(
+              [
+                stopLeftoverRequests(state).pipe(Effect.andThen(releaseLeftoverChildren(state))),
+                confirmAppNotes(state),
+              ],
+              { concurrency: "unbounded", discard: true },
+            );
           }
           if (!loaded && supportsNativeGoals()) {
             yield* readGoal(state).pipe(

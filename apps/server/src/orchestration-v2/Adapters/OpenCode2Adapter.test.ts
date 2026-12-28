@@ -2088,11 +2088,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const prompts: Array<unknown> = [];
       const now = yield* DateTime.now;
+      const [permissions, forms] = [openRequests().slice(0, 2), openRequests().slice(2)];
+      // The note check runs beside the reads for leftover requests.
       const reload = [
         ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
-        ...openRequests(),
-        ...activeSeq(),
+        ...permissions,
         ...reqData("session.inbox.list", { sessionID: SESSION }, []),
+        ...forms,
       ];
       const compactedAt = (created: number) =>
         msgList(
@@ -2131,7 +2133,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           execOk(),
           ...reload,
           ...messageGet(turnNativeId(3, now)),
-          ...compactedAt(1),
+          ...activeSeq(),
+          ...compactedAt(0),
           ...instructionsPut(SESSION),
           ...promptSeq(),
           execStart(),
@@ -2141,12 +2144,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           execOk(),
           ...reload,
           ...messageGet(turnNativeId("2:5", now), "missing"),
+          ...activeSeq(),
           ...instructionsPut(SESSION),
           ...promptSeq(),
           execStart(),
           execOk(),
           ...reload,
           ...messageGet(turnNativeId("3:6", now)),
+          ...activeSeq(),
           ...compactedAt(2),
           ...instructionsPut(SESSION),
           ...promptSeq(),
