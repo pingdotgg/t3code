@@ -13594,7 +13594,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           for (const owner of pendingWirePrompts.values()) {
             // A rewind dropped that prompt's session, so a new session replaces nothing of it.
             // The prompt still holds the process, which its command runs in.
-            if (options?.forNewSession === true && owner.nativeThreadId !== rootSessionId) continue;
+            if (
+              options?.forNewSession === true &&
+              (rootSessionId === null || owner.nativeThreadId !== rootSessionId)
+            ) {
+              continue;
+            }
             if (owner !== active || owner.finalized) return true;
           }
           // Releasing the session cancels unanswered approvals and questions.
