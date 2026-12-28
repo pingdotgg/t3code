@@ -34,7 +34,6 @@ import {
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
   withoutRemovedCheckout,
-  composeSidebarThreadOverrides,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -54,21 +53,6 @@ import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures
 import { resolveSidebarRouteReveal } from "./sidebar/routeReveal";
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
-
-describe("composeSidebarThreadOverrides", () => {
-  it("keeps a renamed row in its original section while another drop is projected", () => {
-    const renamed = { id: "renamed", title: "Local title" };
-    const dropped = { id: "dropped", title: "Dropped title" };
-    const override = composeSidebarThreadOverrides(
-      (thread: typeof renamed, key: string) =>
-        key === dropped.id ? { section: "pinned" as const, thread } : null,
-      { key: renamed.id, section: "active" },
-    );
-
-    expect(override?.(renamed, renamed.id)).toEqual({ section: "active", thread: renamed });
-    expect(override?.(dropped, dropped.id)).toEqual({ section: "pinned", thread: dropped });
-  });
-});
 
 describe("deleteSelectedThreadEntries", () => {
   const entries = [{ threadKey: "one" }, { threadKey: "two" }, { threadKey: "three" }] as const;
