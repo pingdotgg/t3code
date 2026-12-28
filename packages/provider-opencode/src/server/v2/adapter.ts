@@ -4931,6 +4931,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ) {
                 continue;
               }
+              // Its background script owns the row once the launch was read.
+              if (
+                part.name === "execute" &&
+                part.state.status === "completed" &&
+                stringField(part.state.metadata, "jobID") !== undefined &&
+                turn.startedAt.has(part.id) &&
+                !turn.tools.has(part.id)
+              ) {
+                continue;
+              }
               if (!turn.tools.has(part.id)) {
                 turn.tools.set(part.id, { name: part.name, input: {} });
                 turn.startedAt.set(part.id, yield* DateTime.now);

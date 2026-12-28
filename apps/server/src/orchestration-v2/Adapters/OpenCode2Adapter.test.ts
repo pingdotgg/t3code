@@ -2760,6 +2760,67 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each(["running", "failed"] as const)(
+    "keeps a %s background script's row when a reconnect replays its launch",
+    (state) =>
+      Effect.gen(function* () {
+        const jobID = "cm_script";
+        const input = { code: "work()" };
+        const content = [{ type: "text", text: "Running" }];
+        const { harness, thread } = yield* openResumed([
+          ...promptSeq("<any>", PROMPT_ID),
+          execStart(),
+          ...toolOk("call-script", "execute", input, content, { jobID }),
+          ...(state === "failed"
+            ? [
+                ev("session.inbox.enqueued", {
+                  sessionID: SESSION,
+                  inboxID: "msg_script",
+                  item: {
+                    type: "synthetic",
+                    delivery: "steer",
+                    payload: {
+                      text: "boom",
+                      metadata: { source: "codemode", jobID, state: "error" },
+                    },
+                  },
+                }),
+                delivered("msg_script"),
+              ]
+            : []),
+          ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
+            content: [
+              {
+                type: "tool",
+                id: "call-script",
+                name: "execute",
+                executed: false,
+                state: { status: "completed", input, content, metadata: { jobID } },
+                time: { created: 2, ran: 2, completed: 2 },
+              },
+            ],
+            finish: undefined,
+          }),
+          ...(state === "running"
+            ? reqData("job.list", { sessionID: SESSION, kind: "codemode", status: "running" }, [
+                { id: jobID, kind: "codemode", sessionID: SESSION, status: "running" },
+              ])
+            : []),
+          ...openRequests(),
+          execOk(),
+        ]);
+        yield* thread.turn("hi");
+        const rows = harness
+          .eventsOf("turn_item.updated")
+          .filter((event) => event.turnItem.nativeItemRef?.nativeId === jobID)
+          .map((event) => event.turnItem);
+        assert.deepEqual(
+          rows.map((row) => row.status),
+          state === "failed" ? ["running", "failed"] : ["running"],
+        );
+      }),
+  );
+
   it.effect("retains a thread across failed script discovery on resume and reconnect", () =>
     Effect.gen(function* () {
       const query = { sessionID: SESSION, kind: "codemode", status: "running" };
