@@ -1,19 +1,30 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 
 import { parseThreadKey, threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
-import { SYNCING_SHOW_DELAY_MS } from "./steadyShells.ts";
 import type { EnvironmentThreadState } from "./threadState.ts";
 
+/** Only for a host that never says the thread is current. A cold open waits for it without a limit. */
+export const OPENING_HOLD_LIMIT_MS = 3_000;
+
+/** Whether the thread went on since `projection` was kept. A rename or a settle adds no messages. */
+function hasGainedMessages(
+  shell: EnvironmentThreadShell["source"],
+  projection: OrchestrationV2ThreadProjection,
+) {
+  if (!DateTime.isGreaterThan(shell.updatedAt, projection.updatedAt)) return false;
+  const latestRun = projection.runs.findLast((run) => run.id === shell.latestRunId);
+  return latestRun === undefined || latestRun.completedAt === null;
+}
+
 /**
- * True while a reopened thread's kept messages wait for the ones it gained since. A timeline that
- * opens at its end holds its rows until then, or it paints the old end and jumps to the new one.
- * The kept messages show after `SYNCING_SHOW_DELAY_MS` anyway, so a slow host never hides them.
- *
- * An opening lasts from the atom's first reader to its last, so only the timeline may read it.
+ * True while a reopened thread's kept messages wait for the ones it gained since: painting them
+ * first shows the old end, then jumps. An opening lasts from the atom's first reader to its last,
+ * so only the open thread's screen may read it.
  */
 export function createThreadOpeningHoldAtom(input: {
   readonly stateAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadState>;
@@ -26,18 +37,17 @@ export function createThreadOpeningHoldAtom(input: {
     return Atom.make((get) => {
       const { registry } = get;
       // Only messages kept in memory open as live; a saved copy shows at once and reads as syncing.
-      const isBehind = (state: EnvironmentThreadState) => {
+      const opensBehind = (state: EnvironmentThreadState) => {
         const shell = registry.get(shellAtom);
         return (
           shell !== null &&
           state.status === "live" &&
-          Option.exists(state.data, (projection) =>
-            DateTime.isGreaterThan(shell.source.updatedAt, projection.updatedAt),
-          )
+          Option.exists(state.data, (projection) => hasGainedMessages(shell.source, projection))
         );
       };
 
-      let holding = false;
+      let heldSequence: number | null = null;
+      let synchronizing = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const stop = () => {
         clearTimeout(timer);
@@ -47,17 +57,23 @@ export function createThreadOpeningHoldAtom(input: {
         stop();
         get.setSelf(false);
       };
-      const hold = () => {
-        holding = true;
+      const hold = (state: EnvironmentThreadState) => {
+        heldSequence = state.sequence;
         // oxlint-disable-next-line effecttsgo/global-timers -- An atom's finalizer clears it.
-        timer = setTimeout(release, SYNCING_SHOW_DELAY_MS);
+        timer = setTimeout(release, OPENING_HOLD_LIMIT_MS);
       };
       const unsubscribe = registry.subscribe(stateAtom, (state) => {
-        if (holding) {
-          // The kept messages can be published again before the new ones arrive.
-          if (state.status !== "synchronizing" && !isBehind(state)) release();
-        } else if (isBehind(state)) {
-          hold();
+        if (heldSequence !== null) {
+          if (state.status === "synchronizing") {
+            synchronizing = true;
+            return;
+          }
+          // The kept messages are published again, still live, before the catch-up starts.
+          const republished =
+            state.status === "live" && !synchronizing && state.sequence === heldSequence;
+          if (!republished) release();
+        } else if (opensBehind(state)) {
+          hold(state);
           get.setSelf(true);
         } else if (Option.isSome(state.data)) {
           stop();
@@ -66,9 +82,9 @@ export function createThreadOpeningHoldAtom(input: {
       get.addFinalizer(stop);
 
       const opening = registry.get(stateAtom);
-      if (isBehind(opening)) hold();
+      if (opensBehind(opening)) hold(opening);
       else if (Option.isSome(opening.data)) stop();
-      return holding;
+      return heldSequence !== null;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-opening-hold:${key}`));
   });
   return (ref: ScopedThreadRef) => family(threadKey(ref));

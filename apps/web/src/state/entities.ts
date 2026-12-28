@@ -44,7 +44,12 @@ import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
 } from "./shell";
-import { environmentThreadDetails, environmentThreadShells, threadFamilies } from "./threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadFamilies,
+  threadOpeningHoldAtom,
+} from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
 import { translatableError } from "@t3tools/client-runtime/errors";
 import {
@@ -74,6 +79,7 @@ const EMPTY_THREAD_WORKSPACE_ATOM = Atom.make(null).pipe(
 const EMPTY_THREAD_PROJECTION_ATOM = Atom.make<EnvironmentThread | null>(null).pipe(
   Atom.withLabel("web-thread-projection:empty"),
 );
+const NO_OPENING_HOLD_ATOM = Atom.make(false).pipe(Atom.withLabel("web-thread-opening-hold:empty"));
 const EMPTY_THREAD_STATUS_ATOM = Atom.make<EnvironmentThreadStatus>("empty").pipe(
   Atom.withLabel("web-thread-status:empty"),
 );
@@ -394,6 +400,11 @@ export function useThreadStatus(ref: ScopedThreadRef | null): EnvironmentThreadS
   return useAtomValue(
     ref === null ? EMPTY_THREAD_STATUS_ATOM : environmentThreadDetails.statusAtom(ref),
   );
+}
+
+/** For the open thread's screen only; see createThreadOpeningHoldAtom. */
+export function useThreadOpeningHeld(ref: ScopedThreadRef | null): boolean {
+  return useAtomValue(ref === null ? NO_OPENING_HOLD_ATOM : threadOpeningHoldAtom(ref));
 }
 
 export function useThreadError(ref: ScopedThreadRef | null): ThreadSyncError | null {

@@ -126,7 +126,8 @@ export function ThreadSyncStatus({
   const m = useMessages();
   return (
     <div
-      className={cn(lineClassName, "pb-0")}
+      // Stays in view while the timeline around it hides its rows for a catch-up.
+      className={cn(lineClassName, "visible pb-0")}
       role={phase === "failed" ? "alert" : "status"}
       data-composer-sync-status={phase}
     >

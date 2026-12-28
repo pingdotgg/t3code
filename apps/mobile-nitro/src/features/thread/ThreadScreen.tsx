@@ -462,12 +462,15 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
     return Option.isSome(state.error) ? null : state.status;
   });
   const unconfirmed = useAtomValue(unconfirmedEnvironmentAtom(environmentId));
+  const openingHeld = useAtomValue(threadOpeningHoldAtom(threadRef));
   const connected =
     useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
   const checkingIn =
     hasDetail &&
     connected &&
-    (status === "cached" || status === "synchronizing" || (unconfirmed && status === "live"));
+    (status === "cached" ||
+      status === "synchronizing" ||
+      ((unconfirmed || openingHeld) && status === "live"));
   const [shown, setShown] = useState(false);
   if (!checkingIn && shown) setShown(false);
   useEffect(() => {
