@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { presentThreadShell } from "./models.ts";
 import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
-import { createThreadOpeningHoldAtom, OPENING_HOLD_LIMIT_MS } from "./threadOpening.ts";
+import { createThreadOpeningHoldAtom, OPENING_CONNECT_LIMIT_MS } from "./threadOpening.ts";
 import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./threadState.ts";
 
 beforeEach(() => void vi.useFakeTimers());
@@ -27,6 +27,7 @@ const RUN = {
 const KEPT: EnvironmentThreadState = {
   ...EMPTY_ENVIRONMENT_THREAD_STATE,
   status: "live",
+  catchUpPending: true,
   data: Option.some({ ...v2Projection, runs: [RUN], updatedAt: LEFT_AT }),
   sequence: 1,
 };
@@ -58,11 +59,12 @@ it("holds a reopened thread's old end until its catch-up lands, however slow", (
   expect(thread.held()).toBe(true);
   // The stream first publishes the kept messages again.
   thread.publish({});
-  vi.advanceTimersByTime(OPENING_HOLD_LIMIT_MS - 1);
-  thread.publish({ status: "synchronizing" });
-  vi.advanceTimersByTime(OPENING_HOLD_LIMIT_MS);
+  vi.advanceTimersByTime(OPENING_CONNECT_LIMIT_MS);
   expect(thread.held()).toBe(true);
-  thread.publish({ sequence: 2 });
+  thread.publish({ status: "synchronizing" });
+  vi.advanceTimersByTime(OPENING_CONNECT_LIMIT_MS);
+  expect(thread.held()).toBe(true);
+  thread.publish({ catchUpPending: false });
   expect(thread.held()).toBe(false);
 });
 
@@ -83,22 +85,14 @@ it("never keeps a thread hidden without messages on their way", () => {
   expect(renamed.held()).toBe(false);
 
   using disconnected = reopen(GAINED_RUN);
+  vi.advanceTimersByTime(OPENING_CONNECT_LIMIT_MS);
+  expect(disconnected.held()).toBe(true);
   disconnected.publish({ status: "cached" });
   expect(disconnected.held()).toBe(false);
-
-  using failedLate = reopen(GAINED_RUN);
-  failedLate.publish({ status: "synchronizing" });
-  vi.advanceTimersByTime(OPENING_HOLD_LIMIT_MS);
-  failedLate.publish({ status: "cached" });
-  expect(failedLate.held()).toBe(false);
 
   // Connecting reads as synchronizing too, before any catch-up has started.
   using connecting = reopen(GAINED_RUN, KEPT, "connecting");
   connecting.publish({ status: "synchronizing" });
-  vi.advanceTimersByTime(OPENING_HOLD_LIMIT_MS);
+  vi.advanceTimersByTime(OPENING_CONNECT_LIMIT_MS);
   expect(connecting.held()).toBe(false);
-
-  using silent = reopen(GAINED_RUN);
-  vi.advanceTimersByTime(OPENING_HOLD_LIMIT_MS);
-  expect(silent.held()).toBe(false);
 });

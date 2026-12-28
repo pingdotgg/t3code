@@ -9,8 +9,14 @@ import { parseThreadKey, threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import type { EnvironmentThreadState } from "./threadState.ts";
 
-/** How long the hold waits for a connected host to start the catch-up; one under way has no limit. */
-export const OPENING_HOLD_LIMIT_MS = 3_000;
+/**
+ * How long a held thread waits for its machine to connect. Once connected the hold has no limit:
+ * the server's completion marker, an error or a lost connection always ends the catch-up.
+ */
+export const OPENING_CONNECT_LIMIT_MS = 3_000;
+
+const isCatchingUp = (state: EnvironmentThreadState) =>
+  state.catchUpPending === true && (state.status === "live" || state.status === "synchronizing");
 
 /** Whether the thread went on since `projection` was kept. A rename or a settle adds no messages. */
 function hasGainedMessages(
@@ -40,18 +46,16 @@ export function createThreadOpeningHoldAtom(input: {
     const shellAtom = input.threadShellAtom(ref);
     return Atom.make((get) => {
       const { registry } = get;
-      // Only messages kept in memory open as live; a saved copy shows at once and reads as syncing.
       const opensBehind = (state: EnvironmentThreadState) => {
         const shell = registry.get(shellAtom);
         return (
           shell !== null &&
-          state.status === "live" &&
+          isCatchingUp(state) &&
           Option.exists(state.data, (projection) => hasGainedMessages(shell.source, projection))
         );
       };
 
-      let heldSequence: number | null = null;
-      let synchronizing = false;
+      let holding = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const stop = () => {
         clearTimeout(timer);
@@ -61,29 +65,19 @@ export function createThreadOpeningHoldAtom(input: {
         stop();
         get.setSelf(false);
       };
-      const hold = (state: EnvironmentThreadState) => {
-        heldSequence = state.sequence;
+      const hold = () => {
+        holding = true;
         // oxlint-disable-next-line effecttsgo/global-timers -- An atom's finalizer clears it.
         timer = setTimeout(() => {
-          // Connecting reads as synchronizing too, and can go on without a catch-up.
-          const catchingUp =
-            synchronizing &&
-            registry.get(input.connectionPhaseAtom(ref.environmentId)) === "connected";
-          if (!catchingUp) release();
-        }, OPENING_HOLD_LIMIT_MS);
+          const phase = registry.get(input.connectionPhaseAtom(ref.environmentId));
+          if (phase !== "connected") release();
+        }, OPENING_CONNECT_LIMIT_MS);
       };
       const unsubscribe = registry.subscribe(stateAtom, (state) => {
-        if (heldSequence !== null) {
-          if (state.status === "synchronizing") {
-            synchronizing = true;
-            return;
-          }
-          // The kept messages are published again, still live, before the catch-up starts.
-          const republished =
-            state.status === "live" && !synchronizing && state.sequence === heldSequence;
-          if (!republished) release();
+        if (holding) {
+          if (!isCatchingUp(state)) release();
         } else if (opensBehind(state)) {
-          hold(state);
+          hold();
           get.setSelf(true);
         } else if (Option.isSome(state.data)) {
           stop();
@@ -92,9 +86,9 @@ export function createThreadOpeningHoldAtom(input: {
       get.addFinalizer(stop);
 
       const opening = registry.get(stateAtom);
-      if (opensBehind(opening)) hold(opening);
+      if (opensBehind(opening)) hold();
       else if (Option.isSome(opening.data)) stop();
-      return heldSequence !== null;
+      return holding;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-opening-hold:${key}`));
   });
   return (ref: ScopedThreadRef) => family(threadKey(ref));

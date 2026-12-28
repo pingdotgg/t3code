@@ -47,6 +47,8 @@ export function resolveThreadSyncPhase(input: {
 export interface EnvironmentThreadState {
   readonly data: Option.Option<OrchestrationV2ThreadProjection>;
   readonly status: EnvironmentThreadStatus;
+  /** Set while messages kept from an earlier visit wait for the server to say they are current. */
+  readonly catchUpPending?: boolean;
   readonly error: Option.Option<ThreadSyncError>;
   /**
    * Errors here are thread/history-local and must not be promoted into the environment
