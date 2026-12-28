@@ -3,10 +3,11 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ProcessRunner from "../processRunner.ts";
-import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
+import { makeIsWorktreeContainer, makeRelinkMovedWorktrees } from "./worktreeContainer.ts";
 
 const git = Effect.fn("worktreeContainerTest.git")(function* (
   cwd: string,
@@ -95,6 +96,81 @@ it.layer(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
         );
         yield* git(outside, "worktree", "add", "../outside-feature", "-b", "feature");
         assert.isFalse(yield* isWorktreeContainer(outside), "worktrees outside the folder");
+      }),
+    );
+  },
+);
+
+it.layer(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
+  "relinkMovedWorktrees",
+  (it) => {
+    it.effect("uses repository identity instead of tied modification times", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const processRunner = yield* ProcessRunner.ProcessRunner;
+        const relinkMovedWorktrees = yield* makeRelinkMovedWorktrees;
+        const fixture = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-relink-test-" });
+        const at = (...names: ReadonlyArray<string>) => path.join(fixture, ...names);
+        const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+          processRunner.run({
+            command: "git",
+            args: ["-C", at(cwd), "-c", "user.email=t@t", "-c", "user.name=t", ...args],
+          });
+
+        for (const repository of ["other", "gone"]) {
+          yield* git(".", "init", "-q", "-b", "main", repository);
+          yield* git(repository, "commit", "-q", "--allow-empty", "-m", repository);
+        }
+        yield* git("other", "worktree", "add", "-q", "-b", "reused", at("reused"));
+        yield* fileSystem.remove(at("reused"), { recursive: true });
+        yield* git("gone", "worktree", "add", "-q", "-b", "reused", at("reused"));
+
+        const link = at("reused", ".git");
+        const original = yield* fileSystem.readFileString(link);
+        const staleIndex = at("other", ".git", "worktrees", "reused", "index");
+        yield* fileSystem.utimes(staleIndex, 0, 0);
+        yield* fileSystem.utimes(link, 0, 0);
+
+        yield* fileSystem.remove(at("gone"), { recursive: true });
+        yield* relinkMovedWorktrees(at("gone"), at("other"), [{ worktreePath: at("reused") }]);
+
+        assert.equal(yield* fileSystem.readFileString(link), original);
+      }),
+    );
+
+    it.effect("publishes the link and its timestamp together", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const processRunner = yield* ProcessRunner.ProcessRunner;
+        const relinkMovedWorktrees = yield* makeRelinkMovedWorktrees;
+        const fixture = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-relink-test-" });
+        const at = (...names: ReadonlyArray<string>) => path.join(fixture, ...names);
+        const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+          processRunner.run({
+            command: "git",
+            args: ["-C", at(cwd), "-c", "user.email=t@t", "-c", "user.name=t", ...args],
+          });
+
+        yield* git(".", "init", "-q", "-b", "main", "app");
+        yield* git("app", "commit", "-q", "--allow-empty", "-m", "app");
+        yield* git("app", "worktree", "add", "-q", "-b", "feature", at("feature"));
+        yield* fileSystem.rename(at("app"), at("app-moved"));
+        yield* fileSystem.utimes(at("feature", ".git"), 0, 0);
+
+        const targetIndex = at("app-moved", ".git", "worktrees", "feature", "index");
+        const indexedAt = Option.getOrThrow((yield* fileSystem.stat(targetIndex)).mtime);
+        yield* relinkMovedWorktrees(at("app"), at("app-moved"), [{ worktreePath: at("feature") }]);
+
+        assert.equal(
+          yield* fileSystem.readFileString(at("feature", ".git")),
+          `gitdir: ${at("app-moved", ".git", "worktrees", "feature")}\n`,
+        );
+        assert.isBelow(
+          Option.getOrThrow((yield* fileSystem.stat(at("feature", ".git"))).mtime).getTime(),
+          indexedAt.getTime(),
+        );
       }),
     );
   },

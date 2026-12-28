@@ -226,6 +226,7 @@ export const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const projectLocks = yield* KeyedLock.make<ProjectId>();
   const workspaceLocks = yield* KeyedLock.make<string>();
+  const relinkWorkers = yield* KeyedLock.makeRunner<ProjectId>();
   let topologyRevision = 0;
 
   const toProject = (
@@ -784,15 +785,19 @@ export const make = Effect.gen(function* () {
         saveProjectSettings(input.projectId, input),
       );
       if (workspaceRoot !== previousRoot) {
-        // The folder change is saved: an unresponsive drive must not hold its answer back.
-        yield* threadProjections.readShellSnapshot({ projectId: input.projectId }).pipe(
+        // The folder change is saved: an unresponsive drive must not hold its answer back. Queue
+        // moves per project so an older best-effort relink cannot land after a later move.
+        const relink = threadProjections.readShellSnapshot({ projectId: input.projectId }).pipe(
           Effect.flatten,
           Effect.flatMap(({ threads, archivedThreads }) =>
             relinkWorktrees(previousRoot, workspaceRoot, [...threads, ...archivedThreads]),
           ),
           Effect.timeout("10 seconds"),
           Effect.ignoreCause({ log: true }),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
         );
+        yield* relinkWorkers.run(input.projectId, relink);
       }
       if (workspaceRoot !== previousRoot || input.faviconPath !== undefined) {
         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);

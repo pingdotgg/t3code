@@ -34,8 +34,10 @@ const replacedMode = (fs: FileSystem.FileSystem, targetPath: string) =>
 export const writeFileStringAtomically = <E = never, R = never>(input: {
   readonly filePath: string;
   readonly contents: string | Iterable<string>;
-  /** Runs once the new contents are on disk; a failure leaves the target untouched. */
-  readonly beforeRename?: Effect.Effect<void, E, R>;
+  /** Runs once the new contents are on disk; callbacks receive the temporary path. */
+  readonly beforeRename?:
+    | Effect.Effect<void, E, R>
+    | ((temporaryPath: string) => Effect.Effect<void, E, R>);
 }) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -85,7 +87,11 @@ export const writeFileStringAtomically = <E = never, R = never>(input: {
           yield* file.sync;
         }),
       );
-      if (input.beforeRename !== undefined) yield* input.beforeRename;
+      if (input.beforeRename !== undefined) {
+        yield* typeof input.beforeRename === "function"
+          ? input.beforeRename(tempPath)
+          : input.beforeRename;
+      }
       if (platform !== "win32") {
         yield* fs.rename(tempPath, targetPath);
         // Persists the rename. The file has already been replaced, so a failure here must not

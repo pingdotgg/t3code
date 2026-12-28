@@ -1,7 +1,10 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ProcessRunner from "../processRunner.ts";
@@ -117,8 +120,6 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
     );
   const realPath = (target: string) =>
     fileSystem.realPath(target).pipe(Effect.map(normalizeProjectPathForComparison));
-  const modifiedAt = (file: string) =>
-    fileSystem.stat(file).pipe(Effect.flatMap((info) => Effect.fromOption(info.mtime)));
 
   const relink = Effect.fnUntraced(function* (worktreesDir: string, worktreePath: string) {
     const gitFile = path.join(worktreePath, ".git");
@@ -129,12 +130,34 @@ export const makeRelinkMovedWorktrees = Effect.gen(function* () {
     if (!path.isAbsolute(oldTarget) || !path.isAbsolute(listed)) return;
     if (!(yield* isGone(oldTarget))) return;
     if ((yield* realPath(path.dirname(listed))) !== (yield* realPath(worktreePath))) return;
-    // Git writes the index after `.git`: an older one is another repository's leftover.
-    const indexedAt = yield* modifiedAt(path.join(target, "index"));
-    if (indexedAt < (yield* modifiedAt(gitFile))) return;
-    yield* fileSystem.writeFileString(gitFile, `gitdir: ${target.split(path.sep).join("/")}\n`);
-    // Keeps that comparison true for the next move.
-    yield* fileSystem.utimes(gitFile, indexedAt, indexedAt);
+    // A stale worktree metadata directory can have the same timestamps as the current `.git`.
+    // Its commondir is the repository identity, so never infer ownership from modification times.
+    const expectedCommonDir = yield* realPath(path.dirname(worktreesDir));
+    const targetCommonDir = yield* fileSystem.readFileString(path.join(target, "commondir")).pipe(
+      Effect.map((contents) => path.resolve(target, contents.trim())),
+      Effect.flatMap(realPath),
+      Effect.option,
+    );
+    if (Option.isNone(targetCommonDir) || targetCommonDir.value !== expectedCommonDir) return;
+
+    const indexedAt = yield* fileSystem
+      .stat(path.join(target, "index"))
+      .pipe(Effect.flatMap((info) => Effect.fromOption(info.mtime)));
+    const linkAt = yield* fileSystem
+      .stat(gitFile)
+      .pipe(Effect.flatMap((info) => Effect.fromOption(info.mtime)));
+    // Equal timestamps are ambiguous. A stale metadata directory and the current link can tie.
+    if (indexedAt <= linkAt) return;
+    yield* writeFileStringAtomically({
+      filePath: gitFile,
+      contents: `gitdir: ${target.split(path.sep).join("/")}\n`,
+      // The link and its ownership stamp become visible in the same rename. Keep the stamp before
+      // the index so a later move remains strictly newer on filesystems with millisecond stamps.
+      beforeRename: (temporaryPath) => {
+        const stamp = DateTime.toDateUtc(DateTime.makeUnsafe(indexedAt.getTime() - 1_000));
+        return fileSystem.utimes(temporaryPath, stamp, stamp);
+      },
+    });
   });
 
   return Effect.fn("ProjectService.relinkMovedWorktrees")(function* (
