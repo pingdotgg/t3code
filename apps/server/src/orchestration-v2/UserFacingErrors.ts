@@ -4,6 +4,8 @@ import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Predicate from "effect/Predicate";
 import * as SqlError from "effect/sql/SqlError";
 
+import type { OrchestratorCommandPreviouslyRejectedError } from "./Orchestrator.ts";
+
 const GENERIC_ERROR_PREFIXES = [
   "Failed to dispatch orchestration V2 command",
   "Failed to dispatch orchestration command ",
@@ -172,40 +174,20 @@ export function userFacingDispatchErrorMessage(cause: unknown): string | undefin
 
 // A uuid, an id with a prefix such as `thread:`, a drive letter, or a folder between slashes.
 const ID_OR_PATH = /[0-9a-f]{8}-[0-9a-f]{4}-|\w:[\w\\]|[/\\][\w.-]+[/\\]/i;
-const ID_TOKEN_CHARACTER = /[\p{L}\p{N}\p{M}_]/u;
 
-function codePointBefore(message: string, offset: number): string | undefined {
-  if (offset === 0) return undefined;
-  const previous = offset - 1;
-  const codeUnit = message.charCodeAt(previous);
-  const start = codeUnit >= 0xdc00 && codeUnit <= 0xdfff ? previous - 1 : previous;
-  const codePoint = message.codePointAt(start);
-  return codePoint === undefined ? undefined : String.fromCodePoint(codePoint);
-}
-
-function codePointAt(message: string, offset: number): string | undefined {
-  const codePoint = message.codePointAt(offset);
-  return codePoint === undefined ? undefined : String.fromCodePoint(codePoint);
-}
-
-function containsIdToken(message: string, id: string): boolean {
+/** Whole tokens only, so a short id does not match inside an ordinary word. */
+function containsId(message: string, id: string): boolean {
   if (id.length === 0) return false;
-
-  let offset = 0;
-  while ((offset = message.indexOf(id, offset)) !== -1) {
-    const before = codePointBefore(message, offset);
-    const after = codePointAt(message, offset + id.length);
-    if (
-      (before === undefined || !ID_TOKEN_CHARACTER.test(before)) &&
-      (after === undefined || !ID_TOKEN_CHARACTER.test(after))
-    ) {
-      return true;
-    }
-    offset += id.length;
-  }
-
-  return false;
+  const literal = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}\\p{M}_])${literal}(?![\\p{L}\\p{N}\\p{M}_])`, "u").test(
+    message,
+  );
 }
+
+const isPreviousRejection = (
+  cause: unknown,
+): cause is Pick<OrchestratorCommandPreviouslyRejectedError, "detail" | "rejectedThreadId"> =>
+  Predicate.isTagged(cause, "OrchestratorCommandPreviouslyRejectedError");
 
 /**
  * The deepest reason a launch failed that names no id and no server path. It checks the text, not
@@ -217,25 +199,14 @@ export function userFacingLaunchErrorMessage(error: {
   readonly projectId?: string | undefined;
   readonly threadId?: string | undefined;
 }): string | undefined {
-  const { cause } = error;
-  // A repeated command puts its id in front of the reason it was first refused for.
-  const previousRejection =
-    Predicate.isTagged(cause, "OrchestratorCommandPreviouslyRejectedError") &&
-    Predicate.hasProperty(cause, "detail")
-      ? cause
-      : undefined;
-  const reason = previousRejection?.detail ?? cause;
+  // A repeated command puts its id in front of the reason it was first refused for, and that reason
+  // can name the first attempt's thread.
+  const previous = isPreviousRejection(error.cause) ? error.cause : undefined;
   // Callers choose these ids, so they can have any shape.
-  const rejectedThreadId =
-    previousRejection !== undefined &&
-    Predicate.hasProperty(previousRejection, "rejectedThreadId") &&
-    typeof previousRejection.rejectedThreadId === "string"
-      ? previousRejection.rejectedThreadId
-      : undefined;
-  const ids = [error.commandId, error.projectId, error.threadId, rejectedThreadId];
-  return dispatchErrorMessages(reason).findLast(
-    (message) =>
-      !ID_OR_PATH.test(message) &&
-      !ids.some((id) => id !== undefined && containsIdToken(message, id)),
+  const ids = [error.commandId, error.projectId, error.threadId, previous?.rejectedThreadId].filter(
+    Predicate.isNotUndefined,
+  );
+  return dispatchErrorMessages(previous?.detail ?? error.cause).findLast(
+    (message) => !ID_OR_PATH.test(message) && !ids.some((id) => containsId(message, id)),
   );
 }
