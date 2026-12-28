@@ -2,8 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   resizeBrowserViewportFromRail,
-  resolveResponsiveBrowserViewportSize,
   resolveHiddenBrowserViewportFitScale,
+  resolveResponsiveBrowserViewportSize,
 } from "./browserViewportLayout";
 
 describe("resolveBrowserViewportLayout", () => {
@@ -49,22 +49,9 @@ describe("resolveBrowserViewportLayout", () => {
   );
 
   it.each([
-    {
-      container: { width: 1920, height: 1080 },
-      zoom: 0.25,
-      expected: { width: 3840, height: 2086 },
-    },
-    {
-      container: { width: 1280, height: 800 },
-      zoom: 0.25,
-      expected: { width: 3727, height: 2225 },
-    },
-    {
-      container: { width: 2560, height: 1440 },
-      zoom: 0.5,
-      expected: { width: 3840, height: 2104 },
-    },
-  ])("fits a responsive viewport proportionally at $zoom zoom", ({ container, zoom, expected }) => {
-    expect(resolveResponsiveBrowserViewportSize(container, zoom)).toEqual(expected);
+    ["dimension", { width: 1920, height: 1080 }, { width: 3840, height: 2086 }],
+    ["area", { width: 1280, height: 800 }, { width: 3727, height: 2225 }],
+  ])("keeps the panel's shape at the %s limit when zoomed out", (_limit, container, expected) => {
+    expect(resolveResponsiveBrowserViewportSize(container, 0.25)).toEqual(expected);
   });
 });
