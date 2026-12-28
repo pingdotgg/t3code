@@ -1,3 +1,5 @@
+import * as NodeUtil from "node:util";
+
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { PosixProbeTimeoutStart } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
@@ -52,12 +54,17 @@ export const runServer = Layer.launch(
     Layer.provide(ProcessLauncher.layerServer.pipe(Layer.provide(SpawnWorker.layerServer))),
   ),
 ).pipe(
-  // Its own message is empty; the cause names the address and what is wrong with it.
+  // Its own message is empty; the system error under it has the address and the reason.
   Effect.catchTags({
-    ServeError: ({ cause }) =>
-      new CliError.UserError({
-        cause,
-        userMessage: `Could not start the server: ${cause instanceof Error ? cause.message : String(cause)}. Choose another address with --port or --host.`,
-      }),
+    ServeError: (error) => {
+      const { address, code, errno, hostname, port } = error.cause as NodeJS.ErrnoException &
+        Partial<Record<"address" | "hostname" | "port", string | number>>;
+      const at = [address ?? hostname, port].filter((part) => part !== undefined).join(":");
+      const reason = errno ? ` on ${at}: ${NodeUtil.getSystemErrorMessage(errno)} (${code})` : "";
+      return new CliError.UserError({
+        cause: error,
+        userMessage: `Could not start the server${reason}. Choose another address with --port or --host.`,
+      });
+    },
   }),
 );

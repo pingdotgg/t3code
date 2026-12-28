@@ -180,7 +180,7 @@ describe("t3 CLI", () => {
     );
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(`address already in use 127.0.0.1:${port}`);
+    expect(result.stderr).toContain(`127.0.0.1:${port}: address already in use`);
     expect(result.stderr).not.toContain("ServeError");
     expect(result.stderr).not.toMatch(/^\s+at /m);
   });
