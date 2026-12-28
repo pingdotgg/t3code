@@ -191,27 +191,65 @@ export const buildDesktop = Effect.fn("release.buildDesktop")(function* (input: 
     const env = yield* HostProcess.Environment;
     const certificate = env.T3_FORK_MACOS_P12;
     const passwordFile = env.T3_FORK_MACOS_P12_PASSWORD_FILE;
-    if (Boolean(certificate) !== Boolean(passwordFile)) {
+    const notaryKey = env.T3_FORK_MACOS_NOTARY_KEY_FILE;
+    if (Boolean(certificate) !== Boolean(passwordFile) || (notaryKey && !certificate)) {
       return yield* new ReleaseError({
         message:
-          "Set both T3_FORK_MACOS_P12 and T3_FORK_MACOS_P12_PASSWORD_FILE to sign macOS updates.",
+          "Signing and notarization require T3_FORK_MACOS_P12 and T3_FORK_MACOS_P12_PASSWORD_FILE.",
       });
     }
-    const signing =
-      certificate && passwordFile
-        ? [
-            "--p12-file",
-            path.resolve(certificate),
-            "--p12-password-file",
-            path.resolve(passwordFile),
-          ]
-        : [];
-    yield* run("rcodesign", ["sign", ...signing, app], { cwd, log });
+    const sign = Effect.fn("release.signMac")(function* (file: string, entitlements: string[]) {
+      if (!certificate || !passwordFile) return;
+      yield* run(
+        "rcodesign",
+        [
+          "sign",
+          "--p12-file",
+          path.resolve(certificate),
+          "--p12-password-file",
+          path.resolve(passwordFile),
+          "--for-notarization",
+          ...entitlements,
+          file,
+        ],
+        { cwd, log },
+      );
+      if (notaryKey) {
+        yield* run(
+          "rcodesign",
+          ["notary-submit", "--api-key-file", path.resolve(notaryKey), "--staple", file],
+          { cwd, log },
+        );
+      }
+    });
+    if (certificate) {
+      const frameworks = path.join(contents, "Frameworks");
+      const helpers = (yield* fs.readDirectory(frameworks)).filter((name) => name.endsWith(".app"));
+      const plist = path.join(root, "scripts/fork/entitlements.mac.plist");
+      const child = path.join(root, "scripts/fork/entitlements.helper.plist");
+      yield* sign(app, [
+        "--entitlements-xml-file",
+        plist,
+        ...helpers.flatMap((name) => [
+          "--entitlements-xml-file",
+          `Contents/Frameworks/${name}:${child}`,
+        ]),
+      ]);
+    } else {
+      yield* run("rcodesign", ["sign", app], { cwd, log });
+    }
     yield* fs.stat(path.join(contents, "_CodeSignature/CodeResources"));
     const update = path.join(output, `AK-Code-${version}-mac-${arch}.zip`);
     yield* run("zip", ["-q", "-y", "-r", update, app], { cwd, log });
     yield* run("unzip", ["-tq", update], { cwd, log });
-    return [...(yield* packageMac({ ...input, app: path.join(cwd, app), resources })), update];
+    // Staple the app before copying it into either the updater archive or the disk image.
+    const [image, standalone] = yield* packageMac({
+      ...input,
+      app: path.join(cwd, app),
+      resources,
+    });
+    yield* sign(image, []);
+    return [image, standalone, update];
   }
   const file = path.join(output, `AK-Code-${version}-${platformName}-${arch}.zip`);
   yield* fs.stat(path.join(cwd, `${product}.exe`));

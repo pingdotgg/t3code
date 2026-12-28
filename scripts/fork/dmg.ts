@@ -117,5 +117,5 @@ export const packageMac = Effect.fn("release.packageMac")(function* (input: {
   yield* run("diff", ["-qr", "--no-dereference", "contents", "check"], options);
   yield* run("test", ["-x", path.join("check", name, "Contents/MacOS", product)], options);
   yield* run("cp", ["-a", "--reflink=auto", "--", path.join(contents, name), standalone], options);
-  return [dmg, standalone];
+  return [dmg, standalone] as const;
 }, Effect.scoped);

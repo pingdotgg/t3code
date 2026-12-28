@@ -100,7 +100,13 @@ The output appears under `release/personal-<version>/` after every selected job 
 
 Publish the desktop installers, macOS update ZIPs, `latest*.yml`, CLI archives and `SHA256SUMS` together on the `personal-<version>` release. Mark it as the latest regular GitHub release. Keep the rolling `pacman-repo` release off Latest.
 
-For macOS in-app installs, sign each build with the same Developer ID. Set `T3_FORK_MACOS_P12` and `T3_FORK_MACOS_P12_PASSWORD_FILE` to the certificate bundle and password file paths before building. Without these settings, local builds use ad hoc signing and may require manual replacement.
+For a public macOS release, set these paths in the release shell. Keep all three files outside the checkout and readable only by the release user.
+
+- `T3_FORK_MACOS_P12` points to the Developer ID Application certificate and private key in PKCS#12 format. Use the same identity for subsequent updates.
+- `T3_FORK_MACOS_P12_PASSWORD_FILE` points to the file containing its password.
+- `T3_FORK_MACOS_NOTARY_KEY_FILE` points to the private JSON file prepared with `rcodesign encode-app-store-connect-api-key --output-path` from an App Store Connect team API key.
+
+The Linux builder signs the app with hardened runtime and submits it to Apple. After stapling the ticket, it packages the app, then signs, submits and staples the DMG before generating checksums. Without the notary key the artifacts are for local testing only. Omitting all three settings produces an ad hoc signed app. Keep both kinds of test build out of the public update feed.
 
 ### Build tools and signing
 
@@ -121,7 +127,7 @@ python3 -m venv "$tools/dmg-venv"
 "$tools/dmg-venv/bin/pip" install ds_store==1.3.2 mac_alias==2.2.2
 ```
 
-For macOS 27 on Apple silicon choose `mac-arm64`. Transfer the `.dmg` to the Mac and open it. It includes the signed app, installation artwork, volume icon and a shortcut to Applications. Keep the original T3 Code installation when copying the app. The separate `.app` directory contains the same app. Copy it only with a tool that preserves executable permissions and symbolic links. Both builds use ad hoc signing and lack Apple notarization. macOS may ask you to approve the app in **System Settings → Privacy & Security** before first launch.
+For macOS 27 on Apple silicon choose `mac-arm64`. Transfer the `.dmg` to the Mac and open it. It includes the signed app, installation artwork, volume icon and a shortcut to Applications. Keep the original T3 Code installation when copying the app. The separate `.app` directory contains the same app. Copy it only with a tool that preserves executable permissions and symbolic links. For distribution, use the Developer ID signing and notarization settings above.
 
 ### Apple native helpers
 
