@@ -4,7 +4,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { useMessages } from "../i18n/messages.ts";
-import { openColorSheet } from "./colorSheet.tsx";
+import { ColorSheet } from "./ColorSheet.tsx";
 import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { useTheme } from "./theme.ts";
@@ -28,6 +28,7 @@ export function ColorRow(props: {
   const { label, disabled = false, canClear = false } = props;
   /** What the picker shows, until it closed and that is saved. */
   const [picked, setPicked] = useState<{ readonly color: string | undefined } | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
   const last = useRef<{ readonly color: string | undefined } | null>(null);
   // The picker stays open while the page changes, and its color belongs on what is saved by then.
   const latest = useRef(props);
@@ -51,7 +52,7 @@ export function ColorRow(props: {
   const open = () => {
     dismissKeyboard();
     if (Platform.OS === "ios") pickSystemColor(label, color, show, () => void save());
-    else openColorSheet(label, { color, canClear, onChange: show }, () => void save());
+    else setSheetOpen(true);
   };
   const text =
     color === undefined
@@ -60,59 +61,73 @@ export function ColorRow(props: {
         ? color
         : null;
   return (
-    <Pressable
-      disabled={disabled}
-      onPress={open}
-      accessibilityTitle={[label, text ?? color].join(", ")}
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        height: 48,
-        paddingLeft: 18,
-        paddingRight: 18,
-      }}
-      style={{ opacity: disabled ? 0.45 : 1 }}
-    >
-      <Text
-        fontSize={17}
-        color={theme.foreground}
-        numberOfLines={1}
-        ellipsizeMode="tail"
-        layout={{ flex: 1 }}
+    <>
+      <Pressable
+        disabled={disabled}
+        onPress={open}
+        accessibilityTitle={[label, text ?? color].join(", ")}
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12,
+          height: 48,
+          paddingLeft: 18,
+          paddingRight: 18,
+        }}
+        style={{ opacity: disabled ? 0.45 : 1 }}
       >
-        {label}
-      </Text>
-      {text === null ? null : (
-        <Text fontSize={15} color={theme.secondary} numberOfLines={1}>
-          {text}
+        <Text
+          fontSize={17}
+          color={theme.foreground}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          layout={{ flex: 1 }}
+        >
+          {label}
         </Text>
-      )}
-      {/* The system's picker has no way to choose none. */}
-      {Platform.OS === "ios" && canClear && color !== undefined && !disabled ? (
-        <Pressable
-          onPress={() => {
-            show(undefined);
+        {text === null ? null : (
+          <Text fontSize={15} color={theme.secondary} numberOfLines={1}>
+            {text}
+          </Text>
+        )}
+        {/* The system's picker has no way to choose none. */}
+        {Platform.OS === "ios" && canClear && color !== undefined && !disabled ? (
+          <Pressable
+            onPress={() => {
+              show(undefined);
+              void save();
+            }}
+            accessibilityTitle={m(msg("Use default"))}
+            layout={{
+              width: 44,
+              height: 44,
+              marginRight: -12,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Icon name="xmark.circle.fill" size={18} color={theme.tertiary} />
+          </Pressable>
+        ) : null}
+        {color === undefined ? null : (
+          <View
+            layout={{ width: 28, height: 28, borderWidth: 1 }}
+            style={{ background: color, borderColor: theme.border, cornerRadius: 14 }}
+          />
+        )}
+      </Pressable>
+      {sheetOpen ? (
+        <ColorSheet
+          title={label}
+          color={color}
+          canClear={canClear}
+          onChange={show}
+          onClose={() => {
+            setSheetOpen(false);
             void save();
           }}
-          accessibilityTitle={m(msg("Use default"))}
-          layout={{
-            width: 44,
-            height: 44,
-            marginRight: -12,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Icon name="xmark.circle.fill" size={18} color={theme.tertiary} />
-        </Pressable>
-      ) : null}
-      {color === undefined ? null : (
-        <View
-          layout={{ width: 28, height: 28, borderWidth: 1 }}
-          style={{ background: color, borderColor: theme.border, cornerRadius: 14 }}
         />
-      )}
-    </Pressable>
+      ) : null}
+    </>
   );
 }

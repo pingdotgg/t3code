@@ -32,8 +32,13 @@ final class ColorPickerPresenter: NSObject, UIColorPickerViewControllerDelegate,
     picker.supportsAlpha = false
     if let color { picker.selectedColor = color }
     picker.delegate = delegate
-    // As tall as SwiftUI's ColorPicker, so what is being colored stays visible above it.
-    picker.sheetPresentationController?.detents = [.custom { _ in 570 }, .large()]
+    // UIColorWell's way: iPhones turn the popover into a sheet as tall as the picker's content.
+    picker.modalPresentationStyle = .popover
+    if let popover = picker.popoverPresentationController {
+      popover.sourceView = presenter.view
+      popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
+      popover.permittedArrowDirections = []
+    }
     presenter.present(picker, animated: true)
     picker.presentationController?.delegate = delegate
   }
