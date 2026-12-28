@@ -1,3 +1,4 @@
+import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { markdownFieldsDirection, markdownProseDirection, textDirection } from "~/textDirection";
@@ -175,7 +176,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       if (!hadFocus || !options || options.contains(ownerDocument.activeElement)) return;
       (
         options.querySelector<HTMLElement>('[aria-pressed="true"]') ??
-        options.querySelector<HTMLElement>("button")
+        options.querySelector<HTMLElement>('[role="button"]')
       )?.focus();
     }, 200);
   };
@@ -346,7 +347,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   isOptimisticallySelected || draftSelectedOptions?.[index] === true;
                 const className = cn(
                   questionTextAlign,
-                  "group flex w-full items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 sm:ps-1.5 outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
+                  "group flex w-full select-text items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 sm:ps-1.5 outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
                   isSelected ? "text-foreground" : "text-foreground/70 hover:bg-muted/30",
                   (disabled || isResponding) && "opacity-50 cursor-not-allowed",
                   !disabled && !isResponding && "cursor-pointer",
@@ -361,17 +362,18 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                         <OptionRadio checked={isSelected} />
                       )}
                     </span>
+                    {/* Blocks, not spans, so the label and description copy on separate lines. */}
                     <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                      <span className="text-sm font-medium" dir={textDirection(option.label)}>
+                      <div className="text-sm font-medium" dir={textDirection(option.label)}>
                         {option.label}
-                      </span>
+                      </div>
                       {option.description && option.description !== option.label ? (
-                        <span
+                        <div
                           className="text-secondary-label text-2xs"
                           dir={textDirection(option.description)}
                         >
                           {option.description}
-                        </span>
+                        </div>
                       ) : null}
                     </div>
                     {index < 9 ? (
@@ -381,20 +383,39 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                     ) : null}
                   </>
                 );
-                // The preview sits outside the button: it can hold links, and a click on a single-select option advances.
+                // The preview sits outside the option: it can hold links, and a click on a single-select option advances.
+                // A native <button> cannot hold a text selection, and copied Markdown skips it.
                 return (
                   <div key={`${activeQuestion.id}:${optionValue}`}>
-                    <button
-                      type="button"
+                    <ButtonPrimitive
+                      nativeButton={false}
+                      render={<div />}
                       aria-pressed={isSelected}
                       disabled={disabled || isResponding}
-                      onClick={() => {
+                      onClick={(event) => {
+                        // Dragging over the text ends in a click, which must not answer.
+                        // Keys and assistive technology click with detail 0.
+                        const selection = ownerDocument.getSelection();
+                        if (
+                          event.detail > 0 &&
+                          selection &&
+                          !selection.isCollapsed &&
+                          selection.containsNode(event.currentTarget, true)
+                        ) {
+                          return;
+                        }
                         handleOptionSelection(activeQuestion.id, optionValue);
+                      }}
+                      onKeyDown={(event) => {
+                        // Leaves chords such as Mod+Shift+Enter to the global shortcuts.
+                        if (event.metaKey || event.ctrlKey || event.altKey) {
+                          event.preventBaseUIHandler();
+                        }
                       }}
                       className={className}
                     >
                       {content}
-                    </button>
+                    </ButtonPrimitive>
                     {option.preview ? (
                       <ChatMarkdown
                         text={option.preview}
