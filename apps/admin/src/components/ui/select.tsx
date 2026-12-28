@@ -2,6 +2,7 @@ import { Select as SelectPrimitive } from "@base-ui/react/select";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
 
 import { cn } from "../../lib/utils";
+import { LABEL } from "./field";
 
 export interface SelectOption<Value> {
   readonly value: Value;
@@ -37,7 +38,7 @@ export function Select<Value extends string | null>({
   readonly className?: string;
 }) {
   return (
-    <div className={cn("flex min-w-0 flex-col gap-1", className)}>
+    <div className={cn("flex min-w-0 flex-col gap-2", className)}>
       <SelectPrimitive.Root
         items={options}
         name={name}
@@ -46,40 +47,38 @@ export function Select<Value extends string | null>({
         onValueChange={(next) => onChange?.(next as Value)}
         disabled={disabled}
       >
-        <SelectPrimitive.Label
-          className={hideLabel ? "sr-only" : "cursor-default text-xs text-muted-foreground"}
-        >
+        <SelectPrimitive.Label className={hideLabel ? "sr-only" : cn(LABEL, "cursor-default")}>
           {label}
         </SelectPrimitive.Label>
-        <SelectPrimitive.Trigger className="flex h-8 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md border border-border bg-background pr-2 pl-2.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-disabled:pointer-events-none data-disabled:opacity-50">
+        <SelectPrimitive.Trigger className="relative inline-flex min-h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg border border-input bg-background px-[calc(--spacing(3)-1px)] text-left text-base text-foreground shadow-xs/5 ring-ring/24 outline-none transition-[color,box-shadow,background-color] select-none not-dark:bg-clip-padding before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] not-data-disabled:not-focus-visible:not-data-pressed:before:shadow-[0_1px_--theme(--color-black/4%)] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-inset data-disabled:pointer-events-none data-disabled:opacity-64 pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 sm:min-h-8 sm:text-sm dark:bg-input/32 dark:not-data-disabled:not-focus-visible:not-data-pressed:before:shadow-[0_-1px_--theme(--color-white/6%)] [[data-disabled],:focus-visible,[data-pressed]]:shadow-none">
           <SelectPrimitive.Value
             className="truncate data-placeholder:text-muted-foreground"
             placeholder={placeholder}
           />
           <SelectPrimitive.Icon>
-            <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
+            <ChevronDownIcon aria-hidden className="-me-1 size-3.5 text-muted-foreground" />
           </SelectPrimitive.Icon>
         </SelectPrimitive.Trigger>
         <SelectPrimitive.Portal>
           <SelectPrimitive.Positioner
-            className="z-50 outline-none"
+            className="z-[130] outline-none select-none"
             sideOffset={4}
             alignItemWithTrigger={false}
           >
-            <SelectPrimitive.Popup className="max-h-(--available-height) min-w-(--anchor-width) overflow-y-auto rounded-md border border-border bg-panel p-1 text-foreground shadow-lg outline-none">
+            <SelectPrimitive.Popup className="dropdown-glass max-h-(--available-height) min-w-(--anchor-width) overflow-y-auto rounded-lg p-1 text-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]">
               <SelectPrimitive.List>
                 {options.map((option) => (
                   <SelectPrimitive.Item
                     key={option.value ?? ""}
                     value={option.value}
-                    className="grid cursor-default grid-cols-[1rem_1fr] items-center gap-1.5 rounded-sm py-1.5 pr-3 pl-1.5 text-sm outline-none select-none data-highlighted:bg-accent"
+                    className="flex min-h-8 cursor-pointer items-center gap-3 rounded-sm px-2 py-1 text-base outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:bg-foreground/8 sm:min-h-7 sm:text-sm forced-colors:data-highlighted:bg-[Highlight]"
                   >
+                    <SelectPrimitive.ItemText className="min-w-0 flex-1">
+                      {option.label}
+                    </SelectPrimitive.ItemText>
                     <SelectPrimitive.ItemIndicator>
                       <CheckIcon aria-hidden className="size-3.5" />
                     </SelectPrimitive.ItemIndicator>
-                    <SelectPrimitive.ItemText className="col-start-2">
-                      {option.label}
-                    </SelectPrimitive.ItemText>
                   </SelectPrimitive.Item>
                 ))}
               </SelectPrimitive.List>

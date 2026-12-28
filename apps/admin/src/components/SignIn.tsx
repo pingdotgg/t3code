@@ -1,7 +1,8 @@
 import { type SubmitEvent, useState } from "react";
 
 import { authClient, authProblem } from "../lib/auth";
-import { Attribution, BrandMark } from "./Brand";
+import { CenteredPage } from "./CenteredPage";
+import { Alert } from "./ui/alert";
 import { Button } from "./ui/button";
 import { Field, Input } from "./ui/field";
 
@@ -23,20 +24,16 @@ export function SignIn() {
     setProblem(problem);
   };
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center gap-6 p-6">
+    <CenteredPage>
       <title>Sign in | CabriCode Admin</title>
-      <BrandMark />
-      <form
-        onSubmit={(event) => void signIn(event)}
-        className="flex flex-col gap-4 rounded-lg border border-border bg-panel p-5"
-      >
-        <div>
-          <h1 className="text-lg font-semibold">Sign in</h1>
-          <p className="text-muted-foreground">
-            Use your CabriCode account. You need to be a superadmin, or an owner or admin of an
-            organization.
-          </p>
-        </div>
+      <div className="flex flex-col gap-2">
+        <h1 className="text-xl leading-tight font-semibold">Sign in</h1>
+        <p className="text-muted-foreground">
+          Use your CabriCode account. You need to be a superadmin, or an owner or admin of an
+          organization.
+        </p>
+      </div>
+      <form onSubmit={(event) => void signIn(event)} className="flex flex-col gap-4">
         <Field label="Email">
           <Input name="email" type="email" autoComplete="username" required />
         </Field>
@@ -44,15 +41,16 @@ export function SignIn() {
           <Input name="password" type="password" autoComplete="current-password" required />
         </Field>
         {problem && (
-          <p role="alert" className="text-danger">
+          <Alert role="alert" tone="error">
             {problem}
-          </p>
+          </Alert>
         )}
-        <Button type="submit" variant="primary" disabled={pending}>
-          {pending ? "Signing in…" : "Sign in"}
-        </Button>
+        <div>
+          <Button type="submit" variant="primary" disabled={pending}>
+            {pending ? "Signing in…" : "Sign in"}
+          </Button>
+        </div>
       </form>
-      <Attribution />
-    </main>
+    </CenteredPage>
   );
 }

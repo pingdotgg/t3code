@@ -10,11 +10,13 @@ import { useState } from "react";
 import { callAdmin } from "../../lib/adminApi";
 import type { ScopeParams } from "../../lib/queries";
 import { ErrorNotice } from "../QueryState";
+import { Alert } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/field";
 import { Select, type SelectOption } from "../ui/select";
 import { Cell, Table } from "../ui/table";
+import { toast } from "../ui/toast";
 
 const COLUMNS = ["State", "Kind", "Issues", ""];
 const MAX_STATES = 50;
@@ -88,6 +90,7 @@ export function WorkflowEditor({
   const [edited, setEdited] = useState<WorkflowDraft | null>(null);
   const save = useMutation({
     mutationFn: (input: CabriCodeAdminWorkflowStatesInput) => saveWorkflow(params, input),
+    onSuccess: () => toast.success("Workflow saved"),
   });
   const draft = edited ?? draftOf(saved);
   const locked = readOnly || save.isPending;
@@ -189,15 +192,15 @@ export function WorkflowEditor({
             A state that still has issues cannot be deleted. Move them to another state first.
           </p>
           {hasDuplicate && (
-            <p role="alert" className="text-danger">
+            <p role="alert" className="text-destructive-foreground">
               Two states have the same name.
             </p>
           )}
           {outdated ? (
-            <p role="alert" className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2">
+            <Alert role="alert" tone="warning">
               Someone else changed this workflow while you were editing. Discard your changes to
               start from theirs.
-            </p>
+            </Alert>
           ) : (
             save.isError && <ErrorNotice error={save.error} />
           )}

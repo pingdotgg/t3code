@@ -11,6 +11,8 @@ import { QueryState } from "../components/QueryState";
 import { Timestamp } from "../components/Timestamp";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { DIALOG_BACKDROP, DIALOG_DESCRIPTION, DIALOG_TITLE } from "../components/ui/dialog-styles";
+import { Checkbox } from "../components/ui/field";
 import { Cell, EmptyRow, Table } from "../components/ui/table";
 import { useOrgFilter } from "../lib/admin";
 import { callAdmin } from "../lib/adminApi";
@@ -43,20 +45,18 @@ function GrantsDrawer({ environment }: { readonly environment: CabriCodeAdminEnv
   return (
     <Dialog.Root>
       <Dialog.Trigger
-        className="cursor-pointer rounded-sm text-left font-medium underline decoration-border underline-offset-4 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring"
+        className="cursor-pointer rounded-sm text-left font-medium underline decoration-input underline-offset-4 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring"
         aria-label={`Access grants of ${environment.label}`}
       >
         {environment.label}
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-30 bg-black/50" />
-        <Dialog.Popup className="fixed inset-y-0 right-0 z-30 flex w-[min(38rem,100vw)] flex-col gap-4 overflow-y-auto border-l border-border bg-panel p-5 text-foreground shadow-xl outline-none">
+        <Dialog.Backdrop className={DIALOG_BACKDROP} />
+        <Dialog.Popup className="fixed inset-y-0 right-0 z-50 flex w-[min(38rem,100vw)] flex-col gap-4 overflow-y-auto border-l bg-popover p-6 text-foreground shadow-lg/5 transition-[opacity,translate] duration-200 ease-in-out outline-none data-ending-style:translate-x-8 data-ending-style:opacity-0 data-starting-style:translate-x-8 data-starting-style:opacity-0">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <Dialog.Title className="text-base font-semibold wrap-break-word">
-                {environment.label}
-              </Dialog.Title>
-              <Dialog.Description className="text-muted-foreground">
+              <Dialog.Title className={DIALOG_TITLE}>{environment.label}</Dialog.Title>
+              <Dialog.Description className={DIALOG_DESCRIPTION}>
                 Access grants in {environment.orgName}
               </Dialog.Description>
             </div>
@@ -105,6 +105,7 @@ function Row({ environment }: { readonly environment: CabriCodeAdminEnvironment 
             variant="danger"
             title={`Force unlink ${environment.label}?`}
             description="Its tunnel drops now, and every link to it in the organizations you manage is revoked, along with its access grants. Someone has to link the machine again to bring it back."
+            successMessage="Environment unlinked"
             onConfirm={() =>
               callAdmin((client) =>
                 client.environments.unlink({
@@ -129,17 +130,15 @@ export function EnvironmentsPage() {
       title="Environments"
       description="Linked machines. Open one to decide who else may reach it."
       actions={
-        <label className="flex h-8 cursor-pointer items-center gap-2">
-          <input
-            type="checkbox"
-            className="size-4 accent-primary"
+        <div className="flex h-8 items-center">
+          <Checkbox
+            label="Show revoked"
             checked={revoked === true}
             onChange={(event) =>
               void navigate({ search: { revoked: event.target.checked || undefined } })
             }
           />
-          Show revoked
-        </label>
+        </div>
       }
     >
       <QueryState query={environments}>

@@ -13,7 +13,7 @@ export function SignOutButton() {
   return (
     <>
       {state === "failed" && (
-        <span role="alert" className="text-xs text-danger">
+        <span role="alert" className="text-xs text-destructive-foreground">
           Could not sign out. Try again.
         </span>
       )}

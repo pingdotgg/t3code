@@ -1,16 +1,22 @@
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "./ui/button";
 import { Field, Input } from "./ui/field";
+import { toast } from "./ui/toast";
 
 export function CopyLink({ label, url }: { readonly label: string; readonly url: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const reset = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(reset.current), []);
   const copy = async () => {
+    window.clearTimeout(reset.current);
     try {
       // Absent on a plain HTTP origin, which lands in the catch as well.
       await navigator.clipboard.writeText(url);
       setState("copied");
+      reset.current = window.setTimeout(() => setState("idle"), 2000);
+      toast.success("Link copied to clipboard");
     } catch {
       setState("failed");
     }

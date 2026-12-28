@@ -1,0 +1,67 @@
+import { useSyncExternalStore } from "react";
+
+export type Theme = "light" | "dark" | "system";
+
+/** The script in index.html reads the same key, and paints the same colors, before this loads. */
+const STORAGE_KEY = "cabricode:admin:theme";
+const DARK_QUERY = "(prefers-color-scheme: dark)";
+
+const listeners = new Set<() => void>();
+let theme: Theme = "system";
+
+const storedTheme = (): Theme => {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    return stored === "light" || stored === "dark" ? stored : "system";
+  } catch {
+    return "system";
+  }
+};
+
+const paint = () => {
+  const dark = theme === "dark" || (theme === "system" && window.matchMedia(DARK_QUERY).matches);
+  const background = dark ? "#000000" : "#fcfcfc";
+  const root = document.documentElement;
+  root.classList.add("no-transitions");
+  root.classList.toggle("dark", dark);
+  root.style.colorScheme = dark ? "dark" : "light";
+  root.style.backgroundColor = background;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", background);
+  // Reading the layout applies the class before the next frame takes it away.
+  void root.offsetHeight;
+  requestAnimationFrame(() => root.classList.remove("no-transitions"));
+};
+
+const show = (next: Theme) => {
+  theme = next;
+  paint();
+  for (const listener of listeners) listener();
+};
+
+export const setTheme = (next: Theme) => {
+  try {
+    localStorage.setItem(STORAGE_KEY, next);
+  } catch {
+    // A browser that stores nothing still gets the theme until the page closes.
+  }
+  show(next);
+};
+
+/** Follows the choice made in another tab, and the system while nothing else is chosen. */
+export const startTheme = () => {
+  show(storedTheme());
+  window.matchMedia(DARK_QUERY).addEventListener("change", paint);
+  window.addEventListener("storage", (event) => {
+    // The key is null when the whole storage was cleared.
+    if (event.key === STORAGE_KEY || event.key === null) show(storedTheme());
+  });
+};
+
+export const getTheme = () => theme;
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
+
+export const useTheme = () => useSyncExternalStore(subscribe, getTheme, getTheme);

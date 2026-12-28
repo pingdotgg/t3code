@@ -8,11 +8,13 @@ import { ConfirmButton } from "../components/ConfirmButton";
 import { FormDialog } from "../components/FormDialog";
 import { Page } from "../components/Page";
 import { ErrorNotice, QueryState } from "../components/QueryState";
+import { Alert } from "../components/ui/alert";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Checkbox, Field, Input, NameField } from "../components/ui/field";
 import { Select } from "../components/ui/select";
 import { Cell, EmptyRow, Table } from "../components/ui/table";
+import { toast } from "../components/ui/toast";
 import { ORG_ROLES } from "../lib/access";
 import { useAdmin } from "../lib/admin";
 import { callAdmin } from "../lib/adminApi";
@@ -198,7 +200,10 @@ export function ProviderFields({
 
 function ProviderActions({ provider }: { readonly provider: CabriCodeAdminSsoProvider }) {
   const { providerId, displayName, enabled } = provider;
-  const toggle = useMutation({ mutationFn: () => setProviderEnabled(providerId, !enabled) });
+  const toggle = useMutation({
+    mutationFn: () => setProviderEnabled(providerId, !enabled),
+    onSuccess: () => toast.success(`${displayName} ${enabled ? "disabled" : "enabled"}`),
+  });
   return (
     <>
       <div className="flex justify-end gap-2">
@@ -217,6 +222,7 @@ function ProviderActions({ provider }: { readonly provider: CabriCodeAdminSsoPro
           title={`Edit ${displayName}`}
           description="Accounts are linked by the provider ID and issuer, so another issuer needs a new provider."
           submitLabel="Save"
+          successMessage="SSO provider updated"
           onSubmit={(fields) => updateProvider(providerId, fields)}
         >
           <ProviderFields provider={provider} />
@@ -227,6 +233,7 @@ function ProviderActions({ provider }: { readonly provider: CabriCodeAdminSsoPro
           variant="danger"
           title={`Delete ${displayName}?`}
           description="Every account linked through it loses that link. Someone without a password can no longer sign in until you reset theirs. To pause it instead, disable it."
+          successMessage="SSO provider deleted"
           onConfirm={() => deleteProvider(providerId)}
         />
       </div>
@@ -253,17 +260,18 @@ function ProviderList() {
           variant="primary"
           title="Add an OpenID Connect provider"
           description="Register CabriCode with the provider first: it gives you the client ID and secret."
+          successMessage="SSO provider added"
           onSubmit={createProvider}
         >
           <ProviderFields />
         </FormDialog>
       }
     >
-      <p role="note" className="rounded-md border border-border bg-panel px-3 py-2 text-pretty">
+      <Alert role="note">
         Single sign-on covers signing in to the web, desktop and mobile apps. This dashboard only
         takes a password, on purpose: it is how you get back in when a provider is down or set up
         wrong. Keep a password on at least one superadmin account.
-      </p>
+      </Alert>
       <QueryState query={providers}>
         {(rows) => (
           <Table label="Single sign-on providers" columns={COLUMNS}>

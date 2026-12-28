@@ -11,6 +11,7 @@ import { WorkflowEditor } from "../components/issues/WorkflowEditor";
 import { OrgSelect } from "../components/OrgSelect";
 import { Page } from "../components/Page";
 import { QueryState } from "../components/QueryState";
+import { Alert } from "../components/ui/alert";
 import { Tab, TabList } from "../components/ui/tabs";
 import { useOrgFilter } from "../lib/admin";
 import { issueScopeQuery, issueScopesQuery, orgsQuery } from "../lib/queries";
@@ -37,9 +38,9 @@ function ScopeDetail({
         <ScopeActions params={params} scope={scope} />
       </div>
       {readOnly && (
-        <p role="note" className="rounded-md border border-border bg-panel px-3 py-2">
+        <Alert role="note">
           This scope is archived, so it is read-only. Unarchive it to change it.
-        </p>
+        </Alert>
       )}
       <QueryState query={detail}>
         {({ states, labels, templates }) => (
@@ -83,7 +84,7 @@ function Scopes({ orgId }: { readonly orgId: CabriCodeOrgId }) {
           {selected ? (
             <ScopeDetail key={selected.id} orgId={orgId} scope={selected} />
           ) : (
-            <p className="rounded-md border border-dashed border-border px-3 py-8 text-center text-muted-foreground">
+            <p className="rounded-xl border border-dashed px-3 py-10 text-center text-muted-foreground">
               Pick a scope to manage its workflow, labels and templates.
             </p>
           )}
@@ -105,7 +106,7 @@ export function IssuesPage() {
       actions={orgId !== undefined && <CreateScope orgId={orgId} />}
     >
       {orgId === undefined ? (
-        <div className="flex flex-col items-center gap-3 rounded-md border border-dashed border-border px-3 py-8">
+        <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed px-3 py-10">
           <p className="text-muted-foreground">Select an organization to manage its issues.</p>
           <OrgSelect />
         </div>

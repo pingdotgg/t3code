@@ -86,6 +86,7 @@ function CreateUser() {
       variant="primary"
       title="Create user"
       description="No email is sent. Give them the address of the app and this password yourself, and ask them to change it."
+      successMessage="User created"
       onSubmit={createUser}
     >
       <Field label="Email">
@@ -127,6 +128,7 @@ function Actions({ user }: { readonly user: CabriCodeAdminUser }) {
               ? "They keep their account and their roles in organizations."
               : "They can manage every organization, environment and account on this instance, yours included."
           }
+          successMessage={isSuperadmin ? "Superadmin role removed" : "Superadmin role given"}
           onConfirm={() =>
             callAdmin((client) =>
               client.users.setRole({
@@ -145,6 +147,7 @@ function Actions({ user }: { readonly user: CabriCodeAdminUser }) {
               ? `You are signed out everywhere, this dashboard included. Your command line sign-ins end and your API keys are deleted. ${OPEN_CONNECTIONS}`
               : `They are signed out everywhere and can sign in again. Their command line sign-ins end and their API keys are deleted. ${OPEN_CONNECTIONS}`
           }
+          successMessage="Sessions revoked"
           onConfirm={() => callAdmin((client) => client.users.revokeSessions({ params }))}
         />
         {user.banned ? (
@@ -153,6 +156,7 @@ function Actions({ user }: { readonly user: CabriCodeAdminUser }) {
             accessibleLabel={`Unban ${user.email}`}
             title={`Unban ${user.email}?`}
             description="They can sign in again."
+            successMessage="User unbanned"
             onConfirm={() => callAdmin((client) => client.users.unban({ params }))}
           />
         ) : (
@@ -163,6 +167,7 @@ function Actions({ user }: { readonly user: CabriCodeAdminUser }) {
             disabled={isSelf}
             title={`Ban ${user.email}?`}
             description={`They are signed out everywhere, cannot sign in, and their machines stop being reachable. Their API keys are deleted and the invitations they sent are canceled. ${OPEN_CONNECTIONS}`}
+            successMessage="User banned"
             onConfirm={(fields) => {
               const reason = String(fields.get("reason")).trim();
               return callAdmin((client) =>
@@ -182,6 +187,7 @@ function Actions({ user }: { readonly user: CabriCodeAdminUser }) {
               accessibleLabel={`Reset the password of ${user.email}`}
               title={`Reset the password of ${user.email}?`}
               description={`Every session, command line sign-in and API key of theirs is revoked immediately. No email is sent, so give them the new password yourself. ${OPEN_CONNECTIONS}`}
+              successMessage="Password reset"
               onConfirm={(fields) => resetPassword(user.id, fields)}
             >
               <PasswordField label="New password (at least 8 characters)" />
@@ -192,6 +198,7 @@ function Actions({ user }: { readonly user: CabriCodeAdminUser }) {
               variant="danger"
               title={`Delete ${user.email}?`}
               description={`Their account is gone for good, and their machines are unlinked and lose their tunnels. This cannot be undone; ban them instead to keep the account. It is refused while they are the last owner of an organization with other members. An organization they are alone in is suspended. ${OPEN_CONNECTIONS}`}
+              successMessage="User deleted"
               onConfirm={() => deleteUser(user.id)}
             />
           </>

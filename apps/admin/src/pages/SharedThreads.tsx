@@ -63,6 +63,7 @@ function Row({
             variant="danger"
             title={`Revoke ${snapshot.title}?`}
             description="Its link stops working and the shared copy is deleted from the cloud. The original thread stays on its machine. This cannot be undone."
+            successMessage="Shared thread revoked"
             onConfirm={() => revokeSharedThread(snapshot.id)}
           />
         ) : (

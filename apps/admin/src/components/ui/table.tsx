@@ -15,25 +15,25 @@ export function Table({
 }) {
   return (
     // Positioned, or the hidden text inside would widen the page instead of scrolling with it.
-    <div className="relative overflow-x-auto rounded-md border border-border bg-panel">
+    <div className="relative overflow-x-auto rounded-xl border bg-card shadow-xs/5">
       <table aria-label={label} className="w-full border-collapse text-left">
         <thead>
-          <tr className="border-b border-border text-xs text-muted-foreground">
+          <tr className="border-b text-xs text-muted-foreground">
             {columns.map((column) => (
-              <th key={column} scope="col" className="h-8 px-3 font-medium whitespace-nowrap">
+              <th key={column} scope="col" className="h-10 px-3 font-medium whitespace-nowrap">
                 {column || <span className="sr-only">Actions</span>}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-border">{children}</tbody>
+        <tbody className="divide-y *:transition-colors *:hover:bg-muted">{children}</tbody>
       </table>
     </div>
   );
 }
 
 export function Cell({ className, ...props }: ComponentProps<"td">) {
-  return <td className={cn("h-11 px-3 py-1.5", className)} {...props} />;
+  return <td className={cn("h-12 px-3 py-2", className)} {...props} />;
 }
 
 export function EmptyRow({
@@ -45,7 +45,7 @@ export function EmptyRow({
 }) {
   return (
     <tr>
-      <td colSpan={columns} className="px-3 py-8 text-center text-muted-foreground">
+      <td colSpan={columns} className="px-3 py-10 text-center text-muted-foreground">
         {children}
       </td>
     </tr>

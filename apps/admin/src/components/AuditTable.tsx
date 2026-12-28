@@ -30,7 +30,7 @@ function Details({ log }: { readonly log: CabriCodeAuditLog }) {
       </dl>
       <pre
         aria-label="Metadata"
-        className="max-h-80 overflow-auto rounded-md border border-border bg-panel p-3 font-mono text-xs"
+        className="max-h-80 overflow-auto rounded-lg border bg-card p-3 font-mono text-xs"
       >
         {JSON.stringify(log.metadata, null, 2)}
       </pre>
@@ -51,7 +51,10 @@ function Row({ log }: { readonly log: CabriCodeAuditLog }) {
             aria-expanded={open}
             onClick={() => setOpen(!open)}
           >
-            <ChevronRightIcon aria-hidden className={cn(open && "rotate-90")} />
+            <ChevronRightIcon
+              aria-hidden
+              className={cn("transition-transform", open && "rotate-90")}
+            />
           </Button>
         </Cell>
         <Cell>
@@ -77,7 +80,7 @@ function Row({ log }: { readonly log: CabriCodeAuditLog }) {
       </tr>
       {open && (
         <tr>
-          <td colSpan={COLUMNS.length} className="bg-background p-4">
+          <td colSpan={COLUMNS.length} className="bg-muted p-4">
             <Details log={log} />
           </td>
         </tr>

@@ -1,9 +1,23 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useMutation } from "@tanstack/react-query";
+import { XIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
+import { isModEnter } from "../lib/shortcuts";
+import { cn } from "../lib/utils";
 import { ErrorNotice } from "./QueryState";
 import { Button, type ButtonProps } from "./ui/button";
+import {
+  DIALOG_BACKDROP,
+  DIALOG_DESCRIPTION,
+  DIALOG_FOOTER,
+  DIALOG_HEADER,
+  DIALOG_PANEL,
+  DIALOG_POPUP,
+  DIALOG_TITLE,
+  DIALOG_VIEWPORT,
+} from "./ui/dialog-styles";
+import { toast } from "./ui/toast";
 
 /** A button that opens a form. It closes once saved; a refusal stays beside what was typed. */
 export function FormDialog<Result>({
@@ -13,6 +27,7 @@ export function FormDialog<Result>({
   title,
   description,
   submitLabel = label,
+  successMessage,
   onSubmit,
   onSaved,
   children,
@@ -25,13 +40,17 @@ export function FormDialog<Result>({
   readonly title: string;
   readonly description: ReactNode;
   readonly submitLabel?: string;
+  readonly successMessage: string;
   readonly onSubmit: (fields: FormData) => Promise<Result>;
   readonly onSaved?: (result: Result) => void;
   /** Uncontrolled fields: they mount with the dialog, so each opening starts over. */
   readonly children: ReactNode;
 } & Pick<ButtonProps, "variant" | "size" | "disabled">) {
   const [open, setOpen] = useState(false);
-  const save = useMutation({ mutationFn: onSubmit });
+  const save = useMutation({
+    mutationFn: onSubmit,
+    onSuccess: () => toast.success(successMessage),
+  });
   return (
     <Dialog.Root
       open={open}
@@ -47,38 +66,52 @@ export function FormDialog<Result>({
         {label}
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/50" />
-        <Dialog.Popup className="fixed top-1/2 left-1/2 z-40 max-h-[calc(100dvh-2rem)] w-[min(32rem,calc(100vw-2rem))] -translate-1/2 overflow-y-auto rounded-lg border border-border bg-panel p-5 text-foreground shadow-xl outline-none">
-          <form
-            className="flex flex-col gap-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              save.mutate(new FormData(event.currentTarget), {
-                onSuccess: (result) => {
-                  setOpen(false);
-                  onSaved?.(result);
-                },
-              });
-            }}
-          >
-            <div className="flex flex-col gap-1.5">
-              <Dialog.Title className="text-base font-semibold wrap-break-word">
-                {title}
-              </Dialog.Title>
-              <Dialog.Description className="text-muted-foreground">
-                {description}
-              </Dialog.Description>
-            </div>
-            {children}
-            {save.isError && <ErrorNotice error={save.error} />}
-            <div className="flex justify-end gap-2">
-              <Dialog.Close render={<Button />}>Cancel</Dialog.Close>
-              <Button type="submit" variant="primary" disabled={save.isPending}>
-                {submitLabel}
-              </Button>
-            </div>
-          </form>
-        </Dialog.Popup>
+        <Dialog.Backdrop className={DIALOG_BACKDROP} />
+        <Dialog.Viewport className={DIALOG_VIEWPORT}>
+          <Dialog.Popup className={DIALOG_POPUP}>
+            <form
+              className="flex min-h-0 flex-col"
+              onKeyDown={(event) => {
+                if (!isModEnter(event.nativeEvent)) return;
+                event.preventDefault();
+                if (!save.isPending && !event.repeat) event.currentTarget.requestSubmit();
+              }}
+              onSubmit={(event) => {
+                event.preventDefault();
+                save.mutate(new FormData(event.currentTarget), {
+                  onSuccess: (result) => {
+                    setOpen(false);
+                    onSaved?.(result);
+                  },
+                });
+              }}
+            >
+              <div className={cn(DIALOG_HEADER, "pr-12")}>
+                <Dialog.Title className={DIALOG_TITLE}>{title}</Dialog.Title>
+                <Dialog.Description className={DIALOG_DESCRIPTION}>
+                  {description}
+                </Dialog.Description>
+              </div>
+              <div className={DIALOG_PANEL}>
+                {children}
+                {save.isError && <ErrorNotice error={save.error} />}
+              </div>
+              <div className={DIALOG_FOOTER}>
+                <Dialog.Close render={<Button />}>Cancel</Dialog.Close>
+                <Button type="submit" variant="primary" disabled={save.isPending}>
+                  {submitLabel}
+                </Button>
+              </div>
+            </form>
+            {/* After the form, so that opening it focuses the first field. */}
+            <Dialog.Close
+              render={<Button variant="ghost" size="icon" aria-label="Close" />}
+              className="absolute end-2 top-2"
+            >
+              <XIcon aria-hidden />
+            </Dialog.Close>
+          </Dialog.Popup>
+        </Dialog.Viewport>
       </Dialog.Portal>
     </Dialog.Root>
   );
