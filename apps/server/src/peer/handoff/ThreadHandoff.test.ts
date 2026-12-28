@@ -534,7 +534,7 @@ const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId
       ),
   );
 
-it.live("picks the only active project there when another clone is archived", () =>
+it.live("picks the active clone of the fork over its upstream and an archived clone", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -542,9 +542,15 @@ it.live("picks the only active project there when another clone is archived", ()
       const oldRepo = path.join(root, "old");
       yield* git(root, ["clone", "--quiet", origin, oldRepo]);
       yield* git(oldRepo, ["remote", "set-url", "origin", forgeUrl]);
+      const upstream = path.join(root, "upstream");
+      const upstreamUrl = "https://github.com/company/handoff-app.git";
+      yield* git(laptopRepo, ["remote", "add", "upstream", upstreamUrl]);
+      yield* git(root, ["clone", "--quiet", origin, upstream]);
+      yield* git(upstream, ["remote", "set-url", "origin", upstreamUrl]);
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const active = projectAt("project:box", boxRepo);
       const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, [
+        projectAt("project:upstream", upstream),
         active,
         { ...projectAt("project:old", oldRepo), title: "old", archivedAt: active.updatedAt },
       ]);

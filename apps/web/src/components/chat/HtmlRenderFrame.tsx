@@ -26,6 +26,7 @@ import { readRenderHeights, rememberRenderHeight, renderHeightKey } from "./html
 import { HtmlRenderDialog } from "./HtmlRenderDialog";
 import { coverWhileWaiting } from "./mediaWait";
 import { MediaWaitLabel } from "../media/MediaUnavailable";
+import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -59,7 +60,9 @@ function ExpandedHtmlRender(
 
 export function HtmlRenderFrame(props: {
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
-  readonly onCite?: ((text: string) => boolean) | undefined;
+  readonly onCite?:
+    | ((text: string, sourceAnchor?: AssistantCitationSourceAnchor) => boolean)
+    | undefined;
   readonly environmentId: EnvironmentId;
   readonly htmlRender: HtmlRenderReference;
   readonly threadRef: ScopedThreadRef | undefined;

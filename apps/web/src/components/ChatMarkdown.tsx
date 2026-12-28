@@ -2331,10 +2331,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </Suspense>
       </RenderErrorBoundary>
     );
-    if (language === "mermaid") {
+    if (/^mermaid$/i.test(language)) {
       return (
         <MarkdownMermaidCodeBlock
           code={codeBlock.code}
+          language={language}
           fenceTitle={fenceTitle}
           theme={resolvedTheme}
           isStreaming={isStreaming && !isClosedCodeFence(node, text, codeBlock.code)}
