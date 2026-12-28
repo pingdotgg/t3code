@@ -239,7 +239,7 @@ describe("ranking what a search found", () => {
 
     const partialNumber = row({ number: 812, title: "unrelated work", headBranch: "fix/docs" });
     const numberInTitle = row({ number: 813, title: "Support 81 columns" });
-    expect(scorePullRequestMatch(partialNumber, "81")).toBe(30);
+    expect(scorePullRequestMatch(partialNumber, "81")).toBe(10);
     expect(scorePullRequestMatch(numberInTitle, "81")).toBe(80);
     expect(scorePullRequestMatch(partialNumber, "fix 1")).toBe(35);
     expect(scorePullRequestMatch(row({ number: 814, title: "Fix 1 broken test" }), "fix 1")).toBe(

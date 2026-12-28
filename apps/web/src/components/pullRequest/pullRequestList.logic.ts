@@ -725,7 +725,7 @@ export function scorePullRequestMatch(entry: PullRequestListEntry, query: string
     `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
   );
   if (terms.length > 1 && terms.every((term) => visible.includes(term))) return 35;
-  if (terms.some((term) => visible.includes(term))) return 30;
+  if (terms.some((term) => title.includes(term))) return 30;
   return 10;
 }
 
