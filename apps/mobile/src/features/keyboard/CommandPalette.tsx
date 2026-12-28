@@ -433,8 +433,8 @@ export function CommandPalette(props: {
       {
         key: "listeningPorts",
         kind: "action",
-        title: gt`Listening ports`,
-        searchTerms: ["ports", "localhost", "servers", "preview"],
+        title: gt`Servers and ports`,
+        searchTerms: [gt`Listening ports`, "ports", "localhost", "servers", "preview"],
         run: () => openSettings(navigation, "SettingsSystem", { ...activeThreadRef, ports: true }),
       },
       {

@@ -109,7 +109,7 @@ export function ThreadHeader(props: {
     });
     titleMenu.push({
       id: "ports",
-      title: gt`Listening ports`,
+      title: gt`Servers and ports`,
       icon: "globe",
       onPress: () =>
         navigation.navigate("SettingsSystem", { environmentId, threadId: details.id, ports: true }),

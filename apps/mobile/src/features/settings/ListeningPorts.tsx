@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import {
-  groupListeningPorts,
+  groupListeningProcesses,
+  type ListeningProcess,
   listeningPortUrl,
   portLabel,
 } from "@t3tools/client-runtime/listening-ports";
@@ -10,13 +11,14 @@ import { AuthPreviewOperateScope, AuthTerminalReadScope } from "@t3tools/contrac
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ListeningPortEntry } from "@t3tools/contracts/listeningPorts";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
-import { View } from "react-native";
+import { useRef, useState } from "react";
+import { type TextInputInstance, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { DeferredSpinner } from "../../components/ui/DeferredSpinner";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListSection } from "../../components/ui/ListSection";
+import { SearchField } from "../../components/ui/SearchField";
 import { useAppForeground } from "../../lib/appState";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentPreviewTunnelOff, useQuietThreadShell } from "../../state/entities";
@@ -50,6 +52,8 @@ export function ListeningPorts({
       ? serverEnvironment.listeningPorts({ environmentId, input: {} })
       : null,
   );
+  const searchRef = useRef<TextInputInstance>(null);
+  const [search, setSearch] = useState("");
   const [busy, setBusy] = useState<number | null>(null);
   const kill = async ({ port, pid, startedAt, processName }: ListeningPortEntry) => {
     setBusy(pid);
@@ -64,14 +68,16 @@ export function ListeningPorts({
       Dialog.alert(gt`Could not stop server`, atomCommandFailureMessage(result, m));
     query.refresh();
   };
-  const confirm = (entry: ListeningPortEntry) =>
+  const confirm = ({ primary, ports }: ListeningProcess) => {
+    const warning = gt`Stop ${{ name: primary.processName }} (PID ${{ pid: String(primary.pid) }})? This closes all ports served by this process.`;
     void Dialog.confirm({
-      title: gt`Kill port ${{ port: String(entry.port) }}?`,
-      message: gt`Stop ${{ name: entry.processName }} (PID ${{ pid: String(entry.pid) }})? This closes all ports served by this process.`,
-      confirmText: gt`Kill port`,
+      title: gt`Stop process?`,
+      message: [warning, ports.map(({ port }) => `:${port}`).join(", ")].join("\n\n"),
+      confirmText: gt`Stop process`,
       destructive: true,
-      onConfirm: () => void kill(entry),
+      onConfirm: () => void kill(primary),
     });
+  };
   if (!canRead) return <Text>{gt`You don’t have permission to view listening ports.`}</Text>;
   if (query.error)
     return (
@@ -82,54 +88,76 @@ export function ListeningPorts({
   if (!query.data) return <DeferredSpinner />;
   if (!query.data.length)
     return <Text>{gt`No dev servers are listening on this environment.`}</Text>;
+  const groups = groupListeningProcesses(query.data, context, search);
+  const searchLabel = gt`Search servers and ports`;
   return (
     <View className="gap-4">
-      {groupListeningPorts(query.data, context).map((group) => (
-        <View key={m(group.title)} className="gap-2">
-          <Text textRole="footnote" className="text-foreground-muted">
-            {m(group.title)}
-          </Text>
-          {group.entries.map((entry) => {
-            const url = listeningPortUrl(entry.port);
-            return (
-              <View
-                key={`${entry.pid}:${entry.port}`}
-                className="gap-2 border-t border-separator py-3"
-              >
-                <View className="flex-row items-center gap-2">
-                  <Text className="px-2 py-1 font-mono">:{entry.port}</Text>
-                  <View className="flex-1">
-                    <Text className="font-t3-semibold" numberOfLines={1}>
-                      {entry.processName}
-                    </Text>
-                    <Text className="text-foreground-muted" textRole="footnote" numberOfLines={1}>
-                      {portLabel(entry)}
-                    </Text>
-                  </View>
-                  <CopyTextButton text={url} accessibilityLabel={gt`Copy URL`} buttonSize={44} />
+      <View className="flex-row">
+        <SearchField
+          inputRef={searchRef}
+          autoFocus={false}
+          placeholder={searchLabel}
+          accessibilityLabel={searchLabel}
+          clearAccessibilityLabel={gt`Clear search`}
+          value={search}
+          onChangeText={setSearch}
+        />
+      </View>
+      {groups.length === 0 && (
+        <Text className="text-foreground-muted">{gt`No matches on this host.`}</Text>
+      )}
+      {groups.map((group) => (
+        <ListSection key={group.title} title={m(group.title)} separated>
+          {group.processes.map((process) => (
+            <View key={process.primary.pid} className="gap-2 px-4 py-3">
+              <View className="flex-row items-center gap-2">
+                <View className="min-w-0 flex-1 gap-1">
+                  <Text className="font-t3-semibold" numberOfLines={1}>
+                    {process.primary.processName}
+                  </Text>
+                  <Text className="text-foreground-muted" textRole="footnote">
+                    {portLabel(process.primary)}
+                  </Text>
                 </View>
-                <View className="flex-row flex-wrap gap-2">
+                {canKill && (
                   <Button
-                    label={gt`Open preview`}
-                    disabled={!canOpen}
-                    onPress={() =>
-                      navigation.navigate("ThreadLocalPreview", { environmentId, url })
-                    }
+                    label={gt({ context: "verb, button" })`Stop`}
+                    accessibilityLabel={`${gt`Stop process`} · ${portLabel(process.primary)}`}
+                    tone="danger"
+                    size="compact"
+                    loading={busy === process.primary.pid}
+                    disabled={busy !== null}
+                    onPress={() => confirm(process)}
                   />
-                  {canKill && (
-                    <Button
-                      label={gt`Kill`}
-                      tone="danger"
-                      loading={busy === entry.pid}
-                      disabled={busy !== null}
-                      onPress={() => confirm(entry)}
-                    />
-                  )}
-                </View>
+                )}
               </View>
-            );
-          })}
-        </View>
+              {process.ports.map(({ port }) => {
+                const url = listeningPortUrl(port);
+                return (
+                  <View key={port} className="flex-row items-center gap-2">
+                    <Text className="font-mono">:{port}</Text>
+                    <CopyTextButton
+                      text={url}
+                      accessibilityLabel={`${gt`Copy URL`} · ${url}`}
+                      buttonSize={44}
+                    />
+                    <View className="min-w-0 flex-1 flex-row justify-end">
+                      <Button
+                        label={gt`Open preview`}
+                        accessibilityLabel={`${gt`Open preview`} · ${url}`}
+                        size="compact"
+                        disabled={!canOpen}
+                        onPress={() =>
+                          navigation.navigate("ThreadLocalPreview", { environmentId, url })
+                        }
+                      />
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          ))}
+        </ListSection>
       ))}
     </View>
   );

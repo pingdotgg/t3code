@@ -499,8 +499,8 @@ function OpenCommandPaletteContent() {
       {
         key: "listeningPorts",
         kind: "action",
-        title: m(msg("Listening ports")),
-        searchTerms: ["ports", "localhost", "servers", "preview"],
+        title: m(msg("Servers and ports")),
+        searchTerms: [m(msg("Listening ports")), "ports", "localhost", "servers", "preview"],
         run: () =>
           openTabDetail("SettingsTab", "SystemMonitor", { ...activeThreadRef, ports: true }),
       },

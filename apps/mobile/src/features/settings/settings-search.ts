@@ -29,6 +29,8 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsInfinity: [msg("Desktops"), msg("Workspace"), "Infinity"],
   SettingsSystem: [
     msg("System monitor"),
+    msg("Servers and ports"),
+    msg("Listening ports"),
     msg("Environment Doctor"),
     msg("Diagnostics"),
     msg("Storage"),

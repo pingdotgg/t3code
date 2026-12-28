@@ -203,11 +203,17 @@ Open **Settings → System → Doctor** or run `akcode doctor` to check agent si
   </tr>
 </table>
 
-### Live listening ports
+### Servers and ports
 
-Open **Listening ports** from a thread or choose **System → Ports** to find dev servers on the selected machine. Open a preview, copy a localhost URL, or confirm before stopping a process.
+Open **Servers and ports** from the thread menu or **System monitor**. On desktop, **All listening ports** takes you from the current thread to the selected host. Search by process, PID, folder or port. Select a port to preview it, or copy its localhost URL for use on the host.
 
-![Live dev servers grouped by worktree and project](./docs/screenshots/ak-dark-live-ports.png)
+**Stop** ends the process. Check the listed ports before confirming. A search for one port still shows its siblings. Agents can inspect listeners with the read-only `t3_ports_list` tool.
+
+![Thread details with an active port forward](./docs/screenshots/ak-thread-servers.png)
+
+![Development servers grouped by process](./docs/screenshots/ak-servers-and-ports.png)
+
+![Confirmation showing the ports owned by a process](./docs/screenshots/ak-stop-process.png)
 
 ### Issue Auto-Fix Automations & Unified Storage Cleanup
 

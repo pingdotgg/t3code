@@ -207,13 +207,17 @@ Use `akcode doctor --category mobile` to check just the mobile toolchain, or `ak
 
 ---
 
-### Listening ports
+### Servers and ports
 
-Choose **Listening ports** from the thread menu or command palette, or open **System → Ports**. The list refreshes while open and groups servers by worktree and project. **Open preview** uses the connected environment. **Copy URL** copies a localhost address for use on that host.
+Open **Servers and ports** from the thread menu or **System monitor**. On desktop, **All listening ports** takes you from the current thread to the selected host. Search by process, PID, folder or port. Select a port to preview it, or copy its localhost URL for use on the host.
 
-**Kill** stops the process after confirmation. This can close more than one port. Agents can inspect listeners with the read-only `t3_ports_list` tool.
+**Stop** ends the process. Check the listed ports before confirming. A search for one port still shows its siblings. Agents can inspect listeners with the read-only `t3_ports_list` tool.
 
-![Live listening ports on a development machine](./screenshots/ak-dark-live-ports.png)
+![Thread details with an active port forward](./screenshots/ak-thread-servers.png)
+
+![Development servers grouped by process](./screenshots/ak-servers-and-ports.png)
+
+![Confirmation showing the ports owned by a process](./screenshots/ak-stop-process.png)
 
 The panel, fixed-contrast trust prompts and delayed spinners were inspired by [stablyai/orca](https://github.com/stablyai/orca), licensed under MIT.
 

@@ -14,7 +14,7 @@ export const monitorTabs = [
   { value: "overview", label: msg("Performance") },
   { value: "processes", label: msg("Processes") },
   { value: "storage", label: msg("Storage") },
-  { value: "ports", label: msg("Ports") },
+  { value: "ports", label: msg("Servers and ports") },
 ] as const;
 export type MonitorTab = (typeof monitorTabs)[number]["value"];
 

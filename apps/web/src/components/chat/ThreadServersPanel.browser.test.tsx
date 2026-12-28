@@ -38,17 +38,14 @@ const mocks = vi.hoisted(() => ({
   presentationAtom: null as Atom.Writable<ReturnType<typeof makePresentation> | null> | null,
 }));
 
-const servers: ReadonlyArray<DiscoveredLocalServer> = Array.from(
-  { length: 10 },
-  (_, index) =>
-    ({
-      pid: index,
-      port: 3000 + index,
-      url: `http://localhost:${3000 + index}`,
-      terminal: null,
-      processName: "node",
-    }) as DiscoveredLocalServer,
-);
+const servers: ReadonlyArray<DiscoveredLocalServer> = Array.from({ length: 10 }, (_, index) => ({
+  host: "localhost",
+  pid: index === 1 ? null : 12680 + index,
+  port: 3000 + index,
+  url: `http://localhost:${3000 + index}`,
+  terminal: null,
+  processName: "node",
+}));
 
 vi.mock("~/env", () => ({ isElectron: true }));
 vi.mock(import("../../state/portForwards"), async (importOriginal) => ({
@@ -109,7 +106,7 @@ vi.mock(import("../../localApi"), async (importOriginal) => ({
 }));
 vi.mock(import("../../portDiscoveryState"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useThreadDiscoveredPorts: () => servers,
+  useThreadDiscoveredPorts: ({ threadId }) => (threadId === "empty" ? [] : servers),
 }));
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -129,10 +126,28 @@ const panel = (threadId: string) => (
 
 it("opens a remote server in the system browser through the forward a modified click starts", async () => {
   setup();
-  await using _screen = await render(panel("a"));
-  await page.getByText("localhost:3000", { exact: true }).click({ modifiers: ["ControlOrMeta"] });
+  await using screen = await render(panel("a"));
+  const section = screen.getByRole("region", { name: "Servers and ports" });
+  await section
+    .getByRole("button", { name: /localhost:3000.*node.*PID 12680/ })
+    .click({ modifiers: ["ControlOrMeta"] });
   await vi.waitFor(() =>
     expect(mocks.shell.openExternal).toHaveBeenCalledWith("http://localhost:45000/"),
+  );
+});
+
+it("keeps the current environment’s ports accessible after switching to a thread without servers", async () => {
+  setup();
+  await using screen = await render(panel("a"));
+  await screen.rerender(panel("empty"));
+  const section = screen.getByRole("region", { name: "Servers and ports" });
+  await expect.element(section.getByRole("list")).not.toBeInTheDocument();
+  await section.getByRole("button", { name: "All listening ports" }).click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location).toMatchObject({
+      pathname: "/system",
+      search: { environmentId: ENV_ID, tab: "ports" },
+    }),
   );
 });
 
@@ -174,4 +189,7 @@ it("skips re-renders on unrelated environment config updates when servers are li
   await expect
     .element(page.getByRole("button", { name: "Stop localhost:3000" }))
     .toBeInTheDocument();
+  await expect
+    .element(page.getByRole("button", { name: "Stop localhost:3001" }))
+    .not.toBeInTheDocument();
 });

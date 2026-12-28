@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigate } from "@tanstack/react-router";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { AuthPreviewOperateScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
@@ -11,7 +12,14 @@ import {
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { useMessages, T, useGT, Var } from "gt-react";
 
-import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import {
+  CableIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ChevronUpIcon,
+  GlobeIcon,
+  SquareIcon,
+} from "lucide-react";
 import { memo, type MouseEvent, useState } from "react";
 
 import {
@@ -53,23 +61,48 @@ interface ThreadServersPanelProps {
   readonly threadId: ThreadId;
 }
 
-/**
- * Local servers the thread's terminals and agent started. Hidden while none run. Memoized: the
- * details card builds this element inside a render prop, so each server config push re-creates it.
- */
+// The details card builds this element inside a render prop, so each server config push re-creates it.
 export const ThreadServersPanel = memo(function ThreadServersPanel(props: ThreadServersPanelProps) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const servers = useThreadDiscoveredPorts(props);
   return (
-    // Adjacent rows share the hover delay, so the next row's tooltip opens at once.
-    <TooltipProvider>
-      <ThreadServersList key={`${props.environmentId}:${props.threadId}`} {...props} />
-    </TooltipProvider>
+    <ThreadDetailsSection
+      headingId="thread-details-servers-heading"
+      title={gt`Servers and ports`}
+      actions={
+        <ThreadDetailsControl
+          part="meta"
+          variant="ghost"
+          onClick={() =>
+            void navigate({
+              to: "/system",
+              search: { environmentId: props.environmentId, tab: "ports" },
+            })
+          }
+        >
+          {gt`All listening ports`}
+          <ChevronRightIcon aria-hidden className="size-3" />
+        </ThreadDetailsControl>
+      }
+    >
+      {servers.length > 0 ? (
+        <ThreadServersList
+          key={`${props.environmentId}:${props.threadId}`}
+          {...props}
+          servers={servers}
+        />
+      ) : null}
+    </ThreadDetailsSection>
   );
 });
 
-function ThreadServersList(props: ThreadServersPanelProps) {
+function ThreadServersList(
+  props: ThreadServersPanelProps & { readonly servers: readonly DiscoveredLocalServer[] },
+) {
   const m = useMessages();
   const gt = useGT();
-  const servers = useThreadDiscoveredPorts(props);
+  const { servers } = props;
   const canOpen = useEnvironmentScope(props.environmentId, AuthPreviewOperateScope);
   const canStop = useAtomValue(
     previewEnvironment.stopLocalServer.permissionAtom(props.environmentId),
@@ -97,7 +130,6 @@ function ThreadServersList(props: ThreadServersPanelProps) {
   const [forwardingPort, setForwardingPort] = useState<number | null>(null);
   const [visibleCount, setVisibleCount] = useState(SERVER_PAGE_COUNT);
 
-  if (servers.length === 0) return null;
   const externalClickLabel = isMacPlatform(navigator.platform) ? "⌘-click" : "Ctrl-click";
   const threadRef = scopeThreadRef(props.environmentId, props.threadId);
   const hiddenCount = Math.max(0, servers.length - visibleCount);
@@ -183,21 +215,17 @@ function ThreadServersList(props: ThreadServersPanelProps) {
   };
 
   return (
-    <ThreadDetailsSection
-      headingId="thread-details-servers-heading"
-      title={gt({ context: "thread details section: running dev servers" })`Servers`}
-    >
+    <TooltipProvider>
       <ul className="m-0 list-none p-0">
         {servers.slice(0, visibleCount).map((server, index) => {
           const key = serverKey(server);
           const stoppable = canStop && supportsStop && server.pid !== null;
           const forward = findPortForward(forwards, props.environmentId, server.port);
-          const actionCount = Number(stoppable) + Number(canForward);
           return (
             <li
               key={key}
               data-thread-details-server-overflow={index >= SERVER_PAGE_COUNT || undefined}
-              className="group relative flex items-center rounded-lg"
+              className="flex items-center"
             >
               <Tooltip>
                 <TooltipTrigger
@@ -207,6 +235,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                       size="sm"
                       variant="ghost"
                       part="row"
+                      className="flex-1"
                       multiline
                       disabled={!canOpen}
                       onClick={(event) => void open(server, event)}
@@ -215,50 +244,47 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                   }
                 >
                   <GlobeIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                  {/* The end padding keeps text clear of the stop button. */}
-                  <span
-                    className={cn(
-                      "flex min-w-0 flex-1 flex-col gap-0.5",
-                      actionCount === 1 && "pe-6",
-                      actionCount === 2 && "pe-12",
-                    )}
-                  >
-                    <span className="truncate text-sm font-medium leading-4 text-foreground/85">
-                      localhost:{server.port}
-                    </span>
-                    <span className="truncate text-2xs font-normal leading-4 text-muted-foreground">
-                      {[
-                        // First, so the narrow panel truncates the less useful parts.
-                        forward
-                          ? gt({
-                              context: "a remote dev server reachable on this machine's port",
-                            })`Forwarded to :${{ port: forward.localPort }}`
-                          : null,
-                        server.terminal === null
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-2xs font-normal leading-4 text-muted-foreground">
+                    <span className="flex items-baseline gap-1.5">
+                      <span className="shrink-0 text-sm font-medium leading-4 text-foreground/85">
+                        localhost:{server.port}
+                      </span>
+                      <span className="truncate">
+                        {server.terminal === null
                           ? gt({ context: "who started a dev server" })`Agent`
-                          : gt({ context: "who started a dev server" })`Terminal`,
-                        server.processName,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
+                          : gt({ context: "who started a dev server" })`Terminal`}
+                      </span>
                     </span>
+                    {server.processName || server.pid !== null ? (
+                      <span className="flex gap-1.5">
+                        {server.processName ? (
+                          <span className="truncate" dir="ltr">
+                            {server.processName}
+                          </span>
+                        ) : null}
+                        {server.pid !== null ? (
+                          <span className="shrink-0 tabular-nums">{gt`PID ${{ pid: String(server.pid) }}`}</span>
+                        ) : null}
+                      </span>
+                    ) : null}
+                    {forward ? (
+                      <span className="truncate text-primary">
+                        {gt({
+                          context: "a remote dev server reachable on this machine's port",
+                        })`Forwarded to :${{ port: forward.localPort }}`}
+                      </span>
+                    ) : null}
                   </span>
                 </TooltipTrigger>
                 <TooltipPopup side="left">
+                  {server.processName ? <div dir="ltr">{server.processName}</div> : null}
                   <T>
                     Open in the browser panel. <Var>{externalClickLabel}</Var> for your browser.
                   </T>
                 </TooltipPopup>
               </Tooltip>
-              {actionCount > 0 ? (
-                <div
-                  className={cn(
-                    "absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5",
-                    // A forward stays visible: it holds a port on this machine.
-                    !forward &&
-                      "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
-                  )}
-                >
+              {canForward || stoppable ? (
+                <div className="flex shrink-0 items-center gap-0.5 pe-1">
                   {canForward ? (
                     <SharedTooltipTrigger
                       render={
@@ -356,6 +382,6 @@ function ThreadServersList(props: ThreadServersPanelProps) {
           )}
         </ThreadDetailsControl>
       ) : null}
-    </ThreadDetailsSection>
+    </TooltipProvider>
   );
 }

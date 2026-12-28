@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  groupListeningPorts,
+  groupListeningProcesses,
+  type ListeningProcess,
   listeningPortUrl,
   portLabel,
   type PortContext,
@@ -34,12 +35,19 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../ui/alert-dialog";
+import { Input } from "../ui/input";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DeferredSpinner } from "../ui/DeferredSpinner";
 import { toastManager } from "../ui/toast";
 
-export function ListeningPortsPanel({ environmentId }: { readonly environmentId: EnvironmentId }) {
+export function ListeningPortsPanel({
+  environmentId,
+  hostLabel,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly hostLabel: string;
+}) {
   const gt = useGT();
   const m = useMessages();
   const canRead = useEnvironmentScope(environmentId, AuthTerminalReadScope);
@@ -90,6 +98,7 @@ export function ListeningPortsPanel({ environmentId }: { readonly environmentId:
   if (!query.data) return <DeferredSpinner size="md" />;
   return (
     <ListeningPortsView
+      hostLabel={hostLabel}
       entries={query.data}
       context={
         thread && threadRef
@@ -122,6 +131,7 @@ export function ListeningPortsPanel({ environmentId }: { readonly environmentId:
 }
 
 export function ListeningPortsView(props: {
+  readonly hostLabel: string;
   readonly entries: readonly ListeningPortEntry[];
   readonly context: PortContext | null;
   readonly refresh: () => void;
@@ -132,7 +142,19 @@ export function ListeningPortsView(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [target, setTarget] = useState<ListeningPortEntry | null>(null);
+  const [search, setSearch] = useState("");
+  const [target, setTarget] = useState<ListeningProcess | null>(null);
+  const groups = groupListeningProcesses(props.entries, props.context, search);
+  const current =
+    target &&
+    groups
+      .flatMap((group) => group.processes)
+      .find(
+        ({ primary }) =>
+          primary.pid === target.primary.pid &&
+          primary.startedAt === target.primary.startedAt &&
+          primary.processName === target.primary.processName,
+      );
   const [busy, setBusy] = useState<number | null>(null);
   const copy = async (port: number) => {
     try {
@@ -144,93 +166,123 @@ export function ListeningPortsView(props: {
   };
   return (
     <section className="space-y-4">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <NetworkIcon className="size-4 text-muted-foreground" />
-        <h2 className="text-base font-semibold">{gt`Listening ports`}</h2>
-        <Badge variant="success">{gt`Live`}</Badge>
-        <div className="ms-auto">
+        <h2 className="text-base font-semibold">{gt`Servers and ports`}</h2>
+        <Badge variant="secondary">{props.entries.length}</Badge>
+        <div className="ms-auto flex min-w-0 items-center gap-2">
+          <Input
+            type="search"
+            size="sm"
+            aria-label={gt`Search servers and ports`}
+            placeholder={gt`Search servers and ports`}
+            value={search}
+            onChange={(event) => setSearch(event.currentTarget.value)}
+          />
           <Button variant="outline" size="sm" onClick={props.refresh}>
             <RefreshCwIcon />
             {gt`Refresh`}
           </Button>
         </div>
       </div>
-      {props.entries.length === 0 && (
-        <p className="p-6 text-center text-sm text-muted-foreground">{gt`No dev servers are listening on this environment.`}</p>
+      {groups.length === 0 && (
+        <p className="p-6 text-center text-sm text-muted-foreground">
+          {props.entries.length
+            ? gt`No matching processes`
+            : gt`No dev servers are listening on this environment.`}
+        </p>
       )}
-      {groupListeningPorts(props.entries, props.context).map((group) => (
-        <div key={m(group.title)} className="overflow-hidden border-y border-border/70">
-          <h3 className="flex items-center gap-2 border-b border-border/60 bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground">
-            {m(group.title)} <Badge variant="secondary">{group.entries.length}</Badge>
-          </h3>
-          <div className="divide-y divide-border/60">
-            {group.entries.map((entry) => (
+      {groups.map((group) => (
+        <section key={group.title} className="space-y-2">
+          <h3 className="text-xs font-medium text-muted-foreground">{m(group.title)}</h3>
+          <div className="divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70">
+            {group.processes.map(({ primary, ports }) => (
               <div
-                key={`${entry.pid}:${entry.port}`}
-                className="flex flex-wrap items-center gap-3 px-4 py-3"
+                key={primary.pid}
+                className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3"
               >
-                <span
-                  className="w-16 shrink-0 px-2 py-1 text-center font-mono text-sm font-medium tabular-nums"
-                  dir="ltr"
-                >
-                  :{entry.port}
-                </span>
-                <div className="min-w-0 flex-1 basis-36">
+                <div className="min-w-0 flex-1 basis-40">
                   <div className="flex items-center gap-2">
-                    <span className="truncate text-sm font-medium">{entry.processName}</span>
-                    {entry.ownedByTerminal && <Badge variant="outline">{gt`Terminal`}</Badge>}
+                    <span className="truncate text-sm font-medium">{primary.processName}</span>
+                    {primary.ownedByTerminal && <Badge variant="outline">{gt`Terminal`}</Badge>}
                   </div>
                   <p
                     className="truncate text-xs text-muted-foreground"
                     dir="ltr"
                     data-broadcast-private
                   >
-                    {portLabel(entry)}
+                    {portLabel(primary)}
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-1">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!props.canOpen}
-                    onClick={() => props.onOpen(entry)}
-                  >
-                    <GlobeIcon />
-                    {gt`Open preview`}
-                  </Button>
-                  <Button variant="ghost" size="sm" onClick={() => void copy(entry.port)}>
-                    <CopyIcon />
-                    {gt`Copy URL`}
-                  </Button>
-                  {props.canKill && (
-                    <Button
-                      variant="ghost-destructive"
-                      size="sm"
-                      disabled={busy !== null}
-                      onClick={() => setTarget(entry)}
-                    >
-                      {busy === entry.pid ? <DeferredSpinner /> : <SquareIcon />}
-                      {gt`Kill`}
-                    </Button>
-                  )}
+                <div className="flex flex-wrap gap-2">
+                  {ports.map((entry) => (
+                    <div className="flex items-center gap-0.5" key={entry.port}>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!props.canOpen}
+                        aria-label={gt`Open preview` + " · " + entry.port}
+                        title={gt`Open preview`}
+                        onClick={() => props.onOpen(entry)}
+                      >
+                        <GlobeIcon />
+                        <span className="font-mono tabular-nums" dir="ltr">
+                          :{entry.port}
+                        </span>
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={gt`Copy URL` + " · " + entry.port}
+                        title={gt`Copy URL`}
+                        onClick={() => void copy(entry.port)}
+                      >
+                        <CopyIcon />
+                      </Button>
+                    </div>
+                  ))}
                 </div>
+                {props.canKill && (
+                  <Button
+                    variant="ghost-destructive"
+                    size="sm"
+                    disabled={busy !== null}
+                    aria-label={gt`Stop process` + " · " + portLabel(primary)}
+                    onClick={() => setTarget({ primary, ports })}
+                  >
+                    {busy === primary.pid ? <DeferredSpinner /> : <SquareIcon />}
+                    {gt`Stop`}
+                  </Button>
+                )}
               </div>
             ))}
           </div>
-        </div>
+        </section>
       ))}
       <AlertDialog
-        open={target !== null}
+        open={Boolean(current && props.canKill)}
         onOpenChange={(open) => {
           if (!open) setTarget(null);
         }}
       >
         <AlertDialogPopup>
-          {target && (
+          {current && (
             <>
               <AlertDialogHeader>
-                <AlertDialogTitle>{gt`Kill port ${{ port: String(target.port) }}?`}</AlertDialogTitle>
-                <AlertDialogDescription>{gt`Stop ${{ name: target.processName }} (PID ${{ pid: String(target.pid) }})? This closes all ports served by this process.`}</AlertDialogDescription>
+                <AlertDialogTitle>
+                  {gt`Stop process?`}{" "}
+                  <span className="text-muted-foreground" data-broadcast-private>
+                    {props.hostLabel}
+                  </span>
+                </AlertDialogTitle>
+                <AlertDialogDescription>{gt`Stop ${{ name: current.primary.processName }} (PID ${{ pid: String(current.primary.pid) }})? This closes all ports served by this process.`}</AlertDialogDescription>
+                <div className="flex flex-wrap gap-1.5">
+                  {current.ports.map(({ port }) => (
+                    <Badge key={port} variant="secondary">
+                      :{port}
+                    </Badge>
+                  ))}
+                </div>
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogClose
@@ -240,10 +292,10 @@ export function ListeningPortsView(props: {
                   variant="destructive"
                   onClick={() => {
                     setTarget(null);
-                    setBusy(target.pid);
-                    void props.onKill(target).then(() => setBusy(null));
+                    setBusy(current.primary.pid);
+                    void props.onKill(current.primary).finally(() => setBusy(null));
                   }}
-                >{gt`Kill port`}</Button>
+                >{gt`Stop process`}</Button>
               </AlertDialogFooter>
             </>
           )}

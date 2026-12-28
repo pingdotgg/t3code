@@ -85,6 +85,7 @@ export function SettingsSystemRouteScreen({ route }: SystemProps) {
         className="flex-1"
         contentContainerClassName="gap-4 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+        keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="automatic"
       >
         {!host ? (

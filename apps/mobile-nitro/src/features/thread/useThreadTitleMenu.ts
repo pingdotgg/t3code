@@ -39,7 +39,7 @@ export function useThreadTitleMenu(
   const details = { id: "details", title: m(msg("Thread details")), group: "thread", on: false };
   const openDetails = () =>
     navigation.push("ThreadDetails", { environmentId, threadId: thread.id });
-  const ports = { id: "ports", title: m(msg("Listening ports")), group: "thread", on: false };
+  const ports = { id: "ports", title: m(msg("Servers and ports")), group: "thread", on: false };
   const openPorts = () =>
     navigation.push("SystemMonitor", { environmentId, threadId: thread.id, ports: true });
   const menu = threadTitleActions(thread, now);

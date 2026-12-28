@@ -158,6 +158,7 @@ export function SystemMonitorPage() {
           <SystemMonitorBody
             key={host.environmentId}
             environmentId={host.environmentId}
+            hostLabel={host.label}
             arch={host.serverConfig?.environment.platform.arch}
             tab={tab}
             onTabChange={setTab}
@@ -172,11 +173,13 @@ export function SystemMonitorPage() {
 
 function SystemMonitorBody({
   environmentId,
+  hostLabel,
   arch,
   tab,
   onTabChange,
 }: {
   environmentId: EnvironmentId;
+  hostLabel: string;
   arch: string | undefined;
   tab: MonitorTab;
   onTabChange: (tab: MonitorTab) => void;
@@ -207,7 +210,7 @@ function SystemMonitorBody({
   if (ports)
     return (
       <div className="min-w-0 flex-1 overflow-auto p-4 sm:p-6">
-        <ListeningPortsPanel environmentId={environmentId} />
+        <ListeningPortsPanel environmentId={environmentId} hostLabel={hostLabel} />
       </div>
     );
   return (

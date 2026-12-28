@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
@@ -111,7 +110,6 @@ const scratchWorkspaceRootAtomFamily = Atom.family((environmentId: EnvironmentId
 );
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
-  const navigate = useNavigate();
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
@@ -323,21 +321,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           ) : null,
           servers:
             density === "full" && !props.draftId && visible.servers ? (
-              <>
-                <ThreadDetailsControl
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    void navigate({
-                      to: "/system",
-                      search: { environmentId: props.environmentId, tab: "ports" },
-                    })
-                  }
-                >
-                  <T>Listening ports</T>
-                </ThreadDetailsControl>
-                <ThreadServersPanel environmentId={props.environmentId} threadId={props.threadId} />
-              </>
+              <ThreadServersPanel environmentId={props.environmentId} threadId={props.threadId} />
             ) : null,
           automations:
             density === "full" && !props.draftId && visible.automations ? (

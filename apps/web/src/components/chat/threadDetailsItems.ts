@@ -18,7 +18,7 @@ export const THREAD_DETAILS_ITEMS = [
   },
   {
     id: "servers",
-    label: msg({ context: "thread details item: running dev servers" })`Servers`,
+    label: msg("Servers and ports"),
     defaultVisible: true,
   },
   { id: "automations", label: msg("Automations"), defaultVisible: true },
@@ -101,7 +101,7 @@ export const THREAD_DETAILS_BLOCKS = [
   {
     id: "servers",
     group: null,
-    label: msg({ context: "thread details item: running dev servers" })`Servers`,
+    label: msg("Servers and ports"),
   },
   { id: "automations", group: null, label: msg("Automations") },
   { id: "relationships", group: null, label: msg("Lineage and side chats") },

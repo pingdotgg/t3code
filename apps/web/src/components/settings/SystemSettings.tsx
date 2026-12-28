@@ -116,7 +116,7 @@ function SystemSettingsBody({
             onClick={() =>
               void navigate({ to: "/system", search: { environmentId, tab: "ports" } })
             }
-          >{gt`Listening ports`}</Button>
+          >{gt`Servers and ports`}</Button>
           {!library && (
             <Button
               variant="default"
