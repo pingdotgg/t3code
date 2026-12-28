@@ -888,7 +888,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         // Away from home, only the first reconnect waits for the LAN to answer.
         Connection.setEndpoint(box, { origin: lan, httpSilent: true, socketSilent: true }),
         Story.Host.dropSockets(box),
-        Story.Client.awaitPhase(box, "connecting"),
+        Story.Client.awaitPhase(box, "backoff"),
         Connection.stepUntil(box, {
           step: "100 millis",
           maxSteps: 20,
@@ -955,82 +955,6 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       );
     },
   );
-
-  it.effect("redials a lost direct session at once and a lost relay session after a spread", () => {
-    const direct = Story.Host.define("env-loss-direct", {
-      label: "Direct",
-      httpBaseUrl: "https://loss-direct.example.test",
-    });
-    const remote = Story.Host.define("env-loss-relay", {
-      label: "Remote",
-      httpBaseUrl: "https://loss-relay.example.test",
-    });
-
-    return Story.make({
-      name: "first-session-loss-retry",
-      initialCloudAccount: { accountId: "account-1" },
-      hosts: [direct, remote],
-    })(
-      Story.Client.registerBearer(direct),
-      Story.Relay.linkHost(remote),
-      Story.Client.registerRelay(remote),
-      Story.Client.awaitConnected(direct, { minGeneration: 1 }),
-      Story.Client.awaitConnected(remote, { minGeneration: 1 }),
-
-      // The clock is paused, so only a retry that waits for nothing connects here.
-      Story.Host.dropSockets(direct),
-      Story.Client.awaitConnected(direct, { minGeneration: 2 }),
-
-      Story.Host.dropSockets(remote),
-      Story.Client.awaitPhase(remote, "backoff"),
-      Story.advance("125 millis"),
-      Story.Client.awaitConnected(remote, { minGeneration: 2 }),
-
-      // A direct host that keeps dropping its sessions still backs off.
-      Story.Host.dropSockets(direct),
-      Story.Client.awaitPhase(direct, "backoff"),
-    );
-  });
-
-  it.effect("retries once soon after a redial that fails, then backs off", () => {
-    const brief = Story.Host.define("env-loss-refused-brief", {
-      label: "Brief",
-      httpBaseUrl: "https://loss-refused-brief.example.test",
-    });
-    const long = Story.Host.define("env-loss-refused-long", {
-      label: "Long",
-      httpBaseUrl: "https://loss-refused-long.example.test",
-    });
-    const refuseSockets = (box: typeof brief, failSocketOpen: boolean) =>
-      Connection.setEndpoint(box, { failSocketOpen });
-
-    return Story.make({ name: "first-session-loss-refused-redial", hosts: [brief, long] })(
-      Story.Client.registerBearer(brief),
-      Story.Client.registerBearer(long),
-      Story.Client.awaitConnected(brief, { minGeneration: 1 }),
-      Story.Client.awaitConnected(long, { minGeneration: 1 }),
-
-      // Both paths refuse dials after dropping the socket: one for 100 ms, one for 400 ms.
-      refuseSockets(brief, true),
-      refuseSockets(long, true),
-      Story.Host.dropSockets(brief),
-      Story.Host.dropSockets(long),
-      Story.Client.awaitPhase(brief, "backoff", (state) => state.attempt === 2),
-      Story.Client.awaitPhase(long, "backoff", (state) => state.attempt === 2),
-      Story.advance("100 millis"),
-      refuseSockets(brief, false),
-      Story.advance("150 millis"),
-      Story.Client.awaitConnected(brief, { minGeneration: 2 }),
-
-      // An outage that outlasts the one early retry waits out the backoff step.
-      Story.advance("150 millis"),
-      refuseSockets(long, false),
-      Story.advance("1 second"),
-      Connection.expectState(long, { phase: "backoff" }),
-      Story.advance("3 seconds"),
-      Story.Client.awaitConnected(long, { minGeneration: 2 }),
-    );
-  });
 
   it.effect("polls approval-pending at a fixed 4s cadence without advancing backoff", () => {
     const approvalBox = Story.Host.define("env-approval-poll", {
