@@ -113,6 +113,25 @@ describe("command palette rows", () => {
     assert.isUndefined(groups.find((group) => group.id === "messages"));
   });
 
+  it("put a thread whose title holds the search above a message that mentions it, as apps/web (#67290)", () => {
+    const titled = thread("Fix the mobile build flake");
+    const mention = thread("Tune the cache");
+    const groups = buildPaletteGroups(
+      input({
+        threads: [titled, mention],
+        query: "mobile build",
+        // Both threads have a message with the phrase; the title holds it too.
+        messageMatches: [
+          { thread: mention.ref, snippet: "check the mobile build", messageId: "m-1", quality: 2 },
+          { thread: titled.ref, snippet: "the mobile build is red", messageId: "m-2", quality: 2 },
+        ],
+      }),
+    );
+    const rows = groups.flatMap((group) => group.items.map((item) => item.thread));
+    assert.strictEqual(rows[0], titled);
+    assert.strictEqual(rows[1], mention);
+  });
+
   it("name a scratch thread's project in the app language unless renamed, as apps/web (#51697)", () => {
     const inScratch = {
       ...thread("Quick question"),
