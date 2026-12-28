@@ -85,8 +85,8 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 const NEARBY_ROUTE_GRACE_MS = 100;
 
 const TICKET_ADDRESS_TTL_NANOS = Duration.toNanosUnsafe("1 hour");
-// How long a socket with headers has to open, and then to become ready, before the ticket path
-// starts beside it. A host that cannot handle one adds little more than this to a connect.
+// How long a socket with headers has to open, and then to become ready, before a socket with a
+// ticket opens beside it. This is the most that a host which cannot handle one adds to a connect.
 const HEADER_SOCKET_PATIENCE = "1 second";
 
 export interface ConnectionConnectOptions {
@@ -503,21 +503,9 @@ export const make = Effect.gen(function* () {
           yield* reportProgress({ stage: "synchronizing", prepared, session });
           return { prepared, session };
         });
-        const openWithTicket = Effect.fnUntraced(function* (
-          ticketed: Effect.Effect<PreparedConnection, ConnectionAttemptError>,
-        ) {
-          const prepared = yield* ticketed;
-          // A token that had to be replaced was the reason, not the headers.
-          if (address !== null && dpopToken(prepared) !== dpopToken(first)) {
-            ticketAddresses.delete(address);
-          }
-          const session = yield* sessions.connect(prepared);
-          yield* session.socketOpened;
-          return { prepared, session };
-        });
         // No request has shown that the host accepts a DPoP credential before an upgrade carries
-        // it, and a refused upgrade does not say why. So whatever keeps it from connecting, the
-        // ticket path goes on from the same preparation and decides how the connect ends.
+        // it, and a refused upgrade does not say why. So the ticket path runs as it does without
+        // headers, and only its socket waits, until the one with headers has failed or is slow.
         const openDpop = Effect.fnUntraced(function* (
           ticketed: Effect.Effect<PreparedConnection, ConnectionAttemptError>,
         ) {
@@ -526,34 +514,43 @@ export const make = Effect.gen(function* () {
           const ticketScope = yield* Scope.fork(scope);
           // Counts as failed until it is ready, so an interruption at any point is remembered.
           if (address !== null) ticketAddresses.set(address, yield* Clock.monotonicTimeNanos);
-          const withHeaders = yield* open(first).pipe(Scope.provide(headerScope));
+          const session = yield* sessions.connect(first).pipe(Scope.provide(headerScope));
+          // Not "synchronizing" yet: that gives the attempt more time than a ticket would have had.
+          yield* reportProgress({ stage: "opening", prepared: first, session });
           const inTime = Effect.timeoutOption(HEADER_SOCKET_PATIENCE);
-          const failedOrSlow = withHeaders.session.socketOpened.pipe(
+          const failedOrSlow = session.socketOpened.pipe(
             inTime,
             Effect.flatMap((opened) =>
-              Option.isNone(opened) ? Effect.succeedNone : withHeaders.session.ready.pipe(inTime),
+              Option.isNone(opened) ? Effect.succeedNone : session.ready.pipe(inTime),
             ),
             Effect.catch(() => Effect.succeedNone),
             Effect.flatMap((ready) => (Option.isNone(ready) ? Effect.void : Effect.never)),
           );
+          const withTicketSocket = Effect.gen(function* () {
+            const [ticket] = yield* Effect.all([Effect.exit(ticketed), failedOrSlow], {
+              concurrency: "unbounded",
+            });
+            const prepared = yield* ticket;
+            // A token that had to be replaced was the reason, not the headers.
+            if (address !== null && dpopToken(prepared) !== dpopToken(first)) {
+              ticketAddresses.delete(address);
+            }
+            const opened = yield* open(prepared);
+            yield* opened.session.socketOpened;
+            return opened;
+          });
           const { opened, loser } = yield* Effect.raceFirst(
-            withHeaders.session.ready.pipe(
+            session.ready.pipe(
               Effect.catch(() => Effect.never),
-              Effect.as({ opened: withHeaders, loser: ticketScope }),
+              Effect.as({ opened: { prepared: first, session }, loser: ticketScope }),
             ),
-            failedOrSlow.pipe(
-              Effect.andThen(openWithTicket(ticketed)),
+            withTicketSocket.pipe(
               Scope.provide(ticketScope),
               Effect.map((opened) => ({ opened, loser: headerScope })),
             ),
           );
           yield* Scope.close(loser, Exit.void);
-          if (loser === ticketScope) {
-            if (address !== null) ticketAddresses.delete(address);
-          } else {
-            // Not before it has won: until then the session with headers is the one that is opening.
-            yield* reportProgress({ stage: "synchronizing", ...opened });
-          }
+          if (loser === ticketScope && address !== null) ticketAddresses.delete(address);
           return opened;
         });
         const { prepared, session } = yield* Effect.gen(function* () {

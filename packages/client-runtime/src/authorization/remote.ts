@@ -330,7 +330,7 @@ const upgradeRequestUrl = (url: URL) =>
 
 /**
  * Where the socket can set headers, a DPoP client authenticates the upgrade as
- * it does any HTTP request, and needs no ticket.
+ * it does any HTTP request, without waiting for a ticket.
  */
 export const resolveDirectDpopWebSocketConnection = Effect.fn(
   "clientRuntime.authorization.resolveDirectDpopWebSocketConnection",
