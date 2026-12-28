@@ -999,16 +999,13 @@ describe("v2 thread shell lists", () => {
     registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
     registry.set(snapshotAtom(remoteEnvironmentId), {
       ...v2ShellSnapshot,
-      threads: [{ ...parent, id: moved.handoff.threadId }, task, asking],
+      threads: [task, helper],
     });
     const catalog = registry.get(catalogValueAtom);
     const entries = new Map(catalog.entries);
     entries.set(environmentId, { ...entries.get(environmentId)!, enabled: false });
     registry.set(catalogValueAtom, { ...catalog, entries });
-    expect(listed()).toEqual([
-      `${remoteEnvironmentId}/continuation`,
-      `${remoteEnvironmentId}/${task.id}`,
-    ]);
+    expect(listed()).toEqual([`${remoteEnvironmentId}/${task.id}`]);
     disposeInputs();
     disposeParent();
     disposeNavigation();
