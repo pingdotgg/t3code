@@ -522,7 +522,6 @@ export class OrchestratorCommandPreviouslyRejectedError extends Schema.TaggedErr
   {
     commandId: CommandId,
     commandType: Schema.String,
-    rejectedThreadId: ThreadId,
     detail: Schema.String,
   },
 ) {
@@ -20610,7 +20609,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorCommandPreviouslyRejectedError({
         commandId: command.commandId,
         commandType: command.type,
-        rejectedThreadId: receipt.threadId,
         detail: receipt.error ?? "Previously rejected.",
       });
     }
@@ -20959,7 +20957,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorCommandPreviouslyRejectedError({
         commandId: command.commandId,
         commandType: command.type,
-        rejectedThreadId: committed.receipt.threadId,
         detail: committed.receipt.error ?? "Previously rejected.",
       });
     }

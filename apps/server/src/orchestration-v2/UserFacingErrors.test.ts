@@ -9,7 +9,6 @@ import * as SqlError from "effect/sql/SqlError";
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
 import { ScratchFolderError } from "../project/ManagedProjectFolders.ts";
 import {
-  OrchestratorCommandPreviouslyRejectedError,
   OrchestratorCommandRejectedError,
   OrchestratorDispatchError,
   OrchestratorThreadAlreadyExistsError,
@@ -65,13 +64,15 @@ describe("userFacingLaunchErrorMessage", () => {
       /^Failed to create the folder for threads without a project\.$/,
     ],
     [
-      "nothing for a stored reason that names the first attempt's thread",
-      new OrchestratorCommandPreviouslyRejectedError({
-        ...command,
-        rejectedThreadId: ThreadId.make("previous-attempt"),
-        detail: "Thread previous-attempt already exists. Use a new thread id.",
-      }),
-      undefined,
+      "a database recovery message for SQLITE_BUSY",
+      toPersistenceSqlError("OrchestrationEventStore.append:query")(
+        new SqlError.SqlError({
+          reason: SqlError.classifySqliteError(
+            Object.assign(new Error("private-query-data"), { errcode: 5 }),
+          ),
+        }),
+      ),
+      /^The T3 Code server database is busy \(SQLITE_BUSY\)\./,
     ],
     [
       "nothing for a reason that names a caller's own id",

@@ -8,8 +8,6 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
-import type { OrchestratorCommandPreviouslyRejectedError } from "./Orchestrator.ts";
-
 const GENERIC_ERROR_PREFIXES = [
   "Failed to dispatch orchestration V2 command",
   "Failed to dispatch orchestration command ",
@@ -192,11 +190,6 @@ function containsId(message: string, id: string): boolean {
   return false;
 }
 
-const isPreviousRejection = (
-  cause: unknown,
-): cause is Pick<OrchestratorCommandPreviouslyRejectedError, "detail" | "rejectedThreadId"> =>
-  Predicate.isTagged(cause, "OrchestratorCommandPreviouslyRejectedError");
-
 const SAFE_LAUNCH_ERROR_TAGS: ReadonlySet<string> = new Set([
   "OrchestrationDispatchCommandError",
   "OrchestratorRuntimeModeAboveCeilingError",
@@ -265,14 +258,9 @@ export function userFacingLaunchErrorMessage(error: {
   readonly projectId?: string | undefined;
   readonly threadId?: string | undefined;
 }): string | undefined {
-  // A repeated command puts its id in front of the reason it was first refused for, and that reason
-  // can name the first attempt's thread.
-  const previous = isPreviousRejection(error.cause) ? error.cause : undefined;
   // Callers choose these ids, so they can have any shape.
-  const ids = [error.commandId, error.projectId, error.threadId, previous?.rejectedThreadId].filter(
-    Predicate.isNotUndefined,
-  );
-  return collectLaunchErrorMessages(previous?.detail ?? error.cause, new Set()).findLast(
+  const ids = [error.commandId, error.projectId, error.threadId].filter(Predicate.isNotUndefined);
+  return collectLaunchErrorMessages(error.cause, new Set()).findLast(
     (message) => !ID_OR_PATH.test(message) && !ids.some((id) => containsId(message, id)),
   );
 }

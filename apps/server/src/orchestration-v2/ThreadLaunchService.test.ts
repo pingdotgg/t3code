@@ -299,9 +299,8 @@ it.live("bounds concurrent first launches to one thread per command and replays 
           command: "command:launch:too-long",
           message: "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS + 1),
         });
-        const refusal = yield* refusalOf(tooLong);
-        assert.match(refusal ?? "", /^Message exceeds [\d,]+ characters/);
-        assert.equal(yield* refusalOf(tooLong), refusal);
+        assert.match((yield* refusalOf(tooLong)) ?? "", /^Message exceeds [\d,]+ characters/);
+        assert.isUndefined(yield* refusalOf(tooLong));
         const missing = launchInput({ command: "command:launch:missing", thread: "missing-one" });
         assert.isUndefined(yield* refusalOf({ ...missing, reuseExistingThread: true }));
 
