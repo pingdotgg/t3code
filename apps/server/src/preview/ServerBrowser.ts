@@ -3039,11 +3039,23 @@ const make = Effect.gen(function* () {
           "Multiple tabs belong to this agent session. Pass a tabId from preview_open or preview_status tabs.",
         reason: "tabRequired",
       });
+    // Only reads move on from a closed remembered tab: an action was meant for that page.
+    const mayFallBack = !request.tabIdExplicit && READ_OPERATIONS.has(request.operation);
     const tab =
       request.tabId === undefined
         ? latestThreadTab(request.threadId, request.agentSessionId)
         : await runPromise(
-            findTab(request.threadId, request.tabId).pipe(Effect.orElseSucceed(Function.constVoid)),
+            findTab(request.threadId, request.tabId).pipe(
+              Effect.catchTags({
+                ServerBrowserTabNotFoundError: () =>
+                  Effect.sync(() =>
+                    mayFallBack
+                      ? latestThreadTab(request.threadId, request.agentSessionId)
+                      : undefined,
+                  ),
+              }),
+              Effect.orElseSucceed(Function.constVoid),
+            ),
           );
     if (!tab) {
       throw new ServerBrowserPage.ServerBrowserOperationError({
@@ -3117,7 +3129,7 @@ const make = Effect.gen(function* () {
             reason: "tabRequired",
           });
 
-        const found =
+        const remembered =
           reuse && request.tabId !== undefined
             ? await runPromise(
                 findTab(request.threadId, request.tabId, (snapshot) =>
@@ -3138,6 +3150,11 @@ const make = Effect.gen(function* () {
                 ),
               )
             : undefined;
+        const found =
+          remembered ??
+          (reuse && !request.tabIdExplicit && open.profileId === undefined
+            ? latestThreadTab(request.threadId, request.agentSessionId)
+            : undefined);
         if (reuse && request.tabIdExplicit && !found) {
           const { sessions } = await runPromise(
             manager.list({ threadId: ThreadId.make(request.threadId) }),

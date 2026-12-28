@@ -4272,6 +4272,50 @@ it.effect("status falls back to the remaining tab when the remembered tab closed
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("reads and preview_open use the remaining tab when the remembered tab closed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId: remainingTab } = yield* ready;
+      const openSecond = Effect.fnUntraced(function* () {
+        yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false },
+        });
+        contexts.at(-1)!.page.emit("close");
+      });
+      const reopen = broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { show: false },
+      });
+
+      yield* openSecond();
+      yield* broker.invoke<PreviewAutomationSnapshot>({ scope, operation: "snapshot", input: {} });
+      expect(contexts[0]!.page.ariaSnapshot).toHaveBeenCalledTimes(1);
+
+      yield* openSecond();
+      expect((yield* reopen).tabId).toBe(remainingTab);
+
+      // An action was meant for the closed page. The preview_open its error asks for reuses the tab.
+      yield* openSecond();
+      const pressed = yield* broker
+        .invoke<void>({ scope, operation: "press", input: { key: "Enter" } })
+        .pipe(Effect.flip);
+      expect(pressed._tag).toBe("PreviewAutomationTabNotFoundError");
+      expect((yield* reopen).tabId).toBe(remainingTab);
+
+      yield* openSecond();
+      const incognito = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { profileId: "incognito", show: false },
+      });
+      expect(incognito.tabId).not.toBe(remainingTab);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "preview_open picks a reported profile by id or name and defaults to the reported one",
   () =>
