@@ -1186,25 +1186,6 @@ export const layer: Layer.Layer<
       const movedMergeBacks = projection.contextHandoffs.flatMap((handoff) => {
         const source = projection.runs.find((candidate) => candidate.id === handoff.targetRunId);
         const rewoundAt = source?.status === "rolled_back" ? source.completedAt : null;
-        // A handoff created after an earlier rollback belongs to the discarded branch. Keep that
-        // lineage from crossing a later rewind, while older handoffs can follow their edited run.
-        const historicalRollbackAt =
-          source === undefined || rewoundAt === null
-            ? null
-            : projection.runs.reduce<DateTime.Utc | null>((latest, candidate) => {
-                if (
-                  candidate.ordinal >= source.ordinal ||
-                  candidate.status !== "rolled_back" ||
-                  candidate.completedAt === null ||
-                  candidate.completedAt.epochMilliseconds >= rewoundAt.epochMilliseconds
-                ) {
-                  return latest;
-                }
-                return latest === null ||
-                  candidate.completedAt.epochMilliseconds > latest.epochMilliseconds
-                  ? candidate.completedAt
-                  : latest;
-              }, null);
         return handoff.strategy === "fork_delta_summary" &&
           handoff.status === "ready" &&
           run.freshContext !== true &&
@@ -1212,8 +1193,6 @@ export const layer: Layer.Layer<
           source.status === "rolled_back" &&
           rewoundAt !== null &&
           source.ordinal >= contextBoundary &&
-          (historicalRollbackAt === null ||
-            handoff.createdAt.epochMilliseconds < historicalRollbackAt.epochMilliseconds) &&
           !projection.runs.some(
             (other) =>
               (other.ordinal < source.ordinal &&
