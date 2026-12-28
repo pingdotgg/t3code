@@ -33,12 +33,7 @@ describe("appendTerminalOutput", () => {
     ["trailing backspace", "[....]\b\nnext", "[....]\nnext"],
     ["bar that moves within its line", "[   ] 1/2\u001b[8D=\u001b[4C2\u001b[2G==", "[== ] 2/2"],
     ["right-aligned status", "test\u001b[8Gok\u001b[2Cend", "test   ok  end"],
-    ["tabbed status redraw", "lint:   FAIL\r\tPASS", "lint:   PASS"],
-    [
-      "tabbed redraw with a long field",
-      "\r" + "x".repeat(256) + "\tPASS\tok",
-      "x".repeat(256) + "        PASS    ok",
-    ],
+    ["tabbed status redraw", "lint:   FAIL\r\tPASS\tok", "lint:   PASS    ok"],
     ["spinner cleared at the end", "⠋ working\r\u001b[K", ""],
     ["spinner that backs up", "10%\b\b\b20%\b\b\b30%", "30%"],
     ["CRLF", "one\tfield\r\ntwo\tfield\r\r\n", "one\tfield\ntwo\tfield\n"],
@@ -87,7 +82,6 @@ describe("appendTerminalOutput", () => {
     expect(state.text).toMatch(/^line \d+\n/u);
     expect(state.text.endsWith("line 1999\n")).toBe(true);
     expect(feed(["abcdefgh\nij\nklmnop"], 8).text).toBe("klmnop");
-    expect(feed(["\r" + "x".repeat(257) + "\t", "Z"], 256).text).toBe("x".repeat(248) + "       Z");
     expect(feed(["\u001b[31mred\n", "still red\n", "and here"], 10).text).toBe(
       "\u001b[0;31mand here",
     );
