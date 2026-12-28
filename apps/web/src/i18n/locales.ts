@@ -5,8 +5,8 @@ import gtConfig from "../../gt.config.json";
 export const DEFAULT_LOCALE = gtConfig.defaultLocale;
 export const SUPPORTED_LOCALES: ReadonlyArray<string> = [DEFAULT_LOCALE, ...gtConfig.locales];
 
-// Dates contain words, so a region in another language keeps the UI's: English in Germany is en-DE.
-function regionalFormat(catalogLocale: string, regionalLocale: string): string {
+// The UI language with the computer's region and clock: English in Germany is en-DE.
+function withRegion(catalogLocale: string, regionalLocale: string): string {
   const regional = new Intl.Locale(regionalLocale);
   if (regional.language === new Intl.Locale(catalogLocale).language) return regionalLocale;
   const { region } = regional.maximize();
@@ -35,8 +35,13 @@ export function resolveWebLocaleSelection(
   // regional English browser.
   const keepEnglishRegion =
     language === DEFAULT_LOCALE && /^en(?:-|$)/i.test(browserLocales[0] ?? "");
-  const chosenLocale = keepEnglishRegion ? undefined : language;
-  const systemFormat = regionalLocale && regionalFormat(catalogLocale, regionalLocale);
-  const formattingLocale = language === catalogLocale ? chosenLocale : systemFormat;
-  return { catalogLocale, formattingLocale };
+  if (language === catalogLocale) {
+    const chosenLocale = keepEnglishRegion ? undefined : language;
+    return { catalogLocale, formattingLocale: chosenLocale, wordLocale: chosenLocale };
+  }
+  return {
+    catalogLocale,
+    formattingLocale: regionalLocale,
+    wordLocale: regionalLocale && withRegion(catalogLocale, regionalLocale),
+  };
 }

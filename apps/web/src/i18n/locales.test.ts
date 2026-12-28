@@ -10,6 +10,7 @@ describe("resolveWebLocaleSelection", () => {
     expect(resolveWebLocaleSelection(language, browserLocales)).toEqual({
       catalogLocale: catalog,
       formattingLocale: formatting,
+      wordLocale: formatting,
     });
   });
 
@@ -17,15 +18,18 @@ describe("resolveWebLocaleSelection", () => {
     const pinned = ["en-US", "fr-FR", "fr"];
     expect(resolveWebLocaleSelection("system", pinned, ["fr-FR", "fr"], "de-CH-u-hc-h12")).toEqual({
       catalogLocale: "fr",
-      formattingLocale: "fr-CH-u-hc-h12",
+      formattingLocale: "de-CH-u-hc-h12",
+      wordLocale: "fr-CH-u-hc-h12",
     });
     expect(resolveWebLocaleSelection("system", pinned, [])).toEqual({
       catalogLocale: "en",
       formattingLocale: undefined,
+      wordLocale: undefined,
     });
     expect(resolveWebLocaleSelection("de", pinned, ["fr-FR"], "de-CH")).toEqual({
       catalogLocale: "de",
       formattingLocale: "de",
+      wordLocale: "de",
     });
   });
 });

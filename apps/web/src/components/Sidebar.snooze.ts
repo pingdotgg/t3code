@@ -9,7 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-settled";
 
 import type { MessageResolver } from "../i18n/messages";
-import { getFormattingLocale } from "../i18n/runtime";
+import { getWordLocale } from "../i18n/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
 import { formatShortTimestamp } from "../timestampFormat";
@@ -53,7 +53,7 @@ export function pickSnoozePreset(
 }
 
 function snoozeOptions(timestampFormat: TimestampFormat, environmentId: EnvironmentId) {
-  const locale = getFormattingLocale();
+  const locale = getWordLocale();
   const presets = appAtomRegistry.get(
     serverEnvironment.settingsValueAtom(environmentId),
   )?.snoozePresets;
