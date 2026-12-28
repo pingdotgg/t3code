@@ -806,6 +806,10 @@ export interface ProviderAdapterRollbackThreadInput {
   readonly providerThreadTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
   /** Whether files are restored next, which background work left running could overwrite. */
   readonly restoreFiles?: boolean;
+  /** Task lists restored in the projection, so providers can keep replacement tracking aligned. */
+  readonly restoredTaskLists?: ReadonlyArray<
+    Extract<OrchestrationV2PlanArtifact, { kind: "todo_list" }>
+  >;
 }
 
 export interface ProviderAdapterForkThreadInput {

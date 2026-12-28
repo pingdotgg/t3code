@@ -7774,6 +7774,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // compacts; persisted in native metadata so a restarted server does not resend them.
         const deliveredAppContext = new Map<string, ReadonlyMap<string, string>>();
         const latestPlanByKind = yield* Ref.make(new Map<string, OrchestrationV2PlanArtifact>());
+        const rememberRestoredTaskLists = (
+          plans: ProviderAdapter.ProviderAdapterRollbackThreadInput["restoredTaskLists"],
+        ) =>
+          plans === undefined || plans.length === 0
+            ? Effect.void
+            : Ref.update(latestPlanByKind, (current) => {
+                const updated = new Map(current);
+                for (const plan of plans) updated.set(`${plan.threadId}:${plan.kind}`, plan);
+                return updated;
+              });
         // Claude 5 task tools edit one list per native session, across turns.
         const taskListsByNativeThread = yield* Ref.make(
           new Map<string, ClaudeTaskList | undefined>(),
@@ -19953,6 +19963,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       rollbackKeptBackgroundWork: true,
                     });
                   }
+                  yield* rememberRestoredTaskLists(rollbackInput.restoredTaskLists);
                   return {
                     providerThread: {
                       ...rollbackInput.providerThread,
@@ -20000,6 +20011,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
               if (rollbackInput.target.type === "thread_start" && resumeSessionAt === null) {
                 const resetNativeThreadId = yield* queryRunner.allocateSessionId;
+                yield* rememberRestoredTaskLists(rollbackInput.restoredTaskLists);
                 return {
                   providerThread: {
                     ...makeProviderThread({
@@ -20027,6 +20039,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 rollbackInput.providerThread;
               const { claudeDeliveredAppContext: _delivered, ...nativeMetadata } =
                 providerThread.nativeMetadata ?? {};
+              yield* rememberRestoredTaskLists(rollbackInput.restoredTaskLists);
               return {
                 providerThread: {
                   ...providerThread,

@@ -25,6 +25,7 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
 
         Story.when(Thread.send(t1, "turn 2")),
         Story.turnStarts(t1, "turn 2"),
+        Story.emit(Provider.supersedePlan(t1, "plan-kept-tasks")),
         Story.emit(
           Provider.plan(t1, {
             id: "plan-discarded-tasks",
@@ -49,7 +50,7 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
         Story.runs(t1, ["completed", "rolled_back"]),
         Story.projection(t1, (p) => {
           const byId = new Map<string, string>(p.plans.map((plan) => [plan.id, plan.status]));
-          assert.equal(byId.get("plan-kept-tasks"), "active");
+          assert.equal(byId.get("plan-kept-tasks"), "completed");
           assert.equal(byId.get("plan-discarded-tasks"), "superseded");
           assert.equal(byId.get("plan-discarded-proposed"), "superseded");
         }),

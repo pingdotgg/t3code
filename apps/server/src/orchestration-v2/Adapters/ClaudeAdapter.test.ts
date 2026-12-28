@@ -8574,6 +8574,64 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("uses a restored task list as the next replacement target after rollback", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const emitTodoWrite = (id: string, content: string) =>
+        h.claude.emitAll([
+          F.assistantToolUse({
+            id,
+            name: "TodoWrite",
+            input: { todos: [{ content, status: "in_progress" }] },
+          }),
+          F.toolResult({ toolUseId: id, content: "ok" }),
+        ]);
+      const todoPlans = () =>
+        h.harness
+          .eventsOf("plan.updated")
+          .flatMap((event) => (event.plan.kind === "todo_list" ? [event.plan] : []));
+
+      yield* h.startTurn("Create the first list.");
+      yield* emitTodoWrite("todo-rollback-a", "A");
+      yield* h.finishTurn();
+      const firstPlan = todoPlans().at(-1);
+      assert.isDefined(firstPlan);
+      const firstTurn = h.lastProviderTurn();
+
+      yield* h.startTurn("Replace the first list.");
+      yield* emitTodoWrite("todo-rollback-b", "B");
+      yield* h.finishTurn();
+      const secondPlan = todoPlans().at(-1);
+      assert.isDefined(secondPlan);
+      const secondTurn = h.lastProviderTurn();
+
+      const rolledBack = yield* h.runtime.rollbackThread({
+        providerThread: h.lastProviderThread(),
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("cp-task-list-rollback"),
+          appRunOrdinal: 0,
+        },
+        providerThreadTurns: [firstTurn, secondTurn],
+        // This is supplied by CheckpointRollbackService when it restores the projection.
+        restoredTaskLists: [firstPlan],
+      });
+
+      const beforeNextTurn = todoPlans().length;
+      yield* h.startTurn("Create the replacement list.", {
+        providerThread: rolledBack.providerThread,
+      });
+      yield* emitTodoWrite("todo-rollback-c", "C");
+      yield* h.finishTurn();
+
+      const nextPlans = todoPlans().slice(beforeNextTurn);
+      assert.equal(nextPlans[0]?.id, firstPlan.id);
+      assert.equal(nextPlans[0]?.status, "superseded");
+      assert.equal(nextPlans.at(-1)?.status, "active");
+      assert.notEqual(nextPlans.at(-1)?.id, secondPlan.id);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["thread", "session"] as const)(
     "recovers persisted tasks from the %s store on first TaskUpdate after restart",
     (store) =>

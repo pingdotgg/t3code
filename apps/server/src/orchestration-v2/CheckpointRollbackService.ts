@@ -534,6 +534,9 @@ export const layer: Layer.Layer<
                 target: rollbackTarget,
                 providerThreadTurns,
                 restoreFiles,
+                ...(context.restoredTaskLists === undefined
+                  ? {}
+                  : { restoredTaskLists: context.restoredTaskLists }),
               });
       if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
