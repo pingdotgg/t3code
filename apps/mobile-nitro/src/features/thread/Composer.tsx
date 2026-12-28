@@ -696,6 +696,8 @@ export const Composer = memo(function Composer(props: {
   const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
   const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
+  // The send waiting on its uploads; removing an attachment withdraws it, as a transfer can stall.
+  const uploadingSend = useRef<AbortController | null>(null);
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
@@ -998,6 +1000,10 @@ export const Composer = memo(function Composer(props: {
       });
   };
 
+  const removeAttachment = (id: string) => {
+    uploadingSend.current?.abort();
+    removeDraftAttachment(draftKey, environmentId, id);
+  };
   const keptAttachments = queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit, draft);
   const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
   const audioModel =
@@ -1333,9 +1339,20 @@ export const Composer = memo(function Composer(props: {
     }
     let references: ReadonlyArray<ChatAttachment> = [];
     if (sending.length > 0 && props.onSend === undefined) {
+      const withdrawal = new AbortController();
+      uploadingSend.current = withdrawal;
       setUploading(true);
-      const uploaded = await uploadAttachmentsForSend(environmentId, sending);
+      const uploaded = await uploadAttachmentsForSend(
+        environmentId,
+        sending,
+        withdrawal.signal,
+      ).catch((error: unknown) => {
+        if (withdrawal.signal.aborted) return null;
+        throw error;
+      });
+      uploadingSend.current = null;
       setUploading(false);
+      if (uploaded === null) return;
       if (uploaded._tag === "Failed") {
         setError(uploaded.message);
         return;
@@ -2041,8 +2058,8 @@ export const Composer = memo(function Composer(props: {
               environmentId={environmentId}
               attachments={attachments}
               queued={keptAttachments}
-              enabled={editable}
-              onRemove={(id) => removeDraftAttachment(draftKey, environmentId, id)}
+              enabled={editable || uploading}
+              onRemove={removeAttachment}
               onRemoveQueued={(id) => {
                 removeQueuedRunEditAttachment(props.threadRef, id);
                 // The native editor holds its own text, so it takes the draft without that chip.
@@ -2174,11 +2191,7 @@ export const Composer = memo(function Composer(props: {
                     attachments={attachments}
                     environmentId={environmentId}
                     limit={splitExpanded ? 3 : 1}
-                    {...(editable
-                      ? {
-                          onRemove: (id) => removeDraftAttachment(draftKey, environmentId, id),
-                        }
-                      : {})}
+                    {...(editable || uploading ? { onRemove: removeAttachment } : {})}
                     onPreview={(id) => {
                       if (editable) void previewDraftAttachments(attachments, id);
                     }}

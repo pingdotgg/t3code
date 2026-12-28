@@ -186,7 +186,12 @@ import { appAtomRegistry } from "./atom-registry";
 import { buildPendingNewTasks } from "./pending-new-tasks-model";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { environmentSession } from "./session";
-import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
+import {
+  dispatchingQueuedMessageIdsAtom,
+  editingQueuedMessageIdsAtom,
+  holdEditingQueuedMessage,
+  releaseEditingQueuedMessage,
+} from "./use-thread-outbox";
 
 const sendingMessageIds = () => Object.keys(appAtomRegistry.get(dispatchingQueuedMessageIdsAtom));
 import { createThreadOutboxDelivery } from "./threadOutboxDelivery";
@@ -624,6 +629,45 @@ describe("queued delivery timing", () => {
     finishFirst.resolve(AsyncResult.success({}));
     await allDelivered.promise.finally(release);
     expect(state.start).toHaveBeenCalledTimes(2);
+  });
+
+  it("lets go of a message whose upload has stalled once an editor takes it, and sends the next", async () => {
+    setOperateGrant("secondary", true);
+    const uploading = Promise.withResolvers<void>();
+    state.prepare.mockImplementationOnce(() => {
+      uploading.resolve();
+      return Effect.never;
+    });
+    const stalled = message({
+      attachments: [
+        {
+          id: "photo",
+          type: "image",
+          name: "photo.png",
+          mimeType: "image/png",
+          sizeBytes: 1,
+          previewUri: "file:///photo.png",
+        },
+      ],
+    });
+    await state.manager.enqueue(stalled);
+    await state.manager.enqueue(
+      message({ messageId: MessageId.make("next"), commandId: CommandId.make("next-command") }),
+    );
+    startDelivery();
+    await uploading.promise;
+    // Nothing has been sent, so the message is not marked as sending and Edit can still take it.
+    expect(sendingMessageIds()).toEqual([]);
+    const allDelivered = Promise.withResolvers<void>();
+    const release = appAtomRegistry.subscribe(state.manager.queuedMessagesByThreadKeyAtom, () => {
+      if (remaining().length === 0) allDelivered.resolve();
+    });
+    holdEditingQueuedMessage(stalled.messageId);
+    await state.manager.remove(stalled);
+    releaseEditingQueuedMessage(stalled.messageId);
+    await allDelivered.promise.finally(release);
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(state.start.mock.lastCall?.[0].input.message.messageId).toBe("next");
   });
 
   it("sends another thread's message while one thread's send is still running", async () => {

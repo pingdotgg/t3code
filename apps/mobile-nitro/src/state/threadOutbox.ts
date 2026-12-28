@@ -5,6 +5,7 @@ import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups"
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { provideAtomRuntime, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  deleteQueuedThreadCreation,
   pendingThreadCreationShell,
   resolveThreadOutboxDeliveryAction,
   shouldRetryThreadOutboxDelivery,
@@ -39,6 +40,7 @@ import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.
 import { unsentAttachmentsAtom, uploadAttachmentsForSend } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
+import { orchestrationEnvironment } from "./orchestration.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, serverEnvironment, sessionHasScope } from "./server.ts";
 import { workspaceConnections } from "./threadList.ts";
@@ -262,7 +264,13 @@ function settleChats(matches: (chat: QueuedNewChat) => boolean, failure?: string
 }
 
 const attempts = new Map<MessageId, number>();
-const inFlight = new Set<MessageId>();
+/** Each chat being sent: `withdraw` ends its upload and PR checkout, the steps before the send. */
+const inFlight = new Map<
+  MessageId,
+  { readonly withdraw: AbortController; readonly done: Promise<void> }
+>();
+/** Thread deletions under way, by the chat they withdraw; a second delete joins the first. */
+const deleting = new Map<MessageId, Promise<void>>();
 
 /**
  * A delivered chat's first message, shown on its thread until the server's projection lists it,
@@ -347,9 +355,12 @@ function fail(chat: QueuedNewChat, message: string) {
  * One `startTurn` whose bootstrap creates the thread and, for a new worktree, prepares it first,
  * as apps/mobile's outbox delivers a new task. A thread the server already has was delivered.
  */
-async function deliver(chat: QueuedNewChat) {
+async function deliver(chat: QueuedNewChat, withdraw: AbortController) {
   const signal = removalSignal(chat.environmentId);
-  inFlight.add(chat.messageId);
+  const withdrawn = withdraw.signal;
+  const onRemoved = () => withdraw.abort();
+  if (signal.aborted) withdraw.abort();
+  else signal.addEventListener("abort", onRemoved, { once: true });
   try {
     const delivered = appAtomRegistry
       .get(environmentThreadShells.threadShellsAtom)
@@ -358,15 +369,19 @@ async function deliver(chat: QueuedNewChat) {
       await finish(chat);
       return;
     }
-    const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments, signal);
-    if (signal.aborted) return;
+    const uploaded = await uploadAttachmentsForSend(
+      chat.environmentId,
+      chat.attachments,
+      withdrawn,
+    );
+    if (withdrawn.aborted) return;
     if (uploaded._tag === "Failed") {
       if (uploaded.temporary || !readEnvironmentReady(chat.environmentId)) scheduleRetry(chat);
       else await fail(chat, uploaded.message);
       return;
     }
-    const workspace = await pullRequestWorkspace(chat, signal);
-    if (workspace === null || signal.aborted) return;
+    const workspace = await pullRequestWorkspace(chat, withdrawn);
+    if (workspace === null || withdrawn.aborted) return;
     const isWorktree = workspace.workspaceMode === "worktree";
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -434,9 +449,9 @@ async function deliver(chat: QueuedNewChat) {
     }
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
   } catch (error) {
-    if (!signal.aborted) throw error;
+    if (!withdrawn.aborted) throw error;
   } finally {
-    inFlight.delete(chat.messageId);
+    signal.removeEventListener("abort", onRemoved);
   }
 }
 
@@ -498,7 +513,10 @@ async function pullRequestWorkspace(chat: QueuedNewChat, signal: AbortSignal) {
 
 function drain(sending: ReadonlyArray<QueuedNewChat>) {
   for (const chat of sending) {
-    if (!inFlight.has(chat.messageId)) void deliver(chat);
+    if (inFlight.has(chat.messageId) || deleting.has(chat.messageId)) continue;
+    const withdraw = new AbortController();
+    const done = deliver(chat, withdraw).finally(() => inFlight.delete(chat.messageId));
+    inFlight.set(chat.messageId, { withdraw, done });
   }
 }
 
@@ -618,6 +636,64 @@ export function retryQueuedChat(messageId: MessageId): Promise<boolean> {
 export function holdQueuedChat(messageId: MessageId): () => void {
   toggle(heldAtom, messageId, true);
   return () => toggle(heldAtom, messageId, false);
+}
+
+/** The chat queued for a thread, whether or not the server has the thread. */
+export function queuedChat(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): QueuedNewChat | undefined {
+  const key = scopedThreadKey({ environmentId, threadId });
+  if (!appAtomRegistry.get(undeliveredThreadKeysAtom).has(key)) return undefined;
+  return readOutbox().find((chat) => chatThreadKey(chat) === key);
+}
+
+/**
+ * Deletes a thread whose chat is still queued: ends the chat's upload or PR checkout, lets a send
+ * on the wire finish, then drops the chat from the outbox, deleting the thread on the server too
+ * when a send had already created it. Rejects with the reason when it could not, and the chat
+ * goes back to sending.
+ */
+export function deleteQueuedChatThread(
+  chat: QueuedNewChat,
+  deleteOnServer: () => Promise<void>,
+): Promise<void> {
+  const { environmentId, threadId, messageId } = chat;
+  const running = deleting.get(messageId);
+  if (running !== undefined) return running;
+  const sending = inFlight.get(messageId);
+  sending?.withdraw.abort();
+  const deletion = Promise.resolve(sending?.done)
+    .catch(() => undefined)
+    .then(() =>
+      deleteQueuedThreadCreation({
+        registry: appAtomRegistry,
+        threadLinkMetadata: orchestrationEnvironment.threadLinkMetadata,
+        environmentId,
+        threadId,
+        deleteOnServer,
+        removeLocally: () =>
+          runSerialized(async () => {
+            const current = readOutbox();
+            const queued = current.find((entry) => entry.messageId === messageId);
+            // A send that finished meanwhile already settled the chat.
+            if (queued === undefined) return;
+            const next = current.filter((entry) => entry !== queued);
+            await writeOutbox(next);
+            attempts.delete(messageId);
+            toggle(retryingAtom, messageId, false);
+            publishOutbox(next);
+            releaseSavedModelPick(queued, queued.modelSelection);
+            discardAttachmentFiles(queued.attachments);
+          }),
+      }),
+    )
+    .finally(() => {
+      deleting.delete(messageId);
+      drain(appAtomRegistry.get(launchingChatsAtom));
+    });
+  deleting.set(messageId, deletion);
+  return deletion;
 }
 
 /** Drops an unsent chat and its attachment files; false when it is being sent. */

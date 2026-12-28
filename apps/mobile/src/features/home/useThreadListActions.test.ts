@@ -35,6 +35,10 @@ const state = vi.hoisted(() => ({
   afterRequest: undefined as (() => void) | undefined,
   unsettleValue: undefined as unknown,
   heldActions: new Map<string, Promise<void>>(),
+  /** The launch this device still has queued for the thread, and whether a send created it. */
+  queuedCreation: undefined as { messageId: string } | undefined,
+  launchReachedServer: false,
+  withdrawnLaunches: [] as string[],
 }));
 
 vi.mock("gt-react-native", async (importOriginal) => {
@@ -129,6 +133,16 @@ vi.mock("../../state/atom-registry", async () => {
     },
   };
 });
+vi.mock("../../state/delete-queued-thread-creation", () => ({
+  queuedThreadCreation: () => state.queuedCreation,
+  deleteQueuedThreadCreation: async (
+    creation: { messageId: string },
+    deleteOnServer: () => Promise<void>,
+  ) => {
+    if (state.launchReachedServer) await deleteOnServer();
+    state.withdrawnLaunches.push(creation.messageId);
+  },
+}));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => command,
 }));
@@ -248,6 +262,9 @@ beforeEach(() => {
     [otherEnvironmentId, new Set<string>()],
   ]);
   state.requests = [];
+  state.queuedCreation = undefined;
+  state.launchReachedServer = false;
+  state.withdrawnLaunches = [];
   state.shells = [];
   state.dialogs = [];
   state.alerts = [];
@@ -292,6 +309,48 @@ describe("thread list operation permissions", () => {
 
     expect(state.requests).toEqual([expect.objectContaining({ action: "delete" })]);
     expect(Object.keys(appAtomRegistry.get(composerDraftsAtom))).toEqual(["primary:other"]);
+  });
+});
+
+describe("deleting a thread whose launch is still queued", () => {
+  const confirmDeletion = async () => {
+    useThreadListActions().confirmDeleteThread(makeThread());
+    await state.dialogs[0]!.onConfirm();
+  };
+
+  it("withdraws the launch without asking the server to delete a thread it never got", async () => {
+    state.queuedCreation = { messageId: "launch" };
+    appAtomRegistry.set(composerDraftsAtom, {
+      "primary:thread": { text: "follow-up", attachments: [] },
+    });
+    const deleted = new Promise<void>((resolve) => (state.onArchivedRefresh = resolve));
+
+    void confirmDeletion();
+    await deleted;
+
+    expect(state.withdrawnLaunches).toEqual(["launch"]);
+    expect(state.requests).toEqual([]);
+    expect(appAtomRegistry.get(composerDraftsAtom)).toEqual({});
+  });
+
+  it("keeps the launch and says why when the server has the thread and refuses", async () => {
+    state.queuedCreation = { messageId: "launch" };
+    state.launchReachedServer = true;
+    state.failedAction = "delete";
+    const alerted = Promise.withResolvers<void>();
+    state.alerts = new Proxy(state.alerts, {
+      set(alerts, key, value) {
+        if (key !== "length") alerted.resolve();
+        return Reflect.set(alerts, key, value);
+      },
+    });
+
+    void confirmDeletion();
+    await alerted.promise;
+
+    expect(state.requests).toEqual([expect.objectContaining({ action: "delete" })]);
+    expect(state.withdrawnLaunches).toEqual([]);
+    expect(state.alerts).toHaveLength(1);
   });
 });
 

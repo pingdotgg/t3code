@@ -304,6 +304,37 @@ export const prepareQueuedMessageAttachments = Effect.fn("ThreadOutbox.prepareAt
   },
 );
 
+/**
+ * Waits for the message's uploads. Nothing has been sent until they finish, and a native transfer
+ * can stall without failing, so the message stays editable through the wait and the wait ends
+ * as soon as an editor or a deletion holds the message.
+ */
+const awaitQueuedMessageUploads = (queuedMessage: QueuedThreadMessage) => {
+  const { messageId } = queuedMessage;
+  const prepare = prepareQueuedMessageAttachments(queuedMessage);
+  if (queuedMessage.attachments.length === 0) return Effect.exit(Effect.interruptible(prepare));
+  const held = Effect.callback<typeof abandoned>((resume) => {
+    const unsubscribe = appAtomRegistry.subscribe(
+      editingQueuedMessageIdsAtom,
+      (editing) => {
+        if (editing[messageId]) resume(Effect.succeed(abandoned));
+      },
+      { immediate: true },
+    );
+    return Effect.sync(unsubscribe);
+  });
+  return Effect.suspend(() => {
+    finishDispatchingQueuedMessage(messageId);
+    return Effect.exit(Effect.interruptible(Effect.raceFirst(prepare, held)));
+  }).pipe(
+    Effect.tap(() =>
+      Effect.sync(() => {
+        if (!isEditingQueuedMessage(messageId)) beginDispatchingQueuedMessage(messageId);
+      }),
+    ),
+  );
+};
+
 function isQueuedMessagePayloadCurrent(
   message: QueuedThreadMessage,
   expectedRevision: number,
@@ -977,9 +1008,7 @@ export function createThreadOutboxDelivery(): {
 
     if (!hasAccess()) return;
     // Waiting on the shared upload is the one part of a send that may be cut short.
-    const preparedExit = yield* Effect.exit(
-      Effect.interruptible(prepareQueuedMessageAttachments(queuedMessage)),
-    );
+    const preparedExit = yield* awaitQueuedMessageUploads(queuedMessage);
     if (Exit.isFailure(preparedExit) && Cause.hasInterruptsOnly(preparedExit.cause))
       return yield* Effect.interrupt;
     const m = yield* Effect.promise(() => getMessages());
@@ -1162,9 +1191,7 @@ export function createThreadOutboxDelivery(): {
       return yield* restoreQueuedMessage(queuedMessage, runtimeModeDenial);
     }
     // Waiting on the shared upload is the one part of a send that may be cut short.
-    const preparedExit = yield* Effect.exit(
-      Effect.interruptible(prepareQueuedMessageAttachments(queuedMessage)),
-    );
+    const preparedExit = yield* awaitQueuedMessageUploads(queuedMessage);
     if (Exit.isFailure(preparedExit) && Cause.hasInterruptsOnly(preparedExit.cause))
       return yield* Effect.interrupt;
     let m = yield* Effect.promise(() => getMessages());

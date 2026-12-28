@@ -26,6 +26,14 @@ export const editingQueuedMessageIdsAtom = Atom.make<Readonly<Record<MessageId, 
   Atom.withLabel("mobile:thread-outbox:editing-message-ids"),
 );
 
+/**
+ * Launches a thread deletion holds. An editor's hold lists a launch as Unsent; a deletion's keeps
+ * the launching row it was started from until the delete settles.
+ */
+export const deletingQueuedMessageIdsAtom = Atom.make<Readonly<Partial<Record<MessageId, true>>>>(
+  {},
+).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-outbox:deleting-message-ids"));
+
 /** Messages being sent now: at most one per thread, the head of its queue. */
 export const dispatchingQueuedMessageIdsAtom = Atom.make<
   Readonly<Partial<Record<MessageId, true>>>

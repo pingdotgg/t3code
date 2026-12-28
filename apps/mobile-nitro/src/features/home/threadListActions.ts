@@ -1,6 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import {
@@ -31,6 +31,7 @@ import {
   getPendingThreadOrder,
   threadDropBusyAtom,
 } from "../../state/threadOrder.ts";
+import { deleteQueuedChatThread, queuedChat } from "../../state/threadOutbox.ts";
 import {
   environmentThreadShells,
   showLatestThreadRows,
@@ -120,6 +121,28 @@ function liveThread(thread: Thread): Thread {
   );
 }
 
+/**
+ * Deletes the thread. A chat this device still has queued for it is withdrawn first: the server
+ * may not have the thread yet, and the outbox would otherwise start it again.
+ */
+function deleteThread(thread: Thread) {
+  const deleteOnServer = () =>
+    runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.delete,
+      { environmentId: thread.environmentId, input: { threadId: thread.id } },
+      { reportFailure: false },
+    );
+  const chat = queuedChat(thread.environmentId, thread.id);
+  if (chat === undefined) return deleteOnServer();
+  return settlePromise(() =>
+    deleteQueuedChatThread(chat, async () => {
+      const result = await deleteOnServer();
+      if (result._tag === "Failure") throw Cause.squash(result.cause);
+    }),
+  );
+}
+
 const pendingActions = new Map<string, ListAction>();
 
 async function executeAction(
@@ -170,16 +193,14 @@ async function executeAction(
                 : { restoreUnsettledAt: options.restoreUnsettledAt }),
             },
           })
-        : await runAtomCommand(
-            appAtomRegistry,
-            action === "settle"
-              ? threadEnvironment.settle
-              : action === "archive"
-                ? threadEnvironment.archive
-                : threadEnvironment.delete,
-            target,
-            { reportFailure: false },
-          );
+        : action === "delete"
+          ? await deleteThread(thread)
+          : await runAtomCommand(
+              appAtomRegistry,
+              action === "settle" ? threadEnvironment.settle : threadEnvironment.archive,
+              target,
+              { reportFailure: false },
+            );
     if (result._tag === "Failure") {
       alert(title, failureText(result.cause, m(ACTION_FAILURES[action])));
       return false;
@@ -1601,12 +1622,7 @@ export async function confirmDeleteThreads(
     await Promise.all(
       permitted.map(async (thread) => {
         const key = threadKey(thread);
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          threadEnvironment.delete,
-          { environmentId: thread.environmentId, input: { threadId: thread.id } },
-          { reportFailure: false },
-        );
+        const result = await deleteThread(thread);
         if (result._tag === "Failure") {
           failures.push(failureText(result.cause, m(ACTION_FAILURES.delete)));
           return;

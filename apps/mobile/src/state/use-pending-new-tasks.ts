@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { useMessages } from "gt-react-native";
 import { useMemo } from "react";
@@ -16,6 +17,7 @@ import { flattenQueuedThreadMessages } from "./thread-outbox-model";
 import { environmentThreadShells } from "./threads";
 import { newTaskComposerDraftsAtom } from "./use-composer-drafts";
 import {
+  deletingQueuedMessageIdsAtom,
   editingQueuedMessageIdsAtom,
   retryingQueuedMessageIdsAtom,
   threadOutboxShellStatusesAtom,
@@ -34,6 +36,9 @@ const threadOutboxSendGateAtom = Atom.make((get): ThreadOutboxSendGate => {
   const connected = get(workspaceConnections.environmentsAtom).flatMap((environment) =>
     environment.connectionState === "connected" ? [environment.environmentId] : [],
   );
+  const deleting = get(deletingQueuedMessageIdsAtom);
+  const held: Partial<Record<MessageId, true>> = { ...get(editingQueuedMessageIdsAtom) };
+  for (const messageId of Object.keys(deleting)) delete held[MessageId.make(messageId)];
   return {
     connectedEnvironmentIds: new Set(connected),
     operableEnvironmentIds: new Set(
@@ -46,7 +51,7 @@ const threadOutboxSendGateAtom = Atom.make((get): ThreadOutboxSendGate => {
     ),
     shellStatuses: get(threadOutboxShellStatusesAtom),
     retryingMessageIds: get(retryingQueuedMessageIdsAtom),
-    heldMessageIds: get(editingQueuedMessageIdsAtom),
+    heldMessageIds: held,
   };
 }).pipe(Atom.withLabel("mobile:pending-new-tasks:send-gate"));
 

@@ -1,5 +1,9 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
+import {
+  atomCommandFailureMessage,
+  settlePromise,
+  type AtomCommandResult,
+} from "@t3tools/client-runtime/state/runtime";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
@@ -22,6 +26,10 @@ import { environmentServerConfigsAtom } from "../../state/server";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { readEnvironmentScope, readEnvironmentScopeDenied } from "../../state/session";
 import { clearComposerDraft } from "../../state/use-composer-drafts";
+import {
+  deleteQueuedThreadCreation,
+  queuedThreadCreation,
+} from "../../state/delete-queued-thread-creation";
 import {
   environmentThreadShells,
   showLatestThreadRows,
@@ -116,6 +124,28 @@ function causeErrorText(cause: Cause.Cause<unknown>, fallback: string, m: M): st
   return error instanceof Error
     ? (errorDisplayMessage(error, m) ?? (error.message.trim() || fallback))
     : fallback;
+}
+
+/**
+ * Deletes the thread. A launch this device still has queued for it is withdrawn first: the server
+ * may not have the thread yet, and the queue would otherwise launch it again.
+ */
+function deleteThread(
+  thread: EnvironmentThreadShell,
+  deleteOnServer: (target: {
+    readonly environmentId: EnvironmentThreadShell["environmentId"];
+    readonly input: { readonly threadId: EnvironmentThreadShell["id"] };
+  }) => Promise<AtomCommandResult<unknown, unknown>>,
+): Promise<AtomCommandResult<unknown, unknown>> {
+  const target = { environmentId: thread.environmentId, input: { threadId: thread.id } };
+  const creation = queuedThreadCreation(thread.environmentId, thread.id);
+  if (creation === undefined) return deleteOnServer(target);
+  return settlePromise(() =>
+    deleteQueuedThreadCreation(creation, async () => {
+      const result = await deleteOnServer(target);
+      if (result._tag === "Failure") throw Cause.squash(result.cause);
+    }),
+  );
 }
 
 function deduplicateLiveThreads(
@@ -214,18 +244,18 @@ function useThreadActionExecutor(
                   ...(restoreUnsettledAt === undefined ? {} : { restoreUnsettledAt }),
                 },
               })
-            : await (
-                action === "settle"
-                  ? settleMutation
-                  : action === "archive"
-                    ? archiveMutation
-                    : action === "unarchive"
-                      ? unarchiveMutation
-                      : deleteMutation
-              )({
-                environmentId: thread.environmentId,
-                input: { threadId: thread.id },
-              }),
+            : action === "delete"
+              ? await deleteThread(thread, deleteMutation)
+              : await (
+                  action === "settle"
+                    ? settleMutation
+                    : action === "archive"
+                      ? archiveMutation
+                      : unarchiveMutation
+                )({
+                  environmentId: thread.environmentId,
+                  input: { threadId: thread.id },
+                }),
         (result) => result._tag === "Success",
       );
       if (result._tag === "Failure") {
@@ -1696,10 +1726,7 @@ export function useThreadListActions(): {
             await Promise.all(
               permitted.map(async (thread) => {
                 const key = scopedThreadKey(thread.environmentId, thread.id);
-                const result = await deleteMutation({
-                  environmentId: thread.environmentId,
-                  input: { threadId: thread.id },
-                });
+                const result = await deleteThread(thread, deleteMutation);
                 if (result._tag === "Failure") {
                   failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.delete), m));
                   return;

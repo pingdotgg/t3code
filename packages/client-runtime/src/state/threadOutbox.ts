@@ -6,10 +6,15 @@ import {
   type ProviderInteractionMode,
   type RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
 import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
+import { executeAtomQuery } from "./runtime.ts";
 import type { EnvironmentShellStatus } from "./shell.ts";
 import type { ThreadFamilyRead } from "./threadFamilies.ts";
 
@@ -46,6 +51,33 @@ export function resolveThreadOutboxDeliveryAction(input: {
       : "wait";
   }
   return input.environmentConnected ? "send" : "wait";
+}
+
+/**
+ * Deletes a thread whose creation the caller keeps from sending. The queue survives a restart and
+ * a lost reply, so the server says whether an earlier send created the thread; the thread list
+ * leaves archived threads out. Rejects with the reason, leaving the creation queued.
+ */
+export async function deleteQueuedThreadCreation(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly threadLinkMetadata: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: { readonly threadIds: ReadonlyArray<ThreadId> };
+  }) => Atom.Atom<AsyncResult.AsyncResult<Readonly<Record<ThreadId, unknown>>, unknown>>;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly deleteOnServer: () => Promise<void>;
+  readonly removeLocally: () => Promise<void>;
+}): Promise<void> {
+  const { environmentId, threadId } = input;
+  const lookup = await executeAtomQuery(
+    input.registry,
+    input.threadLinkMetadata({ environmentId, input: { threadIds: [threadId] } }),
+    { refresh: true, reportFailure: false },
+  );
+  if (lookup._tag === "Failure") throw Cause.squash(lookup.cause);
+  if (lookup.value[threadId] !== undefined) await input.deleteOnServer();
+  await input.removeLocally();
 }
 
 function errorMessage(error: unknown): string | null {
