@@ -56,6 +56,7 @@ function simplifyControl(sequence: string, unfinishedString?: string, escape = "
 
 /** Only what follows the last full reset can still be in effect. */
 function penAfter(text: string, linePen: Pen): Pen {
+  if (!text.includes(ESC)) return linePen;
   const reset = text.lastIndexOf(PLAIN_SGR);
   let pen = reset === -1 ? linePen : {};
   const live = reset === -1 ? text : text.slice(reset + PLAIN_SGR.length);
@@ -174,6 +175,7 @@ function keepTail(text: string, maxChars: number) {
 
 /** The style in effect after text cut from the front, and whether the cut lost more than styles. */
 function restoreStyle(dropped: string) {
+  if (!dropped.includes(ESC)) return { style: "", truncated: dropped.length > 0 };
   // The restored style can be longer than what was cut, so lengths cannot show whether text was lost.
   let styleChars = 0;
   for (const match of dropped.matchAll(SGR)) {
@@ -537,6 +539,7 @@ export function terminalOutputSpans(
   palette: ReadonlyArray<string>,
   maxSpans = 2_000,
 ): ReadonlyArray<TerminalSpan> {
+  if (!text.includes(ESC)) return text === "" ? [] : [{ text, style: null }];
   const spans: Array<TerminalSpan> = [];
   const plain: SpanFormat = { pen: {}, style: null };
   // Logs repeat a few colours after resets, so each is resolved once.
@@ -564,7 +567,7 @@ export function terminalOutputSpans(
       continue;
     }
     const next = { pen: applySgr(format.pen, sequence), style: undefined };
-    if (format === plain) formats.set(sequence, next);
+    if (format === plain && formats.size < 32) formats.set(sequence, next);
     format = next;
   }
   const rest = text.slice(cursor).replace(SGR, "");
