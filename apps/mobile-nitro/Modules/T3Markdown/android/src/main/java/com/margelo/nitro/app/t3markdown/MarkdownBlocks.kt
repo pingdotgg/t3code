@@ -765,18 +765,9 @@ private class TableGridView(context: Context) : View(context) {
     canvas.drawRoundRect(box, radius, radius, stroke)
   }
 
-  private fun urlAt(x: Float, y: Float): String? = cellAt(x, y) { cell, cellX, cellY -> linkAt(cell, cellX, cellY) }
-
-  private fun isTextAt(x: Float, y: Float): Boolean =
-    cellAt(x, y) { cell, cellX, cellY ->
-      if (cellY < 0 || cellY > cell.height) return@cellAt null
-      val line = cell.getLineForVertical(cellY)
-      (cellX >= cell.getLineLeft(line) && cellX <= cell.getLineRight(line)).takeIf { it }
-    } == true
-
-  /** What `read` finds in the cell under a point, given the point in the cell's own layout. */
-  private fun <T> cellAt(x: Float, y: Float, read: (cell: StaticLayout, x: Int, y: Int) -> T?): T? {
-    val shown = grid ?: return null
+  /** Runs `read` with the cell under a point, and the point in the cell's own layout. */
+  private inline fun readCellAt(x: Float, y: Float, read: (cell: StaticLayout, x: Int, y: Int) -> Unit) {
+    val shown = grid ?: return
     var top = 0
     for (row in shown.rowHeights.indices) {
       val bottom = top + shown.rowHeights[row]
@@ -785,16 +776,15 @@ private class TableGridView(context: Context) : View(context) {
         for (column in shown.columnWidths.indices) {
           val right = left + shown.columnWidths[column]
           if (x < right) {
-            val cell = shown.cells[row][column] ?: return null
+            val cell = shown.cells[row][column] ?: return
             return read(cell, (x - left - shown.padH).toInt(), (y - top - shown.padV).toInt())
           }
           left = right
         }
-        return null
+        return
       }
       top = bottom
     }
-    return null
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -802,10 +792,18 @@ private class TableGridView(context: Context) : View(context) {
       MotionEvent.ACTION_DOWN -> {
         downX = event.x
         downY = event.y
-        activeUrl = urlAt(event.x, event.y)
+        activeUrl = null
+        var onText = false
+        readCellAt(event.x, event.y) { cell, x, y ->
+          activeUrl = linkAt(cell, x, y)
+          if (y in 0..cell.height) {
+            val line = cell.getLineForVertical(y)
+            onText = x >= cell.getLineLeft(line) && x <= cell.getLineRight(line)
+          }
+        }
         removeCallbacks(longPress)
         if (activeUrl != null) return true
-        if (!isTextAt(event.x, event.y)) return false
+        if (!onText) return false
         postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
         return true
       }
@@ -1097,6 +1095,9 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     }
     val selection = RunSelection(this, pieces, withAlpha(style.linkColor, 0x55), style.linkColor, { menu, run ->
       fillRunMenu(menu, run, style)
+    }, { run ->
+      context.getSystemService(ClipboardManager::class.java)
+        ?.setPrimaryClip(ClipData.newPlainText(style.copyLabel, run.joinTo(StringBuilder()).toString()))
     }) { if (runSelection === it) runSelection = null }
     // A formula is one placeholder character, which is no word.
     val begun = selection.begin(view, x, y) { piece, offset ->
@@ -1114,8 +1115,7 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     val slices = selection.slices
     if (slices.isEmpty()) return
     val clipboard = context.getSystemService(ClipboardManager::class.java)
-    val text = selection.joinTo(StringBuilder()).toString()
-    selection.addItem(menu, style.copyLabel) { clipboard?.setPrimaryClip(ClipData.newPlainText(style.copyLabel, text)) }
+    selection.addCopyItem(menu, style.copyLabel)
     if (callbacks.onCite != null) {
       selection.addItem(menu, callbacks.citeLabel) {
         val starts = HashMap<Any, Int>()

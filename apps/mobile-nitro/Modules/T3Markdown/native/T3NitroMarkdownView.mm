@@ -798,15 +798,20 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   }
 }
 
-static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> delegate)
+/// Returns whether the quote holds a table.
+static BOOL T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> delegate)
 {
+  BOOL holdsTable = NO;
   for (UIView *view in views) {
     if ([view isKindOfClass:[EnrichedMarkdownInternalText class]]) {
       ((EnrichedMarkdownInternalText *)view).textView.delegate = delegate;
     } else if ([view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
-      T3VisitQuoteText(((ENRMBlockquoteContainerView *)view).segmentViews, delegate);
+      holdsTable |= T3VisitQuoteText(((ENRMBlockquoteContainerView *)view).segmentViews, delegate);
+    } else if ([view isKindOfClass:[TableContainerView class]]) {
+      holdsTable = YES;
     }
   }
+  return holdsTable;
 }
 
 - (void)attachSegmentView:(UIView *)view
@@ -846,10 +851,11 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
       quote.config = _config;
     }
     quote.accessibilityLabels = T3MarkdownAccessibilityLabels();
-    T3VisitQuoteText(quote.segmentViews, self);
+    // New tables mark the props they get. A recycled quote's keep the props of the view they came from.
+    if (T3VisitQuoteText(quote.segmentViews, self)) {
+      _dynamicBlockProps.holdsTable = YES;
+    }
     quote.dynamicProps = _dynamicBlockProps;
-    // A recycled quote's tables keep the props of the view they came from.
-    _dynamicBlockProps.holdsTable = YES;
     quote.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
     quote.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
     quote.onCopyPress = ^(NSString *code, NSString *language) {
@@ -1818,6 +1824,7 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
         [self addSubview:view];
         [view setNeedsLayout];
       }
+      [_documentSelection segmentsDidChange];
       _needsSegmentViewportSync = YES;
       [self setNeedsLayout];
       return;
