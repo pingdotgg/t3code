@@ -92,16 +92,14 @@ const toolIcons: Record<WorkEntryIconName, ComponentType<SVGProps<SVGSVGElement>
 };
 
 // `live` is each cell's phase in a cycle, in reading order; null leaves a quiet cell.
-// `rest` marks the cells that stay once the work is done. The others disappear, so each shape has
-// to read on its own: a faint grid belongs to running work only.
+// `rest` marks the cells that stay once the work is done. The others disappear: a faint grid
+// belongs to running work only.
 const patterns: Record<
   Exclude<TracePattern, "command"> | "busy",
   { live: ReadonlyArray<number | null>; rest: ReadonlyArray<0 | 1> }
 > = {
-  // A light bulb.
-  think: { live: [0, 1, 2, 7, null, 3, 6, 5, 4], rest: [1, 1, 1, 1, 1, 1, 0, 1, 0] },
-  // A magnifying glass.
-  look: { live: [0, 3, 6, 0, 3, 6, 0, 3, 6], rest: [1, 1, 0, 1, 1, 0, 0, 0, 1] },
+  think: { live: [0, 1, 2, 7, null, 3, 6, 5, 4], rest: [1, 0, 1, 0, 1, 0, 1, 0, 1] },
+  look: { live: [0, 3, 6, 0, 3, 6, 0, 3, 6], rest: [0, 1, 0, 0, 1, 0, 0, 1, 0] },
   work: { live: [6, 6, 6, 3, 3, 3, 0, 0, 0], rest: [0, 1, 0, 1, 1, 1, 0, 1, 0] },
   group: { live: [], rest: [1, 0, 0, 1, 1, 0, 1, 1, 1] },
   // Two pause bars.
