@@ -415,6 +415,14 @@ describe("absoluteFilePathMatches", () => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
   });
 
+  it.each([
+    ["C:\\My Files\\clip 1.mp4", "C:\\My Files\\clip 1.mp4"],
+    ['see "C:\\My Files\\clip 1.mp4" now', "C:\\My Files\\clip 1.mp4"],
+    ["C:\\Users\\me\\folder", "C:\\Users\\me\\folder"],
+  ])("finds the whole Windows path with a space or a folder at its end in %s", (text, path) => {
+    expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
+  });
+
   it.each([":42", "#L42"])("links an extensionless script at %s in prose", (position) => {
     const path = `/repo/me/project/scripts/deploy${position}`;
     expect(absoluteFilePathMatches(`See ${path} now`).map((match) => match.path)).toEqual([path]);
