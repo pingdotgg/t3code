@@ -468,7 +468,7 @@ function withConsoleBudgets(
   if (!consoleRead || latest.credentialFingerprint?.startsWith("workspace:")) return latest;
   return {
     ...latest,
-    externalUsage: consoleRead.externalUsage,
+    externalUsage: consoleRead.externalUsage ?? latest.externalUsage,
     windows: [
       ...latest.windows,
       ...consoleRead.windows.filter((window) => window.id.startsWith("budget_")),

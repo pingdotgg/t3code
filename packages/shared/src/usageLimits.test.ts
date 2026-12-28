@@ -396,6 +396,10 @@ describe("pools", () => {
         { ...window, id: "budget_one" },
       ],
     };
+    const externalUsage = { label: "Go", url: "https://opencode.ai/console/one" };
+    expect(accountsFor({ ...service, externalUsage }, consoleGo)[0]?.limits.externalUsage).toEqual(
+      externalUsage,
+    );
     const fallback = { credentialFingerprint: "personal" };
     expect(accountsFor(fallback, alice)).toHaveLength(1);
     expect(accountsFor(alice, consoleGo)).toHaveLength(2);

@@ -147,6 +147,7 @@ it.effect(
         consoleRow = consoleKey,
         active = 1,
         consoleStatus = 200,
+        serviceKey = false,
         inline = false,
         environmentKey,
         databaseFile,
@@ -156,7 +157,7 @@ it.effect(
           consoleRow: { ...consoleKey, metadata: { server: "https://opencode.ai/console" } },
           requested: ["console-key"],
         },
-        { consoleStatus: 401, requested: ["console-key", "go-key"] },
+        { consoleStatus: 401, serviceKey: true, requested: ["console-key", "go-key"] },
         { consoleStatus: 403, requested: ["console-key", "go-key"] },
         { consoleStatus: 500, requested: ["console-key"] },
         { active: 0, requested: ["go-key"] },
@@ -228,7 +229,15 @@ it.effect(
               if (request.url === "https://opencode.ai/console/api/v2/me") {
                 NodeAssert.equal(request.headers.authorization, `Bearer ${requested.at(-1)}`);
                 return Effect.succeed(
-                  HttpClientResponse.fromWeb(request, new Response(null, { status: 403 })),
+                  HttpClientResponse.fromWeb(
+                    request,
+                    serviceKey
+                      ? Response.json({
+                          workspace: { id: "wrk_one" },
+                          credential: { kind: "service_key", service_account: { id: "svc_one" } },
+                        })
+                      : new Response(null, { status: 403 }),
+                  ),
                 );
               }
               NodeAssert.equal(request.url, "https://opencode.ai/zen/go/v1/usage");
@@ -250,6 +259,10 @@ it.effect(
           ),
         );
         NodeAssert.deepEqual(authorizations, requested);
+        NodeAssert.deepEqual(
+          limits.openCodeGo,
+          serviceKey ? { workspaceId: "wrk_one" } : undefined,
+        );
         NodeAssert.deepEqual(yield* fs.readFile(`${dataHome}/opencode/opencode.db`), before);
         NodeAssert.deepEqual(
           limits.unavailable,
