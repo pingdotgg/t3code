@@ -3,7 +3,7 @@ import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import type { ProjectContentMatch } from "@t3tools/contracts/project";
 
 import { plural, T, useGT, useMessages } from "gt-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import { createStore, useStore } from "zustand";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -21,6 +21,7 @@ import { readEnvironmentScope } from "~/state/session";
 
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { CommandPaletteContent } from "../CommandPaletteContent";
+import { Input } from "../ui/input";
 import { ScrollArea } from "../ui/scroll-area";
 import { Toggle } from "../ui/toggle";
 import { HighlightedSearchLine } from "./HighlightedSearchLine";
@@ -89,6 +90,31 @@ const createSearchSelection = () => createStore(() => ({ index: 0, scrollIntoVie
 
 type SearchSelection = ReturnType<typeof createSearchSelection>;
 
+const resultElementId = (resultsId: string, resultIndex: number) => `${resultsId}-${resultIndex}`;
+
+/** The part of the input that follows the highlighted result. */
+function ContentSearchInput({
+  selection,
+  resultsId,
+  hasResults,
+  ...props
+}: ComponentProps<typeof Input> & {
+  readonly selection: SearchSelection;
+  readonly resultsId: string;
+  readonly hasResults: boolean;
+}) {
+  const selectedIndex = useStore(selection, ({ index }) => index);
+  return (
+    <Input
+      {...props}
+      nativeInput
+      size="lg"
+      aria-controls={hasResults ? resultsId : undefined}
+      aria-activedescendant={hasResults ? resultElementId(resultsId, selectedIndex) : undefined}
+    />
+  );
+}
+
 function ContentSearchMatchRow(props: {
   readonly match: ProjectContentMatch;
   readonly resultIndex: number;
@@ -146,8 +172,6 @@ function OpenContentSearchDialog(props: {
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const messages = useMessages();
   const resultsId = useId();
-  const inputId = useId();
-  const resultsRef = useRef<HTMLDivElement>(null);
   const { resolvedTheme } = useTheme();
   const renderedAppearance = useRenderedAppearance();
   const [query, setQuery] = useState("");
@@ -177,7 +201,6 @@ function OpenContentSearchDialog(props: {
     setVisibleCount(VISIBLE_MATCH_WINDOW);
   }
   const { selection } = results;
-  const selectedIndex = selection.getState().index;
   const visibleMatches = matches.slice(0, visibleCount);
   const groups = groupContentMatches(visibleMatches);
   // Widen the line number column past five digits so numbers from 100,000 up stay inside it.
@@ -211,22 +234,6 @@ function OpenContentSearchDialog(props: {
     if (index >= visibleCount) setVisibleCount(index + VISIBLE_MATCH_WINDOW);
     selection.setState({ index, scrollIntoView: true });
   };
-  const resultElementId = (resultIndex: number) => `${resultsId}-${resultIndex}`;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the combobox's DOM active descendant in sync with the external selection store without rerendering the dialog
-  useEffect(() => {
-    const input = resultsRef.current?.ownerDocument.getElementById(inputId);
-    if (!input) return;
-    const updateActiveDescendant = ({ index }: { readonly index: number }) => {
-      const result = matches[index];
-      if (result) {
-        input.setAttribute("aria-activedescendant", `${resultsId}-${index}`);
-      } else {
-        input.removeAttribute("aria-activedescendant");
-      }
-    };
-    updateActiveDescendant(selection.getState());
-    return selection.subscribe(updateActiveDescendant);
-  }, [inputId, matches, resultsId, selection]);
   const fileCount = contentSearchFileCount(matches);
   const showSearchStatus =
     search.canReadFiles &&
@@ -267,11 +274,13 @@ function OpenContentSearchDialog(props: {
         </div>
       }
       inputProps={{
-        id: inputId,
-        "aria-activedescendant": matches[selectedIndex]
-          ? resultElementId(selectedIndex)
-          : undefined,
-        "aria-controls": matches.length > 0 ? resultsId : undefined,
+        render: (
+          <ContentSearchInput
+            selection={selection}
+            resultsId={resultsId}
+            hasResults={matches.length > 0}
+          />
+        ),
         className: "pe-30",
         disabled: !search.canReadFiles,
         placeholder: gt`Search in ${{ project: target.projectName }}`,
@@ -341,7 +350,6 @@ function OpenContentSearchDialog(props: {
       ) : (
         <ScrollArea className="min-h-0 flex-1" scrollFade>
           <div
-            ref={resultsRef}
             id={resultsId}
             role="listbox"
             aria-label={gt`Search project contents`}
@@ -368,7 +376,7 @@ function OpenContentSearchDialog(props: {
                 </div>
                 {group.matches.map(({ match, resultIndex }) => (
                   <ContentSearchMatchRow
-                    resultId={resultElementId(resultIndex)}
+                    resultId={resultElementId(resultsId, resultIndex)}
                     key={`${match.path}:${match.lineNumber}:${resultIndex}`}
                     match={match}
                     resultIndex={resultIndex}
