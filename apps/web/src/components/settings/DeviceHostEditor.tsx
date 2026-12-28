@@ -101,7 +101,12 @@ function DeviceHostEditorForm({
     ? gt`Checking environments…`
     : results
       ? failed
-        ? gt`${{ failed }} of ${{ total: targets.length }} failed`
+        ? gt`${plural(
+            { failed },
+            {
+              other: part`${{ failed }} of ${{ total: targets.length }} failed`,
+            },
+          )}`
         : gt`Connection checks passed`
       : gt`Check access before saving`;
   return (
