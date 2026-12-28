@@ -50,7 +50,19 @@ const rowSide = (row: Element): CodeTopLine["side"] =>
     ? "deletions"
     : "additions";
 
-/** apps/web's topLine: the file and first line under the sticky header, by one hit test. */
+// Looks under whatever covers the diff, such as a menu still open over it.
+function hitRow(root: ShadowRoot, bounds: DOMRect, y: number, selector: string) {
+  // A split diff's midpoint is the gap between its panes; try the new pane, then the old.
+  for (const fraction of [0.5, 0.75, 0.25]) {
+    for (const hit of root.elementsFromPoint(bounds.left + bounds.width * fraction, y)) {
+      const row = hit.closest(selector);
+      if (row) return row;
+    }
+  }
+  return null;
+}
+
+/** apps/web's topLine: the file and first line under the sticky header, by hit tests. */
 export function measureCodeTop(scroller: HTMLElement): CodeTop | null {
   const viewportTop = scroller.getBoundingClientRect().top;
   const y = viewportTop + STICKY_HEADER_HEIGHT + 1;
@@ -60,13 +72,12 @@ export function measureCodeTop(scroller: HTMLElement): CodeTop | null {
     if (path === undefined || bounds.top > y || bounds.bottom <= y) continue;
     const offset = Math.round(viewportTop - bounds.top);
     const root = diffRoot(item);
-    let row: Element | null = null;
-    // A split diff's midpoint is the gap between its panes; try the new pane, then the old.
-    for (const fraction of [0.5, 0.75, 0.25]) {
-      row =
-        root?.elementFromPoint(bounds.left + bounds.width * fraction, y)?.closest("[data-line]") ??
-        null;
-      if (row) break;
+    let row = root === null ? null : hitRow(root, bounds, y, "[data-line]");
+    if (root !== null && row === null) {
+      const separator = hitRow(root, bounds, y, "[data-separator]");
+      if (separator !== null) {
+        row = hitRow(root, bounds, separator.getBoundingClientRect().bottom + 1, "[data-line]");
+      }
     }
     // A row cut by the header is not the first one the user could read.
     const next = row?.nextElementSibling;
