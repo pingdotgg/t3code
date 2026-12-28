@@ -45,6 +45,8 @@ import {
   canWriteProviderOverride,
   classifyProviderEnvironmentAccess,
   deriveProviderInstanceRows,
+  isLocalAcpRow,
+  localAcpRowLabels,
   planProviderInstanceUpdate,
   type ProviderEnvironmentAccess,
   providerEnvironmentUnavailableText,
@@ -526,6 +528,13 @@ export function EnvironmentProviderSettings({
   );
 
   const rows = deriveProviderInstanceRows(settings, serverProviders, openInstanceId);
+  const rowLabels = localAcpRowLabels(
+    rows.map((row) => ({
+      name: providerInstanceName(row.explicitInstance ?? { driver: row.driver }),
+      local: isLocalAcpRow(row),
+    })),
+    resolveNow,
+  );
   // A provider that was asked for but is gone is not swapped for another account.
   const openRow = rows.find(
     (row) => openInstanceId === undefined || row.instanceId === openInstanceId,
@@ -653,12 +662,13 @@ export function EnvironmentProviderSettings({
       supportsProjectProviderOverrides,
     );
 
-  const renderRow = (row: ProviderInstanceRowModel) => {
+  const renderRow = (row: ProviderInstanceRowModel, index: number) => {
     const enablement = enablementOf(row);
     return (
       <ProviderInstanceRow
         key={row.instanceId}
         instance={row.explicitInstance ?? { driver: row.driver }}
+        detail={rowLabels[index]}
         provider={serverProviders.find((candidate) => candidate.instanceId === row.instanceId)}
         projectOverride={
           enablement.projectScoped

@@ -2,6 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { type M, mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -210,5 +211,86 @@ describe("provider accounts across environments", () => {
     expect(visit(environment("mac", [{ auth: { ...maya, endpoint } }]))).toEqual(["mac"]);
     expect(visit(unread)).toEqual(["mac"]);
     expect(visit(mac)).toBeNull();
+  });
+
+  it("labels a local ACP row only when a non-local row shares its displayed name", () => {
+    const env: ProvidersEnvironment = {
+      environmentId: EnvironmentId.make("mac"),
+      label: "mac",
+      machine: "server",
+      online: true,
+      canManage: true,
+      canWriteSettings: true,
+      config: {
+        environment: { label: "mac", capabilities: {} },
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            codex: { driver: "codex", enabled: false },
+            claudeAgent: { driver: "claudeAgent", enabled: true },
+            "acp-local-match": {
+              driver: "acpRegistry",
+              enabled: true,
+              displayName: "Alpha Agent",
+              config: { source: "local", commandPath: "/usr/local/bin/alpha" },
+            },
+            "acp-registry-match": {
+              driver: "acpRegistry",
+              enabled: true,
+              displayName: "alpha agent",
+              config: { agentId: "alpha-agent" },
+            },
+            "acp-local-unique": {
+              driver: "acpRegistry",
+              enabled: true,
+              displayName: "Unique Local",
+              config: { source: "local", commandPath: "/usr/local/bin/unique" },
+            },
+            "acp-local-twin-1": {
+              driver: "acpRegistry",
+              enabled: true,
+              displayName: "Twin Local",
+              config: { source: "local", commandPath: "/usr/local/bin/twin1" },
+            },
+            "acp-local-twin-2": {
+              driver: "acpRegistry",
+              enabled: true,
+              displayName: "Twin Local",
+              config: { source: "local", commandPath: "/usr/local/bin/twin2" },
+            },
+            "acp-local-builtin": {
+              driver: "acpRegistry",
+              enabled: true,
+              displayName: "Claude",
+              config: { source: "local", commandPath: "/usr/local/bin/local-claude" },
+            },
+          } as unknown as Record<string, ProviderInstanceConfig>,
+        },
+      } as unknown as ProvidersEnvironment["config"],
+      providers: [],
+    };
+
+    const acpRows = buildProviderRows([env], [], null)
+      .filter(({ driver }) => driver === "acpRegistry")
+      .map(({ name, grid }) => ({ name, grid }));
+    expect(acpRows).toEqual([
+      {
+        name: "Alpha Agent · Local command",
+        grid: { name: "Alpha Agent", detail: "Local command" },
+      },
+      { name: "Unique Local", grid: undefined },
+      { name: "Twin Local", grid: undefined },
+      { name: "Twin Local", grid: undefined },
+      { name: "Claude · Local command", grid: { name: "Claude", detail: "Local command" } },
+      { name: "alpha agent", grid: undefined },
+    ]);
+
+    const german = ((value: unknown) =>
+      value === "Local command" ? "Lokaler Befehl" : mSource(value as never)) as M;
+    const localized = buildProviderRows([env], [], null, german)
+      .filter(({ driver }) => driver === "acpRegistry")
+      .find(({ name }) => name.startsWith("Alpha Agent"));
+    expect(localized?.name).toBe("Alpha Agent · Lokaler Befehl");
+    expect(localized?.grid).toEqual({ name: "Alpha Agent", detail: "Lokaler Befehl" });
   });
 });
