@@ -9,6 +9,8 @@ final class ColorPickerPresenter: NSObject, UIColorPickerViewControllerDelegate,
   /// UIKit keeps its delegates weakly.
   private static var current: ColorPickerPresenter?
 
+  private weak var picker: UIColorPickerViewController?
+
   private let onChange: any Callback<(String), Void>
   private let onClose: any Callback<(), Void>
 
@@ -21,6 +23,8 @@ final class ColorPickerPresenter: NSObject, UIColorPickerViewControllerDelegate,
     title: String, color: UIColor?, onChange: any Callback<(String), Void>,
     onClose: any Callback<(), Void>
   ) {
+    // UIKit refuses a picker while another sheet moves, and never tells its delegate.
+    if let current, current.picker?.presentingViewController == nil { current.finish() }
     guard current == nil, let presenter = topViewController() else {
       onClose.callAndForget()
       return
@@ -32,6 +36,7 @@ final class ColorPickerPresenter: NSObject, UIColorPickerViewControllerDelegate,
     picker.supportsAlpha = false
     if let color { picker.selectedColor = color }
     picker.delegate = delegate
+    delegate.picker = picker
     // UIColorWell's way: iPhones turn the popover into a sheet as tall as the picker's content.
     picker.modalPresentationStyle = .popover
     if let popover = picker.popoverPresentationController {
