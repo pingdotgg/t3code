@@ -151,6 +151,8 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
    * `connectSessionRenewal` for a session T3 Connect issued.
    */
   readonly credentialType?: typeof AuthEnvironmentBootstrapTokenType | typeof AuthAccessTokenType;
+  /** Proves the account is signed in. Only for renewing a T3 Connect session. */
+  readonly accountToken?: string;
   readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
   readonly clientMetadata?: AuthClientPresentationMetadata;
   readonly dpopProof: string;
@@ -167,6 +169,7 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
         subject_token: input.credential,
         subject_token_type: input.credentialType ?? AuthEnvironmentBootstrapTokenType,
         requested_token_type: AuthAccessTokenType,
+        ...(input.accountToken === undefined ? {} : { account_token: input.accountToken }),
         ...(input.scopes ? { scope: encodeOAuthScope(input.scopes) } : {}),
         ...clientMetadataTokenExchangeFields(input.clientMetadata),
       },

@@ -45,6 +45,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as SessionStore from "./SessionStore.ts";
+import * as AccountSignIn from "../cloud/AccountSignIn.ts";
 import { traceAuthenticatedRelayRequest, traceRelayRequest } from "../cloud/traceRelayRequest.ts";
 import { deriveAuthClientMetadata } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
@@ -127,10 +128,20 @@ export function failEnvironmentAuthInvalid(
   );
 }
 
-export function failEnvironmentInvalidRequest(reason: EnvironmentRequestInvalidReason) {
+export function failEnvironmentInvalidRequest(
+  reason: EnvironmentRequestInvalidReason,
+  detail?: string,
+) {
   return currentEnvironmentTraceId.pipe(
     Effect.flatMap((traceId) =>
-      Effect.fail(new EnvironmentRequestInvalidError({ code: "invalid_request", reason, traceId })),
+      Effect.fail(
+        new EnvironmentRequestInvalidError({
+          code: "invalid_request",
+          reason,
+          ...(detail === undefined ? {} : { detail }),
+          traceId,
+        }),
+      ),
     ),
   );
 }
@@ -302,6 +313,7 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore.SessionStore;
+    const accountSignIn = yield* AccountSignIn.AccountSignIn;
 
     return handlers
       .handle(
@@ -436,6 +448,9 @@ export const layer = HttpApiBuilder.group(
                 args.payload.subject_token,
                 proof.thumbprint,
                 proof.consume,
+                args.payload.account_token === undefined
+                  ? Effect.succeedNone
+                  : accountSignIn.accountOf(args.payload.account_token),
               );
             }
             return yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
@@ -638,4 +653,4 @@ export const layer = HttpApiBuilder.group(
         ),
       );
   }),
-);
+).pipe(Layer.provide(AccountSignIn.layer));

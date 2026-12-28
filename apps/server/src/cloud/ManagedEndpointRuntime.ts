@@ -215,8 +215,14 @@ function classifyRelayClientOutput(
   return /\bINF\b.*\bUnregistered tunnel connection\b/u.test(line) ? "unregistered" : "debug";
 }
 
-/** Edge rejection wording varies; any Unauthorized registration error counts. */
+/**
+ * Edge rejection wording varies; any Unauthorized registration error counts. In post-quantum mode
+ * cloudflared 2026.12 authenticates over HTTP first and retries a 401 without ever registering.
+ */
 export function isRejectedRelayClientTunnelOutput(line: string): boolean {
+  if (/\bBootstrap request failed\b.*\berror="\/v1\/bootstrap returned HTTP 401"/iu.test(line)) {
+    return true;
+  }
   return (
     /\bRegister tunnel error from server side\b/iu.test(line) &&
     /error="(?:Unauthorized:[^"]*|Failed to get tunnel|Tunnel not found|Record for tunnel not found|Invalid tunnel secret)"/iu.test(

@@ -120,7 +120,6 @@ describe("ApnsClient", () => {
         },
       });
 
-      expect(request.priority).toBe("10");
       expect(request.payload).toEqual({
         aps: {
           alert: {

@@ -84,18 +84,23 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   An environment stays exposed to a broken Ed25519 key until a manifest retires that key, not
   from when the ML-DSA one is published. Never serve a manifest with only an ML-DSA key to builds
   that cannot verify it: they follow it and can then verify nothing.
-- **Only a relay outage lets the host renew a Connect session, for up to 24 hours.** Sessions last an
-  hour and the client asks the relay for every new one, so a sign-out elsewhere or an account change
-  cuts a device off without the host learning about it. When the relay gives no answer (a timeout,
-  network failure or 5xx), the client renews its last token at the host instead. A refusal never
-  leads there. The host cannot check whether the relay is out, so its own limit is the real bound:
-  `CONNECT_RENEWAL_LIMIT` in [`EnvironmentAuth.ts`](../../apps/server/src/auth/EnvironmentAuth.ts)
-  counts from the session's issue, which a renewal never moves. It is also the longest a modified
-  client can keep access after the account signs it out. The session's own expiry stays an hour, so a
-  socket without a renewal still closes on time. The host renews only while its link stands, and
-  unlinking or linking to another account ends every Connect session.
-- **Pairing directly removes the limit.** Over its Connect session, a device that wants a route
-  independent of the relay asks for a pairing code bound to that session's DPoP key (`bindToSessionKey`),
+- **Only a relay outage lets the host renew a Connect session, and only for a live sign-in.** Sessions
+  last at most an hour and the client asks the relay for every new one, so a sign-out elsewhere or an
+  account change cuts a device off without the host learning about it. When the relay gives no answer
+  (a timeout, network failure or 5xx), the client renews its last token at the host instead. A
+  refusal never leads there. The host can't check whether the relay is out, so it asks for what the
+  relay would: a fresh Clerk token for the linked account, which it verifies itself
+  ([`AccountSignIn.ts`](../../apps/server/src/cloud/AccountSignIn.ts)). A device that was signed out
+  can't get one and still ends within its hour. `CONNECT_RENEWAL_LIMIT` in
+  [`EnvironmentAuth.ts`](../../apps/server/src/auth/EnvironmentAuth.ts) also stops renewals 24 hours
+  after the relay's last approval. The host renews only while its link stands, and unlinking or
+  linking to another account ends every Connect session.
+- **Hosts only ever see Clerk's plain session token.** The relay's own token comes from a JWT template
+  and acts for the account, so a host holding one could reach the account's other machines. The plain
+  one has no audience, the relay refuses it, and another host accepts it only together with a
+  session and DPoP key that host already knows.
+- **Pairing directly needs no T3 Connect at all.** Over its Connect session, a device that wants such
+  a route asks for a pairing code bound to that session's DPoP key (`bindToSessionKey`),
   so a code read off a plain-HTTP LAN is useless to anyone else, and redeems it on the found
   address. The result is an ordinary renewable pairing the host lists and revokes, and the client
   marks the route `pairedOver: "t3-connect"` so a Connect sign-out or account switch removes it.
@@ -115,6 +120,11 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 
 ## Link, allocation, and tunnel lifetimes
 
+- A machine linked from the CLI links itself again on every start, so a removal has to outlast that.
+  The link request a restart sends says `renewOnly`, and the relay refuses it once the link is gone.
+  Only an explicit link command makes a new link.
+- `linkedAt` names one link: renewing keeps it, linking again after a removal changes it. A removal
+  carries the one the user saw, so a confirmation left open cannot take a newer link.
 - CLI authorization, desired exposure, and a running connector have separate lifetimes: linking can
   record intent while stopped, and logout revokes cloud credentials without uninstalling the
   background service.
@@ -139,8 +149,16 @@ The displayed code helps the user identify the machine. It grants no access. The
 the approval once, before the normal link operation. If that attempt fails, the user must approve
 a new request. This keeps a past approval from restoring a link after the user removes it.
 
-Postgres caches verified address digests across Worker isolates for listing requests. A removed
-address can briefly show a request, so approve and reject always check Clerk again.
+Once approved, a request belongs to the approving account, even if its address moves to another one:
+only that account can see it or take the approval back.
+
+Every open desktop window polls for requests, so an empty poll avoids Postgres. Cloudflare's cache
+holds verified address digests in front of Postgres and Clerk, and each Worker isolate briefly
+remembers which addresses and approvers have live requests. Until that memory expires, every poll on
+the isolate can miss a request made or approved through another one. Cloudflare's copy only decides
+whether to look further: before a list shows a pending request, the digests are read from Postgres,
+which account deletion clears. A removed address can still briefly show a pending request, so
+approve and reject always check Clerk again before deciding one.
 
 A rejection, cancellation or early expiry must not refund the network’s daily budget. The relay
 uses a recipient-specific HMAC of the IPv4 address or IPv6 /64 so it can count repeat requests

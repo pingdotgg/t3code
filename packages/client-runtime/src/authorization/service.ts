@@ -480,13 +480,16 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         }
         return yield* outage;
       }
+      // Read only when needed, so a relay that answers never costs this.
+      const accountToken = canRenew ? yield* cloudSession.signInProof : Option.none();
+      if (Option.isNone(accountToken)) return yield* outage;
       const approved = yield* approval.read;
       if (Option.isNone(approved)) return yield* outage;
       yield* assertSession(identity);
       return {
         endpoint: approved.value.endpoint,
         credential: approved.value.accessToken,
-        outage: Option.some(outage),
+        renewal: Option.some({ outage, accountToken: accountToken.value }),
       };
     }
     const connected = answer.success;
@@ -500,7 +503,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     return {
       endpoint: connected.endpoint,
       credential: connected.credential,
-      outage: Option.none<ConnectionAttemptError>(),
+      renewal: Option.none<{
+        readonly outage: ConnectionAttemptError;
+        readonly accountToken: string;
+      }>(),
     };
   });
 
@@ -513,7 +519,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       directHttpBaseUrl?: string,
     ) {
       const bootstrap = yield* obtainCredential(environmentId, identity, approval);
-      const { outage } = bootstrap;
+      const outage = Option.map(bootstrap.renewal, (renewal) => renewal.outage);
       // A LAN address can change hosts during the cloud call. Check it again before signing.
       const httpBaseUrl = directHttpBaseUrl ?? bootstrap.endpoint.httpBaseUrl;
       const connectionMethod = directHttpBaseUrl === undefined ? "relay" : "direct";
@@ -553,7 +559,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         credential: bootstrap.credential,
         dpopProof: bootstrapProof,
         clientMetadata: presentation.metadata,
-        ...(Option.isSome(outage) ? { credentialType: AuthAccessTokenType } : {}),
+        ...(Option.isSome(bootstrap.renewal)
+          ? {
+              credentialType: AuthAccessTokenType,
+              accountToken: bootstrap.renewal.value.accountToken,
+            }
+          : {}),
       }).pipe(
         Effect.mapError((error) =>
           // A host that will not renew leaves only the relay, so its outage is what to wait out.

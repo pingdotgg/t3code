@@ -32,6 +32,11 @@ export class CloudSession extends Context.Service<
   {
     readonly identity: Effect.Effect<Option.Option<CloudSessionIdentity>>;
     readonly clerkToken: Effect.Effect<string, ConnectionAttemptError>;
+    /**
+     * Proves to a host that the account is signed in, and nothing more: the relay refuses it. Hosts
+     * must never see `clerkToken`, which acts for the account. None when there is no such token now.
+     */
+    readonly signInProof: Effect.Effect<Option.Option<string>>;
   }
 >()("@t3tools/client-runtime/platform/capabilities/CloudSession") {}
 

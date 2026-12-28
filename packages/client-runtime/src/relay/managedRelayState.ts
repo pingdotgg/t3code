@@ -32,16 +32,20 @@ const isManagedRelayRequestFailedError = Schema.is(ManagedRelay.ManagedRelayRequ
 export interface ManagedRelaySession {
   readonly accountId: string;
   readonly readClerkToken: () => Effect.Effect<string | null, ManagedRelaySessionError>;
+  /** See `CloudSession.signInProof`. */
+  readonly signInProof: Effect.Effect<Option.Option<string>>;
 }
 
 export interface ManagedRelaySessionInput {
   readonly accountId: string;
   readonly readClerkToken: () => Promise<string | null>;
+  /** Clerk's plain session token, never one from the relay's JWT template. */
+  readonly readSignInProof?: () => Promise<string | null>;
 }
 
 interface ManagedRelaySessionControl {
-  readonly updateReadClerkToken: (
-    readClerkToken: ManagedRelaySessionInput["readClerkToken"],
+  readonly updateReaders: (
+    input: Pick<ManagedRelaySessionInput, "readClerkToken" | "readSignInProof">,
   ) => void;
 }
 
@@ -87,6 +91,7 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
     readonly startedAtMillis: number;
   } | null = null;
   let readClerkToken = input.readClerkToken;
+  let readSignInProof = input.readSignInProof;
   let tokenProviderGeneration = 0;
 
   const readCachedClerkToken = async (nowMillis: number): Promise<string | null> => {
@@ -150,10 +155,18 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
         translatableMessage(msg("Timed out obtaining the T3 Connect session token.")),
       );
     }),
+    // Not cached: a sign-out elsewhere must show at once.
+    signInProof: Effect.tryPromise(async () => (await readSignInProof?.()) ?? null).pipe(
+      Effect.timeout(CLERK_TOKEN_READ_TIMEOUT_MS),
+      Effect.map(Option.fromNullOr),
+      Effect.orElseSucceed(Option.none<string>),
+      Effect.withSpan("clientRuntime.managedRelaySession.signInProof"),
+    ),
   };
   managedRelaySessionControls.set(session, {
-    updateReadClerkToken: (nextReadClerkToken) => {
-      readClerkToken = nextReadClerkToken;
+    updateReaders: (next) => {
+      readClerkToken = next.readClerkToken;
+      readSignInProof = next.readSignInProof;
       tokenProviderGeneration += 1;
       pendingToken = null;
     },
@@ -177,7 +190,7 @@ export function setManagedRelaySession(
     if (control) {
       // Clerk can replace its token reader during routine same-account refreshes.
       // Keep the session stable so those refreshes do not invalidate queries or reconnect leases.
-      control.updateReadClerkToken(input.readClerkToken);
+      control.updateReaders(input);
       return;
     }
   }
@@ -227,15 +240,28 @@ function requireSessionClerkToken(
   return readSessionClerkToken(session);
 }
 
+/** Removes the link the user saw, never one the machine made since then. */
 export const deregisterManagedRelayEnvironment = Effect.fn(
   "clientRuntime.managedRelaySession.deregisterEnvironment",
 )(function* (
   registry: AtomRegistry.AtomRegistry,
-  input: { readonly accountId: string; readonly environmentId: EnvironmentId },
+  input: {
+    readonly accountId: string;
+    readonly environmentId: EnvironmentId;
+    readonly linkedAt: string;
+  },
 ) {
-  const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "deregister");
+  const { accountId, ...link } = input;
+  const clerkToken = yield* requireSessionClerkToken(registry, accountId, "deregister");
   const relay = yield* ManagedRelay.ManagedRelayClient;
-  yield* relay.unlinkEnvironment({ clerkToken, environmentId: input.environmentId });
+  const { ok } = yield* relay.unlinkEnvironment({ clerkToken, ...link });
+  if (!ok) {
+    return yield* new ManagedRelaySessionError(
+      translatableMessage(
+        msg("It was already removed or linked again. Check the updated list and try again."),
+      ),
+    );
+  }
 });
 
 /** Returns the T3 Chat page URL where the signed-in user confirms the link. */

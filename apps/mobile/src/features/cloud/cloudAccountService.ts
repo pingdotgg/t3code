@@ -37,17 +37,24 @@ export function deactivateCloudRelayAccount(): void {
 export function activateCloudRelayAccount(
   accountId: string,
   tokenProvider: () => Promise<string | null>,
+  readSignInProof?: () => Promise<string | null>,
 ): void {
   setAgentAwarenessRelayTokenProvider(tokenProvider, accountId);
   setManagedRelaySession(appAtomRegistry, {
     accountId,
     readClerkToken: tokenProvider,
+    ...(readSignInProof ? { readSignInProof } : {}),
   });
 }
 
 function clerkTokenReader(clerk: ClerkInstance): () => Promise<string | null> {
   return async () =>
     clerk.session ? await clerk.session.getToken(resolveRelayClerkTokenOptions()) : null;
+}
+
+/** Without a template, so it only says who is signed in. Fresh, so a sign-out elsewhere shows. */
+function signInProofReader(clerk: ClerkInstance): () => Promise<string | null> {
+  return async () => (clerk.session ? await clerk.session.getToken({ skipCache: true }) : null);
 }
 
 const cleanUpCloudAccount = async (
@@ -101,7 +108,7 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
     await restoreCloudComposerDrafts(accountId);
   },
   activate: ({ source, accountId, isAccountTransition }) => {
-    activateCloudRelayAccount(accountId, clerkTokenReader(source));
+    activateCloudRelayAccount(accountId, clerkTokenReader(source), signInProofReader(source));
     // Issued after cleanup so the sheet never lists the previous account's environments.
     if (isAccountTransition) requestConnectOnboarding(accountId);
   },

@@ -9,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -295,6 +296,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
+    it.effect(
+      "spreads T3 Connect lifetimes over devices, and keeps a device's newest login last",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const lifetime = ({ thumbprint: proofKeyThumbprint }: ReturnType<typeof makeDpopKey>) =>
+            serverAuth.issueConnectCredential({ proofKeyThumbprint, requireApproval: false }).pipe(
+              Effect.flatMap(({ credential }) =>
+                serverAuth.exchangeBootstrapCredentialForAccessToken(
+                  credential,
+                  undefined,
+                  requestMetadata,
+                  { proofKeyThumbprint },
+                ),
+              ),
+              Effect.map((login) => login.expires_in),
+            );
+          const devices = Array.from({ length: 20 }, makeDpopKey);
+          const first = yield* Effect.forEach(devices, lifetime);
+          expect(Math.min(...first)).toBeGreaterThanOrEqual(50 * 60);
+          expect(Math.max(...first)).toBeLessThanOrEqual(60 * 60);
+          expect(new Set(first).size).toBeGreaterThan(10);
+          // A shorter second login would close the device's socket while its app counts on the first.
+          expect(yield* Effect.forEach(devices, lifetime)).toEqual(first);
+        }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
     it.effect("renews a pairing-link DPoP session in place while its device keeps using it", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -408,7 +436,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
     );
 
-    it.effect("renews a T3 Connect session only until 24 hours after its approval", () =>
+    it.effect("renews a T3 Connect session only for a day, for the linked account's live sign-in", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const sessions = yield* SessionStore.SessionStore;
@@ -427,11 +455,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
               ),
             ),
           );
-        const renew = (token: string, thumbprint = key.thumbprint) =>
-          serverAuth.renewAccessToken(token, thumbprint, Effect.void);
-        const refused = (token: string, thumbprint = key.thumbprint) =>
+        const renew = (token: string) =>
+          serverAuth.renewAccessToken(
+            token,
+            key.thumbprint,
+            Effect.void,
+            Effect.succeedSome("user-123"),
+          );
+        const refused = (
+          token: string,
+          thumbprint = key.thumbprint,
+          signedIn = Option.some("user-123"),
+        ) =>
           serverAuth
-            .renewAccessToken(token, thumbprint, Effect.die("A refusal must not consume a proof."))
+            .renewAccessToken(
+              token,
+              thumbprint,
+              Effect.die("A refusal must not consume a proof."),
+              Effect.succeed(signedIn),
+            )
             .pipe(Effect.flip);
 
         const approved = yield* approve;
@@ -439,6 +481,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         expect((yield* refused(approved.access_token, makeDpopKey().thumbprint))._tag).toBe(
           "ServerAuthInvalidCredentialError",
         );
+        // Signed out of the account, or signed in to another one.
+        for (const account of [Option.none<string>(), Option.some("user-456")]) {
+          expect((yield* refused(approved.access_token, undefined, account))._tag).toBe(
+            "ServerAuthInvalidCredentialError",
+          );
+        }
         // Being renewable must not keep a socket open: without a renewal it closes after an hour.
         const closed = yield* sessions
           .awaitInvalidation(sessionId, key.thumbprint)
@@ -449,15 +497,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         // A device that slept past its token's hour still renews, on the same session.
         yield* TestClock.adjust("2 hours");
         const renewed = yield* renew(approved.access_token);
-        expect(renewed.expires_in).toBe(60 * 60);
+        // As long as a login from the relay, or the older of the two could end last.
+        expect(renewed.expires_in).toBe(approved.expires_in);
         expect((yield* sessions.verify(renewed.access_token)).sessionId).toBe(sessionId);
 
-        // Renewing late in the day gives only what is left of it, and then nothing renews.
+        // After a day nothing renews.
         yield* TestClock.adjust("20 hours");
         const late = yield* renew(renewed.access_token);
         yield* TestClock.adjust("30 minutes");
         const last = yield* renew(late.access_token);
-        expect(last.expires_in).toBe(30 * 60);
+        expect(last.expires_in).toBe(approved.expires_in);
         yield* TestClock.adjust("30 minutes");
         for (const token of [approved, renewed, late, last]) {
           expect(yield* refused(token.access_token)).toMatchObject({
@@ -471,7 +520,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         yield* secrets.set(CLOUD_LINK_REVOKED, new TextEncoder().encode("true"));
         expect((yield* refused(again.access_token))._tag).toBe("ServerAuthInvalidCredentialError");
         yield* secrets.remove(CLOUD_LINK_REVOKED);
-        expect((yield* renew(again.access_token)).expires_in).toBe(60 * 60);
+        expect((yield* renew(again.access_token)).expires_in).toBe(approved.expires_in);
 
         // Revoking the device reaches a session that expired but could still renew.
         yield* TestClock.adjust("2 hours");

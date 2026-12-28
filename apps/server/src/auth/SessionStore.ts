@@ -440,9 +440,11 @@ export class SessionStore extends Context.Service<
         /**
          * DPoP sessions of `subject` renew too, but only until `limit` after they were issued.
          * A token that expired before then still renews, so the session row's expiry stays the token's.
+         * Every renewal gets the full `ttl`, because a device's newest login must end last.
          */
         readonly bounded?: {
           readonly subject: string;
+          readonly ttl: Duration.Duration;
           readonly limit: Duration.Duration;
           readonly allowed: Effect.Effect<boolean, ServerAuthInternalError>;
         };
@@ -1073,8 +1075,7 @@ const make = Effect.gen(function* () {
         });
       }
       yield* input.consumeProof;
-      const fullTerm = DateTime.addDuration(now, input.ttl);
-      const expiresAt = bounded ? DateTime.min(fullTerm, renewableUntil) : fullTerm;
+      const expiresAt = DateTime.addDuration(now, (bounded ?? input).ttl);
       const extended = yield* authSessions
         .extend({
           sessionId: claims.sid,

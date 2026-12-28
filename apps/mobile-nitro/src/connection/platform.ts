@@ -116,6 +116,7 @@ const applicationActiveChanges = Stream.callback<
 );
 
 const layerWakeups = Wakeups.layer({
+  appState: { current: currentAppState, onChange: onAppStateChange },
   changes: Stream.mergeAll(
     [
       applicationActiveChanges,
@@ -135,6 +136,10 @@ const layerCapabilities = Layer.succeedContext(
       // Authorization compares sessions by reference, so this must return the atom's own object.
       identity: Effect.sync(() =>
         Option.fromNullishOr(appAtomRegistry.get(managedRelaySessionAtom)),
+      ),
+      signInProof: Effect.suspend(
+        () =>
+          appAtomRegistry.get(managedRelaySessionAtom)?.signInProof ?? Effect.succeedNone,
       ),
       clerkToken: Effect.gen(function* () {
         const session = appAtomRegistry.get(managedRelaySessionAtom);

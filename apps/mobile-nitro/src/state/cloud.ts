@@ -81,8 +81,7 @@ export const deregisterRelayEnvironment = createRuntimeCommand(connectionAtomRun
   label: "nitro:cloud:deregister-environment",
   concurrency: {
     mode: "serial",
-    key: (input: { readonly accountId: string; readonly environmentId: EnvironmentId }) =>
-      input.accountId,
+    key: (input: Parameters<typeof deregisterManagedRelayEnvironment>[1]) => input.accountId,
   },
   execute: (input, registry) => deregisterManagedRelayEnvironment(registry, input),
 });
@@ -138,6 +137,9 @@ const readRelayClerkToken = async () => {
   }
 };
 
+// No template: this token only says who is signed in.
+const readSignInProof = async () => (await nativeClerk().getToken("")) ?? null;
+
 function activate(): void {
   const user = nativeClerk().getUser();
   if (user === undefined) {
@@ -148,6 +150,7 @@ function activate(): void {
   setManagedRelaySession(appAtomRegistry, {
     accountId: user.id,
     readClerkToken: readRelayClerkToken,
+    readSignInProof,
   });
   rememberRelayAccount(user.id, readRelayClerkToken);
   const managedSession = appAtomRegistry.get(managedRelaySessionAtom);

@@ -17,7 +17,7 @@ import {
   type RtfDecoder,
   type RtfParagraph,
 } from "@t3tools/shared/rtf";
-import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
+import { rtfFormFieldChoices } from "@t3tools/shared/rtfFormField";
 import { notebookOutputGroups } from "@t3tools/shared/notebookOutput";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import { decodeHTMLAttribute } from "entities";
@@ -830,10 +830,13 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
     }
     return plain;
   }
+  // Oversized LaTeX is left out instead of failing the preview.
+  const latexFits = notebookText(data["text/latex"], Infinity).length <= NOTEBOOK_TEXT_LIMIT;
   const raw = notebookText(
     output.text ??
       (plainIsBlank ? undefined : data["text/plain"]) ??
       data["text/markdown"] ??
+      (latexFits ? data["text/latex"] : undefined) ??
       tracebackLines(output.traceback),
   );
   const text = terminalOutputPlainText(raw);
@@ -1113,15 +1116,15 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   };
   const nestedTablePropertiesHeader = /[\r\n]*\\\*[\r\n]*\\nesttableprops(?![A-Za-z])/y;
   // OpenOffice and StarWriter star the character style of a text run: {\*\cs7 text}.
-  const keptOptionalDestination = /\*[\r\n]*\\(?:(?:shpinst|footnote)(?![A-Za-z])|cs-?\d)/y;
+  const keptOptionalDestination = /\*[\r\n]*\\(?:(?:shpinst|do|footnote)(?![A-Za-z])|cs-?\d)/y;
   // \upr pairs an ANSI group with a {\*\ud} Unicode group; find where the Unicode text starts.
   const rtfToken = /[{}]|\\(?:bin(\d+) ?|[^])/g;
   const unicodeHeader = /[\r\n]*\{[\r\n]*\\\*[\r\n]*\\ud(?![A-Za-z]|-?\d) ?/y;
   // A MACROBUTTON field's text follows this header; (?![ \r\n]) keeps a failed match linear.
   const macroButtonHeader =
     /^ *MACROBUTTON +[^\s\\{}]+ [ \r\n]*(?![ \r\n])(?=(?:[^\\{}]|\\[^])*\}\})/;
-  const dropDownChoice = rtfDropDownChoices(source);
-  let shownEntry: number | undefined;
+  const formFieldChoice = rtfFormFieldChoices(source, characterStyles);
+  let shownChoice: ReturnType<typeof formFieldChoice>;
   const unicodeBody = (start: number) => {
     let depth = 0;
     rtfToken.lastIndex = start;
@@ -1190,7 +1193,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         continue;
       }
       if (next === "*") {
-        // Shape instructions are an optional destination, but a text box keeps its text there.
+        // Shape instructions, and the drawing objects used before Word 97, are optional
+        // destinations, but a text box keeps its text there.
         keptOptionalDestination.lastIndex = i;
         if (!keptOptionalDestination.test(source)) state.skip = true;
         i++;
@@ -1266,8 +1270,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           state.skip = false;
           i += button[0].length;
         } else if (field && !hidden(field)) {
-          shownEntry = dropDownChoice(i);
-          const glyph = rtfSymbolField(source, i);
+          shownChoice = formFieldChoice(i);
+          const glyph = typeof shownChoice === "string" ? shownChoice : rtfSymbolField(source, i);
           if (glyph) emit(glyph, false);
           else if (RTF_EMPTY_EQ_FIELD.test(source.slice(i, i + 4096))) {
             startParagraph();
@@ -1275,7 +1279,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
             state.skip = false;
           }
         }
-      } else if (word === "ffl" && i === shownEntry) {
+      } else if (word === "ffl" && i === shownChoice) {
         // A drop-down form field with no cached result shows the entry its instruction picks.
         decodeBytes();
         state.skip = false;
@@ -1341,7 +1345,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "intbl" || word === "pard") {
         state.paragraph.inTable = word === "intbl" || state.storyInTable;
         if (word === "pard") state.pageBreakBefore = false;
-      } else if (word === "shptxt") {
+      } else if (word === "shptxt" || word === "dptxbxtext") {
         // nestedRowEnd points into the outer lines, which stay held while the box is open.
         if (heldLines.length > state.lineStart) nestedRowEnd = -1;
         // Paragraph breaks inside the box must leave the outer paragraph pending.
