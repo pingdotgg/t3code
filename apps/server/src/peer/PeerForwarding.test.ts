@@ -763,7 +763,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
         undefined,
         100,
       ]);
-      expect(later[2]?.linkedSender).toEqual(sender);
+      expect(later[2]?.linkedSender).toEqual({ ...sender, receiverLabel: "Box" });
 
       // A plan-mode agent here may not steer that thread there: the box
       // refuses it, because the call carries the agent's own modes.
