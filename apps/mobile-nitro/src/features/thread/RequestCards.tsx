@@ -17,7 +17,7 @@ import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
 import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   ScrollView,
   ScrollViewContent,
@@ -51,7 +51,7 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { useScreenSize } from "./embedWidth.ts";
-import { MessageMarkdown } from "./MessageMarkdown.tsx";
+import { MarkdownImageLayoutContext, MessageMarkdown } from "./MessageMarkdown.tsx";
 
 const NOOP_SELECT = () => {};
 
@@ -649,13 +649,14 @@ function QuestionLayout(props: {
   const answers = useRef<ViewRef>(null);
   const [reserved, setReserved] = useState(0);
   // Nitro views report no layout events, so read the native frames after each commit.
-  useEffect(() => {
+  const measure = useCallback(() => {
     const frame = requestAnimationFrame(() => {
       if (answers.current === null || footer.current === null) return;
       setReserved(answers.current.getFrame().height + footer.current.getFrame().height);
     });
     return () => cancelAnimationFrame(frame);
-  });
+  }, [footer]);
+  useEffect(() => measure());
   return (
     <View layout={{ gap: 8, paddingTop: 4 }}>
       <ScrollView
@@ -675,7 +676,7 @@ function QuestionLayout(props: {
         <ScrollViewContent>{props.text}</ScrollViewContent>
       </ScrollView>
       <View ref={answers} layout={{ gap: 8 }}>
-        {props.children}
+        <MarkdownImageLayoutContext value={measure}>{props.children}</MarkdownImageLayoutContext>
       </View>
     </View>
   );
