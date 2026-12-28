@@ -833,6 +833,28 @@ it("does not resume a newer read-aloud operation after preparation fails", async
   expect(mocks.readAloud.state).toEqual({ id: "reply-b", status: "paused" });
 });
 
+it("does not let a canceled start resume speech during a newer start", async () => {
+  setup({ destination: THREAD_ENV });
+  mocks.readAloud.state = { id: "reply", status: "playing" };
+  mocks.prepareGate = true;
+  await using _screen = await render(<Probe />);
+  const first = mocks.voice.start();
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("preparing"));
+  const releaseFirst = mocks.prepareRelease;
+  mocks.voice.cancel();
+  mocks.prepareGate = false;
+  const second = mocks.voice.start();
+  releaseFirst?.();
+  await act(async () => {
+    await first;
+    await second;
+  });
+  expect(mocks.voice.state.phase).toBe("recording");
+  expect(mocks.readAloud.resume).not.toHaveBeenCalled();
+  expect(mocks.readAloud.state).toEqual({ id: "reply", status: "paused" });
+  await act(() => mocks.voice.stop());
+});
+
 it("does not jump read aloud while dictation is recording", async () => {
   setup({ destination: THREAD_ENV });
   mocks.readAloud.state = { id: "reply", status: "paused" };

@@ -148,6 +148,7 @@ export class VoiceInputSession {
   private readonly levelListeners = new Set<() => void>();
   private disposed = false;
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
+  private startAttempt = 0;
 
   constructor(key: SessionKey) {
     this.key = key;
@@ -369,6 +370,12 @@ export class VoiceInputSession {
       voiceInputBlocksSubmission(this.controller.currentState) &&
       this.target?.ownerKey !== target.ownerKey;
     if (busyElsewhere) return Promise.resolve();
+    if (
+      this.controller.currentState.phase !== "idle" &&
+      this.controller.currentState.phase !== "error"
+    )
+      return Promise.resolve();
+    const attempt = ++this.startAttempt;
     this.pendingSubmission = null;
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
@@ -385,9 +392,11 @@ export class VoiceInputSession {
       pausedReadAloud = readAloudController.getSnapshot();
     }
     await this.controller.start();
+    const stateAfterStart = this.controller.currentState;
     if (
+      attempt === this.startAttempt &&
       pausedReadAloud !== null &&
-      this.controller.currentState.phase !== "recording" &&
+      stateAfterStart.phase !== "recording" &&
       readAloudController.getSnapshot() === pausedReadAloud
     )
       await readAloudController.resume();
@@ -440,6 +449,7 @@ export class VoiceInputSession {
 
   dispose(): void {
     this.disposed = true;
+    this.startAttempt++;
     this.pendingSubmission = null;
     this.controller.dispose();
     this.listeners.clear();
