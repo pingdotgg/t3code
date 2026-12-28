@@ -4917,6 +4917,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         try: () => {
           session.inputCount += 1;
           process.write(PtyAdapter.ptyInput(data, binary));
+          // Without a viewer there is no delivery to compare, and a refused write must retire nothing.
+          if (viewerId === undefined) session.omittedQueries = [];
         },
         catch: writeError,
       });
