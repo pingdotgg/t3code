@@ -3158,7 +3158,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     readonly cleanDryRunDirs: ReadonlyArray<string> | undefined;
     readonly rewritePaths: ReadonlyArray<string>;
     readonly untrackedPaths: ReadonlySet<string>;
-    readonly capturedAt: number;
+    /** Kept as an exit: failing the probe would drop the token, and with it the guard against links. */
+    readonly capturedAt: Exit.Exit<number, VcsError>;
   }
 
   const preparedRestores = new WeakMap<VcsDriver.VcsPreparedRestore, GitPreparedRestore>();
@@ -3225,10 +3226,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     );
 
   /**
-   * Git converts line endings when it writes a file, so a restore would change files nobody has
-   * touched since the checkpoint, for good. With their own stat in the index, it passes over them.
-   * Old times only select them: a copy on Windows can keep the times of its source. Adding them
-   * hashes the content, so restore still writes whatever differs from the checkpoint.
+   * Git converts line endings when it writes, so a restore would change files nobody touched. With
+   * their stat in the index, it passes over them. Old times only select them, since a copy on
+   * Windows can keep its source's: adding hashes the content, so restore still writes what differs.
+   * Untraced: the restore has the span.
    */
   const stageUntouched = Effect.fnUntraced(function* (
     operation: string,
@@ -3243,18 +3244,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     }: GitPreparedRestore,
     onSpawn: () => void,
   ) {
+    if (Exit.isFailure(capturedAt)) return false;
     const old = yield* Effect.filter(
       // cat-file reads one path per line and drops a carriage return at its end.
       rewritePaths.filter((entry) => !/[\r\n]/.test(entry)),
       (entry) =>
         Effect.promise(() =>
           NodeFSP.lstat(path.join(topLevel, entry)).then(
-            (info) => info.isFile() && Math.max(info.mtimeMs, info.ctimeMs) < capturedAt,
+            (info) => info.isFile() && Math.max(info.mtimeMs, info.ctimeMs) < capturedAt.value,
             () => false,
           ),
         ),
       { concurrency: 32 },
     );
+    if (old.length === 0) return false;
     // Only files the checkpoint has: restore deletes any other from disk once the index lists it,
     // even an ignored one from before the turn that the turn staged. It has every untracked path.
     const tracked = old.filter((entry) => !untrackedPaths.has(entry));
@@ -3275,7 +3278,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ...tracked.filter((_, index) => types[index] === "blob"),
     ];
     if (untouched.length === 0) return false;
-    const staged = yield* execute({
+    return yield* execute({
       operation,
       cwd,
       args: [
@@ -3290,11 +3293,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ],
       stdin: untouched.map((entry) => `${entry.slice(prefix.length)}\0`).join(""),
       allowNonZeroExit: true,
-      // It runs the capture's clean filters, and stopping it would leave the index locked.
+      // It runs the capture's clean filters. A timeout fails the restore: on Windows the stopped
+      // Git leaves the index locked, so writing the files could not work either.
       timeoutMs: CHECKPOINT_PREPARATION_TIMEOUT_MS,
       onSpawn,
-    }).pipe(Effect.option);
-    return Option.exists(staged, ({ exitCode }) => exitCode === 0);
+    }).pipe(
+      Effect.map(({ exitCode }) => exitCode === 0),
+      Effect.catchIf(
+        (error) => error._tag !== "VcsProcessTimeoutError",
+        () => Effect.succeed(false),
+      ),
+    );
   });
 
   // A restore can change or remove a global ignore file kept inside the workspace, which exposes
@@ -3381,9 +3390,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       { concurrency: 32 },
     )).flat();
     if (links.length === 0) return false;
+    const since = yield* capturedAt;
     // Inside an older link too: the full restore goes through that one to undo the turn's edits.
     for (const { folder, birthtime } of links) {
-      if (Option.exists(birthtime, (madeAt) => madeAt.getTime() >= capturedAt)) {
+      if (Option.exists(birthtime, (madeAt) => madeAt.getTime() >= since)) {
         // Forced: a link inside one already removed is no longer there.
         yield* fileSystem
           .remove(folder, { force: true })
@@ -3697,7 +3707,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ]),
             // diff-files passes over assume-unchanged and skip-worktree files.
             flagged: hasFlaggedIndexEntries(input.cwd),
-            capturedAt: readCapturedAt(operation, input.cwd, input.checkpointRef),
+            capturedAt: readCapturedAt(operation, input.cwd, input.checkpointRef).pipe(Effect.exit),
             cleanDryRun: execute({
               operation,
               cwd: input.cwd,
@@ -3945,9 +3955,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           deletions.length > 0 &&
           ((yield* checkpointIgnores)?.paths.size ?? 0) > 0;
         if (plan !== undefined && !deletesIgnored && !deletesCheckpointIgnored) {
+          // Before the first deletion, so that a failure leaves the files as they are.
+          yield* keepUntouched;
           mutationStarted = true;
           if (yield* removeTargeted(input.cwd, prepared.topLevel, plan.toDelete, cleanDirs)) {
-            yield* keepUntouched;
             const written =
               plan.toRestore.length === 0 ||
               (yield* execute({
