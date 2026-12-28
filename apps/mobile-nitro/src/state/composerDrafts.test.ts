@@ -10,18 +10,26 @@ import {
   formatComposerContextReference,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
+import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
-const { writeDocumentFile, removeCacheFiles, environmentClears, unreadableDraft } = vi.hoisted(
-  () => ({
-    unreadableDraft: { text: "Saved by another build", context: { version: 999 } },
-    removeCacheFiles: vi.fn(async (_path: string) => {}),
-    writeDocumentFile: vi.fn(async (_name: string, _contents: string) => {}),
-    environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
-  }),
-);
+const {
+  writeDocumentFile,
+  removeCacheFiles,
+  environmentClears,
+  unreadableDraft,
+  savedEditInput,
+  setComposerModelSelection,
+} = vi.hoisted(() => ({
+  unreadableDraft: { text: "Saved by another build", context: { version: 999 } },
+  removeCacheFiles: vi.fn(async (_path: string) => {}),
+  writeDocumentFile: vi.fn(async (_name: string, _contents: string) => {}),
+  environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
+  savedEditInput: { current: undefined as unknown },
+  setComposerModelSelection: vi.fn(),
+}));
 
 vi.mock("../connection/environmentOwnedData.ts", () => ({
   clearWhenEnvironmentRemoved: (clear: (environmentId: string) => Promise<void> | void) =>
@@ -232,13 +240,24 @@ vi.mock("./composerAttachments.ts", () => ({
   moveDraftAttachments: vi.fn(),
   moveDraftImports: vi.fn(),
   readDraftAttachments: () => [],
+  uploadAttachmentsForSend: async () => ({ _tag: "Ready", references: [] }),
 }));
 vi.mock("./threads.ts", () => ({
   environmentThreadShells: {
     threadRefsAtom: Atom.make([ref]),
     quietThreadShellAtom: () => shell,
   },
-  threadEnvironment: { snapshotAtom: () => Atom.make(null) },
+  setComposerModelSelection,
+  selectThreadModel: vi.fn(),
+  threadEnvironment: {
+    snapshotAtom: () => Atom.make(null),
+    editQueuedRun: {
+      run: (_: unknown, { input }: { input: unknown }) =>
+        Effect.sync(() => {
+          savedEditInput.current = input;
+        }),
+    },
+  },
   environmentThreadDetails: {
     statusAtom: () => Atom.make("live"),
     quietThreadAtom: () => detail,
@@ -326,4 +345,78 @@ it("moves the unsent review note with the draft to the other machine", async () 
   } finally {
     stop();
   }
+});
+
+it("pins a picker model when saving a queued edit that followed the thread", async () => {
+  appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "queued" }] } });
+  savedEditInput.current = undefined;
+  const { beginQueuedRunEdit, saveQueuedRunEdit, selectComposerModel } =
+    await import("./threadRun.ts");
+  const environmentId = EnvironmentId.make("model-save");
+  const target = { environmentId, threadId: ThreadId.make("model-save") };
+  const original = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+  const picked = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+  beginQueuedRunEdit(target, {
+    runId,
+    messageId: MessageId.make("model-save-message"),
+    originalText: "original",
+    existingAttachments: [],
+    modelSelection: original,
+    originalModelSelection: original,
+    followsThreadSelection: true,
+  });
+  selectComposerModel(target, picked);
+
+  expect(await saveQueuedRunEdit(target, "changed", [], [])).toBeNull();
+  expect(savedEditInput.current).toMatchObject({ modelSelection: picked });
+});
+
+it("returns a picked queued-edit model to the composer when the run starts", async () => {
+  appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "queued" }] } });
+  setComposerModelSelection.mockClear();
+  const { beginQueuedRunEdit, composerDraftKey, selectComposerModel } =
+    await import("./threadRun.ts");
+  const environmentId = EnvironmentId.make("model-recovery");
+  const target = { environmentId, threadId: ThreadId.make("model-recovery") };
+  const original = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+  const picked = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+  beginQueuedRunEdit(target, {
+    runId,
+    messageId: MessageId.make("model-recovery-message"),
+    originalText: "original",
+    existingAttachments: [],
+    modelSelection: original,
+    originalModelSelection: original,
+    followsThreadSelection: true,
+  });
+  selectComposerModel(target, picked);
+  setComposerDraftText(composerDraftKey(target), "changed");
+
+  appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "running" }] } });
+  expect(setComposerModelSelection).toHaveBeenCalledWith(target, picked);
+  appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "queued" }] } });
+});
+
+it("does not leak a queued-edit model pick when the edit is canceled", async () => {
+  appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "queued" }] } });
+  setComposerModelSelection.mockClear();
+  const { beginQueuedRunEdit, endQueuedRunEdit, selectComposerModel } =
+    await import("./threadRun.ts");
+  const environmentId = EnvironmentId.make("model-cancel");
+  const target = { environmentId, threadId: ThreadId.make("model-cancel") };
+  const original = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+  const picked = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+  beginQueuedRunEdit(target, {
+    runId,
+    messageId: MessageId.make("model-cancel-message"),
+    originalText: "original",
+    existingAttachments: [],
+    modelSelection: original,
+    originalModelSelection: original,
+    followsThreadSelection: true,
+  });
+  selectComposerModel(target, picked);
+  endQueuedRunEdit(target);
+
+  expect(setComposerModelSelection).not.toHaveBeenCalled();
 });
