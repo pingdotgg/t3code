@@ -1696,8 +1696,7 @@ describe("sidebar thread group collapse", () => {
 });
 
 describe("sidebar thread group rows", () => {
-  // regression: #62559 grouped rows drew the project icon after the layout hid it, and never drew
-  // the project name
+  // regression: #62559 grouped rows drew a hidden project icon, #67875 and dropped the project name
   it("follows the layout for the project icon and name on a grouped row", async () => {
     const previousSettings = getClientSettings();
     __setClientSettingsForTests({

@@ -1801,10 +1801,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     (["top", "middle", "bottom"] as const)
       .filter((line) => line !== titleLine)
       .flatMap((line) => {
-        const tokens = props.layout[line];
-        // A spacer that only pushed a line's closing time to the right goes with the time.
-        const endsInTime = tokens.at(-1)?.id === "time" && tokens.at(-2)?.id === "spacer";
-        return withoutFolderItems(endsInTime ? tokens.slice(0, -2) : tokens);
+        const tokens = withoutFolderItems(props.layout[line]);
+        // With the time gone, the spacer after the name would push the next line's items away.
+        return tokens.length === 2 && tokens[0]?.id === "projectName" && tokens[1]?.id === "spacer"
+          ? tokens.slice(0, 1)
+          : tokens;
       })
       .concat(outlineEnd),
   );
