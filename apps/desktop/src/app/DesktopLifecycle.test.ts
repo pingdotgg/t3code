@@ -49,6 +49,7 @@ function layerElectronApp(
     setName: () => Effect.void,
     setAboutPanelOptions: () => Effect.void,
     setAppUserModelId: () => Effect.void,
+    setAsDefaultProtocolClient: () => Effect.void,
     getAppMetrics: Effect.succeed([]),
     setDockIcon: () => Effect.void,
     appendCommandLineSwitch: () => Effect.void,
@@ -268,16 +269,16 @@ describe("DesktopLifecycle", () => {
         return yield* Deferred.await(relaunched);
       }).pipe(
         Effect.provide(layer),
-        Effect.provideService(HostProcess.ExecutablePath, "/opt/T3 Code/t3code"),
+        Effect.provideService(HostProcess.ExecutablePath, "/opt/CabriCode/t3code"),
         Effect.provideService(HostProcess.Arguments, [
-          "/opt/T3 Code/t3code",
+          "/opt/CabriCode/t3code",
           "--no-sandbox",
-          "T3CODE://pair?token=spent",
-          "t3code://new?prompt=hello",
+          "CABRICODE://pair?token=spent",
+          "cabricode://new?prompt=hello",
         ]),
       );
 
-      assert.deepEqual(options, { execPath: "/opt/T3 Code/t3code", args: ["--no-sandbox"] });
+      assert.deepEqual(options, { execPath: "/opt/CabriCode/t3code", args: ["--no-sandbox"] });
     }),
   );
 

@@ -1,17 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
+import { useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
-import { View } from "react-native";
-import { FormSheet } from "react-native-screens";
-import { useResolveClassNames } from "uniwind";
 import * as Atom from "effect/reactivity/Atom";
 
+import { Sheet } from "../../components/ui/Sheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { AccountView } from "../cloud/AccountView";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 
-// iOS shows the account in a sheet of its own: the iPhone Duo's side rail never takes the bars
-// of Clerk's navigation stack inside a native-stack screen.
+// iOS shows the account in a sheet of its own, which can open over any screen, Welcome included.
 const accountSheetAtom = Atom.make<"closed" | "open" | "closing">("closed").pipe(Atom.keepAlive);
 
 export const accountSheetPresentedAtom = Atom.make((get) => get(accountSheetAtom) !== "closed");
@@ -33,6 +31,7 @@ const hostLayersAtom = Atom.make<readonly object[]>([]).pipe(Atom.keepAlive);
  * out of the window, so the most recently mounted host presents it.
  */
 export function AccountSheetHost() {
+  const gt = useGT();
   const [layer] = useState(() => ({}));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this host as a presentation layer while it is mounted
   useEffect(() => {
@@ -45,19 +44,11 @@ export function AccountSheetHost() {
   function onDismiss() {
     appAtomRegistry.set(accountSheetAtom, "closed");
   }
-  const containerStyle = useResolveClassNames("bg-sheet");
   if (!ownsSheet || presentation === "closed" || !hasCloudPublicConfig()) return null;
   return (
-    <FormSheet
-      isOpen={presentation === "open"}
-      nativeContainerStyle={containerStyle}
-      onDismiss={onDismiss}
-      onNativeDismiss={onDismiss}
-    >
-      <View collapsable={false} className="absolute inset-0">
-        <AccountView onClose={closeAccount} />
-      </View>
-    </FormSheet>
+    <Sheet title={gt`Account`} open={presentation === "open"} fullHeight onClose={onDismiss}>
+      <AccountView onClose={closeAccount} />
+    </Sheet>
   );
 }
 

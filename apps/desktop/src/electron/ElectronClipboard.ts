@@ -19,7 +19,7 @@ class ClipboardUnfocusedError extends Schema.TaggedError<ClipboardUnfocusedError
   {},
 ) {
   override get message(): string {
-    return "T3 Code lost focus before the image was copied. Copy it again.";
+    return "CabriCode lost focus before the image was copied. Copy it again.";
   }
 }
 

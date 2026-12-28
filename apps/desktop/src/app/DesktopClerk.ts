@@ -1,6 +1,4 @@
-import { createClerkBridge } from "@clerk/electron";
 import * as NodeURL from "node:url";
-import { storage } from "@clerk/electron/storage";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,43 +19,19 @@ import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { readPairingAppLink } from "@t3tools/shared/remote";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isExecutableFileWithNode } from "@t3tools/shared/shell";
-import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as DesktopCabriCodeAuth from "./DesktopCabriCodeAuth.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 
-declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
-
-export class DesktopClerkBridgeInitializationError extends Schema.TaggedError<DesktopClerkBridgeInitializationError>()(
-  "DesktopClerkBridgeInitializationError",
-  {
-    stateDir: Schema.String,
-    isDevelopment: Schema.Boolean,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return `Failed to initialize the desktop Clerk bridge for state directory "${this.stateDir}" (development: ${this.isDevelopment}).`;
-  }
-}
-
-export class DesktopClerkBridgeCleanupError extends Schema.TaggedError<DesktopClerkBridgeCleanupError>()(
-  "DesktopClerkBridgeCleanupError",
-  {
-    stateDir: Schema.String,
-    isDevelopment: Schema.Boolean,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return `Failed to clean up the desktop Clerk bridge for state directory "${this.stateDir}" (development: ${this.isDevelopment}).`;
-  }
-}
-
+/**
+ * App startup and incoming links: the profile path, the single-instance lock and link routing.
+ * Named for the upstream module it tracks; cloud sign-in itself lives in `DesktopCabriCodeAuth`.
+ */
 export class DesktopClerk extends Context.Service<
   DesktopClerk,
   {
@@ -74,6 +48,7 @@ export class DesktopClerk extends Context.Service<
       | ElectronApp.ElectronApp
       | ElectronDialog.ElectronDialog
       | ElectronWindow.ElectronWindow
+      | DesktopCabriCodeAuth.DesktopCabriCodeAuth
       | DesktopState.DesktopState
       | DesktopWebLinks.DesktopWebLinks
       | Scope.Scope
@@ -81,43 +56,12 @@ export class DesktopClerk extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopClerk") {}
 
-function resolveDesktopClerkFrontendApiHostname(
-  publishableKey: string | undefined,
-): string | undefined {
-  const normalizedKey = publishableKey?.trim();
-  if (!normalizedKey) return undefined;
-
-  try {
-    return clerkFrontendApiHostnameFromPublishableKey(normalizedKey);
-  } catch {
-    return undefined;
-  }
-}
-
-export const desktopClerkFrontendApiHostname = resolveDesktopClerkFrontendApiHostname(
-  typeof __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__ === "undefined"
-    ? undefined
-    : __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__,
-);
-
 const decodeLaunchInstanceMetadata = Schema.decodeUnknownOption(
   Schema.Struct({
     stageLabel: Schema.Literals(["Dev", "Beta", "Nightly"]),
     execPath: Schema.String,
   }),
 );
-
-function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean) {
-  return createClerkBridge({
-    storage: storage({ path: tokenDirectory }),
-    manageSingleInstanceLock: false,
-    passkeys: true,
-    renderer: {
-      scheme: ElectronProtocol.getDesktopScheme(isDevelopment),
-      host: ElectronProtocol.DESKTOP_HOST,
-    },
-  });
-}
 
 // Matches devSupervisedLaunchFlag in apps/desktop/scripts/dev-electron.mjs.
 const DEV_SUPERVISED_LAUNCH_FLAG = "--t3code-dev-supervised";
@@ -129,7 +73,7 @@ export const make = Effect.gen(function* () {
   const shell = yield* ElectronShell.ElectronShell;
   const path = yield* Path.Path;
 
-  // Must not yield: the bridge registers a scheme Electron rejects once ready.
+  // Must not yield: Electron opens the profile and delivers launch links as soon as it is ready.
   const userDataPath = yield* DesktopUserData.resolveUserDataPath(environment);
   yield* electronApp.setPath("userData", userDataPath);
 
@@ -138,7 +82,7 @@ export const make = Effect.gen(function* () {
     (environment.platform === "linux" ? env.APPIMAGE?.trim() : undefined) ||
     (yield* HostProcess.ExecutablePath);
   const { baseName, stageLabel } = environment.branding;
-  // Clerk skips the profile lock on macOS. Interrupt before runtime construction because quit is asynchronous.
+  // Interrupt before runtime construction because quit is asynchronous.
   if (!(yield* electronApp.requestSingleInstanceLock({ stageLabel, execPath }))) {
     yield* electronApp.quit;
     return yield* Effect.interrupt;
@@ -179,31 +123,7 @@ export const make = Effect.gen(function* () {
     handleOpenFile(file);
   });
 
-  yield* Effect.acquireRelease(
-    Effect.try({
-      try: () =>
-        createDesktopClerkBridge(
-          path.resolve(environment.stateDir, "clerk"),
-          environment.isDevelopment,
-        ),
-      catch: (cause) =>
-        new DesktopClerkBridgeInitializationError({
-          stateDir: environment.stateDir,
-          isDevelopment: environment.isDevelopment,
-          cause,
-        }),
-    }),
-    (bridge) =>
-      Effect.try({
-        try: () => bridge.cleanup(),
-        catch: (cause) =>
-          new DesktopClerkBridgeCleanupError({
-            stateDir: environment.stateDir,
-            isDevelopment: environment.isDevelopment,
-            cause,
-          }),
-      }).pipe(Effect.orDie),
-  );
+  yield* DesktopCabriCodeAuth.registerProtocolClient();
 
   return DesktopClerk.of({
     configure: Effect.fn("desktop.clerk.configure")(function* (options) {
@@ -211,6 +131,7 @@ export const make = Effect.gen(function* () {
       const electronDialog = yield* ElectronDialog.ElectronDialog;
       const electronWindow = yield* ElectronWindow.ElectronWindow;
       const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
+      const cloudAuth = yield* DesktopCabriCodeAuth.DesktopCabriCodeAuth;
       const { quitClosedWindows } = yield* DesktopState.DesktopState;
       const context = yield* Effect.context<ElectronWindow.ElectronWindow>();
       const runPromise = Effect.runPromiseWith(context);
@@ -282,6 +203,12 @@ export const make = Effect.gen(function* () {
         return true;
       };
 
+      const completeCloudSignIn = (value: string | undefined) => {
+        const callback = DesktopCabriCodeAuth.readAuthCallback(value, environment.isDevelopment);
+        if (callback === null) return false;
+        void runPromise(cloudAuth.receiveCallback(callback));
+        return true;
+      };
       const startProviderAuthHandoff = (value: string | undefined) => {
         if (!value) return false;
         const request = readCodexAuthHandoff(value, environment.isDevelopment);
@@ -310,9 +237,10 @@ export const make = Effect.gen(function* () {
         return true;
       };
       const resumeProviderAuth = (value: string | undefined) => {
+        if (!value) return false;
+        const desktopOrigin = ElectronProtocol.getDesktopOrigin(environment.isDevelopment);
         const destination = providerAuthReturnUrl(value);
-        const expectedOrigin = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://app`;
-        if (!destination?.startsWith(`${expectedOrigin}/`)) return false;
+        if (!destination?.startsWith(`${desktopOrigin}/`)) return false;
         void runPromise(
           Effect.gen(function* () {
             const mainWindow = yield* electronWindow.currentMainOrFirst;
@@ -328,19 +256,24 @@ export const make = Effect.gen(function* () {
         return true;
       };
       const openAppLink = (value: string | undefined) => {
-        if (!value || (promptLinkAppPath(value) === null && readPairingAppLink(value) === null))
-          return false;
+        if (!value) return false;
+        // The renderer reads the same link with the same shared parsers.
+        if (promptLinkAppPath(value) === null && readPairingAppLink(value) === null) return false;
         void runPromise(webLinks.receive(value));
         return true;
       };
       const args = yield* HostProcess.Arguments;
-      args.some((value) => startProviderAuthHandoff(value) || openAppLink(value));
+      args.some(
+        (value) =>
+          completeCloudSignIn(value) || startProviderAuthHandoff(value) || openAppLink(value),
+      );
       const openWebLink = (url: string) => {
         if (!DesktopWebLinks.isWebLink(url)) return false;
         void runPromise(webLinks.receive(url));
         return true;
       };
       handleOpenUrl = (url) =>
+        completeCloudSignIn(url) ||
         startProviderAuthHandoff(url) ||
         resumeProviderAuth(url) ||
         openWebLink(url) ||
@@ -376,11 +309,14 @@ export const make = Effect.gen(function* () {
         if (
           argv?.some(
             (value) =>
-              startProviderAuthHandoff(value) || resumeProviderAuth(value) || openAppLink(value),
+              completeCloudSignIn(value) ||
+              startProviderAuthHandoff(value) ||
+              resumeProviderAuth(value) ||
+              openAppLink(value),
           )
         )
           return;
-        // Clerk handles its own app-scheme OAuth callbacks; never treat them as a channel switch.
+        // A link the app does not know is still not a request to switch channels.
         const hasAppSchemeUrl = argv?.some((value) =>
           value.toLowerCase().startsWith(appSchemePrefix),
         );

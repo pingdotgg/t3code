@@ -240,7 +240,7 @@ function SortableRouteRow({
                 {" · "}
                 <SharedTooltipTrigger
                   render={<span />}
-                  label={<T>Removed when you sign out of T3 Connect or switch accounts.</T>}
+                  label={<T>Removed when you sign out of CabriCode Cloud or switch accounts.</T>}
                 >
                   {gt`paired directly`}
                 </SharedTooltipTrigger>
@@ -268,8 +268,8 @@ function SortableRouteRow({
           }
           label={
             <T>
-              Pair this address so it keeps working without T3 Connect. The host lists this device
-              under Sharing & access.
+              Pair this address so it keeps working without CabriCode Cloud. The host lists this
+              device under Sharing & access.
             </T>
           }
         >

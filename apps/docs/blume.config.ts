@@ -30,43 +30,31 @@ function sidebarFromReadme() {
 }
 
 export default defineConfig({
-  title: "T3 Code Docs",
+  title: "CabriCode Docs",
   description:
-    "How to install, use, and run T3 Code, the open-source control plane for coding agents.",
-  logo: { image: "/logo.svg", text: "Code", href: "https://t3.codes" },
-  github: { owner: "pingdotgg", repo: "t3code", dir: "apps/docs" },
+    "How to install, use, and run CabriCode, a self-hostable control plane for coding agents.",
+  logo: { text: "CabriCode", href: "https://github.com/ElCabrii/CabriCode" },
+  github: { owner: "ElCabrii", repo: "CabriCode", dir: "apps/docs" },
   theme: { mode: "dark", toggle: false },
   content: { root: DOCS_ROOT },
   navigation: {
     sidebar: sidebarFromReadme(),
-    actions: [{ href: "https://t3.codes/download", label: "Download" }],
-    // The footer lists GitHub as a text link, like t3.codes.
+    actions: [{ href: "https://github.com/ElCabrii/CabriCode/releases", label: "Download" }],
+    // The footer lists GitHub as a text link.
     repo: false,
   },
-  // Mirrors the t3.codes footer in apps/marketing/src/layouts/Layout.astro.
   footer: {
-    copyright: `© ${new Date().getFullYear()} T3 Tools Inc · MIT licensed`,
+    copyright:
+      "CabriCode is an unofficial fork based on the MIT-licensed T3 Code source code, not affiliated with or endorsed by T3 Tools, Inc.",
     links: [
-      { label: "GitHub", href: "https://github.com/pingdotgg/t3code" },
-      { label: "Discord", href: "https://discord.gg/jn4EGJjrvv" },
-      { label: "Download", href: "https://t3.codes/download" },
-      {
-        label: "iOS app",
-        href: "https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824",
-      },
-      {
-        label: "Android app",
-        href: "https://play.google.com/store/apps/details?id=com.t3tools.t3code",
-      },
-      { label: "Terms", href: "https://t3.codes/terms-of-service" },
-      { label: "Privacy", href: "https://t3.codes/privacy-policy" },
-      { label: "Security", href: "https://t3.codes/security-policy" },
+      { label: "GitHub", href: "https://github.com/ElCabrii/CabriCode" },
+      { label: "Download", href: "https://github.com/ElCabrii/CabriCode/releases" },
+      { label: "Security", href: "https://github.com/ElCabrii/CabriCode/security" },
     ],
   },
   ai: { openInChat: false },
   feedback: false,
-  // apps/marketing serves the site-wide robots.txt.
   seo: { robots: false },
-  // Served from apps/marketing's output at t3.codes/docs.
-  deployment: { site: "https://t3.codes", base: "/docs" },
+  // No `site`: CabriCode publishes these docs on no address of its own yet.
+  deployment: { base: "/docs" },
 });

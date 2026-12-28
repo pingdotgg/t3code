@@ -34,6 +34,10 @@ final class HybridSecureTextFieldView: HybridSecureTextFieldViewSpec {
     didSet { view.field.isEnabled = editable }
   }
 
+  var credential: String = "" {
+    didSet { if credential != oldValue { view.setCredential(credential) } }
+  }
+
   private var styleDirty = true
 
   func clear() throws {
@@ -65,7 +69,7 @@ final class HybridSecureTextFieldView: HybridSecureTextFieldViewSpec {
 }
 
 /// A one-line UITextField kept out of the keyboard's learning, suggestions and password saving,
-/// like apps/mobile's SecretTextInput.
+/// like apps/mobile's SecretTextInput, unless `setCredential` opts it in.
 final class SecureTextFieldHostView: UIView, UITextFieldDelegate {
   let field = UITextField()
   var onChange: (any Callback<(String), Void>)?
@@ -114,6 +118,16 @@ final class SecureTextFieldHostView: UIView, UITextFieldDelegate {
     field.isSecureTextEntry = !revealed
     field.text = nil
     field.text = text
+  }
+
+  /// Opts a sign-in form into password autofill; anything else is a secret to keep out of it.
+  func setCredential(_ credential: String) {
+    switch credential {
+    case "username": field.textContentType = .username
+    case "password": field.textContentType = .password
+    default: field.textContentType = .oneTimeCode
+    }
+    field.keyboardType = credential == "username" ? .emailAddress : .default
   }
 
   @objc private func textChanged() {

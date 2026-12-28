@@ -1149,15 +1149,31 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export interface DesktopCloudUser {
+  readonly id: string;
+  readonly name: string;
+  readonly email: string;
+  readonly image: string | null;
+}
+
+/** Cloud sign-in owned by the desktop main process. The session token never reaches the renderer. */
+export interface DesktopCloudAuth {
+  /** Null only when there is no session; rejects when the cloud could not answer. */
+  getSession: () => Promise<{ readonly user: DesktopCloudUser } | null>;
+  /** A short-lived relay subject token. Null only when the session is no longer valid. */
+  getJwt: () => Promise<string | null>;
+  /** Opens the sign-in page in the system browser; `onSessionChanged` reports the result. */
+  signIn: () => Promise<void>;
+  signOut: () => Promise<void>;
+  onSessionChanged: (listener: () => void) => () => void;
+}
+
 export interface DesktopBridge {
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
   chooseCustomFrontend?: () => Promise<void>;
-  readonly connectConfig?: {
-    readonly clerkPublishableKey: string;
-    readonly clerkJwtTemplate: string;
-    readonly relayUrl: string;
-  } | null;
+  readonly connectConfig?: { readonly relayUrl: string } | null;
+  readonly cloudAuth?: DesktopCloudAuth;
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
   /** `null` until the desktop host has read the login shell's environment; ask again later. */

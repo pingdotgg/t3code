@@ -30,6 +30,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as CabriCodeTunnelClient from "./CabriCodeTunnelClient.ts";
 import * as RelayClientLedger from "./RelayClientLedger.ts";
 
 export type CloudManagedEndpointRuntimeStatus =
@@ -46,7 +47,7 @@ export type CloudManagedEndpointRuntimeStatus =
     }
   | {
       readonly status: "running";
-      readonly providerKind: "cloudflare_tunnel";
+      readonly providerKind: "cloudflare_tunnel" | "cabricode_tunnel";
       readonly pid: number;
       readonly tunnelId?: string;
       readonly tunnelName?: string;
@@ -56,8 +57,9 @@ export type CloudManagedEndpointRuntimeStatus =
       readonly providerKind: RelayManagedEndpointRuntimeConfig["providerKind"];
     };
 
-/** What the running cloudflared reports about itself. `null` fields are not known yet. */
+/** What the running connector reports about itself. `null` fields are not known yet. */
 export interface ConnectorFacts {
+  /** The in-process `cabricode_tunnel` client has no process; it counts up from 2 ** 31. */
   readonly pid: number;
   readonly readyConnections: number | null;
   /** The public tunnel hostname from the remote config cloudflared receives once it connects. */
@@ -125,6 +127,22 @@ interface ActiveConnector {
   readonly automaticHttp2: boolean;
   readonly superseded: Ref.Ref<ActiveConnector | null>;
 }
+
+/** The in-process tunnel client. At most one of it and `ActiveConnector` runs. */
+interface ActiveTunnelClient {
+  readonly pid: number;
+  readonly scope: Scope.Closeable;
+  readonly configKey: string;
+  readonly config: RelayManagedEndpointRuntimeConfig;
+  readonly inspect: Effect.Effect<CabriCodeTunnelClient.TunnelConnectorState>;
+}
+
+/** Above every real process id, so a connector never reads as some other process. */
+const FIRST_TUNNEL_CLIENT_PID = 2 ** 31;
+
+/** Whether `ConnectorFacts.pid` names the in-process `cabricode_tunnel` client. */
+export const isTunnelClientPid = (pid: number | null) =>
+  pid !== null && pid >= FIRST_TUNNEL_CLIENT_PID;
 
 // An instantly failing relay client otherwise respawns ~100 times/sec and exhausts V8 via tracing.
 const isRotatingFileSinkError = Schema.is(RotatingFileSinkError);
@@ -285,6 +303,9 @@ export const make = Effect.gen(function* () {
   // Without T3 Connect no connector ever runs, whoever asks for one.
   const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
   const activeRef = yield* Ref.make<ActiveConnector | null>(null);
+  const tunnelClient = yield* CabriCodeTunnelClient.CabriCodeTunnelClient;
+  const tunnelClientRef = yield* Ref.make<ActiveTunnelClient | null>(null);
+  let nextTunnelClientPid = FIRST_TUNNEL_CLIENT_PID;
   const desiredConfigRef = yield* Ref.make<RelayManagedEndpointRuntimeConfig | null>(null);
   const connectedOrConfiguredAtRef = yield* Ref.make(0);
   const tunnelWanted = yield* SubscriptionRef.make(false);
@@ -1046,10 +1067,77 @@ export const make = Effect.gen(function* () {
     );
   };
 
+  const stopTunnelClient = Ref.getAndSet(tunnelClientRef, null).pipe(
+    Effect.flatMap((active) => (active ? Scope.close(active.scope, Exit.void) : Effect.void)),
+    Effect.uninterruptible,
+  );
+
+  const startTunnelClient = Effect.fn("CloudManagedEndpointRuntime.startTunnelClient")(function* (
+    config: RelayManagedEndpointRuntimeConfig,
+  ): Effect.fn.Return<CloudManagedEndpointRuntimeStatus> {
+    const { providerKind, tunnelId, tunnelName } = config;
+    if (tunnelClient === null) return { status: "unsupported", providerKind };
+    const running = (pid: number) =>
+      ({
+        status: "running",
+        providerKind: "cabricode_tunnel",
+        pid,
+        ...(tunnelId ? { tunnelId } : {}),
+        ...(tunnelName ? { tunnelName } : {}),
+      }) satisfies CloudManagedEndpointRuntimeStatus;
+    const configKey = runtimeConfigKey(config);
+    const active = yield* Ref.get(tunnelClientRef);
+    if (active?.configKey === configKey) return running(active.pid);
+    yield* stopTunnelClient;
+    const scope = yield* Scope.make("sequential");
+    const pid = nextTunnelClientPid++;
+    return yield* tunnelClient
+      .start(config, {
+        connected: Clock.currentTimeMillis.pipe(
+          Effect.flatMap((now) => Ref.set(connectedOrConfiguredAtRef, now)),
+          Effect.andThen(Queue.offer(tunnelConnections, undefined)),
+          Effect.andThen(Queue.offer(readinessChanges, undefined)),
+          Effect.asVoid,
+        ),
+        disconnected: Effect.asVoid(Queue.offer(readinessChanges, undefined)),
+        // Recovery replaces a dead token, and marks the link revoked when the cloud refuses it too.
+        rejected: (reason) => offerRecovery(config, { rejected: reason === "token_replaced" }),
+      })
+      .pipe(
+        Scope.provide(scope),
+        Effect.flatMap(({ inspect }) =>
+          Ref.set(tunnelClientRef, { pid, scope, configKey, config, inspect }),
+        ),
+        Effect.as(running(pid)),
+        Effect.onInterrupt(() => Scope.close(scope, Exit.void)),
+        Effect.catch((error) =>
+          Scope.close(scope, Exit.void).pipe(
+            Effect.andThen(
+              Effect.logWarning("Failed to start the tunnel client", { cause: error }),
+            ),
+            Effect.as({
+              status: "failed",
+              providerKind,
+              // Retrying cannot help: neither the listener nor the stored token changes by itself.
+              failure: "unsupported-platform",
+              reason: error.message,
+              ...(tunnelId ? { tunnelId } : {}),
+              ...(tunnelName ? { tunnelName } : {}),
+            } satisfies CloudManagedEndpointRuntimeStatus),
+          ),
+        ),
+      );
+  });
+
   reconcileConfig = Effect.fn("CloudManagedEndpointRuntime.reconcileConfig")(function* (
     config,
     superseded = null,
   ) {
+    if (config?.providerKind === "cabricode_tunnel") {
+      yield* stopActive;
+      return yield* startTunnelClient(config);
+    }
+    yield* stopTunnelClient;
     if (!config || config.providerKind !== "cloudflare_tunnel") {
       yield* stopActive;
       return config
@@ -1268,6 +1356,12 @@ export const make = Effect.gen(function* () {
     pid: number,
     stillDead: Effect.Effect<boolean>,
   ) {
+    const client = yield* Ref.get(tunnelClientRef);
+    if (client?.pid === pid) {
+      if (!(yield* stillDead)) return false;
+      yield* stopTunnelClient;
+      return (yield* startTunnelClient(client.config)).status === "running";
+    }
     const active = yield* Ref.get(activeRef);
     if (!active || Number(active.child.pid) !== pid || !(yield* stillDead)) return false;
     yield* Effect.logWarning(
@@ -1292,6 +1386,18 @@ export const make = Effect.gen(function* () {
     );
 
   const inspectConnector = Effect.gen(function* () {
+    const client = yield* Ref.get(tunnelClientRef);
+    if (client) {
+      const { connected, hostname, origin } = yield* client.inspect;
+      return {
+        pid: client.pid,
+        readyConnections: connected ? 1 : 0,
+        hostname,
+        origin,
+        protocol: "websocket",
+        connectedOrConfiguredAt: Ref.get(connectedOrConfiguredAtRef),
+      } satisfies ConnectorFacts;
+    }
     const active = yield* Ref.get(activeRef);
     if (!active || !(yield* active.child.isRunning.pipe(Effect.orElseSucceed(() => false)))) {
       return null;

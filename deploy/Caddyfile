@@ -1,0 +1,21 @@
+{
+	# Pairing links and tickets travel in URLs and headers, and must not end up in an error log.
+	log default {
+		format filter {
+			request>uri delete
+			request>headers delete
+		}
+	}
+}
+
+{$CLOUD_DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy cloud:8080
+}
+
+*.{$TUNNEL_BASE_DOMAIN} {
+	tls {
+		dns {$CADDY_DNS_PROVIDER} {$CADDY_DNS_TOKEN}
+	}
+	reverse_proxy cloud:8080
+}

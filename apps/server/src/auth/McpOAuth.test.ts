@@ -9,6 +9,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Etag from "effect/http/Etag";
@@ -105,10 +106,14 @@ const withRoutes = <A, E>(
 ) =>
   Effect.gen(function* () {
     const clock = yield* Clock.Clock;
+    const config = yield* ConfigProvider.ConfigProvider;
     let routerAuth: EnvironmentAuth.EnvironmentAuth["Service"] | undefined;
     const layerRoutes = makeLayerRoutes((auth) => {
       routerAuth = auth;
-    }, linkState).pipe(Layer.provideMerge(Layer.succeed(Clock.Clock, clock)));
+    }, linkState).pipe(
+      Layer.provide(ConfigProvider.layer(config)),
+      Layer.provideMerge(Layer.succeed(Clock.Clock, clock)),
+    );
     return yield* Effect.acquireUseRelease(
       Effect.sync(() => HttpRouter.toWebHandler(layerRoutes, { disableLogger: true })),
       (web) =>
@@ -753,7 +758,7 @@ it.effect(
 
       const onTunnel = yield* handoff("box.example.ts.net");
       const hosted = new URL(onTunnel.location);
-      expect(`${hosted.origin}${hosted.pathname}`).toBe("https://app.t3.codes/approve-agent");
+      expect(`${hosted.origin}${hosted.pathname}`).toBe("https://app.example.test/approve-agent");
       expect(hosted.searchParams.get("environment")).toEqual(expect.any(String));
       hosted.searchParams.delete("environment");
       expect(hosted.searchParams.toString()).toBe(onTunnel.query);
@@ -762,7 +767,13 @@ it.effect(
       expect(elsewhere.location).toBe(`/connect-agent?${elsewhere.query}`);
       const peerLink = yield* handoff("box.example.ts.net", true);
       expect(peerLink.location).toBe(`/connect-agent?${peerLink.query}`);
-    }),
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { T3CODE_HOSTED_APP_URL: "https://app.example.test" } }),
+        ),
+      ),
+    ),
 );
 
 it.effect("one-click approves only access the browser session holds the scopes for", () =>
@@ -907,7 +918,7 @@ it("matches loopback redirects on everything but the port, and https redirects e
 });
 
 it.effect(
-  "gives outside clients thread links that do not need T3 Connect when a policy turns it off",
+  "gives outside clients thread links that do not need CabriCode Cloud when a policy turns it off",
   () => {
     const layerPolicy = ManagedPolicy.layerTest({
       schemaVersion: 1,
@@ -944,7 +955,7 @@ it.effect(
       );
       expect(scope).toBeDefined();
       const link = McpInvocationContext.threadLinkFor(scope!, ThreadId.make("thread-1"));
-      expect(link.startsWith("https://app.t3.codes/")).toBe(false);
+      expect(link.startsWith("https://app.example.test/")).toBe(false);
     }).pipe(
       Effect.provide(
         McpOAuth.layerMcpClientAuthenticator.pipe(

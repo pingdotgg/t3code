@@ -685,7 +685,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           put(MediaStore.MediaColumns.MIME_TYPE, baseMime)
           put(
             MediaStore.MediaColumns.RELATIVE_PATH,
-            "${if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES}/T3 Code",
+            "${if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES}/CabriCode",
           )
           put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
@@ -1608,7 +1608,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     private const val CAPTURE_KEY = "t3_uikit_camera_photo"
     private var composerCamera: ComposerCamera? = null
     @Volatile private var pendingCapture: PendingCapture? = null
-    private const val PERMS_PREFS = "com.t3tools.nitrotrial.permissions"
+    private const val PERMS_PREFS = "com.cabricode.mobile.permissions"
     private const val KEY_ASKED_CAMERA = "asked_camera"
     private val requestSeq = AtomicInteger(0)
     private val mainHandler = Handler(Looper.getMainLooper())

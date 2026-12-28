@@ -1,3 +1,4 @@
+import { configureHostedAppUrl } from "./connectAuth.ts";
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId, type ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import { describe, expect, it } from "vite-plus/test";
@@ -19,6 +20,8 @@ import {
   threadLinkContextReferences,
   toComposerContextId,
 } from "./composerContextReferences.ts";
+
+configureHostedAppUrl("https://app.example.test");
 
 const ctx = (value: string) => value as ComposerContextId;
 
@@ -549,9 +552,9 @@ describe("threadLinkContextReferences", () => {
   it("makes a chip of a copied link, a v2 link, and a labeled link, titled here", () => {
     const pasted = threadLinkContextReferences(
       [
-        "https://app.t3.codes/threads/env-1/t1",
+        "https://app.example.test/threads/env-1/t1",
         "<t3-thread://v2/env-1/t2>",
-        "[Written](https://app.t3.codes/threads/env-2/t3)",
+        "[Written](https://app.example.test/threads/env-2/t3)",
       ].join(" "),
       [],
       ({ threadId }) => (threadId === "t3" ? undefined : `Title ${threadId}`),

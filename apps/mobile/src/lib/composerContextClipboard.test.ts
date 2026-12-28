@@ -1,3 +1,4 @@
+import { configureHostedAppUrl } from "@t3tools/shared/connectAuth";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -62,6 +63,8 @@ vi.mock("./uuid", () => ({ uuidv4: () => `import-${++mocks.sequence}` }));
 
 import { importComposerContextClipboard } from "./composerContextClipboard";
 import { createComposerContextHistory } from "./composerContext";
+
+configureHostedAppUrl("https://app.example.test");
 
 const image = {
   version: 1 as const,
@@ -254,7 +257,7 @@ describe("mobile context clipboard imports", () => {
 
   it("pastes a thread link as a chip only where the destination's agent reads its machine", async () => {
     const text = [
-      "https://app.t3.codes/threads/destination/local-thread",
+      "https://app.example.test/threads/destination/local-thread",
       "<t3-thread://v2/source/foreign-thread>",
     ].join(" ");
     const result = await importComposerContextClipboard(

@@ -15,6 +15,7 @@ interface NativeProps extends SharedViewProps {
   fontSize?: number;
   revealed?: boolean;
   editable?: boolean;
+  credential?: string;
 }
 
 declare module "nitro-ui-renderer" {
@@ -43,6 +44,9 @@ const NativeSecureTextField = registerView("SecureTextFieldView", () => new Secu
   editable: (view, value) => {
     view.editable = value ?? true;
   },
+  credential: (view, value) => {
+    view.credential = value ?? "";
+  },
 });
 
 const FIELD_HEIGHT = 44;
@@ -54,6 +58,8 @@ const FIELD_HEIGHT = 44;
 export function SecureTextField(props: {
   readonly placeholder: string;
   readonly editable?: boolean;
+  /** For a sign-in form: the system may fill the field and save it. A username is never masked. */
+  readonly credential?: "username" | "password";
   readonly onChangeText: (text: string) => void;
   readonly onSubmit?: (text: string) => void;
   readonly onMount?: (view: SecureTextFieldView | null) => void;
@@ -61,6 +67,7 @@ export function SecureTextField(props: {
   const theme = useTheme();
   const m = useMessages();
   const [revealed, setRevealed] = useState(false);
+  const username = props.credential === "username";
   const latest = useRef(props);
   useLayoutEffect(() => {
     latest.current = props;
@@ -85,17 +92,25 @@ export function SecureTextField(props: {
         textColor={theme.foreground}
         placeholderColor={theme.tertiary}
         fontSize={17}
-        revealed={revealed}
+        revealed={revealed || username}
+        credential={props.credential ?? ""}
         editable={props.editable ?? true}
         layout={{ flex: 1, height: FIELD_HEIGHT }}
       />
-      <Pressable
-        onPress={() => setRevealed((shown) => !shown)}
-        accessibilityTitle={revealed ? m(msg("Hide secret")) : m(msg("Show secret"))}
-        layout={{ width: 32, height: FIELD_HEIGHT, justifyContent: "center", alignItems: "center" }}
-      >
-        <Icon name={revealed ? "eye.slash" : "eye"} size={17} color={theme.muted} />
-      </Pressable>
+      {username ? null : (
+        <Pressable
+          onPress={() => setRevealed((shown) => !shown)}
+          accessibilityTitle={revealed ? m(msg("Hide secret")) : m(msg("Show secret"))}
+          layout={{
+            width: 32,
+            height: FIELD_HEIGHT,
+            justifyContent: "center",
+            alignItems: "center",
+          }}
+        >
+          <Icon name={revealed ? "eye.slash" : "eye"} size={17} color={theme.muted} />
+        </Pressable>
+      )}
     </View>
   );
 }

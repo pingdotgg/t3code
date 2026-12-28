@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 
 import { assert, it } from "@effect/vitest";
 
-import { TRIAGE_PLAYBOOK } from "./triagePrompt.ts";
+import { CABRICODE_TRIAGE_PLAYBOOK, TRIAGE_PLAYBOOK } from "./triagePrompt.ts";
 
 it("stays byte-identical to .github/triage/PLAYBOOK.md", () => {
   // Older releases fetch the repository playbook.
@@ -13,4 +13,10 @@ it("stays byte-identical to .github/triage/PLAYBOOK.md", () => {
     "../../../../.github/triage/PLAYBOOK.md",
   );
   assert.equal(TRIAGE_PLAYBOOK, NodeFS.readFileSync(canonicalPath, "utf8"));
+});
+
+it("never sends a session to T3 Code's repository or services", () => {
+  assert.notMatch(CABRICODE_TRIAGE_PLAYBOOK, /pingdotgg|t3\.codes|T3 Code|newer playbook/);
+  assert.include(CABRICODE_TRIAGE_PLAYBOOK, "repos/ElCabrii/CabriCode --jq");
+  assert.include(CABRICODE_TRIAGE_PLAYBOOK, "## 4. Get the source");
 });

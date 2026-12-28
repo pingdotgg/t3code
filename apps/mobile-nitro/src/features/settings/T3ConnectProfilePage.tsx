@@ -1,5 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage, findErrorTraceId } from "@t3tools/client-runtime/errors";
+import {
+  errorDisplayMessage,
+  findErrorTraceId,
+  translatableError,
+} from "@t3tools/client-runtime/errors";
 import {
   hostRequestObservedLabel,
   managedRelaySessionAtom,
@@ -13,7 +17,12 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { RelayClientEnvironmentRecord, RelayHostRequest } from "@t3tools/contracts/relay";
+import {
+  isManagedTunnelProviderKind,
+  type RelayClientEnvironmentRecord,
+  type RelayHostRequest,
+} from "@t3tools/contracts/relay";
+import { T3UIKit } from "app-t3uikit";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -25,12 +34,14 @@ import { copyText } from "../../platform/native.ts";
 import { formatRelativeTimeSentence, requestedAgo } from "@t3tools/client-runtime/relative-time";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import {
+  cloudAccountAtom,
   decideManagedRelayHostRequestCommand,
   deregisterRelayEnvironment,
   useManagedRelayHostRequests,
   managedRelayQueries,
-  presentCloudAccount,
   relayEnvironmentDiscovery,
+  signOutOfConnect,
+  startCloudAccount,
 } from "../../state/cloud.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -38,6 +49,8 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { RELAY_URL } from "../../cloud/config.ts";
+import { AccountSignInForm } from "./AccountSignInForm.tsx";
 import { requestConnectOnboarding } from "./connectOnboarding.ts";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
 
@@ -54,7 +67,7 @@ function endpointLabel(
   environment: RelayClientEnvironmentRecord,
   resolve: MessageResolver,
 ): string {
-  return environment.endpoint.providerKind === "cloudflare_tunnel"
+  return isManagedTunnelProviderKind(environment.endpoint.providerKind)
     ? resolve(msg("Managed tunnel"))
     : resolve(msg("Activity publishing only"));
 }
@@ -77,10 +90,51 @@ function useManagedRelayEnvironments() {
   };
 }
 
-export const accountSheetOpenAtom = Atom.make(false).pipe(
+let native: T3UIKit | undefined;
+const uikit = () => (native ??= new T3UIKit());
+
+/** What the open account sheet shows. Fixed while it is open, so it never swaps as it closes. */
+const accountSheetAtom = Atom.make<"closed" | "sign-in" | "profile">("closed").pipe(
   Atom.keepAlive,
+  Atom.withLabel("nitro:t3-connect:account-sheet"),
+);
+
+export const accountSheetOpenAtom = Atom.make((get) => get(accountSheetAtom) !== "closed").pipe(
   Atom.withLabel("nitro:t3-connect:account-sheet-open"),
 );
+
+function AccountSheet() {
+  const page = useAtomValue(accountSheetAtom);
+  if (page === "closed") return null;
+  return page === "profile" ? (
+    <T3ConnectProfilePage />
+  ) : (
+    <AccountSignInForm
+      onSignedIn={() => {
+        // Closed by hand while signing in: a sheet above or after it must stay.
+        if (appAtomRegistry.get(accountSheetAtom) === "sign-in") uikit().dismissSheet();
+      }}
+    />
+  );
+}
+
+async function signOut() {
+  const confirmed = await confirmAlert({
+    title: mNow(msg("Sign out?")),
+    message: mNow(msg("Servers reached through this account are removed from this device.")),
+    confirmTitle: mNow(msg("Sign out")),
+    destructive: true,
+  });
+  if (!confirmed) return;
+  uikit().dismissSheet();
+  await signOutOfConnect().catch((error: unknown) =>
+    showAlert(
+      mNow(msg("Could not sign out")),
+      errorDisplayMessage(error) ?? mNow(msg("Try again in a moment.")),
+      [{ title: mNow(msg("OK")), style: "cancel" }],
+    ),
+  );
+}
 
 /** apps/mobile's HostRequestsSection. Mounted only while the sheet is open, since it polls. */
 function HostRequestRows() {
@@ -116,7 +170,7 @@ function HostRequestRows() {
     );
   };
 
-  const muted = (key: string, text: string, color = theme.clerkForegroundMuted) => (
+  const muted = (key: string, text: string, color = theme.muted) => (
     <Text key={key} fontSize={14} color={color} numberOfLines={0}>
       {text}
     </Text>
@@ -131,7 +185,7 @@ function HostRequestRows() {
       <Text
         fontSize={16}
         fontWeight={primary ? "semibold" : "regular"}
-        color={primary ? theme.clerkForeground : theme.clerkForegroundMuted}
+        color={primary ? theme.foreground : theme.muted}
       >
         {label}
       </Text>
@@ -143,17 +197,17 @@ function HostRequestRows() {
       <Text
         fontSize={12}
         fontWeight="medium"
-        color={theme.clerkForegroundMuted}
+        color={theme.muted}
         layout={{ paddingLeft: 24, paddingRight: 24, paddingTop: 32, paddingBottom: 16 }}
       >
         {m(msg("Machines waiting to join")).toUpperCase()}
       </Text>
-      <View layout={{ height: 1 }} style={{ background: theme.clerkBorder }} />
+      <View layout={{ height: 1 }} style={{ background: theme.separator }} />
       {requests.error !== null ? (
-        <ClerkCell key="host-requests-error">
+        <ProfileCell key="host-requests-error">
           <View layout={{ flex: 1 }}>{muted("error", requests.error, theme.danger)}</View>
           {action("retry", m(msg("Retry")), requests.refresh, true)}
-        </ClerkCell>
+        </ProfileCell>
       ) : null}
       {list.map((request) => {
         const code = verifiedHostRequestCode(request);
@@ -161,20 +215,15 @@ function HostRequestRows() {
         const { hostName, platform, arch, version } = request.reported;
         const requested = formatRelativeTimeSentence(request.createdAt, requestedAgo, m, now);
         return (
-          <ClerkCell key={request.requestId}>
+          <ProfileCell key={request.requestId}>
             <View layout={{ flex: 1, gap: 4 }}>
-              <Text
-                fontSize={16}
-                color={theme.clerkForeground}
-                numberOfLines={1}
-                iosRenderer="label"
-              >
+              <Text fontSize={16} color={theme.foreground} numberOfLines={1} iosRenderer="label">
                 {hostName}
               </Text>
               {muted(
                 "reported",
                 m(
-                  msg`Reported: ${{ platform }} ${{ arch }}, ${{ product: "T3 Code" }} ${{ version }}`,
+                  msg`Reported: ${{ platform }} ${{ arch }}, ${{ product: "CabriCode" }} ${{ version }}`,
                 ),
               )}
               {observed ? muted("observed", m(msg`Seen from ${{ observed }}`)) : null}
@@ -184,7 +233,7 @@ function HostRequestRows() {
                   <Text
                     key="code"
                     fontSize={16}
-                    color={theme.clerkForeground}
+                    color={theme.foreground}
                     {...(typography.monoFont === undefined ? {} : { font: typography.monoFont })}
                   >
                     {code}
@@ -221,19 +270,19 @@ function HostRequestRows() {
                 )}
               </View>
             </View>
-          </ClerkCell>
+          </ProfileCell>
         );
       })}
     </View>
   );
 }
 
-/** apps/mobile's T3ConnectProfilePage: the account's registered servers, inside Clerk's profile. */
+/** apps/mobile's T3ConnectProfilePage: the account's registered servers, under who is signed in. */
 function T3ConnectProfilePage() {
   const theme = useTheme();
   const m = useMessages();
   const environmentsState = useManagedRelayEnvironments();
-  const sheetOpen = useAtomValue(accountSheetOpenAtom);
+  const account = useAtomValue(cloudAccountAtom);
   const [deregisteringId, setDeregisteringId] = useState<EnvironmentId | null>(null);
   const pending = useRef(false);
   // Hide cached rows by linkedAt until refresh; re-linking changes linkedAt and restores them.
@@ -296,7 +345,7 @@ Trace ID: ${{ traceId }}`)
     const confirmed = await confirmAlert({
       title: mNow(msg("Deregister server?")),
       message: mNow(
-        msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
+        msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "CabriCode Cloud" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
       ),
       confirmTitle: mNow(msg("Deregister")),
       destructive: true,
@@ -319,38 +368,38 @@ Trace ID: ${{ traceId }}`)
   const rows: ReactNode[] = [];
   if (environmentsState.error !== null) {
     rows.push(
-      <ClerkRow
+      <ProfileRow
         key="error"
-        title={m(msg`Could not load ${{ product: "T3 Connect" }} environments`)}
+        title={m(msg`Could not load ${{ product: "CabriCode Cloud" }} environments`)}
         subtitle={environmentsState.error}
       />,
     );
     if (errorTraceId !== null) {
       rows.push(
         <Pressable key="trace" onPress={() => copyText(errorTraceId)}>
-          <ClerkCell>
-            <Text fontSize={16} fontWeight="semibold" color={theme.clerkForeground}>
+          <ProfileCell>
+            <Text fontSize={16} fontWeight="semibold" color={theme.foreground}>
               {m(msg("Copy trace ID"))}
             </Text>
-          </ClerkCell>
+          </ProfileCell>
         </Pressable>,
       );
     }
   } else if (initialLoad) {
     rows.push(
-      <ClerkCell key="loading">
-        <Text fontSize={16} color={theme.clerkForegroundMuted}>
+      <ProfileCell key="loading">
+        <Text fontSize={16} color={theme.muted}>
           {m(msg("Loading environments"))}
         </Text>
-      </ClerkCell>,
+      </ProfileCell>,
     );
   } else if (environments.length === 0) {
     rows.push(
-      <ClerkRow
+      <ProfileRow
         key="empty"
         title={m(msg("No servers registered"))}
         subtitle={m(
-          msg`Link a server from its local Settings to reach it through ${{ product: "T3 Connect" }}.`,
+          msg`Link a server from its local Settings to reach it through ${{ product: "CabriCode Cloud" }}.`,
         )}
       />,
     );
@@ -358,13 +407,13 @@ Trace ID: ${{ traceId }}`)
     for (const environment of environments) {
       const busy = deregisteringId === environment.environmentId;
       rows.push(
-        <ClerkRow
+        <ProfileRow
           key={environment.environmentId}
           title={environment.label}
           subtitle={`${linkedAtLabel(environment.linkedAt, m)} · ${endpointLabel(environment, m)}`}
           accessory={
             busy ? (
-              <Text fontSize={14} color={theme.clerkForegroundMuted}>
+              <Text fontSize={14} color={theme.muted}>
                 {m(msg("Deregistering…"))}
               </Text>
             ) : (
@@ -373,7 +422,7 @@ Trace ID: ${{ traceId }}`)
                 layout={{ width: 30, height: 30, alignItems: "center", justifyContent: "center" }}
                 style={{ opacity: deregisteringId === null ? 1 : 0.5 }}
               >
-                <Icon name="ellipsis" size={18} color={theme.clerkForegroundMuted} />
+                <Icon name="ellipsis" size={18} color={theme.muted} />
               </Pressable>
             )
           }
@@ -385,7 +434,7 @@ Trace ID: ${{ traceId }}`)
   return (
     <ScrollPage
       paddingBottom={32}
-      background={theme.clerkPage}
+      background={theme.sheet}
       refreshControl={{
         refreshing: environmentsState.isPending && environmentsState.data !== null,
         onRefresh: () => {
@@ -396,24 +445,34 @@ Trace ID: ${{ traceId }}`)
         },
       }}
     >
-      {sheetOpen ? <HostRequestRows key="host-requests" /> : null}
+      <View key="account">
+        <ProfileRow title={account?.email ?? ""} subtitle={m(msg("Signed in"))} />
+        <Pressable onPress={() => void signOut()}>
+          <ProfileCell>
+            <Text fontSize={16} fontWeight="semibold" color={theme.danger}>
+              {m(msg("Sign out"))}
+            </Text>
+          </ProfileCell>
+        </Pressable>
+      </View>
+      <HostRequestRows key="host-requests" />
       <View key="header">
         <Text
           fontSize={12}
           fontWeight="medium"
-          color={theme.clerkForegroundMuted}
+          color={theme.muted}
           layout={{ paddingLeft: 24, paddingRight: 24, paddingTop: 32, paddingBottom: 16 }}
         >
           {m(msg("Registered servers")).toUpperCase()}
         </Text>
-        <View layout={{ height: 1 }} style={{ background: theme.clerkBorder }} />
+        <View layout={{ height: 1 }} style={{ background: theme.separator }} />
       </View>
       {rows}
       <Text
         key="footer"
         fontSize={12}
         lineHeight={18}
-        color={theme.clerkForegroundMuted}
+        color={theme.muted}
         numberOfLines={0}
         layout={{ paddingLeft: 24, paddingRight: 24, paddingTop: 24 }}
       >
@@ -423,7 +482,7 @@ Trace ID: ${{ traceId }}`)
   );
 }
 
-function ClerkCell(props: { readonly children: ReactNode }) {
+function ProfileCell(props: { readonly children: ReactNode }) {
   const theme = useTheme();
   return (
     <View>
@@ -440,60 +499,75 @@ function ClerkCell(props: { readonly children: ReactNode }) {
       >
         {props.children}
       </View>
-      <View layout={{ height: 1 }} style={{ background: theme.clerkBorder }} />
+      <View layout={{ height: 1 }} style={{ background: theme.separator }} />
     </View>
   );
 }
 
-function ClerkRow(props: {
+function ProfileRow(props: {
   readonly title: string;
   readonly subtitle: string;
   readonly accessory?: ReactNode;
 }) {
   const theme = useTheme();
   return (
-    <ClerkCell>
+    <ProfileCell>
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={16} color={theme.clerkForeground} numberOfLines={1} iosRenderer="label">
+        <Text fontSize={16} color={theme.foreground} numberOfLines={1} iosRenderer="label">
           {props.title}
         </Text>
-        <Text fontSize={14} color={theme.clerkForegroundMuted} numberOfLines={2}>
+        <Text fontSize={14} color={theme.muted} numberOfLines={2}>
           {props.subtitle}
         </Text>
       </View>
       {props.accessory}
-    </ClerkCell>
+    </ProfileCell>
   );
 }
 
-let connectPage: ViewController | undefined;
+let accountPage: ViewController | undefined;
 
-/** Opens apps/mobile's T3 Account sheet. The T3 Connect page's React root is made once and reused. */
+/** Opens apps/mobile's account sheet: sign-in, or the profile. Its React root is made once. */
 export function openAccount(): void {
-  if (connectPage === undefined) {
-    connectPage = new ViewController();
+  void presentAccount().catch((error: unknown) =>
+    showAlert(
+      mNow(msg("Could not open your account")),
+      errorDisplayMessage(error) ?? mNow(msg("Try again in a moment.")),
+      [{ title: mNow(msg("OK")), style: "cancel" }],
+    ),
+  );
+}
+
+async function presentAccount(): Promise<void> {
+  if (RELAY_URL === "") throw translatableError(msg("This build has no account server."));
+  await startCloudAccount();
+  if (appAtomRegistry.get(accountSheetOpenAtom)) return;
+  if (accountPage === undefined) {
+    accountPage = new ViewController();
     renderRoot(
       <RegistryContext.Provider value={appAtomRegistry}>
-        <T3ConnectProfilePage />
+        <AccountSheet />
       </RegistryContext.Provider>,
-      connectPage,
+      accountPage,
     );
   }
-  const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId ?? null;
-  if (accountId !== null) {
-    managedRelayQueries.refreshHostRequests(appAtomRegistry, accountId);
-    managedRelayQueries.refreshEnvironments(appAtomRegistry, accountId);
+  const before = appAtomRegistry.get(cloudAccountAtom)?.userId ?? null;
+  if (before !== null) {
+    managedRelayQueries.refreshHostRequests(appAtomRegistry, before);
+    managedRelayQueries.refreshEnvironments(appAtomRegistry, before);
   }
-  appAtomRegistry.set(accountSheetOpenAtom, true);
-  void presentCloudAccount(
-    connectPage,
-    (signedInAccountId) => {
-      void requestConnectOnboarding(signedInAccountId).catch(() => undefined);
-    },
+  appAtomRegistry.set(accountSheetAtom, before === null ? "sign-in" : "profile");
+  uikit().presentSheet(
+    accountPage,
+    mNow(msg("Account")),
+    "",
+    () => {},
     () => {
-      appAtomRegistry.set(accountSheetOpenAtom, false);
+      appAtomRegistry.set(accountSheetAtom, "closed");
+      const after = appAtomRegistry.get(cloudAccountAtom)?.userId ?? null;
+      if (after !== null && after !== before) {
+        void requestConnectOnboarding(after).catch(() => undefined);
+      }
     },
-  ).catch(() => {
-    appAtomRegistry.set(accountSheetOpenAtom, false);
-  });
+  );
 }

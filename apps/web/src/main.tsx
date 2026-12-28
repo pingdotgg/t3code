@@ -6,31 +6,29 @@ import ReactDOM from "react-dom/client";
 import "@fontsource-variable/inter";
 import "./index.css";
 
+import { configureHostedAppUrl } from "@t3tools/shared/connectAuth";
 import { trackKeyboardLayout } from "@t3tools/shared/keyboardLayout";
-import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./cloud/publicConfig";
+import { hasCloudPublicConfig } from "./cloud/publicConfig";
 import { isElectron } from "./env";
+import { configuredHostedAppUrl } from "./hostedPairing";
 import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
 import { preloadConnectOnboardingDialog } from "./components/cloud/ConnectOnboardingDialogHost";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
 
+configureHostedAppUrl(configuredHostedAppUrl());
+
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
 import.meta.hot?.dispose(stopTrackingKeyboardLayout);
 
 const router = startAppServices();
 
-const cloudConfig = resolveCloudPublicConfig();
-const { clerkPublishableKey } = cloudConfig;
-
 const app = <AppRoot router={router} />;
 
-// Split by runtime to keep Clerk out of local startup and clerk-js out of browser builds.
-const managedAuthShellModule = hasCloudPublicConfig(cloudConfig)
-  ? isElectron
-    ? import("./components/clerk/ElectronManagedAuthShell")
-    : import("./components/clerk/BrowserManagedAuthShell")
-  : null;
+// Split out so an app without a cloud never downloads it.
+const cloudEnabled = hasCloudPublicConfig();
+const managedAuthModule = cloudEnabled ? import("./cloud/managedAuth") : null;
 
 const initialRouteLoad = router.load();
 if (isElectron) {
@@ -43,20 +41,18 @@ if (isElectron) {
 }
 
 export const startup = Promise.all([
-  managedAuthShellModule?.then((module) => module.default) ?? null,
-  hasCloudPublicConfig(cloudConfig)
-    ? preloadConnectOnboardingDialog().catch(() => undefined)
-    : null,
+  managedAuthModule?.then((module) => module.ManagedRelayAuthProvider) ?? null,
+  cloudEnabled ? preloadConnectOnboardingDialog().catch(() => undefined) : null,
   // Chained so settings have usually hydrated; English resolves without a chunk load.
   initialRouteLoad.then(whenLocaleReady),
 ])
-  .then(([ManagedAuthShell]) => {
+  .then(([ManagedRelayAuthProvider]) => {
     // Route chunk failures resolve router.load() and surface later through the error boundary.
     if (chunkLoadState.reloadScheduled) return;
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <React.StrictMode>
-        {ManagedAuthShell && clerkPublishableKey ? (
-          <ManagedAuthShell publishableKey={clerkPublishableKey}>{app}</ManagedAuthShell>
+        {ManagedRelayAuthProvider ? (
+          <ManagedRelayAuthProvider>{app}</ManagedRelayAuthProvider>
         ) : (
           app
         )}

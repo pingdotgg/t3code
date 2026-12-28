@@ -1,0 +1,82 @@
+import * as Effect from "effect/Effect";
+import * as HttpEffect from "effect/http/HttpEffect";
+import * as HttpMiddleware from "effect/http/HttpMiddleware";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Layer from "effect/Layer";
+
+import { INVITATION_HEADER } from "../auth/auth.ts";
+import * as AuthService from "../auth/AuthService.ts";
+import * as CloudConfig from "../config.ts";
+import * as CloudApi from "./cloudApi.ts";
+import * as RelayApi from "./relayApi.ts";
+
+const layerAuthRoutes = HttpRouter.use(
+  Effect.fnUntraced(function* (router) {
+    const auth = yield* AuthService.AuthService;
+    yield* router.add("*", "/api/auth/*", HttpEffect.fromWebHandler(auth.handler));
+  }),
+);
+
+/** Issue links work in any browser: they open the issue in the web app. */
+const layerIssueRedirect = HttpRouter.use(
+  Effect.fnUntraced(function* (router) {
+    const { webOrigins, publicOrigin } = yield* CloudConfig.CloudConfig;
+    yield* router.add(
+      "GET",
+      "/cabricode/issue/:key",
+      HttpRouter.params.pipe(
+        Effect.map(({ key = "" }) => {
+          const search = new URLSearchParams({ q: key, status: "all" });
+          return HttpServerResponse.redirect(`${webOrigins[0] ?? publicOrigin}/issues?${search}`);
+        }),
+      ),
+    );
+  }),
+);
+
+const layerNotFound = HttpRouter.add("*", "/*", HttpServerResponse.empty({ status: 404 }));
+
+const NATIVE_ORIGIN = /^cabricode(-dev)?:\/\//;
+const MAX_AGE_SECONDS = 86_400;
+
+const layerCors = HttpRouter.middleware(
+  Effect.gen(function* () {
+    const { webOrigins } = yield* CloudConfig.CloudConfig;
+    // Only these requests carry the session cookie.
+    const authCors = HttpMiddleware.cors({
+      allowedOrigins: (origin) => webOrigins.includes(origin) || NATIVE_ORIGIN.test(origin),
+      allowedMethods: ["GET", "POST", "OPTIONS"],
+      allowedHeaders: ["authorization", "content-type", INVITATION_HEADER],
+      exposedHeaders: ["set-auth-token", "x-retry-after"],
+      credentials: true,
+      maxAge: MAX_AGE_SECONDS,
+    });
+    // The rest takes bearer and DPoP tokens, never a cookie, so any origin may call it.
+    const apiCors = HttpMiddleware.cors({
+      allowedMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+      allowedHeaders: ["authorization", "b3", "traceparent", "content-type", "dpop"],
+      exposedHeaders: ["traceparent", "www-authenticate", "retry-after"],
+      maxAge: MAX_AGE_SECONDS,
+    });
+    return (httpEffect) =>
+      Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+        (request.url.startsWith("/api/auth/") ? authCors : apiCors)(httpEffect),
+      );
+  }),
+  { global: true },
+);
+
+/** Every route the cloud serves on its own hostname. */
+export const layer = Layer.mergeAll(
+  RelayApi.layer,
+  CloudApi.layer,
+  layerAuthRoutes,
+  layerIssueRedirect,
+  layerNotFound,
+).pipe(
+  Layer.provide(layerCors),
+  // Delegated ids exceed the router's 100 characters.
+  Layer.provide(Layer.succeed(HttpRouter.RouterConfig, { maxParamLength: 512 })),
+);

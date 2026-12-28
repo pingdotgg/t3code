@@ -86,9 +86,12 @@ const DESKTOP_LAUNCH = [
   /^scripts\/(smoke-desktop-app\.ts|fixtures\/desktop-launch\/)/,
 ];
 
-const OWN_TEST_JOB = new Set(["t3", "@t3tools/web", "@t3tools/monorepo"]);
+const OWN_TEST_JOB = new Set(["t3", "@t3tools/web", "@t3tools/monorepo", "@cabricode/fork-tests"]);
 // Packages whose `test` task lives in vite.config.ts (for Vite+ caching) rather than package.json scripts.
 const VITE_TASK_TEST_PACKAGES = new Set([
+  "@cabricode/cloud",
+  "@cabricode/fork-tests",
+  "@cabricode/issue-tracker-cabricode",
   "@t3tools/client-runtime",
   "@t3tools/contracts",
   "@t3tools/desktop",

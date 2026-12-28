@@ -19,31 +19,17 @@ afterAll(() => {
   NodeFS.rmSync(clerkStateDir, { recursive: true, force: true });
 });
 
-const { createClerkBridgeMock, requestSingleInstanceLockMock, storageAdapter, storageMock } =
-  vi.hoisted(() => ({
-    createClerkBridgeMock: vi.fn(),
-    requestSingleInstanceLockMock: vi.fn((_additionalData?: Record<string, unknown>) => true),
-    storageAdapter: {
-      getItem: vi.fn(),
-      setItem: vi.fn(),
-      removeItem: vi.fn(),
-    },
-    storageMock: vi.fn(),
-  }));
-
-vi.mock("@clerk/electron", () => ({
-  createClerkBridge: createClerkBridgeMock,
+const { requestSingleInstanceLockMock } = vi.hoisted(() => ({
+  requestSingleInstanceLockMock: vi.fn((_additionalData?: Record<string, unknown>) => true),
 }));
 
-vi.mock("@clerk/electron/storage", () => ({
-  storage: storageMock,
-}));
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as DesktopCabriCodeAuth from "./DesktopCabriCodeAuth.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
@@ -54,6 +40,13 @@ const ignoreWebLinks = DesktopWebLinks.DesktopWebLinks.of({
   receive: () => Effect.void,
   setRendererReady: () => Effect.void,
 });
+
+const cloudAuthReceiving = (receiveCallback: (callback: { readonly token: string }) => void) =>
+  ({
+    receiveCallback: (callback: { readonly token: string }) =>
+      Effect.sync(() => receiveCallback(callback)),
+  }) as unknown as DesktopCabriCodeAuth.DesktopCabriCodeAuth["Service"];
+const ignoreCloudAuth = cloudAuthReceiving(() => undefined);
 
 const ignoreDialog = {
   showMessageBox: () => Effect.succeed({ response: 1, checkboxChecked: false }),
@@ -103,6 +96,10 @@ const layerDesktopClerk = (
     quit: Effect.sync(() => {
       events.push("quit");
     }),
+    setAsDefaultProtocolClient: (scheme: string) =>
+      Effect.sync(() => {
+        events.push(`setAsDefaultProtocolClient:${scheme}`);
+      }),
     on: (name: string, listener: (...args: unknown[]) => void) =>
       Effect.acquireRelease(
         Effect.sync(() => {
@@ -131,9 +128,7 @@ const layerDesktopClerk = (
 
 describe("DesktopClerk", () => {
   beforeEach(() => {
-    createClerkBridgeMock.mockReset();
     requestSingleInstanceLockMock.mockReset().mockReturnValue(true);
-    storageMock.mockReset();
   });
 
   it.each([
@@ -141,29 +136,24 @@ describe("DesktopClerk", () => {
       name: "packaged macOS",
       isDevelopment: false,
       platform: "darwin" as const,
-      userData: "/tmp/app-data/t3code-v2",
+      userData: "/tmp/app-data/cabricode",
     },
     {
       name: "packaged Windows",
       isDevelopment: false,
       platform: "win32" as const,
-      userData: "/tmp/app-data/t3code-v2",
+      userData: "/tmp/app-data/cabricode",
     },
     {
       name: "development",
       isDevelopment: true,
       platform: "win32" as const,
-      userData: "/tmp/app-data/t3code-dev",
+      userData: "/tmp/app-data/cabricode-dev",
     },
   ])(
-    "creates the bridge before startup can yield to the event loop ($name)",
+    "finishes pre-ready setup before startup can yield to the event loop ($name)",
     ({ isDevelopment, platform, userData }) => {
       const events: string[] = [];
-      storageMock.mockReturnValue(storageAdapter);
-      createClerkBridgeMock.mockImplementation(() => {
-        events.push("createClerkBridge");
-        return { cleanup: vi.fn(), isPrimaryInstance: true };
-      });
       // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- The assertion IS that the layer builds synchronously; it.effect would mask a regression to async.
       Effect.runSync(
         Effect.scoped(
@@ -179,20 +169,14 @@ describe("DesktopClerk", () => {
         "on:second-instance",
         "on:open-url",
         "on:open-file",
-        "createClerkBridge",
+        `setAsDefaultProtocolClient:${isDevelopment ? "cabricode-dev" : "cabricode"}`,
       ]);
-      assert.deepEqual(storageMock.mock.calls, [
-        [{ path: NodePath.posix.resolve(clerkStateDir, "clerk") }],
-      ]);
-      assert.strictEqual(createClerkBridgeMock.mock.calls[0]?.[0]?.storage, storageAdapter);
     },
   );
 
   it.effect.each(["before configure", "after configure"] as const)(
     "reveals the running window when a second instance launches %s",
     (entry) => {
-      storageMock.mockReturnValue(storageAdapter);
-      createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
       const quit = vi.fn();
       const listeners = new Map<string, (...args: unknown[]) => void>();
       const revealed = Promise.withResolvers<unknown>();
@@ -224,14 +208,13 @@ describe("DesktopClerk", () => {
         Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
         Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
         Effect.provide(DesktopState.layer),
+        Effect.provideService(DesktopCabriCodeAuth.DesktopCabriCodeAuth, ignoreCloudAuth),
         Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
       );
     },
   );
 
   it.effect("reopens a launch that arrives while shutdown has closed every window", () => {
-    storageMock.mockReturnValue(storageAdapter);
-    createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const relaunches: Array<unknown> = [];
     const reveal = vi.fn();
@@ -251,7 +234,7 @@ describe("DesktopClerk", () => {
           revealed.resolve();
         }),
     } as unknown as ElectronWindow.ElectronWindow["Service"];
-    const launcher = { stageLabel: "Dev", execPath: "/opt/T3 Code/t3code" };
+    const launcher = { stageLabel: "Dev", execPath: "/opt/CabriCode/t3code" };
 
     return Effect.gen(function* () {
       const clerk = yield* DesktopClerk.DesktopClerk;
@@ -277,19 +260,18 @@ describe("DesktopClerk", () => {
       Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
       Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
       Effect.provide(DesktopState.layer),
+      Effect.provideService(DesktopCabriCodeAuth.DesktopCabriCodeAuth, ignoreCloudAuth),
       Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
     );
   });
 
   it.effect("delivers each queued startup link once, before later links", () => {
-    storageMock.mockReturnValue(storageAdapter);
-    createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const received: string[] = [];
-    const first = "t3code://new?prompt=first";
-    const second = "t3code://threads/env-1/thread-1";
-    const later = "t3code://new?prompt=later";
-    const launchPair = "t3code://pair?pairingUrl=https%3A%2F%2Fvps.example.com%2F%23token%3Dabc";
+    const first = "cabricode://new?prompt=first";
+    const second = "cabricode://threads/env-1/thread-1";
+    const later = "cabricode://new?prompt=later";
+    const launchPair = "cabricode://pair?pairingUrl=https%3A%2F%2Fvps.example.com%2F%23token%3Dabc";
     const delivered = Promise.withResolvers<void>();
     const electronApp = {
       on: (name: string, listener: (...args: unknown[]) => void) =>
@@ -321,6 +303,7 @@ describe("DesktopClerk", () => {
         {} as ElectronWindow.ElectronWindow["Service"],
       ),
       Effect.provide(DesktopState.layer),
+      Effect.provideService(DesktopCabriCodeAuth.DesktopCabriCodeAuth, ignoreCloudAuth),
       Effect.provideService(
         DesktopWebLinks.DesktopWebLinks,
         DesktopWebLinks.DesktopWebLinks.of({
@@ -336,11 +319,10 @@ describe("DesktopClerk", () => {
   });
 
   it.effect.each(["darwin"] as const)(
-    "quits a second launch before initializing Clerk or the application runtime on %s",
+    "quits a second launch before registering links or the application runtime on %s",
     (platform) =>
       Effect.gen(function* () {
         requestSingleInstanceLockMock.mockReturnValueOnce(false);
-        createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
         const events: string[] = [];
         const runtime = layerDesktopClerk(false, events, platform).pipe(
           Layer.flatMap(() =>
@@ -355,18 +337,14 @@ describe("DesktopClerk", () => {
 
         assert.isTrue(Exit.hasInterrupts(exit));
         assert.deepEqual(events, [
-          "setPath:userData:/tmp/app-data/t3code-v2",
+          "setPath:userData:/tmp/app-data/cabricode",
           "requestSingleInstanceLock",
           "quit",
         ]);
-        assert.equal(createClerkBridgeMock.mock.calls.length, 0);
-        assert.equal(storageMock.mock.calls.length, 0);
       }),
   );
 
   it.effect("prompts to switch channels when another channel hits second-instance", () => {
-    storageMock.mockReturnValue(storageAdapter);
-    createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const mainWindow = { id: 1 };
     const relaunched = Promise.withResolvers<string>();
@@ -395,7 +373,7 @@ describe("DesktopClerk", () => {
     } as unknown as ElectronWindow.ElectronWindow["Service"];
     const nightly = {
       stageLabel: "Nightly",
-      execPath: NodePath.join(clerkStateDir, "T3 Code (Nightly)"),
+      execPath: NodePath.join(clerkStateDir, "CabriCode (Nightly)"),
     };
 
     return Effect.gen(function* () {
@@ -405,10 +383,10 @@ describe("DesktopClerk", () => {
       ]);
       yield* clerk.configure({ relaunch });
 
-      // Clerk OAuth callbacks on the app scheme never trigger a channel-switch prompt.
+      // App links this build does not know never trigger a channel-switch prompt.
       listeners.get("second-instance")!(
         {},
-        ["nightly", "t3code://app/?__clerk_oauth_attempt=abc"],
+        ["nightly", "cabricode://app/?unknown=abc"],
         "/tmp",
         nightly,
       );
@@ -455,16 +433,15 @@ describe("DesktopClerk", () => {
       Effect.provideService(ElectronDialog.ElectronDialog, electronDialog),
       Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
       Effect.provide(DesktopState.layer),
+      Effect.provideService(DesktopCabriCodeAuth.DesktopCabriCodeAuth, ignoreCloudAuth),
       Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
     );
   });
 });
 
 it.effect(
-  "provider auth deep links navigate and reveal the running desktop without handling Clerk URLs",
+  "provider auth deep links navigate and reveal the running desktop without handling unknown app URLs",
   () => {
-    storageMock.mockReturnValue(storageAdapter);
-    createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const revealed = Promise.withResolvers<void>();
     const loadURL = vi.fn(async (_url: string) => undefined);
@@ -483,19 +460,19 @@ it.effect(
       const clerk = yield* DesktopClerk.DesktopClerk;
       yield* clerk.configure();
       const event = { preventDefault: vi.fn() };
-      listeners.get("open-url")!(event, "t3code-dev://app/auth/callback?code=clerk-code");
-      listeners.get("open-url")!(event, "t3code://app/welcome");
+      listeners.get("open-url")!(event, "cabricode-dev://app/auth/callback?code=other");
+      listeners.get("open-url")!(event, "cabricode://app/welcome");
       assert.equal(loadURL.mock.calls.length, 0);
       assert.equal(event.preventDefault.mock.calls.length, 0);
       listeners.get("second-instance")!({}, [
         "t3",
-        "t3code-dev://app/settings/providers?instanceId=work&code=never-forward",
+        "cabricode-dev://app/settings/providers?instanceId=work&code=never-forward",
       ]);
       yield* Effect.promise(() => revealed.promise);
       assert.deepEqual(loadURL.mock.calls, [
-        ["t3code-dev://app/settings/providers?instanceId=work"],
+        ["cabricode-dev://app/settings/providers?instanceId=work"],
       ]);
-      listeners.get("open-url")!(event, "t3code-dev://app/welcome#agents:machine-id");
+      listeners.get("open-url")!(event, "cabricode-dev://app/welcome#agents:machine-id");
       assert.equal(event.preventDefault.mock.calls.length, 1);
     }).pipe(
       Effect.scoped,
@@ -504,6 +481,7 @@ it.effect(
       Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
       Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
       Effect.provide(DesktopState.layer),
+      Effect.provideService(DesktopCabriCodeAuth.DesktopCabriCodeAuth, ignoreCloudAuth),
       Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
     );
   },
@@ -513,8 +491,6 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
   "receives hosted web sign-in through the desktop %s handler",
   (entry) =>
     Effect.gen(function* () {
-      storageMock.mockReturnValue(storageAdapter);
-      createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
       const port = yield* Effect.promise(async () => {
         const server = NodeHttp.createServer();
         await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -534,7 +510,7 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
       }).toString();
       const request = {
         authorizationUrl: authorize.toString(),
-        returnUrl: "https://app.t3.codes/welcome#agents:remote-one",
+        returnUrl: "cabricode-dev://app/welcome#agents:remote-one",
         environmentId: EnvironmentId.make("remote-one"),
         instanceId: ProviderInstanceId.make("work"),
         flowId: "flow-one",
@@ -593,6 +569,7 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
           {} as ElectronWindow.ElectronWindow["Service"],
         ),
         Effect.provide(DesktopState.layer),
+        Effect.provideService(DesktopCabriCodeAuth.DesktopCabriCodeAuth, ignoreCloudAuth),
         Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
       );
     }),
@@ -600,8 +577,6 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
 
 it.effect("hands web and app links to the renderer and leaves other links alone", () =>
   Effect.gen(function* () {
-    storageMock.mockReturnValue(storageAdapter);
-    createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const electronApp = {
       whenReady: Effect.void,
@@ -611,7 +586,7 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
         }),
     } as unknown as ElectronApp.ElectronApp["Service"];
     const received: Array<string> = [];
-    const pairLink = "t3code://pair?pairingUrl=https%3A%2F%2Fvps.example.com%2F%23token%3Dabc";
+    const pairLink = "cabricode://pair?pairingUrl=https%3A%2F%2Fvps.example.com%2F%23token%3Dabc";
     yield* Effect.gen(function* () {
       const clerk = yield* DesktopClerk.DesktopClerk;
       yield* clerk.configure();
@@ -622,18 +597,18 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
       };
       assert.strictEqual(open("https://example.com/page"), 1);
       assert.strictEqual(open("http://localhost:3000/"), 1);
-      assert.strictEqual(open("t3code://new?prompt=hi"), 1);
-      assert.strictEqual(open("t3code://threads/env-1/thread-1"), 1);
+      assert.strictEqual(open("cabricode://new?prompt=hi"), 1);
+      assert.strictEqual(open("cabricode://threads/env-1/thread-1"), 1);
       assert.strictEqual(open(pairLink), 1);
-      assert.strictEqual(open("t3code://pair"), 0);
+      assert.strictEqual(open("cabricode://pair"), 0);
       assert.strictEqual(open("mailto:hello@example.com"), 0);
-      assert.strictEqual(open("t3code://somewhere-else"), 0);
+      assert.strictEqual(open("cabricode://somewhere-else"), 0);
       yield* Effect.yieldNow;
       assert.deepStrictEqual(received, [
         "https://example.com/page",
         "http://localhost:3000/",
-        "t3code://new?prompt=hi",
-        "t3code://threads/env-1/thread-1",
+        "cabricode://new?prompt=hi",
+        "cabricode://threads/env-1/thread-1",
         pairLink,
       ]);
     }).pipe(
@@ -646,6 +621,7 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
         {} as ElectronWindow.ElectronWindow["Service"],
       ),
       Effect.provide(DesktopState.layer),
+      Effect.provideService(DesktopCabriCodeAuth.DesktopCabriCodeAuth, ignoreCloudAuth),
       Effect.provideService(
         DesktopWebLinks.DesktopWebLinks,
         DesktopWebLinks.DesktopWebLinks.of({
@@ -655,4 +631,51 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
       ),
     );
   }),
+);
+
+it.effect.each(["startup", "open-url", "second-instance"] as const)(
+  "completes a cloud sign-in callback delivered through %s",
+  (entry) =>
+    Effect.gen(function* () {
+      const listeners = new Map<string, (...args: unknown[]) => void>();
+      const received: string[] = [];
+      const reveal = vi.fn();
+      const callback = "cabricode-dev://auth/callback#token=one-time-code";
+      const electronApp = {
+        on: (name: string, listener: (...args: unknown[]) => void) =>
+          Effect.sync(() => {
+            listeners.set(name, listener);
+          }),
+      } as unknown as ElectronApp.ElectronApp["Service"];
+      yield* Effect.gen(function* () {
+        const clerk = yield* DesktopClerk.DesktopClerk;
+        yield* clerk.configure();
+        if (entry === "open-url") {
+          const event = { preventDefault: vi.fn() };
+          listeners.get("open-url")!(event, callback);
+          assert.strictEqual(event.preventDefault.mock.calls.length, 1);
+        }
+        if (entry === "second-instance") listeners.get("second-instance")!({}, ["t3", callback]);
+        yield* Effect.yieldNow;
+        assert.deepStrictEqual(received, ["one-time-code"]);
+        assert.strictEqual(reveal.mock.calls.length, 0);
+      }).pipe(
+        Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
+        Effect.provideService(
+          HostProcess.Arguments,
+          entry === "startup" ? ["t3", callback] : ["t3"],
+        ),
+        Effect.provideService(ElectronApp.ElectronApp, electronApp),
+        Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
+        Effect.provideService(ElectronWindow.ElectronWindow, {
+          reveal: () => Effect.sync(reveal),
+        } as unknown as ElectronWindow.ElectronWindow["Service"]),
+        Effect.provide(DesktopState.layer),
+        Effect.provideService(
+          DesktopCabriCodeAuth.DesktopCabriCodeAuth,
+          cloudAuthReceiving(({ token }) => received.push(token)),
+        ),
+        Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
+      );
+    }),
 );

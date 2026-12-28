@@ -23,7 +23,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import { CLOUD_ENDPOINT_RUNTIME_CONFIG } from "./config.ts";
+import { CLOUD_ENDPOINT_RUNTIME_CONFIG, RELAY_ISSUER_SECRET } from "./config.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import { classifyReachability, type ReachabilityFacts } from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
@@ -89,6 +89,7 @@ const reachabilityLayer = (
     readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
     readonly edgeReachable?: boolean;
     readonly runtimeConfig?: string;
+    readonly issuer?: string;
     readonly requestRecovery?: ManagedEndpointRuntime.CloudManagedEndpointRuntime["Service"]["requestRecovery"];
   } = {},
 ) =>
@@ -110,12 +111,17 @@ const reachabilityLayer = (
           }),
         ),
         ServerSecretStore.layer.pipe(
-          Layer.tap((context) =>
-            Context.get(context, ServerSecretStore.ServerSecretStore).set(
-              CLOUD_ENDPOINT_RUNTIME_CONFIG,
-              new TextEncoder().encode(options.runtimeConfig ?? ""),
-            ),
-          ),
+          Layer.tap((context) => {
+            const secrets = Context.get(context, ServerSecretStore.ServerSecretStore);
+            const encoder = new TextEncoder();
+            return Effect.all([
+              secrets.set(
+                CLOUD_ENDPOINT_RUNTIME_CONFIG,
+                encoder.encode(options.runtimeConfig ?? ""),
+              ),
+              secrets.set(RELAY_ISSUER_SECRET, encoder.encode(options.issuer ?? "")),
+            ]);
+          }),
           Layer.provide(
             ServerConfig.layerTest(process.cwd(), { prefix: "t3-connect-reachability-" }),
           ),
@@ -493,6 +499,28 @@ describe("ConnectReachability connect failures", () => {
 });
 
 describe("ConnectReachability endpoint probe", () => {
+  it.effect("reaches a self-hosted cloud's tunnel on the cloud's own port", () =>
+    Effect.gen(function* () {
+      const probed: Array<string> = [];
+      yield* ConnectReachability.ConnectReachability.use((reachability) => reachability.check).pipe(
+        Effect.provide(
+          reachabilityLayer(
+            (request) => {
+              probed.push(request.url);
+              return Effect.succeed({ status: 200, body: "{}" });
+            },
+            () => Effect.succeed(false),
+            {
+              connector: { ...connected, pid: 2 ** 31 },
+              issuer: "https://cloud.test:8443",
+            },
+          ),
+        ),
+      );
+      expect(probed).toEqual(["https://env.example.test:8443/.well-known/t3/environment"]);
+    }),
+  );
+
   it.effect("reports a redirect as the endpoint's answer without following it", () =>
     Effect.gen(function* () {
       const redirectModes: Array<RequestInit["redirect"]> = [];

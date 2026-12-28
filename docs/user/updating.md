@@ -79,9 +79,9 @@ First, identify the T3 home directory (`<T3 home>`) and database path for the se
 
 - The default T3 home is `~/.t3` on Linux/macOS and `%USERPROFILE%\.t3` on Windows (`$HOME\.t3` in PowerShell).
 - If the service uses a custom home, run `t3 service status` or inspect the installed service definition:
-  - **Linux**: Check `T3CODE_HOME` in `systemctl --user cat t3code.service` (`~/.config/systemd/user/t3code.service`).
-  - **macOS**: Check `T3CODE_HOME` in `~/Library/LaunchAgents/com.t3tools.t3code.service.plist`.
-  - **Windows**: Check the `--base-dir` argument in the `t3code-<domain>-<user>` task's action in Task Scheduler.
+  - **Linux**: Check `T3CODE_HOME` in `systemctl --user cat cabricode.service` (`~/.config/systemd/user/cabricode.service`).
+  - **macOS**: Check `T3CODE_HOME` in `~/Library/LaunchAgents/com.cabricode.desktop.service.plist`.
+  - **Windows**: Check the `--base-dir` argument in the `cabricode-<domain>-<user>` task's action in Task Scheduler.
 - The database is `<T3 home>/userdata/statev2.sqlite` (versions before `0.1.0` use `state.sqlite`).
 
 Then follow these steps in order:
@@ -89,12 +89,12 @@ Then follow these steps in order:
 1. **Disconnect all T3 Code SSH environments for this home** on every desktop before stopping the service. Keep them disconnected on every desktop until recovery is complete, so a desktop SSH environment does not reconnect and start another server against the same database while the service is stopped. Regular SSH terminals can stay open.
 2. **Stop the running service** while keeping its service definition installed:
    - If you started `__service-launcher` in the foreground, press `Ctrl-C` in its terminal.
-   - **Linux**: Run `systemctl --user stop t3code.service`. Keep the unit installed.
-   - **macOS**: Run `launchctl bootout gui/$(id -u)/com.t3tools.t3code.service`. Keep the plist (`~/Library/LaunchAgents/com.t3tools.t3code.service.plist`).
-   - **Windows**: Open Task Scheduler, find the `t3code-<domain>-<user>` task (for `%USERDOMAIN%` and `%USERNAME%`), **disable** it, and then **End** it. Keep the task.
+   - **Linux**: Run `systemctl --user stop cabricode.service`. Keep the unit installed.
+   - **macOS**: Run `launchctl bootout gui/$(id -u)/com.cabricode.desktop.service`. Keep the plist (`~/Library/LaunchAgents/com.cabricode.desktop.service.plist`).
+   - **Windows**: Open Task Scheduler, find the `cabricode-<domain>-<user>` task (for `%USERDOMAIN%` and `%USERNAME%`), **disable** it, and then **End** it. Keep the task.
 3. **Wait for both the launcher and server processes to exit completely** before touching the database:
-   - **Linux**: Confirm `systemctl --user status t3code.service` shows the service is inactive with no running processes.
-   - **macOS**: Confirm `launchctl print gui/$(id -u)/com.t3tools.t3code.service` reports that the service could not be found (plain `bootout` can return before shutdown finishes).
+   - **Linux**: Confirm `systemctl --user status cabricode.service` shows the service is inactive with no running processes.
+   - **macOS**: Confirm `launchctl print gui/$(id -u)/com.cabricode.desktop.service` reports that the service could not be found (plain `bootout` can return before shutdown finishes).
    - **Windows**: Confirm the task shows Ready/Disabled in Task Scheduler and no `t3.exe` process for this home is still running.
 4. **Copy the database with its `-wal` and `-shm` files** (this path makes no automatic backup):
    - **Linux / macOS** (replace `~/.t3` with your `<T3 home>` and `statev2.sqlite` with `state.sqlite` if pre-0.1.0):

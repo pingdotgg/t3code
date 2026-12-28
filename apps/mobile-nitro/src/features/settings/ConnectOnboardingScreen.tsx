@@ -75,7 +75,9 @@ export function ConnectOnboardingScreen() {
             style={{ background: theme.groupedCard, cornerRadius: 24 }}
           >
             <Text fontSize={14} color={theme.muted} numberOfLines={0}>
-              {m(msg`Sign in to your T3 account to set up ${{ product: "T3 Connect" }}.`)}
+              {m(
+                msg`Sign in to your CabriCode account to set up ${{ product: "CabriCode Cloud" }}.`,
+              )}
             </Text>
           </View>
         ) : (

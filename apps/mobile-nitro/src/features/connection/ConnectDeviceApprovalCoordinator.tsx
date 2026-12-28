@@ -174,7 +174,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
           ),
       notice.devices.length === 1
         ? m(
-            msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, revoke it in Settings → Sharing & access.`,
+            msg`${{ device: firstDevice }} connected through ${{ product: "CabriCode Cloud" }}. If this was not you, revoke it in Settings → Sharing & access.`,
           )
         : m(
             msg`${plural(
@@ -183,7 +183,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
                 one: part`${{ count: notice.devices.length }} device`,
                 other: part`${{ count: notice.devices.length }} devices`,
               },
-            )} connected through ${{ product: "T3 Connect" }}. If this was not you, revoke them in Settings → Sharing & access.`,
+            )} connected through ${{ product: "CabriCode Cloud" }}. If this was not you, revoke them in Settings → Sharing & access.`,
           ),
       [
         {

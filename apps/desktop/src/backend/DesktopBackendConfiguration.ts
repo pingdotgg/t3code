@@ -28,6 +28,7 @@ import serverPackageJson from "../../../server/package.json" with { type: "json"
 
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopCliShim from "../app/DesktopCliShim.ts";
+import { getDesktopOrigin } from "../electron/ElectronProtocol.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopServerExposure from "./DesktopServerExposure.ts";
@@ -589,6 +590,17 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
+        // The server's own list names the upstream scheme. Packaged windows send no Origin.
+        ...(environment.isDevelopment
+          ? {
+              T3CODE_DEV_ALLOWED_ORIGINS: [
+                hostEnv.T3CODE_DEV_ALLOWED_ORIGINS,
+                getDesktopOrigin(true),
+              ]
+                .filter(Boolean)
+                .join(","),
+            }
+          : {}),
       },
       extendEnv: true,
       bootstrap,

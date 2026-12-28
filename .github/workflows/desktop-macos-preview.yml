@@ -29,7 +29,7 @@ concurrency:
 jobs:
   build:
     name: Build preview JS bundle
-    if: github.event.label.name == 'preview:mac'
+    if: ${{ github.repository == 'pingdotgg/t3code' && (github.event.label.name == 'preview:mac') }}
     runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 30
     steps:
@@ -70,7 +70,7 @@ jobs:
 
           base_version="$(node -p "require('./apps/desktop/package.json').version")"
           node scripts/update-release-package-versions.ts "${base_version}-pr.${PR_NUMBER}.${GITHUB_RUN_NUMBER}"
-          # Public T3 Connect identifiers (Clerk publishable key, relay URL).
+          # Public CabriCode Cloud address.
           cp .env.example .env
 
       # PR heads from before build:desktop:bundle use the full build, which

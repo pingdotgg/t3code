@@ -4,6 +4,7 @@ import { CircleCheckIcon, CircleDotIcon, CircleSlashIcon, TicketIcon } from "luc
 
 import { cn } from "~/lib/utils";
 import { JiraIcon, LinearIcon, type Icon } from "~/components/Icons";
+import { T3Wordmark } from "~/components/T3Wordmark";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -13,6 +14,7 @@ export const IssueGlyph = { issue: CircleDotIcon } as const;
 
 /** Name and mark per standalone tracker kind; one missing here falls back to its kind and a ticket. */
 const STANDALONE_TRACKERS: Partial<Record<string, { providerName: string; Icon: Icon }>> = {
+  cabricode: { providerName: "CabriCode", Icon: T3Wordmark },
   linear: { providerName: "Linear", Icon: LinearIcon },
   jira: { providerName: "Jira", Icon: JiraIcon },
 };

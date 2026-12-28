@@ -13,7 +13,7 @@ import { whenLaunchSettled } from "../../lib/launchSettled";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { appAtomRegistry } from "../../state/atom-registry";
 
-export const storePlatform = Platform.OS === "ios" ? "ios" : "android";
+const storePage = storePageUrl(Platform.OS === "ios" ? "ios" : "android");
 
 /** The newer store release this device can install, or null. */
 export const storeUpdateAtom = Atom.make<string | null>(null).pipe(
@@ -40,6 +40,7 @@ async function readStoreUpdate(): Promise<string | null> {
 }
 
 export function installStoreUpdateChecks(): () => void {
+  if (storePage === null) return () => undefined;
   const check = createHourlyCheck(async () => {
     appAtomRegistry.set(storeUpdateAtom, await readStoreUpdate());
   });
@@ -49,5 +50,5 @@ export function installStoreUpdateChecks(): () => void {
 }
 
 export function openStorePage(): void {
-  void tryOpenExternalUrl(storePageUrl(storePlatform));
+  if (storePage !== null) void tryOpenExternalUrl(storePage);
 }

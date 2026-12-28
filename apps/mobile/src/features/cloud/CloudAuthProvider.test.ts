@@ -1,4 +1,4 @@
-import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import { makeCabriCodeAccountSource, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -11,14 +11,7 @@ import { setAgentAwarenessRelayTokenProvider } from "../agent-awareness/remoteRe
 import { requestConnectOnboarding } from "./connectOnboarding";
 import { restoreCloudComposerDrafts } from "../../state/use-composer-drafts";
 
-vi.mock("@clerk/expo", () => ({
-  ClerkProvider: vi.fn(),
-  useAuth: vi.fn(),
-}));
-
-vi.mock("@clerk/expo/token-cache", () => ({
-  tokenCache: {},
-}));
+vi.mock("./cabricodeAuth", () => ({ getJwt: vi.fn(async () => null), signOut: vi.fn() }));
 
 vi.mock("../../lib/runtime", () => ({
   runtime: {
@@ -42,35 +35,30 @@ vi.mock("../../state/use-composer-drafts", () => ({
   restoreCloudComposerDrafts: vi.fn(async () => undefined),
 }));
 
-vi.mock("./publicConfig", () => ({
-  resolveCloudPublicConfig: vi.fn(() => ({
-    clerk: { publishableKey: null },
-    relay: { url: null },
-  })),
-  resolveRelayClerkTokenOptions: vi.fn(),
-}));
-
 vi.mock("../agent-awareness/remoteRegistration", () => ({
   releaseAgentAwarenessRelayTokenProvider: vi.fn(),
   setAgentAwarenessRelayTokenProvider: vi.fn(),
   unregisterAgentAwarenessDeviceForCurrentUser: vi.fn(),
 }));
 
-type ClerkListener = (resources: { readonly user: { readonly id: string } | null }) => void;
-
-function fakeClerk() {
-  const listeners = new Set<ClerkListener>();
-  const clerk = {
-    session: null,
-    addListener: (listener: ClerkListener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
+function fakeSessionPort() {
+  let userId: string | null = null;
+  let onChange = () => {};
+  const source = makeCabriCodeAccountSource({
+    getSession: async () => {
+      if (userId === null) throw new Error("No answer yet.");
+      return { user: { id: userId } };
     },
-  } as unknown as Parameters<typeof cloudAccountService.attach>[0];
-  const emit = (userId: string | null) => {
-    for (const listener of listeners) listener({ user: userId === null ? null : { id: userId } });
+    subscribe: (next) => {
+      onChange = next;
+      return () => {};
+    },
+  });
+  const signIn = (next: string) => {
+    userId = next;
+    onChange();
   };
-  return { clerk, emit };
+  return { source, signIn };
 }
 
 afterEach(() => {
@@ -95,17 +83,17 @@ describe("CloudAuthProvider relay account isolation", () => {
 
 describe("cloudAccountService", () => {
   it("activates the signed-in account once its drafts are restored", async () => {
-    const { clerk, emit } = fakeClerk();
-    using _detach = { [Symbol.dispose]: cloudAccountService.attach(clerk) };
+    const { source, signIn } = fakeSessionPort();
+    using _detach = { [Symbol.dispose]: cloudAccountService.attach(source) };
 
-    emit("account-1");
+    signIn("account-1");
     expect(appAtomRegistry.get(managedRelaySessionAtom)).toBeNull();
 
     await vi.waitFor(() =>
       expect(appAtomRegistry.get(managedRelaySessionAtom)?.accountId).toBe("account-1"),
     );
     expect(vi.mocked(restoreCloudComposerDrafts)).toHaveBeenCalledWith("account-1");
-    // Clerk already had this account on its first emission, so this is not a fresh sign-in.
+    // The first answer already had this account, so this is not a fresh sign-in.
     expect(vi.mocked(requestConnectOnboarding)).not.toHaveBeenCalled();
   });
 });

@@ -531,7 +531,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Only when a thread needs you`]
       : []),
     ...(isElectron && !settings.hostRequestNotificationsEnabled
-      ? [gt`T3 Connect join requests`]
+      ? [gt`CabriCode Cloud join requests`]
       : []),
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
       ? [gt`In-app notifications`]
@@ -937,7 +937,7 @@ export function GeneralSettingsPanel() {
                 onCheckedChange={(checked) =>
                   updateSettings({ hostRequestNotificationsEnabled: checked })
                 }
-                aria-label={gt`T3 Connect join requests`}
+                aria-label={gt`CabriCode Cloud join requests`}
               />
             }
           />
@@ -2583,12 +2583,12 @@ const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
   auto: msg("Automatic"),
 };
 const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
-  off: msg("Agents send no feedback to the T3 team."),
+  off: msg("Agents send no feedback to the CabriCode team."),
   "on-request": msg(
-    "When you ask, agents show you a short report about T3 Code and send it to the T3 team if you approve.",
+    "When you ask, agents show you a short report about CabriCode and send it to the CabriCode team if you approve.",
   ),
   auto: msg(
-    "Agents also report T3 Code problems they hit on their own, such as a T3 tool that failed.",
+    "Agents also report CabriCode problems they hit on their own, such as a CabriCode tool that failed.",
   ),
 };
 
@@ -2852,10 +2852,14 @@ export function AboutSettingsPanel() {
 
       <SettingsSection id="legal" title={gt`Legal`}>
         <SettingsRow
+          title={gt`About CabriCode`}
+          description={gt`CabriCode is an unofficial fork based on the MIT-licensed T3 Code source code, not affiliated with or endorsed by T3 Tools, Inc.`}
+        />
+        <SettingsRow
           {...setting("privacy-policy")}
           description={
             telemetryOff === undefined
-              ? gt`How we handle your data, including the pseudonymous product usage data T3 Code collects.`
+              ? gt`How we handle your data, including the pseudonymous product usage data CabriCode collects.`
               : gt`How we handle your data. ${{ telemetryOff }}`
           }
           control={
@@ -2870,7 +2874,7 @@ export function AboutSettingsPanel() {
         />
         <SettingsRow
           {...setting("open-source-licenses")}
-          description={gt`Notices for dependencies, assets, and optional tools used by T3 Code.`}
+          description={gt`Notices for dependencies, assets, and optional tools used by CabriCode.`}
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}

@@ -4,11 +4,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/pingdotgg/t3code",
+    "url": "https://github.com/ElCabrii/CabriCode",
     "directory": "apps/server"
   },
   "bin": {
-    "t3": "./dist/bin.mjs"
+    "cabricode": "./dist/bin.mjs"
   },
   "files": [
     "dist"
@@ -39,6 +39,7 @@
     "@betteroffice/pptx": "0.7.1",
     "@betteroffice/xlsx": "0.7.1",
     "@breezystack/lamejs": "1.2.7",
+    "@cabricode/issue-tracker-cabricode": "workspace:*",
     "@cursor/sdk": "1.7.0",
     "@effect/platform-node": "catalog:",
     "@effect/platform-node-shared": "catalog:",
@@ -92,6 +93,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@cabricode/cloud": "workspace:*",
     "@effect/graphql-generator": "catalog:",
     "@effect/vitest": "catalog:",
     "@handy-computer/models": "0.5.0",

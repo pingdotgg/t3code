@@ -4,7 +4,6 @@ import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@t3tools/shared/Net";
-import * as RelayClient from "@t3tools/shared/relayClient";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
@@ -12,58 +11,29 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as Option from "effect/Option";
 import * as TestConsole from "effect/testing/TestConsole";
 
 import { runCliWith } from "../binCli.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
 import {
+  CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_LINKED_USER_ID,
+  RELAY_ISSUER_SECRET,
+} from "../cloud/config.ts";
+import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
-import { acquireRelayClientForLink } from "./connect.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 
-const managedExecutable = {
-  status: "available",
-  executablePath: "/tmp/cloudflared",
-  source: "managed",
-  version: RelayClient.CLOUDFLARED_VERSION,
-} as const;
-
-it.effect("does not install the relay client when the user declines the managed download", () =>
-  Effect.gen(function* () {
-    let installCalls = 0;
-    const result = yield* acquireRelayClientForLink(
-      {
-        resolve: Effect.succeed({
-          status: "missing",
-          version: RelayClient.CLOUDFLARED_VERSION,
-        }),
-        install: Effect.sync(() => {
-          installCalls += 1;
-          return managedExecutable;
-        }),
-        installWithProgress: () =>
-          Effect.sync(() => {
-            installCalls += 1;
-            return managedExecutable;
-          }),
-        pruneManagedVersions: Effect.void,
-      },
-      () => Effect.succeed(false),
-      () => Effect.void,
-    );
-
-    assert.isTrue(Option.isNone(result));
-    assert.equal(installCalls, 0);
-  }),
-);
-
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
-  "t3 connect unlink and status",
+  "cabricode connect unlink and status",
   (it) => {
-    const runConnect = (recordedPid: number, command: "unlink" | "status" = "unlink") =>
+    const runConnect = (
+      recordedPid: number,
+      command: "unlink" | "status" | "mcp url" = "unlink",
+      secrets: Readonly<Record<string, string>> = {},
+    ) =>
       Effect.gen(function* () {
         const requests: Array<string> = [];
         const warnings: Array<string> = [];
@@ -72,7 +42,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             const listening = NodeHttp.createServer((request, response) => {
               requests.push(`${request.method} ${request.url}`);
               response.writeHead(200, { "content-type": "application/json" });
-              response.end(JSON.stringify({ ok: true, endpointRuntimeStatus: null }));
+              response.end(
+                JSON.stringify(
+                  request.url === "/.well-known/t3/environment"
+                    ? {
+                        environmentId: "environment-1",
+                        label: "Machine",
+                        platform: { os: "linux", arch: "x64" },
+                        serverVersion: "1.0.0",
+                        capabilities: { repositoryIdentity: true },
+                      }
+                    : { ok: true, endpointRuntimeStatus: null },
+                ),
+              );
             });
             listening.listen(0, "127.0.0.1", () => resume(Effect.succeed(listening)));
           }),
@@ -91,21 +73,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         });
         yield* persistServerRuntimeState({
           path: `${baseDir}/userdata/server-runtime.json`,
-          state: { ...state, pid: recordedPid },
+          state: {
+            ...state,
+            pid: recordedPid,
+            ...(command === "mcp url" && {
+              connectTunnel: { pid: recordedPid, hostname: "env.tunnels.test", unreachable: false },
+            }),
+          },
         });
-        if (command === "status") {
+        const stored = {
           // Status asks the server for reachability only for a managed link.
-          yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
-          yield* fs.writeFileString(
-            `${baseDir}/userdata/secrets/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`,
-            "managed",
-          );
+          ...(command === "status" && { [CLOUD_CLI_DESIRED_LINK_SECRET]: "managed" }),
+          ...secrets,
+        };
+        yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
+        for (const [name, value] of Object.entries(stored)) {
+          yield* fs.writeFileString(`${baseDir}/userdata/secrets/${name}.bin`, value);
         }
 
-        yield* runCliWith(["connect", command, "--base-dir", baseDir], {
-          version: "0.0.0",
-          cloudEnabled: true,
-        }).pipe(
+        yield* runCliWith(
+          [
+            ...(command === "mcp url" ? ["mcp", "url"] : ["connect", command]),
+            "--base-dir",
+            baseDir,
+          ],
+          {
+            version: "0.0.0",
+            cloudEnabled: true,
+          },
+        ).pipe(
           // TestConsole has no reader for Console.warn.
           Effect.updateService(Console.Console, (console) => ({
             ...console,
@@ -159,10 +155,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         const { baseDir, requests, printed, warnings } = yield* runConnect(process.pid);
 
         assert.deepEqual(requests, ["POST /api/connect/unlink"]);
-        assert.include(printed, "T3 Connect is disabled locally.");
+        assert.include(printed, "CabriCode Cloud is disabled locally.");
         assert.notInclude(warnings.join("\n"), "cloudflared process");
         const { command } = yield* resolveHostCliCommand("connect login", ["--base-dir", baseDir]);
         assert.include(warnings.join("\n"), command);
+      }),
+    );
+
+    it.effect.each([
+      ["cabricode_tunnel", "https://env.tunnels.test:8443/mcp"],
+      ["cloudflare_tunnel", "https://env.tunnels.test/mcp"],
+    ] as const)("prints the MCP address %s serves", ([providerKind, url]) =>
+      Effect.gen(function* () {
+        const { printed } = yield* runConnect(process.pid, "mcp url", {
+          [RELAY_ISSUER_SECRET]: "https://cloud.test:8443",
+          [CLOUD_LINKED_USER_ID]: "user-1",
+          [CLOUD_ENDPOINT_RUNTIME_CONFIG]: `{"providerKind":"${providerKind}","connectorToken":"t"}`,
+        });
+
+        assert.equal(printed, url);
       }),
     );
   },

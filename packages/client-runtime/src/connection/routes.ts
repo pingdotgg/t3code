@@ -261,7 +261,7 @@ function routeAddressKey(route: ConnectionRoute): string | null {
   }
 }
 
-export const T3_CONNECT_NAME = "T3 Connect";
+export const T3_CONNECT_NAME = "CabriCode Cloud";
 
 /** What a direct address is called; a public one by its hostname. */
 export function addressLabelText(

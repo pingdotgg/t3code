@@ -141,7 +141,9 @@ const layerCapabilities = Layer.succeedContext(
         if (session === null) {
           return yield* new ConnectionBlockedError({
             reason: "authentication",
-            detail: mNow(msg`Sign in to ${{ product: "T3 Connect" }} to connect this environment.`),
+            detail: mNow(
+              msg`Sign in to ${{ product: "CabriCode Cloud" }} to connect this environment.`,
+            ),
           });
         }
         const token = yield* session.readClerkToken().pipe(
@@ -154,7 +156,7 @@ const layerCapabilities = Layer.succeedContext(
               Effect.fail(
                 new ConnectionTransientError({
                   reason: "timeout",
-                  detail: mNow(msg`The ${{ product: "T3 Connect" }} session is unavailable.`),
+                  detail: mNow(msg`The ${{ product: "CabriCode Cloud" }} session is unavailable.`),
                 }),
               ),
           }),
@@ -162,7 +164,7 @@ const layerCapabilities = Layer.succeedContext(
         if (token === null) {
           return yield* new ConnectionBlockedError({
             reason: "authentication",
-            detail: mNow(msg`The ${{ product: "T3 Connect" }} session is unavailable.`),
+            detail: mNow(msg`The ${{ product: "CabriCode Cloud" }} session is unavailable.`),
           });
         }
         return token;
@@ -183,7 +185,7 @@ const layerCapabilities = Layer.succeedContext(
       ClientCapabilities.ClientPresentation.of({
         metadata: {
           // oxlint-disable-next-line t3code/no-untranslated-copy -- product name, stored by the server
-          label: "T3 Code Nitro",
+          label: "CabriCode Nitro",
           deviceType: "mobile",
           os: Platform.OS === "android" ? "Android" : "iOS",
           surface: "mobile",

@@ -570,7 +570,7 @@ function missingProviderProgramsNote(
       : msg`${{ provider }} isn't installed on ${{ environments: labels }}. You can add it now, and it works there once it is.`;
   }
   return unchecked
-    ? msg`T3 Code checks whether ${{ provider }} is installed once you add it.`
+    ? msg`CabriCode checks whether ${{ provider }} is installed once you add it.`
     : null;
 }
 
@@ -614,7 +614,7 @@ function describeNewProvider(
 }
 
 export const MULTIPLE_ACCOUNTS_FAQ_URL =
-  "https://github.com/pingdotgg/t3code/blob/main/docs/user/faq.md#can-i-add-a-bunch-of-accounts-for-one-provider";
+  "https://github.com/ElCabrii/CabriCode/blob/main/docs/user/faq.md#can-i-add-a-bunch-of-accounts-for-one-provider";
 
 /** Whether an environment already has a signed-in account of a provider that discourages several. */
 export const hasSignedInAccount = (
@@ -920,7 +920,7 @@ export function newProviderNameProblem(
   return resolveProviderInstanceDisplayName({ instanceId, driver, displayName: name }) === name
     ? null
     : resolve(
-        msg`T3 Code uses the name ${{ name }} for the provider itself. Choose another one for this account.`,
+        msg`CabriCode uses the name ${{ name }} for the provider itself. Choose another one for this account.`,
       );
 }
 

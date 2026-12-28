@@ -52,18 +52,18 @@ export function HostRequestsSection() {
 
   return (
     <>
-      <Text className="min-h-4 border-b border-clerk-border px-6 pt-8 pb-4 text-xs font-medium tracking-[0.3px] text-clerk-foreground-muted">
+      <Text className="min-h-4 border-b border-border px-6 pt-8 pb-4 text-xs font-medium tracking-[0.3px] text-foreground-muted">
         {gt`Machines waiting to join`.toUpperCase()}
       </Text>
       {requests.error ? (
-        <View className="flex-row items-center gap-3 border-b border-clerk-border px-6 py-4">
-          <Text className="min-w-0 flex-1 text-sm text-red-500">{requests.error}</Text>
+        <View className="flex-row items-center gap-3 border-b border-border px-6 py-4">
+          <Text className="min-w-0 flex-1 text-sm text-danger-foreground">{requests.error}</Text>
           <Pressable
             accessibilityRole="button"
             onPress={requests.refresh}
             className="min-h-[44px] min-w-[44px] items-center justify-center active:opacity-60"
           >
-            <Text className="text-base font-semibold text-clerk-foreground">{gt`Retry`}</Text>
+            <Text className="text-base font-semibold text-foreground">{gt`Retry`}</Text>
           </Pressable>
         </View>
       ) : null}
@@ -77,28 +77,24 @@ export function HostRequestsSection() {
           <View
             key={request.requestId}
             collapsable={false}
-            className="gap-1 border-b border-clerk-border px-6 py-4"
+            className="gap-1 border-b border-border px-6 py-4"
           >
-            <Text className="text-base text-clerk-foreground" numberOfLines={1}>
+            <Text className="text-base text-foreground" numberOfLines={1}>
               {hostName}
             </Text>
-            <Text className="text-sm text-clerk-foreground-muted">
-              {gt`Reported: ${{ platform }} ${{ arch }}, ${{ product: "T3 Code" }} ${{ version }}`}
+            <Text className="text-sm text-foreground-muted">
+              {gt`Reported: ${{ platform }} ${{ arch }}, ${{ product: "CabriCode" }} ${{ version }}`}
             </Text>
             {observed ? (
-              <Text className="text-sm text-clerk-foreground-muted">
-                {gt`Seen from ${{ observed }}`}
-              </Text>
+              <Text className="text-sm text-foreground-muted">{gt`Seen from ${{ observed }}`}</Text>
             ) : null}
-            {requested ? (
-              <Text className="text-sm text-clerk-foreground-muted">{requested}</Text>
-            ) : null}
+            {requested ? <Text className="text-sm text-foreground-muted">{requested}</Text> : null}
             {code ? (
               <>
-                <Text selectable className="pt-1 font-mono text-base text-clerk-foreground">
+                <Text selectable className="pt-1 font-mono text-base text-foreground">
                   {code}
                 </Text>
-                <Text className="text-sm text-clerk-foreground-muted">
+                <Text className="text-sm text-foreground-muted">
                   {request.status === "pending" ? (
                     <T>Add it only if the machine shows this code.</T>
                   ) : (
@@ -107,13 +103,13 @@ export function HostRequestsSection() {
                 </Text>
               </>
             ) : (
-              <Text className="pt-1 text-sm text-red-500">
+              <Text className="pt-1 text-sm text-danger-foreground">
                 <T>This request's key does not match. Reject it.</T>
               </Text>
             )}
             <View className="flex-row items-center justify-end gap-6">
               {pendingId === request.requestId ? (
-                <AppActivityIndicator colorClassName="accent-clerk-foreground-muted" size="small" />
+                <AppActivityIndicator colorClassName="accent-foreground-muted" size="small" />
               ) : (
                 <>
                   <Pressable
@@ -122,7 +118,7 @@ export function HostRequestsSection() {
                     onPress={() => void run(request, "reject")}
                     className="min-h-[44px] min-w-[44px] items-center justify-center active:opacity-60 disabled:opacity-50"
                   >
-                    <Text className="text-base text-clerk-foreground-muted">{gt`Reject`}</Text>
+                    <Text className="text-base text-foreground-muted">{gt`Reject`}</Text>
                   </Pressable>
                   {request.status === "pending" && code ? (
                     <Pressable
@@ -131,7 +127,7 @@ export function HostRequestsSection() {
                       onPress={() => void run(request, "approve")}
                       className="min-h-[44px] min-w-[44px] items-center justify-center active:opacity-60 disabled:opacity-50"
                     >
-                      <Text className="text-base font-semibold text-clerk-foreground">
+                      <Text className="text-base font-semibold text-foreground">
                         {gt`Add machine`}
                       </Text>
                     </Pressable>

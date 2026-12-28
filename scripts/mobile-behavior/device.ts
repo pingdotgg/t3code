@@ -32,8 +32,8 @@ export class DeviceError extends Schema.TaggedError<DeviceError>()("DeviceError"
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-export const APP_ID = "com.t3tools.t3code.dev";
-export const SCHEME = "t3code-dev";
+export const APP_ID = "com.cabricode.mobile.dev";
+export const SCHEME = "cabricode-dev";
 
 export interface ProbeState {
   readonly route: {

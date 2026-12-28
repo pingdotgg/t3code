@@ -1,0 +1,87 @@
+import type {
+  CabriCodeIssueStreamEvent,
+  CabriCodeNotFoundError,
+} from "@t3tools/contracts/cabricodeCloud";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
+
+import type * as CloudDb from "../db.ts";
+import * as IssueAccess from "./IssueAccess.ts";
+
+type IssueEvent = Exclude<CabriCodeIssueStreamEvent, { readonly type: "reset" }>;
+
+const ACCESS_RECHECK = "25 seconds";
+
+/** Tells an org's open clients which issues to read again. */
+export class IssueStream extends Context.Service<
+  IssueStream,
+  {
+    /** Call after the change committed, or a reader could still see the old issue. */
+    readonly publish: (orgId: string, events: ReadonlyArray<IssueEvent>) => Effect.Effect<void>;
+    /**
+     * Ends when the caller leaves the org, is banned, or the org is suspended, and when
+     * `credentialHolds` says that what they signed in with no longer does.
+     */
+    readonly open: (
+      principal: IssueAccess.Principal,
+      orgId: string,
+      credentialHolds: Effect.Effect<boolean, CloudDb.CloudDbError>,
+    ) => Effect.Effect<
+      Stream.Stream<CabriCodeIssueStreamEvent>,
+      CabriCodeNotFoundError | CloudDb.CloudDbError
+    >;
+  }
+>()("@cabricode/cloud/issues/IssueStream") {}
+
+export const layer = Layer.effect(
+  IssueStream,
+  Effect.gen(function* () {
+    const access = yield* IssueAccess.IssueAccess;
+    // shortcut: in-process, and a reader 1,000 events behind misses some until it reconnects;
+    // use LISTEN/NOTIFY before running a second cloud process.
+    const hub = yield* PubSub.sliding<{ readonly orgId: string; readonly event: IssueEvent }>(
+      1_000,
+    );
+
+    return IssueStream.of({
+      publish: Effect.fn("IssueStream.publish")((orgId, events) =>
+        PubSub.publishAll(
+          hub,
+          events.map((event) => ({ orgId, event })),
+        ).pipe(Effect.asVoid),
+      ),
+      open: Effect.fn("IssueStream.open")(function* (principal, orgId, credentialHolds) {
+        const check = access.requireOrg(principal, orgId, "read").pipe(IssueAccess.neverForbidden);
+        yield* check;
+        const untilRefused = Effect.sleep(ACCESS_RECHECK).pipe(
+          Effect.andThen(credentialHolds),
+          Effect.flatMap((holds) => (holds ? Effect.as(check, false) : Effect.succeed(true))),
+          Effect.catchTags({
+            CabriCodeNotFoundError: () => Effect.succeed(true),
+            // A database blip must not disconnect everyone.
+            CloudDbError: () => Effect.succeed(false),
+          }),
+          Effect.repeat({ until: (refused) => refused }),
+        );
+        return Stream.unwrap(
+          // Subscribed before `reset` goes out, so nothing between the two is missed.
+          PubSub.subscribe(hub).pipe(
+            Effect.map((subscription) =>
+              Stream.make({ type: "reset" } as const).pipe(
+                Stream.concat(
+                  Stream.fromSubscription(subscription).pipe(
+                    Stream.filter((entry) => entry.orgId === orgId),
+                    Stream.map((entry) => entry.event),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ).pipe(Stream.interruptWhen(untilRefused));
+      }),
+    });
+  }),
+);

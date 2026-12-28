@@ -425,8 +425,10 @@ export function linkPairingNotice(
       };
     case "offline":
       return {
-        title: resolve(msg`${{ target }} is not online in T3 Code.`),
-        detail: resolve(msg("Start T3 Code there, then reconnect to link without a pairing code.")),
+        title: resolve(msg`${{ target }} is not online in CabriCode.`),
+        detail: resolve(
+          msg("Start CabriCode there, then reconnect to link without a pairing code."),
+        ),
         reconnect: true,
       };
   }

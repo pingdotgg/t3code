@@ -1,8 +1,9 @@
 name: PR Size
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize]
+  # CabriCode: no pull_request_target. GitHub blocks it on public repositories by default and
+  # fails the run at startup, before any job condition is read.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,6 +18,7 @@ concurrency:
 jobs:
   label:
     name: Label PR size
+    if: github.repository == 'pingdotgg/t3code'
     runs-on: ubuntu-24.04
     permissions:
       contents: read

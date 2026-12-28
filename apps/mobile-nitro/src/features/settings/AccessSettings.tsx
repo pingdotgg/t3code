@@ -15,7 +15,6 @@ import type { AccessEnvironment } from "@t3tools/client-runtime/access-matrix";
 import {
   createCloudLinkCommands,
   createCloudLinkStateAtom,
-  requireRelayClient,
 } from "@t3tools/client-runtime/cloud-link";
 import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -52,7 +51,7 @@ const settingsAtom = createAccessSettingsAtom({
   preparedConnectionValueAtom: environmentSession.preparedConnectionValueAtom,
   linkStateAtom,
   relayDiscoveryAtom: relayEnvironmentDiscovery.stateValueAtom,
-  cloudConfigured: () => true,
+  cloudConfigured: () => RELAY_URL !== "",
 });
 
 const {
@@ -66,7 +65,8 @@ const {
   commands: createCloudLinkCommands(
     connectionAtomRuntime,
     "nitro",
-    Effect.sync(() => ({ relayUrl: RELAY_URL, m: mNow, prepareTunnel: requireRelayClient(mNow) })),
+    // The environment runs its own tunnel client, so there is no cloudflared to install first.
+    Effect.succeed({ relayUrl: RELAY_URL, m: mNow, prepareTunnel: () => Effect.void }),
   ),
   updateSettings: serverEnvironment.updateSettings,
   refreshRelayEnvironments: relayEnvironmentDiscovery.refresh,
@@ -147,7 +147,7 @@ export function AccessSettingsSection(props: {
             key={environmentId}
             leading={<Icon name="exclamationmark.triangle" size={22} color={theme.icon} />}
             oneLine
-            title={m(msg("Couldn't check T3 Connect"))}
+            title={m(msg("Couldn't check CabriCode Cloud"))}
             note={{
               tone: "muted",
               text: linkFailure.retrying ? m(msg("Checking…")) : label,
@@ -173,7 +173,7 @@ async function explainProblem(problem: ReturnType<typeof tunnelProblems>[number]
 
 async function explainFailure(environmentId: EnvironmentId, error: unknown) {
   const pressed = await showAlert(
-    mNow(msg("Couldn't check T3 Connect")),
+    mNow(msg("Couldn't check CabriCode Cloud")),
     errorDisplayMessage(error, mNow) ?? mNow(msg("The environment request failed.")),
     [
       { title: mNow(msg("Close")), style: "cancel" },

@@ -1,19 +1,18 @@
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
-import appleAppSiteAssociation from "../web/public/.well-known/apple-app-site-association.json";
-import assetLinks from "../web/public/.well-known/assetlinks.json";
+let repoEnv: Record<string, string> = {};
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () => ({ ...repoEnv, APP_VARIANT: process.env.APP_VARIANT }),
 }));
 
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function loadConfig(variant: string | undefined) {
+async function loadConfig(variant: string | undefined, env: Record<string, string> = {}) {
+  repoEnv = env;
   vi.resetModules();
   vi.stubEnv("APP_VARIANT", variant);
   return (await import("./app.config.ts")).default;
@@ -25,21 +24,32 @@ it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", asyn
   );
 });
 
-it.each([
-  [undefined, "com.t3tools.t3code"],
-  ["production", "com.t3tools.t3code"],
-])("keeps the iOS and Android identifiers for APP_VARIANT=%j", async (value, identifier) => {
-  const config = await loadConfig(value);
-  expect(config.ios?.bundleIdentifier).toBe(identifier);
-  expect(config.android?.package).toBe(identifier);
-  // Copied thread links open this app only while app.t3.codes lists it.
-  const host = new URL(DEFAULT_HOSTED_APP_URL).host;
-  expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);
-  expect(appleAppSiteAssociation.applinks.details[0]?.appIDs).toContain(
-    `${config.ios?.appleTeamId}.${identifier}`,
-  );
-  expect(config.android?.intentFilters?.[0]?.data).toEqual([
-    { scheme: "https", host, pathPrefix: "/threads/" },
+it("builds under CabriCode's own identifiers", async () => {
+  const config = await loadConfig(undefined);
+  expect(config.scheme).toBe("cabricode");
+  expect(config.ios?.bundleIdentifier).toBe("com.cabricode.mobile");
+  expect(config.android?.package).toBe("com.cabricode.mobile");
+});
+
+it("reaches no publisher's services until its environment names them", async () => {
+  const unconfigured = await loadConfig(undefined);
+  expect(unconfigured.updates).toMatchObject({ enabled: false });
+  expect(unconfigured.updates?.url).toBeUndefined();
+  expect(unconfigured.owner).toBeUndefined();
+  expect(unconfigured.ios?.appleTeamId).toBeUndefined();
+  expect(unconfigured.ios?.associatedDomains).toBeUndefined();
+  expect(unconfigured.android?.intentFilters).toBeUndefined();
+
+  const configured = await loadConfig(undefined, {
+    T3CODE_EAS_PROJECT_ID: "project-1",
+    T3CODE_HOSTED_APP_URL: "https://app.example.com",
+  });
+  expect(configured.updates).toMatchObject({
+    enabled: true,
+    url: "https://u.expo.dev/project-1",
+  });
+  expect(configured.ios?.associatedDomains).toEqual(["applinks:app.example.com"]);
+  expect(configured.android?.intentFilters?.[0]?.data).toEqual([
+    { scheme: "https", host: "app.example.com", pathPrefix: "/threads/" },
   ]);
-  expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
 });

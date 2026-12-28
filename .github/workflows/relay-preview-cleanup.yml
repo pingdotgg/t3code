@@ -9,8 +9,8 @@ name: Clean up relay preview
 # come from the default branch. No PR code runs here, which is why it needs no
 # reviewer approval and why a PR cannot edit its own teardown to reach secrets.
 on:
-  pull_request_target:
-    types: [unlabeled, closed]
+  # CabriCode: no pull_request_target. GitHub blocks it on public repositories by default and
+  # fails the run at startup, before any job condition is read.
   schedule:
     - cron: "17 7 * * *"
   workflow_dispatch:
@@ -28,11 +28,13 @@ jobs:
   unblock_pr:
     name: Cancel waiting preview deploy
     if: >-
-      github.ref == 'refs/heads/main' &&
-      github.event_name == 'pull_request_target' &&
-      (
-        (github.event.action == 'unlabeled' && github.event.label.name == 'relay:preview') ||
-        (github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'relay:preview'))
+      github.repository == 'pingdotgg/t3code' && (
+        github.ref == 'refs/heads/main' &&
+        github.event_name == 'pull_request_target' &&
+        (
+          (github.event.action == 'unlabeled' && github.event.label.name == 'relay:preview') ||
+          (github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'relay:preview'))
+        )
       )
     permissions:
       actions: write
@@ -151,7 +153,7 @@ jobs:
 
   list_closed_previews:
     name: List closed relay previews
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request_target'
+    if: ${{ github.repository == 'pingdotgg/t3code' && (github.ref == 'refs/heads/main' && github.event_name != 'pull_request_target') }}
     permissions:
       actions: write
       issues: read

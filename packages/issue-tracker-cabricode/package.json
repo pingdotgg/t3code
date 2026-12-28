@@ -1,0 +1,20 @@
+{
+  "name": "@cabricode/issue-tracker-cabricode",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./server/CabriCodeApi": "./src/server/CabriCodeApi.ts",
+    "./server/driver": "./src/server/driver.ts",
+    "./shared/issueUrl": "./src/shared/issueUrl.ts"
+  },
+  "dependencies": {
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/source-control-core": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

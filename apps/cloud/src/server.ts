@@ -1,0 +1,142 @@
+// oxlint-disable effecttsgo/node-builtin-import -- owns the Node server, whose two hostnames must part before any router.
+import * as NodeHttp from "node:http";
+import type * as NodeStream from "node:stream";
+
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import { CABRICODE_TUNNEL_CONNECT_PATH } from "@t3tools/contracts/cabricodeTunnel";
+import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Signature from "effect/crypto/Signature";
+import * as Effect from "effect/Effect";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
+
+import { CLIENT_IP_HEADER, pruneAuditLogs } from "./auth/audit.ts";
+import * as AuthService from "./auth/AuthService.ts";
+import * as Bootstrap from "./auth/Bootstrap.ts";
+import * as CloudMintSigner from "./auth/CloudMintSigner.ts";
+import * as DpopProofs from "./auth/DpopProofs.ts";
+import * as IdentityProvider from "./auth/IdentityProvider.ts";
+import * as RelayTokens from "./auth/RelayTokens.ts";
+import * as CloudConfig from "./config.ts";
+import * as CloudDb from "./db.ts";
+import * as EnvironmentConnector from "./environments/EnvironmentConnector.ts";
+import * as EnvironmentLinker from "./environments/EnvironmentLinker.ts";
+import * as EnvironmentLinks from "./environments/EnvironmentLinks.ts";
+import * as HostRequests from "./environments/HostRequests.ts";
+import { isTunnelHost } from "./environments/TunnelAllocations.ts";
+import * as App from "./http/app.ts";
+import * as IssueAccess from "./issues/IssueAccess.ts";
+import * as Issues from "./issues/Issues.ts";
+import * as IssueStream from "./issues/IssueStream.ts";
+import { refuseUpgrade } from "./tunnel/refuseUpgrade.ts";
+import * as TunnelHttpClient from "./tunnel/TunnelHttpClient.ts";
+import * as TunnelProxy from "./tunnel/TunnelProxy.ts";
+import * as TunnelRegistry from "./tunnel/TunnelRegistry.ts";
+import * as TunnelServer from "./tunnel/TunnelServer.ts";
+
+const layerCrypto = Signature.layerWebCrypto.pipe(
+  Layer.provideMerge(Layer.mergeAll(SecureRandom.layerWebCrypto, Digest.layerWebCrypto)),
+);
+
+/** Everything above the database and the configuration. */
+export const layerServices = Layer.mergeAll(
+  EnvironmentConnector.layer,
+  HostRequests.layer,
+  Issues.layer,
+  Bootstrap.layer,
+  TunnelServer.layer,
+  TunnelProxy.layer,
+).pipe(
+  Layer.provideMerge(Layer.mergeAll(EnvironmentLinker.layer, IssueStream.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      EnvironmentLinks.layer,
+      RelayTokens.layer,
+      IdentityProvider.layer,
+      IssueAccess.layer,
+      TunnelHttpClient.layer,
+    ),
+  ),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      TunnelRegistry.layer,
+      CloudMintSigner.layer,
+      DpopProofs.layer,
+      AuthService.layer,
+    ),
+  ),
+  Layer.provideMerge(layerCrypto),
+);
+
+const prune = Effect.gen(function* () {
+  const db = yield* CloudDb.CloudDb;
+  const { auditRetentionDays } = yield* CloudConfig.CloudConfig;
+  const proofs = yield* DpopProofs.DpopProofs;
+  const hostRequests = yield* HostRequests.HostRequests;
+  const jobs = [
+    proofs.pruneExpired,
+    hostRequests.pruneExpired,
+    db.run("prune-audit-logs", (tx) => pruneAuditLogs(tx, auditRetentionDays)),
+  ];
+  yield* Effect.forEach(
+    jobs,
+    Effect.catch((error) => Effect.logWarning("Pruning expired rows failed", error)),
+    { discard: true },
+  ).pipe(Effect.repeat(Schedule.spaced("10 minutes")));
+});
+
+/** Listens until the scope closes. Resolves to the port, which the system picks when it is 0. */
+export const serve = Effect.gen(function* () {
+  const config = yield* CloudConfig.CloudConfig;
+  const proxy = yield* TunnelProxy.TunnelProxy;
+  const tunnels = yield* TunnelServer.TunnelServer;
+  const app = yield* HttpRouter.toHttpEffect(App.layer);
+  const handleApp = yield* NodeHttpServer.makeHandler(app, { scope: yield* Effect.scope });
+
+  /** Overwrites the header, so nothing downstream can read an address the client made up. */
+  const stampClientIp = (request: NodeHttp.IncomingMessage): string => {
+    const forwarded = request.headers["x-forwarded-for"];
+    const lastHop = [forwarded].flat().join(",").split(",").at(-1)?.trim();
+    const clientIp = (config.trustProxy && lastHop) || request.socket.remoteAddress || "unknown";
+    request.headers[CLIENT_IP_HEADER] = clientIp;
+    return clientIp;
+  };
+
+  const server = NodeHttp.createServer((request, response) => {
+    const clientIp = stampClientIp(request);
+    if (isTunnelHost(config, request.headers.host)) proxy.request(request, response, clientIp);
+    else handleApp(request, response);
+  });
+  // Node ends a request after five minutes otherwise, which cuts long uploads through a tunnel.
+  server.requestTimeout = 0;
+  server.on("upgrade", (request, socket: NodeStream.Duplex, head: Buffer) => {
+    const clientIp = stampClientIp(request);
+    if (isTunnelHost(config, request.headers.host)) proxy.upgrade(request, socket, head, clientIp);
+    else if (request.url?.split("?")[0] === CABRICODE_TUNNEL_CONNECT_PATH) {
+      tunnels.upgrade(request, socket, head);
+    } else refuseUpgrade(socket, { status: 404, detail: "Not found." });
+  });
+  server.on("connection", (socket) => {
+    // Notices a visitor or host that vanished without closing.
+    socket.setKeepAlive(true, 30_000);
+    socket.setNoDelay(true);
+  });
+
+  yield* Effect.acquireRelease(
+    Effect.callback<void, Error>((resume) => {
+      server.once("error", (error) => resume(Effect.fail(error)));
+      server.listen(config.port, config.host, () => resume(Effect.void));
+    }),
+    () =>
+      Effect.sync(() => {
+        // Not awaited: tunnels stay open until the registry, which outlives this scope, says goodbye.
+        server.close();
+        server.closeAllConnections();
+      }),
+  );
+  yield* Effect.forkScoped(prune);
+  const address = server.address();
+  return typeof address === "object" && address ? address.port : config.port;
+});

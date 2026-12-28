@@ -137,7 +137,7 @@ object T3AgentNotifications {
     val fresh = System.currentTimeMillis() - updatedAt in -MAX_MESSAGE_AGE_MS..MAX_MESSAGE_AGE_MS
     if (registered && fresh && NotificationManagerCompat.from(context).areNotificationsEnabled()) {
       channels(context)
-      val scheme = prefs.getString("scheme", "t3nitro") ?: "t3nitro"
+      val scheme = prefs.getString("scheme", "cabricode") ?: "cabricode"
       val alerted = showAlert(context, prefs, scheme, data)
       updateActivity(context, prefs, data, updatedAt, alerted)
     }
@@ -280,7 +280,7 @@ object T3AgentNotifications {
     if (prefs.getBoolean("dismissed", false) || isCovered(prefs, terminal)) {
       cancelActivity(context)
     } else {
-      val scheme = prefs.getString("scheme", "t3nitro") ?: "t3nitro"
+      val scheme = prefs.getString("scheme", "cabricode") ?: "cabricode"
       showActivity(context, scheme, data, active, remainingMs)
     }
   }

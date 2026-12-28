@@ -1,29 +1,31 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Base64Url from "effect/encoding/Base64Url";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Terminal from "effect/Terminal";
 import * as TestClock from "effect/testing/TestClock";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import { type Cloud, type CloudUser, startCloud } from "@cabricode/cloud/testkit/cloudServer";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 
 const TEST_ENV = {
-  T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
-  T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_client_test",
-  T3CODE_HOSTED_APP_URL: "https://hosted.example.test",
+  T3CODE_RELAY_URL: "https://cloud.example.test",
 };
 
 interface RecordedTokenRequest {
@@ -31,21 +33,10 @@ interface RecordedTokenRequest {
   readonly params: URLSearchParams;
 }
 
-const TestIdTokenHeaderJson = Schema.fromJsonString(Schema.Struct({ alg: Schema.Literal("none") }));
-const TestIdTokenPayloadJson = Schema.fromJsonString(Schema.Struct({ email: Schema.String }));
-const encodeTestIdTokenHeader = Schema.encodeSync(TestIdTokenHeaderJson);
-const encodeTestIdTokenPayload = Schema.encodeSync(TestIdTokenPayloadJson);
-const idTokenWithEmail = (() => {
-  const header = Base64Url.encode(encodeTestIdTokenHeader({ alg: "none" }));
-  const payload = Base64Url.encode(encodeTestIdTokenPayload({ email: "theo@example.test" }));
-  return `${header}.${payload}.`;
-})();
-
 const TestTokenResponseJson = Schema.fromJsonString(
   Schema.Struct({
     access_token: Schema.String,
     refresh_token: Schema.String,
-    id_token: Schema.String,
     expires_in: Schema.Number,
     token_type: Schema.String,
   }),
@@ -76,7 +67,6 @@ const tokenGranted = {
   body: encodeTestTokenResponse({
     access_token: "access-token-1",
     refresh_token: "refresh-token-1",
-    id_token: idTokenWithEmail,
     expires_in: 3600,
     token_type: "bearer",
   }),
@@ -90,11 +80,13 @@ const layerDeviceFlow = (server: DeviceFlowServer) =>
         const body =
           request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
         server.requests.push({ url: request.url, params: new URLSearchParams(body) });
-        const reply = request.url.endsWith("/oauth/device_authorization")
+        const reply = request.url.endsWith("/api/auth/device/code")
           ? { status: 200, body: DEVICE_AUTHORIZATION_BODY }
-          : ((server.tokenReplies.length > 1
-              ? server.tokenReplies.shift()
-              : server.tokenReplies[0]) ?? oauthError("invalid_grant"));
+          : request.url.endsWith("/oauth2/userinfo")
+            ? { status: 200, body: JSON.stringify({ email: "theo@example.test" }) }
+            : ((server.tokenReplies.length > 1
+                ? server.tokenReplies.shift()
+                : server.tokenReplies[0]) ?? oauthError("invalid_grant"));
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -109,7 +101,7 @@ const layerDeviceFlow = (server: DeviceFlowServer) =>
   );
 
 const tokenRequests = (requests: ReadonlyArray<RecordedTokenRequest>) =>
-  requests.filter((request) => request.url.endsWith("/oauth/token"));
+  requests.filter((request) => request.url.endsWith("/oauth2/token"));
 
 const expiredStoredToken = new TextEncoder().encode(
   JSON.stringify({ accessToken: "expired", refreshToken: "refresh-token-1", expiresAtEpochMs: 0 }),
@@ -158,10 +150,10 @@ it.effect(
       let tokenExchangeRequests = 0;
       const httpClient = HttpClient.make((request) =>
         Effect.gen(function* () {
-          if (request.url.endsWith("/oauth/token")) {
+          if (request.url.endsWith("/oauth2/token")) {
             tokenExchangeRequests++;
             if (tokenExchangeRequests > 1) {
-              return yield* Effect.die("unexpected second /oauth/token request");
+              return yield* Effect.die("unexpected second /oauth2/token request");
             }
           }
           yield* Deferred.succeed(requestStarted, undefined);
@@ -252,7 +244,7 @@ it.effect.each([
       const error = yield* manager.getExisting.pipe(Effect.flip);
       assert.instanceOf(error, CliTokenManager.CloudCliCredentialRefreshError);
       assert.equal(error.requiresLogin, requiresLogin);
-      assert.equal(error.message.includes("t3 connect login"), requiresLogin);
+      assert.equal(error.message.includes("cabricode connect login"), requiresLogin);
       assert.equal(error.message.includes("OAuth error: invalid_grant"), diagnostic);
       assert.notInclude(error.message, "private");
       assert.equal(error.message.includes("OAuth error:"), diagnostic);
@@ -281,7 +273,7 @@ it.effect.each([
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "CliTokenManager.deviceAuthorizationLogin",
   (it) => {
-    it.effect("requests a device code, shows it, and polls until Clerk grants the token", () =>
+    it.effect("requests a device code, shows it, and polls until the cloud grants the token", () =>
       Effect.gen(function* () {
         const server: DeviceFlowServer = {
           requests: [],
@@ -312,22 +304,143 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.equal(identity, "theo@example.test");
 
         const authorization = server.requests[0]!;
-        assert.equal(authorization.url, "https://clerk.example.test/oauth/device_authorization");
-        assert.equal(authorization.params.get("client_id"), "oauth_client_test");
+        assert.equal(authorization.url, "https://cloud.example.test/api/auth/device/code");
+        assert.equal(authorization.params.get("client_id"), "cabricode-cli");
         assert.equal(authorization.params.get("scope"), "openid profile email offline_access");
 
         const polls = tokenRequests(server.requests);
         assert.lengthOf(polls, 2);
         for (const poll of polls) {
-          assert.equal(poll.url, "https://clerk.example.test/oauth/token");
+          assert.equal(poll.url, "https://cloud.example.test/api/auth/oauth2/token");
           assert.equal(
             poll.params.get("grant_type"),
             "urn:ietf:params:oauth:grant-type:device_code",
           );
           assert.equal(poll.params.get("device_code"), "device-code-1");
-          assert.equal(poll.params.get("client_id"), "oauth_client_test");
+          assert.equal(poll.params.get("client_id"), "cabricode-cli");
         }
       }),
     );
   },
 );
+
+describe("against the real cloud", () => {
+  let cloud: Cloud;
+  let ada: CloudUser;
+  beforeAll(async () => {
+    cloud = await startCloud({ allowPublicSignup: true });
+    ada = await cloud.signUp("Ada");
+  });
+  afterAll(() => cloud.stop());
+
+  /** Carries requests for the configured cloud address to the cloud under test. */
+  const layerCloudClient = Layer.effect(
+    HttpClient.HttpClient,
+    Effect.map(HttpClient.HttpClient, (client) =>
+      HttpClient.make((request) =>
+        client.execute(
+          HttpClientRequest.setUrl(
+            request,
+            request.url.replace(TEST_ENV.T3CODE_RELAY_URL, `http://127.0.0.1:${cloud.port}`),
+          ),
+        ),
+      ),
+    ),
+  ).pipe(Layer.provide(FetchHttpClient.layer));
+
+  const linkedMachines = (accessToken: string) =>
+    Effect.promise(async () => {
+      const cli = cloud.client({ authorization: `Bearer ${accessToken}` });
+      return (await cli("GET", "/v1/environments")).json;
+    });
+
+  it.effect("signs in on a machine without a browser", () =>
+    Effect.gen(function* () {
+      const approved = yield* Deferred.make<void>();
+      const login = yield* CliTokenManager.deviceAuthorizationLogin(({ userCode }) =>
+        Effect.promise(async () => {
+          await ada.auth("GET", `/api/auth/device?user_code=${userCode}`);
+          await ada.auth("POST", "/api/auth/device/approve", { userCode });
+        }).pipe(Effect.andThen(Deferred.succeed(approved, undefined))),
+      ).pipe(Effect.forkChild);
+      yield* Effect.raceFirst(Deferred.await(approved), Fiber.join(login));
+      yield* TestClock.adjust(Duration.seconds(5));
+      const { token, identity } = yield* Fiber.join(login);
+      assert.equal(identity, ada.email);
+      assert.deepEqual(yield* linkedMachines(token.accessToken), { environments: [] });
+    }).pipe(Effect.provide(Layer.merge(layerCloudClient, NodeServices.layer)), provideTestEnv),
+  );
+
+  it.live("signs in through the browser, then renews the credential", () => {
+    const layerBrowser = Layer.effect(
+      ExternalLauncher.ExternalLauncher,
+      Effect.map(ExternalLauncher.ExternalLauncher, (launcher) =>
+        ExternalLauncher.ExternalLauncher.of({
+          ...launcher,
+          // A browser that is signed in to the cloud and follows its redirect back to the CLI.
+          launchBrowser: (target) =>
+            Effect.gen(function* () {
+              const { pathname, search } = new URL(target);
+              const callback = yield* Effect.promise(async () => {
+                const asked = await ada.auth("GET", `${pathname}${search}`);
+                const consent = new URL(asked.headers.location ?? asked.json.url);
+                assert.equal(consent.pathname, "/oauth/consent");
+                const approved = await ada.auth("POST", "/api/auth/oauth2/consent", {
+                  accept: true,
+                  oauth_query: consent.search.slice(1),
+                });
+                return approved.json.url as string;
+              });
+              const page = yield* HttpClient.get(callback);
+              assert.equal(page.status, 200);
+            }).pipe(Effect.provide(FetchHttpClient.layer), Effect.orDie),
+        }),
+      ),
+    ).pipe(Layer.provide(ExternalLauncher.layer), Layer.provide(NodeServices.layer));
+    const layerTerminal = Layer.effect(
+      Terminal.Terminal,
+      Effect.map(Terminal.Terminal, (terminal) =>
+        Terminal.make({
+          ...terminal,
+          readInput: Effect.gen(function* () {
+            const input = yield* Queue.unbounded<Terminal.UserInput>();
+            yield* Queue.offer(input, {
+              input: Option.none(),
+              key: { name: "enter", ctrl: false, meta: false, shift: false },
+            });
+            return input;
+          }),
+        }),
+      ),
+    ).pipe(Layer.provide(NodeServices.layer));
+    return Effect.gen(function* () {
+      const manager = yield* CliTokenManager.CloudCliTokenManager;
+      yield* manager.clear;
+      const authorized = yield* manager.get;
+      assert.ok(authorized._tag === "Authorized");
+      const { token } = authorized;
+      assert.equal(token.identity, ada.email);
+      assert.deepEqual(yield* linkedMachines(token.accessToken), { environments: [] });
+
+      yield* manager.store({ ...token, expiresAtEpochMs: 0 });
+      const renewed = Option.getOrThrow(yield* manager.getExisting);
+      assert.notEqual(renewed.refreshToken, token.refreshToken);
+      assert.deepEqual(yield* linkedMachines(renewed.accessToken), { environments: [] });
+    }).pipe(
+      Effect.provide(
+        CliTokenManager.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerCloudClient,
+              layerSeededSecretStore,
+              layerBrowser,
+              layerTerminal,
+              NodeCrypto.layer,
+            ),
+          ),
+        ),
+      ),
+      provideTestEnv,
+    );
+  });
+});

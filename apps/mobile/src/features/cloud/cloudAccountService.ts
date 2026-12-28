@@ -1,5 +1,5 @@
-import type { getClerkInstance } from "@clerk/expo";
 import {
+  type CloudAccountSource,
   createCloudAccountService,
   ManagedRelay,
   setManagedRelaySession,
@@ -23,11 +23,9 @@ import {
   setAgentAwarenessRelayTokenProvider,
   unregisterAgentAwarenessDeviceForCurrentUser,
 } from "../agent-awareness/remoteRegistration";
+import { getJwt, signOut } from "./cabricodeAuth";
 import { removeCloudEnvironments } from "./cloud-drafts";
 import { clearConnectOnboardingRequest, requestConnectOnboarding } from "./connectOnboarding";
-import { resolveRelayClerkTokenOptions } from "./publicConfig";
-
-type ClerkInstance = ReturnType<typeof getClerkInstance>;
 
 export function deactivateCloudRelayAccount(): void {
   setAgentAwarenessRelayTokenProvider(null);
@@ -45,16 +43,7 @@ export function activateCloudRelayAccount(
   });
 }
 
-function clerkTokenReader(clerk: ClerkInstance): () => Promise<string | null> {
-  return async () =>
-    clerk.session ? await clerk.session.getToken(resolveRelayClerkTokenOptions()) : null;
-}
-
-const cleanUpCloudAccount = async (
-  clerk: ClerkInstance,
-  accountId: string | null,
-  wasActive: boolean,
-) => {
+const cleanUpCloudAccount = async (accountId: string | null, wasActive: boolean) => {
   const removal = await runAtomCommand(appAtomRegistry, removeCloudEnvironments, accountId, {
     reportFailure: false,
     reportDefect: false,
@@ -69,9 +58,7 @@ const cleanUpCloudAccount = async (
     ...(wasActive
       ? [
           settleAsyncResult(() =>
-            runtime.runPromiseExit(
-              unregisterAgentAwarenessDeviceForCurrentUser(clerkTokenReader(clerk)),
-            ),
+            runtime.runPromiseExit(unregisterAgentAwarenessDeviceForCurrentUser(getJwt)),
           ),
         ]
       : []),
@@ -81,7 +68,7 @@ const cleanUpCloudAccount = async (
   }
 };
 
-export const cloudAccountService = createCloudAccountService<ClerkInstance>({
+export const cloudAccountService = createCloudAccountService<CloudAccountSource>({
   deactivate: deactivateCloudRelayAccount,
   // Detaching is not a sign-out: the user is usually still signed in, so keep
   // lock-screen activities and the persisted registration for the next attach.
@@ -91,18 +78,27 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
   },
   // A not-yet-presented onboarding request belongs to the account that left.
   onSignOutTransition: clearConnectOnboardingRequest,
-  cleanUp: ({ source, accountId, wasActive }) => cleanUpCloudAccount(source, accountId, wasActive),
-  prepare: async ({ source, accountId, isCurrent }) => {
+  cleanUp: ({ accountId, wasActive }) => cleanUpCloudAccount(accountId, wasActive),
+  prepare: async ({ accountId, isCurrent }) => {
     const storedAccount = await getComposerCloudAccountId();
     if (storedAccount !== null && storedAccount !== accountId) {
-      await cleanUpCloudAccount(source, storedAccount, false);
+      await cleanUpCloudAccount(storedAccount, false);
     }
     if (!isCurrent()) return;
     await restoreCloudComposerDrafts(accountId);
   },
-  activate: ({ source, accountId, isAccountTransition }) => {
-    activateCloudRelayAccount(accountId, clerkTokenReader(source));
+  activate: ({ accountId, isAccountTransition }) => {
+    activateCloudRelayAccount(accountId, getJwt);
     // Issued after cleanup so the sheet never lists the previous account's environments.
     if (isAccountTransition) requestConnectOnboarding(accountId);
   },
 });
+
+/** Stops the relay's pushes while the session can still authorize it, then ends the session. */
+export async function signOutOfCloud(): Promise<void> {
+  const unregistered = await settleAsyncResult(() =>
+    runtime.runPromiseExit(unregisterAgentAwarenessDeviceForCurrentUser(getJwt)),
+  );
+  reportAtomCommandResult(unregistered, { label: "cloud account sign-out" });
+  await signOut();
+}

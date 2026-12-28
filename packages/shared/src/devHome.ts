@@ -5,6 +5,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
+/**
+ * Homes that hold someone's real data: CabriCode's, and that of a T3 Code installed beside it. Dev
+ * tools never write to either. The first is this app's own.
+ */
+export const LIVE_HOME_NAMES = [".cabricode", ".t3"] as const;
+
 // Match worktrees/<name>; bare repos and GIT_COMMON_DIR need not use a directory named .git.
 const pointsAtLinkedWorktree = (gitFileContents: string, path: Path.Path): boolean => {
   const gitdir = gitFileContents

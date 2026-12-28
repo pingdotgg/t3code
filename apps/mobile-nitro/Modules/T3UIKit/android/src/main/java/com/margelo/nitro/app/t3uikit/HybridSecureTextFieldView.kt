@@ -25,10 +25,13 @@ private const val HIDDEN =
 private const val SHOWN =
   InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
     InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+private const val EMAIL =
+  InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS or
+    InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
 
 /**
  * A one-line EditText kept out of the keyboard's suggestions and of autofill, like apps/mobile's
- * SecretTextInput. Both variations are password types, so a revealed key is not learned either.
+ * SecretTextInput, unless `credential` opts it into password autofill. Both variations are password types, so a revealed key is not learned either.
  */
 class HybridSecureTextFieldView
 private constructor(
@@ -68,13 +71,33 @@ private constructor(
     set(value) {
       if (field == value) return
       field = value
-      applyMasking(input, value)
+      applyMasking(input, value, credential)
     }
 
   override var editable: Boolean = true
     set(value) {
       field = value
       input.isEnabled = value
+    }
+
+  override var credential: String = ""
+    set(value) {
+      if (field == value) return
+      field = value
+      val hint =
+        when (value) {
+          "username" -> View.AUTOFILL_HINT_USERNAME
+          "password" -> View.AUTOFILL_HINT_PASSWORD
+          else -> null
+        }
+      if (hint == null) {
+        input.setAutofillHints(*emptyArray<String>())
+        input.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+      } else {
+        input.setAutofillHints(hint)
+        input.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+      }
+      applyMasking(input, revealed, value)
     }
 
   private var styleDirty = true
@@ -140,9 +163,10 @@ private constructor(
 
   companion object : HybridSecureTextFieldViewSpec.Companion {
     // Single-line mode and input type each replace the transformation, so the mask is set last.
-    private fun applyMasking(input: EditText, revealed: Boolean) {
+    private fun applyMasking(input: EditText, revealed: Boolean, credential: String) {
       val selection = input.selectionEnd
-      input.inputType = if (revealed) SHOWN else HIDDEN
+      input.inputType =
+        if (!revealed) HIDDEN else if (credential == "username") EMAIL else SHOWN
       input.transformationMethod =
         if (revealed) HideReturnsTransformationMethod.getInstance()
         else PasswordTransformationMethod.getInstance()
@@ -159,7 +183,7 @@ private constructor(
           background = null
           setPadding(0, 0, 0, 0)
         }
-      applyMasking(input, revealed = false)
+      applyMasking(input, revealed = false, credential = "")
       return HybridSecureTextFieldView(ViewState(input), input)
     }
   }

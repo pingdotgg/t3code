@@ -55,6 +55,10 @@
       // The `t3` npm package's files: copied into the package, never imported.
       "ignore": ["npm-launcher/**"],
     },
+    "apps/cloud": {
+      // The Better Auth CLI loads this config by path (auth:generate).
+      "entry": ["src/auth/schema-config.ts"],
+    },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
       "entry": [
@@ -123,7 +127,14 @@
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.
-      "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
+      // The rest is upstream code CabriCode no longer calls (cloudflared install, Clerk's OAuth
+      // buttons), kept so upstream merges stay clean.
+      "ignore": ["src/cloud/relayClientInstall.ts"],
+      "ignoreIssues": {
+        "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"],
+        "src/cloud/relayClientInstallDialog.ts": ["exports"],
+        "src/components/Icons.tsx": ["exports"],
+      },
     },
     "apps/docs": {
       // The blume CLI loads its config and component overrides by file name.
@@ -135,8 +146,8 @@
       "ignoreDependencies": ["@astrojs/check", "@t3tools/docs"],
     },
     "apps/mobile-nitro": {
-      // Nitro UI loads the bundler plugin by its path in app.json.
-      "ignore": ["bundler/stripImportMetaEnv.ts"],
+      // Nitro UI loads the bundler plugins by their paths in app.json.
+      "ignore": ["bundler/stripImportMetaEnv.ts", "bundler/defineCloudConfig.ts"],
     },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
@@ -188,12 +199,29 @@
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
     },
+    "packages/client-runtime": {
+      "includeEntryExports": true,
+      // Upstream's Clerk, T3 Chat and cloudflared helpers, kept so upstream merges stay clean.
+      "ignoreIssues": {
+        "src/cloudLink.ts": ["exports"],
+        "src/relay/cloudAccountService.ts": ["exports"],
+        "src/relay/managedRelayState.ts": ["exports"],
+      },
+    },
+    "packages/contracts": {
+      "includeEntryExports": true,
+    },
+    "packages/issue-tracker-cabricode": {
+      "includeEntryExports": true,
+    },
     "packages/shared": {
       "includeEntryExports": true,
       // The HTML render generator bundles these entries by path.
       "entry": [
         "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage,selection}.js!",
       ],
+      // Upstream's Clerk helpers, kept so upstream merges stay clean.
+      "ignoreIssues": { "src/relayAuth.ts": ["exports"] },
     },
     "packages/effect-acp": {
       "includeEntryExports": true,

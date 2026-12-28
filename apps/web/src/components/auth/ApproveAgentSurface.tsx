@@ -1,4 +1,3 @@
-import { useAuth, useClerk } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -14,13 +13,14 @@ import * as Schema from "effect/Schema";
 import { getMessages, msg, T, useGT } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { isElectron } from "../../env";
+import { useAuth, useCabriCodeAuth } from "../../cloud/cabricodeAuth";
 import { runConnectMcpApproval } from "../../state/connectMcpApproval";
-import { resolveClerkSignInProps } from "../clerk/authRedirect";
 import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
+import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
+import { toastManager } from "../ui/toast";
 import {
   type McpApprovalAnswer,
   type McpApprovalTransport,
@@ -100,22 +100,33 @@ export function ApproveAgentSurface() {
   const [transport] = useState(() =>
     environmentId === null ? null : connectTransport(environmentId, setEnvironment),
   );
-  const clerk = useClerk();
+  const { signOut } = useCabriCodeAuth();
+  const { openAuthPrompt } = useT3ConnectAuthPrompt();
   const { isLoaded, isSignedIn } = useAuth();
   const loadFailed = useClerkLoadFailed();
   const session = useAtomValue(managedRelaySessionAtom);
   const signInOpened = useRef(false);
 
-  const openSignIn = () =>
-    clerk.openSignIn(resolveClerkSignInProps(window.location.href, isElectron));
-  const openSignInOnLoad = useEffectEvent(openSignIn);
+  const openSignInOnLoad = useEffectEvent(openAuthPrompt);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens Clerk sign-in once Clerk has loaded and nobody is signed in
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaves for the sign-in page once the session has loaded and nobody is signed in
   useEffect(() => {
     if (!isLoaded || isSignedIn || signInOpened.current || framed) return;
     signInOpened.current = true;
     openSignInOnLoad();
   }, [framed, isLoaded, isSignedIn]);
+
+  const switchAccount = () => {
+    // Signed out, this page leaves for the sign-in page, also after an earlier trip there.
+    signInOpened.current = false;
+    signOut().catch(() =>
+      toastManager.add({
+        type: "error",
+        title: gt`Could not sign out`,
+        description: gt`Check your connection, then try again.`,
+      }),
+    );
+  };
 
   if (environmentId === null || transport === null) {
     return (
@@ -139,7 +150,7 @@ export function ApproveAgentSurface() {
     return (
       <Message
         title={gt`Could not load sign-in`}
-        description={gt`T3 Connect sign-in did not load. Check your connection, then try again.`}
+        description={gt`CabriCode Cloud sign-in did not load. Check your connection, then try again.`}
       >
         <div className="mt-6">
           <Button type="button" onClick={retryClerkLoad}>
@@ -155,7 +166,7 @@ export function ApproveAgentSurface() {
       <StandalonePage>
         <StandalonePageHeader
           context={gt`Agent sign-in`}
-          title={gt`Connecting to T3 Connect`}
+          title={gt`Connecting to CabriCode Cloud`}
           description={gt`One moment while your account loads.`}
         />
         <Spinner className="mt-6" size="lg" tone="muted" />
@@ -167,10 +178,10 @@ export function ApproveAgentSurface() {
     return (
       <Message
         title={gt`Sign in to approve`}
-        description={gt`Sign in to T3 Connect with the account this environment is linked to.`}
+        description={gt`Sign in to CabriCode Cloud with the account this environment is linked to.`}
       >
         <div className="mt-6">
-          <Button type="button" onClick={openSignIn}>
+          <Button type="button" onClick={openAuthPrompt}>
             <T>Sign in</T>
           </Button>
         </div>
@@ -199,12 +210,7 @@ export function ApproveAgentSurface() {
               <T>Use a sign-in code instead</T>
             </Button>
           ) : null}
-          <Button
-            size="sm"
-            variant="link"
-            onClick={() => void clerk.signOut({ redirectUrl: window.location.href })}
-            type="button"
-          >
+          <Button size="sm" variant="link" onClick={switchAccount} type="button">
             <T>Use another account</T>
           </Button>
         </div>

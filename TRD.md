@@ -11,6 +11,7 @@ CabriCode is an unofficial, custom-branded, self-hosted fork of the MIT-licensed
 **Target users:** Individual developers running coding agents across multiple machines (Phases 0–1), scaling to engineering teams and self-hosted enterprise deployments (Phases 2–3).
 
 **Non-goals:**
+
 - Offline multi-machine issue editing or CRDT/local-first sync (issue tracker is online-only with authoritative writes).
 - Two-way sync between CabriCode's native issue DB and external trackers like GitHub Issues or Linear (external trackers remain independently usable via upstream's existing drivers; native issues may store optional external PR/issue URL references).
 - Deploying or maintaining Cloudflare Workers, Durable Objects, Cloudflare Tunnels (`cloudflared`), PlanetScale, or Clerk.
@@ -20,16 +21,16 @@ CabriCode is an unofficial, custom-branded, self-hosted fork of the MIT-licensed
 
 Baseline inherited from upstream `t3code` (`ae6273d66a`) plus CabriCode's self-hosted additions. Every deviation from the global `AGENTS.md` default stack is called out with its reason.
 
-| Layer | Technology | Deviation from global default & reason |
-| --- | --- | --- |
-| Package manager & tooling | `pnpm@12.26.0`, `Node 26.15.1`, `vite-plus@1.9.0` (`vp`), strict TypeScript (`@effect/tsgo`), Oxlint (`oxlint-plugin-t3code`, `@shadcn/lint`) | Matches `pnpm`; keeps upstream's `vp` toolchain so upstream checks and rebases keep working unchanged. |
-| Execution plane (`apps/server`) | Node, Effect-TS (`effect@4.2.2`, `@effect/platform-node`), local SQLite (`statev2.sqlite`), provider adapters (`packages/provider-*`), MCP server | Inherited from upstream `t3code`. Keeping the local event-sourced engine intact avoids rebase conflicts. |
-| Web & Desktop UI (`apps/web`, `apps/desktop`, `packages/client-runtime`) | React 19.3, Vite (`vite-plus`), TanStack Router, `@effect/atom-react` + Zustand, Tailwind CSS 4, `@base-ui/react` / shadcn primitives, `gt-react`/`gt-i18n`, Electron 44 (`@napi-rs/keyring`) | Deviates from Jotai, TanStack Query, Paraglide, and Rust + Rune desktop; inherited from upstream `t3code` so the UI stays mergeable. |
-| Mobile UI (`apps/mobile`, `apps/mobile-nitro`) | React Native / Expo (`@better-auth/expo` + Keychain/Keystore) and Nitro UI | Inherited from upstream (deviates from native Swift/Kotlin) and wired into Better Auth in Phase 0 for multi-surface parity. |
-| Control, Tunnel & State plane (`apps/cloud` — new) | Node, Effect-TS (`@effect/platform-node`, Effect `HttpApi`), `ws` (reverse tunnel), Drizzle ORM (`drizzle-orm@1.0.0-rc.5` + `pg@8.23.1`), Better Auth (`/api/auth/*`) | Deviates from Cloudflare Workers, Hono, and Protobuf + Connect. Self-hosted Docker replaces Cloudflare; Effect `HttpApi` directly implements upstream's `@t3tools/contracts/relay` schemas with zero parallel contract layer. |
-| Admin Dashboard (`apps/admin` — new) | Vite, React 19, strict TypeScript, shadcn/ui, TanStack Router & Query, Better Auth React client | Matches global web defaults closely (standalone app outside upstream's merge surface). |
-| Data & hosting | Docker Compose, PostgreSQL 17, Drizzle SQL migrations (`pnpm exec drizzle-kit generate`), Caddy (or operator's reverse proxy) for wildcard TLS | Deviates from PlanetScale + Hyperdrive, R2, KV, and Durable Objects because CabriCode targets 100% self-hostable Docker with no cloud vendor lock-in. Auth rate limits stay in Postgres (`rateLimit.storage: "database"`), matching global defaults. |
-| Native Issue Tracker driver (`packages/issue-tracker-cabricode` — new) | Effect-TS package implementing `StandaloneIssueTrackerApi` (`@t3tools/source-control-core/server/IssueTracker`) | Reuses upstream's full web/desktop/mobile issue UI, `ThreadIssueService`, and MCP issues toolkit instead of maintaining a forked parallel UI. |
+| Layer                                                                    | Technology                                                                                                                                                                                                                                                                 | Deviation from global default & reason                                                                                                                                                                                                               |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Package manager & tooling                                                | `pnpm@12.26.0`, `Node 26.15.1`, `vite-plus@1.9.0` (`vp`), strict TypeScript (`@effect/tsgo`), Oxlint (`oxlint-plugin-t3code`, `@shadcn/lint`)                                                                                                                              | Matches `pnpm`; keeps upstream's `vp` toolchain so upstream checks and rebases keep working unchanged.                                                                                                                                               |
+| Execution plane (`apps/server`)                                          | Node, Effect-TS (`effect@4.2.2`, `@effect/platform-node`), local SQLite (`statev2.sqlite`), provider adapters (`packages/provider-*`), MCP server                                                                                                                          | Inherited from upstream `t3code`. Keeping the local event-sourced engine intact avoids rebase conflicts.                                                                                                                                             |
+| Web & Desktop UI (`apps/web`, `apps/desktop`, `packages/client-runtime`) | React 19.3, Vite (`vite-plus`), TanStack Router, `@effect/atom-react` + Zustand, Tailwind CSS 4, `@base-ui/react` / shadcn primitives, `gt-react`/`gt-i18n`, Electron 44 (`@napi-rs/keyring`)                                                                              | Deviates from Jotai, TanStack Query, Paraglide, and Rust + Rune desktop; inherited from upstream `t3code` so the UI stays mergeable.                                                                                                                 |
+| Mobile UI (`apps/mobile`, `apps/mobile-nitro`)                           | React Native / Expo (`better-auth` + `@better-auth/expo`, SecureStore) and Nitro UI (plain `fetch` + Better Auth `bearer` plugin, no new native module)                                                                                                                    | Inherited from upstream (deviates from native Swift/Kotlin) and wired into Better Auth in Phase 0 for multi-surface parity.                                                                                                                          |
+| Control, Tunnel & State plane (`apps/cloud` — new)                       | Node, Effect-TS (`@effect/platform-node`, Effect `HttpApi`), `ws` (reverse tunnel), Drizzle ORM (`drizzle-orm@1.0.0-rc.5` + `pg@8.23.1`), Better Auth `1.7.31` (`/api/auth/*`, with `@better-auth/drizzle-adapter`, `@better-auth/api-key`, `@better-auth/oauth-provider`) | Deviates from Cloudflare Workers, Hono, and Protobuf + Connect. Self-hosted Docker replaces Cloudflare; Effect `HttpApi` directly implements upstream's `@t3tools/contracts/relay` schemas with zero parallel contract layer.                        |
+| Admin Dashboard (`apps/admin` — Phase 2, not created yet)                | Vite, React 19, strict TypeScript, shadcn/ui, TanStack Router & Query, Better Auth React client                                                                                                                                                                            | Matches global web defaults closely (standalone app outside upstream's merge surface).                                                                                                                                                               |
+| Data & hosting                                                           | Docker Compose, PostgreSQL 17, Drizzle SQL migrations (`pnpm exec drizzle-kit generate`), Caddy (or operator's reverse proxy) for wildcard TLS                                                                                                                             | Deviates from PlanetScale + Hyperdrive, R2, KV, and Durable Objects because CabriCode targets 100% self-hostable Docker with no cloud vendor lock-in. Auth rate limits stay in Postgres (`rateLimit.storage: "database"`), matching global defaults. |
+| Native Issue Tracker driver (`packages/issue-tracker-cabricode` — new)   | Effect-TS package implementing `StandaloneIssueTrackerApi` (`@t3tools/source-control-core/server/IssueTracker`)                                                                                                                                                            | Reuses upstream's full web/desktop/mobile issue UI, `ThreadIssueService`, and MCP issues toolkit instead of maintaining a forked parallel UI.                                                                                                        |
 
 ## Architecture
 
@@ -46,7 +47,7 @@ CabriCode simplifies the deployment into **two runtime planes**:
 |  Plane 2: Self-Hosted Control, Tunnel & State Plane (Docker)      |
 |  - apps/cloud (Better Auth + Relay API + Reverse Tunnel Proxy     |
 |                + Authoritative Issue & Org API)                   |
-|  - apps/admin (Standalone Admin Dashboard SPA)                    |
+|  - apps/admin (Admin Dashboard SPA, Phase 2)                      |
 |  - PostgreSQL 17 (isolated CabriCode + Better Auth schemas)       |
 +-----------------------------------+-------------------------------+
                                     ^
@@ -74,25 +75,40 @@ CabriCode simplifies the deployment into **two runtime planes**:
    - **Compatible Relay Broker:** implements `@t3tools/contracts/relay` endpoints (`RelayApi`), replacing Clerk verification with Better Auth JWT/session verification and adding org/RBAC checks before minting connect credentials.
    - **Built-in Reverse Tunnel & Origin Proxy:** tracks live outbound machine tunnels in memory (generation-fenced against `cabricode_tunnel_allocations`) and proxies wildcard-subdomain HTTP/WSS traffic (`https://<endpointKey>.<TUNNEL_BASE_DOMAIN>/*` and `wss://<endpointKey>.<TUNNEL_BASE_DOMAIN>/ws`) down the active tunnel. Wildcard-subdomain origins match `environmentEndpointUrl` in `packages/client-runtime/src/environment/endpoint.ts` and preserve browser origin/cookie isolation between environments.
    - **Authoritative Issue State API:** serves online-only org-scoped issue CRUD, states, labels, assignees, comments, events, reactions, templates, search, cross-machine thread links, and SSE invalidation streams.
-3. **`apps/admin` (Admin Dashboard):**
+3. **`apps/admin` (Admin Dashboard, Phase 2):**
+   - Not part of Phase 0: the directory does not exist and `deploy/docker-compose.yml` does not deploy it. Until then, instance administration goes through Better Auth's `admin` endpoints.
    - Standalone SPA consuming Better Auth sessions + `/v1/admin/*` APIs for organization management, members/roles, linked environment inventory, live tunnel health, session revocation, and security audit logs.
 4. **Upstream `infra/relay`:**
    - Kept unmodified and undeployed in the repository so upstream merges never conflict there.
 
+5. **Local install identity:**
+   - The CabriCode data directory is `~/.cabricode` and the CLI binary is `cabricode`, so a CabriCode install never shares state, sockets, or a command name with an installed T3 Code (`~/.t3`, `t3`).
+   - Wire identifiers stay upstream-compatible: `@t3tools/*` package names, `T3CODE_*` variables, relay JWT types and headers, and the `t3-web` / `t3-mobile` client IDs are not renamed.
+
 ### Phased delivery
+
 - **Phase 0:** Fork baseline (`ElCabrii/CabriCode` public fork of `pingdotgg/t3code`), branding/trademark scrub, Docker Compose + Postgres + `apps/cloud` (Better Auth + compatible Relay API + `cabricode_tunnel` over wildcard subdomains), Better Auth adapters for web, desktop, CLI, `apps/mobile`, and `apps/mobile-nitro`, two machines connected behind NAT.
 - **Phase 1:** Org-scoped native Issue Tracker API in `apps/cloud`, `packages/issue-tracker-cabricode` driver (including MCP tools & cross-machine `(canonicalRepoKey, environmentId, threadId)` links), auto-connect for linked environments.
 - **Phase 2:** Organization/RBAC policy enforcement across environments and issues + standalone `apps/admin` dashboard + audit log viewer.
 - **Phase 3:** Opt-in shared conversation snapshots (`cabricode_shared_thread_snapshots`), followed by multi-user environment sharing with per-turn `userId` attribution and role/execution ceilings.
+
+### Upstream runtime fetches
+
+CabriCode calls no upstream service for accounts, relay, tunnels, telemetry, or updates. Two downloads from upstream's public GitHub remain, and are accepted:
+
+- `apps/server/src/provider/ModelManifest.ts` reads upstream's `model-manifest.json` (models, their status, and compatible provider versions). It sends nothing about the user, falls back to the bundled copy, and lets new models appear without a CabriCode release.
+- `packages/audio-cpp` and `apps/server/src/speech/LocalSpeechSynthesis.ts` download the speech runtime, its data, and voice clips from the `pingdotgg/audio.cpp` releases, checked against pinned SHA-256 sums, only when a user installs a local voice.
 
 ## API contract
 
 Never return raw Drizzle rows from any HTTP endpoint—always map to explicit `@t3tools/contracts` Effect Schemas.
 
 ### 1. Authentication (`/api/auth/*`)
+
 - Plain HTTP handled directly by Better Auth (`auth.handler`): email/password, OAuth/OIDC (later enterprise `sso`), `organization` endpoints, `admin` endpoints, JWKS (`/api/auth/jwks`), JWT minting (`/api/auth/token`), `apiKey`, and OAuth 2.0 PKCE + RFC 8628 device authorization endpoints for the CLI.
 
 ### 2. Compatible Relay API (`packages/contracts/src/relay.ts`)
+
 - Preserves upstream `RelayApi` endpoints so `packages/client-runtime` and `apps/server/src/cloud/CloudLink.ts` work with minimal diff:
   - `GET /health`, `GET /v1/cloud-mint-keys`, `GET /.well-known/oauth-authorization-server`, `GET /.well-known/oauth-protected-resource`
   - `POST /v1/client/dpop-token` (accepts Better Auth JWT as `subject_token`, mints ES256 DPoP-bound relay access token)
@@ -100,94 +116,126 @@ Never return raw Drizzle rows from any HTTP endpoint—always map to explicit `@
   - `POST /v1/environments/:environmentId/connect`, `POST /v1/environments/:environmentId/status`
   - `POST /v1/environments/:environmentId/tunnel/recovery`, `POST /v1/environments/:environmentId/tunnel`, `POST /v1/environments/:environmentId/mint-key-readiness`
   - `GET/POST /v1/client/host-requests*` and `POST /v1/host-requests*`
-- Additive contract change: add `"cabricode_tunnel"` to `RelayManagedEndpointProviderKind` (keeping `"manual"`, `"cloudflare_tunnel"`, `"t3_relay"` intact).
+- Additive contract change: add `"cabricode_tunnel"` to `RelayManagedEndpointProviderKind` (keeping `"manual"`, `"cloudflare_tunnel"`, `"t3_relay"` intact). Consumers test for a managed tunnel with `isManagedTunnelProviderKind(kind)` instead of comparing against `"cloudflare_tunnel"`.
 
 ### 3. Reverse Tunnel Protocol (`packages/contracts/src/cabricodeTunnel.ts` — new)
+
 - `GET /v1/tunnel/connect` (WebSocket upgrade from `apps/server`): authenticated via `Authorization: Bearer <environmentCredential>` + signed tunnel proof carrying `(environmentId, tunnelId, generation, connectorTokenHash)`.
 - Binary/JSON framed stream multiplexing over one persistent WSS connection per environment:
-  - `http.open`, `http.chunk`, `http.end`, `http.abort` (streaming request/response headers & body chunks; no full-body buffering).
-  - `ws.open`, `ws.frame`, `ws.close` (transparent pass-through for client RPC WebSockets, terminal streams, and preview tunnels).
+  - `http.open`, `http.response`, `http.chunk`, `http.end`, `http.abort` (streaming request/response headers & body chunks; no full-body buffering).
+  - `ws.open`, `ws.opened`, `ws.frame`, `ws.close` (transparent pass-through for client RPC WebSockets, terminal streams, and preview tunnels).
   - `ping` / `pong` liveness heartbeat; newer `generation` atomically displaces any stale socket for the same `environmentId`.
-- Wildcard data-plane proxy: `https://<endpointKey>.<TUNNEL_BASE_DOMAIN>/*` and `wss://<endpointKey>.<TUNNEL_BASE_DOMAIN>/ws` forward to the live tunnel for `<endpointKey>`, returning `502` (`tunnel_down`) when offline.
+- Wildcard data-plane proxy: `https://<endpointKey>.<TUNNEL_BASE_DOMAIN>/*` and `wss://<endpointKey>.<TUNNEL_BASE_DOMAIN>/ws` forward to the live tunnel for `<endpointKey>`. The status codes match what the host's `ConnectReachability.ts` already classifies:
+  - `530` when no live tunnel connector exists for the endpoint.
+  - `502` when the connector is live but its loopback dial to `apps/server` fails.
+- Edge authorization: before forwarding, the proxy verifies that the endpoint's link is active and that its owner and org are not suspended. It does not require a Better Auth identity, because tunnel traffic carries environment credentials and guest links carry neither; `apps/server` keeps authorizing every request and RPC.
 
 ### 4. Native Issue Tracker & Org API (`packages/contracts/src/cabricodeCloud.ts` — new)
-- `GET /v1/orgs`, `GET /v1/orgs/:orgId/scopes`, `POST /v1/orgs/:orgId/scopes`
-- `GET /v1/orgs/:orgId/scopes/:scopeKey/issues` (state, involvement, labels, assignee, search query, sort, cursor pagination)
-- `POST /v1/orgs/:orgId/scopes/:scopeKey/issues` (atomic per-scope issue numbering)
-- `GET /v1/orgs/:orgId/scopes/:scopeKey/issues/:issueKey` (detail, comments page, events, reactions, linked threads, external links)
-- `PATCH /v1/orgs/:orgId/scopes/:scopeKey/issues/:issueKey` (title, body, labels, assignees, external URLs)
-- `POST /v1/orgs/:orgId/scopes/:scopeKey/issues/:issueKey/state`
-- `GET/POST /v1/orgs/:orgId/scopes/:scopeKey/issues/:issueKey/comments`
-- `POST /v1/orgs/:orgId/scopes/:scopeKey/issues/:issueKey/reactions`
-- `GET /v1/orgs/:orgId/scopes/:scopeKey/candidates` (labels & org-member assignees) & `GET /v1/orgs/:orgId/scopes/:scopeKey/templates`
-- `GET/POST/DELETE /v1/orgs/:orgId/scopes/:scopeKey/issues/:issueKey/thread-links` (`canonicalRepoKey`, `environmentId`, `threadId`, `source`)
-- `GET /v1/orgs/:orgId/issues/stream` (SSE invalidation events for live multi-machine UI updates)
+
+- Instance bootstrap: `GET /v1/bootstrap/status` (public, returns `{ setupRequired }`: true until the first user exists), `POST /v1/bootstrap/setup` (one-time secret + empty-users check; closed permanently after the first superadmin exists)
+- Orgs & invites: `GET /v1/orgs`, `GET /v1/invitations/:id/preview`
+- Scopes: `GET /v1/issue-scopes` (every scope the caller can read, plus who the credential signs in as), `POST /v1/orgs/:orgId/issue-scopes`
+- Repo mapping: `GET/PUT/DELETE /v1/orgs/:orgId/repo-bindings` (`canonicalRepoKey` → scope, one scope per repo per org)
+- `:scopeKey` is unique per instance. Every `/v1/issue-scopes/:scopeKey/...` handler loads the scope row, derives the org from it, then checks membership. Callers never pass an org, because the tracker driver only receives a scope string.
+  - `GET/POST /v1/issue-scopes/:scopeKey/issues` (state, involvement, labels, assignee, search query, sort, cursor pagination / atomic per-scope numbering)
+  - `GET/PATCH /v1/issue-scopes/:scopeKey/issues/:issueKey` (detail with first comments page, events, reactions, external links / title, body, labels, assignees, external URLs)
+  - `POST /v1/issue-scopes/:scopeKey/issues/:issueKey/state`
+  - `GET/POST /v1/issue-scopes/:scopeKey/issues/:issueKey/comments`
+  - `POST /v1/issue-scopes/:scopeKey/issues/:issueKey/reactions`
+  - `GET /v1/issue-scopes/:scopeKey/candidates` (labels & org-member assignees)
+  - `GET /v1/issue-scopes/:scopeKey/templates` (Phase 2, once the Admin Dashboard can author templates; the driver reports `templates: false` until then)
+  - `GET/POST/DELETE /v1/issue-scopes/:scopeKey/issues/:issueKey/thread-links` (`canonicalRepoKey`, `environmentId`, `threadId`, `source`)
+- `PUT /v1/orgs/:orgId/environments/:environmentId/thread-links` (replaces every link of one environment in one request, so a machine that was offline can catch up)
+- `GET /v1/orgs/:orgId/issues/stream` (SSE invalidation events carrying identifiers only, for live multi-machine UI updates)
+- Payloads reuse `packages/contracts/src/issue.ts` types so `packages/issue-tracker-cabricode` does no lossy translation. Failures are the tagged errors `CabriCodeAuthError` (401), `CabriCodeForbiddenError` (403), `CabriCodeNotFoundError` (404), `CabriCodeConflictError` (409), and `CabriCodeValidationError` (400).
+
+#### Cross-machine thread links
+
+- Upstream's `ThreadIssueService` and the rest of `orchestration-v2/` stay untouched. `apps/server` mirrors local CabriCode links to the cloud by observing the orchestration event stream, and the linked-threads WebSocket handler merges the cloud's rows from other environments into the local result. If the cloud is unreachable, local rows are still returned.
+- Thread titles are never sent to the cloud; a client that has the other environment loaded shows its own copy.
 
 ### 5. Admin API (`packages/contracts/src/cabricodeAdmin.ts` — new, Phase 2)
+
 - `GET/POST/PATCH /v1/admin/orgs*`, `GET /v1/admin/environments` (online/offline tunnel status, revoke/unlink), `GET /v1/admin/audit-logs`, `GET/POST/DELETE /v1/admin/orgs/:orgId/environment-grants*` (Phase 2–3).
 
 ## Data model
 
 ### Cloud PostgreSQL (`apps/cloud`, Drizzle ORM, isolated migrations)
 
-All domain tables carry `org_id` from day 1 (a personal workspace is a single-member default organization created on first sign-up) so Phase 2 multi-user orgs require zero destructive backfills.
+Every org-owned root table carries `org_id` from day 1. Instance-wide or pre-org rows are exempt: DPoP proofs, mint keys, host requests before approval, and instance-level audit events. Child rows inherit their org through a foreign key instead of repeating it: `cabricode_environment_credentials` through its link, issue labels through their scope, and issue label assignments, assignees, comments, events, and reactions through their issue. No handler reaches an issue child row by its own id alone: `requireIssueAccess` first resolves the scope to an org the caller belongs to, and queries stay inside that scope. Thread links carry `org_id` as well, because they are also read by environment. A personal workspace is a single-member default organization created on first sign-up, so Phase 2 multi-user orgs require zero destructive backfills.
 
-| Group | Tables | Ownership & retention |
-| --- | --- | --- |
-| Better Auth (`auth-schema.ts`, generated via Better Auth CLI) | `user`, `session`, `account`, `verification`, `jwks`, `organization`, `member`, `invitation`, `team`, `team_member`, `apikey`, `oauth_application`, `oauth_access_token`, `oauth_consent`, `device_code`, `rate_limit` | Owned by Better Auth. Sessions expire after 7 days (`updateAge: 24h`); `rate_limit` pruned automatically. |
-| Relay & Tunnels | `cabricode_environment_links` (`org_id`, `owner_user_id`, `environment_id`, `environment_label`, `environment_public_key`, `endpoint_key`, `provider_kind`, `revoked_at`, timestamps); `cabricode_tunnel_allocations` (`org_id`, `environment_id`, `endpoint_key`, `hostname`, `tunnel_id`, `generation`, `connector_token_hash`, `origin_json`, `last_connected_at`, `released_at`); `cabricode_environment_credentials`; `cabricode_dpop_proofs`; `cabricode_host_requests`; `cabricode_mint_keys` | Owned by `apps/cloud`. `cabricode_dpop_proofs` pruned after proof expiry (minutes); expired `cabricode_host_requests` pruned after 7 days; revoked links retained for audit. |
-| Environment RBAC Grants (Phase 2–3) | `cabricode_environment_grants` (`org_id`, `environment_id`, `subject_type` user/team/role, `subject_id`, `access_level`, `granted_by_user_id`, `revoked_at`) | Owned by `apps/cloud`; evaluated on `/v1/environments`, `/connect`, `/status`, and tunnel proxy edge. |
-| Native Issue Tracker | `cabricode_issue_scopes` (`id`, `org_id`, `key`, `name`, `canonical_repo_keys`, `workflow_states_json`, `next_issue_number`); `cabricode_issues` (`id`, `org_id`, `scope_id`, `number`, `key`, `title`, `body`, `state_name`, `state_category`, `close_reason`, `author_user_id`, `external_links_json`, `created_at`, `updated_at`, `closed_at`, `archived_at`); `cabricode_issue_labels`; `cabricode_issue_label_assignments`; `cabricode_issue_assignees`; `cabricode_issue_comments`; `cabricode_issue_events`; `cabricode_issue_reactions`; `cabricode_issue_templates`; `cabricode_issue_thread_links` (`issue_id`, `org_id`, `canonical_repo_key`, `environment_id`, `thread_id`, `source`, `linked_by_user_id`, `created_at`) | Owned by `apps/cloud`. Authoritative online-only store; soft-archived issues retained indefinitely unless deleted by org admin. |
-| Security & Audit | `cabricode_audit_logs` (`id`, `org_id`, `actor_user_id`, `action`, `target_type`, `target_id`, `ip_address`, `user_agent`, `metadata_json`, `created_at`) | Append-only; written via Better Auth `databaseHooks` and control-plane handlers. Retention configurable (default 365 days). |
-| Shared Conversations (Phase 3) | `cabricode_shared_thread_snapshots` (`id`, `org_id`, `environment_id`, `thread_id`, `created_by_user_id`, `visibility`, `snapshot_json`, `revoked_at`, `expires_at`) | Opt-in snapshots only; `apps/cloud` never passively ingests private transcripts. |
+| Group                                                         | Tables                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Ownership & retention                                                                                                                                                                                      |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Better Auth (`auth-schema.ts`, generated via Better Auth CLI) | `user`, `session`, `account`, `verification`, `jwks`, `organization`, `member`, `invitation`, `apikey`, `oauth_client`, `oauth_resource`, `oauth_client_resource`, `oauth_refresh_token`, `oauth_access_token`, `oauth_consent`, `oauth_client_assertion`, `device_code`, `rate_limit`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Owned by Better Auth. Sessions expire after 7 days (`updateAge: 24h`); `rate_limit` pruned automatically.                                                                                                  |
+| Relay & Tunnels                                               | `cabricode_environment_links` (`org_id`, `owner_user_id`, `environment_id`, `environment_label`, `environment_public_key`, `endpoint_key`, `provider_kind`, `http_base_url`, `ws_base_url`, `managed_tunnels_enabled`, `revoked_at`, timestamps); `cabricode_tunnel_allocations` (`org_id`, `environment_id`, `endpoint_key`, `hostname`, `tunnel_id`, `generation`, `connector_token_hash`, `origin_json`, `last_connected_at`, `released_at`); `cabricode_environment_credentials`; `cabricode_dpop_proofs`; `cabricode_host_requests`; `cabricode_mint_keys`                                                                                                                                                                                                                                                                                                                                                                                     | Owned by `apps/cloud`. `cabricode_dpop_proofs` pruned after proof expiry (minutes); expired `cabricode_host_requests` pruned after 7 days; revoked links retained for audit.                               |
+| Environment RBAC Grants (Phase 2–3)                           | `cabricode_environment_grants` (`org_id`, `environment_id`, `subject_type` user/team/role, `subject_id`, `access_level`, `granted_by_user_id`, `revoked_at`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Owned by `apps/cloud`; evaluated on `/v1/environments`, `/connect`, `/status`, and tunnel proxy edge.                                                                                                      |
+| Native Issue Tracker                                          | `cabricode_issue_scopes` (`id`, `org_id`, `key` unique per instance and immutable, `name`, `workflow_states_json`, `next_issue_number`); `cabricode_issue_repo_bindings` (`org_id`, `canonical_repo_key`, `scope_id`, primary key `(org_id, canonical_repo_key)`); `cabricode_issues` (`id`, `org_id`, `scope_id`, `number` with the issue key derived as `<scope.key>-<number>`, `title`, `body`, `state_name`, `state_category`, `close_reason`, `author_user_id`, `external_links_json`, `created_at`, `updated_at`, `closed_at`, `archived_at`); `cabricode_issue_labels`; `cabricode_issue_label_assignments`; `cabricode_issue_assignees`; `cabricode_issue_comments`; `cabricode_issue_events`; `cabricode_issue_reactions`; `cabricode_issue_templates` (Phase 2, not created yet); `cabricode_issue_thread_links` (`issue_id`, `org_id`, `canonical_repo_key`, `environment_id`, `thread_id`, `source`, `linked_by_user_id`, `created_at`) | Owned by `apps/cloud`. Authoritative online-only store; soft-archived issues retained indefinitely unless deleted by org admin.                                                                            |
+| Security & Audit                                              | `cabricode_audit_logs` (`id`, `org_id`, `actor_user_id`, `action`, `target_type`, `target_id`, `ip_address`, `user_agent`, `metadata_json`, `created_at`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Append-only; written via Better Auth `databaseHooks` (users, sessions, accounts), `organizationHooks` (orgs, members, invitations), and control-plane handlers. Retention configurable (default 365 days). |
+| Shared Conversations (Phase 3)                                | `cabricode_shared_thread_snapshots` (`id`, `org_id`, `environment_id`, `thread_id`, `created_by_user_id`, `visibility`, `snapshot_json`, `revoked_at`, `expires_at`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Opt-in snapshots only; `apps/cloud` never passively ingests private transcripts.                                                                                                                           |
 
 ### Per-machine SQLite (`apps/server`, upstream-owned)
+
 - `statev2.sqlite` stays strictly upstream-owned (orchestration events, projections, projects, threads, checkpoints, `IssueTrackerBindings`). CabriCode does not fork upstream's numbered SQLite migration chain.
 
 ## Auth & security
 
 ### Trust boundaries
+
 - **Cloud identity vs. environment authorization remain separate** (preserving `docs/internals/04_environment-auth.md` and `docs/internals/06_t3-connect.md`): a Better Auth session alone never logs directly into `apps/server`. `apps/cloud` authorizes the user/org/grant, then asks `apps/server` (via Ed25519 relay proof) to mint a short-lived DPoP-bound bootstrap credential which the client redeems directly with `apps/server` (through the reverse tunnel).
-- **Defense in depth at the tunnel edge:** unlike upstream's zero-data-path Cloudflare Tunnel, `apps/cloud` sits on the reverse-tunnel path, allowing it to drop traffic immediately when an environment link is revoked or an org/user is suspended—while `apps/server` still enforces its own per-RPC DPoP session scopes (`RpcAuthorization.ts`).
+- **Defense in depth at the tunnel edge:** unlike upstream's zero-data-path Cloudflare Tunnel, `apps/cloud` sits on the reverse-tunnel path, allowing it to drop traffic immediately when an environment link is revoked or its owner/org is suspended. That active-link check is the edge's whole job: `apps/server` still enforces its own per-RPC DPoP session scopes (`RpcAuthorization.ts`), and guest links, which carry no cloud identity, keep working.
 - **Anti-SSRF & anti-hijack:** `CabriCodeTunnelClient` dials only `apps/server`'s own loopback origin (never caller-supplied hosts); `apps/cloud` binds each `environment_id` to its pinned Ed25519 `environment_public_key` and refuses relinks under a different key while active.
 
 ### Session model per client
-- **Web (`apps/web`) & Admin Dashboard (`apps/admin`):** Better Auth `httpOnly`, `secure`, `sameSite: "lax"` cookies (`cookiePrefix: "cabricode"`), CSRF check enabled (`disableCSRFCheck: false`), explicit `trustedOrigins`. Obtains short-lived RS256/EdDSA Better Auth JWTs (`/api/auth/token`) for `/v1/client/dpop-token` exchange.
-- **Desktop (`apps/desktop`):** System-browser OAuth/PKCE sign-in returning to `cabricode://auth/callback`; session/refresh credentials stored in OS keychain via `@napi-rs/keyring` (already a desktop dependency).
+
+- **Web (`apps/web`) & Admin Dashboard (`apps/admin`, Phase 2):** Better Auth `httpOnly`, `secure`, `sameSite: "lax"`, `path: "/"` cookies named `__Host-cabricode.*` over HTTPS, and `cabricode.*` over plain HTTP for local development, CSRF check enabled (`disableCSRFCheck: false`), explicit `trustedOrigins` (never the tunnel wildcard). Cookies are host-only (`crossSubDomainCookies: false`), because `cloud.<domain>` and `*.tunnels.<domain>` are same-site. The `__Host-` prefix makes browsers refuse a cookie of that name that a page on a tunnel hostname sets for the shared parent domain. Obtains short-lived Better Auth session JWTs (`/api/auth/token`) for `/v1/client/dpop-token` exchange.
+- **Session JWT audience:** `/api/auth/token` shares signing keys with the OAuth provider, so its JWTs carry a dedicated audience that is never registered as an OAuth resource, and `/v1/client/dpop-token` rejects any other `aud`.
+- **Revocation:** Session JWTs and the relay access tokens minted from them carry the session id as `sid`. The cloud looks that session up on every request, so signing out, revoking a session, or banning a user ends its tokens at once instead of when they expire.
+- **Desktop (`apps/desktop`):** Hand-written system-browser PKCE sign-in (`DesktopCabriCodeAuth.ts`) that opens the web app's `/sign-in` and returns to `cabricode://auth/callback` (`cabricode-dev://` in development). The one-time code is exchanged at `/api/auth/electron/token`, whose server half is `apps/cloud/src/auth/electron.ts`. The session token is stored in the OS keychain via `@napi-rs/keyring`, loaded on first use rather than at startup. On Linux without a Secret Service the session stays in memory until quit; on other platforms a failed keychain read is an error, not a sign-out.
 - **CLI (`apps/server` `CliTokenManager.ts`):** OAuth 2.0 PKCE loopback + RFC 8628 Device Authorization Grant against `apps/cloud`'s Better Auth OAuth endpoints; tokens stored in `ServerSecretStore`.
 - **Issue Tracker driver (`packages/issue-tracker-cabricode`):** Uses the environment's linked CabriCode auth token (or user-scoped Better Auth `apiKey` in standalone mode), stored in `ServerSecretStore`.
-- **Mobile (`apps/mobile`, `apps/mobile-nitro` — Phase 0):** Better Auth Expo/native client (`@better-auth/expo` / native bridge replacing `T3Clerk`) storing session tokens in iOS Keychain / Android Keystore, exchanging short-lived Better Auth JWTs via `/v1/client/dpop-token`.
+- **Mobile (`apps/mobile`, `apps/mobile-nitro` — Phase 0):** `apps/mobile` uses `@better-auth/expo` with SecureStore; the client strips `__Host-` before it compares names, so its cookie prefix includes `cabricode` over HTTPS too. `apps/mobile-nitro` deletes `Modules/T3Clerk/` with no native replacement: plain `fetch` plus the Better Auth `bearer` plugin, the session token stored through the existing `T3Platform.setSecureItem`, and the existing `SecureTextField` for passwords. Both exchange short-lived Better Auth JWTs via `/v1/client/dpop-token`, and both accept an invitation link or its id, which `cabricodeInvitation.ts` in client-runtime parses.
+- **All clients:** `packages/client-runtime/src/relay/cabricodeAccountSource.ts` turns a client's session into the shared `CloudAccountSource`. A network failure emits nothing, because emitting a signed-out session removes the user's saved relay environments.
 
 ### Registration policy
-- **Invite-only by default:** First-run bootstrap flow creates the initial `superadmin` account (guarded by an empty-users check + one-time bootstrap secret or CLI command); subsequent users join via admin/org invitations. Public self-registration is disabled unless explicitly enabled via `CABRICODE_ALLOW_PUBLIC_SIGNUP=true`.
+
+- **Invite-only by default:** First-run bootstrap flow creates the initial `superadmin` account (guarded by an empty-users check + one-time bootstrap secret or CLI command); subsequent users join with an invitation from a `superadmin`. Anyone else's invitation only adds people who already have an account, because every user owns an org and could otherwise open sign-up to outsiders. Public self-registration is disabled unless explicitly enabled via `CABRICODE_ALLOW_PUBLIC_SIGNUP=true` (default `false`).
 
 ### Roles & permissions
+
 - **Instance roles (Better Auth `admin` plugin):** `superadmin`, `user`.
 - **Organization roles (Better Auth `organization` plugin):** `owner`, `admin`, `member`, `viewer`.
 - **Access enforcement:** Every cloud endpoint checks `(authenticated session/token) -> (active org membership) -> (role / environment grant)` and fails closed (`401` / `403`). Cross-org access is unconditionally denied.
 
 ### Better Auth hardening & secrets
+
 - `BETTER_AUTH_SECRET` (>= 32 chars, high entropy, supplied via Docker secrets / `.env`, never committed).
 - `rateLimit: { enabled: true, storage: "database" }` with strict per-endpoint rules on sign-in/sign-up/device-token routes.
 - `account.encryptOAuthTokens: true` (AES-256-GCM) if social/OIDC providers are enabled.
 - `advanced.ipAddress` configured for reverse proxy (`x-forwarded-for`, `trustedProxyHeaders: true` only when behind the configured reverse proxy).
-- `databaseHooks` audit-log every session creation/revocation, account link, email change, org membership change, and role mutation into `cabricode_audit_logs`.
-- Cloud mint signing keys (Ed25519) stored encrypted/injected via Docker secret (`CABRICODE_MINT_SIGNING_KEYS_JSON`), rotatable via upstream's signed manifest chain (`CloudMintKeys.ts`).
+- `databaseHooks` audit-log every session creation/revocation, account link, email change, and instance-role mutation; `organizationHooks` audit-log org, membership, org-role, and invitation changes, which do not pass through `databaseHooks`. Both write to `cabricode_audit_logs`.
+- The cloud mint signing key (Ed25519) is generated on first boot and persisted in `cabricode_mint_keys`, its private half encrypted with `BETTER_AUTH_SECRET`. Environments pin its public half when they link, so it is not rotated yet, and changing `BETTER_AUTH_SECRET` stops the cloud from reading it: back the secret up with the database.
 
 ## Infrastructure
 
 Self-hosted via Docker Compose (`deploy/docker-compose.yml`):
 
-| Service | Image / Build | Purpose |
-| --- | --- | --- |
-| `postgres` | `postgres:17-alpine` | Persistent volume `cabricode_pgdata`; stores Better Auth, relay, tunnel allocations, issues, and audit logs. |
-| `cloud` | `apps/cloud/Dockerfile` (Node 26) | Runs Drizzle SQL migrations on explicit migrate step/entrypoint flag; serves Better Auth, Relay API, Reverse Tunnel terminator & wildcard proxy, and Issue/Admin APIs. |
-| `admin` | `apps/admin/Dockerfile` (static assets) | Standalone Admin Dashboard SPA. |
-| `caddy` (optional) | `caddy:2-alpine` | TLS termination & routing for `cloud.<domain>`, `admin.<domain>`, and wildcard `*.tunnels.<domain>`. Operators may replace with Traefik/nginx. |
+| Service            | Image / Build                                                   | Purpose                                                                                                                                                                                                                                                                                               |
+| ------------------ | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `postgres`         | `postgres:17-alpine`                                            | Persistent volume `cabricode_pgdata`; stores Better Auth, relay, tunnel allocations, issues, and audit logs.                                                                                                                                                                                          |
+| `cloud`            | `apps/cloud/Dockerfile` (Node 26)                               | Runs Drizzle SQL migrations on explicit migrate step/entrypoint flag; serves Better Auth, Relay API, Reverse Tunnel terminator & wildcard proxy, and Issue/Admin APIs.                                                                                                                                |
+| `admin` (Phase 2)  | `apps/admin/Dockerfile` (static assets)                         | Standalone Admin Dashboard SPA. Not in `deploy/docker-compose.yml` yet.                                                                                                                                                                                                                               |
+| `caddy` (optional) | Custom `caddy:2-alpine` build (`xcaddy` + a `caddy-dns` module) | TLS termination & routing for `cloud.<domain>` and wildcard `*.tunnels.<domain>` (and `admin.<domain>` in Phase 2). Wildcard ACME certificates need the DNS challenge, so the build adds the provider named by `CADDY_DNS_PROVIDER` (default `cloudflare`). Operators may replace with Traefik/nginx. |
 
 **Environments:**
-- **Local dev:** Docker Compose Postgres + local `apps/cloud` and `apps/admin` via `vp`, using `*.lvh.me` / `*.localhost` (or mkcert TLS) to exercise multi-machine tunneling locally.
-- **Self-hosted production:** Single Docker host / VPS with DNS records for `cloud.<domain>`, `admin.<domain>`, and wildcard `*.tunnels.<domain>` pointing to the host.
+
+- **Local dev:** Docker Compose Postgres + local `apps/cloud` via `vp`, using `*.lvh.me` / `*.localhost` (or mkcert TLS) to exercise multi-machine tunneling locally.
+- **Self-hosted production:** Single Docker host / VPS with DNS records for `cloud.<domain>` and wildcard `*.tunnels.<domain>` pointing to the host.
+
+**Universal links (operators who publish their own mobile apps):** `apps/web/public/.well-known/` holds placeholders, so links open in the browser until they are replaced and the web app is rebuilt:
+
+- `apple-app-site-association.json`: the Apple Team ID in place of `TEAMID0000`, for each `com.cabricode.mobile*` bundle id. Apple requests the path without `.json`, so the web host must serve this file there as `application/json` (`apps/web/vercel.ts` does it for Vercel).
+- `assetlinks.json`: the SHA-256 fingerprint of each Android package's signing certificate in place of the zeros.
+- The app side comes from `T3CODE_HOSTED_APP_URL` at build time (`apps/mobile/app.config.ts`).
 
 ## Non-functional reqs
 
@@ -200,7 +248,7 @@ Self-hosted via Docker Compose (`deploy/docker-compose.yml`):
 ## Testing & verification
 
 - **Standard upstream checks:** `vp run check:changed` before pushing; `vp test run <files>` and `vp run check <paths>` while iterating. Never run repo-wide `vp run -r test` unless asked.
-- **Fork Guardrail Suite (`fork-tests/`):** Dedicated Vitest suite executed on every PR and after every upstream rebase/merge:
+- **Fork Guardrail Suite (`fork-tests/`):** Dedicated Vitest suite executed on every PR (the `Fork Tests` CI job, which also fetches the upstream baseline for the Red Zone check) and after every upstream rebase/merge:
   1. **Auth & RBAC matrix (allow + deny):** unauthenticated rejection, cross-org isolation, viewer write refusal, revoked link/session cutoff, Better Auth → DPoP token exchange against real migrated `PGlite`.
   2. **Reverse tunnel E2E:** outbound machine tunnel registration, HTTP + WebSocket proxying, disconnect/reconnect recovery, generation fencing against stale connectors, loopback-only anti-SSRF refusal.
   3. **Native Issue Tracker suite:** all `StandaloneIssueTrackerApi` operations, atomic per-scope numbering under concurrency, cross-machine `ThreadIssueLink` resolution, and MCP issues toolkit end-to-end.
@@ -219,6 +267,26 @@ Self-hosted via Docker Compose (`deploy/docker-compose.yml`):
 - `2026-12-26` — Wire Better Auth into mobile (`apps/mobile` and `apps/mobile-nitro`) in Phase 0 — maintains multi-surface parity across web, desktop, mobile, and CLI from the start — rejected deferring or dropping mobile.
 - `2026-12-26` — Default self-hosted registration to invite-only with first-run bootstrap `superadmin` (optional `CABRICODE_ALLOW_PUBLIC_SIGNUP=true`) — secure-by-default for personal and enterprise self-hosted instances — rejected open public sign-up by default.
 - `2026-12-26` — Host `ElCabrii/CabriCode` as a public GitHub fork of `pingdotgg/t3code` — keeps upstream fork graph and PR/sync ergonomics intact under the MIT license (with full CabriCode branding compliance per `TRADEMARK.md`) — rejected local-only or standalone private mirror.
+- `2026-12-26` — Tunnel proxy returns `530` with no live connector and `502` when the loopback dial fails — `ConnectReachability.ts` already reads those codes that way, so recovery works unchanged — rejected a single `502` (`tunnel_down`), which the host reads as "tunnel up, local server dead".
+- `2026-12-26` — Tunnel edge checks active link + non-suspended owner/org only — environment sessions and guest links carry no Better Auth identity, and `apps/server` still authorizes every RPC — rejected requiring a Better Auth identity on every tunnel request (breaks guest links and direct environment sessions).
+- `2026-12-26` — Audit through both `databaseHooks` and `organizationHooks` — org membership events only fire in the latter — rejected `databaseHooks` alone.
+- `2026-12-26` — Host-only auth cookies and a dedicated non-OAuth audience for `/api/auth/token` JWTs — tunnel subdomains are same-site with the cloud origin, and session JWTs share keys with OAuth access tokens — rejected `crossSubDomainCookies` and the default shared audience.
+- `2026-12-26` — Instance-unique `cabricode_issue_scopes.key` with `/v1/issue-scopes/:scopeKey/...` deriving the org from the scope row — the tracker driver receives only a scope string — rejected org-prefixed issue routes, which would need one tracker account per org.
+- `2026-12-26` — Repo-to-scope mapping in a join table keyed `(org_id, canonical_repo_key)` — the database enforces one scope per repo per org — rejected a `canonical_repo_keys` array column.
+- `2026-12-26` — Cross-machine thread links via event-stream mirroring + WebSocket-handler merging — keeps `orchestration-v2/` pure upstream and also catches links made directly from the UI — rejected extending `ThreadIssueService`.
+- `2026-12-26` — Delete `apps/mobile-nitro/Modules/T3Clerk/` and reuse `T3Platform.setSecureItem` + `SecureTextField` — secure storage and a password field already exist natively on both platforms — rejected writing a replacement native module.
+- `2026-12-26` — Data directory `~/.cabricode` and CLI binary `cabricode` — runs beside an installed T3 Code without sharing state — rejected reusing `~/.t3` and `t3`.
+- `2026-12-26` — `packages/provider-*` stays pure upstream, including its user-visible strings — zero provider merge conflicts — rejected a strings-only branding exception for now.
+- `2026-12-26` — Pin Better Auth packages to `1.7.31` — newest release past the 7-day minimum age — rejected `1.7.32` (published 2026-12-23).
+- `2026-12-27` — Persist the cloud mint key in PostgreSQL, encrypted with `BETTER_AUTH_SECRET` — generated on first boot, so operators have one less secret to create and back up — rejected injecting it through `CABRICODE_MINT_SIGNING_KEYS_JSON`.
+- `2026-12-27` — Hand-written desktop PKCE flow with lazily loaded `@napi-rs/keyring` and an in-memory fallback on Linux without a Secret Service — small, reuses the existing keychain dependency, and a broken native binding cannot stop the app from opening — rejected `@better-auth/electron` as a dependency.
+- `2026-12-27` — Build Caddy with a DNS provider module in `deploy/docker-compose.yml` — wildcard ACME certificates require the DNS challenge, which stock Caddy has no provider for — rejected the stock `caddy:2-alpine` image.
+- `2026-12-27` — Public `GET /v1/bootstrap/status` returns only `{ setupRequired }`, and `CABRICODE_ALLOW_PUBLIC_SIGNUP` (default `false`) gates sign-up — clients can route to first-run setup while instances stay invite-only — rejected exposing any other instance state before sign-in.
+- `2026-12-27` — Issue child tables carry no `org_id` of their own; they inherit it through foreign keys and `requireIssueAccess` — one place decides the org, and a copy on every row could disagree with it — rejected repeating `org_id` on labels, assignments, assignees, comments, events, and reactions.
+- `2026-12-27` — `__Host-cabricode` cookies over HTTPS — the browser itself blocks a tunnel page from planting a session cookie on the shared parent domain — rejected Better Auth's default `__Secure-` prefix, which allows a `Domain` attribute.
+- `2026-12-27` — Bind relay access tokens to their session with `sid` and check it on every request — sign-out and bans take effect at once — rejected waiting out the token's 30-minute lifetime.
+- `2026-12-27` — Keep upstream's model manifest and `audio.cpp` voice downloads — both are public files with no user data, and hosting copies would mean a CabriCode release for every new model — rejected mirroring them.
+- `2026-12-27` — CI and releases run on GitHub-hosted runners, and scheduled nightlies stay off until the `PAUSE_NIGHTLY` variable is `false` — the fork has no Blacksmith account, and merging a workflow must not start publishing — rejected keeping upstream's labels and default-on nightlies.
 
 ## Open questions
 

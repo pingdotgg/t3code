@@ -7,19 +7,31 @@ import {
   type IssueListResult,
 } from "@t3tools/contracts/issue";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "@effect/vitest";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
+import { EnvironmentRegistry } from "../connection/registry.ts";
+import { EnvironmentSupervisor } from "../connection/supervisor.ts";
+import type { RpcSession } from "../rpc/session.ts";
 import {
+  createIssueEnvironmentAtoms,
   createIssueCommentPager,
   createMergedIssueListAtoms,
   issueListPersistence,
   mergeIssueListPage,
   type IssueListTarget,
 } from "./issues.ts";
+import { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
@@ -224,4 +236,84 @@ describe("issueListPersistence", () => {
       }),
     );
   });
+});
+
+describe("createIssueEnvironmentAtoms", () => {
+  it.effect("reads CabriCode issues again, and only those, when their cloud signals a change", () =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("environment-1");
+      const revisions = yield* Queue.unbounded<number>();
+      const subscribed = yield* Deferred.make<void>();
+      const reads = yield* Queue.unbounded<string>();
+      const read = (method: string, input: { tracker?: string; refresh?: boolean }) =>
+        Queue.offer(
+          reads,
+          [method, input.tracker, input.refresh && "refresh"].filter(Boolean).join(" "),
+        );
+      const client = {
+        [WS_METHODS.issuesSubscribeRefreshes]: () =>
+          Stream.fromEffect(Queue.take(revisions)).pipe(
+            Stream.concat(
+              Stream.unwrap(
+                Effect.as(Deferred.succeed(subscribed, undefined), Stream.fromQueue(revisions)),
+              ),
+            ),
+          ),
+        [WS_METHODS.issuesDetail]: (input: { tracker: string; refresh?: boolean }) =>
+          Effect.as(read("detail", input), entry({ key: "1" })),
+        [WS_METHODS.issuesList]: (input: { projectId: string; refresh?: boolean }) =>
+          Effect.as(read(`list ${input.projectId}`, { ...input, tracker: "" }), {
+            trackers: [{ tracker: input.projectId }],
+          }),
+      };
+      const supervisor = EnvironmentSupervisor.of({
+        target: { environmentId },
+        state: yield* SubscriptionRef.make({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" }),
+        session: yield* SubscriptionRef.make(Option.some({ client } as unknown as RpcSession)),
+      } as unknown as EnvironmentSupervisor["Service"]);
+      const connections = EnvironmentRegistry.of({
+        run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) =>
+          Effect.provideService(effect, EnvironmentSupervisor, supervisor),
+        followStream: (_id: EnvironmentId, stream: Stream.Stream<unknown>) =>
+          Stream.provideService(stream, EnvironmentSupervisor, supervisor),
+        stateChanges: () => SubscriptionRef.changes(supervisor.state),
+      } as unknown as EnvironmentRegistry["Service"]);
+      const issues = createIssueEnvironmentAtoms(
+        Atom.runtime(
+          Layer.merge(
+            Layer.succeed(EnvironmentRegistry, connections),
+            Layer.succeed(PullRequestRefreshes, {} as PullRequestRefreshes["Service"]),
+          ),
+        ),
+      );
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      for (const name of ["cabricode", "github"]) {
+        const projectId = ProjectId.make(name);
+        const tracker = IssueTrackerKind.make(name);
+        registry.mount(
+          issues.detail({ environmentId, input: { projectId, tracker, scope: "WEB", key: "1" } }),
+        );
+        registry.mount(issues.list({ environmentId, input: { projectId, state: "open" } }));
+      }
+      const next = (count: number) =>
+        Effect.map(Queue.takeN(reads, count), (taken) => taken.toSorted());
+      expect(yield* next(4)).toEqual([
+        "detail cabricode",
+        "detail github",
+        "list cabricode",
+        "list github",
+      ]);
+
+      // The revision found on subscribing is what was just read.
+      yield* Queue.offer(revisions, 5);
+      yield* Deferred.await(subscribed);
+      expect(yield* Queue.size(reads)).toBe(0);
+      yield* Queue.offer(revisions, 6);
+      expect(yield* next(2)).toEqual(["detail cabricode refresh", "list cabricode"]);
+      yield* Queue.offer(revisions, 7);
+      expect(yield* next(2)).toEqual(["detail cabricode refresh", "list cabricode"]);
+      expect(yield* Queue.size(reads)).toBe(0);
+    }),
+  );
 });

@@ -3,7 +3,7 @@ import type {
   EnvironmentConnectReachability,
 } from "@t3tools/contracts/environmentHttp";
 import type { Discovery } from "@t3tools/client-runtime/relay";
-import type { RelayManagedEndpoint } from "@t3tools/contracts/relay";
+import { isManagedTunnelProviderKind, type RelayManagedEndpoint } from "@t3tools/contracts/relay";
 
 import { mSource, msg } from "gt-react";
 
@@ -63,7 +63,9 @@ export function resolveMcpGate(
     if (input.thisMachine) return { kind: "disconnected", relay: null };
     // T3 Connect checks only its own tunnels; a publish-only link's check always fails.
     const availability =
-      relay.status === "listed" && relay.endpoint?.providerKind === "cloudflare_tunnel"
+      relay.status === "listed" &&
+      relay.endpoint &&
+      isManagedTunnelProviderKind(relay.endpoint.providerKind)
         ? relay.availability
         : undefined;
     // A refresh empties the list first, so wait for it instead of flashing "Connect first".
@@ -85,7 +87,7 @@ export function resolveMcpGate(
   if (!input.thisMachine) {
     if (relay.status === "loading") return { kind: "checking" };
     if (relay.status === "failed")
-      return { kind: "error", message: resolve(msg("Could not reach T3 Connect.")) };
+      return { kind: "error", message: resolve(msg("Could not reach CabriCode Cloud.")) };
     if (endpoint === undefined) return { kind: "turn-on" };
   }
   const { reachability } = input;
@@ -93,6 +95,7 @@ export function resolveMcpGate(
   const mcpUrl = t3ConnectMcpUrl({
     thisMachine: input.thisMachine,
     tunnelHostname: linkState.tunnelHostname,
+    relayUrl: linkState.relayUrl,
     relayEndpoint: endpoint,
   });
   if (reachability?.status === "reachable" && mcpUrl !== null) return { kind: "open", mcpUrl };

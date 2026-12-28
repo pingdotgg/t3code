@@ -46,7 +46,7 @@ function worktreeKey(root: string, directory: string) {
 }
 
 export function desktopFrontendPlugin(
-  keyDirectory = NodePath.join(NodeOS.homedir(), ".t3", "frontend-keys"),
+  keyDirectory = NodePath.join(NodeOS.homedir(), ".cabricode", "frontend-keys"),
 ): Plugin {
   return {
     name: "t3code:desktop-frontend",
@@ -69,7 +69,7 @@ export function desktopFrontendPlugin(
         res.setHeader("Cache-Control", "no-store");
         res.setHeader(DESKTOP_FRONTEND_HEADER, instance);
         if (url === DESKTOP_FRONTEND_WATCH_PATH) {
-          server.config.logger.info(`[T3 Code] Frontend fingerprint ${fingerprint}`);
+          server.config.logger.info(`[CabriCode] Frontend fingerprint ${fingerprint}`);
           res.setHeader(DESKTOP_FRONTEND_KEY, publicKey);
           res.setHeader(
             DESKTOP_FRONTEND_PROOF,

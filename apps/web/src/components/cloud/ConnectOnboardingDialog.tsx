@@ -1,4 +1,3 @@
-import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -18,8 +17,7 @@ import {
   ConnectOnboardingOptOutSchema,
   EMPTY_CONNECT_ONBOARDING_OPT_OUT_STATE,
 } from "~/cloud/connectOnboarding";
-import { isRestoredAccount } from "~/cloud/managedAuth";
-import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
+import { useAuth } from "~/cloud/cabricodeAuth";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -74,8 +72,7 @@ function canPublishOnEnvironment(id: EnvironmentId | null): boolean {
 }
 
 function ConfiguredConnectOnboardingDialog() {
-  // Pending Clerk sessions must not look signed out or activation would look like a new sign-in.
-  const { isLoaded, isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
+  const { isLoaded, isSignedIn, userId } = useAuth();
   const gt = useGT();
   const m = useMessages();
   const [optOutState, setOptOutState] = useLocalStorage(
@@ -133,19 +130,9 @@ function ConfiguredConnectOnboardingDialog() {
 
   const optOutAccounts = optOutState.optOutAccounts;
 
-  // A signed-in snapshot without userId is incomplete; recording signed-out would fake a fresh sign-in.
-  if (isLoaded && !(isSignedIn && !userId)) {
-    const nextAccount = isSignedIn && userId ? userId : null;
-    if (nextAccount !== observedAccount) {
-      setObservedAccount(nextAccount);
-      if (
-        observedAccount !== undefined &&
-        nextAccount !== null &&
-        !isRestoredAccount(nextAccount)
-      ) {
-        setRequestedAccount(nextAccount);
-      }
-    }
+  if (isLoaded && userId !== observedAccount) {
+    setObservedAccount(userId);
+    if (observedAccount !== undefined && userId !== null) setRequestedAccount(userId);
   }
 
   if (openForAccount !== null && (!isSignedIn || userId !== openForAccount)) {
@@ -234,16 +221,16 @@ function ConfiguredConnectOnboardingDialog() {
     if (!ok) return;
     toastManager.add({
       type: "success",
-      title: gt`T3 Connect enabled`,
+      title: gt`CabriCode Cloud enabled`,
       description: exposeEnvironment
-        ? gt`This environment is available to your other devices through T3 Connect.`
+        ? gt`This environment is available to your other devices through CabriCode Cloud.`
         : gt`This environment publishes agent activity to your mobile clients.`,
     });
     setStep("devices");
   };
 
   const openAccountPage = accountPage.open;
-  // The account page is a Clerk modal, so close this dialog before it opens.
+  // The account page is its own dialog, so close this one before it opens.
   const leaveForAccountPage = openAccountPage
     ? (page: T3ConnectAccountPageUrl) => {
         complete();
@@ -252,93 +239,95 @@ function ConfiguredConnectOnboardingDialog() {
     : null;
 
   return (
-    <Dialog
-      open={openForAccount !== null}
-      onOpenChange={(open) => {
-        if (!open && !isApplying) complete();
-      }}
-    >
-      <WizardPopup>
-        <WizardHeader
-          title={gt`Set up T3 Connect`}
-          description={
-            <T>
-              Mesh your devices together. Publish this environment and connect the rest, all in one
-              place.
-            </T>
-          }
-        >
-          {steps.length > 1 ? (
-            <WizardSteps
-              steps={steps.map((id) => m(STEP_LABELS[id]))}
-              currentStep={steps.indexOf(step)}
-              isStepDisabled={() => isApplying}
-              onStepChange={(index) => {
-                const next = steps[index];
-                if (next === "publish" && !canPublishOnEnvironment(primaryEnvironmentId)) return;
-                if (next) setStep(next);
-              }}
-            />
-          ) : null}
-        </WizardHeader>
-        <WizardPanel>
-          {step === "publish" ? (
-            <PublishStep
-              exposeEnvironment={exposeEnvironment}
-              publishAgentActivity={publishAgentActivity}
-              requireDeviceApproval={
-                canRequireDeviceApproval ? requireDeviceApproval || deviceApprovalRequired : null
-              }
-              requireDeviceApprovalLocked={deviceApprovalRequired}
-              onRequireDeviceApprovalChange={setRequireDeviceApproval}
-              disabled={isApplying || !canManageRelay || linkStateData === null}
-              operationError={controller.operationError ?? controller.linkState.error}
-              tunnelLimit={controller.tunnelLimit}
-              onOpenAccountPage={leaveForAccountPage}
-              onExposeEnvironmentChange={(enabled) => {
-                if (canPublishOnEnvironment(primaryEnvironmentId)) setExposeEnvironment(enabled);
-              }}
-              onPublishAgentActivityChange={(enabled) => {
-                if (canPublishOnEnvironment(primaryEnvironmentId)) setPublishAgentActivity(enabled);
-              }}
-            />
-          ) : (
-            <DevicesStep />
-          )}
-        </WizardPanel>
-        <WizardFooter
-          leading={
-            <label className="flex cursor-pointer items-center gap-2 self-start text-xs text-muted-foreground sm:self-center">
-              <Checkbox
-                checked={dontShowAgain}
-                onCheckedChange={(checked) => setDontShowAgain(checked === true)}
+    <>
+      <Dialog
+        open={openForAccount !== null}
+        onOpenChange={(open) => {
+          if (!open && !isApplying) complete();
+        }}
+      >
+        <WizardPopup>
+          <WizardHeader
+            title={gt`Set up CabriCode Cloud`}
+            description={
+              <T>
+                Mesh your devices together. Publish this environment and connect the rest, all in
+                one place.
+              </T>
+            }
+          >
+            {steps.length > 1 ? (
+              <WizardSteps
+                steps={steps.map((id) => m(STEP_LABELS[id]))}
+                currentStep={steps.indexOf(step)}
+                isStepDisabled={() => isApplying}
+                onStepChange={(index) => {
+                  const next = steps[index];
+                  if (next === "publish" && !canPublishOnEnvironment(primaryEnvironmentId)) return;
+                  if (next) setStep(next);
+                }}
               />
-              <T>Don&apos;t show this again</T>
-            </label>
-          }
-        >
-          {step === "publish" ? (
-            <>
-              <Button variant="ghost" disabled={isApplying} onClick={() => setStep("devices")}>
-                <T>Not now</T>
-              </Button>
-              <Button
+            ) : null}
+          </WizardHeader>
+          <WizardPanel>
+            {step === "publish" ? (
+              <PublishStep
+                exposeEnvironment={exposeEnvironment}
+                publishAgentActivity={publishAgentActivity}
+                requireDeviceApproval={
+                  canRequireDeviceApproval ? requireDeviceApproval || deviceApprovalRequired : null
+                }
+                requireDeviceApprovalLocked={deviceApprovalRequired}
+                onRequireDeviceApprovalChange={setRequireDeviceApproval}
                 disabled={isApplying || !canManageRelay || linkStateData === null}
-                onClick={() => void applyPublishSelection()}
-              >
-                {isApplying ? gt`Enabling…` : gt`Continue`}
+                operationError={controller.operationError ?? controller.linkState.error}
+                tunnelLimit={controller.tunnelLimit}
+                onOpenAccountPage={leaveForAccountPage}
+                onExposeEnvironmentChange={(enabled) => {
+                  if (canPublishOnEnvironment(primaryEnvironmentId)) setExposeEnvironment(enabled);
+                }}
+                onPublishAgentActivityChange={(enabled) => {
+                  if (canPublishOnEnvironment(primaryEnvironmentId))
+                    setPublishAgentActivity(enabled);
+                }}
+              />
+            ) : (
+              <DevicesStep />
+            )}
+          </WizardPanel>
+          <WizardFooter
+            leading={
+              <label className="flex cursor-pointer items-center gap-2 self-start text-xs text-muted-foreground sm:self-center">
+                <Checkbox
+                  checked={dontShowAgain}
+                  onCheckedChange={(checked) => setDontShowAgain(checked === true)}
+                />
+                <T>Don&apos;t show this again</T>
+              </label>
+            }
+          >
+            {step === "publish" ? (
+              <>
+                <Button variant="ghost" disabled={isApplying} onClick={() => setStep("devices")}>
+                  <T>Not now</T>
+                </Button>
+                <Button
+                  disabled={isApplying || !canManageRelay || linkStateData === null}
+                  onClick={() => void applyPublishSelection()}
+                >
+                  {isApplying ? gt`Enabling…` : gt`Continue`}
+                </Button>
+              </>
+            ) : (
+              <Button disabled={isApplying} onClick={complete}>
+                <T>Done</T>
               </Button>
-            </>
-          ) : (
-            <Button disabled={isApplying} onClick={complete}>
-              <T>Done</T>
-            </Button>
-          )}
-        </WizardFooter>
-      </WizardPopup>
-      {/* Base UI renders Root children while closed, so this keeps the account page mounted. */}
+            )}
+          </WizardFooter>
+        </WizardPopup>
+      </Dialog>
       {accountPage.portals}
-    </Dialog>
+    </>
   );
 }
 
@@ -379,7 +368,7 @@ function PublishStep({
       <div className="rounded-lg border">
         <OnboardingToggleRow
           title={gt`Publish this environment`}
-          description={gt`Make this environment available to your other devices through T3 Connect.`}
+          description={gt`Make this environment available to your other devices through CabriCode Cloud.`}
           checked={exposeEnvironment}
           disabled={disabled}
           onCheckedChange={onExposeEnvironmentChange}
@@ -394,7 +383,7 @@ function PublishStep({
         {requireDeviceApproval !== null ? (
           <OnboardingToggleRow
             title={gt`Require approval for new devices`}
-            description={gt`Devices that sign in to your T3 Connect account wait until someone already connected here approves them.`}
+            description={gt`Devices that sign in to your CabriCode Cloud account wait until someone already connected here approves them.`}
             checked={requireDeviceApproval}
             disabled={disabled || requireDeviceApprovalLocked}
             onCheckedChange={onRequireDeviceApprovalChange}
@@ -403,24 +392,11 @@ function PublishStep({
       </div>
       {operationError ? <p className="text-xs text-destructive">{operationError}</p> : null}
       {tunnelLimit !== null ? (
-        <OnboardingTunnelLimitAlert onOpenAccountPage={onOpenAccountPage} />
+        <TunnelLimitAlert
+          onManageTunnels={onOpenAccountPage ? () => onOpenAccountPage("t3-connect") : null}
+        />
       ) : null}
     </div>
-  );
-}
-
-function OnboardingTunnelLimitAlert({
-  onOpenAccountPage,
-}: {
-  readonly onOpenAccountPage: ((page: T3ConnectAccountPageUrl) => void) | null;
-}) {
-  const { upgrade } = useManagedTunnelUsage();
-  return (
-    <TunnelLimitAlert
-      upgrade={upgrade}
-      onLinkT3Chat={onOpenAccountPage ? () => onOpenAccountPage("t3-chat") : null}
-      onManageTunnels={onOpenAccountPage ? () => onOpenAccountPage("t3-connect") : null}
-    />
   );
 }
 

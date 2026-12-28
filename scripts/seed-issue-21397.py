@@ -5,7 +5,7 @@ Copies a migrated statev2.sqlite (default: this worktree's .t3, with dev stopped
 run dev once first to migrate it) into NEW_DIR/userdata, then replaces every
 thread/project projection in that copy with a synthetic stopped usage-limit run.
 The source is only read as bytes, never opened by SQLite, so it stays unchanged.
-NEW_DIR must not exist and must not be under the live ~/.t3. Then run the printed
+NEW_DIR must not exist and must not be under the live ~/.cabricode or ~/.t3. Then run the printed
 `vp run dev --home-dir NEW_DIR`.
 
 Fixture times are frozen around the evidence clock, 2026-10-22T19:00:00Z (usage
@@ -57,9 +57,9 @@ if source.is_symlink() or not source.is_file():
     raise SystemExit(f'Expected a migrated statev2.sqlite regular file at {source}')
 # Resolve the parent, not the home itself, so a symlink at the home path is refused below.
 home = args.home.absolute().parent.resolve() / args.home.name
-live = (pathlib.Path.home() / '.t3').resolve()
-if not args.home.name or home == live or live in home.parents:
-    raise SystemExit(f'Refusing fixture home {home}: pick a new directory outside {live}')
+live_homes = [(pathlib.Path.home() / name).resolve() for name in ('.cabricode', '.t3')]
+if not args.home.name or any(home == live or live in home.parents for live in live_homes):
+    raise SystemExit(f'Refusing fixture home {home}: pick a new directory outside {" and ".join(map(str, live_homes))}')
 home.parent.mkdir(parents=True, exist_ok=True)
 try:
     home.mkdir()  # Atomic: fails on any existing file, directory, or symlink.

@@ -5,16 +5,18 @@ vi.mock("./branding", () => branding);
 import { manualServerUpdateCommand, resolveVersionMismatch } from "./versionSkew";
 
 const MISMATCH_HINT =
-  "Version mismatch. Try syncing the client and server to the same T3 Code version.";
+  "Version mismatch. Try syncing the client and server to the same CabriCode version.";
 
 describe("versionSkew", () => {
   it("updates only the proven install and safely quotes its paths", () => {
-    expect(manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/node" })).toBe(
-      "npm install --global --prefix '/opt/node' t3@0.0.45",
-    );
-    expect(
-      manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/maria's node" }),
-    ).toBe("npm install --global --prefix '/opt/maria'\\''s node' t3@0.0.45");
+    // Never an npm command: npm's `t3` is upstream T3 Code.
+    for (const installation of [
+      undefined,
+      { kind: "npx" as const },
+      { kind: "npm-global" as const, prefix: "/opt/node" },
+    ]) {
+      expect(manualServerUpdateCommand("0.0.45", installation)).toBe("cabricode update 0.0.45");
+    }
     expect(
       manualServerUpdateCommand("0.0.45", {
         kind: "t3-launcher",

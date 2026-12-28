@@ -1,0 +1,91 @@
+# CabriCode's control plane. Copy .env.example to .env, fill it in, then:
+#   docker compose up -d --build                    behind your own reverse proxy
+#   docker compose --profile caddy up -d --build    with TLS from Let's Encrypt
+name: cabricode
+
+x-cloud: &cloud
+  image: cabricode-cloud
+  build:
+    context: ..
+    dockerfile: apps/cloud/Dockerfile
+  environment:
+    DATABASE_URL: postgres://cabricode:${POSTGRES_PASSWORD:?Set it in .env}@postgres:5432/cabricode
+    CABRICODE_PUBLIC_ORIGIN: ${CABRICODE_PUBLIC_ORIGIN:?Set it in .env}
+    CABRICODE_WEB_ORIGINS: ${CABRICODE_WEB_ORIGINS:?Set it in .env}
+    TUNNEL_BASE_DOMAIN: ${TUNNEL_BASE_DOMAIN:?Set it in .env}
+    BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set it in .env}
+    CABRICODE_BOOTSTRAP_SECRET: ${CABRICODE_BOOTSTRAP_SECRET:?Set it in .env}
+    CABRICODE_ALLOW_PUBLIC_SIGNUP: ${CABRICODE_ALLOW_PUBLIC_SIGNUP:-false}
+    CABRICODE_AUDIT_RETENTION_DAYS: ${CABRICODE_AUDIT_RETENTION_DAYS:-365}
+    CABRICODE_TRUST_PROXY: ${CABRICODE_TRUST_PROXY:-false}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cabricode
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set it in .env}
+      POSTGRES_DB: cabricode
+    volumes:
+      - cabricode_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: during its first start Postgres answers on the socket before it is ready.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U cabricode -d cabricode"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  migrate:
+    <<: *cloud
+    command: ["migrate"]
+    restart: "no"
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  cloud:
+    <<: *cloud
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      # This machine only. Anything public goes through the reverse proxy.
+      - "127.0.0.1:${CLOUD_PORT:-8080}:8080"
+
+  caddy:
+    profiles: ["caddy"]
+    image: cabricode-caddy
+    build:
+      # A wildcard certificate needs the DNS challenge, which stock Caddy has no provider for.
+      dockerfile_inline: |
+        FROM caddy:2-builder-alpine AS builder
+        RUN xcaddy build --with github.com/caddy-dns/${CADDY_DNS_PROVIDER:-cloudflare}
+        FROM caddy:2-alpine
+        COPY --from=builder /usr/bin/caddy /usr/bin/caddy
+    restart: unless-stopped
+    environment:
+      CLOUD_DOMAIN: ${CLOUD_DOMAIN:-}
+      TUNNEL_BASE_DOMAIN: ${TUNNEL_BASE_DOMAIN:?Set it in .env}
+      CADDY_DNS_PROVIDER: ${CADDY_DNS_PROVIDER:-cloudflare}
+      CADDY_DNS_TOKEN: ${CADDY_DNS_TOKEN:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      cloud:
+        condition: service_healthy
+
+volumes:
+  cabricode_pgdata:
+  caddy_data:

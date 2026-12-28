@@ -90,20 +90,12 @@ export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
     noticeText: mitNotice("Copyright (c) Effectful Technologies, Inc."),
   },
   {
-    key: "clerk-ios@1.8.1",
-    name: "clerk-ios",
-    version: "1.8.1",
-    license: "MIT",
-    source: "https://github.com/clerk/clerk-ios",
-    noticeText: mitNotice("Copyright (c) Clerk, Inc."),
-  },
-  {
     key: "react-native-enriched-markdown@1.2.0-t3.20",
     name: "react-native-enriched-markdown (T3 fork, native renderer only)",
     version: "1.2.0-t3.20",
     license: "MIT",
     source: "https://github.com/juliusmarminge/enriched-markdown",
-    noticeText: mitNotice("Copyright (c) Software Mansion and T3 Code contributors"),
+    noticeText: mitNotice("Copyright (c) Software Mansion and CabriCode contributors"),
   },
   {
     key: "ratex@0.1.15",

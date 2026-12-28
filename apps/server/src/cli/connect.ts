@@ -4,13 +4,8 @@ import {
   EnvironmentHttpApi,
   formatConnectReachable,
 } from "@t3tools/contracts/environmentHttp";
-import type {
-  RelayClientInstallProgressEvent,
-  RelayClientInstallProgressStage,
-} from "@t3tools/contracts/relayClient";
 import { RelayOkResponse } from "@t3tools/contracts/relay";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
-import * as RelayClient from "@t3tools/shared/relayClient";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -45,12 +40,17 @@ import * as CliState from "../cloud/CliState.ts";
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as HostEnrollment from "../cloud/HostEnrollment.ts";
-import { formatReachabilityFailure, PUBLICATION_WAIT } from "../cloud/ConnectReachability.ts";
+import {
+  cabriCodeTunnelOrigin,
+  formatReachabilityFailure,
+  PUBLICATION_WAIT,
+} from "../cloud/ConnectReachability.ts";
 import { filterRelayResponse } from "../cloud/relayResponse.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
+  decodeRuntimeConfig,
   isAgentActivityPublishingEnabledValue,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
@@ -104,7 +104,7 @@ function formatDeviceAuthorizationPrompt(
 ): string {
   const minutes = Math.max(1, Math.round(Duration.toMinutes(prompt.expiresIn)));
   return [
-    "Sign in to T3 Connect. Open on any device:",
+    "Sign in to CabriCode Cloud. Open on any device:",
     `  ${prompt.verificationUriComplete ?? prompt.verificationUri}`,
     `Code: ${prompt.userCode}`,
     `Waiting for approval. Expires in ${minutes} min. Ctrl+C cancels.`,
@@ -129,7 +129,9 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
   const existing = yield* tokens.getExisting.pipe(
     Effect.catchTags({
       CloudCliCredentialRefreshError: () =>
-        Console.log("T3 Connect sign-in expired. Sign in again.").pipe(Effect.as(Option.none())),
+        Console.log("CabriCode Cloud sign-in expired. Sign in again.").pipe(
+          Effect.as(Option.none()),
+        ),
     }),
   );
   if (Option.isSome(existing)) {
@@ -164,35 +166,9 @@ interface CloudCliStatus {
   readonly cloudUserId: string | null;
   readonly relayUrl: string | null;
   readonly publishAgentActivity: boolean;
-  readonly relayClient: RelayClient.RelayClientStatus;
   readonly linkMode: CliState.CliDesiredLinkMode;
   /** `null` when no server answered the live check, or none ran because no tunnel is wanted. */
   readonly reachability: EnvironmentConnectReachability | null;
-}
-
-function formatRelayClientStatus(executable: RelayClient.RelayClientStatus): ReadonlyArray<string> {
-  switch (executable.status) {
-    case "available": {
-      const source =
-        executable.source === "path"
-          ? "PATH"
-          : executable.source === "managed"
-            ? "managed install"
-            : "configured override";
-      return [
-        `  Relay client: available via ${source}`,
-        `    Path: ${executable.executablePath}`,
-        `    Version: ${executable.version}`,
-      ];
-    }
-    case "missing":
-      return ["  Relay client: not installed"];
-    case "unsupported":
-      return [
-        `  Relay client: unsupported on ${executable.platform}-${executable.arch}`,
-        `    Managed version: ${executable.version}`,
-      ];
-  }
 }
 
 function formatCloudStatus(
@@ -205,7 +181,7 @@ function formatCloudStatus(
   }
 
   const provisioned = status.revoked
-    ? "removed from T3 Connect"
+    ? "removed from CabriCode Cloud"
     : status.linked
       ? "provisioned"
       : status.desired && status.authenticated
@@ -217,29 +193,28 @@ function formatCloudStatus(
     status.desired && status.linked && !status.revoked
       ? undefined
       : !status.authenticated
-        ? `Run \`${commands.link}\` to authorize and enable T3 Connect.`
+        ? `Run \`${commands.link}\` to authorize and enable CabriCode Cloud.`
         : status.revoked
           ? `Run \`${commands.link}\` to link this environment again.`
           : !status.desired
-            ? `Run \`${commands.link}\` to enable T3 Connect.`
+            ? `Run \`${commands.link}\` to enable CabriCode Cloud.`
             : publishOnly
-              ? "Start T3 to provision the environment link."
-              : "Start T3 to provision the environment link and launch its managed tunnel.";
+              ? "Start CabriCode to provision the environment link."
+              : "Start CabriCode to provision the environment link and launch its managed tunnel.";
 
   return [
-    "T3 Connect",
+    "CabriCode Cloud",
     `  Exposure: ${publishOnly ? "publish-only" : status.desired ? "enabled" : "disabled"}`,
     `  Authorization: ${status.authenticated ? "stored credential" : "missing"}`,
     `  Environment link: ${provisioned}`,
     `  Relay: ${status.relayUrl ?? "not provisioned"}`,
     `  Publish agent activity: ${status.publishAgentActivity ? "enabled" : "disabled"}`,
-    ...formatRelayClientStatus(status.relayClient),
     ...(!status.desired
       ? []
       : publishOnly
         ? [
             "",
-            "This link only publishes agent activity. Remote access through T3 Connect is off, so other devices need their own route to this machine, such as LAN or Tailscale.",
+            "This link only publishes agent activity. Remote access through CabriCode Cloud is off, so other devices need their own route to this machine, such as LAN or Tailscale.",
           ]
         : status.reachability === null
           ? [
@@ -257,58 +232,6 @@ function formatCloudStatus(
 }
 
 const CLOUD_CLI_LIVE_SERVER_TIMEOUT = Duration.seconds(5);
-
-const confirmRelayClientInstall = (version: string) =>
-  Prompt.run(
-    Prompt.Confirm({
-      message: `The T3 relay client is required for T3 Connect. Download and install version ${version}?`,
-      initial: false,
-    }),
-  );
-
-function relayClientInstallProgressMessage(stage: RelayClientInstallProgressStage): string {
-  switch (stage) {
-    case "checking":
-      return "Checking existing installation";
-    case "waiting_for_lock":
-      return "Waiting for installation lock";
-    case "downloading":
-      return "Downloading";
-    case "verifying":
-      return "Verifying download";
-    case "installing":
-      return "Installing";
-    case "validating":
-      return "Validating executable";
-    case "activating":
-      return "Activating installation";
-  }
-}
-
-const reportRelayClientInstallProgress = (event: RelayClientInstallProgressEvent) =>
-  event.type === "progress"
-    ? Console.log(`Relay client: ${relayClientInstallProgressMessage(event.stage)}...`)
-    : Effect.void;
-
-export const acquireRelayClientForLink = Effect.fn("cloud.cli.acquire_relay_client_for_link")(
-  function* <ConfirmError, ConfirmContext>(
-    relayClient: RelayClient.RelayClient["Service"],
-    confirmInstall: (version: string) => Effect.Effect<boolean, ConfirmError, ConfirmContext>,
-    reportProgress: (event: RelayClientInstallProgressEvent) => Effect.Effect<void>,
-  ) {
-    const executable = yield* relayClient.resolve;
-    if (executable.status === "available") {
-      return Option.some(executable);
-    }
-    if (executable.status === "unsupported") {
-      return Option.some(yield* relayClient.installWithProgress(reportProgress));
-    }
-    if (!(yield* confirmInstall(executable.version))) {
-      return Option.none();
-    }
-    return Option.some(yield* relayClient.installWithProgress(reportProgress));
-  },
-);
 
 type LiveCloudActionResult =
   | { readonly status: "not-running" }
@@ -377,14 +300,14 @@ function formatAlertBox(text: string): string {
  * can reach it, so a broken tunnel fails setup instead of looking green.
  */
 export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(function* () {
-  yield* Console.log("Checking T3 Connect...");
+  yield* Console.log("Checking CabriCode Cloud...");
   const deadline =
     (yield* Clock.currentTimeMillis) + Duration.toMillis(CLOUD_CLI_REACHABILITY_WAIT);
   let last: EnvironmentConnectReachability | null = null;
   while (true) {
     last = (yield* checkLiveReachability()) ?? last;
     if (last?.status === "reachable") {
-      yield* Console.log("✓ T3 Connect is reachable.");
+      yield* Console.log("✓ CabriCode Cloud is reachable.");
       return;
     }
     if ((yield* Clock.currentTimeMillis) >= deadline) break;
@@ -393,7 +316,7 @@ export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(
   yield* Console.error(
     formatAlertBox(
       last === null
-        ? "✕ Could not check T3 Connect\n  The T3 server on this machine did not answer.\n  Fix: run `t3 service status`, then `t3 connect status`."
+        ? "✕ Could not check CabriCode Cloud\n  The CabriCode server on this machine did not answer.\n  Fix: run `cabricode service status`, then `cabricode connect status`."
         : formatReachabilityFailure(last),
     ),
   );
@@ -414,7 +337,7 @@ const logCloudDisconnectFailure = (
   clearAuthorization: boolean,
   cause: Cause.Cause<unknown>,
 ) =>
-  Effect.logWarning("T3 Connect disconnect operation failed.").pipe(
+  Effect.logWarning("CabriCode Cloud disconnect operation failed.").pipe(
     Effect.annotateLogs({
       operation,
       clearAuthorization,
@@ -466,14 +389,14 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
         input.liveResult.cause,
       );
       yield* Console.warn(
-        "T3 Connect is disabled, but the running server could not stop its tunnel.\nRestart that server to stop the connector.",
+        "CabriCode Cloud is disabled, but the running server could not stop its tunnel.\nRestart that server to stop the connector.",
       );
     } else {
-      yield* Console.log("T3 Connect is disabled locally.");
+      yield* Console.log("CabriCode Cloud is disabled locally.");
       // A killed server cannot stop the connector it started, and nothing adopts it on restart.
       if (input.liveResult.status === "server-gone") {
         yield* Console.warn(
-          "The server that ran T3 Connect is gone, but its cloudflared process may still be running.\nStop that process if it is.",
+          "The server that ran CabriCode Cloud is gone, but its cloudflared process may still be running.\nStop that process if it is.",
         );
       }
     }
@@ -487,11 +410,11 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
       yield* Console.warn(
         input.clearAuthorization
           ? "Could not revoke the relay-side environment record before signing out.\nThe stored CLI authorization was still removed locally."
-          : `Could not revoke the relay-side environment record yet.\nRun \`${yield* resolveHostCliHint("connect unlink", input.baseDir)}\` again when the relay is reachable, or deregister it from the T3 Connect page of your T3 account.`,
+          : `Could not revoke the relay-side environment record yet.\nRun \`${yield* resolveHostCliHint("connect unlink", input.baseDir)}\` again when the relay is reachable, or deregister it from the CabriCode Cloud page of your CabriCode account.`,
       );
     } else if (input.relayResult.value.status === "not-authenticated") {
       yield* Console.warn(
-        `The relay-side environment record was not revoked.\nDeregister it from the T3 Connect page of your T3 account, or run \`${yield* resolveHostCliHint("connect login", input.baseDir)}\` and retry.`,
+        `The relay-side environment record was not revoked.\nDeregister it from the CabriCode Cloud page of your CabriCode account, or run \`${yield* resolveHostCliHint("connect login", input.baseDir)}\` and retry.`,
       );
     } else if (input.relayResult.value.status === "revoked") {
       yield* Console.log("Revoked the relay-side environment record.");
@@ -529,7 +452,7 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
 
   if (options.clearAuthorization) {
     yield* Console.log(
-      "Signed out of T3 Connect locally.\nThe background service is managed separately with `t3 service`.",
+      "Signed out of CabriCode Cloud locally.\nThe background service is managed separately with `cabricode service`.",
     );
   }
   return liveResult;
@@ -542,7 +465,6 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     E,
     | ServerSecretStore.ServerSecretStore
     | CliTokenManager.CloudCliTokenManager
-    | RelayClient.RelayClient
     | EnvironmentAuth.EnvironmentAuth
     | BootService.BootService
     | SecureRandom.SecureRandom
@@ -568,7 +490,6 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
       Layer.provide(ServerSecretStore.layer),
       Layer.provide(ExternalLauncher.layer),
     ),
-    RelayClient.layerCloudflared({ baseDir: config.baseDir }),
     EnvironmentAuth.layerRuntime,
     CliService.layer(config),
     RelayTracing.layerHeadlessRelayClient.pipe(Layer.provide(ManagedPolicy.layer)),
@@ -589,42 +510,15 @@ export const requireConnectAllowed = Effect.gen(function* () {
 
 const connectedAs = (identity: string | null): string => (identity ? ` as ${identity}` : "");
 
-function formatRelayClientReady(version: string): string {
-  return `✓ Relay client ready · cloudflared ${version}`;
-}
-
 const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(function* (options: {
   readonly headless: boolean;
   readonly publishOnly?: boolean;
-  /** For `t3 up`, where the user already chose T3 Connect: install it quietly, without asking. */
-  readonly installRelayClient?: boolean;
 }) {
   const publishOnly = options.publishOnly ?? false;
-  if (!publishOnly) {
-    const relayClient = yield* RelayClient.RelayClient;
-    const installed = yield* acquireRelayClientForLink(
-      relayClient,
-      options.installRelayClient === true ? () => Effect.succeed(true) : confirmRelayClientInstall,
-      options.installRelayClient === true
-        ? (event) =>
-            event.type === "progress" && event.stage === "downloading"
-              ? Console.log("Installing the T3 Connect relay client...")
-              : Effect.void
-        : reportRelayClientInstallProgress,
-    );
-    if (Option.isNone(installed)) {
-      yield* Console.log("T3 Connect setup cancelled. The relay client was not installed.");
-      return null;
-    }
-    if (options.installRelayClient !== true) {
-      yield* Console.log(formatRelayClientReady(installed.value.version));
-    }
-  }
-
   const identity = yield* authorizeCli(options);
   yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
   if (yield* CliState.dropRevokedCloudLink) {
-    yield* Console.log("Replacing the link T3 Connect revoked.");
+    yield* Console.log("Replacing the link CabriCode Cloud revoked.");
   }
   if (publishOnly) {
     const secrets = yield* ServerSecretStore.ServerSecretStore;
@@ -638,13 +532,13 @@ const connectLoginCommand = Command.make("login", {
   ...projectLocationFlags,
   headless: headlessFlag,
 }).pipe(
-  Command.withDescription("Authorize the T3 Connect CLI without enabling remote access."),
+  Command.withDescription("Authorize the CabriCode Cloud CLI without enabling remote access."),
   Command.withHandler((flags) =>
     runCloudCommand(
       flags,
       Effect.gen(function* () {
         yield* requireConnectAllowed;
-        yield* Console.log("T3 Connect\n");
+        yield* Console.log("CabriCode Cloud\n");
         const identity = yield* authorizeCli(flags);
         yield* Console.log(`✓ Signed in${connectedAs(identity)}`);
       }),
@@ -662,40 +556,45 @@ const connectLinkCommand = Command.make("link", {
     Flag.withDefault(false),
   ),
 }).pipe(
-  Command.withDescription("Authorize this environment for T3 Connect on next start."),
+  Command.withDescription("Authorize this environment for CabriCode Cloud on next start."),
   Command.withHandler((flags) =>
     runCloudCommand(
       flags,
       Effect.gen(function* () {
         yield* requireConnectAllowed;
-        yield* Console.log("T3 Connect\n");
+        yield* Console.log("CabriCode Cloud\n");
         const linked = yield* linkEnvironmentForConnect(flags);
-        if (linked) {
-          const config = yield* ServerConfig.ServerConfig;
-          const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
-          const purpose = flags.publishOnly
-            ? "publish agent activity (no managed tunnel)"
-            : "make this machine reachable";
-          const next = Option.isSome(running)
-            ? `A T3 Code server is already running. Restart it to ${purpose}: run \`${yield* resolveHostCliHint("service restart", flags.baseDir)}\` for the background service, or stop the server and start it again.`
-            : flags.publishOnly
-              ? `Start T3 to ${purpose}.`
-              : `Start the server with \`${yield* resolveHostCliHint("serve", flags.baseDir)}\` to ${purpose}.`;
-          yield* Console.log(`✓ Authorized${connectedAs(linked.identity)}\n\nNext\n  ${next}`);
-        }
+        const config = yield* ServerConfig.ServerConfig;
+        const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+        const purpose = flags.publishOnly
+          ? "publish agent activity (no managed tunnel)"
+          : "make this machine reachable";
+        const next = Option.isSome(running)
+          ? `A CabriCode server is already running. Restart it to ${purpose}: run \`${yield* resolveHostCliHint("service restart", flags.baseDir)}\` for the background service, or stop the server and start it again.`
+          : flags.publishOnly
+            ? `Start CabriCode to ${purpose}.`
+            : `Start the server with \`${yield* resolveHostCliHint("serve", flags.baseDir)}\` to ${purpose}.`;
+        yield* Console.log(`✓ Authorized${connectedAs(linked.identity)}\n\nNext\n  ${next}`);
       }),
     ),
   ),
 );
 
-// A revoked link can still have a live connector.
-const hasManagedLink = Effect.fn("cli.mcp.hasManagedLink")(function* () {
+/** Where the managed link serves this machine, or null. A revoked one can still have a connector. */
+const managedLinkOrigin = Effect.fn("cli.mcp.managedLinkOrigin")(function* (hostname: string) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  return (
-    Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID)) &&
-    Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)) &&
-    Option.isNone(yield* secrets.get(CLOUD_LINK_REVOKED))
-  );
+  const runtime = yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG);
+  if (
+    Option.isNone(yield* secrets.get(CLOUD_LINKED_USER_ID)) ||
+    Option.isNone(runtime) ||
+    Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED))
+  ) {
+    return null;
+  }
+  const config = decodeRuntimeConfig(new TextDecoder().decode(runtime.value));
+  return Option.isSome(config) && config.value.providerKind === "cabricode_tunnel"
+    ? yield* cabriCodeTunnelOrigin(secrets, hostname)
+    : `https://${hostname}`;
 });
 
 const mcpUrlCommand = Command.make("url", {
@@ -715,7 +614,7 @@ const mcpUrlCommand = Command.make("url", {
       if (Option.isNone(running)) {
         return yield* new CliError.UserError({
           cause: "server-not-running",
-          userMessage: `No running T3 Code server uses ${config.baseDir}. Start T3 Code, then retry.`,
+          userMessage: `No running CabriCode server uses ${config.baseDir}. Start CabriCode, then retry.`,
         });
       }
       const { origin, connectTunnel } = running.value;
@@ -731,32 +630,38 @@ const mcpUrlCommand = Command.make("url", {
           (cause) =>
             new CliError.UserError({
               cause,
-              userMessage: "Could not reach the running T3 Code server.",
+              userMessage: "Could not reach the running CabriCode server.",
             }),
         ),
       );
       const local = new URL(origin);
-      const connect =
-        connectTunnel !== undefined &&
-        isProcessAlive(connectTunnel.pid) &&
-        (yield* hasManagedLink().pipe(
-          Effect.provide(ServerSecretStore.layer.pipe(Layer.provide(ServerConfig.layer(config)))),
-        ));
+      const linkedOrigin =
+        connectTunnel !== undefined && isProcessAlive(connectTunnel.pid)
+          ? yield* managedLinkOrigin(connectTunnel.hostname).pipe(
+              Effect.provide(
+                ServerSecretStore.layer.pipe(Layer.provide(ServerConfig.layer(config))),
+              ),
+            )
+          : null;
+      const connect = linkedOrigin !== null;
       const loopback = isLocalLoopbackHost(local.hostname);
       if (!connect && local.protocol !== "https:" && !loopback) {
         return yield* new CliError.UserError({
           cause: "no-mcp-url",
-          userMessage: "MCP sign-in requires HTTPS or localhost. Turn on T3 Connect and retry.",
+          userMessage:
+            "MCP sign-in requires HTTPS or localhost. Turn on CabriCode Cloud and retry.",
         });
       }
       if (!connect && loopback) {
         yield* Console.error(
-          "Only agents on this machine can reach this URL. Turn on T3 Connect for hosted agents.",
+          "Only agents on this machine can reach this URL. Turn on CabriCode Cloud for hosted agents.",
         );
-      } else if (connect && connectTunnel.unreachable) {
-        yield* Console.error("T3 Connect is unreachable. This URL will work when it recovers.");
+      } else if (connect && connectTunnel?.unreachable) {
+        yield* Console.error(
+          "CabriCode Cloud is unreachable. This URL will work when it recovers.",
+        );
       }
-      const url = connect ? `https://${connectTunnel.hostname}/mcp` : `${local.origin}/mcp`;
+      const url = `${linkedOrigin ?? local.origin}/mcp`;
       yield* flags.json ? printJson({ url, connect }) : Console.log(url);
     }),
   ),
@@ -772,14 +677,13 @@ const connectStatusCommand = Command.make("status", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show T3 Connect setup and check that other devices can reach this machine.",
+    "Show CabriCode Cloud setup and check that other devices can reach this machine.",
   ),
   Command.withHandler((flags) =>
     runCloudCommand(
       flags,
       Effect.gen(function* () {
         const secrets = yield* ServerSecretStore.ServerSecretStore;
-        const relayClient = yield* RelayClient.RelayClient;
         const tokens = yield* CliTokenManager.CloudCliTokenManager;
         const [
           cliDesired,
@@ -790,7 +694,6 @@ const connectStatusCommand = Command.make("status", {
           relayUrl,
           publishAgentActivity,
           revoked,
-          executable,
           linkMode,
         ] = yield* Effect.all(
           [
@@ -802,7 +705,6 @@ const connectStatusCommand = Command.make("status", {
             secrets.get(RELAY_URL_SECRET),
             secrets.get(PUBLISH_AGENT_ACTIVITY_SECRET),
             secrets.get(CLOUD_LINK_REVOKED),
-            relayClient.resolve,
             CliState.readCliDesiredLinkMode,
           ],
           { concurrency: "unbounded" },
@@ -824,7 +726,6 @@ const connectStatusCommand = Command.make("status", {
           publishAgentActivity: isAgentActivityPublishingEnabledValue(
             Option.isSome(publishAgentActivity) ? bytesToString(publishAgentActivity.value) : null,
           ),
-          relayClient: executable,
           linkMode,
           reachability,
         };
@@ -869,7 +770,7 @@ const connectPublishCommand = Command.make("publish", {
           const linkedNow = Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID));
           if (!linkedNow && (yield* CliState.readCliDesiredLinkMode) === "publish_only") {
             yield* CliState.setCliDesiredCloudLink(false);
-            yield* Console.log("Cancelled the pending publish-only T3 Connect link.");
+            yield* Console.log("Cancelled the pending publish-only CabriCode Cloud link.");
           }
           yield* Console.log("Publishing agent activity disabled.");
           return;
@@ -891,13 +792,13 @@ const connectPublishCommand = Command.make("publish", {
         // A desired managed link already covers publishing and must not be downgraded.
         if (yield* CliState.readCliDesiredCloudLink) {
           yield* Console.log(
-            "A T3 Connect link is already pending. Start T3 to finish provisioning it; publishing starts once it links.",
+            "A CabriCode Cloud link is already pending. Start CabriCode to finish provisioning it; publishing starts once it links.",
           );
           return;
         }
         yield* CliState.setCliDesiredCloudLink(true, "publish_only");
         yield* Console.log(
-          "Restart T3 to finish authorizing this environment to publish (no managed tunnel is created).",
+          "Restart CabriCode to finish authorizing this environment to publish (no managed tunnel is created).",
         );
       }),
     ),
@@ -907,7 +808,7 @@ const connectPublishCommand = Command.make("publish", {
 const connectUnlinkCommand = Command.make("unlink", {
   ...projectLocationFlags,
 }).pipe(
-  Command.withDescription("Disable T3 Connect while retaining the stored authorization."),
+  Command.withDescription("Disable CabriCode Cloud while retaining the stored authorization."),
   Command.withHandler((flags) =>
     runCloudCommand(flags, disconnectCloud({ baseDir: flags.baseDir, clearAuthorization: false })),
   ),
@@ -916,7 +817,7 @@ const connectUnlinkCommand = Command.make("unlink", {
 const connectLogoutCommand = Command.make("logout", {
   ...projectLocationFlags,
 }).pipe(
-  Command.withDescription("Disable T3 Connect and clear the stored CLI authorization."),
+  Command.withDescription("Disable CabriCode Cloud and clear the stored CLI authorization."),
   Command.withHandler((flags) =>
     runCloudCommand(flags, disconnectCloud({ baseDir: flags.baseDir, clearAuthorization: true })),
   ),

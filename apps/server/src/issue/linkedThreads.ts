@@ -1,8 +1,11 @@
+import { CABRICODE_KIND } from "@cabricode/issue-tracker-cabricode/shared/issueUrl";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueLinkedThreadsResult,
   IssueOperationError,
   threadIssueKeysEqual,
   type ThreadIssueKey,
+  type ThreadIssueLinkSource,
 } from "@t3tools/contracts/issue";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -75,3 +78,38 @@ export const listLinkedIssueThreads = Effect.fn("listLinkedIssueThreads")(
       }),
   ),
 );
+
+/** Every link from a thread to an issue on the cloud at `cloudOrigin`, most recently active first. */
+export const listCabriCodeThreadLinks = Effect.fn("listCabriCodeThreadLinks")(function* (
+  cloudOrigin: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{
+    readonly threadId: ThreadId;
+    readonly projectId: ProjectId;
+    readonly scope: string;
+    readonly key: string;
+    readonly url: string;
+    readonly source: ThreadIssueLinkSource;
+  }>`
+    SELECT t.thread_id AS "threadId", t.project_id AS "projectId",
+      json_extract(link.value, '$.scope') AS scope,
+      json_extract(link.value, '$.key') AS key,
+      json_extract(link.value, '$.url') AS url,
+      json_extract(link.value, '$.source') AS source
+    FROM orchestration_v2_projection_threads AS t
+    JOIN json_each(t.payload_json, '$.issues') AS link
+    WHERE t.deleted_at IS NULL
+      AND (CASE WHEN json_valid(t.payload_json)
+           THEN json_type(t.payload_json, '$.issues[0]')
+           END) IS NOT NULL
+      AND CASE WHEN json_extract(link.value, '$.tracker') = ${CABRICODE_KIND}
+        THEN json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
+        ELSE 0
+      END
+    ORDER BY t.updated_at DESC, t.thread_id ASC
+  `.pipe(NodeSqliteClient.readOnly);
+  const cloudHost = new URL(cloudOrigin).host;
+  // The same scope key can exist on another cloud, reached with a key of its own.
+  return rows.filter((row) => URL.parse(row.url)?.host === cloudHost);
+});

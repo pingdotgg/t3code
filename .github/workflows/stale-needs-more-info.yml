@@ -9,6 +9,7 @@ permissions: {}
 
 jobs:
   stale:
+    if: github.repository == 'pingdotgg/t3code'
     runs-on: ubuntu-latest
     permissions:
       actions: write

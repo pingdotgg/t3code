@@ -1,17 +1,49 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveClerkSignInProps } from "./authRedirect";
+import {
+  desktopSignInCallbackUrl,
+  readDesktopSignInRequest,
+  readSignInReturnHref,
+  signInPageHref,
+} from "./authRedirect";
 
-describe("resolveClerkSignInProps", () => {
-  it("removes a Clerk virtual pathname and callback params while preserving the desktop route", () => {
-    expect(
-      resolveClerkSignInProps(
-        "t3code://app/CLERK-ROUTER/VIRTUAL/sign-up?__clerk_status=complete#/settings/connections",
-        true,
-      ),
-    ).toEqual({
-      forceRedirectUrl: "t3code://app/#/settings/connections",
-      signUpForceRedirectUrl: "t3code://app/#/settings/connections",
+const ORIGIN = "https://app.example.test";
+const signInPage = (returnTo: string) => new URL(signInPageHref(returnTo), ORIGIN);
+
+describe("sign-in return page", () => {
+  it("comes back to the exact page, including its fragment", () => {
+    const href = `${ORIGIN}/connect#state=a&challenge=b&port=1`;
+    expect(readSignInReturnHref(signInPage(href))).toBe(href);
+  });
+
+  it.each(["https://evil.test/", "//evil.test/", "javascript:alert(1)", "", `${ORIGIN}/sign-in`])(
+    "goes home instead of to %s",
+    (returnTo) => {
+      expect(readSignInReturnHref(signInPage(returnTo)).replace(`${ORIGIN}/`, "/")).toBe("/");
+    },
+  );
+});
+
+describe("desktop sign-in request", () => {
+  const page = (scheme: string) =>
+    new URL(
+      `${ORIGIN}/sign-in?client_id=electron&scheme=${scheme}&state=state-1&code_challenge=challenge-1`,
+    );
+
+  it("hands the code to the app that asked", () => {
+    const request = readDesktopSignInRequest(page("cabricode-dev"));
+    expect(request?.query).toEqual({
+      client_id: "electron",
+      state: "state-1",
+      code_challenge: "challenge-1",
     });
+    const callback = new URL(desktopSignInCallbackUrl(request!, "code-1"));
+    expect(callback.protocol).toBe("cabricode-dev:");
+    const token = callback.hash.replace("#token=", "").replaceAll("-", "+").replaceAll("_", "/");
+    expect(JSON.parse(atob(token))).toEqual({ identifier: "code-1", state: "state-1" });
+  });
+
+  it.each(["https", "other-app", ""])("refuses to send a code to the scheme %j", (scheme) => {
+    expect(readDesktopSignInRequest(page(scheme))).toBeNull();
   });
 });

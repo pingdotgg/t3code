@@ -8,14 +8,18 @@ import {
   useLayoutEffect,
   useSyncExternalStore,
 } from "react";
+import { configureHostedAppUrl } from "@t3tools/shared/connectAuth";
 import { registerApp, ScrollView, ScrollViewContent, Text } from "nitro-ui-renderer";
 
+import { HOSTED_APP_URL } from "./cloud/config.ts";
 import {
   markPerf,
   markStartupPhase,
   onFirstThreadRowsLoaded,
   onLiveThreadShellDrawn,
 } from "./platform/startupTrace.ts";
+
+configureHostedAppUrl(HOSTED_APP_URL);
 
 // Pool simulators do not stream app logs back, so startup failures render on screen.
 function FailureScreen(props: { readonly error: unknown }) {
@@ -29,7 +33,7 @@ function FailureScreen(props: { readonly error: unknown }) {
       <ScrollViewContent layout={{ padding: 20, paddingTop: 80, gap: 12 }}>
         <Text fontWeight="bold" color={0xd70015ff}>
           {/* oxlint-disable-next-line t3code/no-untranslated-copy -- renders before the app and its catalogs load */}
-          T3 Nitro failed to start
+          CabriCode Nitro failed to start
         </Text>
         <Text fontSize={12} color={0x1c1c1eff}>
           {text}
@@ -122,7 +126,7 @@ const appLoad = import("./platform/intlPolyfills.ts")
           environmentCatalog.catalogValueAtom,
           (catalog) => {
             const entries = [...catalog.entries.values()];
-            // Before Clerk loads, so a saved relay token connects without waiting for it.
+            // Before the account loads, so a saved relay token connects without waiting for it.
             restoreRelaySession(entries);
             const enabled = entries.filter((entry) => entry.enabled);
             for (const entry of enabled) {
@@ -146,7 +150,7 @@ const appLoad = import("./platform/intlPolyfills.ts")
                 if (cloudFallbackTimer !== undefined) {
                   clearTimeout(cloudFallbackTimer);
                 }
-                // Direct targets with a relay fallback still need Clerk if LAN fails; waiting on
+                // Direct targets with a relay fallback still need the account if LAN fails; waiting on
                 // live-shell would stall them behind the 500 ms timer, so start right after the
                 // first cached home rows draw.
                 stopLiveListener = hasEnabledRelayRoute

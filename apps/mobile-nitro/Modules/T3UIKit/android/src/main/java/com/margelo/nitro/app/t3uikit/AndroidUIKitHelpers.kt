@@ -622,7 +622,7 @@ internal object CacheFilePreviewer {
 }
 
 internal object AndroidHitchMonitor {
-  private const val PREFS_NAME = "com.t3tools.nitrotrial.hitches"
+  private const val PREFS_NAME = "com.cabricode.mobile.hitches"
   private const val KEY_ENABLED = "hitch_recording_enabled"
   private const val HITCH_THRESHOLD_MS = 16.7
   private const val SEVERE_HITCH_MS = 50.0

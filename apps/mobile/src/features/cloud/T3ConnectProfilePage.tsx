@@ -7,7 +7,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
+import {
+  isManagedTunnelProviderKind,
+  type RelayClientEnvironmentRecord,
+} from "@t3tools/contracts/relay";
 import { type ReactNode, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -27,6 +30,7 @@ import {
   useManagedRelayEnvironments,
   useManagedRelayHostRequests,
 } from "./managedRelayState";
+import { ProfileButtonRow, ProfileRow, ProfileSectionHeader } from "./ProfileRows";
 
 function linkedAtLabel(value: string, locale: string, resolve: MessageResolver): string {
   const linkedAt = new Date(value);
@@ -41,7 +45,7 @@ function endpointLabel(
   environment: RelayClientEnvironmentRecord,
   resolve: MessageResolver,
 ): string {
-  return environment.endpoint.providerKind === "cloudflare_tunnel"
+  return isManagedTunnelProviderKind(environment.endpoint.providerKind)
     ? resolve(msg("Managed tunnel"))
     : resolve(msg("Activity publishing only"));
 }
@@ -53,7 +57,7 @@ function confirmDeregister(
 ) {
   const title = m(msg("Deregister server?"));
   const message = m(
-    msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
+    msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "CabriCode Cloud" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
   );
   Dialog.confirm({
     title,
@@ -64,7 +68,8 @@ function confirmDeregister(
   });
 }
 
-export function T3ConnectProfilePage() {
+/** The account's registered servers and machine requests, under what `header` says about it. */
+export function T3ConnectProfilePage(props: { readonly header?: ReactNode }) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
@@ -163,7 +168,7 @@ Trace ID: ${{ traceId }}`
 
   return (
     <ScrollView
-      className="flex-1 bg-clerk-page"
+      className="flex-1 bg-sheet-solid"
       contentContainerClassName="pb-8"
       contentInsetAdjustmentBehavior="automatic"
       refreshControl={
@@ -176,17 +181,18 @@ Trace ID: ${{ traceId }}`
         />
       }
     >
+      {props.header}
       <HostRequestsSection />
-      <ClerkSectionHeader>{gt`Registered servers`}</ClerkSectionHeader>
+      <ProfileSectionHeader>{gt`Registered servers`}</ProfileSectionHeader>
 
       {environmentsState.error ? (
         <>
-          <ClerkRow
-            title={gt`Could not load ${{ product: "T3 Connect" }} environments`}
+          <ProfileRow
+            title={gt`Could not load ${{ product: "CabriCode Cloud" }} environments`}
             subtitle={environmentsState.error}
           />
           {errorTraceId ? (
-            <ClerkButtonRow
+            <ProfileButtonRow
               label={gt`Copy trace ID`}
               onPress={() => {
                 copyTextWithHaptic(errorTraceId, { target: "connection-trace-id" });
@@ -196,23 +202,20 @@ Trace ID: ${{ traceId }}`
         </>
       ) : isInitialLoad ? (
         <View className="flex-row items-center gap-3 px-6 py-4">
-          <AppActivityIndicator colorClassName={"accent-clerk-foreground-muted"} size="small" />
-          <Text className="text-base text-clerk-foreground-muted">
+          <AppActivityIndicator colorClassName={"accent-foreground-muted"} size="small" />
+          <Text className="text-base text-foreground-muted">
             <T>Loading environments</T>
           </Text>
         </View>
       ) : environments.length > 0 ? (
         environments.map((environment) => (
-          <ClerkRow
+          <ProfileRow
             key={environment.environmentId}
             title={environment.label}
             subtitle={`${linkedAtLabel(environment.linkedAt, locale, m)} · ${endpointLabel(environment, m)}`}
             accessory={
               deregisteringEnvironmentId === environment.environmentId ? (
-                <AppActivityIndicator
-                  colorClassName={"accent-clerk-foreground-muted"}
-                  size="small"
-                />
+                <AppActivityIndicator colorClassName={"accent-foreground-muted"} size="small" />
               ) : (
                 <View pointerEvents={deregisteringEnvironmentId === null ? "auto" : "none"}>
                   <Menu
@@ -232,7 +235,7 @@ Trace ID: ${{ traceId }}`
                         <SymbolView
                           name="ellipsis"
                           size={18}
-                          tintColorClassName={"accent-clerk-foreground-muted"}
+                          tintColorClassName={"accent-foreground-muted"}
                           type="monochrome"
                         />
                       </View>
@@ -244,58 +247,15 @@ Trace ID: ${{ traceId }}`
           />
         ))
       ) : (
-        <ClerkRow
+        <ProfileRow
           title={gt`No servers registered`}
-          subtitle={gt`Link a server from its local Settings to reach it through ${{ product: "T3 Connect" }}.`}
+          subtitle={gt`Link a server from its local Settings to reach it through ${{ product: "CabriCode Cloud" }}.`}
         />
       )}
 
-      <Text className="px-6 pt-6 text-xs leading-normal text-clerk-foreground-muted">
+      <Text className="px-6 pt-6 text-xs leading-normal text-foreground-muted">
         <T>Connections on this device are managed in Settings.</T>
       </Text>
     </ScrollView>
-  );
-}
-
-function ClerkSectionHeader(props: { readonly children: string }) {
-  return (
-    <Text className="min-h-4 border-b border-clerk-border px-6 pt-8 pb-4 text-xs font-medium tracking-[0.3px] text-clerk-foreground-muted">
-      {props.children.toUpperCase()}
-    </Text>
-  );
-}
-
-function ClerkRow(props: {
-  readonly title: string;
-  readonly subtitle: string;
-  readonly accessory?: ReactNode;
-}) {
-  return (
-    <View
-      collapsable={false}
-      className="flex-row items-center gap-3 border-b border-clerk-border px-6 py-4"
-    >
-      <View className="min-w-0 flex-1 gap-0.5">
-        <Text className="min-h-[22px] text-base text-clerk-foreground" numberOfLines={1}>
-          {props.title}
-        </Text>
-        <Text className="min-h-5 text-sm text-clerk-foreground-muted" numberOfLines={2}>
-          {props.subtitle}
-        </Text>
-      </View>
-      {props.accessory}
-    </View>
-  );
-}
-
-function ClerkButtonRow(props: { readonly label: string; readonly onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={props.onPress}
-      className="border-b border-clerk-border px-6 py-4 active:opacity-60"
-    >
-      <Text className="text-base font-semibold text-clerk-foreground">{props.label}</Text>
-    </Pressable>
   );
 }

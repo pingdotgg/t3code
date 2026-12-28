@@ -216,14 +216,13 @@ function settingsSections(input: {
         {
           id: "account",
           icon: "person.crop.circle",
-          title: m(msg("T3 Account")),
+          title: m(msg("CabriCode Account")),
           detail: input.accountLabel,
           disabled: !input.accountLoaded,
           terms: [
             msg({ context: "settings search keyword" })`sign in`,
             msg({ context: "settings search keyword" })`sign out`,
             msg({ context: "settings search keyword" })`login`,
-            "clerk",
             msg({ context: "settings search keyword" })`connect`,
           ],
           open: () => openAccount(),
@@ -692,7 +691,7 @@ export function SettingsScreen() {
   const page = (
     <View layout={{ flex: 1 }}>
       <NavigationBar
-        title={showsBrandHeader ? { text: "T3 Code", brand: true } : { text: m(msg("Settings")) }}
+        title={showsBrandHeader ? { text: "CabriCode", brand: true } : { text: m(msg("Settings")) }}
         railCompose
         search={{ placeholder: m(msg("Search settings")), onChange: setQuery }}
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}

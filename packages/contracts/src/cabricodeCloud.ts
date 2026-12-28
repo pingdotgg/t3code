@@ -1,0 +1,495 @@
+/**
+ * Contract of the self-hosted CabriCode cloud beside the relay API: instance setup, orgs, and the
+ * native issue tracker. Issue payloads are the tracker types from `issue.ts` without the fields
+ * `apps/server` attaches, so the tracker driver passes them through unchanged.
+ */
+import * as Context from "effect/Context";
+import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
+import * as HttpApi from "effect/http-api/HttpApi";
+import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
+import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
+import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
+import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
+import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
+import * as OpenApi from "effect/http-api/OpenApi";
+
+import {
+  EnvironmentId,
+  IsoDateTime,
+  PositiveInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
+import {
+  IssueCandidates,
+  IssueCommentInput,
+  IssueCommentsPage,
+  IssueCommentsPageInput,
+  IssueCreateInput,
+  IssueCreateResult,
+  IssueDetail,
+  IssueInvolvement,
+  IssueListInput,
+  IssueListSort,
+  IssueListState,
+  IssueReactionInput,
+  IssueSetStateInput,
+  IssueSummary,
+  IssueUpdateInput,
+  ISSUE_CANDIDATES_QUERY_MAX_LENGTH,
+  ThreadIssueLinkSource,
+} from "./issue.ts";
+
+/** No usable credential: missing, malformed, expired, or a wrong bootstrap secret. */
+export class CabriCodeAuthError extends Schema.TaggedError<CabriCodeAuthError>()(
+  "CabriCodeAuthError",
+  { detail: TrimmedNonEmptyString },
+  { httpApiStatus: 401 },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+/** A member whose role does not allow the operation. */
+export class CabriCodeForbiddenError extends Schema.TaggedError<CabriCodeForbiddenError>()(
+  "CabriCodeForbiddenError",
+  { detail: TrimmedNonEmptyString },
+  { httpApiStatus: 403 },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+/** Missing, or in an org the caller does not belong to: the two are never told apart. */
+export class CabriCodeNotFoundError extends Schema.TaggedError<CabriCodeNotFoundError>()(
+  "CabriCodeNotFoundError",
+  { detail: TrimmedNonEmptyString },
+  { httpApiStatus: 404 },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+export class CabriCodeConflictError extends Schema.TaggedError<CabriCodeConflictError>()(
+  "CabriCodeConflictError",
+  { detail: TrimmedNonEmptyString },
+  { httpApiStatus: 409 },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+/** A well-formed request naming something invalid: an unknown state, assignee or cursor. */
+export class CabriCodeValidationError extends Schema.TaggedError<CabriCodeValidationError>()(
+  "CabriCodeValidationError",
+  { detail: TrimmedNonEmptyString },
+  { httpApiStatus: 400 },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+/** Who a request acts as. Handlers still check current org membership and role. */
+export class CabriCodePrincipal extends Context.Service<
+  CabriCodePrincipal,
+  {
+    readonly userId: string;
+    /** The one org a linked environment's credential reaches; null for the user's own credential. */
+    readonly environment: { readonly environmentId: string; readonly orgId: string } | null;
+  }
+>()("@t3tools/contracts/cabricodeCloud/CabriCodePrincipal") {}
+
+export class CabriCodeCloudAuth extends HttpApiMiddleware.Service<
+  CabriCodeCloudAuth,
+  { provides: CabriCodePrincipal }
+>()("CabriCodeCloudAuth", {
+  error: CabriCodeAuthError,
+  security: {
+    bearer: HttpApiSecurity.http({ scheme: "bearer" }).pipe(
+      HttpApiSecurity.annotate(
+        OpenApi.Description,
+        "Better Auth session JWT, API key, or linked environment credential.",
+      ),
+    ),
+  },
+}) {}
+
+// Bootstrap and orgs
+
+export const CabriCodeOrgId = TrimmedNonEmptyString.pipe(Schema.brand("CabriCodeOrgId"));
+export type CabriCodeOrgId = typeof CabriCodeOrgId.Type;
+
+export const CabriCodeOrgRole = Schema.Literals(["owner", "admin", "member", "viewer"]);
+export type CabriCodeOrgRole = typeof CabriCodeOrgRole.Type;
+
+export const CabriCodeOrg = Schema.Struct({
+  id: CabriCodeOrgId,
+  name: TrimmedNonEmptyString,
+  slug: TrimmedNonEmptyString,
+  /** The caller's own role in it. */
+  role: CabriCodeOrgRole,
+});
+export type CabriCodeOrg = typeof CabriCodeOrg.Type;
+
+export const CabriCodeBootstrapStatus = Schema.Struct({
+  /** True until the first superadmin exists; setup is refused for good afterwards. */
+  setupRequired: Schema.Boolean,
+});
+export type CabriCodeBootstrapStatus = typeof CabriCodeBootstrapStatus.Type;
+
+export const CabriCodeBootstrapSetupInput = Schema.Struct({
+  /** The one-time secret the operator configured. */
+  secret: Schema.RedactedFromValue(TrimmedNonEmptyString),
+  name: TrimmedNonEmptyString,
+  email: TrimmedNonEmptyString.check(Schema.isMaxLength(320)),
+  // Never trimmed: spaces are part of a password.
+  password: Schema.RedactedFromValue(
+    Schema.String.check(Schema.isMinLength(8), Schema.isMaxLength(128)),
+  ),
+  organizationName: TrimmedNonEmptyString,
+});
+export type CabriCodeBootstrapSetupInput = typeof CabriCodeBootstrapSetupInput.Type;
+
+/** What an invitee sees before signing in. Holding the invitation id is what grants the read. */
+export const CabriCodeInvitationPreview = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  organizationName: TrimmedNonEmptyString,
+  email: TrimmedNonEmptyString,
+  role: CabriCodeOrgRole,
+  expiresAt: IsoDateTime,
+});
+export type CabriCodeInvitationPreview = typeof CabriCodeInvitationPreview.Type;
+
+const BootstrapGroup = HttpApiGroup.make("bootstrap").add(
+  HttpApiEndpoint.get("status", "/v1/bootstrap/status", { success: CabriCodeBootstrapStatus }),
+  HttpApiEndpoint.post("setup", "/v1/bootstrap/setup", {
+    payload: CabriCodeBootstrapSetupInput,
+    success: CabriCodeOrg,
+    error: [CabriCodeAuthError, CabriCodeConflictError, CabriCodeValidationError],
+  }),
+);
+
+const InvitationsGroup = HttpApiGroup.make("invitations").add(
+  HttpApiEndpoint.get("preview", "/v1/invitations/:id/preview", {
+    params: { id: TrimmedNonEmptyString },
+    success: CabriCodeInvitationPreview,
+    // Expired, used and revoked invitations are not found either.
+    error: CabriCodeNotFoundError,
+  }),
+);
+
+// Issue scopes and repositories
+
+/**
+ * A scope's key, unique across the instance and immutable: it is the prefix of `WEB-12`. No
+ * hyphens, or the number could not be told from the key.
+ */
+export const CabriCodeIssueScopeKey = Schema.String.check(
+  Schema.isMaxLength(16),
+  Schema.isPattern(/^[A-Z][A-Z0-9_]*$/),
+).pipe(Schema.brand("CabriCodeIssueScopeKey"));
+export type CabriCodeIssueScopeKey = typeof CabriCodeIssueScopeKey.Type;
+
+/** `WEB-12`: the scope's key and the issue's number in it. */
+export const CabriCodeIssueKey = Schema.String.check(
+  Schema.isMaxLength(32),
+  Schema.isPattern(/^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/),
+).pipe(Schema.brand("CabriCodeIssueKey"));
+export type CabriCodeIssueKey = typeof CabriCodeIssueKey.Type;
+
+export const CabriCodeIssueScope = Schema.Struct({
+  key: CabriCodeIssueScopeKey,
+  name: TrimmedNonEmptyString,
+  orgId: CabriCodeOrgId,
+});
+export type CabriCodeIssueScope = typeof CabriCodeIssueScope.Type;
+
+export const CabriCodeIssueScopeList = Schema.Struct({
+  /** The caller's `login` on every issue, so one read verifies a credential and names its owner. */
+  viewer: TrimmedNonEmptyString,
+  scopes: Schema.Array(CabriCodeIssueScope),
+});
+export type CabriCodeIssueScopeList = typeof CabriCodeIssueScopeList.Type;
+
+export const CabriCodeIssueScopeCreateInput = CabriCodeIssueScope.mapFields(Struct.omit(["orgId"]));
+export type CabriCodeIssueScopeCreateInput = typeof CabriCodeIssueScopeCreateInput.Type;
+
+/** `repositoryGroupingKeyOf` of the checkout, so clones with different remotes agree. */
+export const CabriCodeRepoKey = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
+export type CabriCodeRepoKey = typeof CabriCodeRepoKey.Type;
+
+/** Where a repository's issues live. A repository has one scope per org. */
+export const CabriCodeRepoBinding = Schema.Struct({
+  canonicalRepoKey: CabriCodeRepoKey,
+  scopeKey: CabriCodeIssueScopeKey,
+});
+export type CabriCodeRepoBinding = typeof CabriCodeRepoBinding.Type;
+
+// Issues
+
+/** `TrackerIssueSummary` on the wire. `url` comes from the cloud's public origin. */
+export const CabriCodeIssueSummary = IssueSummary.mapFields(
+  Struct.omit(["tracker", "host", "scope"]),
+);
+export type CabriCodeIssueSummary = typeof CabriCodeIssueSummary.Type;
+
+export const CabriCodeIssuePage = Schema.Struct({
+  items: Schema.Array(CabriCodeIssueSummary),
+  nextCursor: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type CabriCodeIssuePage = typeof CabriCodeIssuePage.Type;
+
+const ExternalLinks = Schema.Array(
+  Schema.String.check(Schema.isMaxLength(2_048), Schema.isPattern(/^https?:\/\/\S+$/)),
+).check(Schema.isMaxLength(50));
+
+/** `TrackerIssueDetail` on the wire, plus the external links no tracker port carries. */
+export const CabriCodeIssueDetail = Schema.Struct({
+  ...Struct.omit(IssueDetail.fields, [
+    "tracker",
+    "host",
+    "scope",
+    "projectId",
+    "projectTitle",
+    "writable",
+    "capabilities",
+  ]),
+  externalLinks: ExternalLinks,
+});
+export type CabriCodeIssueDetail = typeof CabriCodeIssueDetail.Type;
+
+/** Involvement is always the caller's own, so no viewer is sent. */
+export const CabriCodeIssueListQuery = Schema.Struct({
+  state: IssueListState,
+  involvement: IssueInvolvement,
+  sort: IssueListSort,
+  limit: PositiveInt.check(Schema.isLessThanOrEqualTo(200)),
+  query: IssueListInput.fields.query,
+  labels: IssueListInput.fields.labels,
+  assignee: IssueListInput.fields.assignee,
+  cursor: Schema.optional(IssueCommentsPageInput.fields.cursor),
+});
+export type CabriCodeIssueListQuery = typeof CabriCodeIssueListQuery.Type;
+
+export const CabriCodeIssueCreateInput = IssueCreateInput.mapFields(
+  Struct.pick(["title", "body", "labels", "assignees"]),
+);
+export type CabriCodeIssueCreateInput = typeof CabriCodeIssueCreateInput.Type;
+
+/** Only the present fields are written; each list is the whole set. */
+export const CabriCodeIssueUpdateInput = Schema.Struct({
+  ...Struct.pick(IssueUpdateInput.fields, ["title", "body", "labels", "assignees"]),
+  externalLinks: Schema.optional(ExternalLinks),
+});
+export type CabriCodeIssueUpdateInput = typeof CabriCodeIssueUpdateInput.Type;
+
+/** A thread working on an issue, on any machine. Its title stays on that machine. */
+export const CabriCodeIssueThreadLink = Schema.Struct({
+  environmentId: EnvironmentId,
+  environmentLabel: TrimmedNonEmptyString,
+  threadId: ThreadId,
+  /** Null for a project with no git remote. */
+  canonicalRepoKey: Schema.NullOr(CabriCodeRepoKey),
+  source: ThreadIssueLinkSource,
+  linkedAt: IsoDateTime,
+});
+export type CabriCodeIssueThreadLink = typeof CabriCodeIssueThreadLink.Type;
+
+export const CabriCodeIssueThreadLinkInput = CabriCodeIssueThreadLink.mapFields(
+  Struct.pick(["environmentId", "threadId", "canonicalRepoKey", "source"]),
+);
+export type CabriCodeIssueThreadLinkInput = typeof CabriCodeIssueThreadLinkInput.Type;
+
+/** Every thread link the environment holds on one of the org's issues; absent ones are removed. */
+export const CabriCodeEnvironmentThreadLinksInput = Schema.Struct({
+  links: Schema.Array(
+    Schema.Struct({
+      scopeKey: CabriCodeIssueScopeKey,
+      issueKey: CabriCodeIssueKey,
+      ...Struct.pick(CabriCodeIssueThreadLink.fields, ["threadId", "canonicalRepoKey", "source"]),
+    }),
+  ).check(Schema.isMaxLength(2_000)),
+});
+export type CabriCodeEnvironmentThreadLinksInput = typeof CabriCodeEnvironmentThreadLinksInput.Type;
+
+export const CabriCodeEnvironmentThreadLinksResult = Schema.Struct({
+  /** Links to issues that are missing or not the caller's; the others were still stored. */
+  skipped: Schema.Array(Schema.Struct({ issueKey: CabriCodeIssueKey, threadId: ThreadId })),
+});
+export type CabriCodeEnvironmentThreadLinksResult =
+  typeof CabriCodeEnvironmentThreadLinksResult.Type;
+
+/**
+ * What to read again; never the content itself. `reset` opens every connection, since missed
+ * events are not replayed.
+ */
+export const CabriCodeIssueStreamEvent = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("reset") }),
+  Schema.Struct({
+    type: Schema.Literals(["issue", "thread-links"]),
+    scopeKey: CabriCodeIssueScopeKey,
+    issueKey: CabriCodeIssueKey,
+  }),
+]);
+export type CabriCodeIssueStreamEvent = typeof CabriCodeIssueStreamEvent.Type;
+
+const OrgParams = { orgId: CabriCodeOrgId };
+const ScopeParams = { scopeKey: CabriCodeIssueScopeKey };
+const IssueParams = { ...ScopeParams, issueKey: CabriCodeIssueKey };
+
+const ReadErrors = [CabriCodeNotFoundError, CabriCodeValidationError] as const;
+const WriteErrors = [...ReadErrors, CabriCodeForbiddenError] as const;
+
+const OrgsGroup = HttpApiGroup.make("orgs")
+  .add(
+    HttpApiEndpoint.get("list", "/v1/orgs", {
+      success: Schema.Struct({ orgs: Schema.Array(CabriCodeOrg) }),
+    }),
+  )
+  .middleware(CabriCodeCloudAuth);
+
+const IssueScopesGroup = HttpApiGroup.make("issueScopes")
+  .add(
+    HttpApiEndpoint.get("list", "/v1/issue-scopes", { success: CabriCodeIssueScopeList }),
+    HttpApiEndpoint.post("create", "/v1/orgs/:orgId/issue-scopes", {
+      params: OrgParams,
+      payload: CabriCodeIssueScopeCreateInput,
+      success: CabriCodeIssueScope,
+      error: [...WriteErrors, CabriCodeConflictError],
+    }),
+    HttpApiEndpoint.get("listRepoBindings", "/v1/orgs/:orgId/repo-bindings", {
+      params: OrgParams,
+      success: Schema.Struct({ bindings: Schema.Array(CabriCodeRepoBinding) }),
+      error: ReadErrors,
+    }),
+    HttpApiEndpoint.put("setRepoBinding", "/v1/orgs/:orgId/repo-bindings", {
+      params: OrgParams,
+      payload: CabriCodeRepoBinding,
+      success: HttpApiSchema.NoContent,
+      error: WriteErrors,
+    }),
+    HttpApiEndpoint.delete("removeRepoBinding", "/v1/orgs/:orgId/repo-bindings", {
+      params: OrgParams,
+      query: { canonicalRepoKey: CabriCodeRepoKey },
+      success: HttpApiSchema.NoContent,
+      error: WriteErrors,
+    }),
+  )
+  .middleware(CabriCodeCloudAuth);
+
+const IssuesGroup = HttpApiGroup.make("issues")
+  .add(
+    HttpApiEndpoint.get("list", "/v1/issue-scopes/:scopeKey/issues", {
+      params: ScopeParams,
+      query: CabriCodeIssueListQuery,
+      success: CabriCodeIssuePage,
+      error: ReadErrors,
+    }),
+    HttpApiEndpoint.post("create", "/v1/issue-scopes/:scopeKey/issues", {
+      params: ScopeParams,
+      payload: CabriCodeIssueCreateInput,
+      success: IssueCreateResult,
+      error: WriteErrors,
+    }),
+    HttpApiEndpoint.get("candidates", "/v1/issue-scopes/:scopeKey/candidates", {
+      params: ScopeParams,
+      query: {
+        query: Schema.optional(
+          Schema.String.check(Schema.isMaxLength(ISSUE_CANDIDATES_QUERY_MAX_LENGTH)),
+        ),
+      },
+      success: IssueCandidates,
+      error: ReadErrors,
+    }),
+    HttpApiEndpoint.get("get", "/v1/issue-scopes/:scopeKey/issues/:issueKey", {
+      params: IssueParams,
+      success: CabriCodeIssueDetail,
+      error: ReadErrors,
+    }),
+    HttpApiEndpoint.patch("update", "/v1/issue-scopes/:scopeKey/issues/:issueKey", {
+      params: IssueParams,
+      payload: CabriCodeIssueUpdateInput,
+      success: HttpApiSchema.NoContent,
+      error: WriteErrors,
+    }),
+    HttpApiEndpoint.post("setState", "/v1/issue-scopes/:scopeKey/issues/:issueKey/state", {
+      params: IssueParams,
+      payload: IssueSetStateInput.mapFields(Struct.pick(["state"])),
+      success: HttpApiSchema.NoContent,
+      error: WriteErrors,
+    }),
+    HttpApiEndpoint.get("comments", "/v1/issue-scopes/:scopeKey/issues/:issueKey/comments", {
+      params: IssueParams,
+      query: IssueCommentsPageInput.mapFields(Struct.pick(["cursor"])),
+      success: IssueCommentsPage,
+      error: ReadErrors,
+    }),
+    HttpApiEndpoint.post("comment", "/v1/issue-scopes/:scopeKey/issues/:issueKey/comments", {
+      params: IssueParams,
+      payload: IssueCommentInput.mapFields(Struct.pick(["body"])),
+      success: HttpApiSchema.NoContent,
+      error: WriteErrors,
+    }),
+    HttpApiEndpoint.post("setReaction", "/v1/issue-scopes/:scopeKey/issues/:issueKey/reactions", {
+      params: IssueParams,
+      payload: IssueReactionInput.mapFields(Struct.pick(["subjectId", "content", "reacted"])),
+      success: HttpApiSchema.NoContent,
+      error: WriteErrors,
+    }),
+    HttpApiEndpoint.get("threadLinks", "/v1/issue-scopes/:scopeKey/issues/:issueKey/thread-links", {
+      params: IssueParams,
+      success: Schema.Struct({ links: Schema.Array(CabriCodeIssueThreadLink) }),
+      error: ReadErrors,
+    }),
+    HttpApiEndpoint.post("linkThread", "/v1/issue-scopes/:scopeKey/issues/:issueKey/thread-links", {
+      params: IssueParams,
+      payload: CabriCodeIssueThreadLinkInput,
+      success: HttpApiSchema.NoContent,
+      error: WriteErrors,
+    }),
+    HttpApiEndpoint.delete(
+      "unlinkThread",
+      "/v1/issue-scopes/:scopeKey/issues/:issueKey/thread-links",
+      {
+        params: IssueParams,
+        query: { environmentId: EnvironmentId, threadId: ThreadId },
+        success: HttpApiSchema.NoContent,
+        error: WriteErrors,
+      },
+    ),
+    HttpApiEndpoint.put(
+      "syncThreadLinks",
+      "/v1/orgs/:orgId/environments/:environmentId/thread-links",
+      {
+        params: { ...OrgParams, environmentId: EnvironmentId },
+        payload: CabriCodeEnvironmentThreadLinksInput,
+        success: CabriCodeEnvironmentThreadLinksResult,
+        error: WriteErrors,
+      },
+    ),
+    HttpApiEndpoint.get("stream", "/v1/orgs/:orgId/issues/stream", {
+      params: OrgParams,
+      success: HttpApiSchema.StreamSse({
+        data: CabriCodeIssueStreamEvent,
+        // Reverse proxies commonly drop a response that is silent for 30 to 60 seconds.
+        keepAlive: "25 seconds",
+      }),
+      error: ReadErrors,
+    }),
+  )
+  .middleware(CabriCodeCloudAuth);
+
+export const CabriCodeCloudApi = HttpApi.make("CabriCodeCloudApi").add(
+  BootstrapGroup,
+  InvitationsGroup,
+  OrgsGroup,
+  IssueScopesGroup,
+  IssuesGroup,
+);
+export type CabriCodeCloudApi = typeof CabriCodeCloudApi;

@@ -5,6 +5,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   IssueComment,
   IssueCommentAudience,
@@ -46,6 +47,7 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { issueEnvironment, refreshIssueLists } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
+import { environmentPresentations } from "../../state/presentation";
 import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { usePullToRefresh } from "../../state/use-pull-to-refresh";
@@ -291,6 +293,36 @@ function LinkedPullRequests(props: {
   );
 }
 
+/** A linked thread on another machine; it opens only when this device has that machine saved. */
+function RemoteLinkedThread(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly label: string;
+}) {
+  const gt = useGT();
+  const openThread = useOpenThread();
+  const saved =
+    useAtomValue(environmentPresentations.presentationAtom(props.threadRef.environmentId)) !== null;
+  const title = gt`Thread on ${{ label: props.label }}`;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      accessibilityState={{ disabled: !saved }}
+      disabled={!saved}
+      onPress={() => openThread(props.threadRef)}
+      className="flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
+    >
+      <SymbolView name="desktopcomputer" size={15} tintColorClassName="accent-icon-muted" />
+      <Text className="min-w-0 flex-1 text-sm text-foreground-muted" numberOfLines={2}>
+        {title}
+      </Text>
+      {saved ? (
+        <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+      ) : null}
+    </Pressable>
+  );
+}
+
 /** The threads this issue is linked to, most recently active first; hidden while there are none. */
 function LinkedThreads(props: { readonly params: IssueParams; readonly host: string }) {
   const gt = useGT();
@@ -318,7 +350,8 @@ function LinkedThreads(props: { readonly params: IssueParams; readonly host: str
     hiddenKeys,
     hidingAnywhere,
   );
-  if (threads.length === 0) return null;
+  const remoteThreads = relations.data?.remote ?? [];
+  if (threads.length === 0 && remoteThreads.length === 0) return null;
   return (
     <View className="gap-2">
       <PullRequestSectionHeading>
@@ -351,6 +384,13 @@ function LinkedThreads(props: { readonly params: IssueParams; readonly host: str
           </Pressable>
         );
       })}
+      {remoteThreads.map((thread) => (
+        <RemoteLinkedThread
+          key={`${thread.environmentId}:${thread.threadId}`}
+          threadRef={thread}
+          label={thread.environmentLabel}
+        />
+      ))}
     </View>
   );
 }

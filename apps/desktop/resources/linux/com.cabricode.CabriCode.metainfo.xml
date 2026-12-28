@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.cabricode.CabriCode</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>CabriCode</name>
+  <summary>Desktop GUI for coding agents</summary>
+  <developer id="com.cabricode">
+    <name>CabriCode</name>
+  </developer>
+  <description>
+    <p>
+      CabriCode is an open-source desktop app for coding agents. Work with your
+      existing agent subscriptions, review code changes, and run commands in
+      your projects.
+    </p>
+    <p>
+      Connect from desktop, web, or mobile to continue working remotely.
+    </p>
+    <p>
+      CabriCode is an unofficial fork based on the MIT-licensed T3 Code
+      source code, not affiliated with or endorsed by T3 Tools, Inc.
+    </p>
+  </description>
+  <launchable type="desktop-id">cabricode.desktop</launchable>
+  <icon type="stock">cabricode</icon>
+  <provides>
+    <binary>cabricode</binary>
+  </provides>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <url type="homepage">https://github.com/ElCabrii/CabriCode</url>
+  <url type="bugtracker">https://github.com/ElCabrii/CabriCode/issues</url>
+  <url type="vcs-browser">https://github.com/ElCabrii/CabriCode</url>
+</component>

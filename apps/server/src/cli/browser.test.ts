@@ -148,34 +148,36 @@ it.effect.each([
     written: PreviewBrowserHost.APPARMOR_PROFILE,
     said: "Wrote and loaded",
   },
-])("t3 browser setup as root $label", (input) =>
+])("cabricode browser setup as root $label", (input) =>
   Effect.gen(function* () {
     const result = yield* runSetupAsRoot({ profile: input.profile });
     expect(result.loads).toEqual([LOAD]);
     expect(result.profile).toBe(input.written);
     expect(result.output).toContain(input.said);
-    expect(result.output).toContain("This host is ready for T3's browser.");
+    expect(result.output).toContain("This host is ready for CabriCode's browser.");
   }),
 );
 
-it.effect("t3 browser setup asks apt once, only about libraries with a t64 alternative", () =>
-  Effect.gen(function* () {
-    const result = yield* runSetupAsRoot({
-      profile: PreviewBrowserHost.APPARMOR_PROFILE,
-      missingAudioLibrary: true,
-    });
-    expect(result.aptCacheCalls).toEqual([
-      `apt-cache policy ${PreviewBrowserHost.DEBIAN_PACKAGES.filter((names) => names.length > 1)
-        .flat()
-        .join(" ")}`,
-    ]);
-    expect(result.audioPackages).toEqual(["libasound2"]);
-  }),
+it.effect(
+  "cabricode browser setup asks apt once, only about libraries with a t64 alternative",
+  () =>
+    Effect.gen(function* () {
+      const result = yield* runSetupAsRoot({
+        profile: PreviewBrowserHost.APPARMOR_PROFILE,
+        missingAudioLibrary: true,
+      });
+      expect(result.aptCacheCalls).toEqual([
+        `apt-cache policy ${PreviewBrowserHost.DEBIAN_PACKAGES.filter((names) => names.length > 1)
+          .flat()
+          .join(" ")}`,
+      ]);
+      expect(result.audioPackages).toEqual(["libasound2"]);
+    }),
 );
 
 const OAUTH_URL = "https://github.com/login/device?code=AB&next=/";
 const inThread = (url: string) =>
-  `Opened in T3 Code's browser. If the page does not load, use this URL: ${url}`;
+  `Opened in CabriCode's browser. If the page does not load, use this URL: ${url}`;
 const onHost = (url: string) =>
   `Opened in this host's default browser. If no page opens, use this URL: ${url}`;
 const nowhere = (url: string) => `No browser could open the page. Use this URL: ${url}`;
@@ -229,7 +231,7 @@ it.effect.each([
     hostFails: true,
     expected: { thread: [OAUTH_URL], host: [OAUTH_URL], printed: [nowhere(OAUTH_URL)] },
   },
-])("t3 browser open $label", (input) =>
+])("cabricode browser open $label", (input) =>
   Effect.gen(function* () {
     const thread: Array<string> = [];
     const host: Array<string> = [];

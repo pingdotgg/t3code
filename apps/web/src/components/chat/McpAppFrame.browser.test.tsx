@@ -1,3 +1,4 @@
+import { configureHostedAppUrl } from "@t3tools/shared/connectAuth";
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -66,6 +67,8 @@ vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
 import { McpAppFrame } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 
+configureHostedAppUrl("https://app.example.test");
+
 describe("McpAppFrame", () => {
   it("stops the bridge when the app navigates away", async () => {
     setup(NAVIGATING_APP_HTML);
@@ -122,7 +125,7 @@ describe("McpAppFrame", () => {
     await expect
       .element(
         screen.getByText(
-          "The Demo app needs a newer T3 Code server on this environment. Update the server to use it.",
+          "The Demo app needs a newer CabriCode server on this environment. Update the server to use it.",
         ),
       )
       .toBeInTheDocument();
@@ -189,8 +192,8 @@ describe("McpAppFrame", () => {
     );
   });
 
-  it("opens a same-environment thread link in T3 instead of a browser tab", async () => {
-    const target = "https://app.t3.codes/threads/environment/other-thread";
+  it("opens a same-environment thread link in CabriCode instead of a browser tab", async () => {
+    const target = "https://app.example.test/threads/environment/other-thread";
     setup(
       injectMcpAppDocumentBootstrap(
         `<script>

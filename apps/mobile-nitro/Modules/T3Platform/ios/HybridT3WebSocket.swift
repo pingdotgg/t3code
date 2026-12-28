@@ -5,7 +5,7 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
   private let task: URLSessionWebSocketTask
   private let delegate: T3WebSocketDelegate?
   private let preconnected: T3PreconnectedWebSocket?
-  private let queue = DispatchQueue(label: "com.t3tools.platform.websocket")
+  private let queue = DispatchQueue(label: "com.cabricode.platform.websocket")
 
   // Accessed only on `queue`.
   private var isOpened = false

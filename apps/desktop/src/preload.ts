@@ -8,7 +8,6 @@ import type {
   DesktopPreviewTabState,
   DesktopSnapShotEvent,
 } from "@t3tools/contracts/ipc";
-import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
@@ -32,8 +31,6 @@ function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
     (id === undefined || typeof id === "string")
   );
 }
-
-exposeClerkBridge({ passkeys: true });
 
 // Runs before any app script reads localStorage. See DesktopLegacyLocalStorage.
 try {
@@ -110,6 +107,18 @@ let cachedLocalEnvironmentEnabled: boolean | undefined;
 
 contextBridge.exposeInMainWorld("desktopBridge", {
   connectConfig: __T3CODE_BUILD_CONNECT_CONFIG__,
+  cloudAuth: {
+    getSession: () => ipcRenderer.invoke(IpcChannels.CLOUD_AUTH_GET_SESSION_CHANNEL),
+    getJwt: () => ipcRenderer.invoke(IpcChannels.CLOUD_AUTH_GET_JWT_CHANNEL),
+    signIn: () => ipcRenderer.invoke(IpcChannels.CLOUD_AUTH_SIGN_IN_CHANNEL),
+    signOut: () => ipcRenderer.invoke(IpcChannels.CLOUD_AUTH_SIGN_OUT_CHANNEL),
+    onSessionChanged: (listener) => {
+      const wrappedListener = () => listener();
+      ipcRenderer.on(IpcChannels.CLOUD_AUTH_SESSION_CHANGED_CHANNEL, wrappedListener);
+      return () =>
+        ipcRenderer.removeListener(IpcChannels.CLOUD_AUTH_SESSION_CHANGED_CHANNEL, wrappedListener);
+    },
+  },
   isCustomFrontend: () => ipcRenderer.sendSync(IpcChannels.IS_CUSTOM_FRONTEND_CHANNEL) === true,
   restoreBundledFrontend: () => ipcRenderer.invoke(IpcChannels.RESTORE_BUNDLED_FRONTEND_CHANNEL),
   chooseCustomFrontend: () => ipcRenderer.invoke(IpcChannels.CHOOSE_CUSTOM_FRONTEND_CHANNEL),

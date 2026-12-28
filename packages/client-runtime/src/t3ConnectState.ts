@@ -1,7 +1,8 @@
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
-import type {
-  RelayManagedEndpoint,
-  RelayManagedEndpointProviderKind,
+import {
+  isManagedTunnelProviderKind,
+  type RelayManagedEndpoint,
+  type RelayManagedEndpointProviderKind,
 } from "@t3tools/contracts/relay";
 import { parseUrl } from "@t3tools/shared/url";
 
@@ -14,7 +15,7 @@ export function isManagedTunnelActive(
   return (
     linkState.linkRevoked !== true &&
     localManagedTunnel &&
-    (relayProviderKind === undefined || relayProviderKind === "cloudflare_tunnel")
+    (relayProviderKind === undefined || isManagedTunnelProviderKind(relayProviderKind))
   );
 }
 
@@ -39,26 +40,28 @@ export function cloudChangeReplacesLink(
 const TUNNEL_HOSTNAME = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 
 /**
- * An environment's MCP URL on its T3 Connect tunnel, or null. This machine reports its own
- * tunnel hostname; a saved machine's comes from T3 Connect, and only a tunnel counts there,
- * since a publish-only link registers its local address as `manual`.
+ * An environment's MCP URL on its CabriCode Cloud tunnel, or null. This machine reports its own
+ * tunnel hostname, whose port is the cloud's own; a saved machine's comes from CabriCode Cloud, and
+ * only a tunnel counts there, since a publish-only link registers its local address as `manual`.
  */
 export function t3ConnectMcpUrl(input: {
   readonly thisMachine: boolean;
   readonly tunnelHostname: string | undefined;
+  readonly relayUrl: string | null | undefined;
   readonly relayEndpoint: RelayManagedEndpoint | undefined;
 }): string | null {
   const url = input.thisMachine
     ? parseUrl(`https://${input.tunnelHostname ?? ""}`)
-    : input.relayEndpoint?.providerKind === "cloudflare_tunnel"
+    : input.relayEndpoint && isManagedTunnelProviderKind(input.relayEndpoint.providerKind)
       ? parseUrl(input.relayEndpoint.httpBaseUrl)
       : null;
+  if (url && input.thisMachine) url.port ||= parseUrl(input.relayUrl ?? "")?.port ?? "";
   return url?.protocol === "https:" && TUNNEL_HOSTNAME.test(url.hostname)
     ? `${url.origin}/mcp`
     : null;
 }
 
-/** Where T3 Connect can be turned on for an environment: from here, only by policy, or on its host. */
+/** Where CabriCode Cloud can be turned on for an environment: from here, only by policy, or on its host. */
 export type T3ConnectTurnOn =
   | { readonly kind: "here" }
   | { readonly kind: "policy"; readonly reason: string }

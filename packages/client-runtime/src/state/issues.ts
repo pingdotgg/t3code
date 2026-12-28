@@ -34,6 +34,7 @@ import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentQueryAtomFamily,
   isAwaitingAnswer,
   selectEnvironmentQueryData,
@@ -278,6 +279,8 @@ export function createIssueCommentPager<E>(
 }
 
 const SIDEBAR_PENDING_DETAILS = 4;
+/** The one tracker whose server says when an issue changed; the others are read again by age. */
+const LIVE_TRACKER = "cabricode";
 
 type LinkedIssueMode = "summary" | "detail";
 
@@ -378,6 +381,32 @@ export function createIssueEnvironmentAtoms<R, E>(
       return yield* Effect.request(new IssueSummaryRequest({ ref, session, supervisor }), resolver);
     }),
   });
+  const cloudRefreshes = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:issues:refreshes",
+    tag: WS_METHODS.issuesSubscribeRefreshes,
+  });
+  /**
+   * Changes when issues did after this trigger was first read: the revision found on subscribing
+   * describes what the first read is already fetching, so it must not cause a second one.
+   */
+  const cloudRefreshTrigger = (
+    environmentId: EnvironmentId,
+    isLive: (get: Atom.AtomContext) => boolean,
+    onRevision?: (registry: AtomRegistry.AtomRegistry) => void,
+  ): Atom.Atom<unknown> => {
+    let baseline: number | null = null;
+    return Atom.make((get) => {
+      if (!isLive(get)) return null;
+      const revision = AsyncResult.getOrElse(
+        get(cloudRefreshes({ environmentId, input: {} })),
+        () => null,
+      );
+      if (revision === null) return null;
+      baseline ??= revision;
+      onRevision?.(get.registry);
+      return revision === baseline ? null : revision;
+    });
+  };
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
   const detail = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
@@ -402,6 +431,14 @@ export function createIssueEnvironmentAtoms<R, E>(
         }
       }),
     staleTimeMs: 30_000,
+    refreshTrigger: (target) =>
+      target.input.tracker === LIVE_TRACKER
+        ? cloudRefreshTrigger(
+            target.environmentId,
+            () => true,
+            (registry) => owe(registry, detail(target)),
+          )
+        : undefined,
     execute: Effect.fnUntraced(function* (
       input: IssueRef,
     ): Effect.fn.Return<
@@ -490,6 +527,13 @@ export function createIssueEnvironmentAtoms<R, E>(
         request(WS_METHODS.issuesList, refresh ? { ...input, refresh } : input),
       );
     }),
+    // Not owed a refresh: servers share no list answers, and other trackers have rate limits.
+    refreshTrigger: ({ environmentId }: IssueListTarget, answer) =>
+      cloudRefreshTrigger(environmentId, (get) =>
+        Option.exists(AsyncResult.value(get(answer)), ({ trackers }) =>
+          trackers.some(({ tracker }) => tracker === LIVE_TRACKER),
+        ),
+      ),
   });
   // An issue must carry every label asked for, so their order is not part of the listing's key.
   const list = ({ environmentId, input }: IssueListTarget) =>

@@ -49,6 +49,7 @@ import {
   ChatGptHandoffState,
 } from "./providerSetup.ts";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
@@ -791,6 +792,7 @@ export const WS_METHODS = {
   issuesSetState: "issues.setState",
   issuesReact: "issues.react",
   issuesLinkedThreads: "issues.linkedThreads",
+  issuesSubscribeRefreshes: "issues.subscribeRefreshes",
   issueTrackersList: "issueTrackers.list",
   issueTrackersConnect: "issueTrackers.connect",
   issueTrackersBindProject: "issueTrackers.bindProject",
@@ -1661,13 +1663,35 @@ const WsIssuesDetailRpc = Rpc.make(WS_METHODS.issuesDetail, {
   error: IssueRpcError,
 });
 
-/** Older comments, one page at a time, past the cursor the detail handed over. */
 const WsIssuesLinkedThreadsRpc = Rpc.make(WS_METHODS.issuesLinkedThreads, {
   payload: ThreadIssueKey,
-  success: IssueLinkedThreadsResult,
+  success: IssueLinkedThreadsResult.mapFields(
+    Struct.assign({
+      /** Threads on other machines linked to the same cloud; absent when there are none. */
+      remote: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            environmentId: EnvironmentId,
+            environmentLabel: TrimmedNonEmptyString,
+            threadId: ThreadId,
+            linkedAt: IsoDateTime,
+          }),
+        ),
+      ),
+    }),
+  ),
   error: IssueRpcError,
 });
 
+/** A growing number: issues on the linked CabriCode cloud changed, so read them again. */
+const WsIssuesSubscribeRefreshesRpc = Rpc.make(WS_METHODS.issuesSubscribeRefreshes, {
+  payload: Schema.Struct({}),
+  success: NonNegativeInt,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+/** Older comments, one page at a time, past the cursor the detail handed over. */
 const WsIssuesCommentsRpc = Rpc.make(WS_METHODS.issuesComments, {
   payload: IssueCommentsPageInput,
   success: IssueCommentsPage,
@@ -2811,6 +2835,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssuesTemplatesRpc,
   WsIssuesCandidatesRpc,
   WsIssuesLinkedThreadsRpc,
+  WsIssuesSubscribeRefreshesRpc,
   WsIssuesCreateRpc,
   WsIssuesCommentRpc,
   WsIssuesUpdateRpc,

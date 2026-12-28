@@ -141,7 +141,7 @@ describe("extractAppStackFrames", () => {
       "    at C:\\Users\\sam\\t3code\\packages\\shared\\src\\model.ts:8:2",
       "    at run (/Users/sam/Code/t3code/node_modules/effect/dist/Effect.js:10:1)",
       "    at main (/usr/lib/node_modules/t3/dist/bin.mjs:4411:9)",
-      "    at render (https://app.t3.codes/assets/index-Ab12.js:1:9920)",
+      "    at render (https://app.example.test/assets/index-Ab12.js:1:9920)",
       "    at /Users/sam/notes/apps/../../etc/passwd:1:1",
     ].join("\n");
     const failure = (text: string) => Object.assign(new TypeError(message), { stack: text });
