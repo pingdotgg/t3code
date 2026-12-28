@@ -86,6 +86,15 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
       `subagent command ${command} must be in the child thread`,
     );
   }
+  const childUsedTokens = [
+    ...childProjection.providerTurns.map((turn) => turn.tokenUsage?.usedTokens),
+    ...childProjection.providerThreads.map((thread) => thread.contextUsage?.usedTokens),
+  ].filter((usedTokens) => usedTokens !== undefined);
+  assert.include(
+    childUsedTokens,
+    45_322,
+    "the child thread stores the context usage of the subagent's last message",
+  );
   const continuationStartIndex = result.domainEvents.findIndex(
     (event) =>
       event.type === "run.updated" &&
