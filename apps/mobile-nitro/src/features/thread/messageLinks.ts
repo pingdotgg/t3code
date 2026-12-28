@@ -17,6 +17,12 @@ import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
 const WEB_URL = /^(?:https?:)?\/\//i;
 const EXTERNAL_URL = /^(?:mailto|tel):/i;
 
+/**
+ * The bare URLs a message's link menus are made for, with the `(…)` pairs inside each as the
+ * Android renderer links them: `(http://a.dev/x_(y))` holds `http://a.dev/x_(y)`.
+ */
+export const BARE_URL = /https?:\/\/[^\s<>()[\]"'`]+(?:\([^\s<>()[\]"'`]*\)[^\s<>()[\]"'`]*)*/g;
+
 /** What a link in a thread's markdown opens, in the order apps/mobile's message links try them. */
 export type MessageLinkTarget =
   | { readonly kind: "thread"; readonly link: ThreadLink }

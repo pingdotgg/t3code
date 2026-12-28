@@ -2,7 +2,7 @@ import type { Link, Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { bareUrlBeforeUnmatchedParen, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import {
   isBareLink,
   remarkEndAutolinksAtScriptPunctuation,
@@ -89,6 +89,9 @@ export function nativeAutolinkEdit(
     inUnfinishedHtmlTag(source, start)
   )
     return null;
+  // Ended here, on the link, so a reply with such a URL needs no scan or parse of its own.
+  const url = bareUrlBeforeUnmatchedParen(link.url);
+  if (url !== link.url) return { start, end: start + url.length, content: `<${url}>` };
   // Web keeps the `_` and `~` GFM drops from a URL's end (remarkKeepAutolinkSuffixes).
   const suffix = next?.type === "text" ? (/^[_~]+/.exec(next.value)?.[0] ?? "") : "";
   const to = source.startsWith(suffix, end) ? end + suffix.length : end;

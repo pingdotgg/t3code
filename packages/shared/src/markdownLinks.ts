@@ -1371,6 +1371,56 @@ export function scriptPunctuationAfterAscii(text: string): number {
   return index > 0 && SCRIPT_PUNCTUATION.test(text.charAt(index)) ? index : -1;
 }
 
+/**
+ * Korean writes a particle right after a `)`, so a bare URL in parentheses runs on into the
+ * sentence: `(http://a.dev/)을`. The index of the `)` an ASCII URL has to end before, or -1: the
+ * last `)` before its first Unicode text (emphasis may close in between) when the URL has no `(`
+ * for it. A paired `)` and Unicode earlier in the URL may belong to it, so those stay.
+ */
+export function unmatchedParenBeforeUnicode(url: string): number {
+  let paren = url.search(/[^!-~]/u) - 1;
+  while (paren > 0 && "*_~".includes(url[paren]!)) paren--;
+  if (paren < 1 || url[paren] !== ")") return -1;
+  let unmatched = 0;
+  for (let index = 0; index <= paren; index++) {
+    if (url[index] === ")") unmatched++;
+    else if (url[index] === "(") unmatched--;
+  }
+  return unmatched > 0 ? paren : -1;
+}
+
+/**
+ * How much of a bare URL cut at `at` GFM links: it drops trailing punctuation except `)`s that
+ * open the run and close an earlier `(`, so `a(b_)` ends at `b`. Web then keeps a trailing `_`
+ * and `~` (remarkKeepAutolinkSuffixes).
+ */
+export function bareUrlLengthBefore(url: string, at: number): number {
+  let length = at;
+  while (length > 0 && `!"'),*.:;?_~`.includes(url[length - 1]!)) length--;
+  let open = 0;
+  for (let index = 0; index < length; index++) {
+    if (url[index] === "(") open++;
+    else if (url[index] === ")") open--;
+  }
+  while (open > 0 && length < at && url[length] === ")") {
+    length++;
+    open--;
+  }
+  return length;
+}
+
+/**
+ * A bare URL cut before such a `)`, with the `_` and `~` web keeps at a URL's end, or the URL as
+ * it is. For code that ends bare URLs itself.
+ */
+export function bareUrlBeforeUnmatchedParen(url: string): string {
+  const paren = unmatchedParenBeforeUnicode(url);
+  if (paren < 0) return url;
+  let length = bareUrlLengthBefore(url, paren);
+  while (url[length] === "_" || url[length] === "~") length++;
+  return url.slice(0, length);
+}
+
 // Curly quotes and guillemets wrap a path in prose like straight quotes do, as German writes ‚…‘.
 const TYPOGRAPHIC_QUOTES = `“”‘’‚‛«»„‟‹›`;
 const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;

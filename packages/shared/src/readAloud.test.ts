@@ -94,6 +94,9 @@ it("reads file chips as they show, and bare addresses as a person would say them
   ).toBe(
     "t3code pull request 35910, t3code commit 7ff4ccb, index.css in t3code, Release Notes.md in docs, a b.md in r, proj merge request 7, t3.codes/docs, example.org/café menu, example.com, labeled, [::1]/settings, example.com.",
   );
+  expect(readAloudText("페이지(https://example.com/api/v2)를 여세요.", true)).toBe(
+    readAloudText("페이지(<https://example.com/api/v2>)를 여세요.", true),
+  );
   const reply = "下载 https://example.com/api/v2。不要安装旧版。";
   expect(readAloudText(reply, true)).toBe(
     readAloudText("下载 <https://example.com/api/v2>。不要安装旧版。", true),

@@ -107,6 +107,7 @@ import { MessageAudio } from "./MessageAudio.tsx";
 import {
   type MessageLinkMenuItemId,
   type MessageLinkTarget,
+  BARE_URL,
   messageLinkMenuItems,
   messageLinkTarget,
   threadLinkRef,
@@ -522,7 +523,6 @@ export function useThreadLinkPress(
 }
 
 const MAX_SHARED_FILE_BYTES = 25 * 1024 * 1024;
-const BARE_URL = /https?:\/\/[^\s<>()[\]"'`]+/g;
 
 const MENU_ICONS: Record<MessageLinkMenuItemId, string> = {
   "open-thread": "bubble.left",

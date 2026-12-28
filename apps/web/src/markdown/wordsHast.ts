@@ -23,7 +23,11 @@ import {
 } from "@t3tools/shared/markdownGithubAlerts";
 import { parseUrl } from "@t3tools/shared/url";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
-import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import {
+  absoluteFilePathMatches,
+  bareUrlBeforeUnmatchedParen,
+  literalFileLinkLabel,
+} from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -1113,6 +1117,26 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         children: [{ type: "text", value: "Footnotes" }],
       });
     } else if (tagName === "a" && typeof props.href === "string") {
+      // Words runs a bare URL past a `)` it has no `(` for, into the Korean after it. A written
+      // link keeps its destination: only a bare URL's source is its own label.
+      const label = child.children.length === 1 ? child.children[0] : undefined;
+      const url = label?.type === "text" ? bareUrlBeforeUnmatchedParen(label.value) : undefined;
+      const { start, end } = child.position ?? {};
+      if (
+        label?.type === "text" &&
+        url !== undefined &&
+        url !== label.value &&
+        /^(?:https?:\/\/|www\.)/i.test(url) &&
+        start?.offset !== undefined &&
+        walk.source.slice(start.offset, end?.offset) === label.value
+      ) {
+        const cut = start.offset + url.length;
+        const tail: ElementContent = { type: "text", value: label.value.slice(url.length) };
+        props.href = /^https?:\/\//i.test(url) ? url : `http://${url}`;
+        label.value = url;
+        child.position = { start, end: { line: 1, column: cut + 1, offset: cut } };
+        (expanded ??= expandChildren(children)).replace(index, [child, tail]);
+      }
       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
       const path = windowsPath(props.href);
       const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;

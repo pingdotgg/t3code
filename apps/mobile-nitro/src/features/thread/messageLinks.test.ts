@@ -2,7 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
 
-import { messageLinkTarget, threadLinkRef } from "./messageLinks.ts";
+import { BARE_URL, messageLinkTarget, threadLinkRef } from "./messageLinks.ts";
 
 const here = EnvironmentId.make("env-here");
 const there = EnvironmentId.make("env-there");
@@ -97,4 +97,13 @@ describe("threadLinkRef", () => {
     expect(threadLinkRef(v1, here, known(ref(there, "thread-1")))).toEqual(ref(there, "thread-1"));
     expect(threadLinkRef(v1, here, known())).toEqual(ref(here, "thread-1"));
   });
+});
+
+// HybridT3MarkdownView.kt's bare URL alternative links the same text on Android.
+it.each([
+  ["(http://127.0.0.1:8789/)을 열어", "http://127.0.0.1:8789/"],
+  ["(http://a.dev/x_(y))를", "http://a.dev/x_(y)"],
+  ["http://a.dev/(x and", "http://a.dev/"],
+])("finds the bare URL the renderer links in %s", (markdown, url) => {
+  expect(markdown.match(BARE_URL)).toEqual([url]);
 });

@@ -1,17 +1,24 @@
 import type { Heading, Link, Paragraph, Root, RootContent, TableCell, Text } from "mdast";
 import type { Processor, Transformer } from "unified";
-import { SCRIPT_PUNCTUATION, scriptPunctuationAfterAscii } from "./markdownLinks.ts";
+import {
+  bareUrlLengthBefore,
+  SCRIPT_PUNCTUATION,
+  scriptPunctuationAfterAscii,
+  unmatchedParenBeforeUnicode,
+} from "./markdownLinks.ts";
 
 /**
  * GFM runs a bare URL on until whitespace, so Chinese, Japanese, and Arabic punctuation joins it,
  * along with the rest of the sentence and any `**` that should have closed around it. A URL that is
  * ASCII up to such a mark ends there. Unicode earlier in the URL means the mark may belong to it, so it stays.
  */
-function scriptPunctuationIndex(link: Link): number {
+const scriptPunctuationIndex = (link: Link) => bareUrlIndex(link, scriptPunctuationAfterAscii);
+
+function bareUrlIndex(link: Link, find: (url: string) => number): number {
   const label = link.children.length === 1 ? link.children[0] : undefined;
   if (label?.type !== "text" || !/^https?:\/\//i.test(link.url)) return -1;
   if (link.url !== label.value && link.url !== `http://${label.value}`) return -1;
-  return scriptPunctuationAfterAscii(label.value);
+  return find(label.value);
 }
 
 /** GFM's text pass links bare URLs without positions; its tokenizer's links span their URL. */
@@ -140,28 +147,19 @@ function reparseAtScriptPunctuation(
 }
 
 /** Ends the bare URLs a reparse could not, and those GFM's text pass linked after emphasis. */
-function splitAtScriptPunctuation(node: RootContent, source: string) {
+function splitBareLinks(node: RootContent, source: string, indexIn = scriptPunctuationIndex) {
   if (!("children" in node) || node.type === "link" || node.type === "linkReference") return;
   const children = node.children as RootContent[];
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!;
     if (child.type !== "link") {
-      splitAtScriptPunctuation(child, source);
+      splitBareLinks(child, source, indexIn);
       continue;
     }
-    const at = isBareLink(child, source) ? scriptPunctuationIndex(child) : -1;
+    const at = isBareLink(child, source) ? indexIn(child) : -1;
     const label = child.children[0];
     if (at < 0 || label?.type !== "text") continue;
-    // GFM drops trailing punctuation from a URL except `)`s that open the run and close an earlier
-    // `(`, so `a(b_)` ends at `b` as in GFM; remarkKeepAutolinkSuffixes restores `_` and `~`.
-    const text = label.value.slice(0, at);
-    let length = text.search(/[!"'),*.:;?_~]*$/);
-    const opens = text.split("(").length - 1;
-    let closes = text.slice(0, length).split(")").length - 1;
-    while (text[length] === ")" && closes < opens) {
-      length++;
-      closes++;
-    }
+    const length = bareUrlLengthBefore(label.value, at);
     const tail: Text = { type: "text", value: label.value.slice(length) };
     const start = child.position?.start;
     if (child.position && start?.offset !== undefined) {
@@ -190,11 +188,26 @@ export function remarkEndAutolinksAtScriptPunctuation(this: Processor): Transfor
       if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
         const offsets = scriptPunctuationOffsets(node, source);
         if (offsets.length > 0) reparseAtScriptPunctuation(this, node, source, offsets);
-        splitAtScriptPunctuation(node, source);
+        splitBareLinks(node, source);
       } else if ("children" in node) {
         (node.children as RootContent[]).forEach(visit);
       }
     };
     tree.children.forEach(visit);
+  };
+}
+
+const PAREN_BEFORE_UNICODE = /\)[*_~]*[^\0-~]/;
+
+/**
+ * Ends bare URLs before a `)` that runs into Korean text (`unmatchedParenBeforeUnicode`). The
+ * renderers end each link as they draw it; this walks the tree, so it is for parses made on demand.
+ */
+export function remarkEndAutolinksAtUnmatchedParen(): Transformer<Root> {
+  return (tree, file) => {
+    const source = String(file).replace(/^\uFEFF/, "");
+    if (!PAREN_BEFORE_UNICODE.test(source)) return;
+    const unmatchedParenIndex = (link: Link) => bareUrlIndex(link, unmatchedParenBeforeUnicode);
+    for (const node of tree.children) splitBareLinks(node, source, unmatchedParenIndex);
   };
 }

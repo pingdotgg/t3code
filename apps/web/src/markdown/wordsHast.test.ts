@@ -743,4 +743,17 @@ describe("wordsHast", () => {
     const copied = `${markdown}\n\n<p data-sourcepos="0-5">x</p>`;
     expect(blocksHtml(copied)).toEqual([toHtml(wordsHast(copied, options)).trim()]);
   });
+
+  it.each([
+    ["(http://127.0.0.1:8789/)을", '<a href="http://127.0.0.1:8789/">http://127.0.0.1:8789/</a>)'],
+    ["(http://a.dev/x_(y))를", '<a href="http://a.dev/x_(y)">http://a.dev/x_(y)</a>)'],
+    ["(www.a.dev/x)를", '<a href="http://www.a.dev/x">www.a.dev/x</a>)'],
+    ["<http://a.dev/)을>", ">http://a.dev/)을</a>"],
+    ["http://a.dev/wiki/A_(b)의", ">http://a.dev/wiki/A_(b)의</a>"],
+  ])(
+    "ends only a bare URL before an unmatched paren that runs into Korean: %s",
+    (markdown, html) => {
+      expect(wordsHtml(markdown)).toContain(html);
+    },
+  );
 });

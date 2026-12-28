@@ -753,8 +753,8 @@ private constructor(
         // 14: <scheme:autolink>, 15: <mail@autolink>
         "|<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]*)>" +
         "|<([^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+)>" +
-        // 16: bare URL
-        "|(https?://[^\\s<>()]+)" +
+        // 16: bare URL, with the `(…)` pairs inside it: `(http://a.dev/x_(y))` ends at `(y)`
+        "|(https?://[^\\s<>()]+(?:\\([^\\s<>()]*\\)[^\\s<>()]*)*+)" +
         "|<(?i:br)\\s*/?>" +
         // 17: a character reference
         "|&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
@@ -1808,7 +1808,8 @@ private constructor(
           autolink != null -> appendLink(sb, autolink, autolink, context)
           mailAutolink != null -> appendLink(sb, mailAutolink, "mailto:$mailAutolink", context)
           bareUrl != null -> {
-            val cleaned = bareUrl.trimEnd('.', ',', ';', ':', ')', ']')
+            // Every `)` the pattern matched closes a `(` in the URL, so it stays.
+            val cleaned = bareUrl.trimEnd('.', ',', ';', ':', ']')
             appendLink(sb, cleaned, cleaned, context)
             if (cleaned.length < bareUrl.length) sb.append(bareUrl, cleaned.length, bareUrl.length)
           }
