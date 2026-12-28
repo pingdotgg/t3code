@@ -939,6 +939,44 @@ it.live("a custom generated branch name that is taken gets a free suffix", () =>
   ),
 );
 
+it.live.each([
+  { fetches: "its base", baseRef: "origin/main", startFromOrigin: true },
+  { fetches: "a fallback base", baseRef: "gone", startFromOrigin: false },
+])(
+  "a launch that fetches $fetches starts when the fetch creates a parent of its branch",
+  ({ baseRef, startFromOrigin }) =>
+    withGitRepo("launch-fetch-parent-", ({ tmp, repo, git }) =>
+      Effect.gen(function* () {
+        const clone = `${tmp}/clone`;
+        const command = (cwd: string, args: ReadonlyArray<string>) =>
+          git.execute({ operation: "launch-test", cwd, args });
+        yield* command(tmp, ["clone", repo, clone]);
+        yield* command(clone, [
+          "config",
+          "--add",
+          "remote.origin.fetch",
+          "+refs/heads/main:refs/heads/release",
+        ]);
+        const fixture = makeLaunchFixture({
+          workspaceRoot: clone,
+          serverSettings: { branchNamingMode: "static", branchNamePrefix: "release" },
+        });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const launched = yield* launches.launch(
+            launchInput({
+              command: "command:launch:fetch-parent",
+              message: "Start",
+              workspace: { type: "worktree", baseRef, startFromOrigin },
+            }),
+          );
+          const settled = yield* preparationSettled(launched.threadId);
+          assert.equal(settled.runs[0]?.status, "starting");
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
+);
+
 it.live("refuses a new worktree whose explicit branch already exists", () =>
   withGitRepo("launch-branch-exists-", ({ tmp, repo, git }) =>
     Effect.gen(function* () {

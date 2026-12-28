@@ -872,8 +872,11 @@ const make = Effect.gen(function* () {
                 .slice(0, -1)
                 .map((_, index, parents) => parents.slice(0, index + 1).join("/"))
             : [];
+        const branchParentExists = Effect.findFirst(branchParents, (parent) =>
+          hasCommit(`refs/heads/${parent}`),
+        ).pipe(Effect.map(Option.isSome));
         // None of these depends on another, so the launch waits only for the slowest.
-        const [remote, localBaseResolves, branchParentsExist] = yield* Effect.all(
+        const [remote, localBaseResolves, localParentExists] = yield* Effect.all(
           [
             startFromOrigin
               ? git
@@ -886,9 +889,7 @@ const make = Effect.gen(function* () {
             projectIsRepository && !startFromOrigin
               ? baseResolves(requestedBaseRef)
               : Effect.succeed(true),
-            Effect.forEach(branchParents, (parent) => hasCommit(`refs/heads/${parent}`), {
-              concurrency: "unbounded",
-            }),
+            startFromOrigin ? Effect.succeed(false) : branchParentExists,
             runId === null
               ? Effect.void
               : threads
@@ -903,11 +904,6 @@ const make = Effect.gen(function* () {
           ],
           { concurrency: "unbounded" },
         );
-        if (branch !== null && branchParentsExist.includes(true)) {
-          branch = generatedTemporaryBranch
-            ? branch.replaceAll("/", "-")
-            : flattenTemporaryWorktreeBranchName(branch);
-        }
         const shouldFetch = remote !== null;
         yield* setupTracker.stageStatus(threadId, "fetch", shouldFetch ? "running" : "skipped");
         let fetchedBase = false;
@@ -953,6 +949,14 @@ const make = Effect.gen(function* () {
               baseRef: fallback.baseRefName,
             }));
           }
+        }
+        // A fetch, for the base or its fallback, can create a parent through the remote's refspecs.
+        const parentExists =
+          startFromOrigin || !recordedBaseResolves ? yield* branchParentExists : localParentExists;
+        if (branch !== null && parentExists) {
+          branch = generatedTemporaryBranch
+            ? branch.replaceAll("/", "-")
+            : flattenTemporaryWorktreeBranchName(branch);
         }
         yield* setupTracker.stageStatus(threadId, "checkout", "running");
         // Set when a repository the project only contains could not get its worktree.
