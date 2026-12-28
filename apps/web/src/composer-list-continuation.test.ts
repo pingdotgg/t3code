@@ -23,6 +23,14 @@ describe("composer list continuation", () => {
     );
   });
 
+  it("keeps the tick with the text when splitting before it", () => {
+    const value = "1. [x] done\n2. next";
+    const edit = listContinuationForEnter(value, value.indexOf("done"))!;
+    const after = applyEdit(value, edit);
+    expect(after).toBe("1. [ ] \n2. [x] done\n3. next");
+    expect(edit.cursorAfter).toBe(after.indexOf("done"));
+  });
+
   it.each([
     ["-  [x] done", "-  [x] done\n- [ ] "],
     ["-  [ ] ", ""],

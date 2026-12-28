@@ -147,6 +147,7 @@ import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import {
   environmentProjects,
   environmentThreadShells,
+  quietThreadSyncAtom,
   steadyNavigationThreadShellsAtom,
   staleThreadRowEnvironmentIdsAtom,
   syncingThreadsEnvironmentIdsAtom,
@@ -600,6 +601,7 @@ function useConnectionStatus() {
     useAtomValue(workspaceStateAtom),
     m,
     syncingRows,
+    useAtomValue(quietThreadSyncAtom),
   );
   const hasStatus = presentation !== null;
   const [since, setSince] = useState(() => (hasStatus ? Date.now() : null));
