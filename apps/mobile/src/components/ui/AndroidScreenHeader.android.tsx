@@ -72,6 +72,12 @@ export function AndroidScreenHeader(props: {
         borderBottomWidth: props.hideBottomBorder ? 0 : undefined,
       }}
     >
+      {inFormSheet ? (
+        <View
+          pointerEvents="none"
+          className="absolute top-1 h-1 w-8 self-center rounded-full bg-header-foreground/40"
+        />
+      ) : null}
       <NativeAppBar
         navigationIcon={
           props.onBack || props.leading ? (

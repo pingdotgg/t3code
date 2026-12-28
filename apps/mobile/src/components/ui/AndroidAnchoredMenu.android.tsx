@@ -48,8 +48,6 @@ export type AndroidAnchoredMenuProps = {
   readonly accessibilityHint?: AccessibilityProps["accessibilityHint"];
   readonly accessibilityState?: AccessibilityProps["accessibilityState"];
   readonly hitSlop?: PressableProps["hitSlop"];
-  /** For an anchor that is a title rather than a row with its value at the end. */
-  readonly startAligned?: boolean;
   readonly className?: string;
   readonly style?: StyleProp<ViewStyle>;
   readonly children: ReactNode | ((open: () => void) => ReactNode);
@@ -223,7 +221,6 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
           overlayWidth: overlay.width,
           desiredWidth: desiredMenuWidth,
           margin: SCREEN_MARGIN,
-          startAligned: props.startAligned,
           hinge: windowHinge && { x: windowHinge.x - overlay.x, width: windowHinge.width },
         });
   const verticalPlacement =
