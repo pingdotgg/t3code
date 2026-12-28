@@ -11543,6 +11543,18 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* TestClock.adjust("5 minutes");
         yield* polling.statusDetailsRemote(cwd);
         assert.equal(yield* polling.resolveDefaultBranchName(cwd, "origin"), "main");
+
+        // A fetch that leaves the new default branch out cannot report it, so the poll asks.
+        yield* git(cwd, [
+          "config",
+          "--replace-all",
+          "remote.origin.fetch",
+          "+refs/heads/main:refs/remotes/origin/main",
+        ]);
+        yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/develop"]);
+        yield* TestClock.adjust("5 minutes");
+        yield* polling.statusDetailsRemote(cwd);
+        assert.equal(yield* polling.resolveDefaultBranchName(cwd, "origin"), "develop");
       }),
     );
 

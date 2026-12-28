@@ -2873,6 +2873,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
 
+  // A fetch says nothing of a default branch it was not told to fetch, as in a single-branch clone.
+  const fetchesEveryBranch = (cwd: string, gitDirArgs: readonly string[], remoteName: string) =>
+    runGitStdout(
+      "GitVcsDriver.fetchRemoteForStatus",
+      cwd,
+      [...gitDirArgs, "config", "--get-all", `remote.${remoteName}.fetch`],
+      true,
+    ).pipe(
+      Effect.map((refspecs) =>
+        refspecs
+          .split("\n")
+          .some(
+            (refspec) =>
+              trimAsciiWhitespace(refspec).replace(/^\+/, "") ===
+              `refs/heads/*:refs/remotes/${remoteName}/*`,
+          ),
+      ),
+    );
+
   // Fetch never moves an existing `<remote>/HEAD` (before Git 2.48 nothing can make it), so a
   // remote that changed its default branch kept the old one here. Only the background poll is
   // throttled; an explicit fetch always asks.
@@ -3081,7 +3100,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const reportsHead =
             (yield* remoteHeadDue(gitCommonDir, remoteName)) &&
             (yield* gitAtLeast(fetchCwd, 48)) &&
-            (yield* followsRemoteHead(fetchCwd, ["--git-dir", gitCommonDir], remoteName));
+            (yield* followsRemoteHead(fetchCwd, ["--git-dir", gitCommonDir], remoteName)) &&
+            (yield* fetchesEveryBranch(fetchCwd, ["--git-dir", gitCommonDir], remoteName));
           const { stdout } = yield* executeGit(
             "GitVcsDriver.fetchRemoteForStatus",
             fetchCwd,
