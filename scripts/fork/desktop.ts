@@ -214,12 +214,37 @@ export const buildDesktop = Effect.fn("release.buildDesktop")(function* (input: 
         ],
         { cwd, log },
       );
-      if (notaryKey) {
-        yield* run(
-          "rcodesign",
-          ["notary-submit", "--api-key-file", path.resolve(notaryKey), "--staple", file],
-          { cwd, log },
-        );
+      if (!notaryKey) return;
+      const apiKey = ["--api-key-file", path.resolve(notaryKey)];
+      const notaryLog = log + path.extname(file) + ".notary.log";
+      const submitted = yield* run("rcodesign", ["notary-submit", ...apiKey, "--staple", file], {
+        cwd,
+        log: notaryLog,
+      }).pipe(Effect.result);
+      if (submitted._tag === "Success") return;
+
+      // A dropped status request after upload must never retry the submission itself.
+      const output = yield* fs.readFileString(notaryLog);
+      const id = /created submission ID: ([0-9a-f-]{36})/u.exec(output)?.[1];
+      if (!id || !output.includes("S3 upload completed successfully"))
+        return yield* submitted.failure;
+      const disconnected = (text: string) =>
+        text
+          .trimEnd()
+          .endsWith(
+            `error sending request for url (https://appstoreconnect.apple.com/notary/v2/submissions/${id})`,
+          );
+      if (!disconnected(output)) return yield* submitted.failure;
+      for (let attempt = 1; ; attempt++) {
+        yield* Effect.sleep("10 seconds");
+        const waited = yield* run("rcodesign", ["notary-wait", ...apiKey, id], {
+          cwd,
+          log: notaryLog,
+        }).pipe(Effect.result);
+        if (waited._tag === "Success")
+          return yield* run("rcodesign", ["staple", file], { cwd, log });
+        if (attempt >= 5 || !disconnected(yield* fs.readFileString(notaryLog)))
+          return yield* waited.failure;
       }
     });
     if (certificate) {
