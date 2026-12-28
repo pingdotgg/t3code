@@ -429,7 +429,7 @@ interface LiveSessionEntry {
   readonly internetAddressByThread: Map<ThreadId, string | undefined>;
   /** Scopes of the starts and rollbacks using this session, which do not count as busy turns. */
   readonly openScopes: Set<Scope.Scope>;
-  /** Released with the session, which interrupts its adapter's readers before they can. */
+  /** Released with the session, whose adapter can no longer report that they ended. */
   readonly heldOutputs: Map<TurnItemId, CommandOutputHub.CommandOutputTarget>;
 }
 
@@ -3802,10 +3802,10 @@ export const layerWithOptions = (
               );
             }
             if (nativeEvent.type === "command_output.background") {
-              const { threadId, itemId, running } = nativeEvent;
-              if (running) {
+              const { threadId, itemId, follow } = nativeEvent;
+              if (follow !== null) {
                 entry.heldOutputs.set(itemId, { threadId, itemId });
-                return commandOutput.hold({ threadId, itemId });
+                return commandOutput.hold({ threadId, itemId, follow });
               }
               entry.heldOutputs.delete(itemId);
               return commandOutput.release({ threadId, itemId });

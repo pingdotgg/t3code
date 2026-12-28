@@ -152,6 +152,10 @@ export const ProviderAdapterSessionStatus = Schema.Literals([
 ]);
 export type ProviderAdapterSessionStatus = typeof ProviderAdapterSessionStatus.Type;
 
+export type FollowCommandOutput = (
+  onChunk: (chunk: string) => Effect.Effect<void>,
+) => Effect.Effect<void>;
+
 export const ProviderAdapterEvent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("app_thread.created"),
@@ -266,15 +270,20 @@ export const ProviderAdapterEvent = Schema.Union([
     ),
   }),
   /**
-   * Unpersisted: the command keeps printing after its row settles, until `running: false`. Send
-   * `true` before the settled row, so viewers of the row never see its stream end.
+   * Unpersisted: the command keeps printing after its row settles, until a null `follow`. Send the
+   * reader before the settled row, so viewers of the row never see its stream end.
    */
   Schema.Struct({
     type: Schema.Literal("command_output.background"),
     driver: ProviderDriverKind,
     threadId: ThreadId,
     itemId: TurnItemId,
-    running: Schema.Boolean,
+    /** Reads the output from its start until the command ends; runs only while someone views it. */
+    follow: Schema.NullOr(
+      Schema.declare<FollowCommandOutput>(
+        (value): value is FollowCommandOutput => typeof value === "function",
+      ),
+    ),
   }),
   /** Unpersisted predicted next prompt for the run; empty `text` withdraws it. */
   Schema.Struct({

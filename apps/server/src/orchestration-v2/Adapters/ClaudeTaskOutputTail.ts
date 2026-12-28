@@ -9,21 +9,24 @@ import * as Path from "effect/Path";
  * The private Claude layout can change; failures omit live output and retain the final result. */
 
 const CLAUDE_TASK_OUTPUT_POLL_MS = 250;
-/** Background commands can run for hours with nobody watching. */
-const CLAUDE_BACKGROUND_TASK_OUTPUT_POLL_MS = 1_000;
 /** Bound discovery when Claude never writes the file. */
 const MAX_LOCATE_ATTEMPTS = 40;
 const FALLBACK_ROOTS_TIMEOUT_MS = 2_000;
 /** Skip ahead of fast writers; only the tail is displayed. */
 const MAX_READ_BYTES = 256 * 1024;
 
-/** Claude Code's per-user temp root, or none where it has no uid (Windows). */
+/** Claude Code's per-user temp root. */
 export function claudeTaskOutputRoot(
   environment: Readonly<Record<string, string | undefined>> | undefined,
   path: Path.Path,
   cwd: string | null,
   platform: NodeJS.Platform,
 ): string | undefined {
+  if (platform === "win32") {
+    // Windows temp folders are per user, so Claude Code adds no uid there. It ignores TMPDIR.
+    const base = environment?.CLAUDE_CODE_TMPDIR?.trim() || environment?.TEMP || environment?.TMP;
+    return base ? path.resolve(cwd ?? ".", base, "claude") : undefined;
+  }
   const uid = process.getuid?.();
   if (uid === undefined) return undefined;
   // Claude Code's macOS build falls back to /tmp and ignores the TMPDIR that
@@ -74,21 +77,15 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
   readonly sessionId: string;
   readonly taskId: string;
   readonly stop: Deferred.Deferred<void>;
-  /** Read before each wait: a foreground command can move to the background. */
-  readonly inBackground?: () => boolean;
   readonly onChunk: (chunk: string) => Effect.Effect<void>;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const pause = Effect.suspend(() =>
-    Deferred.await(input.stop).pipe(
-      Effect.as(true),
-      Effect.timeoutOrElse({
-        duration: input.inBackground?.()
-          ? CLAUDE_BACKGROUND_TASK_OUTPUT_POLL_MS
-          : CLAUDE_TASK_OUTPUT_POLL_MS,
-        orElse: () => Effect.succeed(false),
-      }),
-    ),
+  const pause = Deferred.await(input.stop).pipe(
+    Effect.as(true),
+    Effect.timeoutOrElse({
+      duration: CLAUDE_TASK_OUTPUT_POLL_MS,
+      orElse: () => Effect.succeed(false),
+    }),
   );
   const { sessionId, taskId } = input;
   let roots: ReadonlyArray<string> = [input.root];

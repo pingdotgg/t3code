@@ -134,6 +134,7 @@ import {
   type ProviderThreadId,
   type RunId,
   type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import {
   type ChatAttachment,
@@ -7664,31 +7665,55 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const taskOutputTails = new Map<
           string,
           {
-            readonly fiber: Fiber.Fiber<void>;
+            /** Reads a foreground command; the output hub reads a background one while it is viewed. */
+            readonly fiber: Fiber.Fiber<void> | undefined;
             readonly stop: Deferred.Deferred<void>;
             readonly taskId: string;
             readonly nativeThreadId: string;
-            readonly state: { inBackground: boolean; ended: boolean };
+            readonly target: {
+              readonly driver: typeof CLAUDE_PROVIDER;
+              readonly threadId: ThreadId;
+              readonly itemId: TurnItemId;
+            };
+            readonly follow: ProviderAdapter.FollowCommandOutput;
+            readonly state: { inBackground: boolean; held: boolean; ended: boolean };
           }
         >();
-        // Waits for the tail's last read so its output lands before the call settles.
-        const stopTaskOutputTail = (toolUseId: string) =>
-          Effect.suspend(() => {
-            const tail = taskOutputTails.get(toolUseId);
-            if (tail === undefined) return Effect.void;
-            taskOutputTails.delete(toolUseId);
-            return Deferred.succeed(tail.stop, undefined).pipe(
-              Effect.andThen(Fiber.await(tail.fiber)),
-              Effect.asVoid,
-            );
-          });
-        const stopTaskOutputTailsWhere = (
+        // The output hub's readers outlive this session's fibers and end only on `stop`.
+        yield* Effect.addFinalizer(() =>
+          Effect.forEach(
+            taskOutputTails.values(),
+            (tail) => Deferred.succeed(tail.stop, undefined),
+            { discard: true },
+          ),
+        );
+        // Waits for a foreground tail's last read so its output lands before the call settles.
+        const stopTaskOutputTail = Effect.fnUntraced(function* (toolUseId: string) {
+          const tail = taskOutputTails.get(toolUseId);
+          if (tail === undefined) return;
+          taskOutputTails.delete(toolUseId);
+          yield* Deferred.succeed(tail.stop, undefined);
+          if (tail.state.held) {
+            yield* emitProviderEvent({
+              type: "command_output.background",
+              ...tail.target,
+              follow: null,
+            });
+          } else if (tail.fiber !== undefined) {
+            yield* Fiber.await(tail.fiber);
+          }
+        });
+        const endTaskOutputTailsWhere = (
           matches: (tail: { readonly taskId: string; readonly nativeThreadId: string }) => boolean,
         ) =>
           Effect.suspend(() =>
             Effect.forEach(
               [...taskOutputTails].filter(([, tail]) => matches(tail)),
-              ([toolUseId]) => stopTaskOutputTail(toolUseId),
+              ([toolUseId, tail]) => {
+                tail.state.ended = true;
+                // An unsettled call stops its own tail when it settles.
+                return tail.state.held ? stopTaskOutputTail(toolUseId) : Effect.void;
+              },
               { discard: true },
             ),
           );
@@ -9229,7 +9254,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (nativeThreadId: string) {
             // Tasks that end with their process send no task_notification.
-            yield* stopTaskOutputTailsWhere((tail) => tail.nativeThreadId === nativeThreadId);
+            yield* endTaskOutputTailsWhere((tail) => tail.nativeThreadId === nativeThreadId);
             yield* Ref.update(pendingBackgroundTasksByNativeThread, (current) => {
               if (!current.has(nativeThreadId)) {
                 return current;
@@ -11410,24 +11435,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const outputTail = taskOutputTails.get(toolCall.nativeItemId);
           if (
             outputTail !== undefined &&
+            !outputTail.state.ended &&
             (outputTail.state.inBackground ||
               (input.output.type === "structured_tool_use_result" &&
                 Predicate.isObject(input.output.value) &&
                 Reflect.get(input.output.value, "backgroundTaskId") === outputTail.taskId))
           ) {
-            outputTail.state.inBackground = true;
-            if (!outputTail.state.ended) {
-              yield* emitProviderEvent({
-                type: "command_output.background",
-                driver: CLAUDE_PROVIDER,
-                threadId: toolCall.threadId,
-                itemId: idAllocator.derive.turnItemFromProviderItem({
-                  driver: CLAUDE_PROVIDER,
-                  nativeItemId: toolCall.nativeItemId,
-                }),
-                running: true,
-              });
-            }
+            if (outputTail.fiber !== undefined) yield* Fiber.interrupt(outputTail.fiber);
+            outputTail.state.held = true;
+            yield* emitProviderEvent({
+              type: "command_output.background",
+              ...outputTail.target,
+              follow: outputTail.follow,
+            });
           } else {
             yield* stopTaskOutputTail(toolCall.nativeItemId);
           }
@@ -13550,6 +13570,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ) {
             return;
           }
+          const { taskOutputRoot, fallbackTaskOutputRoots } = liveQuery;
           const target = {
             driver: CLAUDE_PROVIDER,
             threadId: toolCall.threadId,
@@ -13559,39 +13580,32 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }),
           };
           const stop = yield* Deferred.make<void>();
-          const state = { inBackground: message.is_backgrounded === true, ended: false };
-          const fiber = yield* tailClaudeTaskOutput({
-            root: liveQuery.taskOutputRoot,
-            fallbackRoots: liveQuery.fallbackTaskOutputRoots,
-            sessionId: message.session_id,
-            taskId: message.task_id,
-            stop,
-            inBackground: () => state.inBackground,
-            onChunk: (chunk) =>
-              emitProviderEvent({ type: "command_output.delta", ...target, chunk }),
-          }).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.provideService(Path.Path, path),
-            Effect.ensuring(
-              Effect.suspend(() => {
-                state.ended = true;
-                return state.inBackground
-                  ? emitProviderEvent({
-                      type: "command_output.background",
-                      ...target,
-                      running: false,
-                    })
-                  : Effect.void;
-              }),
-            ),
-            Effect.forkIn(sessionScope),
-          );
+          const follow: ProviderAdapter.FollowCommandOutput = (onChunk) =>
+            tailClaudeTaskOutput({
+              root: taskOutputRoot,
+              fallbackRoots: fallbackTaskOutputRoots,
+              sessionId: message.session_id,
+              taskId: message.task_id,
+              stop,
+              onChunk,
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            );
+          const inBackground = message.is_backgrounded === true;
+          const fiber = inBackground
+            ? undefined
+            : yield* follow((chunk) =>
+                emitProviderEvent({ type: "command_output.delta", ...target, chunk }),
+              ).pipe(Effect.forkIn(sessionScope));
           taskOutputTails.set(toolCall.nativeItemId, {
             fiber,
             stop,
             taskId: message.task_id,
             nativeThreadId: liveQuery.nativeThreadId,
-            state,
+            target,
+            follow,
+            state: { inBackground, held: false, ended: false },
           });
         });
 
@@ -13868,7 +13882,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const message = input.message;
           // A replaced process still reports its own tasks' ends.
           if (message.type === "system" && message.subtype === "task_notification") {
-            yield* stopTaskOutputTailsWhere((tail) => tail.taskId === message.task_id);
+            yield* endTaskOutputTailsWhere((tail) => tail.taskId === message.task_id);
           }
           if (liveQuery?.query !== input.query) {
             return;

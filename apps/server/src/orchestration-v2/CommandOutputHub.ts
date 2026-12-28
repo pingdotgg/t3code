@@ -14,11 +14,14 @@ import { commandItemOutput } from "@t3tools/shared/commandOutput";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+
+import type { FollowCommandOutput } from "@t3tools/provider-core/server/ProviderAdapter";
 
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import * as EventSink from "./EventSink.ts";
@@ -46,6 +49,16 @@ interface Subscriber {
   readonly wake: Queue.Queue<void>;
 }
 
+interface BackgroundOutput {
+  readonly target: CommandOutputTarget;
+  readonly follow: FollowCommandOutput;
+  /** Set while a reader runs; completing it stops that reader. */
+  unwatched: Deferred.Deferred<void> | undefined;
+  /** The tail holds everything the last reader was given up to the output's end. */
+  complete: boolean;
+  ended: boolean;
+}
+
 export type CommandOutputTarget = OrchestrationV2SubscribeCommandOutputInput;
 
 export interface CommandOutputHubShape {
@@ -58,8 +71,10 @@ export interface CommandOutputHubShape {
   ) => Effect.Effect<void>;
   /** Retains the tail briefly for settlements without output; otherwise rows use persisted output. */
   readonly finish: (input: CommandOutputTarget) => Effect.Effect<void>;
-  /** Keeps a command live past its settled row, for work its provider still runs in the background. */
-  readonly hold: (input: CommandOutputTarget) => Effect.Effect<void>;
+  /** Keeps a command live past its settled row; `follow` runs only while someone views it. */
+  readonly hold: (
+    input: CommandOutputTarget & { readonly follow: FollowCommandOutput },
+  ) => Effect.Effect<void>;
   /** Ends a hold and sends viewers the final output; without a hold it does nothing. */
   readonly release: (input: CommandOutputTarget) => Effect.Effect<void>;
   /** Running command rows store output at most once, so reads of a row take the live tail. */
@@ -124,7 +139,8 @@ export const make = Effect.gen(function* () {
   const tails = new Map<string, TerminalOutputBuffer>();
   const finished = new Map<string, TerminalOutputBuffer>();
   const subscribers = new Map<string, Set<Subscriber>>();
-  const held = new Set<string>();
+  const scope = yield* Effect.scope;
+  const backgrounds = new Map<string, BackgroundOutput>();
   /** Tails of released commands, whose rows persisted only the launch message. */
   const backgroundTails = new WeakSet<TerminalOutputBuffer>();
 
@@ -173,23 +189,90 @@ export const make = Effect.gen(function* () {
     Effect.sync(() => {
       const key = commandKey(target);
       const tail = tails.get(key);
-      if (tail === undefined || held.has(key)) return;
+      if (tail === undefined || backgrounds.has(key)) return;
       tails.delete(key);
       setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
     });
 
-  const hold: CommandOutputHubShape["hold"] = (target) =>
-    Effect.sync(() => {
-      held.add(commandKey(target));
+  const settleBackground = (key: string, background: BackgroundOutput) =>
+    Effect.suspend(() => {
+      backgrounds.delete(key);
+      const tail = tails.get(key);
+      // A tail nobody followed to the end would pass for the whole output.
+      if (tail !== undefined && background.complete) backgroundTails.add(tail);
+      else tails.delete(key);
+      return finish(background.target).pipe(Effect.andThen(wakeAll(key, "", true)));
+    });
+
+  const startFollowing = (key: string) =>
+    Effect.suspend(() => {
+      const background = backgrounds.get(key);
+      if (background === undefined || background.unwatched !== undefined || !subscribers.has(key)) {
+        return Effect.void;
+      }
+      const unwatched = Deferred.makeUnsafe<void>();
+      background.unwatched = unwatched;
+      background.complete = false;
+      let started = false;
+      return background
+        .follow((chunk) =>
+          Effect.suspend(() => {
+            if (background.unwatched !== unwatched) return Effect.void;
+            // Every reader starts over, so its first chunk replaces what an earlier one left.
+            const replace = !started;
+            started = true;
+            return append({ ...background.target, chunk, replace });
+          }),
+        )
+        .pipe(
+          Effect.exit,
+          Effect.andThen(
+            Effect.suspend(() => {
+              if (background.unwatched !== unwatched) return Effect.void;
+              background.unwatched = undefined;
+              background.complete = started;
+              return background.ended ? settleBackground(key, background) : Effect.void;
+            }),
+          ),
+          Effect.raceFirst(Deferred.await(unwatched)),
+          Effect.forkIn(scope),
+          Effect.asVoid,
+        );
+    });
+
+  const stopFollowing = (key: string) =>
+    Effect.suspend(() => {
+      const background = backgrounds.get(key);
+      const unwatched = background?.unwatched;
+      if (background === undefined || unwatched === undefined) return Effect.void;
+      background.unwatched = undefined;
+      tails.delete(key);
+      return Deferred.succeed(unwatched, undefined).pipe(
+        Effect.andThen(background.ended ? settleBackground(key, background) : Effect.void),
+      );
+    });
+
+  const hold: CommandOutputHubShape["hold"] = ({ follow, ...target }) =>
+    Effect.suspend(() => {
+      const key = commandKey(target);
+      backgrounds.set(key, {
+        target,
+        follow,
+        unwatched: undefined,
+        complete: false,
+        ended: false,
+      });
+      return startFollowing(key);
     });
 
   const release: CommandOutputHubShape["release"] = (target) =>
     Effect.suspend(() => {
       const key = commandKey(target);
-      if (!held.delete(key)) return Effect.void;
-      const tail = tails.get(key);
-      if (tail !== undefined) backgroundTails.add(tail);
-      return finish(target).pipe(Effect.andThen(wakeAll(key, "", true)));
+      const background = backgrounds.get(key);
+      if (background === undefined) return Effect.void;
+      background.ended = true;
+      // A running reader settles the command after its last read.
+      return background.unwatched === undefined ? settleBackground(key, background) : Effect.void;
     });
 
   const subscribe: CommandOutputHubShape["subscribe"] = (target) =>
@@ -208,13 +291,16 @@ export const make = Effect.gen(function* () {
         keySubscribers.add(subscriber);
         subscribers.set(key, keySubscribers);
         yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
+          Effect.suspend(() => {
             keySubscribers.delete(subscriber);
-            if (keySubscribers.size === 0 && subscribers.get(key) === keySubscribers) {
-              subscribers.delete(key);
+            if (keySubscribers.size > 0 || subscribers.get(key) !== keySubscribers) {
+              return Effect.void;
             }
+            subscribers.delete(key);
+            return stopFollowing(key);
           }),
         );
+        yield* startFollowing(key);
 
         // Persisted items provide settlement and final output; snapshot-only providers (ACP, Pi) also stream here.
         let snapshotOutput: string | undefined;
@@ -290,7 +376,7 @@ export const make = Effect.gen(function* () {
           lastFrameAt = yield* Clock.currentTimeMillis;
           throttle = COMMAND_OUTPUT_FRAME_INTERVAL_MS;
           const tail = tails.get(key) ?? finished.get(key);
-          if (settled !== undefined && !held.has(key)) {
+          if (settled !== undefined && !backgrounds.has(key)) {
             const output =
               tail !== undefined && (settled.output === undefined || backgroundTails.has(tail))
                 ? { text: tail.read().text, truncated: tail.truncated }
