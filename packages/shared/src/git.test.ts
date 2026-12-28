@@ -43,6 +43,9 @@ describe("normalizeGitRemoteUrl", () => {
     expect(normalizeGitRemoteUrl("ssh://git@code.example.test/owner/repo.git.git")).toBe(
       normalizeGitRemoteUrl("git@code.example.test:owner/repo.git.git"),
     );
+    expect(normalizeGitRemoteUrl("ssh://git@code.example.test/team/spec#2026.git")).toBe(
+      "code.example.test/team/spec%232026",
+    );
   });
 
   it("preserves nested group paths for providers like GitLab", () => {
@@ -96,6 +99,9 @@ describe("normalizeGitRemoteUrl", () => {
     );
     expect(normalizeGitRemoteUrl("ssh://git@git.example.com/repo.git")).toBe(
       "ssh://git@git.example.com/repo",
+    );
+    expect(normalizeGitRemoteUrl("ssh://git@git.example.com/spec#2026.git")).toBe(
+      "ssh://git@git.example.com/spec%232026",
     );
     expect(normalizeGitRemoteUrl("https://git.example.com/repo.git")).toBe(
       "https://git.example.com/repo",
