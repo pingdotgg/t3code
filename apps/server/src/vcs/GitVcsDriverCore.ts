@@ -12312,7 +12312,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const headRef = head.exitCode === 0 ? trimAsciiWhitespace(head.stdout) : null;
     // Removed first: Git refuses `heads/a/b` while a saved `heads/a` exists.
     yield* dropSavedHead(input.path);
-    if (headRef !== `refs/heads/${input.branch}`) {
+    const saveHead = Effect.gen(function* () {
+      if (headRef === `refs/heads/${input.branch}`) return;
       const name = headRef?.startsWith("refs/heads/") ? headRef.slice("refs/".length) : "detached";
       yield* runGit(operation, input.path, [
         "-c",
@@ -12321,8 +12322,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         `${yield* savedHeadPrefix(input.path)}${name}`,
         "HEAD",
       ]);
-    }
-    return yield* removal.pipe(
+    });
+    return yield* saveHead.pipe(
+      Effect.andThen(removal),
       // A checkout that stays can move on, and the record would then bring back the wrong thing.
       Effect.onError(() =>
         fileSystem.exists(path.join(input.path, ".git")).pipe(
