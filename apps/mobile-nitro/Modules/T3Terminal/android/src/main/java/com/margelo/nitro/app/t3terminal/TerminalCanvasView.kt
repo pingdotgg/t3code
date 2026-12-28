@@ -101,6 +101,7 @@ internal class TerminalCanvasView(context: Context) : View(context) {
   }
 
   var onScrollRows: ((Int) -> Unit)? = null
+  var onRequestFocus: (() -> Unit)? = null
   var onRequestKeyboard: (() -> Unit)? = null
   var onCellMetricsChanged: (() -> Unit)? = null
   var onPasteText: ((String) -> Unit)? = null
@@ -570,6 +571,7 @@ internal class TerminalCanvasView(context: Context) : View(context) {
     override fun onDown(event: MotionEvent): Boolean {
       scroller.forceFinished(true)
       removeCallbacks(flingRunnable)
+      onRequestFocus?.invoke()
       return true
     }
 
