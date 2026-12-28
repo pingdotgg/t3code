@@ -1118,6 +1118,35 @@ export const Device = {
 
 // ── Hook / Webhook / Telemetry actors ───────────────────────────────────────────────────────
 
+export const Activity = {
+  /** Changes the rollout, then lets the feed run until every account has moved. */
+  moveAccountsTo: (sender: "objects" | "postgres"): Runner.StoryStep =>
+    step("activity", `accounts move to ${sender}`, (state) =>
+      Effect.gen(function* () {
+        state.ctx.rollout.objectsPercent = sender === "objects" ? 100 : 0;
+        for (let round = 0; round < 8; round += 1) {
+          yield* state.ctx.copyAccounts();
+          yield* state.ctx.activity.fireAlarms;
+          yield* TestClock.adjust("10 seconds");
+        }
+        yield* state.ctx.copyAccounts();
+      }),
+    ),
+
+  /** One feed round, and every alarm that is due after it. */
+  sendDue: (): Runner.StoryStep =>
+    step("activity", "objects send what is due", (state) =>
+      state.ctx.copyAccounts().pipe(Effect.andThen(state.ctx.activity.fireAlarms)),
+    ),
+
+  setFeed: (running: boolean): Runner.StoryStep =>
+    step("activity", running ? "the feed runs again" : "the feed stops", (state) =>
+      Effect.sync(() => {
+        state.ctx.activityFeed.stopped = !running;
+      }),
+    ),
+};
+
 export const Hook = {
   send: (
     host: Runner.HostRef | null,

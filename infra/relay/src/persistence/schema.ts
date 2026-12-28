@@ -159,18 +159,24 @@ export const relayActivityAccounts = pgTable(
   "relay_activity_accounts",
   {
     userId: varchar("user_id", { length: 255 }).primaryKey(),
-    mode: varchar("mode", { length: 16 }).notNull().$type<"off" | "shadow" | "deleted">(),
+    mode: varchar("mode", { length: 16 })
+      .notNull()
+      .$type<"off" | "shadow" | "active" | "returning" | "deleted">(),
     generation: integer("generation").notNull(),
     deliveredGeneration: integer("delivered_generation").notNull().default(0),
     // The last generation that took a permission away; the feed sends those accounts first.
     revokedGeneration: integer("revoked_generation").notNull().default(0),
     changedAt: varchar("changed_at", { length: 64 }).notNull(),
     rolloutPlace: integer("rollout_place").notNull(),
+    // When the sender last changed, and the generation that told the object.
+    movedAt: varchar("moved_at", { length: 64 }),
+    moveGeneration: integer("move_generation").notNull().default(0),
   },
   (table) => [
     index("idx_relay_activity_accounts_pending")
       .on(table.changedAt)
       .where(sql`${table.mode} <> 'off' and ${table.deliveredGeneration} < ${table.generation}`),
+    index("idx_relay_activity_accounts_rollout").on(table.mode, table.rolloutPlace),
   ],
 );
 

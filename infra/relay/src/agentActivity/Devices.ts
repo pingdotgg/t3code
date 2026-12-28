@@ -1,4 +1,5 @@
 import type {
+  RelayAgentAwarenessPreferences,
   RelayClientDeviceRecord,
   RelayDeviceRegistrationRequest,
 } from "@t3tools/contracts/relay";
@@ -75,6 +76,10 @@ export class Devices extends Context.Service<
       readonly userId: string;
       readonly registration: RelayDeviceRegistrationRequest;
     }) => Effect.Effect<ReadonlyArray<string>, DeviceRegistrationPersistenceError>;
+    /** Takes a push token from every device in Postgres. Returns the accounts that had it. */
+    readonly dropPushToken: (input: {
+      readonly pushToken: string;
+    }) => Effect.Effect<ReadonlyArray<string>, DeviceRegistrationPersistenceError>;
     readonly unregister: (input: {
       readonly userId: string;
       readonly deviceId: string;
@@ -86,6 +91,35 @@ export class Devices extends Context.Service<
     readonly pruneTokenless: Effect.Effect<number, DevicePrunePersistenceError>;
   }
 >()("t3code-relay/agentActivity/Devices") {}
+
+export const clientDeviceRecord = (device: {
+  readonly deviceId: string;
+  readonly label: string;
+  readonly platform: "ios" | "android";
+  readonly iosMajorVersion: number | null;
+  readonly androidApiLevel: number | null;
+  readonly appVersion: string | null;
+  readonly pushToken: string | null;
+  readonly preferences: RelayAgentAwarenessPreferences;
+  readonly updatedAt: string;
+}): RelayClientDeviceRecord => ({
+  deviceId: device.deviceId,
+  label: device.label,
+  platform: device.platform,
+  iosMajorVersion: device.iosMajorVersion,
+  androidApiLevel: device.androidApiLevel,
+  appVersion: device.appVersion,
+  notifications: {
+    // Clients keep the preference on while the device has no token; nothing is delivered then.
+    enabled: device.preferences.notificationsEnabled && device.pushToken !== null,
+    notifyOnApproval: device.preferences.notifyOnApproval,
+    notifyOnInput: device.preferences.notifyOnInput,
+    notifyOnCompletion: device.preferences.notifyOnCompletion,
+    notifyOnFailure: device.preferences.notifyOnFailure,
+  },
+  liveActivities: { enabled: device.preferences.liveActivitiesEnabled },
+  updatedAt: device.updatedAt,
+});
 
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
@@ -254,26 +288,27 @@ const make = Effect.gen(function* () {
             (cause) => new DeviceListPersistenceError({ userId: input.userId, cause }),
           ),
         );
-      return rows.map((row) => ({
-        deviceId: row.deviceId,
-        label: row.label,
-        platform: row.platform,
-        iosMajorVersion: row.iosMajorVersion,
-        androidApiLevel: row.androidApiLevel,
-        appVersion: row.appVersion,
-        notifications: {
-          // Clients keep the preference on while the device has no token; nothing is delivered then.
-          enabled: row.preferences.notificationsEnabled && row.pushToken !== null,
-          notifyOnApproval: row.preferences.notifyOnApproval,
-          notifyOnInput: row.preferences.notifyOnInput,
-          notifyOnCompletion: row.preferences.notifyOnCompletion,
-          notifyOnFailure: row.preferences.notifyOnFailure,
-        },
-        liveActivities: {
-          enabled: row.preferences.liveActivitiesEnabled,
-        },
-        updatedAt: row.updatedAt,
-      }));
+      return rows.map(clientDeviceRecord);
+    }),
+    dropPushToken: Effect.fn("relay.devices.drop_push_token")(function* ({ pushToken }) {
+      const updatedAt = DateTime.formatIso(yield* DateTime.now);
+      const rows = yield* db
+        .update(relayMobileDevices)
+        .set({ pushToken: null, updatedAt })
+        .where(eq(relayMobileDevices.pushToken, pushToken))
+        .returning({ userId: relayMobileDevices.userId, deviceId: relayMobileDevices.deviceId })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new DeviceRegistrationPersistenceError({
+                userId: "",
+                deviceId: "",
+                stage: "claim-push-token",
+                cause,
+              }),
+          ),
+        );
+      return rows.map((row) => row.userId);
     }),
     pruneTokenless: Effect.gen(function* () {
       const before = DateTime.formatIso(

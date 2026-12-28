@@ -61,12 +61,23 @@ export class FcmClient extends Context.Service<
   }
 >()("t3code-relay/agentActivity/FcmClient") {}
 
-const make = Effect.gen(function* () {
-  const config = yield* RelayConfiguration.RelayConfiguration;
+// Google's tokens last an hour. Every account object and queue batch builds its own client, so the
+// isolate keeps the value, not the request, which one of them could not share with another.
+const ACCESS_TOKEN_REUSE_MS = 50 * 60_000;
+const isolateAccessTokens = new Map<
+  string,
+  { readonly token: string; readonly expiresAt: number }
+>();
+
+export function __resetFcmAccessTokensForTest(): void {
+  isolateAccessTokens.clear();
+}
+
+const make = Effect.fnUntraced(function* (serviceAccount: Redacted.Redacted<string> | undefined) {
   const signer = yield* FcmAssertionSigner.FcmAssertionSigner;
   const client = yield* HttpClient.HttpClient;
-  const account = config.fcmServiceAccount
-    ? decodeServiceAccount(Redacted.value(config.fcmServiceAccount))
+  const account = serviceAccount
+    ? decodeServiceAccount(Redacted.value(serviceAccount))
     : Option.none();
   const authorize = Effect.gen(function* () {
     if (Option.isNone(account))
@@ -109,10 +120,19 @@ const make = Effect.gen(function* () {
       ),
     );
   });
-  const [accessToken, invalidateToken] = yield* Effect.cachedInvalidateWithTTL(
-    authorize,
-    "50 minutes",
-  );
+  const tokenKey = Option.match(account, {
+    onNone: () => "",
+    onSome: (value) => value.client_email,
+  });
+  const invalidateToken = Effect.sync(() => void isolateAccessTokens.delete(tokenKey));
+  const accessToken = Effect.gen(function* () {
+    const now = (yield* DateTime.now).epochMilliseconds;
+    const cached = isolateAccessTokens.get(tokenKey);
+    if (cached !== undefined && cached.expiresAt > now) return cached.token;
+    const token = yield* authorize;
+    isolateAccessTokens.set(tokenKey, { token, expiresAt: now + ACCESS_TOKEN_REUSE_MS });
+    return token;
+  });
 
   return FcmClient.of({
     send: Effect.fn("relay.fcm.send")(function* (input) {
@@ -163,4 +183,11 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(FcmClient, make);
+export const layerWith = (serviceAccount: Redacted.Redacted<string> | undefined) =>
+  Layer.effect(FcmClient, make(serviceAccount));
+
+export const layer = Layer.unwrap(
+  Effect.map(RelayConfiguration.RelayConfiguration, (config) =>
+    layerWith(config.fcmServiceAccount),
+  ),
+);

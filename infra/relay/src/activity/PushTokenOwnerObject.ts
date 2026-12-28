@@ -16,6 +16,13 @@ export class PushTokenOwnerObject extends Cloudflare.DurableObject<
   {
     /** False when the token has a later holder. */
     readonly claim: (claim: TokenClaim) => Effect.Effect<boolean, never, Alchemy.RuntimeContext>;
+    readonly release: (release: {
+      readonly holder: PushTokenOwnerStore.TokenHolder;
+      readonly releasedAt: number;
+    }) => Effect.Effect<void, never, Alchemy.RuntimeContext>;
+    readonly isHeldBy: (
+      holder: PushTokenOwnerStore.TokenHolder,
+    ) => Effect.Effect<boolean, never, Alchemy.RuntimeContext>;
   }
 >()("PushTokenOwnerObject") {}
 
@@ -30,6 +37,12 @@ export const layer = PushTokenOwnerObject.make(
       return {
         claim: Effect.fn("relay.push_token_owner.claim")((claim: TokenClaim) =>
           run(PushTokenOwnerStore.claim(claim)),
+        ),
+        release: Effect.fn("relay.push_token_owner.release")((release) =>
+          run(PushTokenOwnerStore.release(release)),
+        ),
+        isHeldBy: Effect.fn("relay.push_token_owner.is_held_by")((holder) =>
+          run(PushTokenOwnerStore.isHeldBy(holder)),
         ),
       };
     });

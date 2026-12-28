@@ -12,9 +12,13 @@ export interface LinkCopy {
 export interface DeviceCopy extends TargetRow {
   readonly device_id: string;
   readonly platform: "ios" | "android";
+  readonly label: string;
+  readonly ios_major_version: number | null;
+  readonly android_api_level: number | null;
   readonly app_version: string | null;
   readonly bundle_id: string | null;
   readonly aps_environment: "sandbox" | "production" | null;
+  readonly push_to_start_token: string | null;
   readonly registered_at: string;
 }
 
@@ -30,14 +34,23 @@ export interface ThreadCopy {
   readonly previousProofJtis: ReadonlyArray<string>;
 }
 
-/** Everything Postgres knows about an account's activity, as of one generation. */
-export interface AccountCopy {
-  readonly generation: number;
-  /** The account is gone: keep nothing but the generation. */
-  readonly deleted: boolean;
-  readonly links: ReadonlyArray<LinkCopy>;
+/** What moves with an account when its sender changes. */
+export interface ActivityState {
   readonly devices: ReadonlyArray<DeviceCopy>;
   readonly threads: ReadonlyArray<ThreadCopy>;
+}
+
+/** Everything Postgres decides about an account's activity, as of one generation. */
+export interface AccountCopy {
+  readonly generation: number;
+  /**
+   * `shadow` repeats what Postgres sends, `active` sends, and `returning` stops sending and hands
+   * its state back. `deleted` keeps nothing but the generation.
+   */
+  readonly mode: "shadow" | "active" | "returning" | "deleted";
+  readonly links: ReadonlyArray<LinkCopy>;
+  /** Null while the object is the one that knows its devices and threads. */
+  readonly state: ActivityState | null;
 }
 
 /** At `provenAt`, every account outside `waiting` had all of its permission changes applied. */
@@ -45,6 +58,14 @@ export interface Watermark {
   readonly provenAt: number;
   readonly waiting: ReadonlyArray<string>;
 }
+
+// The limit is 30 seconds. Five of them allow for clock differences between Cloudflare machines.
+const COPY_MAX_AGE_MS = 25_000;
+
+export const isCopyFresh = (watermark: Watermark | null, userId: string, nowMs: number) =>
+  watermark !== null &&
+  nowMs - watermark.provenAt <= COPY_MAX_AGE_MS &&
+  !watermark.waiting.includes(userId);
 
 /**
  * An account's fixed place in rollouts, 0 to 99. A setting of N percent covers the places below N,

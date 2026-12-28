@@ -55,6 +55,7 @@ const input = {
 };
 
 function layerTest(requests: HttpClientRequest.HttpClientRequest[], responses: Response[]) {
+  FcmClient.__resetFcmAccessTokensForTest();
   const http = HttpClient.make((request) => {
     requests.push(request);
     const response = responses.shift();

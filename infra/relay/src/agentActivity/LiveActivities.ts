@@ -13,11 +13,13 @@ import * as Effect from "effect/Effect";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { and, eq, gte, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, lt, notExists, or, sql } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import {
+  relayActivityAccounts,
   relayEnvironmentLinks,
   relayLiveActivities,
   relayMobileDevices,
@@ -431,6 +433,18 @@ const make = Effect.gen(function* () {
             and(
               isNotNull(relayLiveActivities.activityPushToken),
               sql`coalesce(${relayLiveActivities.lastLiveActivityDeliveryAt}, ${relayLiveActivities.remoteStartedAt}, ${relayLiveActivities.updatedAt}) < ${input.deliveredBefore}`,
+              // Those cards belong to the accounts' activity objects.
+              notExists(
+                new QueryBuilder()
+                  .select({ userId: relayActivityAccounts.userId })
+                  .from(relayActivityAccounts)
+                  .where(
+                    and(
+                      eq(relayActivityAccounts.userId, relayLiveActivities.userId),
+                      inArray(relayActivityAccounts.mode, ["active", "returning"]),
+                    ),
+                  ),
+              ),
             ),
           )
           .pipe(

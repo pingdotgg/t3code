@@ -55,3 +55,30 @@ export const claim = Effect.fn("PushTokenOwnerStore.claim")(function* (input: {
   `;
   return true;
 });
+
+/** Leaves an empty record, so a copy from before the sign-out can't take the token back. */
+export const release = Effect.fn("PushTokenOwnerStore.release")(function* (input: {
+  readonly holder: TokenHolder;
+  readonly releasedAt: number;
+}) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    UPDATE owner SET user_id = NULL, device_id = NULL, decided_at = ${input.releasedAt}
+    WHERE user_id = ${input.holder.userId}
+      AND device_id = ${input.holder.deviceId}
+      AND decided_at <= ${input.releasedAt}
+  `;
+});
+
+export const holder = Effect.map(current, (owner): TokenHolder | null =>
+  owner === undefined || owner.user_id === null || owner.device_id === null
+    ? null
+    : { userId: owner.user_id, deviceId: owner.device_id },
+);
+
+export const isHeldBy = Effect.fn("PushTokenOwnerStore.isHeldBy")(function* (
+  candidate: TokenHolder,
+) {
+  const now = yield* holder;
+  return now?.userId === candidate.userId && now.deviceId === candidate.deviceId;
+});

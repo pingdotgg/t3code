@@ -1,18 +1,28 @@
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
-import * as ActivityAccountStore from "../../src/activity/ActivityAccountStore.ts";
+import * as ActivityAccount from "../../src/activity/activityAccount.ts";
 import * as ActivityObjects from "../../src/activity/ActivityObjects.ts";
 import * as ActivityShadow from "../../src/activity/ActivityShadow.ts";
 import * as PermissionWatermarkStore from "../../src/activity/PermissionWatermarkStore.ts";
+import { makePushTransport } from "../../src/activity/pushTransport.ts";
 import * as PushTokenOwnerStore from "../../src/activity/PushTokenOwnerStore.ts";
-import { observePublish, type PublishComparison } from "../../src/activity/shadowPublish.ts";
-import { claimDeviceTokens } from "../../src/activity/tokenClaims.ts";
+import type { PublishComparison } from "../../src/activity/shadowPublish.ts";
+import { tokenDigest } from "../../src/activity/tokenClaims.ts";
+import * as ApnsClient from "../../src/agentActivity/ApnsClient.ts";
+import * as ApnsProviderTokens from "../../src/agentActivity/ApnsProviderTokens.ts";
+import * as FcmAssertionSigner from "../../src/agentActivity/FcmAssertionSigner.ts";
+import * as FcmClient from "../../src/agentActivity/FcmClient.ts";
+import type * as RelayConfiguration from "../../src/Config.ts";
+import * as WebCrypto from "../../src/WebCrypto.ts";
 
 /** One in-memory SQLite database per object, running the objects' real stores. */
 const makeObjects = (
@@ -39,50 +49,71 @@ const makeObjects = (
   };
 };
 
-/** Stands in for the activity Worker: the same stores, called without Durable Objects. */
-export const makeFakeActivityWorker = Effect.gen(function* () {
+/** Stands in for the activity Worker: the same code, called without Durable Objects. */
+export const makeFakeActivityWorker = Effect.fnUntraced(function* (
+  config: RelayConfiguration.PushCredentials,
+  httpClient: HttpClient.HttpClient,
+) {
   const scope = yield* Effect.scope;
-  const accounts = makeObjects(scope, ActivityAccountStore.migrate);
+  const accounts = makeObjects(scope, ActivityAccount.migrate);
   const tokenOwners = makeObjects(scope, PushTokenOwnerStore.migrate);
   const watermarks = makeObjects(scope, PermissionWatermarkStore.migrate);
+  const alarms = new Map<string, number>();
   const comparisons: Array<{ readonly userId: string; readonly comparison: PublishComparison }> =
     [];
-  const refusedTokens: Array<{ readonly userId: string; readonly refused: number }> = [];
   const unreachable = new Set<string>();
 
-  const reach = <A>(
+  const pushClients = yield* Layer.build(
+    Layer.mergeAll(
+      ApnsClient.layer.pipe(Layer.provide(ApnsProviderTokens.layer)),
+      FcmClient.layerWith(config.fcmServiceAccount).pipe(
+        Layer.provide(FcmAssertionSigner.layer),
+        Layer.provide(Layer.succeed(WebCrypto.WebCrypto, { subtle: globalThis.crypto.subtle })),
+      ),
+      Digest.layerWebCrypto,
+    ).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, httpClient))),
+  );
+
+  const makeAccount = Effect.fnUntraced(function* (userId: string) {
+    return ActivityAccount.makeActivityAccount<never>({
+      userId,
+      run: (effect) => accounts.run(userId, effect),
+      getAlarm: Effect.sync(() => alarms.get(userId) ?? null),
+      setAlarm: (at) =>
+        Effect.sync(() => {
+          if (at === null) alarms.delete(userId);
+          else alarms.set(userId, at);
+        }),
+      readWatermark: watermarks.run("permissions", PermissionWatermarkStore.read),
+      tokenOwner: (digest) => ({
+        claim: (claim) => tokenOwners.run(digest, PushTokenOwnerStore.claim(claim)),
+        release: (release) => tokenOwners.run(digest, PushTokenOwnerStore.release(release)),
+        isHeldBy: (holder) => tokenOwners.run(digest, PushTokenOwnerStore.isHeldBy(holder)),
+      }),
+      transport: yield* makePushTransport({ userId, apns: config.apns }).pipe(
+        Effect.provide(pushClients),
+      ),
+    });
+  });
+
+  const call = <A>(
     operation: ActivityObjects.ActivityObjectError["operation"],
     userId: string,
-    effect: Effect.Effect<A>,
+    use: (account: Effect.Success<ReturnType<typeof makeAccount>>) => Effect.Effect<A>,
   ) =>
     unreachable.has(userId)
       ? Effect.fail(
           new ActivityObjects.ActivityObjectError({ operation, cause: new Error("unreachable") }),
         )
-      : effect;
+      : Effect.flatMap(makeAccount(userId), use);
 
   const service = ActivityObjects.ActivityObjects.of({
     applyCopy: ({ userId, copy }) =>
-      reach(
-        "apply-copy",
-        userId,
-        Effect.gen(function* () {
-          const generation = yield* accounts.run(userId, ActivityAccountStore.applyCopy(copy));
-          const refused = yield* claimDeviceTokens({
-            userId,
-            devices: copy.devices,
-            claim: (digest, claim) => tokenOwners.run(digest, PushTokenOwnerStore.claim(claim)),
-          });
-          if (refused > 0) refusedTokens.push({ userId, refused });
-          return generation;
-        }),
-      ),
+      call("apply-copy", userId, (account) => account.applyCopy(copy)),
     observePublish: ({ userId, observation }) =>
-      reach(
-        "observe-publish",
-        userId,
-        accounts
-          .run(userId, observePublish(observation))
+      call("observe-publish", userId, (account) =>
+        account
+          .observePublish(observation)
           .pipe(
             Effect.tap((comparison) =>
               Effect.sync(() => void comparisons.push({ userId, comparison })),
@@ -91,13 +122,49 @@ export const makeFakeActivityWorker = Effect.gen(function* () {
       ),
     advanceWatermark: (watermark) =>
       watermarks.run("permissions", PermissionWatermarkStore.advance(watermark)),
+    publish: ({ userId, publish }) =>
+      call("publish", userId, (account) => account.publish(publish)),
+    registerDevice: ({ userId, registration }) =>
+      call("register-device", userId, (account) => account.registerDevice(registration)),
+    registerLiveActivity: ({ userId, ...input }) =>
+      call("register-live-activity", userId, (account) => account.registerLiveActivity(input)),
+    unregisterDevice: ({ userId, deviceId }) =>
+      call("unregister-device", userId, (account) => account.unregisterDevice(deviceId)),
+    readAccount: ({ userId }) => call("read-account", userId, (account) => account.read()),
+    claimToken: Effect.fnUntraced(function* ({ token, ...claim }) {
+      const digest = yield* tokenDigest(token.platform, token.kind, token.token);
+      return yield* tokenOwners.run(digest, PushTokenOwnerStore.claim(claim));
+    }),
+  });
+
+  /** Fires every alarm that is due, and those it sets for now, like the platform would. */
+  const fireAlarms = Effect.gen(function* () {
+    for (let round = 0; round < 50; round += 1) {
+      const now = yield* Clock.currentTimeMillis;
+      const due = [...alarms].filter(([, at]) => at <= now).map(([userId]) => userId);
+      if (due.length === 0) return;
+      for (const userId of due) {
+        alarms.delete(userId);
+        if (unreachable.has(userId)) continue;
+        // The platform runs an alarm again if the object died while handling it.
+        yield* (yield* makeAccount(userId))
+          .alarm()
+          .pipe(Effect.onError(() => Effect.sync(() => alarms.set(userId, now))));
+      }
+    }
+    return yield* Effect.die(new Error("Activity alarms never settle"));
   });
 
   return {
     accounts,
+    tokenHolder: (token: ActivityObjects.DeviceToken) =>
+      tokenDigest(token.platform, token.kind, token.token).pipe(
+        Effect.flatMap((digest) => tokenOwners.run(digest, PushTokenOwnerStore.holder)),
+      ),
+    alarms,
+    fireAlarms,
     watermark: watermarks.run("permissions", PermissionWatermarkStore.read),
     comparisons,
-    refusedTokens,
     unreachable,
     layer: Layer.merge(
       Layer.succeed(ActivityObjects.ActivityObjects, service),

@@ -16,6 +16,8 @@ import * as ActivityAccountObject from "./activity/ActivityAccountObject.ts";
 import * as ActivityObjects from "./activity/ActivityObjects.ts";
 import * as ActivityShadow from "./activity/ActivityShadow.ts";
 import * as PermissionWatermarkObject from "./activity/PermissionWatermarkObject.ts";
+import * as PushTokenOwnerObject from "./activity/PushTokenOwnerObject.ts";
+import { tokenDigest } from "./activity/tokenClaims.ts";
 import { Activity } from "./activityWorker.ts";
 import * as AgentActivityPublisher from "./agentActivity/AgentActivityPublisher.ts";
 import * as ApnsDeliveries from "./agentActivity/ApnsDeliveries.ts";
@@ -97,22 +99,8 @@ export const layer = Api.make(
     const observability = yield* RelayObservability;
     const versionMetadata = yield* Cloudflare.Workers.VersionMetadata();
 
-    const apnsEnabled = yield* Config.Boolean("APNS_ENABLED").pipe(Config.withDefault(true));
-    const apnsCredentials = apnsEnabled
-      ? {
-          environment: yield* Config.schema(RelayConfiguration.ApnsEnvironment, "APNS_ENVIRONMENT"),
-          teamId: yield* Config.String("APNS_TEAM_ID"),
-          keyId: yield* Config.String("APNS_KEY_ID"),
-          bundleId: yield* Config.String("APNS_BUNDLE_ID"),
-          privateKey: yield* Config.Redacted("APNS_PRIVATE_KEY"),
-        }
-      : null;
-    const fcmServiceAccount = Option.getOrUndefined(
-      Option.filter(
-        yield* Config.option(Config.Redacted("FCM_SERVICE_ACCOUNT")),
-        (value) => Redacted.value(value).trim().length > 0,
-      ),
-    );
+    const { apns: apnsCredentials, fcmServiceAccount } =
+      yield* RelayConfiguration.pushCredentialsConfig;
     const apnsDeliveryJobSigningSecret = yield* randomApnsDeliveryJobSigningSecret;
     const connectorTokenKey = yield* randomConnectorTokenKey;
     const apnsDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(apnsDeliveryQueue);
@@ -195,7 +183,9 @@ export const layer = Api.make(
     const permissionWatermarks =
       yield* PermissionWatermarkObject.PermissionWatermarkObject.from(Activity);
     const executionContext = yield* Cloudflare.Workers.WorkerExecutionContext;
+    const pushTokenOwners = yield* PushTokenOwnerObject.PushTokenOwnerObject.from(Activity);
     const activityShadowPercent = yield* RelayConfiguration.activityShadowPercentConfig;
+    const activityObjectsPercent = yield* RelayConfiguration.activityObjectsPercentConfig;
     const mobileTelemetryRateLimit = yield* Cloudflare.RateLimit("MOBILE_TELEMETRY_RATE_LIMIT", {
       namespaceId: 1003,
       simple: {
@@ -268,6 +258,7 @@ export const layer = Api.make(
         ...(legacyTunnelGraceMinutes === undefined ? {} : { legacyTunnelGraceMinutes }),
         managedEndpointConnectorTokenKey: yield* connectorTokenKey,
         activityShadowPercent,
+        activityObjectsPercent,
         ...(t3ChatLinkSecret
           ? { t3Chat: { baseUrl: t3ChatBaseUrl, linkSecret: t3ChatLinkSecret } }
           : {}),
@@ -320,27 +311,45 @@ export const layer = Api.make(
         );
     // Objects stay where they are first called from. Keep them next to the relay.
     const nearRelay = { locationHint: "wnam" } as const;
+    const accountObject = (userId: string) => activityAccounts.getByName(userId, nearRelay);
     const layerActivityObjects = Layer.succeed(ActivityObjects.ActivityObjects, {
-      applyCopy: Effect.fn("ActivityObjects.applyCopy")(function ({ userId, copy }) {
-        return activityAccounts
-          .getByName(userId, nearRelay)
-          .applyCopy(userId, copy)
-          .pipe(activityCall("apply-copy"));
-      }),
-      observePublish: Effect.fn("ActivityObjects.observePublish")(function ({
-        userId,
-        observation,
-      }) {
-        return activityAccounts
-          .getByName(userId, nearRelay)
-          .observePublish(observation)
-          .pipe(activityCall("observe-publish"));
-      }),
-      advanceWatermark: Effect.fn("ActivityObjects.advanceWatermark")(function (watermark) {
-        return permissionWatermarks
+      applyCopy: Effect.fn("ActivityObjects.applyCopy")(({ userId, copy }) =>
+        accountObject(userId).applyCopy(userId, copy).pipe(activityCall("apply-copy")),
+      ),
+      observePublish: Effect.fn("ActivityObjects.observePublish")(({ userId, observation }) =>
+        accountObject(userId).observePublish(observation).pipe(activityCall("observe-publish")),
+      ),
+      advanceWatermark: Effect.fn("ActivityObjects.advanceWatermark")((watermark) =>
+        permissionWatermarks
           .getByName(PermissionWatermarkObject.WATERMARK_OBJECT_NAME, nearRelay)
           .advance(watermark)
-          .pipe(activityCall("advance-watermark"));
+          .pipe(activityCall("advance-watermark")),
+      ),
+      publish: Effect.fn("ActivityObjects.publish")(({ userId, publish }) =>
+        accountObject(userId).publish(publish).pipe(activityCall("publish")),
+      ),
+      registerDevice: Effect.fn("ActivityObjects.registerDevice")(({ userId, registration }) =>
+        accountObject(userId).registerDevice(registration).pipe(activityCall("register-device")),
+      ),
+      registerLiveActivity: Effect.fn("ActivityObjects.registerLiveActivity")(
+        ({ userId, deviceId, activityPushToken }) =>
+          accountObject(userId)
+            .registerLiveActivity({ deviceId, activityPushToken })
+            .pipe(activityCall("register-live-activity")),
+      ),
+      unregisterDevice: Effect.fn("ActivityObjects.unregisterDevice")(({ userId, deviceId }) =>
+        accountObject(userId).unregisterDevice(deviceId).pipe(activityCall("unregister-device")),
+      ),
+      readAccount: Effect.fn("ActivityObjects.readAccount")(({ userId }) =>
+        accountObject(userId).read().pipe(activityCall("read-account")),
+      ),
+      claimToken: Effect.fn("ActivityObjects.claimToken")(function* (input) {
+        const { platform, kind, token } = input.token;
+        const digest = yield* tokenDigest(platform, kind, token);
+        return yield* pushTokenOwners
+          .getByName(digest, nearRelay)
+          .claim({ holder: input.holder, registeredAt: input.registeredAt })
+          .pipe(activityCall("claim-token"));
       }),
     });
     const layerActivityBackground = Layer.succeed(ActivityShadow.ActivityBackground, {

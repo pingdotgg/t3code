@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import { isTerminalPhase } from "./agentActivityPayloads.ts";
 
 export { isExpiredAgentActivityState } from "./agentActivityPayloads.ts";
+import * as ActivityObjects from "../activity/ActivityObjects.ts";
 import * as ActivityShadow from "../activity/ActivityShadow.ts";
 import * as AgentActivityRows from "./AgentActivityRows.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
@@ -37,6 +38,10 @@ export type AgentActivityPublishError =
 // before they reach Postgres. Hosts retry rejected publishes with backoff, so state still converges.
 export const AGENT_ACTIVITY_PUBLISH_RATE_LIMIT = { limit: 120, periodSeconds: 60 } as const;
 
+const OBJECT_ANSWER_TIMEOUT = "6 seconds";
+// Hosts hold every thread for this long, then publish each one's latest state once.
+const OBJECT_RETRY_SECONDS = 10;
+
 export class AgentActivityPublishRateLimiter extends Context.Service<
   AgentActivityPublishRateLimiter,
   { readonly allow: (environmentId: string) => Effect.Effect<boolean> }
@@ -44,7 +49,7 @@ export class AgentActivityPublishRateLimiter extends Context.Service<
 
 export class AgentActivityPublishRateLimited extends Schema.TaggedError<AgentActivityPublishRateLimited>()(
   "AgentActivityPublishRateLimited",
-  {},
+  { retryAfterSeconds: Schema.Int },
 ) {
   override get message(): string {
     return "Too many agent activity publishes for this environment";
@@ -71,6 +76,18 @@ export class AgentActivityPublisher extends Context.Service<
       readonly state: RelayAgentActivityState | null;
       readonly proofJti: string;
     }) => Effect.Effect<RelayPublishResponse, AgentActivityPublishError>;
+    /** For accounts whose activity object sends. Nothing about the publish touches Postgres. */
+    readonly publishToObject: (input: {
+      readonly environmentId: string;
+      readonly environmentPublicKey: string;
+      readonly threadId: string;
+      readonly state: RelayAgentActivityState | null;
+      readonly proofJti: string;
+      readonly credential: { readonly credentialId: string; readonly userId: string };
+    }) => Effect.Effect<
+      RelayPublishResponse,
+      AgentActivityPublishRateLimited | AgentActivityPublishReplayed
+    >;
     readonly replayForLiveActivityRegistration: (input: {
       readonly userId: string;
       readonly deviceId: string;
@@ -88,6 +105,7 @@ const make = Effect.gen(function* () {
   const apnsDeliveries = yield* ApnsDeliveries.ApnsDeliveries;
   const fcmDeliveries = yield* FcmDeliveries.FcmDeliveries;
   const shadow = yield* ActivityShadow.ActivityShadow;
+  const objects = yield* ActivityObjects.ActivityObjects;
 
   const publishForDeliveryUser = Effect.fnUntraced(function* (input: {
     readonly deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord;
@@ -131,6 +149,40 @@ const make = Effect.gen(function* () {
   });
 
   return AgentActivityPublisher.of({
+    publishToObject: Effect.fn("relay.agent_activity_publisher.publish_to_object")(function* ({
+      credential,
+      ...publish
+    }) {
+      yield* Effect.annotateCurrentSpan({
+        "relay.environment_id": publish.environmentId,
+        "relay.thread_id": publish.threadId,
+        "relay.agent_activity.phase": publish.state?.phase ?? "deleted",
+      });
+      const answer = yield* objects
+        .publish({
+          userId: credential.userId,
+          publish: { ...publish, credentialId: credential.credentialId },
+        })
+        .pipe(
+          Effect.timeout(OBJECT_ANSWER_TIMEOUT),
+          Effect.catch((error) =>
+            Effect.logWarning("Activity object did not answer a publish", { error }).pipe(
+              Effect.as("retry" as const),
+            ),
+          ),
+        );
+      if (answer === "accepted") return { ok: true, deliveries: [] };
+      if (answer === "replayed") {
+        return yield* new AgentActivityPublishReplayed({
+          environmentId: publish.environmentId,
+          threadId: publish.threadId,
+        });
+      }
+      // `not_sender` too: the account is moving, and only one side may decide.
+      return yield* new AgentActivityPublishRateLimited({
+        retryAfterSeconds: OBJECT_RETRY_SECONDS,
+      });
+    }),
     replayForLiveActivityRegistration: Effect.fn(
       "relay.agent_activity_publisher.replay_for_live_activity_registration",
     )(function* (input) {

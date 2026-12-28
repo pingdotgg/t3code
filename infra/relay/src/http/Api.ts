@@ -78,6 +78,8 @@ import * as LiveActivities from "../agentActivity/LiveActivities.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as AgentActivityPublisher from "../agentActivity/AgentActivityPublisher.ts";
+import * as ActivityObjects from "../activity/ActivityObjects.ts";
+import * as PermissionOutbox from "../activity/PermissionOutbox.ts";
 import { isAgentActivityPublish, makePublishShedder } from "../agentActivity/publishShedding.ts";
 import * as EnvironmentConnector from "../environments/EnvironmentConnector.ts";
 import * as EnvironmentLinker from "../environments/EnvironmentLinker.ts";
@@ -398,6 +400,10 @@ export const layerEnvironmentAuth = Layer.effect(
             "relay.environment_id": principal.value.environmentId,
           }),
           Effect.provideService(RelayEnvironmentPrincipal, principal.value),
+          Effect.provideService(
+            EnvironmentCredentials.CurrentEnvironmentCredential,
+            principal.value,
+          ),
         );
       }),
     };
@@ -1100,7 +1106,7 @@ export const layerClientApi = HttpApiBuilder.group(
     const linker = yield* EnvironmentLinker.EnvironmentLinker;
     const links = yield* EnvironmentLinks.EnvironmentLinks;
     const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-    const devices = yield* Devices.Devices;
+    const registrations = yield* MobileRegistrations.MobileRegistrations;
     const t3Chat = yield* T3ChatAccounts.T3ChatAccounts;
     const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
     const hostRequests = yield* HostRequests.HostRequests;
@@ -1155,7 +1161,7 @@ export const layerClientApi = HttpApiBuilder.group(
         Effect.fn("relay.api.client.listDevices")(function* () {
           yield* appendRelayCredentialResponseHeaders;
           const { userId } = yield* RelayClientPrincipal;
-          const registered = yield* devices.listForUser({ userId });
+          const registered = yield* registrations.listDevices({ userId });
           return {
             devices: registered.flatMap((device) =>
               device.platform === "ios" && device.iosMajorVersion !== null
@@ -1170,7 +1176,7 @@ export const layerClientApi = HttpApiBuilder.group(
         Effect.fn("relay.api.client.listDevicesV2")(function* () {
           yield* appendRelayCredentialResponseHeaders;
           const { userId } = yield* RelayClientPrincipal;
-          return { devices: yield* devices.listForUser({ userId }) };
+          return { devices: yield* registrations.listDevices({ userId }) };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(
@@ -1501,7 +1507,10 @@ export const layerServerApi = HttpApiBuilder.group(
                 ),
               ),
             );
-            return yield* new AgentActivityPublisher.AgentActivityPublishRateLimited({});
+            return yield* new AgentActivityPublisher.AgentActivityPublishRateLimited({
+              retryAfterSeconds:
+                AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds,
+            });
           }
           const proof = yield* publishSignatures.verify({
             environmentId: params.environmentId,
@@ -1509,13 +1518,17 @@ export const layerServerApi = HttpApiBuilder.group(
             threadId: params.threadId,
             request: payload,
           });
-          return yield* publisher.publish({
+          const publish = {
             environmentId: params.environmentId,
             environmentPublicKey: principal.environmentPublicKey,
             threadId: params.threadId,
             state: payload.state,
             proofJti: proof.jti,
-          });
+          };
+          const credential = yield* EnvironmentCredentials.CurrentEnvironmentCredential;
+          return yield* credential?.sender === "object"
+            ? publisher.publishToObject({ ...publish, credential })
+            : publisher.publish(publish);
         },
         mapErrorTags({
           AgentActivityPublishReplayed: (_error, traceId) =>
@@ -1524,11 +1537,10 @@ export const layerServerApi = HttpApiBuilder.group(
               reason: "replayed_nonce",
               traceId,
             }),
-          AgentActivityPublishRateLimited: (_error, traceId) =>
+          AgentActivityPublishRateLimited: (error, traceId) =>
             new RelayAgentActivityPublishRateLimitedError({
               code: "agent_activity_publish_rate_limited",
-              retryAfterSeconds:
-                AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds,
+              retryAfterSeconds: error.retryAfterSeconds,
               traceId,
             }),
           EnvironmentPublishSignatureExpired: (_error, traceId) =>
@@ -1786,6 +1798,8 @@ const currentTraceId = Effect.currentParentSpan.pipe(
 );
 
 const RelayCommonPersistenceError = Schema.Union([
+  ActivityObjects.ActivityObjectError,
+  PermissionOutbox.PermissionOutboxPersistenceError,
   Devices.DeviceRegistrationPersistenceError,
   Devices.DeviceUnregistrationPersistenceError,
   Devices.DeviceListPersistenceError,

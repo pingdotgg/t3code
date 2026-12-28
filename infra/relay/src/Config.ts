@@ -2,6 +2,7 @@ import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
@@ -44,15 +45,20 @@ const decodePercent = Schema.decodeUnknownEffect(
   Schema.NumberFromString.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
 );
 
+const percentConfig = (name: string) =>
+  Config.String(name).pipe(
+    Config.withDefault("0"),
+    // GitHub passes an unset variable as an empty string.
+    Config.map((value) => value.trim() || "0"),
+    Config.mapEffect((value) =>
+      decodePercent(value).pipe(Effect.mapError((error) => new Config.ConfigError(error))),
+    ),
+  );
+
 /** The share of accounts whose activity is also copied to activity objects. 0 turns that off. */
-export const activityShadowPercentConfig = Config.String("RELAY_ACTIVITY_SHADOW_PERCENT").pipe(
-  Config.withDefault("0"),
-  // GitHub passes an unset variable as an empty string.
-  Config.map((value) => value.trim() || "0"),
-  Config.mapEffect((value) =>
-    decodePercent(value).pipe(Effect.mapError((error) => new Config.ConfigError(error))),
-  ),
-);
+export const activityShadowPercentConfig = percentConfig("RELAY_ACTIVITY_SHADOW_PERCENT");
+/** The share of accounts whose activity their object sends. Only accounts in shadow move. */
+export const activityObjectsPercentConfig = percentConfig("RELAY_ACTIVITY_OBJECTS_PERCENT");
 
 export interface ApnsCredentials {
   readonly teamId: string;
@@ -61,6 +67,32 @@ export interface ApnsCredentials {
   readonly bundleId: string;
   readonly environment: ApnsEnvironment;
 }
+
+export interface PushCredentials {
+  readonly apns: ApnsCredentials | null;
+  readonly fcmServiceAccount: Redacted.Redacted<string> | undefined;
+}
+
+/** Both Workers send pushes, each with its own binding of these secrets. */
+export const pushCredentialsConfig = Effect.gen(function* () {
+  const apnsEnabled = yield* Config.Boolean("APNS_ENABLED").pipe(Config.withDefault(true));
+  const apns: ApnsCredentials | null = apnsEnabled
+    ? {
+        environment: yield* Config.schema(ApnsEnvironment, "APNS_ENVIRONMENT"),
+        teamId: yield* Config.String("APNS_TEAM_ID"),
+        keyId: yield* Config.String("APNS_KEY_ID"),
+        bundleId: yield* Config.String("APNS_BUNDLE_ID"),
+        privateKey: yield* Config.Redacted("APNS_PRIVATE_KEY"),
+      }
+    : null;
+  const fcmServiceAccount = Option.getOrUndefined(
+    Option.filter(
+      yield* Config.option(Config.Redacted("FCM_SERVICE_ACCOUNT")),
+      (value) => Redacted.value(value).trim().length > 0,
+    ),
+  );
+  return { apns, fcmServiceAccount } satisfies PushCredentials;
+});
 
 export interface T3ChatSettings {
   readonly baseUrl: string;
@@ -91,6 +123,7 @@ export class RelayConfiguration extends Context.Service<
     readonly managedEndpointConnectorTokenKey: Redacted.Redacted<string>;
     readonly t3Chat?: T3ChatSettings;
     readonly activityShadowPercent?: number;
+    readonly activityObjectsPercent?: number;
   }
 >()("t3code-relay/Config/RelayConfiguration") {}
 

@@ -1,4 +1,5 @@
 export {
+  Activity,
   advance,
   Cloudflare,
   cron,

@@ -11,7 +11,7 @@ import {
   PROOF_WINDOW_SECONDS,
   TERMINAL_AGENT_ACTIVITY_ROW_RETENTION_MINUTES,
 } from "../agentActivity/agentActivityPayloads.ts";
-import type { AccountCopy, DeviceCopy, LinkCopy } from "./accountCopy.ts";
+import type { AccountCopy, ActivityState, DeviceCopy, LinkCopy } from "./accountCopy.ts";
 
 const decodeState = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.NullOr(RelayAgentActivityState)),
@@ -37,7 +37,8 @@ export const migrate = Effect.gen(function* () {
   yield* sql`
     CREATE TABLE IF NOT EXISTS account (
       id INTEGER PRIMARY KEY CHECK (id = 1),
-      generation INTEGER NOT NULL
+      generation INTEGER NOT NULL,
+      mode TEXT NOT NULL
     )
   `;
   yield* sql`
@@ -71,25 +72,66 @@ export const migrate = Effect.gen(function* () {
   `;
 });
 
-/** 0 until the first copy arrives. */
-export const generation = Effect.gen(function* () {
+export interface Account {
+  /** 0 until the first copy arrives. */
+  readonly generation: number;
+  readonly mode: AccountCopy["mode"];
+}
+
+export const account = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ readonly generation: number }>`SELECT generation FROM account`;
-  return rows[0]?.generation ?? 0;
+  const rows = yield* sql<Account>`SELECT generation, mode FROM account`;
+  return rows[0] ?? ({ generation: 0, mode: "shadow" } satisfies Account);
 });
 
-/** Returns the generation held afterwards. A copy that is not newer changes nothing. */
+/** Stores a device as it is registered now. */
+export const putDevice = Effect.fn("ActivityAccountStore.putDevice")(function* (
+  device: DeviceCopy,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    INSERT OR REPLACE INTO devices ${sql.insert({
+      device_id: device.device_id,
+      device: encodeDevice(device),
+    })}
+  `;
+});
+
+/** Forgets a token that died or ended, unless the device registered another one meanwhile. */
+export const dropToken = Effect.fn("ActivityAccountStore.dropToken")(function* (input: {
+  readonly deviceId: string;
+  readonly kind: "push" | "activity";
+  readonly sentTo: string | null;
+}) {
+  const current = (yield* devices).find((device) => device.device_id === input.deviceId);
+  if (current === undefined) return;
+  if (input.kind === "activity" && current.activity_push_token === input.sentTo) {
+    yield* putDevice({ ...current, activity_push_token: null, remote_started_at: null });
+  }
+  if (input.kind === "push" && current.push_token === input.sentTo) {
+    yield* putDevice({ ...current, push_token: null });
+  }
+});
+
+export const removeDevice = Effect.fn("ActivityAccountStore.removeDevice")(function* (
+  deviceId: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`DELETE FROM devices WHERE device_id = ${deviceId}`;
+});
+
+/** Applies a copy if it is newer. Returns whether it was. */
 export const applyCopy = Effect.fn("ActivityAccountStore.applyCopy")(function* (copy: AccountCopy) {
   const sql = yield* SqlClient.SqlClient;
   return yield* sql.withTransaction(
     Effect.gen(function* () {
-      const newer = yield* sql<{ readonly generation: number }>`
-        INSERT INTO account (id, generation) VALUES (1, ${copy.generation})
-        ON CONFLICT (id) DO UPDATE SET generation = excluded.generation
+      const newer = yield* sql`
+        INSERT INTO account (id, generation, mode) VALUES (1, ${copy.generation}, ${copy.mode})
+        ON CONFLICT (id) DO UPDATE SET generation = excluded.generation, mode = excluded.mode
           WHERE excluded.generation > account.generation
         RETURNING generation
       `;
-      if (newer.length === 0) return yield* generation;
+      if (newer.length === 0) return false;
       yield* sql`DELETE FROM links`;
       for (const link of copy.links) {
         yield* sql`
@@ -102,47 +144,71 @@ export const applyCopy = Effect.fn("ActivityAccountStore.applyCopy")(function* (
           })}
         `;
       }
-      if (copy.deleted) {
+      if (copy.mode === "deleted") {
         yield* sql`DELETE FROM threads`;
-      } else {
-        // A machine that left the account takes its content along. The proof ids stay until they
-        // expire, so relinking the machine can't replay an old state.
-        yield* sql`
-          UPDATE threads SET state = 'null'
-          WHERE state <> 'null' AND NOT EXISTS (
-            SELECT 1 FROM links
-            WHERE links.environment_id = threads.environment_id
-              AND links.environment_public_key = threads.environment_public_key
-          )
-        `;
+        yield* sql`DELETE FROM devices`;
+        return true;
       }
-      for (const thread of copy.threads) {
-        // Only fills gaps: a thread this object already has is at least as new.
-        yield* sql`
-          INSERT OR IGNORE INTO threads ${sql.insert({
-            environment_id: thread.environmentId,
-            environment_public_key: thread.environmentPublicKey,
-            thread_id: thread.threadId,
-            state: thread.state,
-            updated_at: thread.updatedAt,
-            proof_window_start: thread.proofWindowStart,
-            proof_jtis: encodeStrings(thread.proofJtis),
-            previous_proof_jtis: encodeStrings(thread.previousProofJtis),
-          })}
-        `;
+      // A machine that left the account takes its content along. The proof ids stay until they
+      // expire, so relinking the machine can't replay an old state.
+      yield* sql`
+        UPDATE threads SET state = 'null'
+        WHERE state <> 'null' AND NOT EXISTS (
+          SELECT 1 FROM links
+          WHERE links.environment_id = threads.environment_id
+            AND links.environment_public_key = threads.environment_public_key
+        )
+      `;
+      if (copy.state === null) return true;
+      for (const thread of copy.state.threads) {
+        const row = sql.insert({
+          environment_id: thread.environmentId,
+          environment_public_key: thread.environmentPublicKey,
+          thread_id: thread.threadId,
+          state: thread.state,
+          updated_at: thread.updatedAt,
+          proof_window_start: thread.proofWindowStart,
+          proof_jtis: encodeStrings(thread.proofJtis),
+          previous_proof_jtis: encodeStrings(thread.previousProofJtis),
+        });
+        // In shadow a thread this object already has is at least as new, so it only fills gaps.
+        yield* copy.mode === "shadow"
+          ? sql`INSERT OR IGNORE INTO threads ${row}`
+          : sql`INSERT OR REPLACE INTO threads ${row}`;
       }
       yield* sql`DELETE FROM devices`;
-      for (const device of copy.devices) {
-        yield* sql`
-          INSERT INTO devices ${sql.insert({
-            device_id: device.device_id,
-            device: encodeDevice(device),
-          })}
-        `;
-      }
-      return copy.generation;
+      yield* Effect.forEach(copy.state.devices, putDevice, { discard: true });
+      return true;
     }),
   );
+});
+
+/** Everything Postgres needs to send for this account again. */
+export const exportState = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const threads = yield* sql<{
+    readonly environment_id: string;
+    readonly environment_public_key: string;
+    readonly thread_id: string;
+    readonly state: string;
+    readonly updated_at: string;
+    readonly proof_window_start: number;
+    readonly proof_jtis: string;
+    readonly previous_proof_jtis: string;
+  }>`SELECT * FROM threads`;
+  return {
+    devices: yield* devices,
+    threads: threads.map((row) => ({
+      environmentId: row.environment_id,
+      environmentPublicKey: row.environment_public_key,
+      threadId: row.thread_id,
+      state: row.state,
+      updatedAt: row.updated_at,
+      proofWindowStart: row.proof_window_start,
+      proofJtis: decodeStrings(row.proof_jtis),
+      previousProofJtis: decodeStrings(row.previous_proof_jtis),
+    })),
+  } satisfies ActivityState;
 });
 
 export const links = Effect.gen(function* () {
@@ -164,8 +230,8 @@ export const links = Effect.gen(function* () {
 });
 
 /**
- * Stores a published state, or a tombstone for `null`. False when the proof was already applied to
- * the thread, in which case nothing is written. Even a state that changes nothing records its
+ * Stores a published state, or a tombstone for `null`, and returns the state it replaced. Null when
+ * the proof was already applied to the thread, in which case nothing is written. Even a state that changes nothing records its
  * proof, or that proof could bring the state back after the thread has moved on.
  */
 export const writeThread = Effect.fn("ActivityAccountStore.writeThread")(function* (input: {
@@ -181,18 +247,19 @@ export const writeThread = Effect.fn("ActivityAccountStore.writeThread")(functio
   return yield* sql.withTransaction(
     Effect.gen(function* () {
       const [row] = yield* sql<{
+        readonly state: string;
         readonly proof_window_start: number;
         readonly proof_jtis: string;
         readonly previous_proof_jtis: string;
       }>`
-        SELECT proof_window_start, proof_jtis, previous_proof_jtis FROM threads
+        SELECT state, proof_window_start, proof_jtis, previous_proof_jtis FROM threads
         WHERE environment_id = ${input.environmentId}
           AND environment_public_key = ${input.environmentPublicKey}
           AND thread_id = ${input.threadId}
       `;
       const jtis = row ? decodeStrings(row.proof_jtis) : [];
       const previousJtis = row ? decodeStrings(row.previous_proof_jtis) : [];
-      if (jtis.includes(input.proofJti) || previousJtis.includes(input.proofJti)) return false;
+      if (jtis.includes(input.proofJti) || previousJtis.includes(input.proofJti)) return null;
       const inWindow =
         row !== undefined && row.proof_window_start > nowSeconds - PROOF_WINDOW_SECONDS;
       yield* sql`
@@ -207,8 +274,22 @@ export const writeThread = Effect.fn("ActivityAccountStore.writeThread")(functio
           previous_proof_jtis: encodeStrings(inWindow ? previousJtis : jtis),
         })}
       `;
-      return true;
+      return { previous: row ? Option.getOrNull(decodeState(row.state)) : null };
     }),
+  );
+});
+
+/** Every thread state of the account's machines, whatever a card may show. */
+export const threadStates = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly state: string }>`
+    SELECT threads.state FROM threads
+    JOIN links ON links.environment_id = threads.environment_id
+      AND links.environment_public_key = threads.environment_public_key
+    WHERE threads.state <> 'null'
+  `;
+  return rows.flatMap((row) =>
+    Option.toArray(Option.flatMap(decodeState(row.state), Option.fromNullishOr)),
   );
 });
 

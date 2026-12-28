@@ -7,6 +7,18 @@ import { chooseDelivery, type TargetRow } from "../agentActivity/deliveryDecisio
 import type { DeviceCopy } from "./accountCopy.ts";
 import * as ActivityAccountStore from "./ActivityAccountStore.ts";
 
+const REGISTERED_FIELDS = [
+  "platform",
+  "app_version",
+  "bundle_id",
+  "aps_environment",
+  "push_token",
+  "preferences_json",
+] as const;
+
+type ObservedDevice = TargetRow &
+  Pick<DeviceCopy, "device_id" | (typeof REGISTERED_FIELDS)[number]>;
+
 /** A publish that Postgres already handled, with what it decided for this account. */
 export interface PublishObservation {
   readonly environmentId: string;
@@ -18,7 +30,7 @@ export interface PublishObservation {
   readonly notificationsEnabled: boolean;
   readonly liveActivitiesEnabled: boolean;
   readonly targets: ReadonlyArray<{
-    readonly device: Omit<DeviceCopy, "registered_at">;
+    readonly device: ObservedDevice;
     readonly decision: string;
   }>;
 }
@@ -43,20 +55,11 @@ export const describeDecision = (input: {
   return JSON.stringify(rest);
 };
 
-const REGISTERED_FIELDS = [
-  "platform",
-  "app_version",
-  "bundle_id",
-  "aps_environment",
-  "push_token",
-  "preferences_json",
-] as const;
-
 /** Applies a publish to this object's copy and lists where the copy disagrees with Postgres. */
 export const observePublish = Effect.fn("shadowPublish.observePublish")(function* (
   observation: PublishObservation,
 ) {
-  if ((yield* ActivityAccountStore.generation) === 0) {
+  if ((yield* ActivityAccountStore.account).generation === 0) {
     return { status: "not_copied" } satisfies PublishComparison;
   }
   const { environmentId, environmentPublicKey, state, nowMs } = observation;
@@ -73,7 +76,7 @@ export const observePublish = Effect.fn("shadowPublish.observePublish")(function
   ) {
     differences.push("link switches");
   }
-  if (!(yield* ActivityAccountStore.writeThread(observation))) differences.push("proof");
+  if ((yield* ActivityAccountStore.writeThread(observation)) === null) differences.push("proof");
 
   const devices = yield* ActivityAccountStore.devices;
   const liveDeviceIds = new Set(observation.targets.map(({ device }) => device.device_id));

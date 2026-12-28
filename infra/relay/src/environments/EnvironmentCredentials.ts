@@ -8,11 +8,16 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { and, eq, exists, inArray, isNull, lt, ne, notExists } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, ne, notExists } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 
+import * as PermissionOutbox from "../activity/PermissionOutbox.ts";
 import * as RelayDb from "../db.ts";
-import { relayEnvironmentCredentials, relayEnvironmentLinks } from "../persistence/schema.ts";
+import {
+  relayActivityAccounts,
+  relayEnvironmentCredentials,
+  relayEnvironmentLinks,
+} from "../persistence/schema.ts";
 
 export class EnvironmentCredentialCreatePersistenceError extends Schema.TaggedError<EnvironmentCredentialCreatePersistenceError>()(
   "EnvironmentCredentialCreatePersistenceError",
@@ -75,7 +80,17 @@ export interface EnvironmentCredentialPrincipal {
   readonly credentialId: string;
   readonly environmentId: string;
   readonly environmentPublicKey: string;
+  /** The account the environment is linked to, and who sends its activity. */
+  readonly userId: string;
+  readonly sender: "postgres" | "object";
 }
+
+/** The principal of the current request, for handlers that need more than the shared contract. */
+export const CurrentEnvironmentCredential =
+  Context.Reference<EnvironmentCredentialPrincipal | null>(
+    "t3code-relay/environments/EnvironmentCredentials/CurrentEnvironmentCredential",
+    { defaultValue: () => null },
+  );
 
 export class EnvironmentCredentials extends Context.Service<
   EnvironmentCredentials,
@@ -263,30 +278,29 @@ const make = Effect.gen(function* () {
           credentialId: relayEnvironmentCredentials.credentialId,
           environmentId: relayEnvironmentCredentials.environmentId,
           environmentPublicKey: relayEnvironmentCredentials.environmentPublicKey,
+          userId: relayEnvironmentLinks.userId,
+          mode: relayActivityAccounts.mode,
         })
         .from(relayEnvironmentCredentials)
+        .innerJoin(
+          relayEnvironmentLinks,
+          and(
+            eq(relayEnvironmentLinks.environmentId, relayEnvironmentCredentials.environmentId),
+            eq(
+              relayEnvironmentLinks.environmentPublicKey,
+              relayEnvironmentCredentials.environmentPublicKey,
+            ),
+            isNull(relayEnvironmentLinks.revokedAt),
+          ),
+        )
+        .leftJoin(
+          relayActivityAccounts,
+          eq(relayActivityAccounts.userId, relayEnvironmentLinks.userId),
+        )
         .where(
           and(
             eq(relayEnvironmentCredentials.credentialHash, credentialHash),
             isNull(relayEnvironmentCredentials.revokedAt),
-            exists(
-              new QueryBuilder()
-                .select({ userId: relayEnvironmentLinks.userId })
-                .from(relayEnvironmentLinks)
-                .where(
-                  and(
-                    eq(
-                      relayEnvironmentLinks.environmentId,
-                      relayEnvironmentCredentials.environmentId,
-                    ),
-                    eq(
-                      relayEnvironmentLinks.environmentPublicKey,
-                      relayEnvironmentCredentials.environmentPublicKey,
-                    ),
-                    isNull(relayEnvironmentLinks.revokedAt),
-                  ),
-                ),
-            ),
           ),
         )
         .limit(1)
@@ -309,6 +323,8 @@ const make = Effect.gen(function* () {
         credentialId: row.credentialId,
         environmentId: row.environmentId,
         environmentPublicKey: row.environmentPublicKey,
+        userId: row.userId,
+        sender: PermissionOutbox.isSentByObject(row.mode) ? "object" : "postgres",
       };
       isolateAcceptedCredentials.set(credentialHash, principal, nowMs);
       return Option.some(principal);

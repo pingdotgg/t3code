@@ -2,19 +2,31 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 
+import * as RelayConfiguration from "../Config.ts";
 import * as ActivityObjects from "./ActivityObjects.ts";
 import * as PermissionOutbox from "./PermissionOutbox.ts";
 
 const COPIES_PER_READ = 50;
 // Accounts beyond this many mean the activity Worker is in trouble, not single objects.
 const MAX_WAITING = 100;
+// Fewer than MAX_WAITING, or a round of accounts moving back would stop the watermark for everyone.
+const MOVES_PER_ROUND = 50;
 const DELIVERY_BUDGET_MS = 6_000;
 
 /** Brings account objects up to date, then proves which ones are. */
 export const deliverRound = Effect.gen(function* () {
   const outbox = yield* PermissionOutbox.PermissionOutbox;
   const objects = yield* ActivityObjects.ActivityObjects;
+  const { activityObjectsPercent = 0 } = yield* RelayConfiguration.RelayConfiguration;
   const startedAt = yield* Clock.currentTimeMillis;
+  const moved = yield* outbox.moveAccounts({
+    percent: activityObjectsPercent,
+    limit: MOVES_PER_ROUND,
+  });
+  yield* Effect.annotateCurrentSpan({
+    "relay.permission_feed.activated": moved.activated,
+    "relay.permission_feed.returned": moved.returned,
+  });
   let delivered = 0;
   while (true) {
     const pending = yield* outbox.pendingCopies({ limit: COPIES_PER_READ });
@@ -23,7 +35,17 @@ export const deliverRound = Effect.gen(function* () {
       ({ userId, copy }) =>
         objects.applyCopy({ userId, copy }).pipe(
           Effect.timeout("3 seconds"),
-          Effect.flatMap((generation) => outbox.markDelivered({ userId, generation })),
+          Effect.flatMap(({ generation, handedBack }) =>
+            outbox
+              .markDelivered({ userId, generation })
+              .pipe(
+                Effect.andThen(
+                  handedBack === null
+                    ? Effect.void
+                    : outbox.takeBack({ userId, state: handedBack }),
+                ),
+              ),
+          ),
           Effect.as(1),
           Effect.catchCause((cause) =>
             Effect.logWarning("Could not update an account's activity object", { cause }).pipe(
@@ -41,7 +63,7 @@ export const deliverRound = Effect.gen(function* () {
 
   // The time comes first: a change that commits after it is not part of what this proves.
   const provenAt = yield* Clock.currentTimeMillis;
-  const waiting = yield* outbox.pendingAccounts({ limit: MAX_WAITING + 1 });
+  const waiting = yield* outbox.waitingAccounts({ limit: MAX_WAITING + 1 });
   yield* Effect.annotateCurrentSpan({
     "relay.permission_feed.delivered": delivered,
     "relay.permission_feed.waiting": waiting.length,
@@ -63,19 +85,21 @@ const deliverRoundOrLog = deliverRound.pipe(
   Effect.catchCause((cause) => Effect.logWarning("Activity permission feed failed", { cause })),
 );
 
-/** One round, only if an account is waiting for it. */
-export const deliverLeftovers = PermissionOutbox.PermissionOutbox.pipe(
-  Effect.flatMap((outbox) => outbox.pendingAccounts({ limit: 1 })),
-  Effect.catchCause((cause) =>
-    Effect.logWarning("Could not read the activity permission outbox", { cause }).pipe(
-      Effect.as<ReadonlyArray<string>>([]),
-    ),
+/**
+ * Cron runs at most once a minute, so each run repeats the round until the next one is due. With no
+ * copied account there is nothing to deliver or prove.
+ */
+export const deliverForOneMinute = PermissionOutbox.PermissionOutbox.pipe(
+  Effect.flatMap((outbox) => outbox.hasCopies),
+  Effect.flatMap((hasCopies) =>
+    hasCopies
+      ? deliverRoundOrLog.pipe(
+          Effect.repeat(Schedule.fixed("10 seconds").pipe(Schedule.upTo({ times: 5 }))),
+          Effect.asVoid,
+        )
+      : Effect.void,
   ),
-  Effect.flatMap((waiting) => (waiting.length > 0 ? deliverRoundOrLog : Effect.void)),
-);
-
-/** Cron runs at most once a minute, so each run repeats the round until the next one is due. */
-export const deliverForOneMinute = deliverRoundOrLog.pipe(
-  Effect.repeat(Schedule.fixed("10 seconds").pipe(Schedule.upTo({ times: 5 }))),
-  Effect.asVoid,
+  Effect.catch((error) =>
+    Effect.logWarning("Could not read the activity permission outbox", { error }),
+  ),
 );

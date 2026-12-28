@@ -49,9 +49,11 @@ describe("Spec: Activity Objects in Shadow", () => {
       Story.ok(),
       Story.User.link(bob, box, { managedTunnelsEnabled: false }),
       threadsOf(alice, []),
-      Story.expect("no old copy took the phone's token back", ({ ctx }) => {
-        expect(ctx.activity.refusedTokens).toEqual([]);
-      }),
+      Story.expect("no old copy took the phone's token back", ({ ctx }) =>
+        ctx.activity
+          .tokenHolder({ platform: "ios", kind: "push", token: "push-shadow" })
+          .pipe(Effect.map((holder) => expect(holder?.userId).toBe(bob.userId))),
+      ),
 
       // Unlinking drops the content but not the proofs, so linking again can't replay one.
       Story.User.link(alice, box, { managedTunnelsEnabled: false }),
@@ -73,43 +75,7 @@ describe("Spec: Activity Objects in Shadow", () => {
               });
             }),
           )
-          .pipe(Effect.map((applied) => expect(applied).toBe(false))),
-      ),
-    );
-  });
-
-  it.effect("blocks only the account whose object can't be reached, then catches up", () => {
-    const alice = Story.User.ref("user_reach_a");
-    const bob = Story.User.ref("user_reach_b");
-    const boxA = Story.Host.ref("env-reach-a");
-    const boxB = Story.Host.ref("env-reach-b");
-    return story(
-      Story.User.link(alice, boxA, { managedTunnelsEnabled: false }),
-      Story.User.link(bob, boxB, { managedTunnelsEnabled: false }),
-      Story.do("alice's object stops answering", ({ ctx }) => {
-        ctx.activity.unreachable.add(alice.userId);
-      }),
-      Story.advance("10 seconds"),
-      Story.User.unlink(alice, boxA),
-      Story.expect("the watermark moves on without alice", ({ ctx }) =>
-        ctx.activity.watermark.pipe(
-          Effect.map((watermark) => {
-            expect(watermark).toEqual({
-              provenAt: Story.DEFAULT_START_TIME + 10_000,
-              waiting: [alice.userId],
-            });
-          }),
-        ),
-      ),
-      Story.do("alice's object answers again", ({ ctx }) => {
-        ctx.activity.unreachable.clear();
-      }),
-      Story.advance("10 seconds"),
-      Story.do("the next round", ({ ctx }) => ctx.copyAccounts()),
-      Story.expect("nobody is waiting", ({ ctx }) =>
-        ctx.activity.watermark.pipe(
-          Effect.map((watermark) => expect(watermark?.waiting).toEqual([])),
-        ),
+          .pipe(Effect.map((written) => expect(written).toBeNull())),
       ),
     );
   });

@@ -33,8 +33,8 @@ export interface TargetRow {
   readonly last_live_activity_delivery_at: string | null;
 }
 
-const MIN_LIVE_ACTIVITY_UPDATE_INTERVAL_MS = 15_000;
-const FRESHLY_ARMED_GRACE_MS = 2 * 60 * 1_000;
+export const MIN_LIVE_ACTIVITY_UPDATE_INTERVAL_MS = 15_000;
+export const FRESHLY_ARMED_GRACE_MS = 2 * 60 * 1_000;
 
 export type LiveActivityDeliveryKind = Extract<
   RelayDeliveryKind,

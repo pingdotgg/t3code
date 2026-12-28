@@ -44,6 +44,7 @@ import * as AgentActivityPublisher from "../../src/agentActivity/AgentActivityPu
 import * as ApnsDeliveries from "../../src/agentActivity/ApnsDeliveries.ts";
 import * as ApnsDeliveryQueue from "../../src/agentActivity/ApnsDeliveryQueue.ts";
 import * as ApnsProviderTokens from "../../src/agentActivity/ApnsProviderTokens.ts";
+import * as FcmClient from "../../src/agentActivity/FcmClient.ts";
 import * as FcmDeliveryQueueConsumer from "../../src/agentActivity/FcmDeliveryQueueConsumer.ts";
 import * as FcmDeliveryQueueSender from "../../src/agentActivity/FcmDeliveryQueueSender.ts";
 import * as IdentityProvider from "../../src/auth/IdentityProvider.ts";
@@ -884,6 +885,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
 ) {
   EnvironmentCredentials.__resetCredentialCachesForTest();
   ApnsProviderTokens.__resetApnsProviderTokenCacheForTest();
+  FcmClient.__resetFcmAccessTokensForTest();
 
   const boundaryCalls: Array<string> = [];
   const logBoundaryCall = (line: string) => {
@@ -892,6 +894,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
   const spans: Array<Tracer.NativeSpan> = [];
 
   const keys = Crypto.getTestKeys();
+  const rollout = { objectsPercent: 0 };
   const config: RelayConfiguration.RelayConfiguration["Service"] = {
     relayIssuer: Crypto.TEST_RELAY_ISSUER,
     apns: {
@@ -919,6 +922,9 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
       linkSecret: Redacted.make(Crypto.TEST_T3CHAT_SECRET),
     },
     activityShadowPercent: 100,
+    get activityObjectsPercent() {
+      return rollout.objectsPercent;
+    },
     ...options.config,
   };
 
@@ -934,7 +940,10 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     ),
   );
   const hookInbox = makeRealSqliteHookInbox(http.client, inboxMint);
-  const activity = yield* makeFakeActivityWorker;
+  const activity = yield* makeFakeActivityWorker(
+    { apns: config.apns, fcmServiceAccount: config.fcmServiceAccount },
+    http.client,
+  );
 
   const apnsJobs: Array<unknown> = [];
   const fcmJobs: Array<unknown> = [];
@@ -1084,6 +1093,8 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
 
   const run = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provide(effect, runtimeContext);
 
+  const activityFeed = { stopped: false };
+
   /** Copies every account that ever had a link to its activity object, as the feed would. */
   const copyAccounts = Effect.fn("RelayStory.copyAccounts")(function* () {
     yield* Effect.promise(() =>
@@ -1134,6 +1145,8 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
   });
 
   const fetch = Effect.fn("RelayStory.fetch")(function* (pathOrUrl: string, init?: RequestInit) {
+    // The feed runs every 10 seconds, so a request always follows a recent round.
+    if (!activityFeed.stopped) yield* copyAccounts();
     const url = pathOrUrl.startsWith("http")
       ? pathOrUrl
       : `${Crypto.TEST_RELAY_ISSUER}${pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`}`;
@@ -1145,7 +1158,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
       webHandler(new Request(url, { ...init, headers })),
     );
     const text = yield* Effect.promise(() => response.text());
-    yield* copyAccounts();
+    if (!activityFeed.stopped) yield* copyAccounts();
     return {
       status: response.status,
       headers: response.headers,
@@ -1223,6 +1236,8 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     http,
     hookInbox,
     activity,
+    activityFeed,
+    rollout,
     queues: { apnsJobs, fcmJobs, tunnelReleaseJobs },
     emails: {
       sent: sentEmails,

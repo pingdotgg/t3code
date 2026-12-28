@@ -15,6 +15,7 @@ export class PermissionWatermarkObject extends Cloudflare.DurableObject<
     readonly advance: (
       watermark: Watermark,
     ) => Effect.Effect<Watermark | null, never, Alchemy.RuntimeContext>;
+    readonly read: () => Effect.Effect<Watermark | null, never, Alchemy.RuntimeContext>;
   }
 >()("PermissionWatermarkObject") {}
 
@@ -28,6 +29,7 @@ export const layer = PermissionWatermarkObject.make(
       yield* run(PermissionWatermarkStore.migrate);
       return {
         advance: (watermark: Watermark) => run(PermissionWatermarkStore.advance(watermark)),
+        read: () => run(PermissionWatermarkStore.read),
       };
     });
   }),
