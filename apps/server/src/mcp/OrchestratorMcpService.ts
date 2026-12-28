@@ -4250,18 +4250,17 @@ const make = Effect.gen(function* () {
                     ),
                   ),
                 );
-              let group = projection.thread.group ?? null;
               // A retry leaves the thread's group to the user. One that raced the first call
-              // only shows as a replay. An explicit group or null opts out of launch grouping.
-              if (request.group === undefined && !isRetryOfAcceptedCreation && !created.replayed) {
-                const joined = yield* SpawnGroup.groupSpawnedThread(
-                  scope,
-                  threadManagement,
-                  scope.thread.threadId,
-                  (spawnGroup) => SpawnGroup.joinSpawnGroup(threadManagement, threadId, spawnGroup),
-                );
-                if (joined !== null) group = joined;
-              }
+              // only shows as a replay. A group the agent chose, or null, stands.
+              const joined =
+                request.group === undefined && !isRetryOfAcceptedCreation && !created.replayed
+                  ? yield* SpawnGroup.groupSpawnedThread(
+                      scope,
+                      threadManagement,
+                      scope.thread.threadId,
+                      (group) => SpawnGroup.joinSpawnGroup(threadManagement, threadId, group),
+                    )
+                  : null;
               return {
                 threadId,
                 link: formatThreadLink(
@@ -4275,7 +4274,9 @@ const make = Effect.gen(function* () {
                 creationSource: projection.thread.creationSource,
                 providerInstanceId: projection.thread.modelSelection.instanceId,
                 model: projection.thread.modelSelection.model,
-                group,
+                ...(scope.threadGroups === true
+                  ? { group: joined ?? projection.thread.group ?? null }
+                  : {}),
               } satisfies OrchestratorMcpCreatedThread;
             }),
           { concurrency: 1 },

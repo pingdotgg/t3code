@@ -12,5 +12,4 @@ it("keeps a Myanmar vowel sign with its letter when the name is cut", () => {
     },
   });
   assert.equal(group?.name, "a".repeat(79));
-  assert.equal(group?.auto, true);
 });

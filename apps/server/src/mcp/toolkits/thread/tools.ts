@@ -90,7 +90,7 @@ const commandTool = {
     SecureRandom.SecureRandom,
   ],
 };
-// Its own tool, so a machine with Labs → Thread groups off advertises nothing about groups.
+// Its own tool, so a machine with Labs → Thread groups off does not offer it.
 const ThreadGroupTool = Tool.make("t3_thread_group", {
   ...commandTool,
   description:

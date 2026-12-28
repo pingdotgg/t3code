@@ -137,6 +137,14 @@ it("advertises null for t3_queue beforeRunId, which moves a queued message to th
   });
 });
 
+it("advertises null for the launch tools' group, which starts a thread ungrouped", () => {
+  const launch = advertisedOptions(ProjectToolkit.tools.t3_thread_launch, ["group"]);
+  expect(launch).toMatchObject({ anyOf: [{ type: "object" }, { type: "null" }] });
+  expect(advertisedOptions(OrchestratorToolkit.tools.create_threads, ["threads"])).toMatchObject({
+    items: { properties: { group: launch } },
+  });
+});
+
 it("advertises null for the nested model selection ids t3_thread_import accepts as null", () => {
   expect(
     advertisedOptions(ProjectToolkit.tools.t3_thread_import, ["modelSelection"]),

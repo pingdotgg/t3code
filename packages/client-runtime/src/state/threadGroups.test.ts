@@ -1,41 +1,7 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  createThreadGroupDestinationsCache,
-  dormantAutoGroupIds,
-  threadGroupDestinations,
-} from "./threadGroups.ts";
-
-describe("dormantAutoGroupIds", () => {
-  const member = (
-    id: string,
-    group: { readonly id: string; readonly name: string; readonly auto?: boolean } | null,
-    options: { readonly archivedAt?: string | null; readonly settled?: boolean } = {},
-  ) => ({
-    archivedAt: options.archivedAt ?? null,
-    settledOverride: options.settled === true ? ("settled" as const) : null,
-    group,
-  });
-
-  it("counts every open member of an auto-created group by group id", () => {
-    const auto = { id: "auto", name: "Launch", auto: true };
-    const plainSameId = { id: "auto", name: "Launch" };
-    // A member that joined with a plain {id, name} still counts as the second open member.
-    expect(dormantAutoGroupIds([member("a", auto), member("b", plainSameId)])).toEqual(new Set());
-    expect(
-      dormantAutoGroupIds([member("a", auto), member("b", plainSameId, { settled: true })]),
-    ).toEqual(new Set(["auto"]));
-    expect(
-      dormantAutoGroupIds([
-        member("a", plainSameId),
-        member("b", { id: "auto", name: "Launch", auto: true }, { archivedAt: "2026-01-01" }),
-      ]),
-    ).toEqual(new Set(["auto"]));
-    // User-created groups never become dormant.
-    expect(dormantAutoGroupIds([member("a", { id: "mine", name: "Mine" })])).toEqual(new Set());
-  });
-});
+import { createThreadGroupDestinationsCache, threadGroupDestinations } from "./threadGroups.ts";
 
 describe("threadGroupDestinations", () => {
   it("offers a new thread only where one can start, and names machines when they differ", () => {

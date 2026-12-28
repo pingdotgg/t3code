@@ -35,8 +35,6 @@ export const joinSpawnGroup = (threads: Threads, threadId: ThreadId, group: Thre
 type Batch = {
   launches: number;
   made: ThreadGroup[];
-  /** The group an ungrouped parent's racing launches share before the first claim lands. */
-  candidate: ThreadGroup | undefined;
   readonly joined: Set<string>;
   /** Set while the parent leaves an empty group. A launch that starts meanwhile waits for it. */
   undoing: Deferred.Deferred<void> | undefined;
@@ -48,7 +46,6 @@ const enterBatch = (parentId: ThreadId) =>
     const batch: Batch = batches.get(parentId) ?? {
       launches: 0,
       made: [],
-      candidate: undefined,
       joined: new Set<string>(),
       undoing: undefined,
     };
@@ -61,7 +58,6 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
   Effect.suspend(() => {
     batch.launches -= 1;
     if (batch.launches > 0 || batch.undoing !== undefined) return Effect.void;
-    batch.candidate = undefined;
     const empty = batch.made.filter((group) => !batch.joined.has(group.id));
     batch.made = [];
     batch.joined.clear();
@@ -97,10 +93,10 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
   });
 
 /**
- * Groups a thread that `parentId` just launched, while Thread groups is on. An ungrouped parent
- * joins a new group first, so racing launches share it, and leaves it if no thread joins.
- * Never call it for a retry. A linked launch cannot tell, so it passes `once`, a key that lets
- * the parent's command run one time per launched thread.
+ * Groups a thread `parentId` just launched, while Thread groups is on, and returns its group. An
+ * ungrouped parent joins a new group first, so racing launches share it, and leaves it if none join.
+ * Never call it for a retry. A linked launch cannot tell, so it passes `once`, a key that lets the
+ * parent's command run one time per launched thread.
  */
 export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(function* <E, R>(
   scope: McpInvocationScope,
@@ -132,11 +128,7 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
   const parent = yield* threads.getThreadShell(parentId).pipe(Effect.orElseSucceed(() => null));
   // A subagent made before subagents stopped inheriting groups still carries its parent's.
   if (parent === null || !canShareGroup(parent)) return null;
-  let made: ThreadGroup | undefined;
-  if (parent.group == null) {
-    made = batch.candidate ?? newGroupFor(parent);
-    if (made !== undefined) batch.candidate = made;
-  }
+  const made = parent.group ? undefined : newGroupFor(parent);
   let group = parent.group ?? made;
   if (group === undefined) return null;
   if (made !== undefined || once !== undefined) {
@@ -157,9 +149,7 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
         }),
         Effect.tap((claim) =>
           Effect.sync(() => {
-            if (made === undefined) return;
-            if (claim === "claimed") batch.made.push(made);
-            if (batch.candidate?.id === made.id) batch.candidate = undefined;
+            if (claim === "claimed" && made !== undefined) batch.made.push(made);
           }),
         ),
         Effect.uninterruptible,
@@ -175,17 +165,12 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
     if (group === undefined) return null;
   }
   const used = group;
-  let joined: ThreadGroup | null = null;
-  yield* joinChild(used).pipe(
+  return yield* joinChild(used).pipe(
     Effect.onExit((exit) =>
       Effect.sync(() => {
-        if (Exit.isSuccess(exit) || Exit.hasInterrupts(exit)) {
-          batch.joined.add(used.id);
-          joined = used;
-        }
+        if (Exit.isSuccess(exit) || Exit.hasInterrupts(exit)) batch.joined.add(used.id);
       }),
     ),
-    Effect.ignore,
+    Effect.match({ onSuccess: () => used, onFailure: () => null }),
   );
-  return joined;
 });

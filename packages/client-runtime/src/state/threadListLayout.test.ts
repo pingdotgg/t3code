@@ -136,30 +136,6 @@ describe("buildThreadListItems", () => {
     );
   });
 
-  it("keeps an auto-created group the shell left visible instead of recounting filtered rows", () => {
-    const autoGroup = { id: "auto", name: "Launch week", auto: true };
-    // Navigation may hide another open member through the tag filter; the shell already
-    // decided this group is live, so partition must not treat the visible member as solo.
-    const activeMember = {
-      ...active!,
-      id: ThreadId.make("auto-active"),
-      group: autoGroup,
-      settledOverride: null,
-    };
-    const layout = buildThreadListItems({
-      threads: [activeMember],
-      environmentId: null,
-      searchQuery: "",
-      now: NOW,
-      workingShelfEnabled: false,
-    });
-
-    expect(layout.items.map((item) => item.thread.group)).toEqual([autoGroup]);
-    expect((layout.groupHeadings ?? []).map((heading) => heading.heading.group.name)).toEqual([
-      "Launch week",
-    ]);
-  });
-
   it("lays out collapsible group headings and shares snooze wake labels", () => {
     const groupA = { id: "group-a", name: "Alpha" };
     const icon = { kind: "lucide", name: "bug", color: "red" } as const;
@@ -235,15 +211,6 @@ describe("buildThreadListItems", () => {
     expect(threadGroupEdits({ ...draft, iconName: undefined }, members)[0]?.group).toEqual({
       id: groupA.id,
       name: live.name,
-    });
-    const autoLive = { ...live, auto: true };
-    expect(
-      threadGroupEdits({ ...draft, iconName: undefined }, [{ ...active!, group: autoLive }])[0]
-        ?.group,
-    ).toEqual({
-      id: groupA.id,
-      name: live.name,
-      auto: true,
     });
     expect(threadGroupHeadingsEqual(heading, { ...heading, group: groupA })).toBe(false);
     expect(rows[0]).toMatchObject({ heading: { pullRequestCount: 2 } });

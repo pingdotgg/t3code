@@ -229,25 +229,11 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
 
   const apply = async (target: ThreadGroup | null) => {
     setBusy(true);
-    // A rename or ungroup covers every persisted member, including dormant auto groups and
-    // threads a filter or the archive hides.
-    const shellsByRef = new Map(
-      readThreadShells().map((thread) => [`${thread.environmentId}:${thread.id}`, thread]),
-    );
+    // A rename or ungroup covers every member, including threads a filter or the archive hides.
     const targets =
       request.kind === "add"
         ? pendingThreads
-        : [
-            ...enabledEnvironmentIds(appAtomRegistry.get(environmentCatalog.catalogValueAtom)),
-          ].flatMap((environmentId) =>
-            (
-              appAtomRegistry.get(threadFamilies.snapshotAtom(environmentId))?.threads ?? []
-            ).flatMap((thread) => {
-              if (thread.group?.id !== request.group.id) return [];
-              const shell = shellsByRef.get(`${environmentId}:${thread.id}`);
-              return shell ? [{ ...shell, group: thread.group }] : [];
-            }),
-          );
+        : readThreadShells().filter((thread) => thread.group?.id === request.group.id);
     // A thread may move away and back while another server is still saving.
     const attempt = pendingThreadsAtom(
       request.kind === "add" ? targets.map((thread) => ({ thread, conflict: true })) : [],
@@ -263,15 +249,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
         : undefined;
     const releaseCreated = creating && appAtomRegistry.mount(creating);
     const release = appAtomRegistry.mount(attempt);
-    const failed = await setGroups(
-      targets.map((thread) => ({
-        thread,
-        group:
-          target && target.id === thread.group?.id && thread.group?.auto === true
-            ? { ...target, auto: true }
-            : target,
-      })),
-    );
+    const failed = await setGroups(targets.map((thread) => ({ thread, group: target })));
     const duringSave = appAtomRegistry.get(attempt);
     const observed = creating && appAtomRegistry.get(creating);
     releaseCreated?.();

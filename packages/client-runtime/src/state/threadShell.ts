@@ -26,7 +26,7 @@ import {
   threadFollowsConnection,
   threadRuntimeIsActive,
 } from "./models.ts";
-import { createListedThreadGroupsCache, dormantAutoGroupIds } from "./threadGroups.ts";
+import { createListedThreadGroupsCache } from "./threadGroups.ts";
 import { hasUnseenPermissionDenial } from "./threadSettled.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
@@ -609,35 +609,17 @@ export function createEnvironmentThreadShellAtoms(input: {
     return phased;
   };
 
-  const dormantAutoGroupsAtom = Atom.make((get) => {
-    const threads: OrchestrationV2ThreadShell[] = [];
-    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
-      if (!get(input.threadGroupsEnabledAtom(environmentId))) continue;
-      threads.push(...(get(input.snapshotAtom(environmentId))?.threads ?? EMPTY_THREADS));
-    }
-    return dormantAutoGroupIds(threads);
-  }).pipe(
-    Atom.withEquality(
-      (left: ReadonlySet<string>, right: ReadonlySet<string>) =>
-        left.size === right.size && [...left].every((id) => right.has(id)),
-    ),
-    Atom.withLabel("environment-dormant-auto-thread-groups"),
-  );
-
   // One copy for each thread, so rows keep their identity between snapshots.
   const ungrouped = new WeakMap<OrchestrationV2ThreadShell, OrchestrationV2ThreadShell>();
   const environmentThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): ReadonlyArray<OrchestrationV2ThreadShell> => {
       let threads = get(input.snapshotAtom(environmentId))?.threads ?? EMPTY_THREADS;
-      const groupsEnabled = get(input.threadGroupsEnabledAtom(environmentId));
-      const dormantAutoGroups = get(dormantAutoGroupsAtom);
-      const hidesGroup = (group: OrchestrationV2ThreadShell["group"]) =>
-        group !== undefined &&
-        group !== null &&
-        (!groupsEnabled || dormantAutoGroups.has(group.id));
-      if (threads.some((thread) => hidesGroup(thread.group))) {
+      if (
+        !get(input.threadGroupsEnabledAtom(environmentId)) &&
+        threads.some((thread) => thread.group)
+      ) {
         threads = threads.map((thread) => {
-          if (!hidesGroup(thread.group)) return thread;
+          if (!thread.group) return thread;
           let copy = ungrouped.get(thread);
           if (!copy) ungrouped.set(thread, (copy = { ...thread, group: null }));
           return copy;

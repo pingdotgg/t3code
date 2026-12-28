@@ -128,7 +128,9 @@ const compact = (
               ),
             ]),
           )
-        : compact(value, false);
+        : key === "items" && Predicate.isObject(value)
+          ? compact(value, false, keepsNull, `${path}/[]`)
+          : compact(value, false);
   }
   if (Array.isArray(result.anyOf)) {
     const branches = result.anyOf
@@ -148,9 +150,11 @@ const compact = (
   return result;
 };
 
-/** Paths of the properties annotated `advertiseNull`, through objects nested directly in objects. */
+/** Paths of the properties annotated `advertiseNull`, through nested objects and arrays of them. */
 const advertiseNullPaths = (ast: SchemaAST.AST, path = ""): ReadonlyArray<string> => {
   const encoded = SchemaAST.toEncoded(ast);
+  if (SchemaAST.isArrays(encoded))
+    return encoded.rest.flatMap((item) => advertiseNullPaths(item, `${path}/[]`));
   if (!SchemaAST.isObjects(encoded)) return [];
   return encoded.propertySignatures.flatMap(({ name, type }) => {
     const propertyPath = `${path}/${String(name)}`;

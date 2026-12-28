@@ -20,6 +20,7 @@ import {
   OrchestratorMcpClientRequestId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  OrchestratorMcpLaunchGroup,
   OrchestratorMcpModelSelection,
   OrchestratorMcpThreadImportInput,
   OrchestratorMcpThreadImportResult,
@@ -198,7 +199,7 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    "Top-level thread. Task in `message`. Inherits project, model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`. With Thread groups on, launches from a thread group with it unless `group: null` (ungrouped, caller untouched); a `group` starts only the new thread in it. Result `group` shows where it landed. Reuse `clientRequestId` to retry or check via `t3_thread_list`. Follow: `t3_thread_read`/`t3_thread_wait`. Cite `link`.",
+    "Top-level thread. Task in `message`. Inherits project, model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`. Reuse `clientRequestId` to retry or check via `t3_thread_list`. Follow: `t3_thread_read`/`t3_thread_wait`. Cite `link`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -236,12 +237,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
       }),
     ),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
-    group: Schema.optional(
-      Schema.NullOr(ThreadGroup).annotate({
-        description:
-          "`null`: ungrouped, caller untouched; omit: group with caller; group: only this thread.",
-      }),
-    ),
+    group: OrchestratorMcpLaunchGroup,
     notifyOnCompletion: Schema.optional(
       Schema.Boolean.annotate({
         description:
@@ -260,6 +256,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     modelSelection: ModelSelection,
     runId: Schema.NullOr(RunId),
     status: Schema.NullOr(OrchestrationV2RunStatus),
+    /** The group it is in, or null. Absent while Thread groups is off. */
     group: Schema.optional(Schema.NullOr(ThreadGroup)),
   }),
   dependencies: [
