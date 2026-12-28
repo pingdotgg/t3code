@@ -337,8 +337,10 @@ it("deletes removed files only after the draft metadata write succeeds", async (
 
   restoreDraftAttachments(key, environmentId, [attachment]);
   await flushComposerDrafts();
+  removeCacheFiles.mockClear();
   removeDraftAttachment(key, environmentId, attachment.id);
   await flushComposerDrafts();
+  expect(removeCacheFiles).toHaveBeenCalledTimes(1);
   expect(removeCacheFiles).toHaveBeenCalledWith(attachment.path);
   setWriteError(null);
 });
