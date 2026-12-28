@@ -1710,6 +1710,45 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("does not list checks as passing while a required check has not reported", () =>
+    Effect.gen(function* () {
+      const rollup = {
+        state: "SUCCESS",
+        contexts: {
+          nodes: [checkRun({ name: "Label", conclusion: "SUCCESS" })],
+          pageInfo: lastPage,
+        },
+      };
+      mockedExecute.mockReturnValue(
+        Effect.succeed(
+          searchPage([
+            {
+              ...searchItem(7, "acme/web", "2026-07-03T00:00:00Z"),
+              state: "OPEN",
+              baseRef: { refUpdateRule: null, rules: branchRules([requiredChecksRule("Check")]) },
+              potentialMergeCommit: null,
+              statusCheckRollup: rollup,
+              commits: { nodes: [{ commit: { statusCheckRollup: rollup } }] },
+              stack: null,
+              stackEntry: null,
+            },
+          ]),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const batch = yield* cli.searchPullRequests({
+        cwd: "/w",
+        host: "github.com",
+        repositories: ["acme/web"],
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 10,
+      });
+      expect(batch.items.map((item) => item.checksState)).toEqual(["pending"]);
+    }),
+  );
+
   it.effect("files each searched row under the repository it came from", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValue(
