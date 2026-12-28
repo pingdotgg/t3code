@@ -316,6 +316,7 @@ export function markdownHtmlContent(
     readonly inTableCell?: boolean;
     /** `markdownHtmlTags(content)`, when the caller already has it. */
     readonly tags?: readonly RegExpExecArray[];
+    readonly onTrimmedPath?: (() => void) | undefined;
   } = {},
 ): string {
   const tags = options.tags ?? markdownHtmlTags(content);
@@ -340,7 +341,10 @@ export function markdownHtmlContent(
     if (replacement === "[" && partsEndInBang(result))
       result[result.length - 1] = `${result.at(-1)!.slice(0, -1)}\\!`;
     if (/^<\/summary\s*>/i.test(match[0])) {
-      append(result.splice(titleStart).join("").replace(TITLE_LINE, "$1"));
+      const title = result.splice(titleStart).join("");
+      const trimmed = title.replace(TITLE_LINE, "$1");
+      if (trimmed !== title && absoluteFilePathMatches(title).length > 0) options.onTrimmedPath?.();
+      append(trimmed);
       titleStart = Infinity;
     }
     append(
@@ -421,7 +425,11 @@ export function markdownHasHtml(markdown: string): boolean {
   return holdsHtml(parse(markdown));
 }
 
-export function markdownWithHtml(markdown: string): string {
+/**
+ * `onTrimmedPath` hears of a file path in a title that lost the space around it: `fileLinkChecks`
+ * may miss it, as `**` can now touch the path.
+ */
+export function markdownWithHtml(markdown: string, onTrimmedPath?: () => void): string {
   if (!MAY_HOLD_HTML.test(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: Array<{ start: number; end: number; content: string }> = [];
@@ -474,6 +482,7 @@ export function markdownWithHtml(markdown: string): string {
         inTableCell,
         following,
         tags: childTags.get(child),
+        onTrimmedPath,
       });
       if (start === undefined || end === undefined) continue;
       // Text before an outermost link is never edited, so this edit cannot overlap another.
@@ -536,8 +545,6 @@ export interface FileLinkChecks {
   readonly prose: boolean;
 }
 
-const BOLD_PATH_START = /\*\*(?:\/|file:\/|[a-z]:[\\/])/i;
-
 /** `markdown` is as `markdownForNativeParsing` returns it. */
 export function fileLinkChecks(markdown: string, fileLink: RegExp): FileLinkChecks {
   let inlineCode = false;
@@ -551,12 +558,7 @@ export function fileLinkChecks(markdown: string, fileLink: RegExp): FileLinkChec
   }
   // The host's drive path capability is in which inline code pattern the caller chose.
   const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
-  const prose =
-    absoluteFilePathMatches(markdown, drivePaths, true).length > 0 ||
-    // `**` right before a path, as `markdownWithHtml` writes a `<summary>`, hides where it starts.
-    (BOLD_PATH_START.test(markdown) &&
-      absoluteFilePathMatches(markdown.replace(/\*+/g, " "), drivePaths).length > 0);
-  return { inlineCode, prose };
+  return { inlineCode, prose: absoluteFilePathMatches(markdown, drivePaths, true).length > 0 };
 }
 
 /** Links file paths, and writes bare URLs as `<url>` for md4c (see markdownNativeAutolinks). */
@@ -799,12 +801,24 @@ function markdownWithImageParagraphs(markdown: string): string {
 }
 
 // HTML wrappers can expose Markdown that wasn't in the first AST, so normalize them first.
-function normalizedMarkdown(markdown: string): string {
-  return markdownWithWindowsPathDestinations(markdownWithHtml(markdown));
+function normalizedMarkdown(markdown: string, onTrimmedPath?: () => void): string {
+  return markdownWithWindowsPathDestinations(markdownWithHtml(markdown, onTrimmedPath));
 }
 
-export function markdownForNativeParsing(markdown: string): string {
-  return markdownWithImageParagraphs(normalizedMarkdown(markdown));
+export function markdownForNativeParsing(markdown: string, onTrimmedPath?: () => void): string {
+  return markdownWithImageParagraphs(normalizedMarkdown(markdown, onTrimmedPath));
+}
+
+/** `markdownForNativeParsing`, with the checks to pass on to the file link pass after it. */
+export function markdownForFileLinks(
+  markdown: string,
+  documentChecks?: FileLinkChecks,
+): readonly [markdown: string, checks: FileLinkChecks | undefined] {
+  let checks = documentChecks;
+  const prepared = markdownForNativeParsing(markdown, () => {
+    checks = { inlineCode: documentChecks?.inlineCode === true, prose: true };
+  });
+  return [prepared, checks];
 }
 
 export function parseMarkdownDocument(markdown: string): Root {
@@ -816,13 +830,8 @@ export function markdownForNativeRendering(
   fileLink: RegExp | undefined,
   documentChecks?: FileLinkChecks,
 ): string {
-  return transformNativeMarkdown(
-    markdownForNativeParsing(markdown),
-    fileLink,
-    true,
-    true,
-    documentChecks,
-  );
+  const [prepared, checks] = markdownForFileLinks(markdown, documentChecks);
+  return transformNativeMarkdown(prepared, fileLink, true, true, checks);
 }
 
 /** Native media slots only cover standalone images; nested file embeds must become links. */

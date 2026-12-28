@@ -10,6 +10,7 @@ import {
   markdownWithInlineFileLinks,
   markdownWithHtml,
 } from "./markdownDocument";
+import { wholeNativeMarkdown } from "./nativeMarkdownStream";
 
 const rewrite = (markdown: string) =>
   markdownWithInlineFileLinks(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
@@ -117,10 +118,15 @@ describe("inline code that names a file", () => {
     }
   });
 
-  it("links a path that fills a collapsible title", () => {
-    expect(rewrite(markdownWithHtml("<summary> /tmp/foo_bar.md </summary>"))).toBe(
-      "\n\n**[/tmp/foo_bar.md](</tmp/foo_bar.md>)**\n\n",
-    );
+  it.each([
+    ["/tmp/a_b.md first", "**[/tmp/a_b.md](</tmp/a_b.md>) first**"],
+    ["See /tmp/a_b.md", "**See [/tmp/a_b.md](</tmp/a_b.md>)**"],
+  ])("links a path at the edge of a collapsible title: %s", (title, expected) => {
+    const markdown = `- <details><summary> ${title} </summary>Body</details>`;
+    const fileLink = ENRICHED_INLINE_FILE_LINK_REGEX;
+    expect(markdownForNativeRendering(markdown, fileLink)).toContain(expected);
+    const options = { fileLink, math: false, fileEmbedLabel: () => null };
+    expect(wholeNativeMarkdown(markdown, options).markdown).toContain(expected);
   });
 
   it("keeps commands, identifiers and URLs as code", () => {

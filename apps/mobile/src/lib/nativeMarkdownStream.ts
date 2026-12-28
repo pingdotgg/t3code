@@ -4,6 +4,7 @@ import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 import {
   type FileLinkChecks,
   fileLinkChecks,
+  markdownForFileLinks,
   markdownForNativeParsing,
   markdownForNativeRendering,
   markdownHasHtml,
@@ -40,11 +41,8 @@ export function wholeNativeMarkdown(
     const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks);
     return { markdown: markdownWithTextDirection(rendered, math), fileHrefs: NO_FILE_HREFS };
   }
-  const content = markdownWithInlineFileLinks(
-    markdownForNativeParsing(markdown),
-    fileLink,
-    documentChecks,
-  );
+  const [prepared, checks] = markdownForFileLinks(markdown, documentChecks);
+  const content = markdownWithInlineFileLinks(prepared, fileLink, checks);
   const files = markdownWithFileEmbeds(content, fileEmbedLabel);
   return {
     markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), math),
