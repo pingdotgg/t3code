@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -33,7 +34,6 @@ import { Shimmer } from "../../ui/Shimmer.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
-import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
 
 type HandoffProvider = ServerProvider & {
   readonly driverKind: ServerProvider["driver"];
@@ -48,7 +48,7 @@ function handoffEndpointsAtom(
   const ref = scopeThreadRef(environmentId, sourceThreadId);
   return Atom.make((get) => {
     if (item.type !== "handoff") return null;
-    const projection = get(environmentThreadDetails.threadAtom(ref))?.projection;
+    const projection = get(environmentThreadDetails.threadOutlineAtom(ref))?.projection;
     const next = resolveHandoffEndpoints(item, projection?.runs ?? []);
     if (JSON.stringify(next) !== JSON.stringify(previous)) previous = next;
     return previous;
