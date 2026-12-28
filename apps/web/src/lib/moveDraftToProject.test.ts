@@ -243,14 +243,23 @@ it.each([
   { name: "the superseded checkout settles first", supersededFirst: true },
   { name: "the newer checkout settles first", supersededFirst: false },
 ])("keeps a send waiting for the newest checkout: $name", async ({ supersededFirst }) => {
+  const settlementOrder: string[] = [];
+  const recordSettlement = <T>(label: string, promise: Promise<T>) =>
+    promise.then((value) => {
+      settlementOrder.push(label);
+      return value;
+    });
   const store = useComposerDraftStore.getState();
   store.setDraftThreadContext(draftId, { branch: "main", worktreePath: null, envMode: "local" });
   const superseded = Promise.withResolvers<boolean>();
   const newest = Promise.withResolvers<boolean>();
+  const supersededSettled = recordSettlement("superseded checkout", superseded.promise);
   trackPendingDraftCheckout(draftId, currentRef, superseded.promise);
   const send = readPendingWorkspaceDefault(draftId);
   expect(send).not.toBeNull();
+  const sendSettled = recordSettlement("send", send!);
 
+  const newestSettled = recordSettlement("newest checkout", newest.promise);
   trackPendingDraftCheckout(draftId, currentRef, newest.promise);
   if (supersededFirst) {
     superseded.resolve(false);
@@ -262,6 +271,8 @@ it.each([
     superseded.resolve(false);
   }
 
+  await Promise.all([supersededSettled, newestSettled, sendSettled]);
+  expect(settlementOrder.indexOf("newest checkout")).toBeLessThan(settlementOrder.indexOf("send"));
   expect(await send).toBe(true);
   expect(readPendingWorkspaceDefault(draftId)).toBeNull();
 });
