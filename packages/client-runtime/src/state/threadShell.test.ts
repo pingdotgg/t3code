@@ -19,6 +19,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+import { matchComposerThreadItems } from "../composerThreadItems.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
@@ -26,7 +27,7 @@ import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
-import { filterSearchableThreads } from "./threadSearch.ts";
+import { filterSearchableThreads, makeThreadOpenLedger } from "./threadSearch.ts";
 import { resolveThreadListRowStatus, resolveThreadListStatus } from "./threadStatus.ts";
 import {
   childThreadInputsTitle,
@@ -1009,6 +1010,105 @@ describe("v2 thread shell lists", () => {
     disposeInputs();
     disposeParent();
     disposeNavigation();
+    registry.dispose();
+  });
+
+  it("lists a task on its own when only the continuation tells that its parent moved", () => {
+    const destinationId = EnvironmentId.make("destination-environment-v2");
+    const {
+      registry,
+      threads,
+      snapshotAtom,
+      shellStateAtom,
+      connectionPhaseAtom,
+      catalogValueAtom,
+    } = makeHarness([environmentId, remoteEnvironmentId, destinationId]);
+    // The old machine went offline before this client heard of the move, so its copy is unmarked.
+    const copy = { ...v2ThreadShell, id: ThreadId.make("copy"), title: "Parent" };
+    const child = (id: string, lineage: Partial<OrchestrationV2ThreadShell["lineage"]>) => ({
+      ...copy,
+      id: ThreadId.make(id),
+      lineage: { ...copy.lineage, parentThreadId: copy.id, ...lineage },
+    });
+    const subagent = child("copy-subagent", { relationshipToParent: "subagent" });
+    const sideChat = child("copy-side-chat", { sideChat: true });
+    const continuation = {
+      ...copy,
+      id: ThreadId.make("continuation"),
+      movedFrom: { environmentId, threadId: copy.id },
+    };
+    const setThreads = (id: EnvironmentId, ...listed: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+      registry.set(snapshotAtom(id), { ...v2ShellSnapshot, threads: listed });
+    setThreads(environmentId, copy, subagent, sideChat);
+    registry.set(connectionPhaseAtom(environmentId), "offline");
+    registry.set(shellStateAtom(environmentId), { status: "cached", removedAt: new Map() });
+    const dispose = registry.mount(threads.navigationThreadShellsAtom);
+
+    for (const parent of [copy, subagent, sideChat]) {
+      const task = {
+        ...v2ThreadShell,
+        id: ThreadId.make("task"),
+        title: "Delegated task",
+        delegatedFrom: { environmentId, threadId: parent.id, title: parent.title },
+      };
+      setThreads(remoteEnvironmentId, task);
+      const reach = () => {
+        const visible = registry.get(threads.visibleThreadShellsAtom);
+        const ref = { environmentId: remoteEnvironmentId, threadId: task.id };
+        return {
+          rows: registry.get(threads.navigationThreadShellsAtom).map((thread) => thread.id),
+          parentMoved: registry.get(threads.threadShellAtom(ref))?.parentMoved,
+          search: filterSearchableThreads(visible).map((thread) => thread.id),
+          picker: matchComposerThreadItems({
+            shells: visible,
+            environmentId: destinationId,
+            linkedEnvironments: new Map([[remoteEnvironmentId, "Remote"]]),
+            excludeThreadId: null,
+            query: "delegated",
+            now: 0,
+            threadOpens: makeThreadOpenLedger(),
+          }).length,
+        };
+      };
+      const underCopy = { rows: ["copy"], parentMoved: false, search: ["copy"], picker: 0 };
+      const onItsOwn = {
+        rows: ["task", "continuation"],
+        parentMoved: true,
+        search: ["task", "continuation"],
+        picker: 1,
+      };
+
+      setThreads(destinationId);
+      expect(reach()).toEqual(underCopy);
+      setThreads(destinationId, continuation);
+      expect(reach()).toEqual(onItsOwn);
+
+      // Switched off, the destination lists nothing, so the copy is back with its task.
+      const catalog = registry.get(catalogValueAtom);
+      const entries = new Map(catalog.entries);
+      entries.set(destinationId, { ...entries.get(destinationId)!, enabled: false });
+      registry.set(catalogValueAtom, { ...catalog, entries });
+      expect(reach()).toEqual(underCopy);
+      registry.set(catalogValueAtom, catalog);
+      expect(reach()).toEqual(onItsOwn);
+
+      // It moved on and was deleted there, so the lists drop it and show the copy again.
+      const movedOn = {
+        ...continuation,
+        handoff: {
+          state: "departed" as const,
+          handoffId: "handoff",
+          environmentId: remoteEnvironmentId,
+          label: "Remote",
+          threadId: ThreadId.make("deleted"),
+        },
+      };
+      const removedAt = new Map([[movedOn.handoff.threadId, 1]]);
+      registry.set(shellStateAtom(remoteEnvironmentId), { status: "live", removedAt });
+      setThreads(destinationId, movedOn);
+      expect(reach()).toEqual(underCopy);
+    }
+    dispose();
     registry.dispose();
   });
 

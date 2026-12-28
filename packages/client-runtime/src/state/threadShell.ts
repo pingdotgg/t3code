@@ -127,13 +127,19 @@ export function movedThreadCopyKeys(
 
 // A moved thread's subagents and side chats stay behind it, so what they delegated is left too.
 function leftByMove(
-  threadId: ThreadId,
+  { environmentId, threadId }: ScopedThreadRef,
   threads: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>,
+  continuedKeys: ReadonlySet<string>,
 ): boolean {
   const visited = new Set<ThreadId>();
   let current: ThreadId | null = threadId;
   while (current !== null && !visited.has(current)) {
     visited.add(current);
+    if (
+      continuedKeys.size > 0 &&
+      continuedKeys.has(threadKey({ environmentId, threadId: current }))
+    )
+      return true;
     const thread = threads.get(current);
     if (thread === undefined) return false;
     if (thread.handoff?.state === "departed") return true;
@@ -668,7 +674,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     const parent = thread.delegatedFrom;
     if (parent == null) return undefined;
     const index = get(environmentThreadIndexAtom(parent.environmentId));
-    return leftByMove(parent.threadId, index) ? undefined : parent;
+    return leftByMove(parent, index, get(continuedKeysAtom)) ? undefined : parent;
   };
 
   // Parents with a task at work on another connected environment.
@@ -1323,6 +1329,27 @@ export function createEnvironmentThreadShellAtoms(input: {
     previousMovedCopyKeys = next;
     return next;
   }).pipe(Atom.withLabel("environment-moved-copy-keys"));
+
+  // Threads a listed continuation names as its source, whose own copy may not say it departed.
+  // A continuation the lists leave out hides no copy, so that copy keeps its tasks.
+  const continuedKeysAtom = Atom.make((get): ReadonlySet<string> => {
+    const next = new Set<string>();
+    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+      for (const thread of get(environmentThreadsAtom(environmentId))) {
+        if (thread.movedFrom === undefined || thread.archivedAt !== null) continue;
+        const key = threadKey({ environmentId, threadId: thread.id });
+        if (get(hiddenThreadKeysAtom).has(key) || get(movedCopyKeysAtom).has(key)) continue;
+        next.add(threadKey(thread.movedFrom));
+      }
+    }
+    return next;
+  }).pipe(
+    Atom.withEquality<ReadonlySet<string>>(
+      (previous, next) =>
+        previous.size === next.size && [...next].every((key) => previous.has(key)),
+    ),
+    Atom.withLabel("environment-continued-thread-keys"),
+  );
 
   const anyEnvironmentHidingAtom = Atom.make((get) =>
     Array.from(enabledEnvironmentIds(get(input.catalogValueAtom))).some(
