@@ -19,7 +19,13 @@ import { ChevronDown, ChevronUp, X } from "lucide";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS, resolveShortcutCommand } from "../../lib/keybindings.ts";
-import { collectFindRuns, type FindRun, findRunRange, revealFolded } from "../../lib/findRuns.ts";
+import {
+  collectFindRuns,
+  findMatchRect,
+  type FindRun,
+  findRunRange,
+  revealFolded,
+} from "../../lib/findRuns.ts";
 import { Button, InputGroup, LucideIcon } from "../../ui/index.ts";
 import {
   EMPTY_FIND_SEARCH,
@@ -49,11 +55,17 @@ const FindMatch = Schema.Struct({ row: Schema.Number, occurrence: Schema.Number 
 /** Rows that can be outside the DOM: how many, and the shown text of each. */
 export interface FindRows {
   readonly count: number;
+  /** Names what the rows' text was read from; a new key counts them again. */
+  readonly key: string;
   readonly text: (row: number) => string;
 }
 const FindRowsSchema = Schema.declare(
   (input: unknown): input is FindRows =>
-    typeof input === "object" && input !== null && "count" in input && "text" in input,
+    typeof input === "object" &&
+    input !== null &&
+    "count" in input &&
+    "key" in input &&
+    "text" in input,
 );
 
 const countRows = Effect.fn("RenderedMarkdownFind.countRows")(function* (
@@ -128,31 +140,24 @@ function indexRowMatches(row: Element, query: string): RowMatches {
 }
 
 /** The first match whose bottom is below `top`, or the match count when there is none. */
-function firstMatchBelow(matches: RowMatches, top: number): number {
+function firstMatchBelow(row: Element, matches: RowMatches, top: number): number {
   const count = matches.offsets.length;
-  const isBelow = (index: number) =>
-    (matchRange(matches, index)?.getBoundingClientRect().bottom ?? 0) > top;
+  const isBelow = (index: number) => {
+    const range = matchRange(matches, index);
+    return range !== null && findMatchRect(range, row).bottom > top;
+  };
   if (count <= MAX_SCANNED_FOR_VIEW) {
     for (let index = 0; index < count; index++) if (isBelow(index)) return index;
     return count;
   }
-  // A hidden match, such as one in a diagram's searchable source, has an empty box out of order.
-  const firstShown = (index: number, end: number): readonly [number, DOMRect | null] => {
-    for (; index < end; index++) {
-      const rect = matchRange(matches, index)?.getBoundingClientRect();
-      if (rect?.height) return [index, rect];
-    }
-    return [end, null];
-  };
   let low = 0;
   let high = count;
   while (low < high) {
     const mid = (low + high) >>> 1;
-    const [probe, rect] = firstShown(mid, high);
-    if (!rect || rect.bottom > top) high = mid;
-    else low = probe + 1;
+    if (isBelow(mid)) high = mid;
+    else low = mid + 1;
   }
-  return firstShown(low, count)[0];
+  return low;
 }
 
 // File searches in the same window share registrations but remove only their own ranges. The
@@ -224,6 +229,8 @@ const FindRenderedMarkdown = Mount.makeStream(
       query: Schema.String,
       active: Schema.NullOr(FindMatch),
       revealId: Schema.Number,
+      /** Every row is counted: a reveal with no match by then is dropped. */
+      complete: Schema.Boolean,
     },
   },
   (surface: HTMLElement, initial, changes) =>
@@ -273,6 +280,12 @@ const FindRenderedMarkdown = Mount.makeStream(
             }
           }
           if (revealed === args.revealId) return;
+          // Later counts, such as for links that resolve once the host's settings load, find
+          // matches the reader never asked to be taken to.
+          if (!match) {
+            if (args.complete) revealed = args.revealId;
+            return;
+          }
           if (match && !row) {
             if (requestedRow !== match.row) {
               requestedRow = match.row;
@@ -296,7 +309,7 @@ const FindRenderedMarkdown = Mount.makeStream(
             if (row.getBoundingClientRect().bottom <= top) continue;
             const matches = rows.get(row);
             if (!matches) continue;
-            const occurrence = firstMatchBelow(matches, top);
+            const occurrence = firstMatchBelow(row, matches, top);
             if (occurrence < matches.offsets.length) return { row: last, occurrence };
           }
           return { row: last + 1, occurrence: 0 };
@@ -575,7 +588,7 @@ export const RenderedMarkdownFind = Html.component({
       ),
       rows !== undefined &&
         searching &&
-        Subscription.make("count-rows", [model.query, rows.count], ([query]) =>
+        Subscription.make("count-rows", [model.query, rows.count, rows.key], ([query]) =>
           Stream.fromEffect(
             Effect.map(countRows(rows, query), (counts) =>
               RenderedMarkdownFindMessage.CountedRows({ query, counts }),
@@ -716,6 +729,7 @@ export const RenderedMarkdownFind = Html.component({
             query: searching ? model.query : "",
             active: search.active,
             revealId: search.revealId,
+            complete: !counting,
           }).pipe(
             Mount.map((measured) =>
               measured._tag === "missing"

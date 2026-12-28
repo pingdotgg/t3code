@@ -4,7 +4,13 @@ import {
 } from "@t3tools/shared/threadSearch";
 import { expect, it } from "vite-plus/test";
 
-import { collectFindRuns, findRangesIn, findRunRange, splitMathRange } from "./findRuns.ts";
+import {
+  collectFindRuns,
+  findMatchRect,
+  findRangesIn,
+  findRunRange,
+  splitMathRange,
+} from "./findRuns.ts";
 import { markdownFindText, renderWordsHtml } from "./wordsMarkdown.ts";
 
 const scope = (html: string) => {
@@ -97,5 +103,17 @@ it("finds a typeset formula by its TeX and tints it whole instead of its glyphs,
   const parts = splitMathRange(across!);
   expect(parts.text.map(String)).toEqual(["is "]);
   expect(parts.math).toEqual([math]);
+  element.remove();
+});
+
+it("places a match in a collapsed fold where the fold's summary shows, as apps/web (#66973)", () => {
+  const element = scope(
+    '<section><p style="height: 40px; margin: 0">Summary</p>' +
+      '<div hidden="until-found"><p style="height: 2000px; margin: 0"></p><p>needle</p></div></section>' +
+      "<p>after</p>",
+  );
+  const section = element.querySelector("section")!;
+  const [range] = findRangesIn(element, "needle");
+  expect(findMatchRect(range!, element).bottom).toBe(section.getBoundingClientRect().bottom);
   element.remove();
 });

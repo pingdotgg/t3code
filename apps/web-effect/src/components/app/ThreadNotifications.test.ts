@@ -342,3 +342,60 @@ it.effect(
       });
     }),
 );
+
+it.effect(
+  "a failed side chat's follow-up that fails again is announced as failed, once, as apps/web (#67305)",
+  () =>
+    Effect.gen(function* () {
+      const env = { environmentId: LOCAL_ENVIRONMENT_ID };
+      const base = SHELL_STATE.threads[0]!;
+      const parent = ThreadId.make("parent");
+      const thread = { environmentId: LOCAL_ENVIRONMENT_ID, threadId: base.id };
+      const notification = {
+        thread,
+        projectId: base.projectId,
+        title: base.title,
+        kind: "failed" as const,
+        sideChatOf: parent,
+      };
+      const shells = (completedAt: string) => ({
+        ...SHELL_STATE,
+        threads: [],
+        unlistedThreads: [
+          {
+            ...base,
+            sideChatParentId: parent,
+            status: "failed",
+            lastError: "The run failed.",
+            latestRunCompletedAt: completedAt,
+          },
+        ],
+      });
+      const s = yield* Story.make(ThreadNotificationsNoDeps, {
+        environments: [env],
+        activeThread: null,
+        scopedProjects: null,
+        inAppNotifications: true,
+        notificationMode: "off",
+      });
+      s.shared(I18n, { locale: "en" }).loaded("shells", env, shells("2026-09-13T07:00:01.000Z"));
+      s.loaded("shells", env, shells("2026-09-13T07:05:00.000Z")).expectExact(CheckPageInView);
+      assert.deepStrictEqual(s.pending[0]?.command.args, { notification });
+      s.resolve(
+        CheckPageInView,
+        ThreadNotificationsMessage.CheckedPageInView({ notification, inView: true }),
+      );
+      s.sent(
+        Toast.Owner,
+        Toast.add({
+          id: `failed|${threadKey(thread)}|${parent}`,
+          variant: "error",
+          title: "Thread failed",
+          description: base.title,
+        }),
+      );
+      // The same result pushed again is no news.
+      s.loaded("shells", env, shells("2026-09-13T07:05:00.000Z"));
+      assert.deepStrictEqual(s.pending, []);
+    }),
+);

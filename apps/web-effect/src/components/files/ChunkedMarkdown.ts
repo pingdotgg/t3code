@@ -65,6 +65,8 @@ function piecesOf(text: string): readonly MarkdownPiece[] {
 
 // A piece's shown text for find, collected once per place its links resolve from.
 const findTextByPiece = new WeakMap<MarkdownPiece, Map<string, string>>();
+const piecesIds = new WeakMap<readonly MarkdownPiece[], number>();
+let nextPiecesId = 0;
 
 function findRowsOf(
   pieces: readonly MarkdownPiece[],
@@ -72,8 +74,11 @@ function findRowsOf(
   windowsDrivePaths: boolean | undefined,
 ): FindRows {
   const base = `${cwd}\0${windowsDrivePaths}`;
+  let id = piecesIds.get(pieces);
+  if (id === undefined) piecesIds.set(pieces, (id = nextPiecesId++));
   return {
     count: pieces.length,
+    key: `${id}\0${base}`,
     text: (row) => {
       const piece = pieces[row];
       if (piece === undefined) return "";

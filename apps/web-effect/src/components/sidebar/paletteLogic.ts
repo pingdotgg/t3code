@@ -2211,7 +2211,7 @@ function searchGroups(
     (item, options) => scoreItem(item, query, nowMs, options),
   );
   const threadsMatch = ranked.some(({ group }) => group.id === "threads");
-  const wholeNames: PaletteGroup[] = [];
+  const namePhrases: PaletteGroup[] = [];
   const groups: PaletteGroup[] = [];
   // Rows matched only by their project or machine name, which a leading message match goes above.
   const byNameOnly = new Set<PaletteItem>();
@@ -2229,20 +2229,20 @@ function searchGroups(
       (left, right) => Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
     )) {
       if (exact.length + rest.length >= limit) break;
-      const wholeName =
+      const namePhrase =
         !item.secondary && phraseThreads.size > 0 && isNamePhraseMatch(match.quality);
-      if (!wholeName && item.thread && phraseThreads.has(item.thread)) continue;
+      if (!namePhrase && item.thread && phraseThreads.has(item.thread)) continue;
       const explain = "explain" in match ? match.explain : undefined;
       const hint = item.thread && typeof explain === "function" ? explain() : undefined;
       const shown =
         hint && item.thread
           ? { ...item, hint, context: threadRowContext(input, item.thread, hint.text) }
           : item;
-      (wholeName ? exact : rest).push(shown);
+      (namePhrase ? exact : rest).push(shown);
       if ("contextOnly" in match && match.contextOnly === true) byNameOnly.add(shown);
     }
     if (exact.length > 0)
-      wholeNames.push({ id: `${group.id}-exact`, label: group.label, items: exact });
+      namePhrases.push({ id: `${group.id}-exact`, label: group.label, items: exact });
     if (rest.length === 0) continue;
     // Jump keys number the project rows as shown, so a match cannot move a number to another row.
     groups.push({
@@ -2254,9 +2254,9 @@ function searchGroups(
           : rest,
     });
   }
-  if (messages.length === 0) return [...wholeNames, ...groups];
+  if (messages.length === 0) return [...namePhrases, ...groups];
   const listed = new Set(
-    [...wholeNames, ...groups].flatMap((group) =>
+    [...namePhrases, ...groups].flatMap((group) =>
       group.items.flatMap((item) => (item.thread ? [item.thread] : [])),
     ),
   );
@@ -2288,7 +2288,7 @@ function searchGroups(
   }
   const label = m(msg("In messages"));
   return [
-    ...wholeNames,
+    ...namePhrases,
     ...(phrases.length > 0 ? [{ id: "message-phrases", label, items: phrases, order }] : []),
     ...groups.map((group) =>
       lead === undefined || group.id !== "threads"
