@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   dispatchCommandPalette,
@@ -18,16 +18,49 @@ const CommandPaletteDialog = lazyPanel(async () => ({
   default: (await import("./CommandPalette")).CommandPaletteDialog,
 }));
 
-const PRELOAD_DELAY_MS = 2_000;
+/** Holds keys typed while the opening palette has no focused field yet, then types them into it. */
+function useKeepKeysTypedWhileOpening(open: boolean): void {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page is inert until the palette's code loads, so these keys reach only the window
+  useLayoutEffect(() => {
+    if (!open) return;
+    const listeners = new AbortController();
+    let typed = "";
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+        const target = event.target;
+        if (target instanceof Element && target !== document.body && !target.closest("[inert]")) {
+          return;
+        }
+        if (event.key === "Backspace") typed = typed.slice(0, -1);
+        else if (event.key.length === 1) typed += event.key;
+        else return;
+        event.preventDefault();
+      },
+      { capture: true, signal: listeners.signal },
+    );
+    document.addEventListener(
+      "focusin",
+      ({ target }) => {
+        if (!(target instanceof HTMLInputElement) || !target.closest("[data-command-palette]")) {
+          return;
+        }
+        listeners.abort();
+        if (!typed) return;
+        // Focus can move during a React commit; the field accepts input once that is done.
+        queueMicrotask(() => document.execCommand("insertText", false, typed));
+      },
+      { signal: listeners.signal },
+    );
+    return () => listeners.abort();
+  }, [open]);
+}
 
 export function CommandPalette({ children }: { children: ReactNode }) {
   useCommandPaletteMount();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keys typed after Ctrl+K are lost until the dialog's code is here, so load it once startup is over
-  useEffect(() => {
-    const timer = setTimeout(CommandPaletteDialog.preload, PRELOAD_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, []);
   const state = useCommandPaletteStore();
+  useKeepKeysTypedWhileOpening(state.open);
   const [dialogMounted, setDialogMounted] = useState(state.open);
   if (state.open && !dialogMounted) {
     setDialogMounted(true);
