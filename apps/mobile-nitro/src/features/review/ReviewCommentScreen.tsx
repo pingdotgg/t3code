@@ -99,6 +99,7 @@ export function ReviewCommentScreen() {
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: m(msg("Add comment")), subtitle: selectionLabel }} />
       <ScrollPage
+        lazy
         gap={12}
         paddingTop={16}
         paddingBottom={24}

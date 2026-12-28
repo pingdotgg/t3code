@@ -1,12 +1,10 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import type { DesktopSshPasswordPromptRequest } from "@t3tools/contracts";
+import type { DesktopSshPasswordPromptRequest } from "@t3tools/contracts/ipc";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { msg, T, useGT, Var } from "gt-react";
+import { type M, msg, T, useGT, Var, useMessages } from "gt-react";
 import { useId, useRef, useState, useSyncExternalStore } from "react";
-
-import { m } from "../../i18n/messages";
 
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowSecond } from "../../hooks/useNowSecond";
@@ -31,7 +29,7 @@ function formatRemainingSeconds(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function getPromptErrorMessage(error: unknown): string {
+function getPromptErrorMessage(error: unknown, m: M): string {
   const message = thrownErrorMessage(error, m) ?? m(msg("SSH verification prompt failed."));
   return message.includes("expired") || message.includes("no longer pending")
     ? m(msg("This SSH verification prompt expired. Try connecting again."))
@@ -94,6 +92,7 @@ function ActiveSshPasswordPrompt({
 }: {
   readonly request: DesktopSshPasswordPromptRequest;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const [password, setPassword] = useState("");
   const [isResponding, setIsResponding] = useState(false);
@@ -101,6 +100,7 @@ function ActiveSshPasswordPrompt({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const isRespondingRef = useRef(false);
   const formId = useId();
+  const promptId = useId();
 
   const expiresAtMs = Date.parse(request.expiresAt);
   const now = useNowSecond();
@@ -137,7 +137,7 @@ function ActiveSshPasswordPrompt({
     if (AsyncResult.isSuccess(result) || nextPassword === null) {
       removeSshPasswordPrompt(requestId);
     } else {
-      setResponseError(getPromptErrorMessage(Cause.squash(result.cause)));
+      setResponseError(getPromptErrorMessage(Cause.squash(result.cause), m));
     }
     isRespondingRef.current = false;
     setIsResponding(false);
@@ -193,7 +193,9 @@ function ActiveSshPasswordPrompt({
           >
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-3">
-                <p className="text-sm font-medium text-foreground">{request.prompt}</p>
+                <label htmlFor={promptId} className="text-sm font-medium text-foreground">
+                  {request.prompt}
+                </label>
                 {remainingLabel ? (
                   <span
                     className={
@@ -210,6 +212,7 @@ function ActiveSshPasswordPrompt({
                 ref={inputRef}
                 autoComplete="current-password"
                 disabled={isResponding || isExpired}
+                id={promptId}
                 name="ssh-password"
                 type="password"
                 value={password}
@@ -217,7 +220,10 @@ function ActiveSshPasswordPrompt({
               />
             </div>
             {visibleResponseError ? (
-              <p className="text-sm text-destructive">{visibleResponseError}</p>
+              // The key gives the error its own element, so it is announced as a new alert.
+              <p key="error" role="alert" className="text-sm text-destructive">
+                {visibleResponseError}
+              </p>
             ) : (
               <p className="text-sm text-muted-foreground">
                 <T>

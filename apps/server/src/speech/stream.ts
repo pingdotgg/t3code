@@ -1,18 +1,20 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   SPEECH_STREAM_PATH,
   SPEECH_STREAM_MAX_CHUNK_BYTES,
   SpeechStreamCommand,
   SPEECH_MAX_OPTIONS_BYTES,
   type SpeechStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Socket from "effect/socket/Socket";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SpeechService from "./SpeechService.ts";
@@ -46,7 +48,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
     if (ended) return Effect.void;
     return Effect.gen(function* () {
       if (typeof data === "string") {
-        if (new TextEncoder().encode(data).byteLength > SPEECH_MAX_OPTIONS_BYTES)
+        if (Buffer.byteLength(data, "utf8") > SPEECH_MAX_OPTIONS_BYTES)
           return yield* fail("Invalid speech stream command.");
         const command = yield* decodeCommand(data);
         if (command.type === "start") {

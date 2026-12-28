@@ -2,7 +2,7 @@ import { T, useGT } from "gt-react-native";
 
 import { Button } from "./Button";
 import * as Dialog from "./Dialog";
-import { createContext, useContext, useEffect, useEffectEvent, useRef } from "react";
+import { createContext, useContext, useEffect, useEffectEvent } from "react";
 import { Modal, View } from "react-native";
 import ImageViewing from "react-native-image-viewing";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -32,6 +32,7 @@ import { AppText as Text } from "./AppText";
 function PdfDocumentPreview(props: {
   readonly source: ResolvedFilePreviewDocument;
   readonly onRequestClose: () => void;
+  readonly onOpenError?: (error: unknown) => void;
   readonly onAttachFile?: FilePreviewViewerProps["onAttachFile"];
 }) {
   const gt = useGT();
@@ -98,6 +99,14 @@ function PdfDocumentPreview(props: {
                 },
               }
             : {})}
+          onNotPdf={
+            props.source.webLink
+              ? (error) => {
+                  props.onOpenError?.(error);
+                  props.onRequestClose();
+                }
+              : undefined
+          }
         />
       </View>
     </Modal>
@@ -132,6 +141,7 @@ function DocumentPreview(props: {
           (props.source.kind === "pdf" ? "application/pdf" : "application/octet-stream"),
       },
       signal: controller.signal,
+      webLink: props.source.webLink,
     };
     const opened = openAttachmentInViewer(input);
     void opened
@@ -142,7 +152,7 @@ function DocumentPreview(props: {
         if (!controller.signal.aborted) onRequestClose();
       });
     return () => controller.abort();
-  }, [uri, name, props.source.mimeType, props.source.kind]);
+  }, [uri, name, props.source.mimeType, props.source.kind, props.source.webLink]);
   return (
     <Modal transparent animationType="fade" onRequestClose={props.onRequestClose}>
       <View className="flex-1 items-center justify-center bg-backdrop p-6">
@@ -167,9 +177,7 @@ type ImagePreviewProps = Pick<FilePreviewViewerProps, "onAttachFile"> & {
   readonly onRequestClose: () => void;
 };
 
-const ImagePreviewContext = createContext<
-  (ImagePreviewProps & { readonly getSaveImageSignal: () => AbortSignal }) | null
->(null);
+const ImagePreviewContext = createContext<ImagePreviewProps | null>(null);
 
 // Keyed by page so swiping away clears the busy state and aborts pending share preparation.
 function ImagePreviewHeader(header: { readonly imageIndex: number }) {
@@ -182,7 +190,7 @@ function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const mediaActions = useMediaActions(source?.actionsSource, props.onRequestClose, {
-    getSaveImageSignal: props.getSaveImageSignal,
+    keepSavingAfterClose: true,
     onAttachFile: props.onAttachFile,
   });
   return (
@@ -208,23 +216,8 @@ function imageViewingProps(source: FilePreviewImages) {
 }
 
 function ImagePreview(props: ImagePreviewProps) {
-  const saveController = useRef<AbortController | null>(null);
-  const getSaveImageSignal = () => {
-    if (saveController.current === null) {
-      saveController.current = new AbortController();
-    }
-    return saveController.current.signal;
-  };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves survive a page change but stop when the gallery unmounts
-  useEffect(
-    () => () => {
-      saveController.current?.abort();
-      saveController.current = null;
-    },
-    [],
-  );
   return (
-    <ImagePreviewContext value={{ ...props, getSaveImageSignal }}>
+    <ImagePreviewContext value={props}>
       <ImageViewing
         {...imageViewingProps(props.source)}
         visible

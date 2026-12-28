@@ -1,5 +1,5 @@
 import type { LinkedPrompt } from "@t3tools/shared/promptLinks";
-import { msg, plural, part } from "gt-react";
+import { type M, mSource, msg, plural, part } from "gt-react";
 
 import {
   composerDraftHasUserContent,
@@ -8,13 +8,13 @@ import {
   resolveComposerDraftKey,
   useComposerDraftStore,
 } from "~/composerDraftStore";
-import { m } from "~/i18n/messages";
 import { discardComposerDraftContent } from "~/lib/discardComposerDraft";
 
+import { hasPendingKeys } from "../chat/pendingKeys";
 import { countPreparingComposerImages } from "../chat/preparingComposerImages";
 import { toastManager } from "../ui/toast";
 
-export function warnAboutHiddenCharacters(prompt: LinkedPrompt): void {
+export function warnAboutHiddenCharacters(prompt: LinkedPrompt, m: M): void {
   if (prompt.hiddenCharacters === 0) return;
   toastManager.add({
     type: "warning",
@@ -36,8 +36,9 @@ export function placeLinkedPrompt(
   target: ComposerThreadTarget,
   prompt: LinkedPrompt,
   notes: ReadonlyArray<string> = [],
+  m: M = mSource,
 ): void {
-  warnAboutHiddenCharacters(prompt);
+  warnAboutHiddenCharacters(prompt, m);
   const place = () => {
     useComposerDraftStore.getState().setPrompt(target, prompt.text);
     toastManager.add({
@@ -51,13 +52,16 @@ export function placeLinkedPrompt(
   const existing = draft?.prompt ?? "";
   // Same keys discardComposerDraftContent cancels: the composer may key them by the draft id.
   const draftKey = resolveComposerDraftKey(store, target);
+  const targetKey = composerTargetKey(target);
   const preparingImages =
-    countPreparingComposerImages(composerTargetKey(target)) +
+    countPreparingComposerImages(targetKey) +
     (draftKey === null ? 0 : countPreparingComposerImages(draftKey));
+  const pendingKeys = hasPendingKeys(targetKey) || (draftKey !== null && hasPendingKeys(draftKey));
   if (
     (existing.trim().length === 0 || existing === prompt.text) &&
     !composerDraftHasUserContent(draft && { ...draft, prompt: "" }) &&
-    preparingImages === 0
+    preparingImages === 0 &&
+    !pendingKeys
   ) {
     place();
     return;

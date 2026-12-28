@@ -3,8 +3,14 @@ import * as OtelTracer from "@effect/opentelemetry/OtelTracer"
 import * as Resource from "@effect/opentelemetry/Resource"
 import { assert, describe, it } from "@effect/vitest"
 import * as OtelApi from "@opentelemetry/api"
-import { AsyncHooksContextManager } from "@opentelemetry/context-async-hooks"
-import { InMemorySpanExporter, SimpleSpanProcessor, type SpanExporter } from "@opentelemetry/sdk-trace-base"
+import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks"
+import {
+  AlwaysOffSampler,
+  AlwaysOnSampler,
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+  type SpanExporter
+} from "@opentelemetry/sdk-trace"
 import * as Cause from "effect/Cause"
 import * as EffectContext from "effect/Context"
 import * as Effect from "effect/Effect"
@@ -17,12 +23,12 @@ import * as EffectTracer from "effect/Tracer"
 import * as Version from "effect/Version"
 
 const TracingLayer = OtelTracer.layer.pipe(
-  Layer.provide(NodeSdk.layerTracerProvider([new SimpleSpanProcessor(new InMemorySpanExporter())])),
+  Layer.provide(NodeSdk.layerTracerProvider([new SimpleSpanProcessor({ exporter: new InMemorySpanExporter() })])),
   Layer.provide(Resource.layerEmpty)
 )
 
 // needed to test context propagation
-const contextManager = new AsyncHooksContextManager()
+const contextManager = new AsyncLocalStorageContextManager()
 OtelApi.context.setGlobalContextManager(contextManager.enable())
 
 describe("Tracer", () => {
@@ -30,13 +36,74 @@ describe("Tracer", () => {
     const exporter = new InMemorySpanExporter()
     const layer = NodeSdk.layer(Effect.sync(() => ({
       resource: { serviceName: "test", serviceVersion: "service-version" },
-      spanProcessor: [new SimpleSpanProcessor(exporter)]
+      spanProcessor: [new SimpleSpanProcessor({ exporter })]
     })))
     return Effect.gen(function*() {
       yield* Effect.void.pipe(Effect.withSpan("test"))
       const scope = exporter.getFinishedSpans()[0]!.instrumentationScope
       assert.strictEqual(scope.name, "effect")
       assert.strictEqual(scope.version, Version.getCurrentVersion())
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect.each([
+    { name: "AlwaysOnSampler", sampler: new AlwaysOnSampler(), expected: ["default"] },
+    { name: "AlwaysOffSampler", sampler: new AlwaysOffSampler(), expected: [] }
+  ])("honors sampled: false and delegates default spans to $name", ({ sampler, expected }) => {
+    const exporter = new InMemorySpanExporter()
+    const layer = OtelTracer.layer.pipe(
+      Layer.provide(NodeSdk.layerTracerProvider(new SimpleSpanProcessor({ exporter }), { sampler })),
+      Layer.provide(Resource.layerEmpty)
+    )
+    const parentTraceId = "0af7651916cd43dd8448eb211c80319c"
+    const parentSpanId = "b7ad6b7169203331"
+    const parent = OtelTracer.makeExternalSpan({
+      traceId: parentTraceId,
+      spanId: parentSpanId,
+      traceFlags: OtelApi.TraceFlags.SAMPLED,
+      traceState: "vendor=1"
+    })
+    return Effect.gen(function*() {
+      const random = Math.random
+      const [root, rootOtel] = yield* Effect.acquireUseRelease(
+        Effect.sync(() => {
+          Math.random = () => 0
+        }),
+        () =>
+          Effect.all([Effect.currentSpan, OtelTracer.currentOtelSpan]).pipe(
+            Effect.withSpan("unsampled-root", { sampled: false })
+          ),
+        () =>
+          Effect.sync(() => {
+            Math.random = random
+          })
+      )
+      const rootContext = rootOtel.spanContext()
+      assert.strictEqual(root.sampled, false)
+      assert.isTrue(OtelApi.trace.isSpanContextValid(rootContext))
+      assert.strictEqual(rootContext.traceFlags, OtelApi.TraceFlags.NONE)
+
+      const [[child, childOtel], [grandchild, grandchildOtel]] = yield* Effect.gen(function*() {
+        const outer = yield* Effect.all([Effect.currentSpan, OtelTracer.currentOtelSpan])
+        const inner = yield* Effect.all([Effect.currentSpan, OtelTracer.currentOtelSpan]).pipe(
+          Effect.withSpan("unsampled-grandchild")
+        )
+        return [outer, inner] as const
+      }).pipe(Effect.withSpan("unsampled-child", { sampled: false, parent }))
+
+      for (const [span, otelSpan] of [[child, childOtel], [grandchild, grandchildOtel]] as const) {
+        const spanContext = otelSpan.spanContext()
+        assert.strictEqual(span.sampled, false)
+        assert.isTrue(OtelApi.trace.isSpanContextValid(spanContext))
+        assert.strictEqual(spanContext.traceFlags, OtelApi.TraceFlags.NONE)
+        assert.strictEqual(spanContext.traceId, parentTraceId)
+        assert.strictEqual(spanContext.traceState?.serialize(), "vendor=1")
+      }
+      assert.notStrictEqual(child.spanId, parentSpanId)
+      assert.notStrictEqual(grandchild.spanId, child.spanId)
+
+      yield* Effect.void.pipe(Effect.withSpan("default"))
+      assert.deepStrictEqual(exporter.getFinishedSpans().map((span) => span.name), expected)
     }).pipe(Effect.provide(layer))
   })
 
@@ -53,7 +120,7 @@ describe("Tracer", () => {
       HttpRouter.add("GET", "/", Effect.succeed(HttpServerResponse.text("ok"))).pipe(
         Layer.provideMerge(NodeSdk.layer(() => ({
           resource: { serviceName: "test" },
-          spanProcessor: new SimpleSpanProcessor(exporter)
+          spanProcessor: new SimpleSpanProcessor({ exporter })
         })))
       ),
       { disableLogger: true }
@@ -100,6 +167,32 @@ describe("Tracer", () => {
         assert.isDefined(child.parent)
         assert.strictEqual((child.parent.valueOrUndefined! as OtelTracer.OtelSpan).name, "parent")
       }).pipe(
+        Effect.provide(TracingLayer)
+      ))
+
+    it.effect("reuses the OpenTelemetry context within a span until the active context changes", () =>
+      Effect.gen(function*() {
+        const activeContext = Effect.sync(() => OtelApi.context.active())
+        const first = yield* activeContext
+        assert.strictEqual(yield* activeContext, first)
+
+        const [inner, innerContext] = yield* Effect.all([OtelTracer.currentOtelSpan, activeContext]).pipe(
+          Effect.withSpan("inner")
+        )
+        assert.strictEqual(OtelApi.trace.getSpan(innerContext), inner)
+        assert.strictEqual(yield* activeContext, first)
+
+        const key = OtelApi.createContextKey("test/other")
+        const services = yield* Effect.context<never>()
+        const other = yield* Effect.promise(() =>
+          OtelApi.context.with(
+            OtelApi.ROOT_CONTEXT.setValue(key, "kept"),
+            () => Effect.runPromiseWith(services)(activeContext)
+          )
+        )
+        assert.strictEqual(other.getValue(key), "kept")
+      }).pipe(
+        Effect.withSpan("outer"),
         Effect.provide(TracingLayer)
       ))
 
@@ -307,7 +400,7 @@ describe("Tracer", () => {
     it.effect("records every pretty error", () =>
       Effect.gen(function*() {
         const exporter = new InMemorySpanExporter()
-        const spanProcessor = new SimpleSpanProcessor(exporter)
+        const spanProcessor = new SimpleSpanProcessor({ exporter })
         const firstFailure = Cause.fail(new Error("first"))
         const secondFailure = Cause.fail(new Error("second"))
         const cause = Cause.combine(firstFailure, secondFailure)
@@ -336,7 +429,7 @@ describe("Tracer", () => {
     it.effect("renders nested error causes in the stacktrace", () =>
       Effect.gen(function*() {
         const exporter = new InMemorySpanExporter()
-        const spanProcessor = new SimpleSpanProcessor(exporter)
+        const spanProcessor = new SimpleSpanProcessor({ exporter })
         const error = new Error("outer failure", { cause: new Error("inner cause") })
 
         yield* Effect.die(error).pipe(
@@ -374,7 +467,7 @@ describe("Tracer", () => {
         assert.deepStrictEqual(spans[0].attributes, { "effect.fiber.interrupted": true })
       }).pipe(Effect.provide(NodeSdk.layer(() => ({
         resource: { serviceName: "test" },
-        spanProcessor: [new SimpleSpanProcessor(exporter)]
+        spanProcessor: [new SimpleSpanProcessor({ exporter })]
       }))))
     })
 
@@ -401,14 +494,14 @@ describe("Tracer", () => {
         })
       }).pipe(Effect.provide(NodeSdk.layer(() => ({
         resource: { serviceName: "test" },
-        spanProcessor: [new SimpleSpanProcessor(exporter)]
+        spanProcessor: [new SimpleSpanProcessor({ exporter })]
       }))))
     })
 
     it.effect("exports homogeneous primitive arrays as array attributes", () =>
       Effect.gen(function*() {
         const exporter = new InMemorySpanExporter()
-        const spanProcessor = new SimpleSpanProcessor(exporter)
+        const spanProcessor = new SimpleSpanProcessor({ exporter })
 
         yield* Effect.void.pipe(
           Effect.withSpan("array-span", {

@@ -1,4 +1,5 @@
-import type { EnvironmentId, UserInputAttachments } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UserInputAttachments } from "@t3tools/contracts/providerPolicy";
 import { Image } from "expo-image";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";

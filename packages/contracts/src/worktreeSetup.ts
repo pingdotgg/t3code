@@ -14,6 +14,7 @@ export const WORKTREE_SETUP_TAIL_LINE_MAX_LENGTH = 400;
 export const WORKTREE_SETUP_ERROR_MAX_LENGTH = 1000;
 
 export const WorktreeSetupStageId = Schema.Literals([
+  "check-project",
   "fetch",
   "checkout",
   "submodules",
@@ -71,6 +72,8 @@ export type WorktreeSetupSnapshot = typeof WorktreeSetupSnapshot.Type;
 
 export const WorktreeSetupSubscribeInput = Schema.Struct({
   threadId: ThreadId,
+  // Older subscribers reject the entire snapshot if it contains an unknown stage.
+  includeProjectCheck: Schema.optionalKey(Schema.Boolean),
 });
 export type WorktreeSetupSubscribeInput = typeof WorktreeSetupSubscribeInput.Type;
 
@@ -95,8 +98,22 @@ export const WORKTREE_SETUP_STAGE_ORDER: ReadonlyArray<WorktreeSetupStageId> = [
   "agent",
 ];
 
+export function pendingWorktreeSetupStage(id: WorktreeSetupStageId): WorktreeSetupStage {
+  return {
+    id,
+    status: "pending",
+    startedAt: null,
+    endedAt: null,
+    percent: null,
+    detail: null,
+    tail: [],
+  };
+}
+
 export function worktreeSetupStageLabel(id: WorktreeSetupStageId): string {
   switch (id) {
+    case "check-project":
+      return "Check project and base branch";
     case "fetch":
       return "Fetch base branch";
     case "checkout":

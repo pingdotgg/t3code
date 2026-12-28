@@ -268,6 +268,9 @@ export const RelayManagedEndpointRecoveryProofPayload = Schema.Union([
     environmentId: EnvironmentId,
     cloudUserId: TrimmedNonEmptyString,
     origin: RelayManagedEndpointOrigin,
+    dnsMissing: Schema.optionalKey(Schema.Boolean).annotate({
+      description: "Public DNS no longer has the hostname, so its stored record cannot be trusted.",
+    }),
   }),
 ]);
 export type RelayManagedEndpointRecoveryProofPayload =
@@ -307,6 +310,11 @@ export const RelayEnvironmentLinkProofPayload = Schema.Struct({
   endpoint: RelayManagedEndpoint,
   origin: RelayManagedEndpointOrigin,
   scopes: Schema.Array(RelayEnvironmentLinkScope),
+  /**
+   * JOSE algorithms of the mint keys this environment can pin, so the relay knows which one to
+   * return as `cloudMintPublicKey`. Older environments omit it and can pin only `EdDSA`.
+   */
+  mintKeyAlgorithms: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });
 export type RelayEnvironmentLinkProofPayload = typeof RelayEnvironmentLinkProofPayload.Type;
 
@@ -1070,8 +1078,52 @@ const RelayHealthGroup = HttpApiGroup.make("health")
   )
   .annotate(OpenApi.Description, "Service health and readiness.");
 
+/**
+ * The relay's signed mint key manifests (`t3-relay-key-manifest+jwt`), oldest generation first.
+ * Each is signed by a key of the generation before it; environments advance through them from the
+ * key they pinned at link time, and keys a manifest omits are retired. Environments skip entries
+ * that are not compact JWS strings, so later formats can be added beside them.
+ */
+export const RelayCloudMintKeysResponse = Schema.Struct({
+  manifests: Schema.Array(TrimmedNonEmptyString),
+});
+export type RelayCloudMintKeysResponse = typeof RelayCloudMintKeysResponse.Type;
+
+/**
+ * `after` is the generation the environment already holds. The relay may then omit manifests of
+ * that generation and older, but must keep every later one so any environment can catch up.
+ */
+export const RelayCloudMintKeysQuery = Schema.Struct({
+  after: Schema.optionalKey(Schema.String),
+});
+
+export const RELAY_CLOUD_MINT_KEYS_PATH = "/v1/cloud-mint-keys";
+
+/**
+ * An environment that can verify more than one listed mint key says so, naming the keys by `kid`.
+ * The relay answers with the manifests that retire the older key for it, or none for "not yet".
+ * Once it sends them it must sign for that environment with a key they keep, and send the same
+ * answer again if asked: the environment may not have received or stored the first one.
+ */
+export const RelayMintKeyReadinessRequest = Schema.Struct({
+  generation: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  keys: Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(2), Schema.isMaxLength(8)),
+});
+export type RelayMintKeyReadinessRequest = typeof RelayMintKeyReadinessRequest.Type;
+
+export const RelayMintKeyReadinessResponse = Schema.Struct({
+  manifests: Schema.Array(TrimmedNonEmptyString),
+  /** When to ask again after "not yet". Environments keep it between a minute and a day. */
+  retryAfterSeconds: Schema.optionalKey(Schema.Int),
+});
+export type RelayMintKeyReadinessResponse = typeof RelayMintKeyReadinessResponse.Type;
+
 const RelayMetadataGroup = HttpApiGroup.make("metadata")
   .add(
+    HttpApiEndpoint.get("cloudMintKeys", RELAY_CLOUD_MINT_KEYS_PATH, {
+      query: RelayCloudMintKeysQuery,
+      success: RelayCloudMintKeysResponse,
+    }).annotate(OpenApi.Summary, "List signed cloud mint key manifests"),
     HttpApiEndpoint.get("authorizationServer", "/.well-known/oauth-authorization-server", {
       success: RelayAuthorizationServerMetadata,
     }).annotate(OpenApi.Summary, "Read OAuth authorization-server metadata"),
@@ -1354,6 +1406,12 @@ const RelayServerGroup = HttpApiGroup.make("server")
         error: RelayAuthAndInternalErrors,
       },
     ),
+    HttpApiEndpoint.post("mintKeyReadiness", "/v1/environments/:environmentId/mint-key-readiness", {
+      params: Schema.Struct({ environmentId: EnvironmentId }),
+      payload: RelayMintKeyReadinessRequest,
+      success: RelayMintKeyReadinessResponse,
+      error: RelayAuthAndInternalErrors,
+    }).annotate(OpenApi.Summary, "Report which mint keys an environment can verify"),
     HttpApiEndpoint.post("wakeHeldHooks", "/v1/environments/:environmentId/hooks/wake", {
       params: Schema.Struct({ environmentId: EnvironmentId }),
       success: RelayWakeHeldHooksResponse,

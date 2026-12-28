@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   debouncedPullRequestCompletionSearch,
   detectPullRequestComposerTrigger,
@@ -29,10 +29,16 @@ export function usePullRequestCompletions(input: {
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   // Set only right after an insertion, so the native input keeps its own caret otherwise.
   const [placed, setPlaced] = useState<{ start: number; end: number } | null>(null);
-  const trigger =
+  // A mention completed before `)` leaves the caret where it still triggers; the list stays
+  // closed there until the text changes.
+  const [closed, setClosed] = useState<{ value: string; rangeStart: number } | null>(null);
+  if (closed !== null && closed.value !== input.value) setClosed(null);
+  const detected =
     input.support === null || selection === null || selection.start !== selection.end
       ? null
       : detectPullRequestComposerTrigger(input.value, selection.start, input.support);
+  const trigger =
+    closed?.value === input.value && closed.rangeStart === detected?.rangeStart ? null : detected;
   const key = pullRequestCompletionKey(trigger);
   const sentKey = useDebouncedValue(key, 250);
   const sent =
@@ -75,6 +81,7 @@ export function usePullRequestCompletions(input: {
       if (trigger === null) return;
       const next = insertPullRequestCompletion(input.value, trigger, completion.token);
       input.onChangeValue(next.text);
+      setClosed(next.stillTriggers ? { value: next.text, rangeStart: trigger.rangeStart } : null);
       setSelection({ start: next.cursor, end: next.cursor });
       setPlaced({ start: next.cursor, end: next.cursor });
     },

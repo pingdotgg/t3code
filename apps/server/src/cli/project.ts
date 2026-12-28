@@ -1,16 +1,17 @@
+import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthStandardClientScopes,
-  CommandId,
   EnvironmentHttpCommonError,
   EnvironmentRequestInvalidError,
+} from "@t3tools/contracts/environmentHttp";
+import {
   PROJECT_TRACKED_FOLDERS_MAX,
   type ProjectMutation,
   type ProjectSnapshot,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { normalizeFileMetadataPath } from "@t3tools/shared/path";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -18,27 +19,22 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
-import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
-import { HttpClient, HttpClientError } from "effect/http";
+import * as Argument from "effect/cli/Argument";
+import * as CliError from "effect/cli/CliError";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 
 import * as ServerConfig from "../config.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import type * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
-import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
-import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
-import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import * as ProjectService from "../project/ProjectService.ts";
-import { cutGraphemes } from "../project/WorktreeSetupTracker.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { projectMutationOperation } from "../project/ProjectMutation.ts";
-import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { discoverFolders, mergeProjectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { type CliAuthLocationFlags, projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as RunningServer from "./runningServer.ts";
@@ -53,7 +49,6 @@ type ProjectCliDispatchCommand = ProjectMutation;
 
 const isEnvironmentHttpCommonError = Schema.is(EnvironmentHttpCommonError);
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
-const isProjectServiceNotEmptyError = Schema.is(ProjectService.ProjectNotEmptyError);
 
 export class ProjectCommandIdGenerationError extends Schema.TaggedError<ProjectCommandIdGenerationError>()(
   "ProjectCommandIdGenerationError",
@@ -81,6 +76,23 @@ export class ProjectLiveServerDeclaredResponseError extends Schema.TaggedError<P
   }
 }
 
+export class ProjectLiveServerRefusedError extends Schema.TaggedError<ProjectLiveServerRefusedError>()(
+  "ProjectLiveServerRefusedError",
+  {
+    detail: Schema.String,
+    traceId: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
+
 export class ProjectLiveServerUndeclaredStatusError extends Schema.TaggedError<ProjectLiveServerUndeclaredStatusError>()(
   "ProjectLiveServerUndeclaredStatusError",
   {
@@ -104,6 +116,10 @@ export class ProjectTitleEmptyError extends Schema.TaggedError<ProjectTitleEmpty
   override get message(): string {
     return "Project title cannot be empty.";
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class ProjectIdentifierEmptyError extends Schema.TaggedError<ProjectIdentifierEmptyError>()(
@@ -115,6 +131,10 @@ export class ProjectIdentifierEmptyError extends Schema.TaggedError<ProjectIdent
 ) {
   override get message(): string {
     return "Project identifier cannot be empty.";
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -131,6 +151,10 @@ export class ProjectNotFoundError extends Schema.TaggedError<ProjectNotFoundErro
   override get message(): string {
     return `No active project found for '${this.identifier}'.`;
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class ProjectAmbiguousError extends Schema.TaggedError<ProjectAmbiguousError>()(
@@ -143,6 +167,10 @@ export class ProjectAmbiguousError extends Schema.TaggedError<ProjectAmbiguousEr
 ) {
   override get message(): string {
     return `'${this.identifier}' matches several projects (${this.workspaceRoots.join(", ")}). Use a project id or one of those paths.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -157,6 +185,10 @@ export class ProjectAlreadyExistsError extends Schema.TaggedError<ProjectAlready
   override get message(): string {
     return `An active project already exists for '${this.workspaceRoot}'.`;
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class ProjectTooManyTrackedFoldersError extends Schema.TaggedError<ProjectTooManyTrackedFoldersError>()(
@@ -170,6 +202,10 @@ export class ProjectTooManyTrackedFoldersError extends Schema.TaggedError<Projec
   override get message(): string {
     return `--track names ${this.count} folders, but a project tracks at most ${this.max}.`;
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class ProjectTrackedFolderEmptyError extends Schema.TaggedError<ProjectTrackedFolderEmptyError>()(
@@ -178,6 +214,10 @@ export class ProjectTrackedFolderEmptyError extends Schema.TaggedError<ProjectTr
 ) {
   override get message(): string {
     return "--track folder path cannot be empty.";
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -193,6 +233,10 @@ export class ProjectNotEmptyError extends Schema.TaggedError<ProjectNotEmptyErro
   override get message(): string {
     return `Project ${this.projectId} (${this.title}) is not empty. Pass --force to remove it and its threads.`;
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class ProjectPathEmptyError extends Schema.TaggedError<ProjectPathEmptyError>()(
@@ -202,11 +246,29 @@ export class ProjectPathEmptyError extends Schema.TaggedError<ProjectPathEmptyEr
   override get message(): string {
     return "Project path cannot be empty.";
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
+
+export class ProjectPathTrailingWhitespaceError extends Schema.TaggedError<ProjectPathTrailingWhitespaceError>()(
+  "ProjectPathTrailingWhitespaceError",
+  { operation: Schema.Literal("addProject") },
+) {
+  override get message(): string {
+    return "Project paths cannot end in whitespace. Rename the folder before adding it.";
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export const ProjectCommandError = Schema.Union([
   ProjectCommandIdGenerationError,
   ProjectLiveServerDeclaredResponseError,
+  ProjectLiveServerRefusedError,
   ProjectLiveServerUndeclaredStatusError,
   ProjectTitleEmptyError,
   ProjectIdentifierEmptyError,
@@ -217,11 +279,19 @@ export const ProjectCommandError = Schema.Union([
   ProjectTrackedFolderEmptyError,
   ProjectNotEmptyError,
   ProjectPathEmptyError,
+  ProjectPathTrailingWhitespaceError,
 ]);
 export type ProjectCommandError = typeof ProjectCommandError.Type;
 
 /** Names a server's error answer; unanswered requests pass through for `changeState`. */
 function projectCommandErrorFromServerAnswer<E>(cause: E) {
+  if (isEnvironmentRequestInvalidError(cause) && cause.detail !== undefined) {
+    return new ProjectLiveServerRefusedError({
+      detail: cause.detail,
+      traceId: cause.traceId,
+      cause,
+    });
+  }
   if (isEnvironmentHttpCommonError(cause)) {
     return new ProjectLiveServerDeclaredResponseError({
       operation: "callLiveServer",
@@ -251,40 +321,23 @@ const projectCommandUuid = SecureRandom.SecureRandom.pipe(
   ),
 );
 
-const makeProjectCliRuntimeLayer = (layerProjectService: typeof RuntimeLayer.layerProjectService) =>
-  layerProjectService.pipe(
-    Layer.provideMerge(ProjectEnrichmentService.layer),
-    Layer.provideMerge(RepositoryIdentityResolver.layer),
-    Layer.provideMerge(
-      ProjectFaviconResolver.layer.pipe(
-        Layer.provide(WorkspacePaths.layer),
-        Layer.provide(T3ProjectFileLoader.layer),
-      ),
-    ),
-    Layer.provideMerge(WorkspacePaths.layer),
-    Layer.provideMerge(
-      ServerSettings.layer.pipe(
-        Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layer)),
-      ),
-    ),
-    // Built after acquireServerOwnership; layerCliConfig would contend with this process's own lock.
-    Layer.provideMerge(SqlitePersistence.layerConfig),
-  );
-
 const normalizeWorkspaceRootForProjectCommand = Effect.fn(
   "normalizeWorkspaceRootForProjectCommand",
 )(function* (workspaceRoot: string) {
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
-  if (workspaceRoot !== workspaceRoot.trimStart()) {
+  let input = workspaceRoot;
+  if (input !== input.trimStart()) {
     const path = yield* Path.Path;
     const home = yield* HostProcess.HomeDirectory;
-    if (path.parse(expandHomePath(workspaceRoot.trim(), home)).root === "") {
-      // Resolving the relative argument first keeps its leading space inside the absolute path.
-      return yield* workspacePaths.normalizeWorkspaceRoot(path.resolve(workspaceRoot.trimEnd()));
+    if (path.parse(expandHomePath(input.trim(), home)).root !== "") {
+      input = input.trimStart();
     }
   }
-  // Project roots are stored trimmed, so the argument must resolve to the same root.
-  return yield* workspacePaths.normalizeWorkspaceRoot(workspaceRoot.trim());
+  // Windows drops trailing ASCII spaces, but a non-breaking space can name a different folder.
+  if (yield* HostProcess.isWindows) {
+    input = input.replace(/[ \t\n\v\f\r]+$/, "");
+  }
+  return yield* workspacePaths.normalizeWorkspaceRoot(input);
 });
 
 // An exact match wins; otherwise Windows paths match in any letter case, as the server does.
@@ -295,8 +348,7 @@ const findByWorkspaceRoot = <P extends { readonly workspaceRoot: string }>(
   projects.find((project) => project.workspaceRoot === workspaceRoot) ??
   projects.find(
     (project) =>
-      normalizeProjectPathForComparison(project.workspaceRoot) ===
-      normalizeProjectPathForComparison(workspaceRoot),
+      normalizeFileMetadataPath(project.workspaceRoot) === normalizeFileMetadataPath(workspaceRoot),
   );
 
 const resolveProjectTitle = Effect.fn("resolveProjectTitle")(function* (
@@ -351,7 +403,12 @@ const findActiveProjectTarget = Effect.fn("findActiveProjectTarget")(function* (
       ? normalizedWorkspaceRootResult.success
       : normalizedWorkspaceRootResult.failure.normalizedWorkspaceRoot;
 
-  const exactWorkspaceMatch = findByWorkspaceRoot(activeProjects, normalizedWorkspaceRoot);
+  // Stored roots are trimmed and the Windows comparison trims too, so a root ending in
+  // whitespace (also from resolving `.`) would match its sibling; only the real path can tell.
+  const exactWorkspaceMatch =
+    normalizedWorkspaceRoot === normalizedWorkspaceRoot.trimEnd()
+      ? findByWorkspaceRoot(activeProjects, normalizedWorkspaceRoot)
+      : undefined;
 
   // Stored roots keep the path the project was added with, which may pass through a
   // symlink (macOS /tmp), while a shell inside it reports the real folder for `.`.
@@ -374,9 +431,16 @@ const findActiveProjectTarget = Effect.fn("findActiveProjectTarget")(function* (
     resolved = matches[0];
   }
   if (!resolved) {
+    // An unreadable path may still belong to a project, so report why it could not be checked.
+    if (
+      normalizedWorkspaceRootResult._tag === "Failure" &&
+      normalizedWorkspaceRootResult.failure._tag === "WorkspaceRootStatFailedError"
+    ) {
+      return yield* normalizedWorkspaceRootResult.failure;
+    }
     return yield* new ProjectNotFoundError({
       operation: "resolveProjectTarget",
-      identifier: trimmedIdentifier,
+      identifier: input.identifier,
       activeProjectCount: activeProjects.length,
       normalizedWorkspaceRoot,
       ...(normalizedWorkspaceRootResult._tag === "Failure"
@@ -425,10 +489,10 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
             >[0]),
         });
       }, Effect.mapError(projectCommandErrorFromServerAnswer)),
-      locally: Effect.promise(() => import("../orchestration-v2/runtimeLayer.ts")).pipe(
-        Effect.flatMap(({ layerProjectService }) =>
+      locally: Effect.promise(() => import("./projectOffline.ts")).pipe(
+        Effect.flatMap(({ layerProjectOffline, projectService }) =>
           Effect.gen(function* () {
-            const projects = yield* ProjectService.ProjectService;
+            const projects = yield* projectService;
             return yield* run({
               snapshot: yield* projects.snapshot,
               dispatch: (command) =>
@@ -436,7 +500,7 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
             });
           }).pipe(
             Effect.provide(
-              makeProjectCliRuntimeLayer(layerProjectService).pipe(
+              layerProjectOffline.pipe(
                 Layer.provide(ServerConfig.layer(config)),
                 Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
               ),
@@ -491,23 +555,29 @@ const projectAddCommand = Command.make("add", {
         ) => Effect.Effect<void, Error, FileSystem.FileSystem | HttpClient.HttpClient | Path.Path>;
       }) {
         const workspaceRoot = yield* normalizeWorkspaceRootForProjectCommand(flags.workspaceRoot);
+        // Stored project roots are trimmed, so saving this path could register its sibling.
+        if (workspaceRoot !== workspaceRoot.trimEnd()) {
+          return yield* new ProjectPathTrailingWhitespaceError({ operation: "addProject" });
+        }
         const existingProject = findByWorkspaceRoot(
           snapshot.projects.filter((project) => project.deletedAt === null),
           workspaceRoot,
         );
         const path = yield* Path.Path;
         const home = yield* HostProcess.HomeDirectory;
+        const sameFolder = (left: string, right: string) => path.relative(left, right) === "";
         const named = flags.track
           .map((folder) => {
             const resolved = path.resolve(expandHomePath(folder, home));
             const name = (path.basename(resolved) || resolved).trim() || "folder";
             return {
               path: resolved,
-              name: cutGraphemes(name, 128).trim(),
+              name: graphemePrefix(name, 128).trim(),
             };
           })
           .filter(
-            (folder, index, all) => all.findIndex((other) => other.path === folder.path) === index,
+            (folder, index, all) =>
+              all.findIndex((other) => sameFolder(other.path, folder.path)) === index,
           );
         // Re-adding an archived project's folder restores it, matching the clients.
         if (existingProject?.archivedAt != null) {
@@ -519,7 +589,7 @@ const projectAddCommand = Command.make("add", {
             .filter((folder) => folder.discovered !== true)
             .map((folder) => ({ path: folder.path, name: folder.name }));
           const added = named.filter(
-            (folder) => !kept.some((existing) => existing.path === folder.path),
+            (folder) => !kept.some((existing) => sameFolder(existing.path, folder.path)),
           );
           if (kept.length + added.length > PROJECT_TRACKED_FOLDERS_MAX) {
             return yield* new ProjectTooManyTrackedFoldersError({
@@ -551,6 +621,9 @@ const projectAddCommand = Command.make("add", {
 
         const title = yield* resolveProjectTitle(workspaceRoot, Option.getOrUndefined(flags.title));
         // Found here, not by a running server: this command runs on the server's machine.
+        const { discoverFolders, mergeProjectFolders } = yield* Effect.promise(
+          () => import("../workspace/WorkspaceFolders.ts"),
+        );
         const found = yield* discoverFolders(workspaceRoot);
         if (named.length > PROJECT_TRACKED_FOLDERS_MAX) {
           return yield* new ProjectTooManyTrackedFoldersError({
@@ -614,7 +687,7 @@ const projectRemoveCommand = Command.make("remove", {
         }).pipe(
           Effect.catchIf(
             (cause) =>
-              isProjectServiceNotEmptyError(cause) ||
+              Predicate.isTagged(cause, "ProjectNotEmptyError") ||
               (isEnvironmentRequestInvalidError(cause) && cause.reason === "project_not_empty"),
             (cause) =>
               Effect.fail(

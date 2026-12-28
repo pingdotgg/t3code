@@ -1,5 +1,6 @@
 import { act, render, type Screen } from "../../test/render";
-import { EnvironmentId, type ProjectScript } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectScript } from "@t3tools/contracts/project";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -108,6 +109,32 @@ describe("project action editor keybinding capture", () => {
   });
 });
 
+describe("project action editor icon picker", () => {
+  it("marks only the selected icon as pressed", async () => {
+    setup();
+    await using screen = await render(null);
+    await open(screen, { scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT });
+    const trigger = page.getByRole("button", { name: "Choose icon" });
+
+    await trigger.click();
+    await expect
+      .element(page.getByRole("button", { name: "Play", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(page.getByRole("button", { name: "Build", exact: true }))
+      .toHaveAttribute("aria-pressed", "false");
+    await page.getByRole("button", { name: "Build", exact: true }).click();
+
+    await trigger.click();
+    await expect
+      .element(page.getByRole("button", { name: "Build", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(page.getByRole("button", { name: "Play", exact: true }))
+      .toHaveAttribute("aria-pressed", "false");
+  });
+});
+
 describe("project action editor delete", () => {
   it("names the saved action in the delete confirmation after the name was edited", async () => {
     setup();
@@ -161,7 +188,7 @@ describe("project action editor removed elsewhere", () => {
     await show([build("bun run build:prod")]);
     (page.getByRole("button", { name: "Save changes" }).element() as HTMLElement).click();
 
-    await expect.element(page.getByText("Script not found.")).toBeVisible();
+    await expect.element(page.getByRole("alert").getByText("Script not found.")).toBeVisible();
     expect(onSubmit).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -8,6 +8,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as resolveNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { useEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -17,7 +18,6 @@ import {
   type TunnelWebViewRef,
 } from "../../ui/TunnelWebView.tsx";
 import { alert } from "../../ui/uikit.ts";
-import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
 import { localPreviewUrlForDevice } from "./browserTabs.ts";
 
@@ -42,9 +42,10 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
   const theme = useTheme();
   const initialUrl = forDevice(url);
   const environmentLabel =
-    useAtomValue(settingsTargetsAtom).find((entry) => entry.environmentId === environmentId)
-      ?.label ??
-    m(msg({ context: "stands in for an environment name in a sentence" })`the environment`);
+    useAtomValue(
+      environmentPresentations.presentationAtom(environmentId),
+      (presentation) => presentation?.entry.target.label,
+    ) ?? m(msg({ context: "stands in for an environment name in a sentence" })`the environment`);
   const tunnelOff = useEnvironmentPreviewTunnelOff(environmentId);
   const webView = useRef<TunnelWebViewRef>(null);
   const [requested, setRequested] = useState(initialUrl);
