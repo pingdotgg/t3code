@@ -446,17 +446,17 @@ export class OrchestratorThreadMovedError extends Schema.TaggedError<Orchestrato
   }
 }
 
-/** The send asked to wait for the provider's usage limit, which resets at `resetAt`. */
+/** The send asked to wait for the thread's usage limit; it can start at `retryAt`. */
 export class OrchestratorUsageLimitedError extends Schema.TaggedError<OrchestratorUsageLimitedError>()(
   "OrchestratorUsageLimitedError",
   {
     commandId: CommandId,
     threadId: ThreadId,
-    resetAt: IsoDateTime,
+    retryAt: IsoDateTime,
   },
 ) {
   override get message(): string {
-    return "The thread's provider is out of usage. This runs again when the limit resets.";
+    return "The thread's provider is out of usage. This runs again after the limit resets.";
   }
 }
 
@@ -9187,6 +9187,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  // Recovery continues only the thread's latest run. A start now would become the latest and
+  // drop a resume that is due, so it waits out the sweeps that arm and send that resume.
+  const limitRecoveryDueRetryAt = Effect.fnUntraced(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "turnItems">,
+    now: DateTime.Utc,
+  ) {
+    const latest = latestExecutedRun(projection.runs);
+    if (
+      latest?.providerInstanceId !== projection.thread.providerInstanceId ||
+      latestRootProviderFailure(latest, projection.turnItems)?.class !== "usage_limit"
+    ) {
+      return null;
+    }
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+    const [candidate] = yield* projectionStore
+      .getLimitRecoveryCandidates({
+        threadId: command.threadId,
+        now,
+        autoResume: settings.autoResumeLimitedThreads,
+        snooze: false,
+      })
+      .pipe(mapDispatchError(command));
+    const nowMs = DateTime.toEpochMillis(now);
+    const next =
+      candidate && limitRecoveryCommand(candidate, settings.autoResumeLimitedThreads, nowMs);
+    const due =
+      next?.type === "message.dispatch" ||
+      (next?.type === "thread.metadata.update" &&
+        next.limitRecovery?.autoResume === true &&
+        Date.parse(next.limitRecovery.resetAt) <= nowMs);
+    return due ? DateTime.formatIso(DateTime.add(now, { seconds: 30 })) : null;
+  });
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -10236,12 +10270,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       queueBehindRun === undefined &&
       (dispatchMode.type === "start_immediately" || dispatchMode.type === "queue_after_active")
     ) {
-      const resetAt = usageLimitResetAhead(projection, modelSelection, yield* DateTime.now);
-      if (resetAt !== null) {
+      const now = yield* DateTime.now;
+      const retryAt =
+        usageLimitResetAhead(projection, modelSelection, now) ??
+        (yield* limitRecoveryDueRetryAt(command, projection, now));
+      if (retryAt !== null) {
         return yield* new OrchestratorUsageLimitedError({
           commandId: command.commandId,
           threadId: command.threadId,
-          resetAt,
+          retryAt,
         });
       }
     }

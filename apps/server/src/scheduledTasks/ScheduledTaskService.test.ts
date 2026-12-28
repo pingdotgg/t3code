@@ -1284,7 +1284,10 @@ it.effect("a one-time run due while its thread waits for a usage limit runs afte
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("a one-time run due on a model its thread's usage limit does not cover is sent", () =>
+it.effect.each([
+  { name: "is sent on a model the limit does not cover", resumeDue: false },
+  { name: "lets a resume that is due start first", resumeDue: true },
+] as const)("a one-time run due on a usage-limited thread $name", ({ resumeDue }) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
     const sql = yield* SqlClient.SqlClient;
@@ -1294,6 +1297,7 @@ it.effect("a one-time run due on a model its thread's usage limit does not cover
     const instanceId = ProviderInstanceId.make("codex");
     const layer = makeScheduledTaskServiceLayer({
       sql,
+      settings: { autoResumeLimitedThreads: resumeDue },
       adapters: [
         makeCapturingCodexAdapter(turns, {
           response: "ok",
@@ -1318,7 +1322,10 @@ it.effect("a one-time run due on a model its thread's usage limit does not cover
             payload: makeRun(threadId, runId, limitedAt, {
               status: "failed",
               completedAt: limitedAt,
-              modelSelection: { instanceId, model: "gpt-5.4-weekly-limited" },
+              modelSelection: {
+                instanceId,
+                model: resumeDue ? "gpt-5.4" : "gpt-5.4-weekly-limited",
+              },
             }),
           },
           {
@@ -1347,13 +1354,13 @@ it.effect("a one-time run due on a model its thread's usage limit does not cover
                 message: "Weekly usage limit reached",
                 code: null,
                 retryable: true,
-                resetAt: "2026-11-05T07:00:00.000Z",
+                resetAt: resumeDue ? "2026-11-01T08:00:00.000Z" : "2026-11-05T07:00:00.000Z",
               },
             },
           },
         ],
       });
-      yield* service.upsert({
+      const { task } = yield* service.upsert({
         id: ScheduledTaskId.make("task:limited-model"),
         title: "Release notes",
         prompt: "Draft the release notes",
@@ -1367,6 +1374,40 @@ it.effect("a one-time run due on a model its thread's usage limit does not cover
         interactionMode: "default",
       });
 
+      const refusedTimes = (count: number) =>
+        service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+          Stream.filter((current) => current?.runCount === count),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+      if (resumeDue) {
+        // Held until the reset, then once more: recovery continues only the latest run, so
+        // a start at the reset would take the place of the resume that is due.
+        const held = yield* refusedTimes(2);
+        yield* TestClock.adjust("1 hour");
+        const waiting = Option.getOrThrow(yield* Fiber.join(held));
+        assert.lengthOf(yield* Ref.get(turns), 0);
+        assert.isAbove(Date.parse(waiting?.nextRunAt ?? ""), Date.parse("2026-11-01T08:00:00Z"));
+        const resumedAt = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("seed:limited-model:resumed"),
+              type: "run.created",
+              threadId,
+              occurredAt: resumedAt,
+              payload: makeRun(threadId, RunId.make("run:resumed"), resumedAt, {
+                ordinal: 2,
+                status: "completed",
+                completedAt: resumedAt,
+                userMessageId: MessageId.make("message:resumed"),
+                usageLimitContinuationOfRunId: runId,
+              }),
+            },
+          ],
+        });
+      }
       yield* TestClock.adjust("2 minutes");
       yield* effectWorker.drain();
       assert.lengthOf(yield* Ref.get(turns), 1);
@@ -1375,12 +1416,13 @@ it.effect("a one-time run due on a model its thread's usage limit does not cover
 );
 
 it.effect.each([
-  { laterRun: false, autoResume: false },
-  { laterRun: true, autoResume: false },
-  { laterRun: false, autoResume: true },
+  { laterRun: false, autoResume: false, cancelled: false },
+  { laterRun: true, autoResume: false, cancelled: false },
+  { laterRun: false, autoResume: true, cancelled: false },
+  { laterRun: false, autoResume: false, cancelled: true },
 ] as const)(
-  "a one-time run its provider refuses for a usage limit runs again at the reset (later run: $laterRun, resume setting: $autoResume)",
-  ({ laterRun, autoResume }) =>
+  "a one-time run its provider refuses for a usage limit runs again at the reset (later run: $laterRun, resume setting: $autoResume, resume cancelled: $cancelled)",
+  ({ laterRun, autoResume, cancelled }) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
       const sql = yield* SqlClient.SqlClient;
@@ -1486,8 +1528,17 @@ it.effect.each([
           });
           assert.equal(Option.getOrThrow(yield* Fiber.join(waiting))?.lastRunStatus, "failed");
         }
-        if (autoResume) {
-          // Recovery resumes the run at the reset, so the prompt is not sent a second time.
+        if (cancelled) {
+          yield* threadManagement.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("command:refused:cancel-resume"),
+            threadId,
+            limitRecovery: { runId: run.id, resetAt, autoResume: false },
+          });
+        }
+        if (autoResume || cancelled) {
+          // Recovery resumes the run at the reset, or the user chose that nothing does, so
+          // the prompt is not sent a second time. The run is continued afterwards either way.
           const removed = yield* service.subscribeList().pipe(
             Stream.filter(({ tasks }) => tasks.length === 0),
             Stream.runHead,
@@ -1522,7 +1573,7 @@ it.effect.each([
         const { messages } = yield* threadManagement.getThreadRecords(threadId, ["messages"]);
         assert.lengthOf(
           messages.filter((message) => message.scheduledTaskId === task.id),
-          autoResume ? 1 : 2,
+          autoResume || cancelled ? 1 : 2,
         );
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),

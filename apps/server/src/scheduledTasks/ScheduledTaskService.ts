@@ -484,7 +484,7 @@ function resetSlot(resetAt: string): string | null {
 /** When the limit that refused this send resets, as a next run. */
 function usageLimitedUntil(cause: Cause.Cause<unknown>): string | null {
   const failure = Cause.squash(cause);
-  return isOrchestratorUsageLimitedError(failure) ? resetSlot(failure.resetAt) : null;
+  return isOrchestratorUsageLimitedError(failure) ? resetSlot(failure.retryAt) : null;
 }
 
 function webhookPath(taskId: string, token: string): string {
@@ -1242,12 +1242,16 @@ export const layer = Layer.effect(
       // Each wait is bounded, so a message can wait in the queue or a turn for any length of
       // time. A newer run of the task replaces this watch, and a deleted task ends it.
       while (true) {
-        const [stillThisRun] = yield* sql`
-          SELECT 1 AS present FROM scheduled_tasks
+        const [stillThisRun] = yield* sql<{ readonly spent_once: number }>`
+          SELECT enabled = 1 AND next_run_at IS NULL
+            AND json_extract(schedule_json, '$.type') = 'once' AS spent_once
+          FROM scheduled_tasks
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
             AND pending_outcome_message_id = ${messageId}
         `;
         if (stillThisRun === undefined) return;
+        // Only a one-time task with no next run loses its prompt to a usage limit.
+        const spentOnce = stillThisRun.spent_once === 1;
         const afterSequence = yield* threadManagement.getThreadEventSequence(threadId);
         const messageRunId = yield* readMessageRunId;
         if (messageRunId == null) {
@@ -1407,6 +1411,7 @@ export const layer = Layer.effect(
             : [...afterRuns, run];
           if (followContinuation(run, mergedRuns).id !== run.id) continue;
           const superseded = latestExecutedRun(mergedRuns)?.id !== run.id;
+          if (superseded && !spentOnce) return yield* finished;
           const chain = usageLimitContinuationChain(run, mergedRuns);
           const chainItems =
             chain.length <= 1
@@ -1417,35 +1422,41 @@ export const layer = Layer.effect(
                   turnItemStatuses: ["failed"],
                 })).turnItems;
           const resetAt = usageLimitRecoveryResetAt(run, chain, chainItems);
-          const armed =
-            latestShell.limitRecovery?.runId === run.id &&
-            latestShell.limitRecovery.autoResume === true;
+          const recovery =
+            latestShell.limitRecovery?.runId === run.id ? latestShell.limitRecovery : undefined;
+          const armed = recovery?.autoResume === true;
           const nowMs = yield* Clock.currentTimeMillis;
-          const untilResetMs = resetAt === null ? Infinity : Date.parse(resetAt) - nowMs;
-          // Recovery continues only the thread's latest run, on the provider that refused it,
-          // when the thread's resume is on or, with none decided yet, the setting is.
-          // Otherwise nothing sends a spent one-time prompt again, so it runs again at the reset.
-          const recovers =
-            !superseded &&
-            latestShell.providerInstanceId === run.providerInstanceId &&
-            (latestShell.limitRecovery?.runId === run.id
-              ? armed
-              : untilResetMs <= 0 &&
-                (yield* serverSettings.getSettings.pipe(
-                  Effect.map((settings) => settings.autoResumeLimitedThreads),
-                  Effect.orElseSucceed(() => false),
-                )));
-          if (resetAt !== null && !recovers && (superseded || untilResetMs <= 0)) {
-            const retried = yield* sql`
-              UPDATE scheduled_tasks
-              SET next_run_at = ${resetSlot(resetAt)},
-                  pending_outcome_thread_id = NULL, pending_outcome_message_id = NULL
-              WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
-                AND pending_outcome_message_id = ${messageId}
-                AND enabled = 1 AND next_run_at IS NULL
-                AND json_extract(schedule_json, '$.type') = 'once'
-              RETURNING task_id
-            `;
+          const untilResetMs =
+            spentOnce && resetAt !== null ? Date.parse(resetAt) - nowMs : Infinity;
+          // Cancel auto-resume and Stop record that this run is not to be sent again; a
+          // snooze-only record keeps `snooze` and decides nothing about sending.
+          const cancelled =
+            recovery !== undefined && !recovery.autoResume && recovery.snooze !== true;
+          if (spentOnce && resetAt !== null && !cancelled && (superseded || untilResetMs <= 0)) {
+            // Recovery continues only the thread's latest run, on the provider that refused it,
+            // when its resume is on or, with nothing recorded yet, the setting is. Otherwise
+            // nothing sends the prompt again, so the task runs again at the reset.
+            const recovers =
+              !superseded &&
+              latestShell.providerInstanceId === run.providerInstanceId &&
+              (armed ||
+                (recovery === undefined &&
+                  (yield* serverSettings.getSettings.pipe(
+                    Effect.map((settings) => settings.autoResumeLimitedThreads),
+                    Effect.orElseSucceed(() => false),
+                  ))));
+            const retried = recovers
+              ? []
+              : yield* sql`
+                  UPDATE scheduled_tasks
+                  SET next_run_at = ${resetSlot(resetAt)},
+                      pending_outcome_thread_id = NULL, pending_outcome_message_id = NULL
+                  WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+                    AND pending_outcome_message_id = ${messageId}
+                    AND enabled = 1 AND next_run_at IS NULL
+                    AND json_extract(schedule_json, '$.type') = 'once'
+                  RETURNING task_id
+                `;
             if (retried.length > 0) return yield* notifyChanged;
           }
           if (superseded) return yield* finished;
@@ -1471,7 +1482,7 @@ export const layer = Layer.effect(
                   Math.min(
                     armed ? RUN_OUTCOME_WAIT_MS : remainingGraceMs + 1,
                     RUN_OUTCOME_WAIT_MS,
-                    // Wake at the reset to decide who sends the prompt again.
+                    // A spent one-time task wakes at the reset to decide who sends it again.
                     untilResetMs > 0 ? untilResetMs : Infinity,
                   ),
                 ),
