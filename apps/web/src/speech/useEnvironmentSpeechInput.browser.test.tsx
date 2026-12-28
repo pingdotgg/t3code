@@ -790,8 +790,7 @@ it("holds read aloud while dictation records and reads on when it cannot start",
   // Revoking consent disposes the recording's session, which must not leave speech held.
   setDestination(null);
   await screen.rerender(<Probe />);
-  expect(readAloudController.isHeld()).toBe(false);
-  expect(status()).toBe("paused");
+  expect(readAloudController.getSnapshot()).toMatchObject({ status: "paused", held: false });
 });
 
 it("retries the saved dictation after switching to an audio model", async () => {

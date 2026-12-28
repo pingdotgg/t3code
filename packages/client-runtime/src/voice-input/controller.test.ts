@@ -158,14 +158,19 @@ describe("environment voice input", () => {
       .fn<PreparedVoiceTranscription["transcribe"]>()
       .mockRejectedValueOnce(new Error("inference failed"))
       .mockResolvedValueOnce("recovered text");
+    const releasePlayback = vi.fn();
+    const holdPlayback = vi.fn(() => releasePlayback);
     const harness = createHarness({
+      holdPlayback,
       retryFailedRecording: true,
       getTranscriber: () => ({
         prepare: async () => ({ ...preparedTranscription(transcribe), ...live }),
       }),
     });
     await harness.controller.start();
+    expect(releasePlayback).not.toHaveBeenCalled();
     await harness.controller.stop();
+    expect(releasePlayback).toHaveBeenCalledExactlyOnceWith(false);
     expect(harness.controller.currentState.phase).toBe("error");
     expect(harness.deleted).toEqual([]);
 
@@ -176,6 +181,7 @@ describe("environment voice input", () => {
       "file:///voice.m4a",
     ]);
     expect(harness.recorder.record).toHaveBeenCalledOnce();
+    expect(holdPlayback).toHaveBeenCalledOnce();
     expect(harness.commits[0]?.text).toBe("updated recovered text");
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });

@@ -221,7 +221,7 @@ export const voiceInputAtom = Atom.make((get) => {
     },
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
-    holdReadAloud: () => readAloudController.hold(),
+    holdPlayback: readAloudController.hold,
   });
   get.subscribe(voiceRouteAtom, () => {
     if (!session.getSnapshot().rawAudio) session.controller.cancel();

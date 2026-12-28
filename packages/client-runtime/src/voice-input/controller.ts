@@ -124,6 +124,11 @@ export type VoiceInputControllerDependencies = {
     readonly granted: boolean;
     readonly canAskAgain: boolean;
   }>;
+  /**
+   * Silences playback from a fresh recording's setup until it stops; retrying a saved recording
+   * needs no microphone. The release says whether playback goes on by itself.
+   */
+  readonly holdPlayback?: () => (resume: boolean) => void;
   readonly configureRecording: () => Promise<void>;
   readonly releaseRecording: () => Promise<void>;
   readonly deleteRecording: (uri: string) => void;
@@ -401,6 +406,7 @@ export class VoiceInputController {
   private recordingUri: string | null = null;
   private readonly ownedRecordingUris = new Set<string>();
   private recordingConfigured = false;
+  private releasePlayback: ((resume: boolean) => void) | undefined;
   private finishing = false;
   private retryRecording: {
     uri: string;
@@ -424,6 +430,7 @@ export class VoiceInputController {
       return;
     }
     let sessionToken: VoiceInputSession | null = null;
+    let releasePlayback: ((resume: boolean) => void) | undefined;
     const operationToken = ++this.operationToken;
     this.setState({ phase: "preparing", error: null, errorAction: null });
 
@@ -471,6 +478,7 @@ export class VoiceInputController {
         return;
       }
 
+      releasePlayback = this.dependencies.holdPlayback?.();
       const permission = await this.dependencies.requestPermission();
       if (!this.isCurrent(operationToken)) return;
       if (this.dependencies.canStart?.() === false) return this.cancel();
@@ -525,6 +533,8 @@ export class VoiceInputController {
         );
       }
       this.dependencies.recorder.record();
+      this.releasePlayback = releasePlayback;
+      releasePlayback = undefined;
       this.setState({ phase: "recording", error: null, errorAction: null });
     } catch (error) {
       if (!this.isCurrent(operationToken)) return;
@@ -545,6 +555,8 @@ export class VoiceInputController {
           await this.releaseResources();
         }
       }
+      // Only now is the audio session free again; before that, mobile refuses playback.
+      releasePlayback?.(true);
     }
   }
 
@@ -903,6 +915,10 @@ export class VoiceInputController {
   private setState(state: VoiceInputState): void {
     if ((state.phase === "idle" || state.phase === "error") && this.sessionToken) {
       this.sessionToken.abandoned = true;
+    }
+    if (state.phase !== "recording") {
+      this.releasePlayback?.(false);
+      this.releasePlayback = undefined;
     }
     this.state = state;
     this.dependencies.onStateChange(state);

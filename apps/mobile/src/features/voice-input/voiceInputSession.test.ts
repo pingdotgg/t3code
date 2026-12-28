@@ -58,7 +58,6 @@ function createSession(
     sampleRecording: () => null,
     publishAudioLevels,
     keepAwake,
-    holdReadAloud: () => () => {},
     ...overrides,
   });
   return { session, recorder, prepare, keepAwake, releaseKeepAwake, publishAudioLevels };

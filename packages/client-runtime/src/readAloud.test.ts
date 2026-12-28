@@ -735,7 +735,7 @@ it("toggles a reply's reading: read, cancel while speech is made, stop, and resu
 });
 
 it("stays silent while held, even for a reply whose formulas were still loading", async () => {
-  const math = deferred<(tex: string) => string>();
+  let math = deferred<(tex: string) => string>();
   const play = vi.fn(async () => {});
   const controller = createReadAloudController(
     async () => {
@@ -780,6 +780,18 @@ it("stays silent while held, even for a reply whose formulas were still loading"
   expect(controller.getSnapshot().status).toBe("playing");
   controller.stop();
   await run;
+
+  // A whole recording passes while the formulas load.
+  play.mockClear();
+  math = deferred();
+  const late = controller.start("2", "Formula: $y$.", settings);
+  controller.hold()(false);
+  const silent = until("paused");
+  math.resolve((tex) => tex);
+  await silent;
+  expect(play).not.toHaveBeenCalled();
+  controller.stop();
+  await late;
 });
 
 it("keeps reading for the reply's host when a reading jumps to another place", async () => {

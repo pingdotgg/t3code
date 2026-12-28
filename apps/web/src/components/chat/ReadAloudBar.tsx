@@ -27,7 +27,6 @@ export function ReadAloudBar() {
     readAloudController.subscribe,
     readAloudController.getSnapshot,
   );
-  const held = useSyncExternalStore(readAloudController.subscribe, readAloudController.isHeld);
   const away = useSyncExternalStore(subscribeReadAloudAway, readAloudAway);
   const settings = useClientSettings((value) => value.readAloud);
   const shown =
@@ -54,7 +53,7 @@ export function ReadAloudBar() {
           <ComposerBanner.Content className="gap-1.5">
             <BarButton
               label={toggle}
-              disabled={held}
+              disabled={state.held === true}
               onClick={() =>
                 paused ? void readAloudController.resume() : readAloudController.pause()
               }

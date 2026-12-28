@@ -148,7 +148,6 @@ export class VoiceInputSession {
   private readonly activityListeners = new Set<() => void>();
   private readonly levelListeners = new Set<() => void>();
   private disposed = false;
-  private releaseReadAloud: ReturnType<typeof readAloudController.hold> | null = null;
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
 
   constructor(key: SessionKey) {
@@ -270,6 +269,7 @@ export class VoiceInputSession {
       },
       getTranscriber: () => (key.grantId ? platform.transcriber : null),
       requestPermission: async () => ({ granted: true, canAskAgain: true }),
+      holdPlayback: readAloudController.hold,
       configureRecording: async () => undefined,
       releaseRecording: async () => platform.cancelRecording(),
       deleteRecording: platform.deleteRecording,
@@ -306,9 +306,6 @@ export class VoiceInputSession {
       },
       onStateChange: (state) => {
         if (this.disposed) return;
-        const wasPreparing = this.snapshot.state.phase === "preparing";
-        if (state.phase === "preparing") this.releaseReadAloud ??= readAloudController.hold();
-        else if (state.phase !== "recording") this.endReadAloudHold(wasPreparing);
         const recordingStartedAt =
           state.phase !== "recording" ? null : (this.snapshot.recordingStartedAt ?? Date.now());
         this.publish({
@@ -434,17 +431,10 @@ export class VoiceInputSession {
 
   dispose(): void {
     this.disposed = true;
-    this.endReadAloudHold(this.snapshot.state.phase === "preparing");
     this.pendingSubmission = null;
     this.controller.dispose();
     this.listeners.clear();
     this.activityListeners.clear();
-  }
-
-  /** Reading goes on by itself only when dictation ended before it recorded. */
-  private endReadAloudHold(resume: boolean): void {
-    this.releaseReadAloud?.(resume);
-    this.releaseReadAloud = null;
   }
 
   private publish(snapshot: VoiceInputSessionSnapshot): void {

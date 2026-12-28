@@ -469,6 +469,8 @@ export type ReadAloudState = {
   readonly id: string | null;
   readonly status: "idle" | "loading" | "playing" | "paused" | "error";
   readonly error?: string;
+  /** A hold keeps this reading paused, so it cannot be resumed yet. */
+  readonly held?: boolean;
 };
 
 /**
@@ -521,6 +523,8 @@ export function createReadAloudController(
   let holds = 0;
   // Whether a hold, not the user, keeps the current reading paused.
   let pausedByHold = false;
+  // Starts up to this one were requested before a hold ended without resuming.
+  let silencedRequest = 0;
   // The spoken range of the chunk `playback` speaks, and the word it is on, for seeking. Its
   // audio begins at `chunkFrom`, after any lead-in that was spoken only for context.
   let chunkStart = 0;
@@ -538,7 +542,7 @@ export function createReadAloudController(
   };
   const listeners = new Set<() => void>();
   const publish = (next: ReadAloudState) => {
-    state = next;
+    state = { ...next, held: holds > 0 };
     // An environment makes the next part of a long reply only while it is connected.
     const speaker =
       (next.status === "loading" || next.status === "playing") &&
@@ -654,7 +658,7 @@ export function createReadAloudController(
         ? readAloudSentenceStart(speech.text, offset)
         : offset;
     spokenAt = offset;
-    paused = keepPaused || startHeld;
+    paused = keepPaused || startHeld || (resumeAt === undefined && request <= silencedRequest);
     pausedByHold = startHeld;
     const owner = new AbortController();
     active = owner;
@@ -820,22 +824,23 @@ export function createReadAloudController(
       if (state.status === "playing" || state.status === "loading") {
         controller.pause();
         pausedByHold = true;
-      }
-      for (const listener of listeners) listener();
+      } else if (state.status === "paused") publish(state);
       let released = false;
       return (resume: boolean) => {
         if (released) return;
         released = true;
         holds--;
-        if (!resume) pausedByHold = false;
-        for (const listener of listeners) listener();
-        if (holds > 0 || !pausedByHold) return;
-        pausedByHold = false;
-        void controller.resume();
+        if (!resume) {
+          pausedByHold = false;
+          silencedRequest = requests;
+        }
+        if (holds > 0) return;
+        if (pausedByHold) {
+          pausedByHold = false;
+          void controller.resume();
+        } else if (state.status === "paused") publish(state);
       };
     },
-    /** Whether a hold keeps readings from playing. */
-    isHeld: () => holds > 0,
     /** What message `id`'s read-aloud button does; see `readAloudButtonAction`. */
     async toggle(id: string, markdown: string, settings: ReadAloudSettings, host?: ReadAloudHost) {
       const action = readAloudButtonAction(state, id);
