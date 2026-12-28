@@ -2199,6 +2199,126 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // regression: #67355
+  it.effect("sends an MCP app note again when its prompt is cancelled after an idle unload", () =>
+    Effect.gen(function* () {
+      const prompts: Array<unknown> = [];
+      const gate = makeProviderReplayGate(["cancelled"]);
+      const promptId = turnNativeId(1, yield* DateTime.now);
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...promptSeq("<any>", "<any>"),
+          execStart(),
+          ...interruptSeq(),
+          execInt(),
+          ev("session.inbox.cancelled", { sessionID: SESSION, inboxID: promptId }, "cancelled"),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo({ permissions: t3Rules })),
+          ...openRequests(),
+          ...activeSeq(),
+          ...instructionsPut(SESSION),
+          ...promptSeq("<any>", "<any>"),
+          execStart(),
+          execOk(),
+        ],
+        { onPrompt: (input) => prompts.push(input), replayGate: gate },
+      );
+      const appContext = [{ key: "mcp_app_item-1", text: "The user picked BLUE" }];
+      const stopped = yield* thread.startTurn("Order it", {
+        appContext,
+        attemptId: RunAttemptId.make(`attempt:${threadId}:1`),
+      });
+      yield* stopped.interrupt();
+      assert.equal((yield* stopped.awaitTerminal()).status, "interrupted");
+      const providerThread =
+        harness.eventsOf("provider_thread.updated").at(-1)?.providerThread ??
+        thread.currentProviderThread();
+      yield* session.unloadThread!({ providerThread });
+      gate.release("cancelled");
+      yield* TestClock.adjust(0);
+      const reloaded = yield* harness.ensureThread({ existingProviderThread: providerThread });
+      const next = yield* reloaded.startTurn("Order two of it", { appContext, runOrdinal: 2 });
+      assert.equal((yield* next.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        prompts.map((prompt) => JSON.stringify(prompt).includes("picked BLUE")),
+        [true, true],
+      );
+    }),
+  );
+
+  // regression: #67355
+  it.effect.each([
+    ["keeps", 1, false],
+    ["forgets", 1790656601411, true],
+  ] as const)(
+    "%s sent MCP app notes across a closed session by its newest compaction",
+    ([, compactedAt, resent]) =>
+      Effect.gen(function* () {
+        const prompts: Array<unknown> = [];
+        const load = [
+          ...opening,
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo({ permissions: t3Rules })),
+        ];
+        const run = [
+          ...activeSeq(),
+          ...instructionsPut(SESSION),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+        ];
+        const adapter = yield* openCode2ReplayAdapter(
+          [
+            ...load,
+            ...openRequests(),
+            ...run,
+            ...load,
+            // The check starts beside the load's own requests.
+            ...msgList(
+              [
+                {
+                  id: "msg_compaction",
+                  time: { created: compactedAt },
+                  type: "compaction",
+                  status: "running",
+                  reason: "manual",
+                  summary: "",
+                  recent: "",
+                },
+              ],
+              { type: "compaction" },
+            ),
+            ...openRequests(),
+            ...run,
+          ],
+          { onPrompt: (input) => prompts.push(input) },
+        );
+        const appContext = [{ key: "mcp_app_item-1", text: "The user picked BLUE" }];
+        const existingProviderThread = baseProviderThread(yield* DateTime.now);
+        for (const runOrdinal of [1, 2]) {
+          yield* Effect.gen(function* () {
+            const harness = yield* AdapterHarness.open(adapter, {
+              threadId,
+              providerSessionId,
+              modelSelection: bigPickle,
+              runtimePolicy: policy(),
+            });
+            const thread = yield* harness.ensureThread({
+              threadId,
+              title: TITLE,
+              modelSelection: bigPickle,
+              runtimePolicy: policy(),
+              existingProviderThread,
+            });
+            const turn = yield* thread.startTurn("hi", { appContext, runOrdinal });
+            assert.equal((yield* turn.awaitTerminal()).status, "completed");
+          }).pipe(Effect.scoped);
+        }
+        assert.deepEqual(
+          prompts.map((prompt) => JSON.stringify(prompt).includes("picked BLUE")),
+          [true, resent],
+        );
+      }),
+  );
+
   it.effect("sends a prompt under a new ID when a restored database repeats its attempt", () =>
     Effect.gen(function* () {
       const prompts: Array<{ readonly id?: unknown }> = [];

@@ -99,7 +99,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
   appNotesText,
-  makeAppNoteRecords,
+  recordAppNotes,
   unseenAppNotes,
   type AppNotes,
   type DeliveredAppNotes,
@@ -1278,7 +1278,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const messageIdClock = yield* Ref.make({ epochMillis: -1, counter: 0 });
-  const appNoteRecords = makeAppNoteRecords();
 
   // The user's skill switches ride along, or a turn would drop them. Subagents
   // get their root thread's.
@@ -3581,9 +3580,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           switch (event.type) {
             case "server.connected":
               if (hasConnected) {
-                // The gap may have hidden a compaction.
-                appNoteRecords.forgetAll();
                 for (const state of threads.values()) {
+                  // The gap may have hidden a compaction.
+                  state.deliveredAppNotes.clear();
                   if (state.activeTurn !== null) state.activeTurn.usage.complete = false;
                 }
               }
@@ -3595,7 +3594,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               return;
             case "session.compacted": {
               const state = threads.get(event.properties.sessionID);
-              appNoteRecords.forget(event.properties.sessionID);
+              state?.deliveredAppNotes.clear();
               if (state?.activeTurn !== undefined && state.activeTurn !== null) {
                 state.activeTurn.contextOverflow = null;
                 yield* emitCompactionItem(state, state.activeTurn);
@@ -3944,7 +3943,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             lifecyclePermit: Semaphore.makeUnsafe(1),
             permission: nativeSession.permission ?? [],
             inheritedPermission: parentSubagent?.parentState.permission ?? [],
-            deliveredAppNotes: appNoteRecords.of(nativeSession.id),
+            deliveredAppNotes: new Map(),
           };
           threads.set(nativeSession.id, state);
           return state;
@@ -4170,8 +4169,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 return client.session.promptAsync(prompt, { signal });
               }),
             );
-            if (sent)
-              appNoteRecords.record(state.nativeSessionId, state.deliveredAppNotes, appNotes);
+            if (sent) recordAppNotes(state.deliveredAppNotes, appNotes);
             return;
           }
           if (bareCommand === undefined) {

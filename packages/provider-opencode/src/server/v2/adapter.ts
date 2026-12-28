@@ -119,10 +119,17 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts";
 import {
+  acceptAppNotes,
   appNotesText,
-  makeAppNoteRecords,
+  dropUnsettledAppNotes,
+  forgetAppNotes,
+  makeAppNoteRecord,
+  makeParkedAppNotes,
+  offerAppNotes,
   recordAppNotes,
+  settleAppNotes,
   unseenAppNotes,
+  type AppNoteRecord,
   type AppNotes,
   type DeliveredAppNotes,
 } from "../appNotes.ts";
@@ -395,9 +402,7 @@ interface ThreadState {
   instructions: string | undefined;
   /** What this thread's native subagents are told, and the sessions that have it. */
   subagentInstructions: { readonly value: string; readonly sessions: Set<string> } | undefined;
-  readonly deliveredAppNotes: DeliveredAppNotes;
-  /** The notes each prompt carried, by its inbox ID, until OpenCode reads or drops that prompt. */
-  readonly promptAppNotes: Map<string, AppNotes>;
+  appNotes: AppNoteRecord<DateTime.Utc>;
 }
 
 type AskedRequest =
@@ -946,7 +951,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const latestLoads = new Map<string, DateTime.Utc>();
   /** Approvals of left-behind children that have had their decline note, so a repeat sends none. */
   const declineNotes = new Set<string>();
-  const appNoteRecords = makeAppNoteRecords();
+  const parkedAppNotes = makeParkedAppNotes<DateTime.Utc>();
   const mcpServerNameFor = (threadId: string) =>
     t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
   const userMcpPrefixFor = (threadId: string) =>
@@ -1095,6 +1100,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>();
     const threads = new Map<string, ThreadState>();
+    /** Renewed when the event stream is: what it watched before may have changed unseen. */
+    let appNoteStream: object = {};
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        for (const state of threads.values()) {
+          parkedAppNotes.park(state.sessionId, state.appNotes, appNoteStream);
+        }
+      }),
+    );
+    const appNotesOf = (sessionId: string) =>
+      threads.get(sessionId)?.appNotes ?? parkedAppNotes.watched(sessionId, appNoteStream);
     const childOwners = new Map<string, ThreadState>();
     const announced = new Map<string, EventOf<"session.created">["data"]>();
     const strays = new Map<string, ThreadState>();
@@ -1176,8 +1192,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       userMcp: [],
       instructions: undefined,
       subagentInstructions: undefined,
-      deliveredAppNotes: appNoteRecords.of(sessionId),
-      promptAppNotes: new Map(),
+      appNotes: makeAppNoteRecord(),
     });
 
     const rootOf = (state: ThreadState): ThreadState => {
@@ -2931,7 +2946,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.strandedSteers.delete(inboxID);
       turn.settledInbox.add(inboxID);
       if (delivered) {
-        appNoteRecords.record(state.sessionId, state.deliveredAppNotes, steer.appNotes ?? []);
+        recordAppNotes(state.appNotes.delivered, steer.appNotes ?? []);
         yield* emit({
           ...steer.event,
           status: "completed",
@@ -3046,6 +3061,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
       }
       const promptDropped = terminal.status !== "completed" && turn.unsent;
+      // A run that finished has read its prompt, whether or not the inbox said so.
+      if (terminal.status === "completed" && turn.promptId !== undefined) {
+        state.appNotes.prompts.delete(turn.promptId);
+      }
       // Background subagents have their own sessions, so only losing OpenCode's session ends them.
       const endsBackground = terminal.status === "failed" && threadDisposition === "broken";
       // A bare /goal adds nothing to OpenCode's history unless an execution joined its turn.
@@ -4497,8 +4516,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         return;
       }
+      // Before the thread lookup: an unloaded thread's notes are still on record.
       if (event.type === "session.compaction.ended") {
-        appNoteRecords.forget(event.data.sessionID);
+        const notes = appNotesOf(event.data.sessionID);
+        if (notes !== undefined) forgetAppNotes(notes);
+      }
+      if (event.type === "session.inbox.cancelled" || event.type === "session.inbox.delivered") {
+        const notes = appNotesOf(event.data.sessionID);
+        if (notes !== undefined) {
+          settleAppNotes(notes, event.data.inboxID, event.type === "session.inbox.delivered");
+        }
       }
       const sessionId = sessionOfEvent(event);
       const cleared = sessionId === undefined ? undefined : clearing.get(sessionId);
@@ -4673,20 +4700,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         state.reports.delete(event.data.inboxID);
         const external = state.externalPrompts.get(event.data.inboxID);
         state.externalPrompts.delete(event.data.inboxID);
-        const promptNotes = state.promptAppNotes.get(event.data.inboxID);
-        if (promptNotes !== undefined) {
-          state.promptAppNotes.delete(event.data.inboxID);
-          // A prompt dropped unread took its notes with it; one still queued delivers them.
-          if (event.type === "session.inbox.delivered") {
-            appNoteRecords.record(state.sessionId, state.deliveredAppNotes, promptNotes);
-          } else {
-            for (const note of promptNotes) {
-              if (state.deliveredAppNotes.get(note.key) === note.text) {
-                state.deliveredAppNotes.delete(note.key);
-              }
-            }
-          }
-        }
         const turn = state.active;
         if (
           event.type === "session.inbox.delivered" &&
@@ -5213,11 +5226,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // A restarted server forgot T3's MCP servers; the next turn adds them again.
       // The user's stay tracked for removal: a server that only dropped its stream still holds them.
       // The gap may have started a pending prompt unseen, so none may set a later wake's boundary.
-      // The gap may have hidden a compaction.
-      appNoteRecords.forgetAll();
+      appNoteStream = {};
       for (const state of threads.values()) {
         state.mcp = undefined;
         state.directoryInvalidation = Symbol();
+        // The gap may have hidden a compaction, or the end of a prompt.
+        forgetAppNotes(state.appNotes);
+        state.appNotes.prompts.clear();
         state.goalFresh = false;
         state.goalRefreshing = false;
         state.goalRevision += 1;
@@ -5603,7 +5618,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       boundary: SessionMessage.ID,
     ) {
       const sessionID = Session.ID.make(sessionId);
-      threads.get(sessionId)?.deliveredAppNotes.clear();
+      const notes = threads.get(sessionId)?.appNotes;
+      if (notes !== undefined) forgetAppNotes(notes);
       // Bound each step so unresponsive servers cannot hold the gate and block the next turn.
       yield* client.session.revert.stage({ sessionID, messageID: boundary, files: false }).pipe(
         Effect.timeout(REQUEST_REPLY_TIMEOUT),
@@ -5766,12 +5782,45 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
     });
 
+    /**
+     * Gives a thread being loaded again its record. One no stream watched lost its unsettled
+     * prompts, and is forgotten by the returned check if a compaction followed its first note.
+     */
+    const restoreAppNotes = (state: ThreadState) => {
+      const parked = parkedAppNotes.take(state.sessionId, appNoteStream);
+      if (parked === undefined) return undefined;
+      const { record } = parked;
+      state.appNotes = record;
+      if (parked.watched) return undefined;
+      dropUnsettledAppNotes(record);
+      const { since } = record;
+      if (record.delivered.size === 0) return undefined;
+      if (since === undefined) return Effect.sync(() => forgetAppNotes(record));
+      return client.message
+        .list({
+          sessionID: Session.ID.make(state.sessionId),
+          type: "compaction",
+          order: "desc",
+          limit: 1,
+        })
+        .pipe(
+          Effect.map((page) =>
+            page.data.every((message) => DateTime.isLessThan(message.time.created, since)),
+          ),
+          Effect.timeout(INVENTORY_TIMEOUT),
+          Effect.orElseSucceed(() => false),
+          Effect.map((intact) => {
+            if (!intact) forgetAppNotes(record);
+          }),
+        );
+    };
+
     const withAppNotes = (notes: AppNotes, text: string) =>
       [appNotesText(notes), text].filter((part) => part.length > 0).join("\n\n");
 
     /** What the session's history holds, plus what its unread steers will add to it. */
     const seenAppNotes = (state: ThreadState, turn: ActiveTurn) => {
-      const seen: DeliveredAppNotes = new Map(state.deliveredAppNotes);
+      const seen: DeliveredAppNotes = new Map(state.appNotes.delivered);
       for (const [inboxID, steer] of turn.steers) {
         if (!state.strandedSteers.has(inboxID)) recordAppNotes(seen, steer.appNotes ?? []);
       }
@@ -6584,21 +6633,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           const appNotes = turnInput.resume
             ? []
-            : unseenAppNotes(turnInput.appContext, state.deliveredAppNotes);
-          if (appNotes.length > 0) state.promptAppNotes.set(id, appNotes);
-          yield* client.session.prompt({
-            sessionID,
-            id,
-            text: PromptImages.withLeftOutImages(withAppNotes(appNotes, messageText), leftOut),
-            ...PromptImages.promptImageFiles(images),
-            ...(skills.length === 0
-              ? {}
-              : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
-          });
-          // An inbox event that came first has already settled them.
-          if (state.promptAppNotes.has(id)) {
-            appNoteRecords.record(state.sessionId, state.deliveredAppNotes, appNotes);
-          }
+            : unseenAppNotes(turnInput.appContext, state.appNotes.delivered);
+          const notes = state.appNotes;
+          offerAppNotes(notes, id, appNotes);
+          const sent = yield* client.session
+            .prompt({
+              sessionID,
+              id,
+              text: PromptImages.withLeftOutImages(withAppNotes(appNotes, messageText), leftOut),
+              ...PromptImages.promptImageFiles(images),
+              ...(skills.length === 0
+                ? {}
+                : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
+            })
+            .pipe(Effect.onError(() => Effect.sync(() => notes.prompts.delete(id))));
+          acceptAppNotes(notes, id, sent.time.created);
         }),
       );
     });
@@ -6745,6 +6794,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const cwd = threadInput.runtimePolicy?.cwd;
           const loaded = threads.has(sessionId);
           const state = register(providerThread, native, cwd ?? native.location.directory);
+          const appNotesCheck = loaded ? undefined : restoreAppNotes(state);
+          // Beside the rest of the load rather than ahead of it.
+          const appNotesChecked =
+            appNotesCheck === undefined
+              ? undefined
+              : yield* appNotesCheck.pipe(Effect.forkIn(sessionScope, { startImmediately: true }));
           if (!loaded) {
             state.loadedAt = providerThread.updatedAt;
             latestLoads.set(sessionId, state.loadedAt);
@@ -6770,6 +6825,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               directory: AbsolutePath.make(cwd),
             });
           }
+          if (appNotesChecked !== undefined) yield* Fiber.join(appNotesChecked);
           return state.providerThread;
         },
         (effect, threadInput) =>
@@ -7370,6 +7426,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return;
         }
         threads.delete(nativeId);
+        parkedAppNotes.park(nativeId, state.appNotes, appNoteStream);
         for (const [child, owner] of childOwners) {
           if (owner !== state) continue;
           childOwners.delete(child);

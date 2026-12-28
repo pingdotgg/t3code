@@ -14,30 +14,101 @@ export const recordAppNotes = (delivered: DeliveredAppNotes, notes: AppNotes) =>
   for (const note of notes) delivered.set(note.key, note.text);
 };
 
-const MAX_APP_NOTE_RECORDS = 128;
+/** What one OpenCode 2 session has been told, and what its unread prompts will tell it. */
+export interface AppNoteRecord<Time> {
+  readonly delivered: DeliveredAppNotes;
+  /** The notes each prompt carries, by inbox ID, until OpenCode reads or drops it. */
+  readonly prompts: Map<string, { readonly notes: AppNotes; recorded: boolean }>;
+  /** When OpenCode took the prompt that began `delivered`, by its clock; unknown for a steer. */
+  since: Time | undefined;
+}
+
+export const makeAppNoteRecord = <Time>(): AppNoteRecord<Time> => ({
+  delivered: new Map(),
+  prompts: new Map(),
+  since: undefined,
+});
+
+export const forgetAppNotes = <Time>(record: AppNoteRecord<Time>) => {
+  record.delivered.clear();
+  record.since = undefined;
+};
+
+const dropAppNotes = <Time>(record: AppNoteRecord<Time>, notes: AppNotes) => {
+  for (const note of notes) {
+    if (record.delivered.get(note.key) === note.text) record.delivered.delete(note.key);
+  }
+};
+
+/** Before a prompt is submitted. A failed submit takes it back with `delete`. */
+export const offerAppNotes = <Time>(
+  record: AppNoteRecord<Time>,
+  inboxID: string,
+  notes: AppNotes,
+) => {
+  if (notes.length > 0) record.prompts.set(inboxID, { notes, recorded: false });
+};
+
+/** Once OpenCode has taken the prompt, unless an inbox event already settled it. */
+export const acceptAppNotes = <Time>(record: AppNoteRecord<Time>, inboxID: string, at: Time) => {
+  const prompt = record.prompts.get(inboxID);
+  if (prompt === undefined || prompt.recorded) return;
+  if (record.delivered.size === 0) record.since = at;
+  recordAppNotes(record.delivered, prompt.notes);
+  prompt.recorded = true;
+};
+
+/** A prompt dropped unread took its notes with it; one that was read has delivered them. */
+export const settleAppNotes = <Time>(
+  record: AppNoteRecord<Time>,
+  inboxID: string,
+  delivered: boolean,
+) => {
+  const prompt = record.prompts.get(inboxID);
+  if (prompt === undefined) return;
+  record.prompts.delete(inboxID);
+  if (delivered === prompt.recorded) return;
+  if (delivered) recordAppNotes(record.delivered, prompt.notes);
+  else dropAppNotes(record, prompt.notes);
+};
+
+/** After a gap in the event stream: a prompt it left unsettled may have been dropped in it. */
+export const dropUnsettledAppNotes = <Time>(record: AppNoteRecord<Time>) => {
+  for (const prompt of record.prompts.values()) {
+    if (prompt.recorded) dropAppNotes(record, prompt.notes);
+  }
+  record.prompts.clear();
+};
+
+const MAX_PARKED_APP_NOTE_RECORDS = 128;
 
 /**
- * An adapter's records by native session, kept while the server runs: a provider session released
- * as idle takes its thread state with it. A dropped record only repeats that session's notes once.
+ * The records of sessions no thread has loaded: an idle release drops thread state, and the notes
+ * are still in OpenCode's history. `stream` is the event stream that watched a record until it was
+ * parked; one taken under another stream may have missed a compaction.
  */
-export const makeAppNoteRecords = () => {
-  const records = new Map<string, DeliveredAppNotes>();
+export const makeParkedAppNotes = <Time>() => {
+  const parked = new Map<
+    string,
+    { readonly record: AppNoteRecord<Time>; readonly stream: object }
+  >();
   return {
-    of: (sessionId: string): DeliveredAppNotes => records.get(sessionId) ?? new Map(),
-    record: (sessionId: string, delivered: DeliveredAppNotes, notes: AppNotes) => {
-      if (notes.length === 0) return;
-      recordAppNotes(delivered, notes);
-      records.delete(sessionId);
-      records.set(sessionId, delivered);
-      if (records.size <= MAX_APP_NOTE_RECORDS) return;
-      const [oldest, dropped] = records.entries().next().value!;
-      records.delete(oldest);
-      // A loaded thread may still hold it, and only listed records are cleared after a compaction.
-      dropped.clear();
+    park: (sessionId: string, record: AppNoteRecord<Time>, stream: object) => {
+      if (record.delivered.size === 0 && record.prompts.size === 0) return;
+      parked.delete(sessionId);
+      parked.set(sessionId, { record, stream });
+      if (parked.size > MAX_PARKED_APP_NOTE_RECORDS) parked.delete(parked.keys().next().value!);
     },
-    forget: (sessionId: string) => records.get(sessionId)?.clear(),
-    forgetAll: () => {
-      for (const delivered of records.values()) delivered.clear();
+    take: (sessionId: string, stream: object) => {
+      const entry = parked.get(sessionId);
+      if (entry === undefined) return undefined;
+      parked.delete(sessionId);
+      return { record: entry.record, watched: entry.stream === stream };
+    },
+    /** A parked record this stream still watches. */
+    watched: (sessionId: string, stream: object) => {
+      const entry = parked.get(sessionId);
+      return entry?.stream === stream ? entry.record : undefined;
     },
   };
 };
