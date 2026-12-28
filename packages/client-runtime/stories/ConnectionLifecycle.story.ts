@@ -125,9 +125,11 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Client.awaitConnected(bearer, { minGeneration: 1 }),
         Connection.expectTransport(bearer, { socketCount: 1, ...tickets(1) }),
 
+        // The ticket is requested beside the socket with headers, which does not wait for it: the
+        // clock stands still here, so the ticket never arrives.
+        Auth.setHostFault(paired, { wsTicket: { status: "slow", delay: "4 seconds" } }),
         Story.Client.pair(paired),
         Story.Client.awaitConnected(paired, { minGeneration: 1 }),
-        // The ticket is requested beside the socket with headers, which does not wait for it.
         Connection.expectTransport(paired, { socketCount: 1, ...tickets(1) }),
 
         Connection.setEndpoint(paired, { headerSockets: "refused" }),
