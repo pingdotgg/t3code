@@ -7,6 +7,7 @@ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
+  resolveThreadListRowStatus,
   resolveThreadListStatus,
   type ThreadListStatusInput,
   waitsOnlyOnUserAction,
@@ -30,7 +31,6 @@ import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   effectiveSnoozed,
   hasUnseenPermissionDenial,
-  hasUnseenRunFailure,
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -1266,8 +1266,9 @@ export function resolveWorkingStartedAt(
 
 export function resolveThreadStatusPill(input: {
   thread: ThreadStatusInput;
+  goal?: boolean | undefined;
 }): ThreadStatusPill | null {
-  const { thread } = input;
+  const { thread, goal } = input;
 
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return {
@@ -1312,10 +1313,15 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  const status = resolveThreadListStatus(thread);
+  const status = resolveThreadListRowStatus(thread);
   if (status === "preparing" || status === "working") {
     return {
-      label: status === "preparing" ? msg("Setting up") : msg("Working"),
+      label:
+        status === "preparing"
+          ? msg("Setting up")
+          : goal === true
+            ? msg({ context: "thread status: working on a goal" })`Goal`
+            : msg("Working"),
       colorClass: "text-info-foreground",
       dotClass: "bg-info",
       pulse: true,
@@ -1338,10 +1344,9 @@ export function resolveThreadStatusPill(input: {
     dotClass: "bg-sidebar-muted-foreground",
     pulse: false,
   };
-  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) return waiting;
+  if (status === "waiting") return waiting;
 
-  // A failed run goes to the inbox even while background work holds the thread.
-  if (hasUnseenRunFailure(thread)) {
+  if (status === "failed") {
     return {
       label: msg("Failed"),
       colorClass: "text-red-600 dark:text-red-300/90",
