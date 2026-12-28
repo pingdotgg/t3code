@@ -26,7 +26,9 @@ const failingWorkers = vi.hoisted(() => ({ message: undefined as string | undefi
 const checkpointWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 const checkpointWorkerOverrides = vi.hoisted(() => ({
   frames: undefined as number | undefined,
+  retryFrames: undefined as number | undefined,
   maxAgeMs: undefined as number | undefined,
+  syncMs: undefined as number | undefined,
 }));
 
 vi.mock("node:worker_threads", async (importOriginal) => {
@@ -37,7 +39,9 @@ vi.mock("node:worker_threads", async (importOriginal) => {
       const data = args[1]?.workerData;
       if (data?.frames !== undefined) {
         data.frames = checkpointWorkerOverrides.frames ?? data.frames;
+        data.retryFrames = checkpointWorkerOverrides.retryFrames ?? data.retryFrames;
         data.maxAgeMs = checkpointWorkerOverrides.maxAgeMs ?? 25;
+        data.syncMs = checkpointWorkerOverrides.syncMs ?? data.syncMs;
       }
       super(
         ...((silentWorkers.on
@@ -883,6 +887,7 @@ it.effect("checkpoints at the frame threshold without spinning after a pinned at
     yield* Effect.acquireUseRelease(
       Effect.sync(() => {
         checkpointWorkerOverrides.frames = 4;
+        checkpointWorkerOverrides.retryFrames = 2;
         checkpointWorkerOverrides.maxAgeMs = 60_000;
       }),
       () =>
@@ -916,15 +921,14 @@ it.effect("checkpoints at the frame threshold without spinning after a pinned at
             assert.deepEqual(yield* Queue.take(checked), { log: 4, checkpointed: 0 });
 
             other.exec("COMMIT");
-            for (const value of [9, 10, 11]) {
-              yield* sql`UPDATE counters SET value = ${value}`;
-            }
+            yield* sql`UPDATE counters SET value = 9`;
             vi.advanceTimersByTime(50);
-            assert.deepEqual(yield* Queue.take(checked), { log: 7, checkpointed: 0 });
+            assert.deepEqual(yield* Queue.take(checked), { log: 5, checkpointed: 0 });
 
-            yield* sql`UPDATE counters SET value = 12`;
+            // A WAL already past the threshold needs only the shorter retry distance.
+            yield* sql`UPDATE counters SET value = 10`;
             vi.advanceTimersByTime(50);
-            assert.deepEqual(yield* Queue.take(checked), { log: 8, checkpointed: 8 });
+            assert.deepEqual(yield* Queue.take(checked), { log: 6, checkpointed: 6 });
           } finally {
             worker.off("message", onMessage);
           }
@@ -932,7 +936,55 @@ it.effect("checkpoints at the frame threshold without spinning after a pinned at
       () =>
         Effect.sync(() => {
           checkpointWorkerOverrides.frames = undefined;
+          checkpointWorkerOverrides.retryFrames = undefined;
           checkpointWorkerOverrides.maxAgeMs = undefined;
+        }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("syncs the WAL between checkpoints without copying pages", () =>
+  Effect.gen(function* () {
+    const { filename, other } = yield* makeTempDatabase;
+    other.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    yield* fakeCheckpointNotifications;
+    yield* Effect.acquireUseRelease(
+      Effect.sync(() => {
+        checkpointWorkerOverrides.maxAgeMs = 60_000;
+        checkpointWorkerOverrides.syncMs = 25;
+      }),
+      () =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const worker = checkpointWorkers.at(-1)!;
+          const messages = yield* Queue.unbounded<{
+            readonly type: string;
+            readonly log?: number;
+            readonly checkpointed?: number;
+          }>();
+          const onMessage = (message: { type: string; log?: number; checkpointed?: number }) => {
+            Queue.offerUnsafe(messages, message);
+          };
+          worker.on("message", onMessage);
+          try {
+            for (const log of [1, 2]) {
+              yield* sql`UPDATE counters SET value = ${log}`;
+              vi.advanceTimersByTime(50);
+              assert.deepEqual(yield* Queue.take(messages), {
+                type: "checked",
+                log,
+                checkpointed: 0,
+              });
+              assert.deepEqual(yield* Queue.take(messages), { type: "synced" });
+            }
+          } finally {
+            worker.off("message", onMessage);
+          }
+        }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true }))),
+      () =>
+        Effect.sync(() => {
+          checkpointWorkerOverrides.maxAgeMs = undefined;
+          checkpointWorkerOverrides.syncMs = undefined;
         }),
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

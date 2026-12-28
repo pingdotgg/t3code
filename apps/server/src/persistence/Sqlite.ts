@@ -105,8 +105,8 @@ const makeLayerSetup = <E, R>(
       yield* sql`PRAGMA busy_timeout = 5000;`;
       const { latest } = yield* checkMigrations();
       yield* sql`PRAGMA foreign_keys = ON;`;
-      // FULL fsyncs every event commit; NORMAL syncs only at WAL checkpoints.
-      // App crashes lose nothing; OS crashes or power loss can roll back post-checkpoint commits without corruption.
+      // FULL fsyncs every event commit; NORMAL leaves that to WAL checkpoints and the checkpoint worker's WAL syncs.
+      // App crashes lose nothing; OS crashes or power loss can roll back commits since the last sync without corruption.
       yield* sql`PRAGMA synchronous = NORMAL;`;
       if (cli) {
         if (latest < BUILD_MIGRATION_HEAD) {

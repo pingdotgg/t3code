@@ -991,24 +991,32 @@ const makeReader = Effect.fnUntraced(function* (
 
 // A checkpoint copies WAL pages into the database and syncs it. On the writer's thread every
 // write would wait for that sync, so a second connection checkpoints beside the writes.
-const CHECKPOINT_FRAMES = 4_000;
+// Agents rewrite the same pages for minutes, and each checkpoint copies such a page once, so
+// checkpoints minutes apart write far fewer pages.
+const CHECKPOINT_FRAMES = 16_000;
+// A WAL that could not reset stays past the limit; retry this soon to stay under the writer's backstop.
+const CHECKPOINT_RETRY_FRAMES = 4_000;
+const CHECKPOINT_MAX_AGE_MS = 120_000;
 // Under synchronous=NORMAL, app crashes lose nothing (WAL stays in the OS page cache), while
-// power loss or a kernel panic can roll back commits since the last completed checkpoint without
-// corruption. This targets a 30 s sync attempt; a pinned reader can delay sync indefinitely.
-const CHECKPOINT_MAX_AGE_MS = 30_000;
+// power loss or a kernel panic can roll back commits since the last WAL sync without corruption.
+// Syncing the WAL between checkpoints is one sequential flush and keeps that window at 30 s.
+const WAL_SYNC_MS = 30_000;
 const CHECKPOINT_NOTIFY_MS = 50;
 // If checkpoints fall behind constant writes, the writer checkpoints itself, delaying writes only.
 // Sized well above CHECKPOINT_FRAMES because PASSIVE runs during active writes leave a tail that
 // grows the WAL across passes until a quiet gap lets it reset.
-const WRITER_BACKSTOP_FRAMES = 20_000;
+const WRITER_BACKSTOP_FRAMES = 32_000;
 
 const checkpointWorkerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
 const { DatabaseSync } = require("node:sqlite");
+const { closeSync, fsyncSync, openSync } = require("node:fs");
 let db;
+let wal;
 let frames;
 let passive;
 let deadline;
+let syncDeadline;
 let lastAttempt = 0;
 const check = (force) => {
   if (db === undefined) {
@@ -1016,6 +1024,8 @@ const check = (force) => {
     db.exec("PRAGMA busy_timeout = 5000;");
     // macOS requires F_FULLFSYNC to flush the drive cache.
     db.exec("PRAGMA checkpoint_fullfsync = ON;");
+    // SQLite resolves symlinks before it names the WAL.
+    wal = db.prepare("PRAGMA database_list").get().file + "-wal";
     frames = db.prepare("PRAGMA wal_checkpoint(NOOP)");
     passive = db.prepare("PRAGMA wal_checkpoint(PASSIVE)");
   }
@@ -1023,11 +1033,19 @@ const check = (force) => {
   // While a reader pins the WAL, count new frames instead of retrying on every writer reply.
   if (state.log >= 0 && state.log < lastAttempt) lastAttempt = 0;
   const added = state.log - Math.max(state.checkpointed, lastAttempt);
-  const attempted = added >= workerData.frames || (force && state.log > state.checkpointed);
+  const attempted =
+    (state.log >= workerData.frames && added >= workerData.retryFrames) ||
+    (force && state.log > state.checkpointed);
   if (attempted) {
     lastAttempt = state.log;
-    passive.get();
+    const pass = passive.get();
     state = frames.get();
+    // Frames written during a pass keep the WAL from resetting. Copy that short tail now: by the
+    // next pass it would hold every busy page again. A pinned pass stops short and gains nothing.
+    if (pass.checkpointed === pass.log && state.log > state.checkpointed) {
+      passive.get();
+      state = frames.get();
+    }
     if (state.log >= 0 && state.log < lastAttempt) lastAttempt = 0;
   }
   const pending = state.busy || state.log > state.checkpointed;
@@ -1036,8 +1054,14 @@ const check = (force) => {
     deadline = undefined;
   }
   // Retry even if a reader pinned frame zero and writes have stopped.
-  if (pending) deadline ??= setTimeout(() => run(true), workerData.maxAgeMs);
-  else lastAttempt = 0;
+  if (pending) {
+    deadline ??= setTimeout(() => run(true), workerData.maxAgeMs);
+    syncDeadline ??= setTimeout(syncWal, workerData.syncMs);
+  } else {
+    lastAttempt = 0;
+    clearTimeout(syncDeadline);
+    syncDeadline = undefined;
+  }
   parentPort.postMessage({ type: "checked", log: state.log, checkpointed: state.checkpointed });
 };
 const run = (force) => {
@@ -1045,6 +1069,22 @@ const run = (force) => {
     check(force);
   } catch (error) {
     parentPort.postMessage({ type: "failed", message: String(error && error.message ? error.message : error) });
+  }
+};
+const syncWal = () => {
+  syncDeadline = undefined;
+  try {
+    // Windows flushes only a writable handle.
+    const file = openSync(wal, "r+");
+    try {
+      fsyncSync(file);
+    } finally {
+      closeSync(file);
+    }
+    parentPort.postMessage({ type: "synced" });
+  } catch {
+    // A checkpoint syncs the WAL through SQLite's own handle, and reports a disk that fails.
+    run(true);
   }
 };
 parentPort.on("message", () => run(false));
@@ -1079,7 +1119,9 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
         workerData: {
           filename,
           frames: CHECKPOINT_FRAMES,
+          retryFrames: CHECKPOINT_RETRY_FRAMES,
           maxAgeMs: CHECKPOINT_MAX_AGE_MS,
+          syncMs: WAL_SYNC_MS,
         },
       }),
   );
