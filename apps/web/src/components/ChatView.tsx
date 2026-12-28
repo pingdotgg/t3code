@@ -22,6 +22,7 @@ import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpe
 import {
   announcedRun,
   isDetailBehindShell,
+  isRunWorking,
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import {
   deriveAvailableRevertTurnCounts,
@@ -4342,6 +4343,7 @@ export default function ChatView(props: ChatViewProps) {
                   syncing={threadSyncPhase !== null}
                   detailLoading={threadDetailLoading}
                   shellRun={activeThreadShell?.latestRun ?? null}
+                  shellWorking={isRunWorking(activeThreadShell?.runtime?.status)}
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}

@@ -554,6 +554,57 @@ describe("MessagesTimeline work rows", () => {
     expect(screen.text()).toContain("Interim findings");
   });
 
+  it("reveals a reopened working thread at its new end without scrolling through what it missed", async () => {
+    const props = { ...baseProps(), isWorking: true };
+    const container = document.createElement("div");
+    container.style.cssText = "height: 600px; width: 900px; display: flex; flex-direction: column;";
+    const paragraph = "Output the reader missed while another thread was open. ".repeat(40);
+    const reply = (id: string) => message(`${id}: ${paragraph}`, {}, id);
+    const kept = Array.from({ length: 6 }, (_, index) => reply(`kept-${index}`));
+    const missed = Array.from({ length: 6 }, (_, index) => reply(`missed-${index}`));
+    await using screen = await render(
+      <MessagesTimeline {...props} timelineEntries={kept} rowsBehindShell />,
+      { container },
+    );
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const distanceFromEnd = () =>
+      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    // The kept rows lay out and settle out of sight before the replay arrives.
+    await vi.waitFor(() => {
+      expect(getComputedStyle(viewport).visibility).toBe("hidden");
+      expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
+      expect(distanceFromEnd()).toBeLessThan(2);
+    });
+    const oldEnd = viewport.scrollHeight;
+    using scrollTo = vi.spyOn(viewport, "scrollTo");
+
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={[...kept, ...missed]}
+        rowsBehindShell={false}
+      />,
+    );
+    await vi.waitFor(() => {
+      expect(getComputedStyle(viewport).visibility).toBe("visible");
+      expect(viewport.scrollHeight).toBeGreaterThan(oldEnd);
+      expect(distanceFromEnd()).toBeLessThan(2);
+    });
+    expect(scrollTo).not.toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" }));
+
+    // Output that streams in after the reveal is followed as usual.
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={[...kept, ...missed, reply("live")]}
+        rowsBehindShell={false}
+      />,
+    );
+    await vi.waitFor(() =>
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" })),
+    );
+  });
+
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");

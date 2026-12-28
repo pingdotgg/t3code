@@ -28,7 +28,7 @@ import {
   canResumeThread,
   deriveLatestThreadRun,
   deriveResumableRunId,
-  deriveShellLatestRun,
+  deriveRowsEnd,
   deriveThreadActivityRun,
   deriveThreadRuntime,
   formatSelectedEffort,
@@ -293,6 +293,14 @@ describe("thread execution presentation", () => {
       activeRunId: runningRun.id,
     });
     expect(threadRuntimeHasInterruptibleRun(runtime)).toBe(true);
+    // The shell's latest run is the queued one too, yet the running turn keeps adding rows.
+    const shellRun = { runId: queuedRun.id, status: queuedRun.status };
+    expect(rowsEndBehindShell(deriveRowsEnd(projection), shellRun)).toBe(true);
+    const settled = {
+      ...projection,
+      runs: [queuedRun, { ...runningRun, status: "completed" as const }],
+    };
+    expect(rowsEndBehindShell(deriveRowsEnd(settled), shellRun)).toBe(false);
   });
 
   it("marks an open run whose provider turn already ended", () => {
@@ -342,12 +350,10 @@ describe("thread execution presentation", () => {
     const shellRun = { runId: answered.id, status: answered.status };
 
     expect(deriveLatestThreadRun(projection)?.runId).toBe(compaction.id);
-    expect(deriveShellLatestRun(projection)).toEqual(shellRun);
-    expect(rowsEndBehindShell(deriveShellLatestRun(projection), shellRun)).toBe(false);
+    expect(deriveRowsEnd(projection)).toEqual({ run: shellRun, working: false });
+    expect(rowsEndBehindShell(deriveRowsEnd(projection), shellRun)).toBe(false);
     // Imported history has rows before its first run.
-    expect(rowsEndBehindShell(deriveShellLatestRun({ ...projection, runs: [] }), shellRun)).toBe(
-      true,
-    );
+    expect(rowsEndBehindShell(deriveRowsEnd({ ...projection, runs: [] }), shellRun)).toBe(true);
   });
 
   it("presents a held queue as the stopped run instead of queued work", () => {

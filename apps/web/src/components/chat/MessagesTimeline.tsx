@@ -559,7 +559,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [alignedThreadKey, setAlignedThreadKey] = useState<string | null>(null);
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [settlingListIdentity, setSettlingListIdentity] = useState<string | null>(listIdentityKey);
-  const [rowsShownIdentity, setRowsShownIdentity] = useState<string | null>(null);
+  const [rowsOpening, setRowsOpening] = useState<{
+    readonly identity: string;
+    /** "held" while stale rows are out of sight; then the rows they were revealed with, if any. */
+    readonly shown: "held" | ReadonlyArray<MessagesTimelineRow> | null;
+  } | null>(null);
   const [playingAudioRows, setPlayingAudioRows] = useState<ReadonlyMap<HTMLAudioElement, string>>(
     () => new Map(),
   );
@@ -581,7 +585,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
     setPositionedThreadKey(null);
     setSettlingListIdentity(listIdentityKey);
-    setRowsShownIdentity(null);
+    setRowsOpening(null);
     // A viewer pinned in another thread must not keep live follow off here,
     // nor when that thread comes back.
     setFullscreenAppRowId(null);
@@ -818,9 +822,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // shown once stay: a live shell can lead its detail, and find can close mid catch-up.
   const holdsOldEnd =
     rowsBehindShell && !opensAwayFromEnd && !findActive && citationRequest === null;
-  const rowsShown = !identityChanged && rowsShownIdentity === listIdentityKey;
-  if (!rowsShown && !holdsOldEnd && rows.length > 0) setRowsShownIdentity(listIdentityKey);
+  const opening =
+    !identityChanged && rowsOpening?.identity === listIdentityKey ? rowsOpening.shown : undefined;
+  const rowsShown = opening !== undefined && opening !== "held";
   const oldEndHeld = holdsOldEnd && !rowsShown;
+  if (oldEndHeld) {
+    if (opening !== "held") setRowsOpening({ identity: listIdentityKey, shown: "held" });
+  } else if (!rowsShown && rows.length > 0) {
+    setRowsOpening({ identity: listIdentityKey, shown: opening === "held" ? rows : null });
+  }
+  // Held rows, and the rows a hold ends with, pin to the end at once: an animated follow would
+  // start from the old end and scroll through what was missed.
+  const revealSettling = oldEndHeld || opening === rows;
   // A shrinking bottom inset is a layout settle: it can reveal an earlier row whose measured
   // height the animated follow only chases, so the end follows instantly until new rows land.
   const [insetShrink, setInsetShrink] = useState({
@@ -1438,7 +1451,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
           !syncing &&
           !prefersReducedMotion &&
           settlingListIdentity === null &&
-          !insetSettling
+          !insetSettling &&
+          !revealSettling
         ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
         : TIMELINE_MAINTAIN_SCROLL_AT_END;
   // Legend animates every end pin of an animated list and queues resize pins behind a running

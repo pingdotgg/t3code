@@ -1,5 +1,5 @@
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
-import type { RunState } from "@t3tools/client-runtime/state/thread-activity-announcement";
+import type { RowsEnd } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -424,10 +424,10 @@ export type HeldThreadTimeline<T extends readonly unknown[]> = {
   threadKey: string | null;
   entries: T;
   /**
-   * The thread shell's latest run when `entries` were last known current, so a later opening
-   * can tell they are behind. Undefined keeps the run already remembered.
+   * The thread shell's state when `entries` were last known current, so a later opening can
+   * tell they are behind. Undefined keeps the end already remembered.
    */
-  endRun?: RunState | null | undefined;
+  end?: RowsEnd | undefined;
 };
 
 const MAX_REMEMBERED_THREAD_TIMELINES = 16;
@@ -439,9 +439,8 @@ function rememberThreadTimelineEntries(held: HeldThreadTimeline<readonly unknown
   if (held.threadKey === null) {
     return;
   }
-  const endRun =
-    held.endRun === undefined ? rememberedThreadTimelines.get(held.threadKey)?.endRun : held.endRun;
-  rememberedThreadTimelines.set(held.threadKey, { ...held, endRun });
+  const end = held.end ?? rememberedThreadTimelines.get(held.threadKey)?.end;
+  rememberedThreadTimelines.set(held.threadKey, { ...held, end });
   rememberedThreadTimelineOrder = [
     ...rememberedThreadTimelineOrder.filter((key) => key !== held.threadKey),
     held.threadKey,
@@ -472,11 +471,8 @@ export function peekRememberedThreadTimeline<T extends readonly unknown[]>(
   return (rememberedThreadTimelines.get(threadKey)?.entries as T | undefined) ?? null;
 }
 
-/** Undefined when unknown; null for rows no run made. */
-export function peekRememberedThreadTimelineEndRun(
-  threadKey: string | null,
-): RunState | null | undefined {
-  return threadKey === null ? undefined : rememberedThreadTimelines.get(threadKey)?.endRun;
+export function peekRememberedThreadTimelineEnd(threadKey: string | null): RowsEnd | undefined {
+  return threadKey === null ? undefined : rememberedThreadTimelines.get(threadKey)?.end;
 }
 
 export function resetHeldThreadTimeline(): void {

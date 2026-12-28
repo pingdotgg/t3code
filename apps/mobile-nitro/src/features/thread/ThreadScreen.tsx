@@ -36,7 +36,7 @@ import {
   backgroundWorkRefusedRunId,
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
-  deriveShellLatestRun,
+  deriveRowsEnd,
   deriveThreadActivityRun,
   deriveThreadRuntime,
   deriveThreadStructureRuntime,
@@ -1778,7 +1778,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     !openAtLastUserMessage &&
     projection !== null &&
     items.length > 0 &&
-    rowsEndBehindShell(deriveShellLatestRun(projection), shellRun);
+    rowsEndBehindShell(deriveRowsEnd(projection), shellRun);
   if (!holdRows && !shown && items.length > 0) setShown(true);
 
   // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.

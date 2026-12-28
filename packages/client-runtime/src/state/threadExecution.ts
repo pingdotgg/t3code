@@ -9,6 +9,7 @@ import {
   usageLimitNoticeResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isRunWorking, type RowsEnd } from "./threadActivityAnnouncement.ts";
 import { PROVIDER_DISPLAY_NAMES, type ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -281,12 +282,11 @@ function presentedLatestRun(
 }
 
 /**
- * The latest run as the server reports it on the thread shell, which leaves T3 Code's own idle
- * compactions out. Compare a shell's `latestRun` with this, not with `deriveLatestThreadRun`.
+ * Where the projection's rows end, for `rowsEndBehindShell`. Its run is the latest one as the
+ * server reports it on the thread shell, which leaves T3 Code's own idle compactions out, so
+ * compare a shell's `latestRun` with this and not with `deriveLatestThreadRun`.
  */
-export function deriveShellLatestRun(
-  projection: ThreadStructure,
-): Pick<ThreadRunSummary, "runId" | "status"> | null {
+export function deriveRowsEnd(projection: ThreadStructure): RowsEnd {
   let run = presentedLatestRun(projection);
   if (run !== null && isSilentIdleCompactionRun(run, projection)) {
     run = presentedLatestRun(
@@ -294,7 +294,13 @@ export function deriveShellLatestRun(
       projection.runs.filter((candidate) => !isSilentIdleCompactionRun(candidate, projection)),
     );
   }
-  return run === null ? null : { runId: run.id, status: run.status };
+  return {
+    run: run === null ? null : { runId: run.id, status: run.status },
+    working: projection.runs.some(
+      (candidate) =>
+        isRunWorking(candidate.status) && !isSilentIdleCompactionRun(candidate, projection),
+    ),
+  };
 }
 
 export function deriveLatestThreadRun(projection: ThreadStructure): ThreadRunSummary | null {

@@ -207,7 +207,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
-import { deriveShellLatestRun } from "@t3tools/client-runtime/state/thread-execution";
+import { deriveRowsEnd } from "@t3tools/client-runtime/state/thread-execution";
 import {
   type RunState,
   rowsEndBehindShell,
@@ -538,7 +538,7 @@ function ThreadTimelineFeed(
     opensAtEnd &&
     structure !== null &&
     timelineVisibleTurnItems.length > 0 &&
-    rowsEndBehindShell(deriveShellLatestRun(structure.projection), shellRun);
+    rowsEndBehindShell(deriveRowsEnd(structure.projection), shellRun);
   if (!oldEndHeld && !shown && timelineVisibleTurnItems.length > 0) setShown(true);
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
   const threadKey = scopedThreadKey(feedProps.environmentId, feedProps.threadId);

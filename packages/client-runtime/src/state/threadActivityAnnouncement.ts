@@ -88,14 +88,22 @@ export function isDetailBehindShell(detailRun: RunState | null, shellRun: RunSta
 }
 
 /**
- * Whether existing rows that end at `rowsRun` (`deriveShellLatestRun`; null for rows no run
- * made, such as imported history) stop short of the thread's end: the thread shell shows a
- * later run or state, or the run was still working when the rows were kept.
+ * Where a thread's existing rows end. `run` is the latest run as the thread shell reports it,
+ * null for rows no run made, such as imported history. `working` says a run was still
+ * producing rows, which need not be that one: a queued follow-up is the latest run.
  */
-export function rowsEndBehindShell(rowsRun: RunState | null, shellRun: RunState | null) {
-  const status = rowsRun?.status;
-  const working = status === "preparing" || status === "starting" || status === "running";
-  return working || isDetailBehindShell(rowsRun, shellRun);
+export interface RowsEnd {
+  readonly run: RunState | null;
+  readonly working: boolean;
+}
+
+export function isRunWorking(status: string | null | undefined) {
+  return status === "preparing" || status === "starting" || status === "running";
+}
+
+/** Whether rows stop short of the thread's end: work went on, or the shell shows a later run or state. */
+export function rowsEndBehindShell(end: RowsEnd, shellRun: RunState | null) {
+  return end.working || isDetailBehindShell(end.run, shellRun);
 }
 
 /**
