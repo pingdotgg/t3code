@@ -3821,6 +3821,7 @@
   "b4fec19564e34b1e": "El estado del proveedor no está disponible. Abre los ajustes de Control de versiones y vuelve a escanear.",
   "0511908e0194c518": [["provider"], " no está autenticado. Abre los ajustes de Control de versiones para ver cómo configurarlo."],
   "34edf13e0fbde802": "Introduce la ruta de un proyecto.",
+  "49bebc42afdc9546": "El nombre de esta carpeta termina con un espacio en blanco, que las rutas de proyecto no pueden conservar. Cambia el nombre de la carpeta y vuelve a seleccionarla.",
   "4959f93cc44b0b17": "Las rutas de estilo Windows solo son compatibles en entornos Windows.",
   "f1d1686e9329c118": "Las rutas relativas requieren un proyecto activo en este entorno.",
   "52e0f2acd8eefc92": "Imagen adjunta",
