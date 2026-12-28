@@ -3,6 +3,7 @@ import { PosixProbeTimeoutStart } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as CliError from "effect/cli/CliError";
 
 import packageJson from "../package.json" with { type: "json" };
 import { pointServicePathAtRuntime, resolveLauncherPath } from "./cloud/pinnedRuntime.ts";
@@ -50,4 +51,13 @@ export const runServer = Layer.launch(
     // For the application's layers whose spawner requirement is not met by one of them.
     Layer.provide(ProcessLauncher.layerServer.pipe(Layer.provide(SpawnWorker.layerServer))),
   ),
+).pipe(
+  // Its own message is empty; the cause names the address and what is wrong with it.
+  Effect.catchTags({
+    ServeError: ({ cause }) =>
+      new CliError.UserError({
+        cause,
+        userMessage: `Could not start the server: ${cause instanceof Error ? cause.message : String(cause)}. Choose another address with --port or --host.`,
+      }),
+  }),
 );
