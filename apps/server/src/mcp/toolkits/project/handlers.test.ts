@@ -655,16 +655,22 @@ it.effect("a launch with a model its provider does not advertise creates no thre
   ),
 );
 
-it.effect("only a full-access client may pick the agent's own mode at launch", () =>
+it.effect("a launch takes saved effort, but the agent's own mode only by a full-access pick", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const agent = ProviderInstanceId.make("acp-agent");
-      const launchAs = (runtimeModeCeiling: "approval-required" | "full-access") =>
+      const effort = { id: "effort", value: "high" };
+      const yolo = { id: "_t3/session-mode", value: "yolo" };
+      const launchAs = (
+        runtimeModeCeiling: "approval-required" | "full-access",
+        options?: ModelSelection["options"],
+      ) =>
         Effect.gen(function* () {
           const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
           const { projectId, call } = yield* clientLaunchHarness({
             runtimeModeCeiling,
             launched,
+            fallbackModel: { instanceId: agent, model: "default", options: [effort, yolo] },
             providers: [
               {
                 instanceId: agent,
@@ -692,6 +698,15 @@ it.effect("only a full-access client may pick the agent's own mode at launch", (
                           ],
                           currentValue: "default",
                         },
+                        {
+                          id: "effort",
+                          label: "Effort",
+                          type: "select",
+                          options: [
+                            { id: "medium", label: "Medium" },
+                            { id: "high", label: "High" },
+                          ],
+                        },
                       ],
                     },
                   },
@@ -708,20 +723,21 @@ it.effect("only a full-access client may pick the agent's own mode at launch", (
             modelSelection: {
               instanceId: agent,
               model: "default",
-              options: [{ id: "_t3/session-mode", value: "yolo" }],
+              ...(options === undefined ? {} : { options }),
             },
           }).pipe(Effect.map((collected) => collected.at(-1)?.result));
           return { result, launched };
         });
 
-      const supervised = yield* launchAs("approval-required");
+      const supervised = yield* launchAs("approval-required", [yolo]);
       expect(supervised.result).toMatchObject({ code: "runtime_mode_escalation_denied" });
       expect(supervised.launched).toHaveLength(0);
 
-      const fullAccess = yield* launchAs("full-access");
-      expect(fullAccess.launched.map((launch) => launch.modelSelection.options)).toEqual([
-        [{ id: "_t3/session-mode", value: "yolo" }],
-      ]);
+      const saved = yield* launchAs("approval-required");
+      expect(saved.launched.map((launch) => launch.modelSelection.options)).toEqual([[effort]]);
+
+      const fullAccess = yield* launchAs("full-access", [yolo]);
+      expect(fullAccess.launched.map((launch) => launch.modelSelection.options)).toEqual([[yolo]]);
     }),
   ),
 );
