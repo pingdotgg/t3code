@@ -4471,7 +4471,7 @@ export default function ChatView(props: ChatViewProps) {
               className={cn(
                 TIMELINE_SELECTION_DRAG_LOCK_CLASS,
                 isDraftHeroState
-                  ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))] [@media(max-height:34rem)]:**:data-[testid=composer-editor]:max-h-[clamp(4rem,calc(100dvh-15rem),13rem)]"
+                  ? "pointer-events-none absolute inset-0 z-20 flex flex-col overflow-y-clip before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))] [@media(max-height:34rem)]:**:data-[testid=composer-editor]:max-h-[clamp(4rem,calc(100dvh-15rem-var(--draft-hero-image-row,0rem)),13rem)] has-data-chat-composer-expanded-image:[--draft-hero-image-row:4.75rem]"
                   : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
               )}
             >
