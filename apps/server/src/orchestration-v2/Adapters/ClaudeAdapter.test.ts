@@ -12271,6 +12271,8 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
 
       yield* h.claude.emitAll([
         subagentToolResult(TOOL_USE_ID, IDLE_BASH),
+        // Its command ends first: a subagent that reports with one still running is only waiting.
+        F.taskNotification({ taskId: "idle-shell", toolUseId: IDLE_BASH, ownedBySubagent: true }),
         F.taskNotification({ taskId: TASK_ID, toolUseId: TOOL_USE_ID, summary: "Still auditing." }),
       ]);
       yield* h.awaitContinuation(1);
@@ -12324,7 +12326,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     "is stopped",
     "exits",
   ] as const)(
-    "keeps a background subagent running while it waits for its own timer or monitor, until it %s",
+    "keeps a background subagent running while it waits for its own command or monitor, until it %s",
     (end) =>
       Effect.gen(function* () {
         const TASK_ID = "task-waiting";
@@ -12339,6 +12341,13 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
 
         yield* h.startTurn("Launch a background agent.");
         const started = subagentStarted({ taskId: TASK_ID, toolUseId: LAUNCH, runId: "run-1" });
+        const agentEntry = { task_id: TASK_ID, task_type: "local_agent", description: "Audit" };
+        const shellEntry = {
+          task_id: SHELL.taskId,
+          task_type: "local_bash",
+          parent_task_id: TASK_ID,
+        };
+        yield* h.claude.emitAndWait(F.bgTasksChanged([agentEntry]));
         // A start that arrives after the turn ended is replayed by the wake, after the notice.
         if (end !== "exits") yield* h.claude.emitAndWait(started);
         if (end === "resumes after its run was cancelled") {
@@ -12354,13 +12363,12 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
             {
               id: SHELL.toolUseId,
               name: end === "exits" ? "Monitor" : "Bash",
-              input: { command: "sleep 20" },
+              // An ordinary build: nothing marks it as awaited.
+              input: { command: "cargo test --workspace" },
             },
             { parentToolUseId: LAUNCH },
           ),
-          F.bgTasksChanged([
-            { task_id: SHELL.taskId, task_type: "local_bash", parent_task_id: TASK_ID },
-          ]),
+          F.bgTasksChanged([agentEntry, shellEntry]),
           F.taskStarted({ ...SHELL, taskType: "local_bash", isBackgrounded: true }),
           F.taskNotification({
             taskId: TASK_ID,
@@ -12385,6 +12393,11 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           yield* h.claude.emitAndWait(frame);
         }
         assert.equal((yield* h.awaitContinuation(1)).notification?.outcome, "updated");
+        const listsOwnedCommand = () =>
+          h
+            .publishedRoster()
+            .some((task) => task.taskId === SHELL.taskId && task.parentTaskId === TASK_ID);
+        yield* h.harness.awaitMatchingEvent(listsOwnedCommand);
         // The command ends before the wake replays the subagent's notice.
         if (resumes) {
           yield* h.claude.emitAndWait(F.taskNotification({ ...SHELL, ownedBySubagent: true }));
@@ -12392,6 +12405,8 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
         yield* h.finishTurn("NOTED");
         assert.isTrue(updates().every((subagent) => subagent.status === "running"));
+        // The command it waits for stays listed across the wake, until the command itself ends.
+        assert.equal(listsOwnedCommand(), !resumes);
 
         // The run that first showed it: the launch, or the wake that replayed a late start.
         const firstRun = updates()[0]?.runId;
@@ -12455,7 +12470,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
   );
 
   it.effect(
-    "reopens a completed background subagent that resumes under a new run_id while root is idle",
+    "resumes a waiting background subagent under a new run_id in its own run while root is idle",
     () =>
       Effect.gen(function* () {
         const TASK_ID = "ae3f32459af762a5f";
@@ -12479,7 +12494,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         });
         const subagentUpdates = () => h.harness.eventsOf("subagent.updated").map((e) => e.subagent);
 
-        yield* h.startTurn("Launch a background agent.");
+        const launch = yield* h.startTurn("Launch a background agent.");
         for (const frame of [
           F.bgTasksChanged([agentEntry("run-1")]),
           subagentStarted({ taskId: TASK_ID, toolUseId: LAUNCH, runId: "run-1" }),
@@ -12521,14 +12536,10 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         ]) {
           yield* h.claude.emitAndWait(frame);
         }
-        yield* h.awaitContinuation(2);
-        yield* h.startWakeTurn("Background task completed.", {
-          attemptId: RunAttemptId.make("attempt-claude-self-resume-3"),
-          providerTurnOrdinal: 3,
-        });
-        assert.equal((yield* h.awaitTerminal(3)).status, "completed");
+        // It only waited, so its resume is no news for the main agent and asks for no wake.
+        assert.lengthOf(h.continuationRequests, 1);
 
-        yield* h.startTurn("Ping", { providerTurnOrdinal: 4 });
+        yield* h.startTurn("Ping", { providerTurnOrdinal: 3 });
         yield* h.finishTurn("PONG");
         for (const frame of [
           ...subagentAssistant({ parentToolUseId: LAUNCH, bashToolUseId: RESUMED_BASH }),
@@ -12550,7 +12561,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         const resumed = subagentUpdates().at(-1);
         assert.equal(resumed?.status, "running");
         assert.isNull(resumed?.completedAt);
-        assert.equal(resumed?.runId, "run-attempt-claude-self-resume-3");
+        assert.equal(resumed?.runId, launch.runId);
         const routing = subagentRouting(h.harness.events(), [RESUMED_BASH]);
         assert.deepEqual(
           [...(routing.toolThreadIds.get(RESUMED_BASH) ?? [])],
@@ -12585,7 +12596,8 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           subagentRouting(h.harness.events(), [])
             .assistantTexts(routing.childThreadId)
             .filter((t) => t === "WAITING" || t === "LATE" || t === "DONE"),
-          ["WAITING", "DONE"],
+          // The interim notice is no result: only the reply it streamed shows the wait.
+          ["DONE"],
         );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
