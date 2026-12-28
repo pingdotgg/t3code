@@ -1,5 +1,9 @@
 import { RegistryContext } from "@effect/atom-react";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { scopeProject, scopeThreadShell } from "@t3tools/client-runtime/state/models";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
@@ -21,6 +25,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { environmentSummaries } from "~/state/presentation";
 import { environmentProjects } from "~/state/projects";
@@ -153,8 +158,19 @@ function createTestRouter(onStash: () => void) {
     component: () => <div>Settings</div>,
   });
 
+  const draftRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/draft/$draftId",
+    component: () => <div>Draft page</div>,
+  });
+
   return createRouter({
-    routeTree: rootRoute.addChildren([threadRoute, settingsRoute, settingsGeneralRoute]),
+    routeTree: rootRoute.addChildren([
+      threadRoute,
+      draftRoute,
+      settingsRoute,
+      settingsGeneralRoute,
+    ]),
     history: createMemoryHistory({ initialEntries: [pathOf(threadA)] }),
     disableGlobalCatchBoundary: true,
   });
@@ -346,4 +362,29 @@ it("returns to the starting thread on two taps before the first switch resolves"
 
   await vi.waitFor(() => expect(paths).toEqual([pathOf(threadB), pathOf(threadC)]));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe(pathOf(threadC)));
+});
+
+it("taps back to an unsent draft with text", async () => {
+  const { router, app } = await renderAfterVisitingThreeThreads();
+  await using _app = app;
+  const draftId = DraftId.make("draft-unsent");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearDraftThread(draftId),
+  };
+  const drafts = useComposerDraftStore.getState();
+  drafts.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId);
+  drafts.setPrompt(draftId, "Check the retry loop");
+
+  await act(() => router.navigate({ to: "/draft/$draftId", params: { draftId } }));
+  await expect.element(page.getByText("Draft page")).toBeVisible();
+  await act(() =>
+    router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: threadA.id },
+    }),
+  );
+  await expect.element(page.getByText(`Answer 0 for ${threadA.id}.`)).toBeVisible();
+
+  await userEvent.keyboard("{Control>}{Tab}{/Control}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(`/draft/${draftId}`));
 });
