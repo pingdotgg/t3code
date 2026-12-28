@@ -7,6 +7,8 @@ import {
   PlanId,
   ProjectId,
   ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -19,6 +21,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -30,6 +33,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -249,3 +253,93 @@ describe("ProviderEventIngestor progress writes", () => {
       }).pipe(Effect.provide(layer)),
   );
 });
+
+// regression: #67797 the hub forwards the last account's own reset, not the pool's earliest one
+it.effect("a spent hub pool that refills earlier shortens the reported usage-limit reset", () =>
+  Effect.gen(function* () {
+    yield* createThread;
+    const driver = ProviderDriverKind.make("codex");
+    const endpoint = "http://hub.test";
+    const poolReset = "2026-12-21T14:00:00.000Z";
+    const accountReset = "2026-12-27T12:00:00.000Z";
+    const account = (id: string, kind: "session" | "weekly", resetsAt: string) => ({
+      id,
+      driver,
+      usageLimits: {
+        checkedAt: "2026-12-21T12:00:00.000Z",
+        windows: [{ id: kind, kind, label: kind, usedPercent: 100, resetsAt }],
+      },
+    });
+    const sources = Layer.succeed(
+      UsageLimitSources.UsageLimitSources,
+      UsageLimitSources.UsageLimitSources.of({
+        refresh: Effect.void,
+        streamChanges: Stream.empty,
+        consumeResetCredit: () => Effect.die("unused"),
+        current: Effect.succeed([
+          {
+            id: UsageLimitSourceId.make("hub"),
+            kind: "cliproxy",
+            label: "hub",
+            origin: endpoint,
+            checkedAt: "2026-12-21T12:00:00.000Z",
+            accounts: [
+              account("cooling", "session", poolReset),
+              account("last-active", "weekly", accountReset),
+            ],
+          },
+        ]),
+      }),
+    );
+    const empty = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const registry = Layer.succeed(
+      ProviderInstanceRegistry.ProviderInstanceRegistry,
+      ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+        ...empty,
+        getInstance: () =>
+          Effect.succeed({
+            snapshot: { getSnapshot: Effect.succeed({ auth: { endpoint } }) },
+          } as never),
+      }),
+    );
+    const events = yield* Effect.gen(function* () {
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      return yield* ingestor.normalize({
+        providerSessionId: ProviderSessionId.make("provider-session:ingest-limit"),
+        providerInstanceId: instanceId,
+        threadId,
+        event: {
+          type: "turn.terminal",
+          driver,
+          providerThreadId: ProviderThreadId.make("provider-thread:ingest-limit"),
+          providerTurnId: ProviderTurnId.make("provider-turn:ingest-limit"),
+          runOrdinal: 1,
+          failureItemOrdinal: 1,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            message: "You've hit your usage limit.",
+            code: "usageLimitExceeded",
+            retryable: true,
+            resetAt: accountReset,
+          },
+          threadDisposition: "reusable",
+        },
+      });
+    }).pipe(
+      Effect.provide(
+        Layer.fresh(ProviderEventIngestor.layer).pipe(
+          Layer.provide(
+            Layer.merge(
+              registry,
+              UsageLimitSources.layerResetFallback.pipe(Layer.provide(sources)),
+            ),
+          ),
+        ),
+      ),
+    );
+    const failure = events.at(-1);
+    assert(failure?.type === "turn-item.updated" && failure.payload.type === "error");
+    assert.equal(failure.payload.failure.resetAt, poolReset);
+  }).pipe(Effect.provide(layer)),
+);
