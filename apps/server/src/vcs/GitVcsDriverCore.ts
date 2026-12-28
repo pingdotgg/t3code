@@ -6535,6 +6535,42 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
   });
 
+  const wouldStripCommitMessage = Effect.fnUntraced(function* (cwd: string, message: string) {
+    // Only `git config` honors GIT_CONFIG. Read the same settings as `git commit`.
+    const env: NodeJS.ProcessEnv = { GIT_CONFIG: undefined };
+    if (hostPlatform === "win32") {
+      for (const key of Object.keys(yield* HostProcess.Environment)) {
+        if (key.toUpperCase() === "GIT_CONFIG") env[key] = undefined;
+      }
+    }
+    const config = yield* runGitStdoutWithOptions(
+      "GitVcsDriver.commit.cleanup",
+      cwd,
+      ["config", "--null", "--get-regexp", "^(commit\\.cleanup|core\\.comment(char|string))$"],
+      { env },
+    ).pipe(
+      Effect.catchIf(
+        (error) => error.exitCode === 1,
+        () => Effect.succeed(""),
+      ),
+    );
+    let strip = false;
+    let prefix = "#";
+    // Since Git 2.45 the two prefix settings are aliases. The last one wins.
+    for (const entry of config.split("\0")) {
+      const [key, value] = entry.split("\n");
+      if (value === undefined) continue;
+      if (key === "commit.cleanup") strip = value === "strip";
+      else if (key === "core.commentchar" || (yield* gitAtLeast(cwd, 45))) prefix = value;
+    }
+    // Leave strip enabled for hook comments unless Git would remove a supplied line.
+    return (
+      strip &&
+      prefix.toLowerCase() !== "auto" &&
+      message.split("\n").some((line) => line.startsWith(prefix))
+    );
+  });
+
   const commit: GitVcsDriver.GitVcsDriver["Service"]["commit"] = Effect.fn("commit")(function* (
     cwd,
     subject,
@@ -6639,12 +6675,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               });
             }
           }
-          // `strip` drops lines that start with "#", even the subject. Other messages keep `strip`,
-          // which also removes the comments a hook adds, and skip the config reads.
-          const stripsMessageLine =
-            /^#/m.test(`${subject}\n${body}`) &&
-            (yield* readConfigValue(cwd, "commit.cleanup")) === "strip" &&
-            ((yield* readConfigValue(cwd, "core.commentChar")) ?? "#") === "#";
+          const stripsMessageLine = yield* wouldStripCommitMessage(cwd, `${subject}\n${body}`);
           // Staging can take a while, and another client may switch the checkout meanwhile.
           yield* requireExpectedBranch();
           // Git labels the UTF-8 bytes passed to -m with i18n.commitEncoding without converting them.
