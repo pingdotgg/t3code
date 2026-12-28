@@ -188,6 +188,15 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(provider.stdout).toBe("linux-node-provider\n");
   });
 
+  // regression: #67749
+  it("expands a home-relative T3CODE_HOME from the login shell", () => {
+    const result = runShell(
+      `export HOME=/home/alice T3CODE_HOME='~/t3-data'\n${buildWslRuntimeProbeScript()}`,
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(readField(result.stdout, "t3Home")).toBe("/home/alice/t3-data");
+  });
+
   it("reuses a warm cache without touching the archive", () => {
     const fixture = createFixture();
     expect(fixture.install().status).toBe(0);
