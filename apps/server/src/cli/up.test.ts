@@ -258,6 +258,21 @@ it.layer(
       envAfter: "T3CODE_LAN=false\n",
     },
     {
+      label: "status names a link to another account",
+      installed: true,
+      mismatchedLink: true,
+      reportStatus: true,
+      prints: [
+        "on · linked to a different T3 account. Run `t3 connect status --base-dir <baseDir>`.",
+      ],
+      omits: "your T3 account",
+      env: "T3CODE_LAN=false\n",
+      args: [],
+      installs: 0,
+      restarts: 0,
+      envAfter: "T3CODE_LAN=false\n",
+    },
+    {
       label: "the old default is kept",
       installed: true,
       env: "",

@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { afterEach, vi } from "vite-plus/test";
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -21,7 +22,7 @@ import { EnvironmentRegistry } from "./connection/index.ts";
 import { ManagedRelay } from "./relay/index.ts";
 import { layerRemoteHttpClient } from "./rpc/index.ts";
 
-import { readCloudLinkState, unlinkEnvironmentFromCloud } from "./cloudLink.ts";
+import { readCloudLinkState, reconcileCloudLink, unlinkEnvironmentFromCloud } from "./cloudLink.ts";
 
 const TARGET = {
   environmentId: "environment-1",
@@ -234,4 +235,44 @@ describe("unlinkEnvironmentFromCloud", () => {
       expect(requested).toEqual([TARGET.httpBaseUrl]);
     }),
   );
+});
+
+describe("reconcileCloudLink", () => {
+  it("sets up only the signed-in account's link, even when nothing needs relinking", async () => {
+    const updatePreferences = vi.fn(async () => AsyncResult.success({}));
+    const setUp = (cloudUserId: string) =>
+      reconcileCloudLink(
+        {
+          environmentId: EnvironmentId.make(TARGET.environmentId),
+          desired: { managedTunnel: true, publish: true },
+          relayProviderKind: undefined,
+          setUpFor: "account-new",
+        },
+        {
+          resolve: mSource,
+          hasScope: () => true,
+          canConfigureRelay: () => true,
+          readState: () => ({
+            linked: true,
+            cloudUserId,
+            relayUrl: null,
+            relayIssuer: null,
+            managedTunnelActive: true,
+            publishAgentActivity: false,
+          }),
+          refreshState: () => {},
+          readClerkToken: async () => "token",
+          link: async () => AsyncResult.success({}),
+          unlink: async () => AsyncResult.success({}),
+          updatePreferences,
+          refreshRelayEnvironments: async () => AsyncResult.success({}),
+          onTunnelsChanged: () => {},
+        },
+      );
+
+    expect(await setUp("account-old")).toMatchObject({ kind: "failed" });
+    expect(updatePreferences).not.toHaveBeenCalled();
+    expect(await setUp("account-new")).toEqual({ kind: "saved" });
+    expect(updatePreferences).toHaveBeenCalledOnce();
+  });
 });

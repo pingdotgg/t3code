@@ -139,12 +139,12 @@ const provideRefreshManager = (
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(HttpClient.HttpClient, httpClient),
-          secrets,
           ExternalLauncher.layer.pipe(Layer.provide(NodeServices.layer)),
           NodeServices.layer,
           NodeCrypto.layer,
         ),
       ),
+      Layer.provideMerge(secrets),
       Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnv({ env: TEST_ENV }))),
     ),
   );
@@ -337,7 +337,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
 );
 
 it.effect(
-  "readExisting skips refresh and falls back to access_token sub; refresh preserves cloudUserId",
+  "readStoredToken skips refresh and falls back to access_token sub; refresh preserves cloudUserId",
   () => {
     let httpCalls = 0;
     return Effect.gen(function* () {
@@ -348,7 +348,7 @@ it.effect(
         refreshToken: "refresh-token-1",
         expiresAtEpochMs: 0,
       });
-      const stored = yield* manager.readExisting;
+      const stored = yield* CliTokenManager.readStoredToken();
       if (Option.isNone(stored)) return assert.fail("Expected stored token");
       assert.equal(stored.value.cloudUserId, "user_legacy");
       assert.equal(httpCalls, 0);

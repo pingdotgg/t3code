@@ -226,10 +226,10 @@ function ConfiguredConnectOnboardingDialog() {
       return;
     }
     setIsApplying(true);
-    const ok = await controller.reconcileCloudState({
-      managedTunnel: exposeEnvironment,
-      publish: publishAgentActivity,
-    });
+    const ok = await controller.reconcileCloudState(
+      { managedTunnel: exposeEnvironment, publish: publishAgentActivity },
+      { setUp: true },
+    );
     setIsApplying(false);
     if (!ok) return;
     toastManager.add({

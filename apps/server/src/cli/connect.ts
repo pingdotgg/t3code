@@ -654,24 +654,29 @@ const switchAccountHint = Effect.fn("cloud.cli.switch_account_hint")(function* (
   return `${switchAccount} Unlinking disables agent activity publishing. Run \`${publish}\` to turn it back on if needed.`;
 });
 
-export const checkConnectAccount = Effect.fn("cloud.cli.check_connect_account")(function* (
+/** The CLI sign-in and the link's owner when they are different accounts, or null. */
+export const readAccountMismatch = Effect.fn("cloud.cli.read_account_mismatch")(function* () {
+  const [link, stored] = yield* Effect.all([readLinkAccount(), CliTokenManager.readStoredToken()], {
+    concurrency: "unbounded",
+  });
+  const token = Option.getOrNull(stored);
+  return token !== null && accountMismatch(link, token.cloudUserId ?? null)
+    ? { linkedTo: link.cloudUserId, token }
+    : null;
+});
+
+export const accountMismatchError = Effect.fn("cloud.cli.account_mismatch_error")(function* (
   baseDir: Option.Option<string>,
   publishOnly: boolean,
-  authorization?: CliTokenManager.PersistedToken,
+  { linkedTo, token }: NonNullable<Effect.Success<ReturnType<typeof readAccountMismatch>>>,
 ) {
-  const token =
-    authorization ??
-    Option.getOrNull(yield* (yield* CliTokenManager.CloudCliTokenManager).readExisting);
-  if (!token) return;
-  const link = yield* readLinkAccount();
-  if (!accountMismatch(link, token.cloudUserId ?? null)) return;
   const who =
     token.identity && token.identity !== token.cloudUserId
       ? `${token.identity} (${token.cloudUserId})`
       : token.cloudUserId;
-  return yield* new CliError.UserError({
+  return new CliError.UserError({
     cause: "cloud-link-account-mismatch",
-    userMessage: `This environment is linked to ${link.cloudUserId}, but you are signed in as ${who}. ${yield* switchAccountHint(baseDir, publishOnly)}`,
+    userMessage: `This environment is linked to ${linkedTo}, but you are signed in as ${who}. ${yield* switchAccountHint(baseDir, publishOnly)}`,
   });
 });
 
@@ -684,10 +689,15 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
 }) {
   const publishOnly = options.publishOnly ?? false;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const linked = Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID));
+  const link = yield* readLinkAccount();
   // Check an existing link before offering a download. New hosts can still cancel before signing in.
-  const existing = linked ? yield* authorizeCli(options) : null;
-  if (existing) yield* checkConnectAccount(options.baseDir, publishOnly, existing);
+  const existing = link.cloudUserId !== null && !link.revoked ? yield* authorizeCli(options) : null;
+  if (existing && accountMismatch(link, existing.cloudUserId ?? null)) {
+    return yield* yield* accountMismatchError(options.baseDir, publishOnly, {
+      linkedTo: link.cloudUserId,
+      token: existing,
+    });
+  }
   if (!publishOnly) {
     const relayClient = yield* RelayClient.RelayClient;
     const installed = yield* acquireRelayClientForLink(
@@ -867,7 +877,6 @@ const connectStatusCommand = Command.make("status", {
       Effect.gen(function* () {
         const secrets = yield* ServerSecretStore.ServerSecretStore;
         const relayClient = yield* RelayClient.RelayClient;
-        const tokens = yield* CliTokenManager.CloudCliTokenManager;
         const [
           cliDesired,
           managedTunnel,
@@ -882,7 +891,7 @@ const connectStatusCommand = Command.make("status", {
           [
             CliState.readCliDesiredCloudLink,
             secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
-            tokens.readExisting,
+            CliTokenManager.readStoredToken(),
             secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
             readLinkAccount(),
             secrets.get(RELAY_URL_SECRET),

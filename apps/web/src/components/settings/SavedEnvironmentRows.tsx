@@ -60,12 +60,11 @@ import {
 } from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
+import { accessSettingTarget, tunnelOffQuestion } from "@t3tools/client-runtime/access-settings";
 import {
-  accessSettingTarget,
   CONNECT_ACCOUNT_MISMATCH,
   CONNECT_ACCOUNT_RECOVERY,
-  tunnelOffQuestion,
-} from "@t3tools/client-runtime/access-settings";
+} from "@t3tools/client-runtime/t3-connect-state";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useAccessSettingsEnvironment } from "./AccessSettingsSection";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
@@ -809,7 +808,7 @@ function ConfiguredCloudLinkRow({
     setIsUpdating(true);
     const ok = await reconcileCloudState(
       { managedTunnel: enabled, publish: publishAgentActivity },
-      !enabled && accessSettings?.connection.throughTunnel === true,
+      { throughTunnel: !enabled && accessSettings?.connection.throughTunnel === true },
     );
     if (ok) {
       toastManager.add({

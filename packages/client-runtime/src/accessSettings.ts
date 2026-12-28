@@ -43,7 +43,13 @@ import {
 import { managedRelaySessionAtom } from "./relay/index.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
 import { type AtomCommand, type AtomCommandResult, runAtomCommand } from "./state/runtime.ts";
-import { cloudChangeReplacesLink, isManagedTunnelActive } from "./t3ConnectState.ts";
+import {
+  cloudChangeReplacesLink,
+  CONNECT_ACCOUNT_MISMATCH,
+  CONNECT_ACCOUNT_RECOVERY,
+  isLinkedToOtherAccount,
+  isManagedTunnelActive,
+} from "./t3ConnectState.ts";
 
 export type AccessSettingId = "approval" | "tunnel" | "preview" | "activity" | "webhooks";
 
@@ -203,13 +209,7 @@ export function createAccessSettingsAtom(input: {
             environment,
             config: presentation.serverConfig,
             link,
-            accountMismatch: Boolean(
-              accountId &&
-              link?.linked &&
-              !link.linkRevoked &&
-              link.cloudUserId &&
-              link.cloudUserId !== accountId,
-            ),
+            accountMismatch: isLinkedToOtherAccount(link, accountId),
             linkPending: result?._tag === "Initial",
             linkFailure:
               result?._tag === "Failure"
@@ -384,11 +384,6 @@ export function tunnelOffQuestion(
     confirm: resolve(msg("Turn off")),
   };
 }
-
-export const CONNECT_ACCOUNT_MISMATCH = msg("Linked to a different T3 Connect account");
-export const CONNECT_ACCOUNT_RECOVERY = msg(
-  "On the host, turn off agent activity first, then T3 Connect, or run `t3 connect unlink`. Turn the options you need back on with this account.",
-);
 
 /** Link ownership takes precedence over the tunnel's transport status. */
 export const tunnelProblems = (

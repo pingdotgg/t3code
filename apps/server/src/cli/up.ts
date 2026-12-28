@@ -24,11 +24,12 @@ import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import {
-  checkConnectAccount,
+  accountMismatchError,
   connectSubcommands,
   disconnectCloud,
   headlessFlag,
   linkEnvironmentForConnect,
+  readAccountMismatch,
   requireConnectAllowed,
   runCloudCommand,
   waitForReachability,
@@ -64,6 +65,10 @@ interface Setup {
   readonly connect: boolean | null;
   /** T3 Connect revoked the link; `t3 connect` links again. */
   readonly connectRevoked: boolean;
+  /** Set when T3 Connect is on for a different account than the CLI sign-in. */
+  readonly accountMismatch: Effect.Success<ReturnType<typeof readAccountMismatch>>;
+  /** This CLI asked for the link; an app-made one doesn't depend on the CLI sign-in. */
+  readonly cliDesired: boolean;
   readonly lan: boolean;
   /** An installed service with no T3CODE_LAN or T3CODE_HOST keeps the old default: on. */
   readonly lanFromOldDefault: boolean;
@@ -83,31 +88,46 @@ export const connectEnabled = (link: {
   // The server starts no tunnel for a CLI publish-only link, even with an old tunnel config.
   !link.revoked && (link.cliDesired ? link.cliMode === "managed" : link.managedTunnel);
 
+const readConnectSetup = Effect.fn("cli.up.read_connect_setup")(function* () {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const { hasCloudPublicConfig: cloudEnabled } = yield* UpConnectHooks;
+  if (!cloudEnabled) {
+    return { connect: null, connectRevoked: false, accountMismatch: null, cliDesired: false };
+  }
+  const connectRevoked = Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED));
+  const cliDesired = yield* CliState.readCliDesiredCloudLink;
+  const connect = connectEnabled({
+    cliDesired,
+    cliMode: yield* CliState.readCliDesiredLinkMode,
+    managedTunnel: Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)),
+    revoked: connectRevoked,
+  });
+  const accountMismatch = connect
+    ? yield* readAccountMismatch().pipe(
+        // An unreadable sign-in names no account to compare.
+        Effect.catchTags({ CloudCliCredentialReadError: () => Effect.succeed(null) }),
+      )
+    : null;
+  return { connect, connectRevoked, accountMismatch, cliDesired };
+});
+
 const readSetup = Effect.fn("cli.up.read_setup")(function* () {
   const { baseDir } = yield* ServerConfig.ServerConfig;
-  const service = yield* (yield* BootService.BootService).status;
+  // Together, because the service check runs a process and the link is a few small files.
+  const [service, connectSetup] = yield* Effect.all(
+    [(yield* BootService.BootService).status, readConnectSetup()],
+    { concurrency: "unbounded" },
+  );
   const { entries } = yield* CliService.readServiceEnv(baseDir);
   // Parsed as the server parses it.
   const lan = yield* Config.Boolean("T3CODE_LAN")
     .pipe(Config.option)
     .parse(ConfigProvider.fromEnv({ env: entries }));
-  const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const { hasCloudPublicConfig: cloudEnabled } = yield* UpConnectHooks;
-  const connectRevoked = cloudEnabled && Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED));
-  const connect = cloudEnabled
-    ? connectEnabled({
-        cliDesired: yield* CliState.readCliDesiredCloudLink,
-        cliMode: yield* CliState.readCliDesiredLinkMode,
-        managedTunnel: Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)),
-        revoked: connectRevoked,
-      })
-    : null;
   // Another home's service doesn't read this home's service.env.
   const servesThisHome = service.installed && service.otherBaseDir === undefined;
   return {
     service,
-    connect,
-    connectRevoked,
+    ...connectSetup,
     lan: Option.getOrElse(lan, () => servesThisHome),
     lanFromOldDefault: Option.isNone(lan) && servesThisHome && entries.T3CODE_HOST === undefined,
     host: entries.T3CODE_HOST,
@@ -165,6 +185,7 @@ const resolveHints = Effect.fn("cli.up.resolve_hints")(function* (baseDir: Optio
     up: yield* command("up"),
     upNoLan: yield* command("up", ["--no-lan"]),
     connect: yield* command("connect"),
+    connectStatus: yield* command("connect status"),
   };
 });
 type Hints = Effect.Success<ReturnType<typeof resolveHints>>;
@@ -194,7 +215,9 @@ const formatSetup = (setup: Setup, hints: Hints) => {
           [
             "T3 Connect",
             setup.connect
-              ? "on · your T3 account"
+              ? setup.accountMismatch
+                ? `on · linked to a different T3 account. Run \`${hints.connectStatus}\`.`
+                : "on · your T3 account"
               : setup.connectRevoked
                 ? `off · link revoked. Run \`${hints.connect}\`.`
                 : "off",
@@ -310,13 +333,8 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     });
   }
   if (routes.connect && !current.connect) yield* requireConnectAllowed;
-  // An app-created tunnel uses its own relay credential, independent of CLI sign-in.
-  if (
-    current.connect &&
-    Option.getOrElse(flags.connect, () => false) &&
-    (yield* CliState.readCliDesiredCloudLink)
-  ) {
-    yield* checkConnectAccount(flags.baseDir, false);
+  if (before.accountMismatch && before.cliDesired && Option.getOrElse(flags.connect, () => false)) {
+    return yield* yield* accountMismatchError(flags.baseDir, false, before.accountMismatch);
   }
   if (routes.lan && !current.lan) {
     const policy = yield* ManagedPolicy.ManagedPolicy;
@@ -593,7 +611,13 @@ const setupJson = (setup: Setup) =>
         otherBaseDir: setup.service.otherBaseDir ?? null,
       },
       connect:
-        setup.connect === null ? null : { enabled: setup.connect, revoked: setup.connectRevoked },
+        setup.connect === null
+          ? null
+          : {
+              enabled: setup.connect,
+              revoked: setup.connectRevoked,
+              accountMismatch: setup.accountMismatch !== null,
+            },
       lan: {
         enabled: setup.lan,
         inheritedDefault: setup.lanFromOldDefault,

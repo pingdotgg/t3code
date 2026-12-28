@@ -278,7 +278,6 @@ export class CloudCliTokenManager extends Context.Service<
       CloudCliTokenManagerError | Terminal.QuitError
     >;
     readonly getExisting: Effect.Effect<Option.Option<PersistedToken>, CloudCliTokenManagerError>;
-    readonly readExisting: Effect.Effect<Option.Option<PersistedToken>, CloudCliTokenManagerError>;
     readonly hasCredential: Effect.Effect<boolean, CloudCliTokenManagerError>;
     readonly store: (token: PersistedToken) => Effect.Effect<void, CloudCliTokenManagerError>;
     readonly clear: Effect.Effect<void, CloudCliTokenManagerError>;
@@ -470,6 +469,20 @@ export const deviceAuthorizationLogin = Effect.fn("cloud.cli_token.device_author
   },
 );
 
+/** The stored sign-in as it is, without refreshing it. */
+export const readStoredToken = Effect.fn("cloud.cli_token.read")(
+  function* () {
+    const secrets = yield* ServerSecretStore.ServerSecretStore;
+    const encoded = yield* secrets.get(CLOUD_CLI_OAUTH_TOKEN_SECRET);
+    if (Option.isNone(encoded)) return Option.none<PersistedToken>();
+    const token = yield* decodePersistedToken(bytesToString(encoded.value));
+    // Older credentials may only have the account id in the access token.
+    const cloudUserId = token.cloudUserId || decodeJwtIdentityClaims(token.accessToken)?.sub;
+    return Option.some(cloudUserId ? { ...token, cloudUserId } : token);
+  },
+  Effect.mapError((cause) => new CloudCliCredentialReadError({ cause })),
+);
+
 /** @public */
 export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
@@ -495,14 +508,8 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.mapError((cause) => new CloudCliCredentialRemovalError({ cause }))),
   );
 
-  const read = Effect.fn("cloud.cli_token.read")(function* () {
-    const encoded = yield* secrets.get(CLOUD_CLI_OAUTH_TOKEN_SECRET);
-    if (Option.isNone(encoded)) return Option.none<PersistedToken>();
-    const token = yield* decodePersistedToken(bytesToString(encoded.value));
-    // Older credentials may only have the account id in the access token.
-    const cloudUserId = token.cloudUserId || decodeJwtIdentityClaims(token.accessToken)?.sub;
-    return Option.some(cloudUserId ? { ...token, cloudUserId } : token);
-  });
+  const read = () =>
+    readStoredToken().pipe(Effect.provideService(ServerSecretStore.ServerSecretStore, secrets));
 
   const refresh = Effect.fn("cloud.cli_token.refresh")(function* (token: PersistedToken) {
     const metadata = yield* cloudCliOAuthConfig;
@@ -618,10 +625,7 @@ export const make = Effect.gen(function* () {
       Effect.provide(services),
     ),
   );
-  const readExisting = semaphore.withPermits(1)(
-    read().pipe(Effect.mapError((cause) => new CloudCliCredentialReadError({ cause }))),
-  );
-  const hasCredential = readExisting.pipe(Effect.map(Option.isSome));
+  const hasCredential = semaphore.withPermits(1)(read().pipe(Effect.map(Option.isSome)));
   const get = semaphore.withPermits(1)(
     Effect.gen(function* () {
       const token = yield* getExistingNoLock().pipe(
@@ -652,7 +656,7 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  return CloudCliTokenManager.of({ get, getExisting, readExisting, hasCredential, store, clear });
+  return CloudCliTokenManager.of({ get, getExisting, hasCredential, store, clear });
 });
 
 export const layer = Layer.effect(CloudCliTokenManager, make);
