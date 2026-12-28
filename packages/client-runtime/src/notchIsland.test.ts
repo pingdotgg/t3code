@@ -33,3 +33,44 @@ it("counts work beyond the island's four rows and routes approvals by environmen
     "remote:same",
   ]);
 });
+
+it("keeps a delegated agent's approval under its idle parent and preserves each scope", () => {
+  const local = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+  const id = ThreadId.make("same");
+  const parent = presentThreadShell(local, { ...v2ThreadShell, id }, "approval");
+  const child = presentThreadShell(
+    remote,
+    {
+      ...v2ThreadShell,
+      id,
+      delegatedFrom: { environmentId: local, threadId: id, title: parent.title },
+    },
+    "approval",
+  );
+  const reviewer = presentThreadShell(remote, {
+    ...v2ThreadShell,
+    id: ThreadId.make("reviewer"),
+    lineage: { rootThreadId: id, parentThreadId: id, relationshipToParent: "subagent" },
+  });
+  const snapshot = buildNotchIslandSnapshot(
+    [{ ...reviewer, hasPendingApprovals: true }, child, parent],
+    [],
+  );
+  expect(snapshot).toMatchObject({
+    lead: "needs-you",
+    count: 1,
+    needsYou: 1,
+    rows: [
+      {
+        threadId: "local:same",
+        state: "idle",
+        subagentState: "approval",
+        subagents: [
+          { threadId: "remote:same", depth: 1, state: "idle" },
+          { threadId: "remote:reviewer", depth: 2, state: "approval" },
+        ],
+      },
+    ],
+  });
+});

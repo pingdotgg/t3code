@@ -1166,11 +1166,30 @@ export const DesktopQuickChatState = Schema.Struct({
   shortcut: Schema.NullOr(Schema.String),
   registered: Schema.Boolean,
 });
-export const DesktopNotchIslandRow = Schema.Struct({
+const NotchRowState = Schema.Literals([
+  "approval",
+  "input",
+  "plan",
+  "working",
+  "done",
+  "failed",
+  "idle",
+]);
+const notchRowFields = {
   threadId: Schema.NonEmptyString,
   title: Schema.String,
   project: Schema.NullOr(Schema.String),
-  state: Schema.Literals(["approval", "input", "plan", "working", "done", "failed"]),
+  state: NotchRowState,
+};
+export const DesktopNotchIslandRow = Schema.Struct({
+  ...notchRowFields,
+  subagentState: Schema.optionalKey(NotchRowState),
+  hasMoreSubagents: Schema.optionalKey(Schema.Boolean),
+  subagents: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ ...notchRowFields, depth: Schema.Int })).check(
+      Schema.isMaxLength(24),
+    ),
+  ),
 });
 export type DesktopNotchIslandRow = typeof DesktopNotchIslandRow.Type;
 export const DesktopNotchIslandSnapshot = Schema.Struct({

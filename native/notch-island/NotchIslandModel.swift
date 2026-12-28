@@ -24,6 +24,7 @@ struct NotchIslandSnapshot: Decodable, Equatable {
         case working
         case done
         case failed
+        case idle
 
         var needsYou: Bool { self == .approval || self == .input || self == .plan }
 
@@ -34,6 +35,7 @@ struct NotchIslandSnapshot: Decodable, Equatable {
             case .working: 1
             case .failed: 2
             case .done: 3
+            case .idle: 4
             }
         }
     }
@@ -44,8 +46,13 @@ struct NotchIslandSnapshot: Decodable, Equatable {
         let project: String?
         let provider: String?
         let state: RowState
+        let depth: Int?
+        let subagentState: RowState?
+        let hasMoreSubagents: Bool?
+        let subagents: [Row]?
 
         var id: String { threadId }
+        var group: Int { min(state.group, subagentState?.group ?? state.group) }
     }
 
     let lead: Lead
@@ -220,6 +227,8 @@ struct NotchIslandLabels: Decodable, Equatable {
     var readyForReview = "Ready for review"
     /// The chat opened from the island.
     var chats = "Chats"
+    var subagents = "Subagents"
+    var idle = "Idle"
     var reply = "Reply…"
     var queue = "Queue"
     var steer = "Steer"
@@ -239,6 +248,7 @@ struct NotchIslandLabels: Decodable, Equatable {
         case empty, openApp, needYou, working, approval, input, plan
         case stateWorking, completed, stateFailed, review, needsYouTitle, readyForReview
         case chats, reply, queue, steer, sendFailed, allow, deny, popOut, loadingChat, send, stop
+        case subagents, idle
     }
 
     init(from decoder: Decoder) throws {
@@ -261,6 +271,8 @@ struct NotchIslandLabels: Decodable, Equatable {
         needsYouTitle = try read(.needsYouTitle, base.needsYouTitle)
         readyForReview = try read(.readyForReview, base.readyForReview)
         chats = try read(.chats, base.chats)
+        subagents = try read(.subagents, base.subagents)
+        idle = try read(.idle, base.idle)
         reply = try read(.reply, base.reply)
         queue = try read(.queue, base.queue)
         steer = try read(.steer, base.steer)
@@ -281,6 +293,7 @@ struct NotchIslandLabels: Decodable, Equatable {
         case .working: stateWorking
         case .done: completed
         case .failed: stateFailed
+        case .idle: idle
         }
     }
 }
@@ -314,6 +327,7 @@ final class NotchIslandModel: ObservableObject {
         return draft
     }
 
+    @Published var expandedParentId: String?
     /// The open chat's transcript; nil until the host sends it.
     @Published var chat: NotchIslandChat?
     /// The row under the pointer, which a right-click opens. Not published:
@@ -321,6 +335,8 @@ final class NotchIslandModel: ObservableObject {
     var hoveredThreadId: String?
 
     var onOpenThread: (String) -> Void = { _ in }
+    var onOpenChat: (String) -> Void = { _ in }
+    var onToggleSubagents: (String) -> Void = { _ in }
     var onOpenApp: () -> Void = {}
     var onCloseChat: () -> Void = {}
     var onShowChatList: () -> Void = {}
@@ -332,9 +348,22 @@ final class NotchIslandModel: ObservableObject {
 
     var isChatDocked: Bool { chatThreadId != nil }
 
+    var expandedParent: NotchIslandSnapshot.Row? {
+        guard let expandedParentId else { return nil }
+        return snapshot.rows.first { $0.id == expandedParentId && $0.subagents?.isEmpty == false }
+    }
+
+    var chatFamily: NotchIslandSnapshot.Row? {
+        guard let chatThreadId else { return nil }
+        return snapshot.rows.first { row in
+            row.id == chatThreadId || row.subagents?.contains { $0.id == chatThreadId } == true
+        }
+    }
+
     /// The open chat's row in the list, which names it before its transcript arrives.
     var chatRow: NotchIslandSnapshot.Row? {
-        chatThreadId.flatMap { id in snapshot.rows.first { $0.threadId == id } }
+        guard let family = chatFamily else { return nil }
+        return family.id == chatThreadId ? family : family.subagents?.first { $0.id == chatThreadId }
     }
 
     var presence: NotchIslandPresence {
@@ -355,7 +384,8 @@ final class NotchIslandModel: ObservableObject {
         let rows = snapshot.rows
         return NotchIslandListShape(
             rows: rows.count,
-            sections: Set(rows.map(\.state.group)).count
+            sections: Set(rows.map(\.group)).count,
+            subagents: expandedParent?.subagents?.count ?? 0
         )
     }
 

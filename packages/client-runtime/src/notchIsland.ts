@@ -7,13 +7,21 @@ import type {
 } from "@t3tools/contracts/ipc";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import { scopedThreadKey, scopeThreadRef } from "./environment/scoped.ts";
+import { threadKey } from "./state/entities.ts";
+import { visibilityParentKey } from "./state/threadTagFilter.ts";
 import type { EnvironmentThreadShell, EnvironmentProject } from "./state/models.ts";
 import { resolveThreadListRowStatus, hasUnseenCompletion } from "./state/threadStatus.ts";
 import { approvalTextParts, type ThreadPendingApproval } from "./state/threadRequests.ts";
 
-function rowState(thread: EnvironmentThreadShell): DesktopNotchIslandRow["state"] | null {
-  if (thread.archivedAt || thread.deletedAt) return null;
-  const status = resolveThreadListRowStatus(thread);
+type RowState = DesktopNotchIslandRow["state"];
+
+function rowState(thread: EnvironmentThreadShell): RowState {
+  // The sidebar rolls these up. The notch shows the actual child that needs attention.
+  const status = resolveThreadListRowStatus(
+    thread.pendingSubagentRequest || thread.remoteWorking
+      ? { ...thread, pendingSubagentRequest: null, remoteWorking: false }
+      : thread,
+  );
   switch (status) {
     case "approval":
       return "approval";
@@ -33,10 +41,70 @@ function rowState(thread: EnvironmentThreadShell): DesktopNotchIslandRow["state"
         ? "plan"
         : hasUnseenCompletion(thread)
           ? "done"
-          : null;
+          : "idle";
     default:
-      return null;
+      return "idle";
   }
+}
+
+interface IslandThread {
+  thread: EnvironmentThreadShell;
+  state: RowState;
+  lead: RowState;
+  updatedAt: string;
+  activeDescendants: number;
+  children: IslandThread[];
+}
+
+const rank = { approval: 0, input: 0, plan: 0, working: 1, failed: 2, done: 3, idle: 4 };
+const maxSubagents = 24;
+
+function compareWork(a: IslandThread, b: IslandThread) {
+  return rank[a.lead] - rank[b.lead] || b.updatedAt.localeCompare(a.updatedAt);
+}
+
+function islandFamilies(threads: ReadonlyArray<EnvironmentThreadShell>) {
+  const byKey = new Map<string, IslandThread>();
+  for (const thread of threads) {
+    if (thread.archivedAt || thread.deletedAt) continue;
+    const state = rowState(thread);
+    byKey.set(threadKey(scopeThreadRef(thread.environmentId, thread.id)), {
+      thread,
+      state,
+      lead: state,
+      updatedAt: thread.updatedAt,
+      activeDescendants: 0,
+      children: [],
+    });
+  }
+  const roots: IslandThread[] = [];
+  for (const node of byKey.values()) {
+    const { environmentId, lineage, delegatedFrom } = node.thread;
+    const parentKey = visibilityParentKey(environmentId, {
+      lineage,
+      ...(delegatedFrom ? { delegatedFrom } : {}),
+    });
+    const parent = parentKey === null ? undefined : byKey.get(parentKey);
+    if (parent) parent.children.push(node);
+    else roots.push(node);
+  }
+  // Walk only reachable branches, children first when rolling up. A cycle has no root.
+  const ordered = [...roots];
+  for (const node of ordered) {
+    for (const child of node.children) ordered.push(child);
+  }
+  for (const node of ordered.reverse()) {
+    if (!node.children.length) continue;
+    for (const child of node.children) {
+      if (child.lead !== "idle") node.activeDescendants += 1 + child.activeDescendants;
+    }
+    const first = node.children.sort(compareWork)[0];
+    if (first && compareWork(first, node) < 0) {
+      node.lead = first.lead;
+      node.updatedAt = first.updatedAt;
+    }
+  }
+  return roots;
 }
 
 export function buildNotchIslandSnapshot(
@@ -44,26 +112,48 @@ export function buildNotchIslandSnapshot(
   projects: ReadonlyArray<EnvironmentProject>,
 ): DesktopNotchIslandSnapshot {
   const counts = { needsYou: 0, working: 0, failed: 0, done: 0 };
-  const top: Array<{
-    thread: EnvironmentThreadShell;
-    state: DesktopNotchIslandRow["state"];
-    rank: number;
-  }> = [];
-  for (const thread of threads) {
-    const state = rowState(thread);
-    if (!state) continue;
+  const top: IslandThread[] = [];
+  for (const root of islandFamilies(threads)) {
+    const state = root.lead;
+    if (state === "idle") continue;
     const group =
       state === "working" || state === "done" || state === "failed" ? state : "needsYou";
     counts[group]++;
-    const rank = group === "needsYou" ? 0 : group === "working" ? 1 : group === "failed" ? 2 : 3;
-    const index = top.findIndex(
-      (entry) =>
-        entry.rank > rank || (entry.rank === rank && thread.updatedAt > entry.thread.updatedAt),
-    );
+    const index = top.findIndex((entry) => compareWork(root, entry) < 0);
     if (index === -1 && top.length === 4) continue;
-    top.splice(index === -1 ? top.length : index, 0, { thread, state, rank });
+    top.splice(index === -1 ? top.length : index, 0, root);
     if (top.length > 4) top.pop();
   }
+  const row = ({ thread, state }: IslandThread) => ({
+    threadId: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+    title: thread.title.slice(0, 240),
+    project:
+      projects
+        .find((p) => p.environmentId === thread.environmentId && p.id === thread.projectId)
+        ?.title.slice(0, 120) ?? null,
+    state,
+  });
+  const familyRow = (root: IslandThread): DesktopNotchIslandRow => {
+    const first = root.children[0];
+    if (!first) return row(root);
+    const subagents: Array<NonNullable<DesktopNotchIslandRow["subagents"]>[number]> = [];
+    // History on one branch must not crowd a working sibling out of the snapshot.
+    let idleSlots = maxSubagents - root.activeDescendants;
+    let hasMoreSubagents = false;
+    function append(parent: IslandThread, depth: number) {
+      for (const child of parent.children) {
+        if (subagents.length >= maxSubagents || (child.lead === "idle" && idleSlots <= 0)) {
+          hasMoreSubagents = true;
+          break;
+        }
+        if (child.lead === "idle") idleSlots--;
+        subagents.push({ ...row(child), depth });
+        append(child, depth + 1);
+      }
+    }
+    append(root, 1);
+    return { ...row(root), subagentState: first.lead, subagents, hasMoreSubagents };
+  };
   return {
     ...counts,
     lead: counts.needsYou
@@ -76,15 +166,7 @@ export function buildNotchIslandSnapshot(
             ? "finished"
             : "idle",
     count: counts.needsYou || counts.working || counts.failed || counts.done,
-    rows: top.map(({ thread, state }) => ({
-      threadId: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-      title: thread.title.slice(0, 240),
-      project:
-        projects
-          .find((p) => p.environmentId === thread.environmentId && p.id === thread.projectId)
-          ?.title.slice(0, 120) ?? null,
-      state,
-    })),
+    rows: top.map(familyRow),
   };
 }
 

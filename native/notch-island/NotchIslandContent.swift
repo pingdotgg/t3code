@@ -76,38 +76,64 @@ struct NotchIslandSidebarContent: View {
             NotchIslandEmptyRow(model: model)
                 .notchStagger(1, reduceMotion: reduceMotion)
         } else {
-            let groups = Dictionary(grouping: rows.enumerated(), by: { $0.element.state.group })
-            VStack(spacing: 0) {
-                ForEach(groups.keys.sorted(), id: \.self) { group in
-                    let entries = groups[group] ?? []
-                    let first = entries.first?.offset ?? 0
-                    Text(sectionTitle(group))
-                        .font(.system(size: 12))
-                        .foregroundStyle(NotchIslandPalette.muted)
-                        .padding(.leading, 10)
-                        .padding(.bottom, 4)
-                        .frame(maxWidth: .infinity, alignment: .bottomLeading)
-                        .frame(height: NotchIslandGeometry.sectionLabelHeight)
-                        .notchStagger(1 + first + group, reduceMotion: reduceMotion)
-                    ForEach(entries, id: \.element.id) { index, row in
-                        NotchIslandChatRow(
-                            row: row,
-                            icon: model.icon(for: row),
-                            labels: model.labels,
-                            reduceMotion: reduceMotion,
-                            open: { model.onOpenThread(row.threadId) }
-                        )
-                        // A right-click opens the chat under the pointer.
-                        .onHover { inside in
-                            if inside {
-                                model.hoveredThreadId = row.threadId
-                            } else if model.hoveredThreadId == row.threadId {
-                                model.hoveredThreadId = nil
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                            if index == 0 || rows[index - 1].group != row.group {
+                                Text(sectionTitle(row.group))
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(NotchIslandPalette.muted)
+                                    .padding(.leading, 10)
+                                    .padding(.bottom, 4)
+                                    .frame(maxWidth: .infinity, alignment: .bottomLeading)
+                                    .frame(height: NotchIslandGeometry.sectionLabelHeight)
+                                    .notchStagger(1 + index + row.group, reduceMotion: reduceMotion)
+                            }
+                            HStack(spacing: 4) {
+                                chatRow(row)
+                                if let agents = row.subagents, !agents.isEmpty {
+                                    NotchIslandSubagentButton(model: model, parent: row, count: agents.count)
+                                }
+                            }
+                            .id(row.id)
+                            .notchStagger(2 + index + row.group, reduceMotion: reduceMotion)
+                            if model.expandedParentId == row.id {
+                                ForEach(row.subagents ?? []) { child in
+                                    chatRow(child)
+                                        .padding(.leading, CGFloat(min(5, child.depth ?? 1)) * 16)
+                                        .overlay(alignment: .leading) {
+                                            Rectangle().fill(NotchIslandPalette.branch).frame(width: 1)
+                                                .padding(.leading, 17)
+                                        }
+                                }
                             }
                         }
-                        .notchStagger(2 + index + group, reduceMotion: reduceMotion)
                     }
                 }
+                .onAppear {
+                    if let id = model.expandedParentId { proxy.scrollTo(id, anchor: .top) }
+                }
+                .onChange(of: model.expandedParentId) { id in
+                    if let id { proxy.scrollTo(id, anchor: .top) }
+                }
+            }
+        }
+    }
+
+    private func chatRow(_ row: NotchIslandSnapshot.Row) -> some View {
+        NotchIslandChatRow(
+            row: row,
+            icon: model.icon(for: row),
+            labels: model.labels,
+            reduceMotion: model.reduceMotion,
+            open: { model.onOpenChat(row.id) }
+        )
+        .onHover { inside in
+            if inside {
+                model.hoveredThreadId = row.id
+            } else if model.hoveredThreadId == row.id {
+                model.hoveredThreadId = nil
             }
         }
     }
@@ -119,5 +145,32 @@ struct NotchIslandSidebarContent: View {
         case 2: model.labels.stateFailed
         default: model.labels.readyForReview
         }
+    }
+}
+
+@available(macOS 13.0, *)
+struct NotchIslandSubagentButton: View {
+    @ObservedObject var model: NotchIslandModel
+    let parent: NotchIslandSnapshot.Row
+    let count: Int
+
+    var body: some View {
+        let expanded = !model.isChatDocked && model.expandedParentId == parent.id
+        Button { model.onToggleSubagents(parent.id) } label: {
+            HStack(spacing: 5) {
+                if let state = parent.subagentState, state != .idle {
+                    NotchIslandTrailingGlyph(state: state, reduceMotion: model.reduceMotion)
+                }
+                Text(model.labels.subagents)
+                    .lineLimit(1)
+                Text(verbatim: "\(count)" + (parent.hasMoreSubagents == true ? "+" : "")).monospacedDigit()
+                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .notchIslandSecondaryButton()
+            .frame(maxWidth: 142)
+        }
+        .buttonStyle(NotchIslandPressStyle())
+        .help(parent.subagentState.map(model.labels.status) ?? model.labels.subagents)
     }
 }

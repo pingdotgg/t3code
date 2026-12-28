@@ -46,10 +46,11 @@ struct NotchIslandListShape: Equatable {
     var rows: Int
     /// Distinct state groups among the rows, one label each.
     var sections: Int
+    var subagents = 0
 
     static let empty = NotchIslandListShape(rows: 0, sections: 0)
     /// The tallest list the island ever shows.
-    static let tallest = NotchIslandListShape(rows: 4, sections: 4)
+    static let tallest = NotchIslandListShape(rows: 4, sections: 4, subagents: 24)
 }
 
 struct NotchIslandPlacement: Equatable {
@@ -80,6 +81,7 @@ enum NotchIslandGeometry {
     static let emptyHeight: CGFloat = 44
     static let rowHeight: CGFloat = 46
     static let sectionLabelHeight: CGFloat = 26
+    static let maxListHeight: CGFloat = 356
     /// Outline radii. The ears flare outward past the body into the bezel.
     static let closedEarRadius: CGFloat = 6
     static let closedBottomRadius: CGFloat = 14
@@ -170,13 +172,16 @@ enum NotchIslandGeometry {
         return hasActivity || kind == .notch ? .compact : .hidden
     }
 
+    static func listHeight(_ list: NotchIslandListShape) -> CGFloat {
+        let rows = max(0, min(list.rows, maxRows))
+        guard rows > 0 else { return emptyHeight }
+        let labels = CGFloat(max(1, min(list.sections, rows))) * sectionLabelHeight
+        return min(maxListHeight, labels + CGFloat(rows + list.subagents) * rowHeight)
+    }
+
     /// Height below the notch row of the open island for this list.
     static func expandedContentHeight(list: NotchIslandListShape) -> CGFloat {
-        let rows = max(0, min(list.rows, maxRows))
-        let body = rows == 0
-            ? emptyHeight
-            : CGFloat(max(1, min(list.sections, rows))) * sectionLabelHeight + CGFloat(rows) * rowHeight
-        return contentTop + body + bottomPadding
+        contentTop + listHeight(list) + bottomPadding
     }
 
     static func islandSize(

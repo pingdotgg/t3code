@@ -60,6 +60,7 @@ enum NotchIslandPalette {
         case .working: Color(hex: 0x7DD3FC).opacity(0.8)
         case .done: Color(hex: 0x6EE7B7).opacity(0.9)
         case .failed: Color(hex: 0xF87171)
+        case .idle: muted
         }
     }
 }
@@ -117,6 +118,7 @@ struct NotchIslandView: View {
                         NotchIslandChatTopRow(model: model)
                             .notchStagger(0, reduceMotion: reduceMotion)
                         NotchIslandChatView(model: model)
+                            .id(model.chatThreadId)
                             .padding(.horizontal, 6)
                             .padding(.top, NotchIslandGeometry.contentTop + 4)
                             .padding(.bottom, NotchIslandGeometry.bottomPadding + 2)
@@ -137,9 +139,10 @@ struct NotchIslandView: View {
                         NotchIslandOpenHeader(model: model)
                             .notchStagger(0, reduceMotion: reduceMotion)
                         NotchIslandSidebarContent(model: model)
+                            .frame(height: NotchIslandGeometry.listHeight(model.listShape))
                             .padding(.top, NotchIslandGeometry.contentTop)
-                            .padding(.bottom, NotchIslandGeometry.bottomPadding)
                     }
+                    .padding(.bottom, NotchIslandGeometry.bottomPadding)
                     .padding(.horizontal, NotchIslandGeometry.contentInset)
                     // Laid out at the final width from the first frame, so nothing reflows
                     // while the outline grows around it.
@@ -169,7 +172,7 @@ struct NotchIslandView: View {
         )
         .animation(
             NotchIslandMotion.respectingReduceMotion(NotchIslandMotion.open, reduceMotion),
-            value: model.snapshot.rows.count
+            value: model.listShape
         )
         .environment(\.colorScheme, .dark)
     }
@@ -222,8 +225,7 @@ private struct NotchIslandOpenHeader: View {
     }
 }
 
-/// The docked chat's row level with the notch: back to the list on the left,
-/// the same quiet summary on the right.
+/// Keep each control on its own side of the camera housing.
 @available(macOS 13.0, *)
 private struct NotchIslandChatTopRow: View {
     @ObservedObject var model: NotchIslandModel
@@ -244,7 +246,26 @@ private struct NotchIslandChatTopRow: View {
             }
             .buttonStyle(NotchIslandPressStyle())
             Spacer(minLength: 0)
-            NotchIslandSummary(model: model).padding(.trailing, 10)
+            if let family = model.chatFamily, let agents = family.subagents, !agents.isEmpty {
+                if family.id == model.chatThreadId {
+                    NotchIslandSubagentButton(model: model, parent: family, count: agents.count)
+                } else {
+                    Button { model.onOpenChat(family.id) } label: {
+                        Label(family.title, systemImage: "arrow.turn.up.left")
+                            .lineLimit(1)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(NotchIslandPalette.ink)
+                            .padding(.trailing, 8)
+                            .frame(maxWidth: (model.islandSize.width - model.notchSize.width) / 2 - 20,
+                                   alignment: .trailing)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(NotchIslandPressStyle())
+                    .help(family.title)
+                }
+            } else {
+                NotchIslandSummary(model: model).padding(.trailing, 10)
+            }
         }
         .frame(height: model.notchSize.height)
     }
@@ -403,7 +424,7 @@ struct NotchIslandChatRow: View {
                 Group {
                     if row.state.needsYou {
                         Text(labels.review).notchIslandSecondaryButton()
-                    } else {
+                    } else if row.state != .idle {
                         NotchIslandTrailingGlyph(state: row.state, reduceMotion: reduceMotion)
                             .padding(.trailing, 4)
                     }

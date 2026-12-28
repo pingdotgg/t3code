@@ -50,6 +50,8 @@ function labels() {
     readyForReview: m(msg("Ready for review")),
     chats: m(msg("Chats")),
     reply: m(msg("Reply…")),
+    subagents: m(msg("Subagents")),
+    idle: m(msg("Idle")),
     queue: m(msg("Queue")),
     steer: m(msg("Steer")),
     sendFailed: m(msg("Failed to send message.")),

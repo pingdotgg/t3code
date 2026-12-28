@@ -6,8 +6,8 @@ import SwiftUI
 
 /// Owns the island panel for the `--island` mode: picks the display, keeps the
 /// panel on the notch (or the top-center pill) through display, Space and
-/// sleep changes, opens on hover, and reports clicks to the host. A right-click
-/// opens one chat inside the island; "Pop out" hands it to the app's thread window.
+/// sleep changes, opens on hover, and reports clicks to the host. Selecting a row
+/// docks its chat in the island. "Pop out" hands it to the app's thread window.
 @available(macOS 13.0, *)
 @MainActor
 final class NotchIslandController {
@@ -37,6 +37,18 @@ final class NotchIslandController {
 
     init(emitter: NDJSONEmitter) {
         self.emitter = emitter
+        model.onOpenChat = { [weak self] id in self?.openChat(threadId: id) }
+        model.onToggleSubagents = { [weak self] id in
+            guard let self else { return }
+            self.model.hoveredThreadId = nil
+            if self.model.isChatDocked {
+                self.model.expandedParentId = id
+                self.showChatList()
+            } else {
+                self.model.expandedParentId = self.model.expandedParentId == id ? nil : id
+                self.refreshInteraction()
+            }
+        }
         model.onOpenThread = { [weak self] threadId in
             self?.emitter.emit(["type": "island-open-thread", "threadId": threadId])
             // The chat continues in the app, so the island's copy closes.
@@ -217,6 +229,7 @@ final class NotchIslandController {
     }
 
     private func openChat(threadId: String) {
+        model.hoveredThreadId = nil
         if model.chatThreadId != threadId { model.chat = nil }
         model.chatThreadId = threadId
         emitter.emit(["type": "island-chat-open", "threadId": threadId])
@@ -248,31 +261,28 @@ final class NotchIslandController {
     private func popOutChat() {
         guard let threadId = model.chatThreadId else { return }
         emitter.emit(["type": "island-chat-popout", "threadId": threadId])
-        model.chatThreadId = nil
-        model.chat = nil
-        releaseIslandKeyboard()
-        model.isExpanded = false
-        refreshInteraction()
+        dismissChat()
     }
 
     func closeChat() {
         guard model.chatThreadId != nil else { return }
         emitter.emit(["type": "island-chat-close"])
-        model.chatThreadId = nil
-        model.chat = nil
-        releaseIslandKeyboard()
-        model.isExpanded = false
-        refreshInteraction()
+        dismissChat()
     }
 
     /// Back from a docked chat to the list it was opened from.
     private func showChatList() {
         guard model.chatThreadId != nil else { return }
         emitter.emit(["type": "island-chat-close"])
+        dismissChat(keepList: true)
+    }
+
+    private func dismissChat(keepList: Bool = false) {
         model.chatThreadId = nil
         model.chat = nil
         releaseIslandKeyboard()
-        model.isExpanded = true
+        if !keepList { model.expandedParentId = nil }
+        model.isExpanded = keepList
         refreshInteraction()
     }
 
@@ -285,6 +295,14 @@ final class NotchIslandController {
     func apply(snapshot: NotchIslandSnapshot) {
         guard snapshot != model.snapshot else { return }
         model.snapshot = snapshot
+        if model.expandedParentId != nil && model.expandedParent == nil {
+            model.expandedParentId = nil
+        }
+        if let id = model.hoveredThreadId,
+           !snapshot.rows.contains(where: { $0.id == id }),
+           model.expandedParent?.subagents?.contains(where: { $0.id == id }) != true {
+            model.hoveredThreadId = nil
+        }
         refreshInteraction()
     }
 
@@ -490,6 +508,8 @@ final class NotchIslandController {
         openWork = nil
         closeWork = nil
         guard model.isExpanded else { return }
+        model.hoveredThreadId = nil
+        model.expandedParentId = nil
         model.isExpanded = false
         refreshInteraction()
     }
