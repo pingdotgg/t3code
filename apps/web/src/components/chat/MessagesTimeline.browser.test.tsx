@@ -569,15 +569,22 @@ describe("MessagesTimeline work rows", () => {
     await disclosure.click();
     await expect.element(disclosure).toHaveAttribute("aria-expanded", "true");
     await vi.waitFor(() => expect(distanceFromEnd()).toBeGreaterThan(2));
+    const disclosureTop = (disclosure.element() as HTMLElement).getBoundingClientRect().top;
     await act(() => vi.advanceTimersByTimeAsync(600));
     expect(props.listRef.current!.getState().isFollowingEnd).toBe(false);
     await screen.rerender(
       <div style={{ height: 420, width: 900 }}>
-        <MessagesTimeline {...props} timelineEntries={[...entries, subagent("anchor-f")]} />
+        <MessagesTimeline
+          {...props}
+          timelineEntries={[...entries, subagent("anchor-e"), subagent("anchor-f")]}
+        />
       </div>,
     );
     await act(() => vi.advanceTimersByTimeAsync(100));
     expect(distanceFromEnd()).toBeGreaterThan(2);
+    expect(
+      Math.abs((disclosure.element() as HTMLElement).getBoundingClientRect().top - disclosureTop),
+    ).toBeLessThanOrEqual(1);
   });
 
   it("keeps a turn the reader expanded open when the next run starts", async () => {
