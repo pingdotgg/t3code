@@ -22,6 +22,7 @@ import * as ServerConfig from "../../config.ts";
 import type * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
@@ -63,6 +64,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
   const git = yield* HandoffGit.HandoffGit;
+  const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const uploadOwners = yield* PendingUploadOwners.PendingUploadOwners;
 
   const pendingUpload = Effect.fn("HandoffImport.pendingUpload")(function* (
@@ -224,6 +226,10 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+      // Made without `createWorktree`, which drops the record of an earlier worktree at the path.
+      yield* gitDriver
+        .forgetRemovedCheckout({ cwd: input.repoRoot, worktreePath })
+        .pipe(Effect.ignore({ log: true }));
       return {
         worktreePath,
         branch: applied.branch,
