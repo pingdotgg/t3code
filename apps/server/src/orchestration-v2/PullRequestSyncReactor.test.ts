@@ -135,6 +135,7 @@ function makeSummary(
 
 interface HarnessOptions {
   readonly invalidate?: PullRequestService.PullRequestService["Service"]["invalidate"];
+  readonly refreshAfterTurn?: PullRequestService.PullRequestService["Service"]["refreshAfterTurn"];
   readonly batchesReads?: (input: PullRequestRef) => boolean;
   readonly threads: ReadonlyArray<OrchestrationV2AppThread>;
   readonly summary?: (
@@ -270,6 +271,7 @@ const makeHarness = Effect.fn("makePullRequestSyncHarness")(function* (options: 
       summary,
       stack,
       invalidate: options.invalidate ?? (() => Effect.void),
+      refreshAfterTurn: options.refreshAfterTurn ?? (() => Effect.void),
       subscribeStateChanges: Effect.succeed(Stream.fromQueue(stateChanges)),
     }),
     gitManagerTestLayer(),
@@ -1019,6 +1021,30 @@ describe("PullRequestSyncReactor", () => {
           ]),
           [[7, "merged"]],
         );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("drops a project's reads once when a thread's edit command ends", () =>
+    Effect.gen(function* () {
+      const refreshed = yield* Ref.make<ReadonlyArray<string>>([]);
+      const fixture = yield* makeHarness({
+        threads: mergingThreads(),
+        refreshAfterTurn: (projectId) => Ref.update(refreshed, (ids) => [...ids, projectId]),
+      });
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        const edit = commandRan(MERGING_THREAD, "gh pr edit 7 --body-file body.md", "", "edit");
+        // The merge reaction runs after the thread's earlier ones, so its read marks their end.
+        yield* linksFrom(fixture, reactor, [
+          commandRan(MERGING_THREAD, "gh pr view 7", "", "view"),
+          edit,
+          // A repeated settlement of the same command.
+          edit,
+        ]);
+
+        assert.deepStrictEqual(yield* Ref.get(refreshed), [PROJECT_ID]);
       }).pipe(Effect.provide(fixture.layer));
     }),
   );

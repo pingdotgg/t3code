@@ -118,6 +118,9 @@ export const definition = defineSourceControl({
   ] as const),
   checkoutCommand: ({ number }) => `cafe pr checkout ${number}`,
   changeRequestCloseCommand: /\bcafe\s+(?:pr|stack)\s+(?:merge|close)\b/u,
+  // `review-view` only shows a review.
+  changeRequestEditCommand:
+    /\bcafe\s+(?:pr\s+(?:edit|draft|undraft|review|review-dismiss|comment|comment-edit|comment-delete|resolve|unresolve|lock|unlock)|stack\s+(?:draft|undraft))(?![\w-])/u,
   authorProfileUrl: () => null,
   reviewSummaryRequired: () => false,
   checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,
