@@ -511,10 +511,13 @@ function ComposerNotice(props: {
   );
 }
 
-/** The model the next message runs on; opens the picker. Spelled out only on a multi-line draft. */
-function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compact: boolean }) {
+function ModelChip(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly compact: boolean;
+  readonly summary: ReturnType<typeof useModelSummary>;
+}) {
   const theme = useTheme();
-  const summary = useModelSummary(props.threadRef);
+  const { summary } = props;
   const title = summary.effortLabel ? `${summary.label} · ${summary.effortLabel}` : summary.label;
   return (
     <Pressable
@@ -1029,14 +1032,19 @@ export const Composer = memo(function Composer(props: {
 
   const keptAttachments = queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit, draft);
   const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
-  const audioModel =
-    queuedEdit && !queuedEdit.followsThreadSelection
-      ? findModelOption(
+  const chipSelection = queuedEdit?.followsThreadSelection
+    ? (picks.stored ?? queuedEdit.modelSelection)
+    : (queuedEdit?.modelSelection ?? picks.selection);
+  const chipModel =
+    chipSelection === picks.selection
+      ? picks.current
+      : findModelOption(
           picks.config,
-          buildModelOptions(picks.config, queuedEdit.modelSelection, picks.projectId),
-          queuedEdit.modelSelection,
-        )
-      : picks.current;
+          buildModelOptions(picks.config, chipSelection, picks.projectId),
+          chipSelection,
+        );
+  const summary = useModelSummary(chipModel, chipSelection);
+  const audioModel = queuedEdit?.followsThreadSelection ? picks.current : chipModel;
   const acceptsAudio =
     dictationEnabled && maxAudioBytes !== undefined && audioModel?.supportsAudioInput === true;
   const canEdit = !uploading && !savingEdit && !handingOff;
@@ -1832,7 +1840,7 @@ export const Composer = memo(function Composer(props: {
     <>
       {compactControl}
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
-      <ModelChip threadRef={props.threadRef} compact={!expanded} />
+      <ModelChip threadRef={props.threadRef} compact={!expanded} summary={summary} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
       {dictation.isAvailable || dictating ? (
         <RoundButton
