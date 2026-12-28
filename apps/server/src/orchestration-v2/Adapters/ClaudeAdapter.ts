@@ -7278,7 +7278,11 @@ const restoreClaudeTaskFiles = Effect.fnUntraced(
       );
     }
   },
-  (effect) => Effect.ignore(effect),
+  (effect) =>
+    effect.pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    ),
 );
 
 function claudeTaskSteps(tasks: ClaudeTaskList): ReadonlyArray<OrchestrationV2PlanStep> {
@@ -20156,31 +20160,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 const { rollbackKeptBackgroundWork: _ended, ...row } = remembered;
                 yield* rememberProviderThread(row);
               }
-              const { restoredTaskList } = rollbackInput;
-              const restoredTasks =
-                restoredTaskList === undefined
-                  ? undefined
-                  : claudeTaskListFromSteps(restoredTaskList.steps);
-              // A list id set in the environment is shared with sessions outside this thread.
-              if (
-                restoredTaskList !== undefined &&
-                restoredTasks !== undefined &&
-                !adapterOptions.environment.CLAUDE_CODE_TASK_LIST_ID?.trim()
-              ) {
-                yield* restoreClaudeTaskFiles({
-                  environment: adapterOptions.environment,
-                  cwd: input.runtimePolicy.cwd,
-                  threadId: restoredTaskList.threadId,
-                  tasks: restoredTasks,
-                }).pipe(
-                  Effect.provideService(FileSystem.FileSystem, fileSystem),
-                  Effect.provideService(Path.Path, path),
-                );
-                // Kept warm, so the next task tool needs no read of the files.
-                yield* Ref.update(taskListsByNativeThread, (current) =>
-                  new Map(current).set(resolveAdoptedNativeThreadId(nativeThreadId), restoredTasks),
-                );
-              }
               // The rewound history may no longer hold the turns that carried app notes.
               deliveredAppContext.set(resolveAdoptedNativeThreadId(nativeThreadId), new Map());
               const now = yield* DateTime.now;
@@ -20195,6 +20174,37 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ? null
                   : ((yield* resolveCopiedCursor(nativeThreadId, recordedCursor)) ??
                     recordedCursor);
+              // After the cursor resolves: a refused rollback leaves the task files as they were.
+              const { restoredTaskList } = rollbackInput;
+              const restoredTasks =
+                restoredTaskList === undefined
+                  ? undefined
+                  : claudeTaskListFromSteps(restoredTaskList.steps);
+              // A list id set in the environment is shared with sessions outside this thread.
+              if (
+                restoredTaskList !== undefined &&
+                restoredTasks !== undefined &&
+                !adapterOptions.environment.CLAUDE_CODE_TASK_LIST_ID?.trim()
+              ) {
+                const written = yield* restoreClaudeTaskFiles({
+                  environment: adapterOptions.environment,
+                  cwd: input.runtimePolicy.cwd,
+                  threadId: restoredTaskList.threadId,
+                  tasks: restoredTasks,
+                }).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                );
+                // Kept warm, so the next task tool needs no read of the files. After a failed
+                // write the files are the only truth, so that tool reads them again.
+                yield* Ref.update(taskListsByNativeThread, (current) => {
+                  const updated = new Map(current);
+                  const key = resolveAdoptedNativeThreadId(nativeThreadId);
+                  if (written) updated.set(key, restoredTasks);
+                  else updated.delete(key);
+                  return updated;
+                });
+              }
               // A turn rollback without a cursor has nothing native to remove.
               if (rollbackInput.target.type === "thread_start" || resumeSessionAt !== null) {
                 yield* undoRemovedAutoMemoryWrites({

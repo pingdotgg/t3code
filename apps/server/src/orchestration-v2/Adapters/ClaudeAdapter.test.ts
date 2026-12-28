@@ -8670,11 +8670,12 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
   );
 
   it.effect.each([
-    { store: "thread", restored: true },
-    { store: "shared", restored: false },
+    { store: "thread", refused: false, restored: true },
+    { store: "shared", refused: false, restored: false },
+    { store: "thread", refused: true, restored: false },
   ] as const)(
-    "a rewind puts the restored task list back in Claude's $store task store",
-    ({ store, restored }) =>
+    "a rewind puts the restored task list back in Claude's $store task store (refused: $refused)",
+    ({ store, refused, restored }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -8712,33 +8713,39 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         });
 
         yield* h.startTurn("Work on tasks.");
-        yield* h.claude.emitAndWait(
-          F.assistantText("Done.", { uuid: "00000000-0000-4000-8000-000000067475" }),
-        );
+        // Without an assistant message the turn records no cursor, so Claude refuses the rewind.
+        if (!refused) {
+          yield* h.claude.emitAndWait(
+            F.assistantText("Done.", { uuid: "00000000-0000-4000-8000-000000067475" }),
+          );
+        }
         yield* h.finishTurn();
         const turn = h.lastProviderTurn();
-        yield* h.runtime.rollbackThread({
-          providerThread: h.lastProviderThread(),
-          target: {
-            type: "provider_turn",
-            checkpointId: CheckpointId.make("cp-restored-tasks"),
-            appRunOrdinal: 1,
-            providerTurn: turn,
-          },
-          providerThreadTurns: [turn, { ...turn, id: ProviderTurnId.make("next"), ordinal: 2 }],
-          restoredTaskList: {
-            id: PlanId.make("plan-restored"),
-            threadId: h.threadId,
-            runId: null,
-            nodeId: NodeId.make("node-restored"),
-            kind: "todo_list",
-            status: "active",
-            steps: [
-              { id: "task-1", text: "Inspect", status: "running" },
-              { id: "task-2", text: "Implement", status: "pending" },
-            ],
-          },
-        });
+        const rollback = yield* Effect.exit(
+          h.runtime.rollbackThread({
+            providerThread: h.lastProviderThread(),
+            target: {
+              type: "provider_turn",
+              checkpointId: CheckpointId.make("cp-restored-tasks"),
+              appRunOrdinal: 1,
+              providerTurn: turn,
+            },
+            providerThreadTurns: [turn, { ...turn, id: ProviderTurnId.make("next"), ordinal: 2 }],
+            restoredTaskList: {
+              id: PlanId.make("plan-restored"),
+              threadId: h.threadId,
+              runId: null,
+              nodeId: NodeId.make("node-restored"),
+              kind: "todo_list",
+              status: "active",
+              steps: [
+                { id: "task-1", text: "Inspect", status: "running" },
+                { id: "task-2", text: "Implement", status: "pending" },
+              ],
+            },
+          }),
+        );
+        assert.equal(Exit.isFailure(rollback), refused);
         assert.deepEqual(
           yield* stored,
           restored
