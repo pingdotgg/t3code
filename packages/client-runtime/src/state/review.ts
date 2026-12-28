@@ -11,7 +11,6 @@ import { VcsUnsupportedOperationError } from "@t3tools/contracts/vcs";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
@@ -282,7 +281,6 @@ export function createReviewEnvironmentAtoms<R, E>(
   // The Changes row and Diff share a query. Once Diff has used it, even a refresh with
   // only the row visible needs fingerprints to check cached patches on reopen.
   const patchPreviews = new WeakSet<Atom.Atom<unknown>>();
-  const summaryReads = new WeakMap<ReviewDiffPreviewResult, Latch.Latch>();
   let summaryRevision = 0;
   const diffSummary = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:review:diff-preview",
@@ -325,12 +323,13 @@ export function createReviewEnvironmentAtoms<R, E>(
         }
       } else if (input.metadataOnly && input.sourceKind === "branch-range" && prior) {
         const { environmentId } = (yield* EnvironmentSupervisor.EnvironmentSupervisor).target;
-        if (!patchPreviews.has(diffSummary({ environmentId, input }))) {
-          const done = yield* Latch.make();
-          summaryReads.set(prior, done);
-          const summary = yield* request(WS_METHODS.reviewGetDiffPreview, input).pipe(
-            Effect.ensuring(done.open),
-          );
+        // Annotated because inferring the query here would make its own type circular.
+        const usedByDiff = (): boolean => patchPreviews.has(diffSummary({ environmentId, input }));
+        const summary = usedByDiff()
+          ? undefined
+          : yield* request(WS_METHODS.reviewGetDiffPreview, input);
+        // If Diff opened during the read, its patches need fingerprints to be checked against.
+        if (summary && !usedByDiff()) {
           // Without fingerprints equal stats can hide changed contents. Keep expanded file
           // contents on first open separate from those of any earlier preview.
           return {
@@ -361,13 +360,11 @@ export function createReviewEnvironmentAtoms<R, E>(
     const { environmentId } = supervisor.target;
     // `previewRevision` keeps this query mounted while the patch is read.
     const listed = preview && registry.get(diffPreview({ environmentId, input: preview }));
-    const latest = listed && Option.getOrUndefined(AsyncResult.value(listed));
-    // A patch read during a summary refresh would have no fingerprint to prove it fresh
-    // when the summary lands. Wait for that one request, including on failure or cancellation.
-    const summary = listed?.waiting && latest && summaryReads.get(latest);
-    if (summary) yield* summary.await;
     const stat = fileStat(
-      latest?.sources.find((source) => source.kind === file.sourceKind),
+      listed &&
+        Option.getOrUndefined(AsyncResult.value(listed))?.sources.find(
+          (source) => source.kind === file.sourceKind,
+        ),
       file,
     ) ?? { additions: 0, deletions: 0 };
     return yield* Effect.request(
