@@ -8,13 +8,11 @@ import {
   formatDatabaseMigrationProgress,
 } from "@t3tools/shared/databaseMigrationLog";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
 
 import { isUpdateTrial } from "../cloud/serviceLauncherClient.ts";
 import {
@@ -30,7 +28,7 @@ import { checkDatabaseFile } from "./Migrations.ts";
 class DatabaseRewriteError extends Schema.TaggedError<DatabaseRewriteError>()(
   "DatabaseRewriteError",
   {
-    step: Schema.Literals(["inspect", "reserve space for", "mark", "lock", "copy", "cut"]),
+    step: Schema.Literals(["inspect", "reserve space for", "mark", "lock", "copy", "empty"]),
     path: Schema.String,
     cause: Schema.optional(Schema.Defect()),
   },
@@ -42,40 +40,35 @@ class DatabaseRewriteError extends Schema.TaggedError<DatabaseRewriteError>()(
 
 class UnfinishedRewriteError extends Schema.TaggedError<UnfinishedRewriteError>()(
   "UnfinishedRewriteError",
-  { path: Schema.String, cause: Schema.Defect() },
+  { path: Schema.String, copyPath: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {
   override get message(): string {
-    return `An earlier start replaced the T3 Code database, but could not lock the old file at ${this.path}. Another program that still has it open could overwrite new data, so T3 Code cannot start. Quit every other program that uses the database, then start T3 Code again.`;
+    return `Rewriting the T3 Code database at ${this.path} did not finish. A complete copy is at ${this.copyPath}; do not delete it. Quit every other program that uses the database, then start the T3 Code server to finish.`;
   }
 }
 
 const FREE_SPACE_MARGIN_BYTES = 1024 ** 3;
-const CUT_BYTES = 4096;
-// SQLite refuses to checkpoint into a cut file only when the database is larger than its WAL.
-// Fragmentation hardly matters below this size.
+// Fragmentation hardly matters below this size, so small databases skip the flag check too.
 const MIN_DATABASE_BYTES = 64 * 1024 ** 2;
 const STEP = { current: 1, total: 1, long: true };
 
-/** Refuses while another connection is in use. A database outside WAL stays locked until closed. */
-const openDatabase = (dbPath: string, journalMode: "delete" | "wal") =>
+/** Holds the database exclusively, outside WAL. Refuses while another connection is in use. */
+const lockDatabase = (dbPath: string) =>
   Effect.acquireRelease(
     Effect.try({
       try: () => {
         // SQLite opens a file it cannot write as read-only, and then "locks" it without a lock.
         NodeFS.accessSync(dbPath, NodeFS.constants.W_OK);
         const database = new NodeSqlite.DatabaseSync(dbPath, { timeout: 0 });
-        const expectMode = (pragma: string) => {
+        const expectNoWal = (pragma: string) => {
           const mode = database.prepare(pragma).get()?.journal_mode;
-          if (mode !== journalMode) throw new Error(`journal_mode is ${String(mode)}.`);
+          if (mode !== "delete") throw new Error(`journal_mode is ${String(mode)}.`);
         };
         try {
-          expectMode(`PRAGMA journal_mode = ${journalMode}`);
-          if (journalMode === "delete") {
-            database.exec("BEGIN EXCLUSIVE");
-            // Another process can turn WAL back on before the lock, and a copy would miss that WAL.
-            // Exclusive locking mode has no such gap, but leaves a journal beside the new file.
-            expectMode("PRAGMA journal_mode");
-          }
+          expectNoWal("PRAGMA journal_mode = delete");
+          database.exec("BEGIN EXCLUSIVE");
+          // Another process can turn WAL back on before the lock, and a copy would miss that WAL.
+          expectNoWal("PRAGMA journal_mode");
           return database;
         } catch (cause) {
           database.close();
@@ -98,75 +91,62 @@ const syncPath = Effect.fnUntraced(function* (path: string) {
   yield* Effect.scoped(Effect.flatMap(fs.open(path, { flag: "r" }), (file) => file.sync));
 });
 
+const partialPathOf = (dbPath: string) => `${dbPath}.no-cow-partial`;
+/** Exists only while it is complete, so the database can be filled from it again. */
 const copyPathOf = (dbPath: string) => `${dbPath}.no-cow`;
-const oldPathOf = (dbPath: string) => `${copyPathOf(dbPath)}-old`;
 
-// With the journals, or SQLite could replay one from a killed attempt into the next copy.
-const removeLeftovers = Effect.fnUntraced(function* (dbPath: string) {
-  const fs = yield* FileSystem.FileSystem;
-  yield* Effect.forEach(
-    ["", "-journal", "-wal", "-shm", "-old"],
-    (suffix) => fs.remove(copyPathOf(dbPath) + suffix, { force: true }),
-    { discard: true },
-  );
-});
-
-const createCopyFile = Effect.fnUntraced(function* (dbPath: string) {
+const createPartialFile = Effect.fnUntraced(function* (dbPath: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const copyPath = copyPathOf(dbPath);
+  const partialPath = partialPathOf(dbPath);
   const info = yield* fs.stat(dbPath);
-  const size = Number(info.size);
   const { bavail, bsize } = yield* inspect(path.dirname(dbPath), (directory) =>
     NodeFSP.statfs(directory),
   );
   // The original can be compressed, but btrfs never compresses a No_COW file.
-  if (bavail * bsize < size + FREE_SPACE_MARGIN_BYTES) {
-    return yield* new DatabaseRewriteError({ step: "reserve space for", path: copyPath });
+  if (bavail * bsize < Number(info.size) + FREE_SPACE_MARGIN_BYTES) {
+    return yield* new DatabaseRewriteError({ step: "reserve space for", path: partialPath });
   }
-  yield* fs.writeFile(copyPath, new Uint8Array(), { flag: "wx" });
-  yield* fs.chmod(copyPath, info.mode & 0o777);
-  yield* Effect.promise(() => setNoCopyOnWrite(copyPath, true));
+  yield* fs.writeFile(partialPath, new Uint8Array(), { flag: "wx" });
+  yield* fs.chmod(partialPath, info.mode & 0o777);
+  yield* Effect.promise(() => setNoCopyOnWrite(partialPath, true));
   const marked = yield* Effect.promise(
-    async () => !(await onBtrfs(copyPath)) || (await isNoCopyOnWrite(copyPath)),
+    async () => !(await onBtrfs(partialPath)) || (await isNoCopyOnWrite(partialPath)),
   );
-  if (!marked) return yield* new DatabaseRewriteError({ step: "mark", path: copyPath });
+  if (!marked) return yield* new DatabaseRewriteError({ step: "mark", path: partialPath });
 });
 
-const fillCopyFile = Effect.fnUntraced(function* (dbPath: string) {
+// These run as child processes: closing a descriptor this process opens on the database drops
+// its SQLite lock.
+const emptyDatabase = Effect.fnUntraced(function* (dbPath: string) {
+  yield* Effect.promise(() => run("truncate", ["-s", "0", dbPath]));
+  const { size } = yield* inspect(dbPath, (target) => NodeFSP.stat(target));
+  if (size > 0) return yield* new DatabaseRewriteError({ step: "empty", path: dbPath });
+});
+
+const fillDatabase = Effect.fnUntraced(function* (dbPath: string) {
   const copyPath = copyPathOf(dbPath);
-  // Closing a descriptor this process opens on the database would drop the lock.
-  const copied = yield* Effect.promise((signal) => run("cp", [dbPath, copyPath], signal));
-  if (copied === undefined) return yield* new DatabaseRewriteError({ step: "copy", path: dbPath });
-  yield* syncPath(copyPath);
-  // Now, because the switch needs an exclusive lock that the server's connections would wait for.
-  yield* Effect.scoped(openDatabase(copyPath, "wal"));
-});
-
-const swapFiles = Effect.fnUntraced(function* (dbPath: string) {
-  const fs = yield* FileSystem.FileSystem;
-  yield* fs.link(dbPath, oldPathOf(dbPath));
-  yield* fs.rename(copyPathOf(dbPath), dbPath);
-});
-
-/**
- * Makes the old file unusable. SQLite would pair it with the new file's WAL in a process that
- * opened it before the rename and queries it after the lock is gone. Cutting it also frees its
- * space. An empty file is not an option: SQLite deletes a WAL that it finds beside one.
- */
-const cutOldFile = Effect.fnUntraced(function* (dbPath: string) {
-  const directory = (yield* Path.Path).dirname(dbPath);
-  const oldPath = oldPathOf(dbPath);
-  // Beside a No_COW database, so update backups can still clone the WAL together with it.
-  yield* Effect.promise(() => markNoCopyOnWrite(directory));
-  // A power loss must not bring back the old file under the database's name once it is cut.
-  yield* syncPath(directory);
-  const cut = yield* Effect.promise((signal) =>
-    run("truncate", ["--no-create", "-s", String(CUT_BYTES), oldPath], signal),
+  yield* Effect.promise(() => setNoCopyOnWrite(dbPath, true));
+  // Btrfs shares the blocks of two No_COW files, so this takes no second full copy.
+  const filled = yield* Effect.promise(
+    async () =>
+      (await run("cp", ["--reflink=auto", copyPath, dbPath])) ??
+      (await run("cp", [copyPath, dbPath])),
   );
-  if (cut === undefined) return yield* new DatabaseRewriteError({ step: "cut", path: oldPath });
-  yield* removeLeftovers(dbPath);
+  if (filled === undefined) return yield* new DatabaseRewriteError({ step: "copy", path: dbPath });
 });
+
+const removeCopy = Effect.fnUntraced(function* (dbPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  // Beside a No_COW database, so update backups can still clone the WAL together with it.
+  yield* Effect.promise(() => markNoCopyOnWrite(path.dirname(dbPath)));
+  yield* syncPath(dbPath);
+  yield* fs.remove(copyPathOf(dbPath), { force: true });
+});
+
+const unfinished = (dbPath: string) => (cause: unknown) =>
+  new UnfinishedRewriteError({ path: dbPath, copyPath: copyPathOf(dbPath), cause });
 
 /** Shows the copy as an upgrade step, which clients already wait for. */
 const reportProgress = Effect.fnUntraced(function* <A, E, R>(copy: Effect.Effect<A, E, R>) {
@@ -182,51 +162,90 @@ const reportProgress = Effect.fnUntraced(function* <A, E, R>(copy: Effect.Effect
   );
 });
 
-/**
- * Locks and cuts an old file that is still usable because an earlier start stopped after the rename.
- * Fails without the lock: a process that still uses the old file could then move the new file's WAL
- * into it.
- */
+/** An interrupted fill leaves the file empty or shorter than its SQLite header says. */
+const isWhole = (dbPath: string) =>
+  inspect(dbPath, async (target) => {
+    const file = await NodeFSP.open(target);
+    try {
+      const header = Buffer.alloc(32);
+      const { bytesRead } = await file.read(header, 0, 32, 0);
+      const pageSize = header.readUInt16BE(16);
+      const bytes = header.readUInt32BE(28) * (pageSize === 1 ? 65_536 : pageSize);
+      return bytesRead === 32 && bytes > 0 && bytes <= (await file.stat()).size;
+    } finally {
+      await file.close();
+    }
+  });
+
+/** For a process that cannot finish the rewrite: opening an emptied database would start a new one. */
+export const refuseUnfinishedRewrite = Effect.fn("refuseUnfinishedRewrite")(function* (
+  dbPath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  if (!(yield* fs.exists(copyPathOf(dbPath)))) return;
+  if (!(yield* isWhole(dbPath))) return yield* unfinished(dbPath)(undefined);
+});
+
+/** Fills a database that an earlier start emptied. The copy stays until that has worked. */
 export const finishEarlierRewrite = Effect.fn("finishEarlierRewrite")(function* (dbPath: string) {
   const fs = yield* FileSystem.FileSystem;
-  const oldPath = oldPathOf(dbPath);
-  const stat = (file: string) => inspect(file, (target) => NodeFSP.stat(target, { bigint: true }));
+  if (!(yield* fs.exists(copyPathOf(dbPath)))) return;
   yield* Effect.gen(function* () {
-    if (!(yield* fs.exists(oldPath))) return;
-    const old = yield* stat(oldPath);
-    // Before the rename, both names are links to the one database, which must not be cut.
-    if (old.ino === (yield* stat(dbPath)).ino) return;
-    // Already cut, but not removed.
-    if (old.size <= CUT_BYTES) return yield* Effect.ignore(removeLeftovers(dbPath));
-    yield* openDatabase(oldPath, "delete").pipe(
-      Effect.andThen(Effect.ignore(cutOldFile(dbPath), { log: true })),
-      reportProgress,
-    );
-  }).pipe(Effect.mapError((cause) => new UnfinishedRewriteError({ path: oldPath, cause })));
+    if (yield* isWhole(dbPath)) {
+      // A version without this check starts a new database in an emptied file.
+      if ((yield* fs.stat(dbPath)).size < (yield* fs.stat(copyPathOf(dbPath))).size) {
+        return yield* Effect.logWarning(
+          "The database is smaller than the copy from an unfinished rewrite, so the copy was kept.",
+          { copyPath: copyPathOf(dbPath) },
+        );
+      }
+    } else {
+      // SQLite cannot lock a partly filled file, but it can lock an empty one.
+      yield* emptyDatabase(dbPath);
+      yield* Effect.scoped(Effect.andThen(lockDatabase(dbPath), fillDatabase(dbPath)));
+    }
+    yield* removeCopy(dbPath);
+  }).pipe(Effect.uninterruptible, reportProgress, Effect.mapError(unfinished(dbPath)));
 });
 
 /**
- * Replaces the database with a copy in a new file, which btrfs can mark No_COW while it is empty.
- * A failure before the rename leaves the original in place. After it, the old file stays locked
- * until the scope closes, whatever happens to the cut.
+ * Rewrites the database through a complete copy. It keeps its file, because a process that has the
+ * old file open would pair a replaced one with the new file's WAL and move commits into it.
  */
-export const replaceDatabaseFile = Effect.fn("replaceDatabaseFile")(function* (dbPath: string) {
-  const lock = yield* Scope.fork(yield* Effect.scope);
-  const undo = Effect.andThen(Effect.ignore(removeLeftovers(dbPath)), Scope.close(lock, Exit.void));
-  yield* removeLeftovers(dbPath);
-  yield* createCopyFile(dbPath).pipe(
+export const replaceContents = Effect.fn("replaceContents")(function* (dbPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const partialPath = partialPathOf(dbPath);
+  const copyPath = copyPathOf(dbPath);
+  yield* fs.remove(partialPath, { force: true });
+  yield* Effect.gen(function* () {
+    yield* createPartialFile(dbPath);
     // Leaving WAL checkpoints it first, which can take minutes, so progress covers the lock too.
-    Effect.andThen(openDatabase(dbPath, "delete").pipe(Scope.provide(lock))),
-    Effect.andThen(fillCopyFile(dbPath)),
-    Effect.onError(() => undo),
-    // An interrupted rename can still happen, and undoing it would lose the link to an uncut file.
-    Effect.andThen(
-      swapFiles(dbPath).pipe(
-        Effect.onError(() => undo),
-        Effect.uninterruptible,
-      ),
-    ),
-    Effect.andThen(Effect.ignore(cutOldFile(dbPath), { log: true })),
+    yield* lockDatabase(dbPath);
+    const copied = yield* Effect.promise((signal) => run("cp", [dbPath, partialPath], signal));
+    if (copied === undefined) {
+      return yield* new DatabaseRewriteError({ step: "copy", path: dbPath });
+    }
+    yield* syncPath(partialPath);
+    yield* Effect.gen(function* () {
+      yield* fs.rename(partialPath, copyPath);
+      yield* syncPath(path.dirname(dbPath));
+      yield* emptyDatabase(dbPath).pipe(
+        Effect.catch(
+          Effect.fnUntraced(function* (cause) {
+            // Only this step proves that the original still has its contents.
+            if (cause.step !== "empty") return yield* unfinished(dbPath)(cause);
+            yield* fs.remove(copyPath, { force: true });
+            return yield* cause;
+          }),
+        ),
+      );
+      yield* fillDatabase(dbPath).pipe(Effect.mapError(unfinished(dbPath)));
+    }).pipe(Effect.uninterruptible);
+  }).pipe(
+    Effect.ensuring(Effect.ignore(fs.remove(partialPath, { force: true }))),
+    Effect.scoped,
+    Effect.andThen(Effect.ignore(removeCopy(dbPath), { log: true })),
     reportProgress,
   );
 });
@@ -235,27 +254,29 @@ const convert = Effect.fnUntraced(
   function* (dbPath: string) {
     // The trial's backup keeps the old blocks in use, and a rollback could not clone it back.
     if (yield* isUpdateTrial()) return;
-    // Renaming over a symlink would replace the link.
+    // The rewrite marks and measures the folder of the file, which a symlink hides.
     const info = yield* inspect(dbPath, (target) => NodeFSP.lstat(target));
     if (!info.isFile() || info.size < MIN_DATABASE_BYTES) return;
     if (yield* Effect.promise(() => isNoCopyOnWrite(dbPath))) return;
     // A server older than the database refuses to start; it must not copy it first.
     yield* checkDatabaseFile(dbPath);
-    yield* replaceDatabaseFile(dbPath);
+    yield* replaceContents(dbPath);
   },
-  Effect.catch((cause) =>
-    Effect.logWarning(
-      "Could not rewrite the database without btrfs copy-on-write. The next start tries again.",
-      { cause },
-    ),
+  Effect.catch(
+    Effect.fnUntraced(function* (cause) {
+      if (cause._tag === "UnfinishedRewriteError") return yield* cause;
+      yield* Effect.logWarning(
+        "Could not rewrite the database without btrfs copy-on-write. The next start tries again.",
+        { cause },
+      );
+    }),
   ),
 );
 
 /**
  * Btrfs sets No_COW only on empty files, so a database from before its folder was marked keeps
- * fragmenting until it is rewritten. Run while owning the T3 home, before anything opens it, in a
- * scope that closes after the server's own connections. Fails only when the database is not safe to
- * open; a conversion that does not work leaves the original in use.
+ * fragmenting until it is rewritten. Run while owning the T3 home, before anything opens it. Fails
+ * only when the database is not safe to open; otherwise the original stays in use.
  */
 export const rewriteNoCopyOnWrite = Effect.fn("rewriteNoCopyOnWrite")(function* (dbPath: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -263,5 +284,6 @@ export const rewriteNoCopyOnWrite = Effect.fn("rewriteNoCopyOnWrite")(function* 
   if (!(yield* Effect.promise(() => onBtrfs(path.dirname(dbPath))))) return;
   if (!(yield* fs.exists(dbPath))) return;
   yield* finishEarlierRewrite(dbPath);
+  if (yield* fs.exists(copyPathOf(dbPath))) return;
   yield* convert(dbPath);
 });

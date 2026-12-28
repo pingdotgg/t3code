@@ -6,18 +6,20 @@ import { assert, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
-import { finishEarlierRewrite, replaceDatabaseFile } from "./rewriteNoCopyOnWrite.ts";
+import {
+  finishEarlierRewrite,
+  refuseUnfinishedRewrite,
+  replaceContents,
+} from "./rewriteNoCopyOnWrite.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
 const makeRecordingSqliteClientLayer = () => {
@@ -224,95 +226,82 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
 });
 
 it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-  "replaces the database file without letting another connection write to the old one",
+  "rewrites the database in place, and a later start finishes an interrupted rewrite",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-replace-" });
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-rewrite-" });
       const dbPath = path.join(directory, "statev2.sqlite");
-      const inode = Effect.map(fs.stat(dbPath), (info) => info.ino);
-      const openIdle = Effect.acquireRelease(
+      const copyPath = `${dbPath}.no-cow`;
+      const open = Effect.acquireRelease(
         Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath, { timeout: 0 })),
         (database) => Effect.sync(() => database.close()),
       );
-
-      const original = yield* Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        yield* sql`PRAGMA journal_mode = WAL`;
-        yield* sql`CREATE TABLE kept (body TEXT)`;
-        yield* sql`INSERT INTO kept VALUES ('kept')`;
-        yield* sql`CREATE TABLE filler AS SELECT randomblob(500000)`;
-        const before = yield* inode;
-        const refused = yield* Effect.flip(Effect.scoped(replaceDatabaseFile(dbPath)));
-        assert.equal(refused._tag, "DatabaseRewriteError");
-        assert.deepEqual(yield* inode, before);
-        return before;
-      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
-
-      // It holds no SQLite lock before its first query, so the replacement cannot see it.
-      const idle = yield* openIdle;
-      const serverScope = yield* Scope.make();
-      yield* replaceDatabaseFile(dbPath).pipe(Scope.provide(serverScope));
-
-      assert.notDeepEqual(yield* inode, original);
-      yield* Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        yield* sql`INSERT INTO kept VALUES ('new')`;
-        assert.throws(() => idle.exec("INSERT INTO kept VALUES ('lost')"), /locked/);
-        // Without the lock, a checkpoint would move the new file's WAL into the old file.
-        yield* Scope.close(serverScope, Exit.void);
-        assert.throws(() => idle.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get(), /malformed/);
-        assert.deepEqual(yield* sql`SELECT body FROM kept`, [{ body: "kept" }, { body: "new" }]);
-      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-  "a start after an interrupted replacement goes on only with the old file locked",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-restart-" });
-      const dbPath = path.join(directory, "statev2.sqlite");
-      const oldPath = `${dbPath}.no-cow-old`;
-      const open = () => new NodeSqlite.DatabaseSync(dbPath, { timeout: 0 });
-      const seed = open();
-      seed.exec("CREATE TABLE kept (body TEXT); INSERT INTO kept VALUES ('kept')");
-      seed.exec("CREATE TABLE filler AS SELECT randomblob(500000)");
-      seed.close();
-
-      // The state between the rename and the cut, with a reader from before the rename.
-      const stale = open();
-      yield* fs.copyFile(dbPath, `${dbPath}.no-cow`);
-      yield* fs.link(dbPath, oldPath);
-      yield* fs.rename(`${dbPath}.no-cow`, dbPath);
-      stale.exec("BEGIN");
-      stale.prepare("SELECT body FROM kept").all();
-
-      const refused = yield* Effect.flip(Effect.scoped(finishEarlierRewrite(dbPath)));
-      assert.equal(refused._tag, "UnfinishedRewriteError");
-      assert.isTrue(yield* fs.exists(oldPath));
-
-      stale.exec("COMMIT");
-      const serverScope = yield* Scope.make();
-      yield* finishEarlierRewrite(dbPath).pipe(Scope.provide(serverScope));
-      const live = open();
-      live.exec("PRAGMA journal_mode = WAL; INSERT INTO kept VALUES ('new')");
-      assert.throws(() => stale.prepare("SELECT body FROM kept").all(), /locked/);
-      yield* Scope.close(serverScope, Exit.void);
-      // A read makes it open the new file's WAL, which it could then move into the old file.
-      stale.prepare("SELECT body FROM kept").all();
-      assert.throws(() => stale.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get(), /malformed/);
-      stale.close();
-      live.close();
-      const reopened = open();
-      const rows = reopened.prepare("SELECT body FROM kept").all();
-      reopened.close();
-      assert.deepEqual(
-        rows.map((row) => row.body),
-        ["kept", "new"],
+      const rows = Effect.scoped(
+        Effect.map(open, (database) =>
+          database
+            .prepare("SELECT body FROM kept")
+            .all()
+            .map((row) => row.body),
+        ),
       );
+      yield* Effect.scoped(
+        Effect.map(open, (database) => {
+          database.exec("PRAGMA journal_mode = WAL; CREATE TABLE kept (body TEXT)");
+          database.exec("INSERT INTO kept VALUES ('kept')");
+          database.exec("CREATE TABLE filler AS SELECT randomblob(500000)");
+        }),
+      );
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const refused = yield* Effect.scoped(
+            Effect.gen(function* () {
+              (yield* open).prepare("SELECT body FROM kept").all();
+              return yield* Effect.flip(replaceContents(dbPath));
+            }),
+          );
+          assert.equal(refused._tag, "DatabaseRewriteError");
+
+          // It holds no SQLite lock before its first query, so the rewrite cannot see it.
+          const earlier = yield* open;
+          yield* replaceContents(dbPath);
+          assert.isFalse(yield* fs.exists(copyPath));
+          const server = yield* open;
+          server.exec("PRAGMA journal_mode = WAL; INSERT INTO kept VALUES ('server')");
+          // With a replaced file, this would move the server's WAL into the old one.
+          earlier.prepare("SELECT body FROM kept").all();
+          earlier.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+          earlier.exec("INSERT INTO kept VALUES ('earlier')");
+        }),
+      );
+      assert.deepEqual(yield* rows, ["kept", "server", "earlier"]);
+
+      yield* fs.copyFile(dbPath, copyPath);
+      for (const interruptedAt of [0, 8192]) {
+        yield* fs.truncate(dbPath, interruptedAt);
+        const refused = yield* Effect.flip(refuseUnfinishedRewrite(dbPath));
+        assert.equal(refused._tag, "UnfinishedRewriteError");
+        yield* finishEarlierRewrite(dbPath);
+        assert.deepEqual(yield* rows, ["kept", "server", "earlier"]);
+        yield* fs.copyFile(dbPath, copyPath);
+      }
+
+      // Stopped after the fill: commits made since then must survive.
+      yield* Effect.scoped(
+        Effect.map(open, (database) => database.exec("INSERT INTO kept VALUES ('later')")),
+      );
+      yield* finishEarlierRewrite(dbPath);
+      assert.deepEqual(yield* rows, ["kept", "server", "earlier", "later"]);
+      assert.isFalse(yield* fs.exists(copyPath));
+
+      // An older version started a new database in the emptied file: the copy has the user's data.
+      yield* fs.rename(dbPath, copyPath);
+      yield* Effect.scoped(
+        Effect.map(open, (database) => database.exec("CREATE TABLE kept (body TEXT)")),
+      );
+      yield* finishEarlierRewrite(dbPath);
+      assert.isTrue(yield* fs.exists(copyPath));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
