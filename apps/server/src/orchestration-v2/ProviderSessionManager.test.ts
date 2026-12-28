@@ -3854,12 +3854,11 @@ it.effect(
 );
 
 it.effect(
-  "ProviderSessionManagerV2 keeps an idle thread loaded while a runtime request is pending",
+  "ProviderSessionManagerV2 keeps an idle thread and its session while a runtime request is pending",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const unloads = yield* Queue.unbounded<string>();
-      const deferrals = yield* Ref.make(2);
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -3919,16 +3918,20 @@ it.effect(
         yield* writeRequest("pending");
         yield* TestClock.adjust("1 second");
         assert.deepEqual(yield* Queue.clear(unloads), []);
+        assert.isTrue(yield* manager.isLive(providerSessionId));
         yield* writeRequest("resolved");
         yield* TestClock.adjust("1 second");
-        assert.equal(yield* Queue.take(unloads), "unload:native-pending-request");
+        yield* Stream.fromQueue(unloads).pipe(
+          Stream.takeUntil((action) => action === "close"),
+          Stream.runDrain,
+        );
+        assert.isFalse(yield* manager.isLive(providerSessionId));
       }).pipe(
         Effect.provide(
           layerTest({
             state,
             idleTimeoutMs: 1000,
             unloads,
-            hasPendingBackgroundWork: Ref.modify(deferrals, (n) => [n > 0, n - 1]),
           }),
         ),
         Effect.scoped,
