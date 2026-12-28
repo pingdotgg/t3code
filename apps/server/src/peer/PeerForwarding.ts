@@ -241,7 +241,9 @@ const make = Effect.gen(function* () {
   const waitForThread: PeerForwarding["Service"]["waitForThread"] = Effect.fn(
     "PeerForwarding.waitForThread",
   )(function* (scope, environmentId, input, questionCursor) {
-    const peer = yield* links.resolve(environmentId).pipe(Effect.mapError(linkStorageFailure));
+    const peer = yield* links
+      .resolve(environmentId)
+      .pipe(Effect.mapError(PeerMcpClient.fromLinkError));
     const { messageId: _messageId, ...legacyInput } = input;
     return yield* forward<OrchestratorMcpThreadWaitResult>(
       scope,

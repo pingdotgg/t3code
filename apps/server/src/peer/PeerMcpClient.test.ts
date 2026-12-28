@@ -19,6 +19,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { PeerLinkError } from "@t3tools/contracts/peerLink";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
@@ -113,6 +114,21 @@ const probeThrough = Effect.fn(function* (
 const probeResult = JSON.stringify({
   result: { content: [{ type: "text", text: '{"modes":"approval-required/plan"}' }] },
 });
+
+it.effect("keeps terminal classifications for peer-link lookup failures", () =>
+  Effect.sync(() => {
+    for (const [reason, code] of [
+      ["expired", "capability_denied"],
+      ["incompatible", "capability_denied"],
+      ["unknown_link", "invalid_request"],
+    ] as const) {
+      const failure = PeerMcpClient.fromLinkError(
+        new PeerLinkError({ reason, message: `link ${reason}` }),
+      );
+      expect(failure.code).toBe(code);
+    }
+  }),
+);
 
 it.effect("reuses an initialized session before its first call finishes", () =>
   Effect.scoped(
