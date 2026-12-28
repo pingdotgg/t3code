@@ -688,6 +688,31 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("keeps the index's ranking when a query is searched in two spellings", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-unicode-ranking-" });
+        const composed = "docs/reports/2024/보고서.md".normalize("NFC");
+        const decomposed = "docs/minutes/2024/보고서.md".normalize("NFD");
+        yield* writeTextFile(cwd, composed, "");
+        yield* writeTextFile(cwd, decomposed, "");
+        for (let index = 0; index < 40; index += 1) {
+          yield* writeTextFile(cwd, `보고서-${index}.md`.normalize("NFC"), "");
+        }
+
+        const result = yield* searchWorkspaceEntries({
+          cwd,
+          query: "보고서.md".normalize("NFC"),
+          limit: 20,
+          kind: "file",
+        });
+        expect(result.entries.slice(0, 2).map((entry) => entry.path)).toEqual([
+          composed,
+          decomposed,
+        ]);
+        expect(result.truncated).toBe(true);
+      }),
+    );
+
     it.effect("finds a name saved in the other Unicode spelling and keeps exclusions", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-unicode-spelling-" });

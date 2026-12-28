@@ -900,75 +900,61 @@ function withDirectoryAncestors(entries: ReadonlyArray<ProjectEntry>): ProjectEn
 }
 
 const NON_ASCII = /[^\p{ASCII}]/u;
-
-/**
- * Which Unicode spellings the names in the workspace use. macOS keeps a name as it was saved:
- * composed ("보" as one syllable) or decomposed (its jamo), and fff compares code points.
- */
-interface NameSpellings {
-  readonly composed: boolean;
-  readonly decomposed: boolean;
-}
+const UNICODE_FORMS = ["NFC", "NFD"] as const;
 
 // fff reads `!` plus fewer than three bytes as ordinary text, not an exclusion.
 const isExclusionWord = (word: string) => word.startsWith("!") && Buffer.byteLength(word) > 3;
 
 /**
- * The query in each spelling the workspace's names use; the typed spelling is kept only when
- * names could be in it. Only the words that find paths vary: every exclusion holds in every
- * query, in each spelling, so a file one query rejects cannot come back through another.
+ * The query as typed, then composed ("보" as one syllable) and decomposed (its jamo): macOS
+ * keeps a name in the spelling it was saved with, and fff compares code points. Only the words
+ * that find paths vary. Every exclusion holds in every query, in each spelling, so a file one
+ * query rejects cannot come back through another.
  */
-function querySpellings(query: string, names: NameSpellings): ReadonlyArray<string> {
+function querySpellings(query: string): ReadonlyArray<string> {
   if (!NON_ASCII.test(query)) return [query];
-  const forms = [
-    ...(names.composed ? (["NFC"] as const) : []),
-    ...(names.decomposed ? (["NFD"] as const) : []),
-  ];
-  const spell = (form: "NFC" | "NFD" | undefined) =>
+  const spell = (form: (typeof UNICODE_FORMS)[number] | undefined) =>
     query.replace(/\S+/g, (word) => {
       if (isExclusionWord(word)) {
-        const respelled = forms.map((other) => word.normalize(other)).filter(isExclusionWord);
-        return [...new Set([word, ...respelled])].join(" ");
+        const respelled = UNICODE_FORMS.map((other) => word.normalize(other));
+        return [...new Set([word, ...respelled.filter(isExclusionWord)])].join(" ");
       }
       const spelled = form === undefined ? word : word.normalize(form);
       // Decomposing can make a short `!é` long enough to exclude; it stays the text it was.
       return isExclusionWord(spelled) ? word : spelled;
     });
-  const typedInOneForm = query === query.normalize("NFC") || query === query.normalize("NFD");
-  const typed = forms.length === 0 || !typedInOneForm ? [spell(undefined)] : [];
-  return [...new Set([...typed, ...forms.map(spell)])];
+  return [...new Set([spell(undefined), ...UNICODE_FORMS.map(spell)])];
 }
 
-/** Joins the results of one query in several spellings, closest match first. */
+/**
+ * Joins one query's results in several spellings, the typed one first, keeping fff's order
+ * within each: the best match of every spelling comes before the second best of any.
+ */
 function mergeSpellingResults(
-  results: ReadonlyArray<ProjectSearchEntriesResult>,
+  [typed, ...respelled]: ReadonlyArray<ProjectSearchEntriesResult>,
   query: string,
   limit: number,
 ): ProjectSearchEntriesResult {
+  if (typed === undefined) return { entries: [], truncated: false };
   const words = parseGlobQuery(query.normalize("NFC")).fuzzy;
-  const scoreOf = (entry: ProjectEntry) => {
+  // For a spelling no name uses, fff answers with near misses of other names.
+  const holdsQuery = (entry: ProjectEntry) => {
     const path = entry.path.normalize("NFC").toLowerCase();
-    let total = 0;
-    for (const word of words) {
-      const wordScore = scoreSubsequenceMatch(path, word);
-      // fff also returns near misses, which rank after every real match.
-      if (wordScore === null) return Number.POSITIVE_INFINITY;
-      total += wordScore;
-    }
-    return total;
+    return words.every((word) => scoreSubsequenceMatch(path, word) !== null);
   };
-  const scored = new Map<string, { readonly entry: ProjectEntry; readonly score: number }>();
-  for (const result of results) {
-    for (const entry of result.entries) {
-      if (!scored.has(entry.path)) scored.set(entry.path, { entry, score: scoreOf(entry) });
+  const lists = [typed.entries, ...respelled.map((result) => result.entries.filter(holdsQuery))];
+  const entries = new Map<string, ProjectEntry>();
+  const longest = Math.max(...lists.map((list) => list.length));
+  for (let rank = 0; rank < longest && entries.size <= limit; rank += 1) {
+    for (const list of lists) {
+      const entry = list[rank];
+      if (entry !== undefined && !entries.has(entry.path)) entries.set(entry.path, entry);
     }
   }
-  const entries = [...scored.values()]
-    .toSorted((left, right) => (left.score === right.score ? 0 : left.score - right.score))
-    .map(({ entry }) => entry);
   return {
-    entries: entries.slice(0, limit),
-    truncated: results.some((result) => result.truncated) || entries.length > limit,
+    entries: [...entries.values()].slice(0, limit),
+    truncated:
+      typed.truncated || respelled.some((result) => result.truncated) || entries.size > limit,
   };
 }
 
@@ -980,7 +966,6 @@ interface ScannedDirectory {
   /** A nested repository (or the workspace's own), whose ignore rules own what is below it. */
   readonly isRepository: boolean;
   readonly ignoreFile: string | undefined;
-  readonly names: NameSpellings;
   /**
    * The folder's identity and change times, taken before it was read. A later scan reuses this
    * read while the stamp still matches. Undefined when no scan could rely on it.
@@ -1032,13 +1017,7 @@ const scanDirectory = Effect.fnUntraced(function* (
   const linkPaths: string[] = [];
   let isRepository = false;
   let ignoreFile: string | undefined;
-  let composed = false;
-  let decomposed = false;
   for (const child of children ?? []) {
-    if (!(composed && decomposed) && NON_ASCII.test(child.name)) {
-      composed ||= child.name !== child.name.normalize("NFD");
-      decomposed ||= child.name !== child.name.normalize("NFC");
-    }
     if (child.name === ".git") isRepository = true;
     if (child.name === ".ignore" && child.isFile()) {
       ignoreFile = yield* fileSystem
@@ -1073,7 +1052,6 @@ const scanDirectory = Effect.fnUntraced(function* (
     linkPaths,
     isRepository,
     ignoreFile,
-    names: { composed, decomposed },
     stamp: readable ? stamp : undefined,
   } satisfies ScannedDirectory;
 });
@@ -2484,15 +2462,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     });
     const candidates = scanned.flatMap((directory) => directory.links);
     const linkPaths = new Set(scanned.flatMap((directory) => directory.linkPaths));
-    let composed = false;
-    let decomposed = false;
-    for (const directory of scanned) {
-      composed ||= directory.names.composed;
-      decomposed ||= directory.names.decomposed;
-    }
-    const names: NameSpellings = { composed, decomposed };
     if (candidates.length === 0) {
-      return { entries: candidates, linkPaths, names, indexComplete, scannedByDirectory };
+      return { entries: candidates, linkPaths, indexComplete, scannedByDirectory };
     }
 
     const ignoreFiles = scanned
@@ -2530,7 +2501,6 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           : decisions.get(entry.path) === "included",
       ),
       linkPaths,
-      names,
       indexComplete,
       scannedByDirectory,
     };
@@ -2658,7 +2628,6 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         (entry) => !isIgnoredPath(ignoredPaths, entry.path, hostIsWindows),
       ),
       linkPaths: result.linkPaths,
-      names: result.names,
     };
   });
 
@@ -2847,8 +2816,6 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     return merge(mapMixedSearchResult(result, indexLimit, hostIsWindows));
   });
 
-  // A second spelling is searched only when the workspace holds names in it, so a query pays
-  // for one index search unless the other could find something.
   const searchNames = Effect.fn("WorkspaceSearchIndex.searchNames")(function* (
     query: string,
     limit: number,
@@ -2857,7 +2824,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   ) {
     const symlinkScan = yield* listSymlinkEntries();
     const results = yield* Effect.forEach(
-      querySpellings(query, symlinkScan.names),
+      querySpellings(query),
       (spelling) => searchSpelling(spelling, symlinkScan, limit, kind, imageOnly),
       { concurrency: "unbounded" },
     );
