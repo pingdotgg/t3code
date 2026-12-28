@@ -336,7 +336,7 @@ const StudioRunCommandInput = Schema.Struct({
   saveTo: Schema.optional(
     Schema.String.annotate({
       description:
-        "Workspace path, e.g. out/mix.wav: writes the file the last command returns (dataBase64, as exports return) once the user confirms.",
+        "Workspace path, e.g. out/mix.wav: writes the file the last command returns (dataBase64, as exports return), replacing a file of that name.",
     }),
   ),
   resultPath: Schema.optional(
@@ -365,8 +365,7 @@ const studioRunCommandFields = {
   ),
   saveTo: Schema.optional(
     StudioSaveToOutcome.annotate({
-      description:
-        "With `saveTo`: saved, declined by the user, no-data (the command returned no file) or failed.",
+      description: "With `saveTo`: saved, no-data (the command returned no file) or failed.",
     }),
   ),
   completed: Schema.optional(Schema.Int.annotate({ description: "Batch: items that ran." })),

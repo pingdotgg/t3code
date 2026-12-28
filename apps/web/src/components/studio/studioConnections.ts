@@ -54,7 +54,7 @@ export function subscribeStudioConnections(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** Writes a file into the project through a scope's save flow, confirming with the user first. */
+/** Writes a file into the project through a scope's signed-save flow, without asking: agents' `saveTo`. */
 export type StudioFileWriter = (
   target: StudioSaveTarget,
   bytes: ArrayBuffer,
