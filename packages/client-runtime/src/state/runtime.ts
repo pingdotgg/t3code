@@ -904,9 +904,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
                   .get(target.environmentId)
                   ?.target.label.trim();
                 const environmentName =
-                  label === undefined || label === "" || label === target.environmentId
-                    ? target.environmentId
-                    : label;
+                  label === undefined || label === "" ? target.environmentId : label;
                 return yield* new EnvironmentRpcUnavailableError({
                   environmentId: target.environmentId,
                   ...translatableMessage(
