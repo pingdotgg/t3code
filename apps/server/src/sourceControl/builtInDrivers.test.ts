@@ -166,6 +166,12 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         yield* Effect.flip(git.fetchRemote({ cwd: root, remoteName: "origin" }));
         assert.strictEqual(contacted.at(-1), "https://github.com/upstream/web.git");
         assert.strictEqual(yield* fileSystem.readFileString(captured), "work-token");
+
+        // One push contacts both, so neither account may stand in for the other.
+        yield* fileSystem.remove(captured);
+        yield* run("config", "--add", "remote.origin.pushurl", "https://github.com/other/web.git");
+        yield* Effect.flip(git.pushCurrentBranch(root, null));
+        assert.strictEqual(yield* fileSystem.readFileString(captured), "");
       }).pipe(
         Effect.provide(
           Layer.merge(GitVcsDriver.layer, TestSourceControlHost.layer({ settings })).pipe(

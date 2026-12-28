@@ -2285,23 +2285,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // subfolders of one repository) fail with "Cannot fast-forward to multiple branches".
   const withPullLock = makeRepositoryLock();
 
-  /** Without a name, `ls-remote --get-url` answers for the remote a bare fetch or push uses. */
+  /**
+   * Without a name, `ls-remote --get-url` answers for the remote a bare fetch or push uses. Null
+   * for a remote with several push URLs: one push contacts them all, and they may need different
+   * accounts.
+   */
   const contactedUrl = (
     cwd: string,
     { globalArgs, push, name }: NonNullable<ReturnType<typeof contactedRemote>>,
   ) =>
-    executeRaw({
+    executeLocal({
       operation: "GitVcsDriver.contactedUrl",
       cwd,
       args: [
         ...globalArgs,
         ...(push && name !== undefined
-          ? ["remote", "get-url", "--push", "--", name]
+          ? ["remote", "get-url", "--push", "--all", "--", name]
           : ["ls-remote", "--get-url", ...(name === undefined ? [] : ["--", name])]),
       ],
       timeoutMs: 5_000,
     }).pipe(
-      Effect.map(({ stdout }) => trimAsciiWhitespace(stdout) || null),
+      Effect.map(({ stdout }) => {
+        const url = trimAsciiWhitespace(stdout);
+        return url === "" || url.includes("\n") ? null : url;
+      }),
       Effect.orElseSucceed(() => null),
     );
 
